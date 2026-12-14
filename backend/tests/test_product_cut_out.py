@@ -259,14 +259,55 @@ def test_a_worn_photos_cut_is_made_once_per_box(cut_out: StandInCutOut) -> None:
     assert file_store.exists(f"cut-outs/birefnet-general-lite-{sha}-460-450-540-550-a300-m100.png")
 
 
-def test_the_cut_square_stays_inside_the_photo(cut_out: StandInCutOut) -> None:
+def test_the_cut_stays_inside_the_photo(cut_out: StandInCutOut) -> None:
     photo = _photo(_disk(_canvas(400, 300), (20, 20), 15))
 
     soft = product_cut_out.soft_mask_in(photo, (0.0, 0.0, 0.1, 0.1), around=10.0)
 
-    # 10 times the box's 40 pixels is more than the photo's shorter side: 300.
-    assert cut_out.sizes == [(300, 300)]
+    # 10 times the box's 40 pixels is more than the photo's width and height: the whole photo.
+    assert cut_out.sizes == [(400, 300)]
     assert soft[20, 20] == 255
+
+
+def test_a_product_taller_than_the_photo_is_wide_is_cut_out_whole(
+    cut_out: StandInCutOut,
+) -> None:
+    drawing = _canvas(300, 600)
+    drawing[100:500, 60:240] = 255
+    photo = _photo(drawing)
+
+    soft = product_cut_out.soft_mask_in(photo, (0.2, 1 / 6, 0.8, 5 / 6))
+
+    # 1.25 times its 400 pixels is wider than the photo: the cut keeps the photo's width and
+    # the product's whole height, not a 300 px square that chops it.
+    assert cut_out.sizes == [(300, 500)]
+    assert soft[101, 150] == 255 and soft[498, 150] == 255
+
+
+# The cut around a product's box.
+
+
+def test_a_small_products_cut_is_a_square_three_times_its_longer_side() -> None:
+    cut = product_cut_out.cut_around((1000, 800), (0.45, 0.45, 0.55, 0.55), 3.0)
+
+    assert cut == (350, 280, 650, 520)
+
+
+def test_a_cut_too_big_for_the_photo_is_clamped_per_side_and_keeps_the_product() -> None:
+    # A board 1496 px tall in a photo 1124 px wide.
+    tall = product_cut_out.cut_around((1124, 2000), (0.06, 271 / 2000, 0.94, 1767 / 2000), 3.0)
+    # A product wider than the photo is tall.
+    wide = product_cut_out.cut_around((2000, 1124), (271 / 2000, 0.06, 1767 / 2000, 0.94), 3.0)
+
+    assert tall == (0, 0, 1124, 2000)
+    assert wide == (0, 0, 2000, 1124)
+
+
+def test_a_cut_clamped_on_one_side_stays_centred_on_the_other() -> None:
+    cut = product_cut_out.cut_around((1000, 3000), (0.4, 0.45, 0.6, 0.55), 3.0)
+
+    # 3 times the box's 300 px height is 900 px, both ways; the photo is 1000 px wide.
+    assert cut == (50, 1050, 950, 1950)
 
 
 # The remembered box and the body of a photo.

@@ -448,6 +448,36 @@ def test_a_worn_photo_is_cut_around_the_product(
     assert ModelCall.objects.filter(purpose=product_guides.PURPOSE).count() == 1
 
 
+def tall_photo(width: int = 600, height: int = 1200) -> bytes:
+    """A product taller than the photo is wide (a serving board), whole in a portrait photo
+    that is not a plain background: rows 200 to 1000, columns 150 to 450."""
+    photo = np.full((height, width, 3), WHITE, np.uint8)
+    photo[200:1000, 150:450] = printed(800, 300)
+    out = io.BytesIO()
+    PIL.Image.fromarray(photo).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_a_product_taller_than_its_photo_is_wide_is_cut_whole_and_pasted(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    in_chat(producer, fake_model, product_page_url, tall_photo(), alone="no")
+    fake_model.answer_unscripted(
+        product_guides.PURPOSE,
+        lambda _: {"box": {"left": 0.25, "top": 1 / 6, "right": 0.75, "bottom": 5 / 6}},
+    )
+
+    told, _ = made(producer, fake_model, place_and_light=NECK, **ON)
+
+    assert told.startswith("Started fitting")
+    pasted = picture_of().sent["form"]["pasted_photo"]  # type: ignore[index]
+    with PIL.Image.open(io.BytesIO(file_store.read(pasted))) as cut:
+        # Three times the product is more than the photo: the cut is the whole photo, not a
+        # 600 px square that chops the product's top and bottom.
+        assert cut.size == (600, 1200)
+    assert product_cut_out.saved_box(pasted) == pytest.approx((0.25, 1 / 6, 0.75, 5 / 6))
+
+
 def test_a_worn_photo_whose_product_is_not_found_is_refused(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
@@ -675,6 +705,16 @@ def test_the_boxes_and_facts_read_as_the_spec_gives_them() -> None:
         "Only with real_product_in_scene: one or two other scenes"
     )
     assert f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT}" in str(UseShopPhoto.__doc__)
+
+
+def test_a_tall_cuts_product_height_counts_the_cuts_own_shape() -> None:
+    cut = file_store.save("in-scene/photo-2.png", tall_photo())
+    product_cut_out.remember_box(cut, (0.25, 1 / 6, 0.75, 5 / 6))
+    original = cast(library.LibraryEntry, SimpleNamespace(number=2, file=cut, alone="no"))
+
+    # Laid half the frame's width, the 600 x 1200 cut is a whole frame's width tall; the
+    # product is two thirds of that.
+    assert new_place_photo.cut_product_height(original, 0.5) == round(2 / 3 * FRAME_WIDTH)
 
 
 # --- laying at true size by the frame (pure, on a photo file) -----------------------------

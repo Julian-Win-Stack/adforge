@@ -5,7 +5,7 @@ The colour cut it replaced (by difference from the photo's background) worked on
 photo, and even there it marked only a few percent of a polished silver product on white: its
 bright faces read as background.
 The cut-out model finds the object whole, gaps between its parts open, on any background, and
-for a photo where the product is worn or held it runs on a square cut around the product's box.
+for a photo where the product is worn or held it runs on a cut around the product's box.
 
 The model is BiRefNet general lite (MIT), run on the CPU with onnxruntime. Its weights file is
 downloaded when the backend image is built and checked by its hash there; `CUT_OUT_WEIGHTS`
@@ -68,9 +68,9 @@ THICKER = 1.6
 # A product's body within this many pixels of the photo's top or bottom edge reaches it.
 EDGE = 2
 
-# In a worn or held photo the model runs on a square this many times the box's longer side,
-# so the product is its subject; only the box grown by this share of its size each way is kept,
-# so no skin or finger past the product stays.
+# In a worn or held photo the model runs on a square this many times the box's longer side
+# (clamped per side to the photo, `cut_around`), so the product is its subject; only the box
+# grown by this share of its size each way is kept, so no skin or finger past the product stays.
 AROUND = 1.25
 BOX_MARGIN = 0.15
 # The wider cut that finds a worn product's strand ends: one body length past the box each way.
@@ -154,32 +154,45 @@ def soft_mask_in(
     key: str, box: Box, *, around: float = AROUND, margin: float = BOX_MARGIN
 ) -> Pixels:
     """The model's soft mask of the product inside `box` (left, top, right, bottom as shares of
-    the photo) of a worn or held photo: run on a square `around` times the box's longer side,
-    zero outside it and outside the box grown by `margin` of its size each way. Made once per
-    photo and box."""
+    the photo) of a worn or held photo: run on a square `around` times the box's longer side
+    (clamped per side to the photo, `cut_around`), zero outside it and outside the box grown
+    by `margin` of its size each way. Made once per photo and box."""
     data = file_store.read(key)
     where = "-".join(str(round(share * 1000)) for share in box)
     if (around, margin) != (AROUND, BOX_MARGIN):
         where += f"-a{round(around * 100)}-m{round(margin * 100)}"
+    picture = _upright(key)
+    cut = cut_around(picture.size, box, around)
+    if cut[2] - cut[0] != cut[3] - cut[1]:
+        # Masks kept before Dec 14 2026 came from a square cut that chopped such a product.
+        where += "-r"
     name = f"cut-outs/{_model_name()}-{_sha24(data)}-{where}.png"
 
     def make() -> Pixels:
-        picture = _upright(key)
         width, height = picture.size
-        left, top, right, bottom = box
-        side = round(around * max((right - left) * width, (bottom - top) * height))
-        side = max(16, min(side, width, height))
-        middle_x, middle_y = (left + right) / 2 * width, (top + bottom) / 2 * height
-        x0 = min(max(round(middle_x - side / 2), 0), width - side)
-        y0 = min(max(round(middle_y - side / 2), 0), height - side)
+        left, top, right, bottom = cut
         mask = np.zeros((height, width), np.uint8)
-        mask[y0 : y0 + side, x0 : x0 + side] = run(picture.crop((x0, y0, x0 + side, y0 + side)))
+        mask[top:bottom, left:right] = run(picture.crop(cut))
         x0, y0, x1, y1 = _grown(box, margin, width, height)
         keep = np.zeros_like(mask)
         keep[y0:y1, x0:x1] = 1
         return mask * keep
 
     return _kept_mask(name, make)
+
+
+def cut_around(size: tuple[int, int], box: Box, times: float) -> tuple[int, int, int, int]:
+    """(left, top, right, bottom) in pixels of the cut around `box` (shares of a picture of
+    `size`): a square `times` the box's longer side centred on it, clamped per side to the
+    picture, so the cut is never smaller than the box (a rectangle up to the whole picture)."""
+    width, height = size
+    left, top, right, bottom = box
+    side = max(16, round(times * max((right - left) * width, (bottom - top) * height)))
+    cut_w, cut_h = min(side, width), min(side, height)
+    middle_x, middle_y = (left + right) / 2 * width, (top + bottom) / 2 * height
+    x0 = min(max(round(middle_x - cut_w / 2), 0), width - cut_w)
+    y0 = min(max(round(middle_y - cut_h / 2), 0), height - cut_h)
+    return x0, y0, x0 + cut_w, y0 + cut_h
 
 
 def remember_box(key: str, box: Box) -> None:
