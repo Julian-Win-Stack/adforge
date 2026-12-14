@@ -39,17 +39,32 @@ SIZE = 600
 SHARE = 0.5
 CENTRE_Y = 50
 PLACE = "a wooden table by a window, warm morning light"
-CUT_OUT_PROMPT = (
+# Spec #1688 part 7.1, word for word.
+CUT_OUT_PROMPT_WITH = (
     "Image 1 is a tall frame with a real product cut out of its photo and placed on grey. Keep "
     "the product exactly as it is: do not move, turn, resize or redraw it; keep every detail, "
     "every printed word, every colour and every reflection. Replace all of the grey with the "
     "scene below, so the whole frame reads as one real photograph taken in that place and "
-    "light, with the product resting or worn naturally in it and casting a soft shadow where it "
-    "touches something. A chain, cord or strap joins the product exactly as the cut-out shows: "
-    "continue it from its ends in the same thickness and look, the way the scene needs it "
-    "(around a neck, over a surface), and add no ring, loop or connector the cut-out doesn't "
-    "show. Nothing covers any part of the product. No text and no second product."
+    "light, with the product resting, worn, held or in use naturally in it and casting a soft "
+    "shadow where it touches something. Where the product reaches the frame's edge it carries "
+    "on past the edge. Where the product's outline ends in a straight cut inside the frame, its "
+    "photo cut it off there: draw the rest of the product past that cut in the same look, or "
+    "hide the cut behind a hand or object the scene has. A chain, cord or strap joins the "
+    "product exactly as the cut-out shows: continue it from its ends in the same thickness and "
+    "look, the way the scene needs it (around a neck, over a surface), and add no ring, loop or "
+    "connector the cut-out doesn't show. {cover} No text and no second product."
 )
+UNCOVERED = (
+    "Things the scene lays on the product may lie on it; nothing else covers any part of it."
+)
+HELD = (
+    "When the scene has a hand holding or using the product, draw the hand gripping it at its "
+    "edges, fingers in front of the product only where they grip it, the rest of the product "
+    "left uncovered."
+)
+# The request for a scene with no people, and for one with people.
+CUT_OUT_PROMPT = CUT_OUT_PROMPT_WITH.format(cover=UNCOVERED)
+CUT_OUT_PROMPT_HELD = CUT_OUT_PROMPT_WITH.format(cover=HELD)
 
 
 def floats(values: object) -> np.ndarray:
@@ -621,6 +636,12 @@ def test_the_canvas_lays_only_the_product_never_the_photos_background(
     )
 
 
+def test_the_request_texts_read_as_the_spec_gives_them() -> None:
+    assert new_place.CUT_OUT_PROMPT == CUT_OUT_PROMPT_WITH
+    assert new_place.UNCOVERED == UNCOVERED
+    assert new_place.HELD == HELD
+
+
 def test_the_request_with_no_people(monkeypatch: pytest.MonkeyPatch) -> None:
     photo, product = photo_with()
     calls = drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
@@ -640,7 +661,8 @@ def test_the_request_with_people_and_a_known_size(monkeypatch: pytest.MonkeyPatc
     result = made(photo, place="a sunny street", no_people=False, mm=24.04)
 
     assert result.prompt == (
-        CUT_OUT_PROMPT + " The product is about 24 mm at its longest; draw any person, hand or "
+        CUT_OUT_PROMPT_HELD
+        + " The product is about 24 mm at its longest; draw any person, hand or "
         "face at the real size that goes with it.\nScene: a sunny street"
     )
 
@@ -652,7 +674,7 @@ def test_the_request_with_people_and_a_scale_sentence(monkeypatch: pytest.Monkey
 
     result = made(photo, place="a sunny street", no_people=False, mm=24.0, scale=scale)
 
-    assert result.prompt == CUT_OUT_PROMPT + scale + "\nScene: a sunny street"
+    assert result.prompt == CUT_OUT_PROMPT_HELD + scale + "\nScene: a sunny street"
 
 
 def test_the_request_with_two_cast_pictures_sends_them_after_the_canvas(
@@ -670,7 +692,7 @@ def test_the_request_with_two_cast_pictures_sends_them_after_the_canvas(
     )
 
     assert result.prompt == (
-        CUT_OUT_PROMPT
+        CUT_OUT_PROMPT_HELD
         + " Image 2: the woman to show Image 3: the room to match\nScene: a sunny street"
     )
     assert calls[0]["pictures"][1:] == [woman, room]
@@ -1235,3 +1257,152 @@ def test_a_later_picture_whose_photo_cant_be_cut_out_gives_the_reason(
     )
 
     assert again == "the photo's product could not be cut out (MemoryError)"
+
+
+# --- Laying anywhere (spec #1688 part 6.3.4) ---
+
+
+@pytest.mark.parametrize("centre_x", [-100, 0, 20, 50, 80, 100, 200])
+@pytest.mark.parametrize("centre_y", [-100, 0, 50, 100, 200])
+def test_a_photo_up_to_the_frames_width_stays_inside_the_frame(
+    centre_x: int, centre_y: int
+) -> None:
+    placed = new_place.placement((400, 300), 0.6, centre_y, centre_x)
+
+    assert placed.width == round(FRAME_WIDTH * 0.6)
+    assert 0 <= placed.left and placed.left + placed.width <= FRAME_WIDTH
+    assert 0 <= placed.top and placed.top + placed.height <= FRAME_HEIGHT
+
+
+def test_a_photo_is_laid_where_its_middles_say() -> None:
+    placed = new_place.placement((400, 400), 0.4, 30, 20)
+
+    # 432 px wide, its middle at 20% across (216 px) and 30% down (576 px).
+    assert placed == new_place.Placed(0, 360, 432, 432)
+    placed = new_place.placement((400, 400), 0.2, 30, 25)
+    assert placed == new_place.Placed(162, 468, 216, 216)
+
+
+def test_a_photo_wider_than_the_frame_overflows_it_where_its_middles_say() -> None:
+    placed = new_place.placement((1000, 500), 1.8, 50, 30)
+
+    # 1944 x 972, its middle at 324 across and 960 down: the frame shows only a part.
+    assert placed == new_place.Placed(-648, 474, 1944, 972)
+
+
+def test_a_photo_taller_than_the_frame_is_shrunk_to_the_frames_height() -> None:
+    placed = new_place.placement((300, 1500), 1.0, 50, 70)
+
+    assert placed.height == FRAME_HEIGHT
+    assert placed.width == round(300 * FRAME_HEIGHT / 1500)
+    assert placed.left == round(FRAME_WIDTH * 0.7 - placed.width / 2)
+
+
+# --- Lining up on copies of a big photo (spec #1688 part 7.2) ---
+
+
+def test_a_photo_that_lines_up_at_full_size_returns_after_one_inner_run() -> None:
+    photo, product = photo_with()
+    body = product.astype(np.uint8) * 255
+    truth = laid(photo)
+    drawn = bgr(drawing(photo, product, truth))
+    runs: list[tuple[int, ...]] = []
+
+    def inner(*arguments: Any) -> tuple[Any, str]:
+        runs.append(arguments[0].shape)
+        return new_place.find_copy_at(*arguments)
+
+    found, how = new_place.find_copy(bgr(photo), body, drawn, truth, inner=inner)
+
+    assert not isinstance(found, str)
+    assert how == "near where it was laid"
+    assert runs == [photo.shape]
+
+
+def bgr(pixels: np.ndarray) -> np.ndarray:
+    return np.asarray(cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR), np.uint8)
+
+
+def big_photo(side: int = 3000) -> tuple[np.ndarray, np.ndarray]:
+    """A big shop photo: a finely textured product (detail a frame never shows) on white."""
+    rng = np.random.default_rng(11)
+    photo = np.full((side, side, 3), WHITE, np.uint8)
+    product = np.zeros((side, side), bool)
+    top, bottom, left, right = side // 4, side * 3 // 4, side // 5, side * 4 // 5
+    product[top:bottom, left:right] = True
+    coarse = printed(bottom - top, right - left, seed=5).astype(np.int16)
+    fine = rng.integers(-60, 60, size=coarse.shape, dtype=np.int16)
+    photo[top:bottom, left:right] = np.clip(coarse + fine, 0, 255).astype(np.uint8)
+    return photo, product
+
+
+def test_a_big_photo_lines_up_only_on_a_copy_and_its_full_size_pixels_are_placed() -> None:
+    photo, product = big_photo()
+    body = product.astype(np.uint8) * 255
+    share = 400 / FRAME_WIDTH
+    placed = new_place.placement((3000, 3000), share, 50)
+    start = floats([[placed.width / 3000, 0, placed.left], [0, placed.height / 3000, placed.top]])
+    truth = moved_about(start, 3000, dx=20, dy=-15)
+    small = cv2.resize(photo, (400, 400), interpolation=cv2.INTER_AREA)
+    drawn = scene().copy()
+    size = (FRAME_WIDTH, FRAME_HEIGHT)
+    small_matrix = truth.copy()
+    small_matrix[:, :2] *= 3000 / 400
+    copy = cv2.GaussianBlur(cv2.warpAffine(small, small_matrix, size), (0, 0), 1.2)
+    where = cv2.warpAffine(
+        cv2.resize(product.astype(np.uint8) * 255, (400, 400)), small_matrix, size
+    )
+    drawn[where > 127] = copy[where > 127]
+    photo_bgr, scene_bgr = bgr(photo), bgr(drawn)
+
+    full, _ = new_place.find_copy_at(photo_bgr, body, scene_bgr, start)
+    found, how = new_place.find_copy(photo_bgr, body, scene_bgr, start)
+
+    assert isinstance(full, str) or full.error > new_place.most_error(body, full.matrix)
+    assert not isinstance(found, str)
+    assert how.endswith("px copy of the photo")
+    for corner in (floats([600, 750]), floats([2400, 2250])):
+        got = found.matrix[:, :2] @ corner + found.matrix[:, 2]
+        want = truth[:, :2] @ corner + truth[:, 2]
+        assert np.abs(got - want).max() < 4
+
+
+def moved_about(matrix: np.ndarray, side: int, *, dx: float, dy: float) -> np.ndarray:
+    out = matrix.copy()
+    out[:, 2] += floats([dx, dy])
+    return out
+
+
+def test_a_photo_that_fails_everywhere_gives_the_first_failures_reason() -> None:
+    photo, product = big_photo(1600)
+    body = product.astype(np.uint8) * 255
+    start = floats([[0.25, 0, 340], [0, 0.25, 760]])
+    reasons = iter(["first reason", "second", "third", "fourth", "fifth"])
+
+    def inner(*_: Any) -> tuple[Any, str]:
+        return next(reasons), "not found"
+
+    found, how = new_place.find_copy(photo, body, scene(), start, inner=inner)
+
+    assert (found, how) == ("first reason", "not found")
+
+
+def test_a_collapsed_fit_on_a_copy_is_skipped() -> None:
+    photo, product = big_photo(1600)
+    body = product.astype(np.uint8) * 255
+    start = floats([[0.25, 0, 340], [0, 0.25, 760]])
+    sizes: list[tuple[int, ...]] = []
+
+    def inner(*arguments: Any) -> tuple[Any, str]:
+        sizes.append(arguments[0].shape)
+        if len(sizes) == 1:
+            return "no line-up at full size", "not found"
+        # A fit that shrinks the product to a point on every copy.
+        tiny = arguments[3].copy()
+        tiny[:, :2] *= 0.1
+        return real_paste.Fit(floats(tiny), 0.5, 40), "near where it was laid"
+
+    found, _ = new_place.find_copy(photo, body, scene(), start, inner=inner)
+
+    assert len(sizes) > 1
+    assert found == "no line-up at full size"
