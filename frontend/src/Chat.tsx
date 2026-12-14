@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   INITIAL_SCENE_PLAN,
   LimitReachedError,
@@ -43,7 +43,7 @@ import { PlanCardWriting } from "./PlanCardWriting";
 import { useIdeasWait } from "./ideasWait";
 import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
-import { nextFollowing } from "./follow";
+import { QUESTION_SHOWN, cardArrivalTop, nextFollowing, questionTop } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
 import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment";
 import { ChatMessage } from "./ChatMessage";
@@ -345,62 +345,6 @@ export function Chat({
     };
   }, [sessionId]);
 
-  // The thread follows the newest message, unless the reader has scrolled up to reread
-  // something; then it stays put until they come back down. Pictures and videos that
-  // finish loading make the thread taller, so growth is watched, not just new messages.
-  const following = useRef(true);
-  // The same, as state, for the down arrow that shows while the reader is scrolled up.
-  const [scrolledUp, setScrolledUp] = useState(false);
-  // Where the thread was at the last scroll event, or where the code last put it. Its own
-  // scrolling is told apart from the reader's by this: a scroll event can land after more
-  // has loaded below, which isn't the reader leaving the bottom; only scrolling up is.
-  const placedAt = useRef(0);
-  const toBottom = (el: HTMLElement) => {
-    el.scrollTop = el.scrollHeight;
-    placedAt.current = el.scrollTop;
-  };
-  useEffect(() => {
-    const el = thread.current;
-    if (!el) return;
-    const nearBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    const onScroll = () => {
-      following.current = nextFollowing({
-        top: el.scrollTop,
-        placedAt: placedAt.current,
-        nearBottom: nearBottom(),
-        following: following.current,
-      });
-      setScrolledUp(!following.current);
-      placedAt.current = el.scrollTop;
-    };
-    el.addEventListener("scroll", onScroll);
-    const grew = () => {
-      if (following.current) toBottom(el);
-    };
-    const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(grew);
-    if (el.firstElementChild) watcher?.observe(el.firstElementChild);
-    // The thread itself gets shorter when something opens beside it, like the scene cards
-    // above it on a phone; the newest message must stay in view then too.
-    watcher?.observe(el);
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      watcher?.disconnect();
-    };
-  }, []);
-  useEffect(() => {
-    const el = thread.current;
-    if (el && following.current) toBottom(el);
-  }, [messages.length]);
-  /** The down arrow: glides to the newest message and follows it again. The glide's own
-   * scroll events only move down, so they don't stop the following. */
-  const backToBottom = () => {
-    const el = thread.current;
-    if (!el) return;
-    following.current = true;
-    setScrolledUp(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  };
-
   /** The owner answered: the chat no longer waits on them. */
   function ownerSent() {
     sends.current += 1;
@@ -579,6 +523,131 @@ export function Chat({
     (producerWorking ||
       (sentSeq >= ownerLatest.seq &&
         (producerReadUpTo === null || producerReadUpTo < ownerLatest.seq)));
+  // The open card to show from its top when it arrives; not while it's folded on hold.
+  const cardToPlace = openCard && !cardOnHold ? openCard.plan_card!.id : null;
+  // The thread follows the newest message, unless the reader has scrolled up to reread
+  // something; then it stays put until they come back down. Pictures and videos that
+  // finish loading make the thread taller, so growth is watched, not just new messages.
+  const following = useRef(true);
+  // The same, as state, for the down arrow that shows while the reader is scrolled up.
+  const [scrolledUp, setScrolledUp] = useState(false);
+  // Where the thread was at the last scroll event, or where the code last put it. Its own
+  // scrolling is told apart from the reader's by this: a scroll event can land after more
+  // has loaded below, which isn't the reader leaving the bottom; only scrolling up is.
+  const placedAt = useRef(0);
+  const toBottom = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    placedAt.current = el.scrollTop;
+  };
+  /** Puts the thread at `top` and holds it there: growth below no longer pulls it down. */
+  const placeAt = (el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    placedAt.current = el.scrollTop;
+    following.current = false;
+  };
+  // An open Ideas card taller than the visible thread is shown from its top, once, when it
+  // appears (spec #1677, ticket #1678). `cardSeen` is the last card that was looked at for
+  // this; `cardHeld` the card the thread was placed at, so answering it follows again.
+  const cardSeen = useRef<number | null>(null);
+  const cardHeld = useRef<number | null>(null);
+  // Where the thread was held: a reader who scrolls up from there gets the down arrow back.
+  const heldAt = useRef(0);
+  /** Whether the open card was just placed at the top; otherwise the thread follows as before. */
+  const placeOpenCard = useEffectEvent((el: HTMLElement): boolean => {
+    const id = cardToPlace;
+    if (id === null || cardSeen.current === id) return false;
+    const card = el.querySelector(`[data-plan-card="${id}"]`);
+    if (!card) return false;
+    const top = cardArrivalTop({
+      following: following.current,
+      cardTop: placeIn(el, card),
+      cardHeight: card.getBoundingClientRect().height,
+      viewHeight: el.clientHeight,
+    });
+    // A reader who scrolled up is never moved for this card. A card that fits is looked at
+    // again as it grows, since its pictures can make it taller than the thread.
+    if (!following.current) {
+      cardSeen.current = id;
+      return false;
+    }
+    if (top === null) return false;
+    cardSeen.current = id;
+    cardHeld.current = id;
+    placeAt(el, top);
+    heldAt.current = el.scrollTop;
+    return true;
+  });
+  useEffect(() => {
+    const el = thread.current;
+    if (!el) return;
+    const nearBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const onScroll = () => {
+      following.current = nextFollowing({
+        top: el.scrollTop,
+        placedAt: placedAt.current,
+        nearBottom: nearBottom(),
+        following: following.current,
+      });
+      if (following.current) cardHeld.current = null;
+      // Held at the open card, the newest message is the card itself: no down arrow.
+      setScrolledUp(
+        !following.current && (cardHeld.current === null || el.scrollTop < heldAt.current - 1),
+      );
+      placedAt.current = el.scrollTop;
+    };
+    el.addEventListener("scroll", onScroll);
+    const grew = () => {
+      if (!placeOpenCard(el) && following.current) toBottom(el);
+    };
+    // The card moved to another question: its "Question N of M" row is brought into view.
+    const onQuestion = (event: Event) => {
+      const row = event.target as HTMLElement;
+      if (following.current) toBottom(el);
+      const top = questionTop({
+        rowTop: placeIn(el, row),
+        rowHeight: row.getBoundingClientRect().height,
+        viewTop: el.scrollTop,
+        viewHeight: el.clientHeight,
+      });
+      if (top === null) return;
+      cardHeld.current = Number(row.closest<HTMLElement>("[data-plan-card]")!.dataset.planCard);
+      placeAt(el, top);
+      heldAt.current = el.scrollTop;
+    };
+    el.addEventListener(QUESTION_SHOWN, onQuestion);
+    const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(grew);
+    if (el.firstElementChild) watcher?.observe(el.firstElementChild);
+    // The thread itself gets shorter when something opens beside it, like the scene cards
+    // above it on a phone; the newest message must stay in view then too.
+    watcher?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener(QUESTION_SHOWN, onQuestion);
+      watcher?.disconnect();
+    };
+  }, []);
+  // Before the browser paints, so the thread never shows a frame at the wrong place.
+  useLayoutEffect(() => {
+    const el = thread.current;
+    if (!el) return;
+    // The card the thread was held at is answered or gone: the newest message leads again.
+    if (cardHeld.current !== null && cardHeld.current !== cardToPlace) {
+      cardHeld.current = null;
+      following.current = true;
+      setScrolledUp(false);
+    }
+    if (!placeOpenCard(el) && following.current) toBottom(el);
+  }, [messages.length, cardToPlace]);
+  /** The down arrow: glides to the newest message and follows it again. The glide's own
+   * scroll events only move down, so they don't stop the following. */
+  const backToBottom = () => {
+    const el = thread.current;
+    if (!el) return;
+    following.current = true;
+    setScrolledUp(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+
   // The server's word covers the rest (spec #1377): work on hold, an ad left unfinished.
   // Never with the working row: a step still showing outweighs it.
   const waitingOnOwner =
@@ -1111,4 +1180,9 @@ function sameLimit(a: FreeAdsLimit | null, b: FreeAdsLimit | null) {
 
 function sameNumbers(a: readonly number[], b: readonly number[]) {
   return a.length === b.length && a.every((number, i) => number === b[i]);
+}
+
+/** Where `child` sits in the scrolling `el`, from the top of everything it holds. */
+function placeIn(el: HTMLElement, child: Element): number {
+  return el.scrollTop + child.getBoundingClientRect().top - el.getBoundingClientRect().top;
 }
