@@ -397,7 +397,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     answer = results_of("use_shop_photo")[-1]
     # A plain photo, put in a new place across the frame's whole width.
     assert "380 real pixels" in answer and "needs 400" in answer
-    assert "draw_scene_picture" in answer and "Library photo 2" not in answer
+    assert "reference for a drawn picture" in answer and "Library photo 2" not in answer
     # A plain photo is offered as readily as any other (#1508).
     assert f"Library photo {unplanned.number} has enough detail in a new place" in answer
     assert f"Library photo {eligible.number}" not in answer
@@ -593,4 +593,5 @@ def test_the_fit_tools_say_the_400_line_and_the_four_ways_out_of_sharpening() ->
         ways = box["description"]
         assert "Sharpening can make the product lose some of its details." in ways
         assert "unsharpened" in ways and "wider" in ways
-        assert "draw_scene_picture" in ways and "bigger photo" in ways
+        assert "draw a new picture, the shop photo as its reference" in ways
+        assert "bigger photo" in ways
