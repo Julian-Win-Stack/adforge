@@ -15,7 +15,7 @@ from adforge.file_store import read
 from agents.models import ToolCall
 from agents.scene_prompts import REFERENCE_START
 from gateway.fake import FakeModel, turn
-from jobs import assembly, product_look
+from jobs import assembly
 from jobs.assembly import website_of
 from jobs.card_parts import CardParts, PartKind
 from jobs.library import SentList, library_of
@@ -402,11 +402,9 @@ def test_show_me_the_plan_first_shows_the_plan_and_makes_nothing_until_the_next_
     assert producer.said()[-1] == "Here's the plan:\n" + "\n".join(BROLL_LINES)
     # No person, scene picture or clip is made, and no scene work starts.
     assert MAKES.isdisjoint(paid_for())
-    # Only the look line's test pictures are drawn, as the page is read.
-    tests = [
-        purpose for purpose, _ in fake_model.edits_asked if purpose == product_look.TEST_PURPOSE
-    ]
-    assert len(fake_model.pictures_drawn_on) == len(fake_model.edits_asked) == len(tests)
+    # No picture is drawn.
+    assert fake_model.pictures_drawn_on == []
+    assert fake_model.edits_asked == []
     assert fake_model.spoken == fake_model.clips_submitted == []
     assert producer.steps.held == []
     assert not Job.objects.get().produced.exists()
