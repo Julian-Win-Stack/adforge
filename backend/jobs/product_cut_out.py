@@ -224,13 +224,21 @@ def body_of(key: str, box: Box | None = None) -> tuple[Pixels, Pixels]:
     from . import photo_pieces  # Prototype: a cut around named pieces is exactly their masks.
 
     pieces = photo_pieces.mask_for(key)
-    if pieces is not None:
-        return pieces, pieces.copy()
     box = box or saved_box(key)
+    if pieces is not None and box is None:
+        return pieces, rigid_per_part(pieces)
     if box is None:
         soft = soft_mask(key)
         return soft, rigid(soft)
-    soft = soft_mask_in(key, box)
+    if pieces is not None:
+        # A worn or held photo's pieces: only inside the finder's main-part box, as today's
+        # cut-out, so a chain or strap leading out of the box is never body.
+        height, width = pieces.shape[:2]
+        x0, y0, x1, y1 = _grown(box, BOX_MARGIN, width, height)
+        soft = np.zeros_like(pieces)
+        soft[y0:y1, x0:x1] = pieces[y0:y1, x0:x1]
+    else:
+        soft = soft_mask_in(key, box)
     inside = (soft > 0).astype(np.uint8)
     edge = np.zeros_like(inside)
     rows, columns = np.nonzero(inside)
@@ -239,6 +247,21 @@ def body_of(key: str, box: Box | None = None) -> tuple[Pixels, Pixels]:
         frame[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1] = 1
         edge = np.asarray(frame - cv2.erode(frame, np.ones((5, 5), np.uint8)), np.uint8)
     return soft, rigid(soft, edge)
+
+
+def rigid_per_part(mask: Pixels) -> Pixels:
+    """0 or 255: `rigid` on each separate part of `mask` (prototype: a cut around a photo's
+    pieces), joined, so every piece keeps its body and leaves its strand (a chain, cord or
+    strap) for the picture model to draw, as today's cut-out does."""
+    solid = np.asarray(mask > 127, np.uint8)
+    count, labels = cv2.connectedComponents(solid)
+    body = np.zeros_like(solid)
+    for label in range(1, count):
+        part = np.asarray((labels == label) * 255, np.uint8)
+        if int((part > 0).sum()) < 16:
+            continue
+        body |= np.asarray(rigid(part) > 127, np.uint8)
+    return np.asarray(body * 255, np.uint8)
 
 
 def rigid(soft: Pixels, cut_edge: Pixels | None = None) -> Pixels:
@@ -449,6 +472,11 @@ def _largest(mask: Pixels) -> Pixels:
     if count <= 1:
         return np.asarray(mask > 0, np.uint8)
     return np.asarray(labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])), np.uint8)
+
+
+def grown_box(box: Box, width: int, height: int) -> tuple[int, int, int, int]:
+    """Where a boxed cut-out may reach, in pixels: `box` grown by BOX_MARGIN."""
+    return _grown(box, BOX_MARGIN, width, height)
 
 
 def _grown(box: Box, margin: float, width: int, height: int) -> tuple[int, int, int, int]:

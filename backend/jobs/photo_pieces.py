@@ -248,16 +248,24 @@ def mask_for(key: str) -> np.ndarray | None:
         return np.asarray(opened.convert("L"), np.uint8)
 
 
-def cut_around(photo: str, number: int, pieces: list[Piece]) -> str:
-    """A cut of the photo around `pieces` (a square CROP_AROUND their box's longer side, kept
-    inside the photo, never narrower than them), saved with their joint mask as its cut-out.
-    The cut's key."""
-    picture = _upright(photo)
-    width, height = picture.size
+def joint_mask(photo: str, pieces: list[Piece]) -> np.ndarray:
+    """True where any of `pieces` is, at the photo's upright size."""
+    width, height = _upright(photo).size
     joint = np.zeros((height, width), bool)
     for piece in pieces:
         with PIL.Image.open(io.BytesIO(file_store.read(piece.mask))) as opened:
             joint |= np.asarray(opened.convert("L").resize((width, height))) > 127
+    return joint
+
+
+def cut_around(photo: str, number: int, pieces: list[Piece], mask: np.ndarray | None = None) -> str:
+    """A cut of the photo around `pieces` (a square CROP_AROUND their box's longer side, kept
+    inside the photo, never narrower than them), saved with their cut-out: `mask` (0-255, the
+    photo's size) when given, else their joint mask. The cut's key."""
+    picture = _upright(photo)
+    width, height = picture.size
+    joint = joint_mask(photo, pieces)
+    alpha = np.asarray(joint, np.uint8) * 255 if mask is None else mask
     rows = np.flatnonzero(joint.any(axis=1))
     columns = np.flatnonzero(joint.any(axis=0))
     x0, x1, y0, y1 = columns[0], columns[-1] + 1, rows[0], rows[-1] + 1
@@ -270,9 +278,10 @@ def cut_around(photo: str, number: int, pieces: list[Piece]) -> str:
     picture.crop((left, top, left + side_x, top + side_y)).save(buffer, format="PNG")
     names = "-".join(str(p.number) for p in pieces)
     key = file_store.save(f"in-scene/photo-{number}-pieces-{names}.png", buffer.getvalue())
-    cut = joint[top : top + side_y, left : left + side_x]
+    remember_origin(key, left, top)
+    cut = alpha[top : top + side_y, left : left + side_x]
     buffer = io.BytesIO()
-    PIL.Image.fromarray(np.asarray(cut, np.uint8) * 255).save(buffer, "PNG")
+    PIL.Image.fromarray(np.asarray(cut, np.uint8)).save(buffer, "PNG")
     name = _mask_of_key(key)
     if not file_store.exists(name):
         file_store.save(name, buffer.getvalue())
@@ -280,7 +289,8 @@ def cut_around(photo: str, number: int, pieces: list[Piece]) -> str:
 
 
 def remember_origin(cut: str, x0: int, y0: int) -> None:
-    """Where a worn or held photo's finder cut (in_scene_entry) sits in its photo."""
+    """Where a cut of a photo (a worn or held photo's finder cut, or a cut around pieces) sits
+    in its photo."""
     name = f"photo-pieces/origin-of/{_sha24(cut.encode())}.json"
     if not file_store.exists(name):
         file_store.save(name, json.dumps([x0, y0]).encode())
