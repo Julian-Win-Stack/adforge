@@ -277,6 +277,7 @@ def make(
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
     product_name: str = "product",
+    placement_given: Placed | None = None,
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
@@ -291,7 +292,7 @@ def make(
     if locate is None and job is not None:
         locate = partial(copy_finder.locate, job, photo)
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
-    placed = placement(picture.size, share, centre_y, centre_x)
+    placed = placement_given or placement(picture.size, share, centre_y, centre_x)
     soft, body = product_cut_out.body_of(photo)
     prompt = request(place_and_light, people=people, no_people=no_people, scale=scale, mm=mm)
     key = drawn_before
@@ -353,6 +354,7 @@ def make(
 
     def steps_told(final: str) -> None:
         # Prototype: what each pasted picture went through, its in-between pictures named.
+        logger.info("Paste steps: %s", "; ".join([*trail, f"final {final}"]))
         if job is not None:
             notices.post_notice(
                 job,
@@ -366,16 +368,16 @@ def make(
     ) -> tuple[Pixels, str]:
         trail.append("after paste " + save_picture(as_picture(picture), "step-pasted.png"))
         out, relit = _relit(job, picture, solid, matrix, STARTING_PICTURE, covered)
-        if relit:
+        if relit == paste_relight.RELIT:
             trail.append("relit, after relight " + save_picture(as_picture(out), "step-relit.png"))
         else:
-            trail.append("relight not kept (its notice says which test and numbers)")
+            trail.append(f"relight not kept: {relit or 'off'}")
         return out, relit
 
     def save(pixels: Pixels, matrix: Floats | None = None, solid: Pixels | None = None) -> str:
-        if hands is not None and not no_people and (matrix is None or solid is None):
+        if near_hand and (matrix is None or solid is None):
             trail.append("hand fix not run: the product was resized after the line-up")
-        if hands is not None and not no_people and matrix is not None and solid is not None:
+        if near_hand and hands is not None and matrix is not None and solid is not None:
             # Prototype (Julian Dec 13 8:44 PM PT): the AI hand fix where the drawn hand
             # crosses the product; else the drawn hand put back as before.
             fix = _guarded(
