@@ -12,6 +12,8 @@ afterEach(cleanup);
 const offer = (kind: ShopOffer["kind"]): ShopOffer => ({
   kind,
   lines: ["First 20 shops:", "One line."],
+  note: "",
+  button_note: "",
   button: kind === "card" ? "Add your card" : "Pay $20",
   small_print: "By adding your card you agree to the {terms}.",
   terms_url: "/terms",

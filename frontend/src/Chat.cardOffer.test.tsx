@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
@@ -66,12 +66,15 @@ const IDEAS: PlanCard = {
 const OFFER: ShopOffer = {
   kind: "card",
   lines: [
-    "Founding shop offer. First 20 shops only.",
-    "30 video ads a month. Free until launch day.",
-    "You are not charged today. Your card is charged $20 once, on the day AdForge launches.",
+    "First 20 shops:",
+    "30 free video ads now | Free until the day we launch, in a few weeks.",
+    "Then $20, one time | You pay $20 once, on the day we launch, and get 30 more ads.",
   ],
+  note: "Why so cheap? Each ad costs us $7 to $10 in AI to make.",
   button: "Add your card",
-  small_print: "By adding your card you agree to the {terms}.",
+  button_note: "You are not charged today.",
+  small_print:
+    "Your card is charged $20 once, on the day AdForge launches. By adding your card you agree to the {terms}.",
   terms_url: "/terms",
 };
 
@@ -164,15 +167,21 @@ async function chatWith(
 test("at 0 left the offer shows in place of the sentence and the Ask button", async () => {
   await chatWith(USED);
 
-  expect(
-    await screen.findByRole("heading", { name: "Founding shop offer. First 20 shops only." }),
-  ).toBeTruthy();
-  expect(screen.getByText("30 video ads a month. Free until launch day.")).toBeTruthy();
+  const headline = await screen.findByRole("heading", { name: "First 20 shops:" });
+  const rows = within(headline.parentElement as HTMLElement).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("30 free video ads now")).toBeTruthy();
+  expect(within(rows[0]).getByText("Free until the day we launch, in a few weeks.")).toBeTruthy();
+  expect(within(rows[1]).getByText("Then $20, one time")).toBeTruthy();
+  expect(screen.getByText("Why so cheap? Each ad costs us $7 to $10 in AI to make.")).toBeTruthy();
+  expect(screen.getByText("You are not charged today.")).toBeTruthy();
   expect(screen.queryByText("You've used your 3 free ads. Want to make more?")).toBeNull();
   expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();
   const terms = screen.getByRole("link", { name: "Terms" });
   expect(terms.getAttribute("href")).toBe("/terms");
-  expect(terms.closest("p")?.textContent).toBe("By adding your card you agree to the Terms.");
+  expect(terms.closest("p")?.textContent).toBe(
+    "Your card is charged $20 once, on the day AdForge launches. By adding your card you agree to the Terms.",
+  );
 });
 
 test("Add your card opens Stripe's card page for this chat", async () => {
@@ -224,7 +233,9 @@ test("after launch and after a failed charge the box shows their words", async (
       ...OFFER,
       kind: "retry",
       lines: ["We couldn't charge your card. Pay $20 to keep your 30 ads a month."],
+      note: "",
       button: "Pay $20",
+      button_note: "",
       small_print: "By paying you agree to the {terms}.",
     },
   });
@@ -235,6 +246,7 @@ test("after launch and after a failed charge the box shows their words", async (
       name: "We couldn't charge your card. Pay $20 to keep your 30 ads a month.",
     }),
   ).toBeTruthy();
+  expect(screen.queryByText("You are not charged today.")).toBeNull();
 });
 
 test("staff reading a shop's chat see the offer but cannot open a card page", async () => {

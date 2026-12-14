@@ -19,16 +19,20 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   {
     title: "Before launch",
     fields: [
-      { name: "before_lines", label: "Lines before launch", rows: 8 },
+      { name: "before_lines", label: "Lines before launch", rows: 10 },
+      { name: "before_note", label: "Quiet line before launch", rows: 3 },
       { name: "before_button", label: "Button before launch" },
-      { name: "before_small_print", label: "Small print before launch" },
+      { name: "before_button_note", label: "Words beside the button before launch" },
+      { name: "before_small_print", label: "Small print before launch", rows: 3 },
     ],
   },
   {
     title: "After launch",
     fields: [
-      { name: "after_lines", label: "Lines after launch", rows: 7 },
+      { name: "after_lines", label: "Lines after launch", rows: 10 },
+      { name: "after_note", label: "Quiet line after launch", rows: 3 },
       { name: "after_button", label: "Button after launch" },
+      { name: "after_button_note", label: "Words beside the button after launch" },
       { name: "after_small_print", label: "Small print after launch" },
     ],
   },
@@ -186,6 +190,10 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
             <p className="offer-form-hint">
               Placeholders: {"{ads}"} {"{price}"} {"{spots}"} {"{free_ads}"}
             </p>
+            <p className="offer-form-hint">
+              Lines: the first line is the headline. Each other line is a row, written as bold words
+              | quieter words under them.
+            </p>
             <fieldset className="offer-form-group">
               <legend>Numbers</legend>
               <div className="offer-form-numbers">
@@ -265,7 +273,9 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
               <h2>Before launch</h2>
               <OfferBox
                 lines={offerLines(fill(draft.before_lines))}
+                note={fill(draft.before_note)}
                 button={fill(draft.before_button)}
+                buttonNote={fill(draft.before_button_note)}
                 smallPrint={fill(draft.before_small_print)}
                 termsUrl="/terms"
               />
@@ -278,7 +288,9 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
               <h2>After launch</h2>
               <OfferBox
                 lines={offerLines(fill(draft.after_lines))}
+                note={fill(draft.after_note)}
                 button={fill(draft.after_button)}
+                buttonNote={fill(draft.after_button_note)}
                 smallPrint={fill(draft.after_small_print)}
                 termsUrl="/terms"
               />

@@ -7014,24 +7014,78 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   color: var(--text);
 }
 
-.offer-box-lines {
+.offer-box-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 0;
+  gap: 14px;
+  width: 100%;
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.offer-box-lines li {
-  color: var(--text-2);
+.offer-box-rows li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  column-gap: 12px;
+  align-items: start;
+}
+
+.offer-box-tick {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--accent-pill);
+  color: var(--accent-text);
+}
+
+.offer-box-row-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.offer-box-lead {
+  color: var(--text);
   font-size: var(--font-size-15);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.offer-box-detail {
+  color: var(--text-2);
+  font-size: var(--font-size-14);
   line-height: 1.45;
+}
+
+.offer-box-note {
+  width: 100%;
+  margin: 2px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  line-height: 1.5;
+}
+
+.offer-box-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 2px;
+}
+
+.offer-box-button-note {
+  color: var(--text-2);
+  font-size: var(--font-size-14);
 }
 
 .offer-box-button {
   min-height: 42px;
-  margin-top: 4px;
   padding: 10px 22px;
   border-radius: var(--radius-pill);
   background: var(--main-button);

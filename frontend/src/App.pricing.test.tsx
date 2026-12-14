@@ -16,6 +16,8 @@ const NOW = "2026-12-11T10:00:00Z";
 const OFFER: ShopOffer = {
   kind: "card",
   lines: ["First 20 shops:", "You are not charged today."],
+  note: "",
+  button_note: "",
   button: "Add your card",
   small_print: "By adding your card you agree to the {terms}.",
   terms_url: "/terms",

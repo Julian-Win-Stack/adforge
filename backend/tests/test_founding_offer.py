@@ -19,14 +19,17 @@ STARTING_TERMS = (
     (Path(__file__).parent.parent / "accounts" / "starting_terms.md").read_text().rstrip("\n")
 )
 
+# The box Julian approved on Dec 13 2026: a headline, then rows of "lead | detail".
 APPROVED_LINES = [
-    "Founding shop offer. First 20 shops only.",
-    "30 video ads a month. Free until launch day.",
-    "Then one payment of $20 for your first month. No subscription.",
-    "Fix it until it's right. Fixes are free and never use up your 30.",
-    "One video from a creator costs $150 or more. This is 30 for $20.",
-    "30 finished ads. No credits to count. Yours to keep and run anywhere.",
-    "You are not charged today. Your card is charged $20 once, on the day AdForge launches.",
+    "First 20 shops:",
+    "30 free video ads now | Free until the day we launch, in a few weeks. Need more before"
+    " then? Ask us and we add more, free.",
+    "Then $20, one time | You pay $20 once, on the day we launch, and get 30 more ads. No"
+    " subscription. We never charge you again unless you say OK.",
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
+    " and the fixes don't use up your limit.",
+    "Money back for 14 days | We email you on the day we launch and charge your card. Not"
+    " happy? Email us within 14 days and you get your $20 back.",
 ]
 
 
@@ -65,7 +68,13 @@ def test_a_fresh_database_has_the_starting_offer_and_terms_version_1() -> None:
     assert (settings["ads_a_month"], settings["price"], settings["spots"]) == (30, 20, 20)
     assert [filled(line) for line in settings["before_lines"].split("\n")] == APPROVED_LINES
     assert settings["before_button"] == "Add your card"
-    assert settings["before_small_print"] == "By adding your card you agree to the {terms}."
+    assert filled(settings["before_small_print"]) == (
+        "Your card is charged $20 once, on the day AdForge launches, and never again without"
+        " your OK. By adding your card you agree to the {terms}."
+    )
+    assert filled(settings["before_note"]).startswith("Why so cheap? A single video")
+    assert settings["before_button_note"] == "You are not charged today."
+    assert settings["after_button_note"] == ""
     assert settings["after_button"] == "Pay {price}"
     assert settings["receipt_subject"] == "Your AdForge receipt"
     assert settings["terms"] == STARTING_TERMS
@@ -107,7 +116,7 @@ def test_a_new_price_fills_every_price_in_the_boxes_and_the_terms() -> None:
     settings = read(client)["settings"]
     assert settings["after_button"] == "Pay {price}"  # the text itself is untouched
     assert filled(settings["after_button"]) == "Pay $25"
-    assert "This is 30 for $25." in filled(settings["before_lines"])
+    assert "Then $25, one time |" in filled(settings["before_lines"])
     terms = public_terms()["text"]
     assert "a single payment of $25 (the" in terms
     assert "{price}" not in terms and "$20" not in terms
@@ -155,6 +164,19 @@ def test_a_text_box_cannot_be_left_empty() -> None:
 
     assert refused.status_code == 400
     assert "Button before launch" in refused.json()["detail"]
+
+
+def test_the_quiet_note_and_the_words_beside_the_button_may_be_left_empty() -> None:
+    client = staff()
+
+    assert save(client, before_note="  ", after_button_note="").status_code == 200
+
+    settings = read(client)["settings"]
+    assert (settings["before_note"], settings["after_button_note"]) == ("", "")
+    refused = save(client, after_note="Only {spotz} shops.")
+    assert refused.status_code == 400
+    assert refused.json()["field"] == "after_note"
+    assert "Quiet line after launch" in refused.json()["detail"]
 
 
 def test_a_changed_terms_text_makes_a_new_version_and_keeps_the_old_one() -> None:
