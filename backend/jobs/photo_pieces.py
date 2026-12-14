@@ -53,7 +53,12 @@ INSTRUCTIONS = (
     "a short plain name; its box as shares of the photo's width and height (0 to 1, tight "
     "around the whole thing with every part of it, such as a board's wood and its resin, a "
     "jar's lid, a ring's whole band); and whether it is the product the shop sells, named in "
-    "product_name, or part of it."
+    "product_name, or part of it. For each thing also covered_by: what covers part of this "
+    "thing in the photo and where on it, in a few words, such as 'a hand over its top right "
+    "corner'. Only something that is not the product does (a hand, fingers, a prop, food lying "
+    "on it), hiding a part of this thing's outside that a shot would show. Empty when all of it "
+    "is seen, when only another item of the product or the product's own part (a cord, a tag, "
+    "a lid) is in front of it, and for what sits inside a package and is seen through it."
 )
 
 
@@ -70,6 +75,7 @@ class _Thing(BaseModel):
     name: str
     is_the_product: bool
     box: _Box
+    covered_by: str
 
 
 class _Things(BaseModel):
@@ -85,13 +91,16 @@ class _SplitHandoff(Handoff):
 @dataclass(frozen=True)
 class Piece:
     """One separate thing in a photo: its number (from 1), name, whether it is the product,
-    its mask's key (0/255, the photo's size, upright) and box (shares)."""
+    its mask's key (0/255, the photo's size, upright), box (shares) and what covers part of it
+    in the photo (empty when all of it is seen; a photo split before this was asked reads
+    empty)."""
 
     number: int
     name: str
     product: bool
     mask: str
     box: tuple[float, float, float, float]
+    covered_by: str = ""
 
 
 def _sha24(data: bytes) -> str:
@@ -196,6 +205,7 @@ def split(job: Job, photo: str, number: int) -> list[Piece]:
                     (columns[-1] + 1) / width,
                     (rows[-1] + 1) / height,
                 ),
+                covered_by=" ".join(thing.covered_by.split())[:120],
             )
         )
     kept_key = _kept_key(photo)
@@ -219,6 +229,19 @@ def words(pieces: list[Piece]) -> str:
     if len(lettered) < 2:
         return ""
     return "Pieces: " + ", ".join(f"{letter}) {p.name}" for letter, p in lettered) + "."
+
+
+def covered(pieces: list[Piece]) -> str:
+    """For every product piece something covers in the photo, what that means for a shot, built
+    by code: the covered part is not in the photo, so the paste leaves it missing."""
+    return " ".join(
+        f"In the photo {p.covered_by[:1].lower()}{p.covered_by[1:].rstrip('.')} of {p.name}, "
+        "so that part is missing from it: "
+        "it looks whole only in a shot that covers the same spot again (a hand there); "
+        "elsewhere that part shows as missing."
+        for p in pieces
+        if p.product and p.covered_by.strip()
+    )
 
 
 def chosen(pieces: list[Piece], named: list[str]) -> tuple[list[tuple[str, Piece]], list[str]]:
