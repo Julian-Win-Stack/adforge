@@ -68,6 +68,16 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   made from the real product held it in 8 of 10, not 10 of 10. A product used, bent, worn as
   cloth or held in a closed hand stays drawn. (Spec #1640, ADR 0035, 2026-12-13.)
 
+- **With the naming call down, a hand fix is paid for and thrown away.** What lies on a
+  pasted product is named by a vision model (`name_things_on_product`). When that call fails
+  before the paste, a scene where a drawn hand comes to the product still runs the hand fix
+  (`fix_hand_on_product`); if naming fails again on the fix's answer, the fix is not kept and
+  the plain paste stands. The fix is not skipped on purpose: the gateway already retries each
+  call, the second naming call can succeed where the first failed, and a skip would be one more
+  branch for a path nobody has measured. How often the naming call fails is not measured; the
+  `on_product_not_seen` and `hand_fix_not_kept` notices count it. (Spec #1688 part 17.5,
+  2026-12-14.)
+
 - **A checked take can still have findings.** The Producer can keep an imperfect clip and
   report the finding with the clean seconds. Each direct run has six starting pictures,
   six end pictures and up to four filmed tries. [H3 limits](h3-limits.md)

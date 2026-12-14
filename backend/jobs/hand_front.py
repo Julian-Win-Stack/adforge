@@ -24,8 +24,6 @@ products.
 import io
 import time
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
 from dataclasses import dataclass
 
 import cv2
@@ -37,6 +35,7 @@ from pydantic import BaseModel, ConfigDict
 from adforge import file_store
 from gateway import gateway
 from gateway.types import Handoff, Image
+from jobs import threads
 from jobs.models import Job
 
 from .real_paste import Floats, Pixels, as_picture
@@ -189,31 +188,49 @@ def things_mask(
     gains every answer, so the same picture is never asked for the same words twice."""
     seen = {} if seen is None else seen
     asked = [name for name in names if name not in seen]
-    for name, mask in zip(asked, _traced(job, picture, asked), strict=True):
-        seen[name] = mask
+    traced = _traced(job, picture, asked)
+    # What was traced is kept before a failure is raised: it is never asked again.
+    for name, mask in zip(asked, traced, strict=True):
+        if not isinstance(mask, Exception):
+            seen[name] = mask
+    for mask in traced:
+        if isinstance(mask, Exception):
+            raise mask
     total = np.zeros(picture.shape[:2], np.uint8)
     for name in names:
         total = np.maximum(total, seen[name])
-    if not total.any():
-        return total
-    return np.asarray(cv2.dilate(total, _square(GROW)), np.uint8)
+    return grown(total) if total.any() else total
 
 
-def _traced(job: Job | None, picture: Pixels, names: Sequence[str]) -> list[Pixels]:
-    """`seen_mask` for each name, up to TRACED_AT_ONCE at a time, in order."""
-    if len(names) < 2 or connection.in_atomic_block:
-        # A caller holding an open transaction needs its own connection to see its writes.
-        return [seen_mask(job, picture, name) for name in names]
+def hand_seen(job: Job | None, picture: Pixels, seen: dict[str, Pixels]) -> Pixels:
+    """0/255: the drawn hands SAM 3 sees in `picture`, asked once per picture (`seen`)."""
+    if HAND not in seen:
+        seen[HAND] = seen_mask(job, picture, HAND)
+    return seen[HAND]
 
-    def trace(name: str) -> Pixels:
+
+def _traced(job: Job | None, picture: Pixels, names: Sequence[str]) -> list[Pixels | Exception]:
+    """`seen_mask` for each name, up to TRACED_AT_ONCE at a time, in order; a failed trace
+    gives its error. A pause stops the step."""
+    from agents.pause import StoppedByPause
+
+    def trace(name: str) -> Pixels | Exception:
         try:
             return seen_mask(job, picture, name)
-        finally:
-            connection.close()
+        except StoppedByPause:
+            raise
+        except Exception as error:  # Raised by the caller, after the others are kept.
+            return error
 
-    with ThreadPoolExecutor(max_workers=min(TRACED_AT_ONCE, len(names))) as pool:
-        asked = [pool.submit(copy_context().run, trace, name) for name in names]
-        return [each.result() for each in asked]
+    if len(names) < 2 or connection.in_atomic_block:
+        # A caller holding an open transaction needs its own connection to see its writes.
+        return [trace(name) for name in names]
+    return threads.each_in_its_thread(min(TRACED_AT_ONCE, len(names)), trace, names)
+
+
+def grown(mask: Pixels) -> Pixels:
+    """`mask` (0/255) grown by a GROW x GROW square."""
+    return np.asarray(cv2.dilate(mask, _square(GROW)), np.uint8)
 
 
 def _jpeg(picture: PIL.Image.Image, name: str) -> str:
@@ -230,10 +247,7 @@ def hand_at_product(
     place = np.asarray(near > 127, np.uint8)
     if not place.any():
         return None
-    seen = {} if seen is None else seen
-    if HAND not in seen:
-        seen[HAND] = seen_mask(job, scene, HAND)
-    hands = seen[HAND]
+    hands = hand_seen(job, scene, {} if seen is None else seen)
     if not hands.any():
         return None
     reach = max(3, int(NEAR_SHARE * _longest_side(place)))
@@ -314,14 +328,13 @@ def fix_hand(
         on_it = things_mask(job, edited, names, seen)
         # The redrawn hand (its arm may move) stays wherever it is, also at the product's
         # edge: always asked, also when the vision model names no hand.
-        if HAND not in seen:
-            seen[HAND] = seen_mask(job, edited, HAND)
+        hand = hand_seen(job, edited, seen)
     except StoppedByPause:
         raise
     except Exception as error:  # The pasted picture stands.
         return f"code couldn't look for what lies on the product ({type(error).__name__}: {error})"
-    if seen[HAND].any():
-        on_it = np.maximum(on_it, np.asarray(cv2.dilate(seen[HAND], _square(GROW)), np.uint8))
+    if hand.any():
+        on_it = np.maximum(on_it, grown(hand))
     keep = product.copy()
     keep[on_it > 0] = 0
     alpha = (cv2.GaussianBlur(keep, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]

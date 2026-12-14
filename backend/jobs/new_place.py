@@ -372,7 +372,7 @@ def make(
                     Message.Level.INFO,
                     scene=scene_number,
                 )
-        if looked.hands.any():
+        if looked.on_it.any():
             place = (
                 looked.near
                 if matrix is None or solid is None
@@ -383,7 +383,7 @@ def make(
                     np.uint8,
                 )
             )
-            on_top = np.where(place > 127, looked.hands, 0).astype(np.uint8)
+            on_top = np.where(place > 127, looked.on_it, 0).astype(np.uint8)
             if on_top.any():
                 pixels = hand_front.put_back(pixels, bgr(drawn), on_top)
                 trail.append(
@@ -913,12 +913,13 @@ def _guarded[T](job: Job | None, step: str, seam: Callable[[], T]) -> T | str:
 @dataclass(frozen=True)
 class _OnProduct:
     """What the drawing has on the product before the paste: `near`, the body laid where the
-    photo was laid (0/255, frame pixels); `hands`, whatever lies on it or is held in front of it
-    (0/255, the name is historical), not yet cut to where the product ends up; `near_hand`,
+    photo was laid (0/255, frame pixels); `on_it`, whatever lies on it or is held in front of it
+    (0/255; spec #1688 part 17 calls it `hands`), not yet cut to where the product ends up;
+    `near_hand`,
     whether a drawn hand comes to it; and the log's words."""
 
     near: Pixels
-    hands: Pixels
+    on_it: Pixels
     near_hand: bool
     trail: tuple[str, ...]
 
@@ -955,10 +956,10 @@ def _on_product(
         trail.append(hand_front.said_named(names))
         return hand_front.things_mask(job, scene, names, seen)
 
-    hands, failed = _looked(job, scene_number, named)
-    hands = nothing if hands is None else hands
+    found, failed = _looked(job, scene_number, named)
+    on_it = nothing if found is None else found
     if no_people:
-        return _OnProduct(near, hands, False, tuple(trail))
+        return _OnProduct(near, on_it, False, tuple(trail))
     # A failure is said once: a second one here is only logged.
     hand, _ = _looked(
         job,
@@ -967,10 +968,12 @@ def _on_product(
         say=not failed,
     )
     if hand is None:
-        return _OnProduct(near, hands, False, (*trail, "no drawn hand at the product"))
-    grown = np.asarray(cv2.dilate(hand, np.ones((hand_front.GROW,) * 2, np.uint8)), np.uint8)
+        return _OnProduct(near, on_it, False, (*trail, "no drawn hand at the product"))
     return _OnProduct(
-        near, np.maximum(hands, grown), True, (*trail, "a drawn hand comes to the product")
+        near,
+        np.maximum(on_it, hand_front.grown(hand)),
+        True,
+        (*trail, "a drawn hand comes to the product"),
     )
 
 

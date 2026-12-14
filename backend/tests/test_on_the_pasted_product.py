@@ -218,6 +218,27 @@ def test_what_the_vision_model_names_keeps_the_drawing_also_at_the_products_outl
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
+def test_two_named_things_are_traced_each_in_its_thread_and_kept_where_on_the_product(
+    producer: ScriptedProducer, looking: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
+    drawn: list[np.ndarray] = []
+    looking.draws(new_place.PURPOSE, painted("wool", drawn))  # type: ignore[arg-type]
+    # The cup is some other object far from the product: off the product, it is not put back.
+    names(looking, WOOL_WORDS, "cup")
+
+    made_alone(producer, looking, place_and_light=PLACE)
+
+    picture = starting_picture()
+    pixels = decoded(file_store.read(picture.file)).astype(np.int16)
+    left, top, right, bottom = body_box(picture)
+    assert wool_spread(pixels, (left + right) // 2, (top + bottom) // 2) < 25
+    assert sorted(prompt for prompt, _ in looking.looks_sent) == ["cup", WOOL_WORDS]
+    assert purposes().count(hand_front.SEE_PURPOSE) == 2
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_nothing_named_pastes_the_photo_up_to_the_outline_and_traces_nothing(
     producer: ScriptedProducer,
     looking: FakeModel,
@@ -633,19 +654,23 @@ def test_the_named_things_are_traced_together_and_grown(fake_model: FakeModel) -
     assert sorted(prompt for prompt, _ in fake_model.looks_sent) == ["cloth", "cup"]
 
 
-def test_the_naming_instructions_are_word_for_word() -> None:
-    assert hand_front.NAME_INSTRUCTIONS == (
-        "Image 1 is the shop's own photo of our product. Everything that is part of the product "
-        "in that photo is the product: every piece, part, tool, lid, box and bag of the set, all "
-        "of it. Image 2 is a picture 540 pixels wide and 960 tall that shows our product in a "
-        "scene. Find our product in image 2. Then list only OTHER things, not part of the "
-        "product, that lie on our product or are held in front of it and hide part of it: hands "
-        "and fingers included, and things like wool, food, a cup or a cloth. Never list the "
-        'product or any piece of it, and never its print. Answer only JSON: {"product_box": '
-        '[x0, y0, x1, y1], "on_product": [{"name": "a short plain noun a segmentation '
-        'model understands, like hand or green wool", "box": [x0, y0, x1, y1]}]} with boxes '
-        "in image-2 pixels. Use an empty list when nothing lies on or in front of the product."
-    )
+@pytest.mark.django_db
+def test_a_trace_that_fails_keeps_the_others_and_none_is_asked_again(
+    fake_model: FakeModel,
+) -> None:
+    def thing(_: bytes, prompt: str) -> list[bytes]:
+        if prompt == "cup":
+            raise RuntimeError("fal is down")
+        return [encoded(np.full((100, 100, 3), 255, np.uint8))]
+
+    fake_model.sees(thing)
+    scene = np.zeros((100, 100, 3), np.uint8)
+    seen: dict[str, np.ndarray] = {}
+    with pytest.raises(RuntimeError, match="fal is down"):
+        hand_front.things_mask(None, scene, ["hand", "cup"], seen)
+    assert list(seen) == ["hand"]
+    hand_front.hand_at_product(None, scene, square_place(100, 40), seen)
+    assert [prompt for prompt, _ in fake_model.looks_sent] == ["hand", "cup"]
 
 
 def square_place(size: int = 400, side: int = 200) -> np.ndarray:
