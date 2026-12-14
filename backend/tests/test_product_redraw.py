@@ -13,6 +13,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import product_shots
 from agents.scene_agent import product_redraw
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
@@ -24,7 +25,7 @@ from jobs import as_the_product, cut_and_send, notices, product_guides, product_
 from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, LOOK_WRITTEN, HeldSteps, handoffs, recorded
-from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
+from .test_draw_product_shots import drawn, shots, six_scenes, touched  # noqa: F401
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_pause import pause
 from .test_producer_broll import calling, checked, run  # noqa: F401
@@ -120,6 +121,7 @@ def drawing(fake_model: FakeModel) -> None:
     fake_model.draws(DRAW_PURPOSE, patterned(WIDTH, HEIGHT))
     fake_model.draws("make_end_picture", patterned(WIDTH, HEIGHT))
     fake_model.draws("draw_product_shot", patterned(WIDTH, HEIGHT))
+    fake_model.draws("draw_product_shot_add", patterned(WIDTH, HEIGHT))
     fake_model.draws(product_redraw.PURPOSE, blue)
     boxes(fake_model, DRAWN_BOX, same_size())
 
@@ -336,11 +338,15 @@ def test_a_flagged_product_shot_is_redrawn(
 ) -> None:
     fake_model.respond("check_scene_picture", FLAGGED, PICTURE_PASSES)
 
-    drawn(fake_model, say, steps, shots(1))
+    drawn(fake_model, say, steps, touched("A hand holds the mug by its handle."))
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    # The check and the redraw act on the add call's picture, not the bare one.
+    [added] = ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE)
+    assert isinstance(added.output, dict)
     [request] = handoffs(product_redraw.PURPOSE)
     record = redraw_record(picture)
+    assert record["first_file"] == added.output["file"]
     assert record["patch"] == request["pictures"][0]
     assert picture.file == record["file"]
     assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES}

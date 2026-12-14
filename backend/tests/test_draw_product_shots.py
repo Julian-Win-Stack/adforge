@@ -1,27 +1,28 @@
-"""draw_product_shots (#1559): an ad's product shots drawn first together in one wide guide
-picture, then each at full size from the real photo first and its panel second, plus the look
-line. A bad shot is redone alone from its same panel. Outside services faked."""
+"""draw_product_shots (#1559, spec #1688 part 16): an ad's product shots, each drawn alone at
+full size with the product bare and whole, then what touches it added in a second picture edit,
+plus the look line; no wide guide picture. A bad shot is redone alone. Outside services faked."""
 
-import io
 from collections.abc import Callable
 from typing import Any
 
-import PIL.Image
 import pytest
 from django.db.models import F
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import one_agent_scenes, product_shots
+from agents import one_agent_scenes, product_shots, tasks
+from agents.loop import Refused
 from agents.models import ToolCall
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
+from agents.scene_agent import page_views
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
+from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, StepFinished, UnusableReply
-from jobs import product_look
+from jobs import notices, product_look
 from jobs.as_the_product import LINE as PRODUCT_LINE
 from jobs.library import PagePhoto, PictureLabel, Side, add_to_library
 from jobs.models import (
@@ -34,7 +35,15 @@ from jobs.models import (
     SceneStep,
 )
 
-from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, results_of
+from .conftest import (
+    MUG_FRONT,
+    MUG_SIDE,
+    HeldSteps,
+    WorkerStopped,
+    handoffs,
+    recorded,
+    results_of,
+)
 from .test_one_agent_film import film
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -83,6 +92,7 @@ def shot(scene: int, **details: Any) -> dict[str, Any]:
         "description": f"Shot {scene}: the mug alone on the sill, close, handle to the right.",
         "real_size": SIZE,
         "product_words": NONE_IN_VIEW,
+        "on_product": "nothing",
         **details,
     }
 
@@ -130,100 +140,183 @@ def form(picture: ProducedItem) -> dict[str, Any]:
     return dict(sent_record(picture)["form"])
 
 
-def wide_of(width: int, height: int) -> Callable[[Any], bytes]:
-    def drawing(_pictures: Any) -> bytes:
-        made = io.BytesIO()
-        PIL.Image.new("RGB", (width, height), (200, 10, 10)).save(made, format="PNG")
-        return made.getvalue()
-
-    return drawing
+def bare_key(picture: ProducedItem) -> str:
+    return str(form(picture)["bare_first"]["bare_key"])
 
 
-def size_of(key: str) -> tuple[int, int]:
-    with PIL.Image.open(io.BytesIO(file_store.read(key))) as picture:
-        return picture.size
+HAND = "A hand holds the mug by its handle."
+LEMON = "A slice of lemon rests on the rim."
 
 
-# --- One call: one wide guide picture, then each shot at full size ----------------------------
-
-
-@pytest.mark.usefixtures("six_scenes")
-def test_four_shots_draw_one_wide_guide_then_four_checked_full_size_starting_pictures(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    drawn(fake_model, say, steps, shots(1, 2, 3, 4))
-
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == ["3840x1712"]
-    assert sizes(fake_model, product_shots.SHOT_PURPOSE) == ["1152x2048"] * 4
-    pictures = starting_pictures()
-    assert sorted(pictures) == [1, 2, 3, 4]
-    assert len(handoffs("check_scene_picture")) == 4
-    [wide] = handoffs(product_shots.WIDE_PURPOSE)
-    wide_key = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).values_list(
-        "sent__form__wide__key", flat=True
-    )
-    assert set(wide_key) == {
-        product_shots.drawn_wide(wide["details"]["group"]),
+def touched(*on: str) -> tuple[str, dict[str, Any]]:
+    """Shots 1, 2, ... with these on_product words."""
+    return "draw_product_shots", {
+        "people_place_light": PEOPLE,
+        "shots": [shot(scene, on_product=words) for scene, words in enumerate(on, 1)],
     }
-    assert all(item.file not in set(wide_key) for item in pictures.values())
-    assert not LibraryItem.objects.filter(file__in=set(wide_key)).exists()
-    assert wide["details"]["scenes"] == [1, 2, 3, 4]
-    assert PEOPLE in wide["prompt"]
+
+
+# --- One call: each shot bare first, then what touches it added -------------------------------
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_each_full_size_shot_sends_the_real_photo_first_and_its_uncut_panel_second(
+def test_each_shot_is_drawn_bare_then_what_touches_it_is_added_with_no_wide_picture(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
-    fake_model.draws(product_shots.WIDE_PURPOSE, wide_of(400, 300))
-    drawn(fake_model, say, steps, shots(1, 2, 3, 4))
+    drawn(fake_model, say, steps, touched(HAND, "nothing", LEMON))
+
+    assert {purpose for purpose, _ in fake_model.edits_asked} == {
+        product_shots.SHOT_PURPOSE,
+        product_shots.ADD_PURPOSE,
+    }
+    firsts = handoffs(product_shots.SHOT_PURPOSE)
+    assert sizes(fake_model, product_shots.SHOT_PURPOSE) == ["1152x2048"] * 3
+    for request in firsts:
+        assert product_shots.BARE_LINE in request["prompt"].splitlines()
+        assert "guide for this shot" not in request["prompt"]
+        assert HAND not in request["prompt"] and LEMON not in request["prompt"]
+        assert set(request["details"]) >= {"group", "scene"}
+        assert not {"panel_key", "wide_key", "panel_index"} & set(request["details"])
+    assert len({request["details"]["group"] for request in firsts}) == 1
+    adds = handoffs(product_shots.ADD_PURPOSE)
+    assert [add["details"]["scene"] for add in adds] == [1, 3]
+    real = [LibraryItem.objects.get(number=1).file]
+    look = product_look.DRAWING_LINE.format(look=Product.objects.get().product_look)
+    pictures = starting_pictures()
+    assert sorted(pictures) == [1, 2, 3]
+    assert len(handoffs("check_scene_picture")) == 3
+    for add, words in zip(adds, (HAND, LEMON), strict=True):
+        scene = add["details"]["scene"]
+        assert add["pictures"][0] == add["details"]["bare_key"] == bare_key(pictures[scene])
+        assert add["pictures"][1:] == real
+        assert 1 <= len(add["pictures"][1:]) <= product_shots.ADD_PHOTOS
+        lines = add["prompt"].splitlines()
+        assert lines[0] == product_shots.ADD_KEEP_LINE
+        assert lines[1] == f"Add only this: {words}"
+        assert lines[2] == product_shots.ADD_PHOTO_LINE.format(number=2)
+        assert add["prompt"].rstrip().endswith(f"{look}\n{PRODUCT_DESIGN_LINE}")
+        assert add["details"]["group"] == firsts[0]["details"]["group"]
+        assert pictures[scene].file != bare_key(pictures[scene])
+        assert form(pictures[scene])["bare_first"]["on_product"] == words
+    assert pictures[2].file == bare_key(pictures[2])
+    assert form(pictures[2])["bare_first"]["on_product"] == "nothing"
+    for picture in pictures.values():
+        sent = {photo["file"] for photo in sent_record(picture)["photos"]}
+        assert bare_key(picture) not in sent
+        assert set(form(picture)["wide"]) == {"group", "index", "redo_change"}
+    # The saved request holds call 1's words, then call 2's.
+    first_saved = pictures[1].text
+    assert (
+        first_saved == f"{firsts[0]['prompt']}\n\n{product_shots.THEN_EDITED}\n{adds[0]['prompt']}"
+    )
+    assert pictures[2].text == firsts[1]["prompt"]
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_call_one_sends_the_product_photos_then_the_owners_photo_with_no_panel_between(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    Scene.objects.filter(number=1).update(scene_pictures=[{"number": 2, "for": "content"}])
+    drawn(fake_model, say, steps, shots(1, 2))
 
     look = product_look.DRAWING_LINE.format(look=Product.objects.get().product_look)
     real = LibraryItem.objects.get(number=1).file
-    for index, request in enumerate(handoffs(product_shots.SHOT_PURPOSE)):
-        first, panel, *_ = request["pictures"]
-        assert first == real
-        width, height = size_of(panel)
-        assert height == 300 and 90 <= width <= 100
-        lines = request["prompt"].splitlines()
-        assert lines[0].startswith("Image 1:") and PRODUCT_LINE in lines[0]
-        assert lines[1] == product_shots.PANEL_LINE.format(number=2)
-        assert request["prompt"].rstrip().endswith(f"{look}\n{PRODUCT_DESIGN_LINE}")
-        assert request["details"]["panel_index"] == index
-    pictures = starting_pictures()
-    assert [form(pictures[n])["wide"]["index"] for n in (1, 2, 3, 4)] == [0, 1, 2, 3]
-    assert {form(pictures[n])["wide"]["panels"] for n in (1, 2, 3, 4)} == {4}
-    # The panel is kept in the picture's form, never among its sent photos.
-    for picture in pictures.values():
-        assert form(picture)["wide"]["panel_key"] not in {
-            photo["file"] for photo in sent_record(picture)["photos"]
-        }
+    side = LibraryItem.objects.get(number=2).file
+    first, second = handoffs(product_shots.SHOT_PURPOSE)
+    assert first["pictures"][:2] == [real, side]
+    lines = first["prompt"].splitlines()
+    assert lines[0].startswith("Image 1:") and PRODUCT_LINE in lines[0]
+    assert lines[1].startswith("Image 2:")
+    words = lines[2:]
+    assert words[0] == "Draw this one shot as one complete, sharp vertical phone photo."
+    assert words[1] == f"People, place and light: {PEOPLE}"
+    assert words[2].startswith("This shot: Shot 1:")
+    assert words[3] == product_shots.BARE_LINE
+    assert words[4] == f"Real size in this shot: {SIZE}"
+    assert first["prompt"].rstrip().endswith(f"{look}\n{PRODUCT_DESIGN_LINE}")
+    assert side not in second["pictures"]
+    assert not handoffs(product_shots.ADD_PURPOSE)
+    assert side in {photo["file"] for photo in sent_record(starting_pictures()[1])["photos"]}
 
 
-@pytest.mark.parametrize(("count", "size"), [(2, "2304x2048"), (3, "3456x2048")])
+@pytest.mark.parametrize(("most", "drawn_ok"), [(2, True), (1, False)])
 @pytest.mark.usefixtures("six_scenes")
-def test_two_and_three_shots_draw_a_wide_picture_of_their_own_size(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, count: int, size: str
+def test_the_reference_limit_counts_no_panel(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+    most: int,
+    drawn_ok: bool,
 ) -> None:
-    drawn(fake_model, say, steps, shots(*range(1, count + 1)))
+    """One product photo and the owner's photo are two references: at a limit of two they fit
+    (with the panel they were three), at one the call is refused with the line."""
+    monkeypatch.setattr(page_views, "MOST_PICTURES", most)
+    Scene.objects.filter(number=1).update(scene_pictures=[{"number": 2, "for": "content"}])
+    drawn(fake_model, say, steps, shots(1))
 
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == [size]
-    assert len(starting_pictures()) == count
+    if drawn_ok:
+        assert sorted(starting_pictures()) == [1]
+        return
+    assert not handoffs(product_shots.SHOT_PURPOSE)
+    assert (
+        "The picture model takes at most 1 reference photos"
+        in (results_of("draw_product_shots")[-1])
+    )
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_six_shots_draw_two_wide_pictures_the_second_guided_by_the_first(
+def test_six_shots_are_one_group_each_drawn_on_its_own(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     drawn(fake_model, say, steps, shots(1, 2, 3, 4, 5, 6))
 
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == ["3840x1712", "2304x2048"]
-    first, second = handoffs(product_shots.WIDE_PURPOSE)
-    first_key = product_shots.drawn_wide(first["details"]["group"])
-    assert second["pictures"][-1] == first_key
-    assert product_shots.GUIDE_LINE.format(number=len(second["pictures"])) in second["prompt"]
-    assert first_key not in first["pictures"]
-    assert sorted(starting_pictures()) == [1, 2, 3, 4, 5, 6]
+    firsts = handoffs(product_shots.SHOT_PURPOSE)
+    assert len(firsts) == 6
+    assert len({request["details"]["group"] for request in firsts}) == 1
+    pictures = starting_pictures()
+    assert sorted(pictures) == [1, 2, 3, 4, 5, 6]
+    assert [form(pictures[n])["wide"]["index"] for n in range(1, 7)] == [0, 1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        '"nothing"',
+        "'Nothing.'",
+        "\u201cnone\u201d.",
+        "\u2018n/a.\u2019",
+        '"Nothing touches it".',
+        "nothing",
+        "Nothing.",
+        "  NONE ",
+        "no",
+        "N/A",
+        "Nothing touches it.",
+        "nothing on it",
+        "",
+    ],
+)
+def test_nothing_on_the_product_makes_no_second_call(words: str) -> None:
+    assert not product_shots.adds_on_product(words)
+
+
+@pytest.mark.parametrize(
+    "words", [HAND, "Nothing touches the box. A hand holds a slice.", "nothing..", "a lid"]
+)
+def test_anything_else_on_the_product_is_added(words: str) -> None:
+    assert product_shots.adds_on_product(words)
+
+
+@pytest.mark.parametrize("words", ["Nothing.", "none", "N/A", '"nothing"'])
+@pytest.mark.usefixtures("six_scenes")
+def test_a_shot_with_nothing_on_the_product_is_drawn_in_one_call(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, words: str
+) -> None:
+    drawn(fake_model, say, steps, touched(words, "Nothing touches the box. A hand holds a slice."))
+
+    assert [add["details"]["scene"] for add in handoffs(product_shots.ADD_PURPOSE)] == [2]
+    assert sorted(starting_pictures()) == [1, 2]
 
 
 # --- The Producer gets each shot as a drawn picture -------------------------------------------
@@ -270,28 +363,157 @@ def test_the_producers_conversation_holds_only_its_own_call(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_a_redo_draws_only_that_shot_again_from_its_same_panel_with_the_change(
+def test_a_redo_draws_only_that_shot_again_bare_with_the_change_then_adds_again(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
-    drawn(fake_model, say, steps, shots(1, 2, 3))
+    drawn(fake_model, say, steps, touched("nothing", HAND, "nothing"))
     before = starting_pictures()
-    [first_two, *_] = handoffs(product_shots.SHOT_PURPOSE)[1:]
 
     drawn(fake_model, say, steps, redo((2, "Turn the handle to the left.")))
 
-    assert len(handoffs(product_shots.WIDE_PURPOSE)) == 1
     *_, again = handoffs(product_shots.SHOT_PURPOSE)
     assert len(handoffs(product_shots.SHOT_PURPOSE)) == 4
     assert again["details"]["scene"] == 2
-    assert again["pictures"][1] == first_two["pictures"][1]
-    assert "Turn the handle to the left." in again["prompt"]
-    assert (
-        product_shots.CHANGE_LINE.format(change="Turn the handle to the left.") in again["prompt"]
-    )
+    change = product_shots.REDO_CHANGE_LINE.format(change="Turn the handle to the left.")
+    assert change in again["prompt"].splitlines()
+    assert product_shots.BARE_LINE in again["prompt"]
+    first_add, second_add = handoffs(product_shots.ADD_PURPOSE)
     after = starting_pictures()
+    assert second_add["pictures"][0] == bare_key(after[2]) != first_add["pictures"][0]
+    assert f"Add only this: {HAND}" in second_add["prompt"]
     assert after[2].pk != before[2].pk
     assert form(after[2])["wide"]["redo_change"] == "Turn the handle to the left."
     assert after[1].pk == before[1].pk and after[3].pk == before[3].pk
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_redo_straight_after_the_call_is_not_refused_for_a_wide_picture(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.respond("produce", turn(calls=[shots(1, 2)]))
+    say("Draw the product shots.")
+    fake_model.respond("produce", turn(calls=[redo((1, "Lift it."))]))
+    say("Redo the first.")
+
+    *_, answer = results_of("draw_product_shots")
+    # Refused only because scene 1's first draw is still running, never for a wide picture.
+    assert "wide picture" not in answer and "isn't drawn yet" not in answer
+    assert "already has work in progress" in answer
+    steps.run_held()
+    drawn(fake_model, say, steps, redo((1, "Lift it.")))
+    assert results_of("draw_product_shots")[-1].startswith("Started scenes 1")
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_redo_naming_scenes_of_two_calls_is_refused(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, shots(1, 2))
+    drawn(fake_model, say, steps, shots(3))
+    drawn(fake_model, say, steps, redo((1, "Lift it."), (3, "Lift it.")))
+
+    *_, answer = results_of("draw_product_shots")
+    assert product_shots.NO_WIDE.format(scenes="1, 3") in answer
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 3
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_redo_of_a_shot_saved_before_the_box_draws_in_one_call(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, touched(HAND, HAND))
+    # As saved before on_product existed: the group's shots carry no such box.
+    for child in ToolCall.objects.filter(tool=product_shots.SHOT_TOOL):
+        for each in child.arguments["wide"]["shots"]:
+            each.pop("on_product")
+        child.save(update_fields=["arguments"])
+    adds = len(handoffs(product_shots.ADD_PURPOSE))
+
+    drawn(fake_model, say, steps, redo((2, "Lift it.")))
+
+    assert len(handoffs(product_shots.ADD_PURPOSE)) == adds
+    *_, again = handoffs(product_shots.SHOT_PURPOSE)
+    assert product_shots.BARE_LINE in again["prompt"]
+    picture = starting_pictures()[2]
+    assert picture.file == bare_key(picture)
+    assert form(picture)["bare_first"]["on_product"] == ""
+
+
+# --- Call 2 refused, or picked up after a restart ----------------------------------------------
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_an_add_call_the_safety_filter_refuses_refuses_the_shot_and_is_asked_once(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+) -> None:
+    fake_model.respond(product_shots.ADD_PURPOSE, BlockedBySafetyFilter("content_policy"))
+    drawn(fake_model, say, steps, touched(HAND))
+
+    [step] = SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL)
+    refused = product_shots.ADD_REFUSED.format(scene=1)
+    assert refused in step.result
+    assert not starting_pictures()
+    assert (
+        "problem",
+        notices.refused_by_the_filter(
+            "the scene's bare picture", "nothing was added to the product"
+        ),
+    ) in recorded(api, session_id)
+    assert len(handoffs(product_shots.ADD_PURPOSE)) == 1
+
+    # The step run again asks nothing again.
+    SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.RUNNING)
+    with pytest.raises(Refused) as again:
+        product_shots.draw_shot(SceneStep.objects.get(pk=step.pk))
+    assert str(again.value) == refused
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
+    assert len(handoffs(product_shots.ADD_PURPOSE)) == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_run_picked_up_after_call_one_asks_only_call_two(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_add = product_shots._add_on_product
+    stops = [WorkerStopped()]
+
+    def stopping(*arguments: Any) -> tuple[str, str]:
+        if stops:
+            raise stops.pop()
+        return real_add(*arguments)
+
+    monkeypatch.setattr(product_shots, "_add_on_product", stopping)
+    fake_model.respond("produce", turn(calls=[touched(HAND)]))
+    say("Draw the product shots.")
+    with pytest.raises(WorkerStopped):
+        steps.run_next()
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
+
+    tasks.carry_on_after_the_worker_starts()
+    steps.run_held()
+
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
+    assert len(handoffs(product_shots.ADD_PURPOSE)) == 1
+    picture = starting_pictures()[1]
+    assert picture.file != bare_key(picture)
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_one_draw_of_two_calls_counts_as_one_starting_picture_try(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, touched(HAND))
+
+    [step] = SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL)
+    run = step.tool_call.scene_run
+    assert run is not None and run.starting_pictures == 1
 
 
 # --- What is refused, with a plain line -------------------------------------------------------
@@ -313,7 +535,24 @@ def test_a_redo_draws_only_that_shot_again_from_its_same_panel_with_the_change(
         ({"people_place_light": PEOPLE, "shots": [shot(1, description=" "), shot(2)]}, "Scene 1"),
         ({"people_place_light": PEOPLE, "shots": [shot(1), shot(2, real_size="")]}, "Scene 2"),
         ({"people_place_light": PEOPLE, "shots": [shot(1), shot(1)]}, "once"),
-        ({"people_place_light": PEOPLE, "redo": [{"scene": 1, "change": "Lift it."}]}, "wide"),
+        (
+            {"people_place_light": PEOPLE, "redo": [{"scene": 1, "change": "Lift it."}]},
+            product_shots.NO_WIDE.format(scenes="1"),
+        ),
+        (
+            {
+                "people_place_light": PEOPLE,
+                "shots": [shot(1), shot(2, on_product="  "), shot(3)],
+            },
+            product_shots.BLANK_ON_PRODUCT.format(scene=2),
+        ),
+        (
+            {
+                "people_place_light": PEOPLE,
+                "shots": [shot(1), {k: v for k, v in shot(2).items() if k != "on_product"}],
+            },
+            product_shots.BLANK_ON_PRODUCT.format(scene=2),
+        ),
     ],
 )
 @pytest.mark.usefixtures("six_scenes")
@@ -331,21 +570,20 @@ def test_a_contradictory_or_blank_call_is_refused_with_a_plain_line(
     assert not steps.held
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
     assert not ToolCall.objects.filter(tool=product_shots.SHOT_TOOL).exists()
+    assert not fake_model.edits_asked
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_a_blank_change_and_a_redo_before_the_wide_picture_is_drawn_are_refused(
+def test_a_blank_change_is_refused(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     fake_model.respond("produce", turn(calls=[shots(1, 2)]))
     say("Draw the product shots.")
-    fake_model.respond("produce", turn(calls=[redo((1, " "))]), turn(calls=[redo((1, "Lift it."))]))
-    say("Redo the first.")
+    fake_model.respond("produce", turn(calls=[redo((1, " "))]))
     say("Redo the first.")
 
-    blank, not_drawn = results_of("draw_product_shots")[1:]
+    [blank] = results_of("draw_product_shots")[1:]
     assert "change" in blank
-    assert "isn't drawn yet" in not_drawn
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -384,10 +622,6 @@ def test_a_shot_naming_a_pieces_photo_sends_that_photo_as_the_product(
     assert second["pictures"][0] == side
     assert product_shots.PIECE_LINE.format(what="shot", number=2) in second["prompt"]
     assert side not in first["pictures"]
-    [wide] = handoffs(product_shots.WIDE_PURPOSE)
-    assert side in wide["pictures"]
-    assert "Panel 2 (from the left)" in wide["prompt"]
-    assert product_shots.PIECE_LINE.format(what="panel", number=2) in wide["prompt"]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -402,40 +636,10 @@ def test_with_a_failed_look_line_the_shots_are_drawn_without_it(
 
     assert Product.objects.get().product_look_status == product_look.FAILED
     start = product_look.DRAWING_LINE.split("{", 1)[0]
-    requests = [*handoffs(product_shots.WIDE_PURPOSE), *handoffs(product_shots.SHOT_PURPOSE)]
-    assert len(requests) == 3
+    requests = [*handoffs(product_shots.SHOT_PURPOSE), *handoffs(product_shots.ADD_PURPOSE)]
+    assert len(requests) == 2
     assert all(start not in each["prompt"] for each in requests)
     assert len(starting_pictures()) == 2
-
-
-@pytest.mark.usefixtures("six_scenes")
-def test_the_owners_photo_for_a_scene_goes_after_the_panel(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    Scene.objects.filter(number=1).update(scene_pictures=[{"number": 2, "for": "content"}])
-    drawn(fake_model, say, steps, shots(1, 2))
-
-    side = LibraryItem.objects.get(number=2).file
-    first, second = handoffs(product_shots.SHOT_PURPOSE)
-    assert first["pictures"][2] == side
-    assert first["prompt"].splitlines()[2].startswith("Image 3:")
-    assert side not in second["pictures"]
-    assert starting_pictures()[1].sent is not None
-
-
-@pytest.mark.usefixtures("six_scenes")
-def test_a_wide_picture_the_safety_filter_refuses_is_asked_once_for_its_shots(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    fake_model.respond(product_shots.WIDE_PURPOSE, BlockedBySafetyFilter("content_policy"))
-    drawn(fake_model, say, steps, shots(1, 2, 3, 4))
-
-    assert len(handoffs(product_shots.WIDE_PURPOSE)) == 1
-    assert not handoffs(product_shots.SHOT_PURPOSE)
-    failed = SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL)
-    assert failed.count() == 4
-    assert all(product_shots.WIDE_REFUSED in step.result for step in failed)
-    assert not starting_pictures()
 
 
 # --- What the Producer is told ----------------------------------------------------------------
@@ -446,47 +650,27 @@ def test_the_producer_has_the_tool_and_is_told_the_facts_with_their_reasons() ->
     told = " ".join(str(tools["draw_product_shots"].__doc__).split())
 
     assert "draw_product_shots" in MAKING_A_REPLAN
-    for fact in (
-        "keeps the people, clothes, room and light the same",
-        "a panel filmed as it is comes out soft",
-        "five or more",
-        "different places",
-        "draw_scene_picture",
-        "redo",
-    ):
-        assert fact in told, fact
+    assert told == " ".join(product_shots.TOLD.split())
+    assert "wide picture" not in told.replace("no wide guide picture", "")
 
 
-def test_the_api_gateway_asks_for_a_given_size(fake_model: FakeModel) -> None:
-    from gateway.gateway import edit_picture
-
-    key = file_store.save("x.png", MUG_FRONT)
-    edit_picture(
-        job=None, purpose=product_shots.WIDE_PURPOSE, prompt="p", pictures=[key], size="2304x2048"
+def test_the_catalog_has_the_add_call_and_no_wide_picture_purpose() -> None:
+    assert (
+        catalog.MODEL_FOR_PURPOSE[product_shots.ADD_PURPOSE]
+        == (catalog.MODEL_FOR_PURPOSE[product_shots.SHOT_PURPOSE])
     )
-
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == ["2304x2048"]
-    [handoff] = handoffs(product_shots.WIDE_PURPOSE)
-    assert handoff["size"] == "2304x2048"
+    assert catalog.MODEL_FOR_PURPOSE[product_shots.SHOT_PURPOSE] == "gpt-image-2.5-sunburst"
+    assert "draw_product_shots" not in catalog.MODEL_FOR_PURPOSE
 
 
-def test_a_wide_picture_has_the_size_for_its_number_of_shots() -> None:
-    assert [product_shots.wide_size(n) for n in (1, 2, 3, 4)] == [
-        "1152x2048",
-        "2304x2048",
-        "3456x2048",
-        "3840x1712",
-    ]
+@pytest.mark.usefixtures("six_scenes")
+def test_the_started_answer_says_the_product_is_drawn_bare(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, shots(1, 2))
 
-
-def test_a_panel_is_cut_without_the_dividing_line_and_not_enlarged() -> None:
-    made = io.BytesIO()
-    PIL.Image.new("RGB", (400, 300), (1, 2, 3)).save(made, format="PNG")
-    key = file_store.save("wide.png", made.getvalue())
-
-    cut = [size_of(product_shots.cut_panel(key, 4, index)) for index in range(4)]
-
-    assert all(height == 300 and 95 <= width < 100 for width, height in cut)
+    [answer] = results_of("draw_product_shots")
+    assert answer.startswith(product_shots.STARTED.format(scenes="1, 2"))
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -514,71 +698,17 @@ def test_a_pause_cancels_shots_not_yet_taken(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_one_shot_of_three_without_its_reason_refuses_the_whole_call_naming_that_scene(
+def test_shots_and_a_redo_whose_plan_names_a_photo_are_drawn_without_any_reason(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
 
     drawn(fake_model, say, steps, shots(1, 2, 3))
 
-    (answer,) = results_of("draw_product_shots")
-    assert answer.startswith(
-        "Refused: Scene 2's plan puts the shop's real product in from library photo 1. Make it "
-        "with use_shop_photo, library_item 1 and real_product_in_scene, or fill drawn_because "
-        "with why this picture is drawn instead."
-    )
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == []
-    assert not ToolCall.objects.filter(tool=product_shots.SHOT_TOOL).exists()
-
-    reason = "The shot sees the back of the mug."
-    drawn(
-        fake_model,
-        say,
-        steps,
-        (
-            "draw_product_shots",
-            {
-                "people_place_light": PEOPLE,
-                "shots": [shot(1), shot(2, drawn_because=reason), shot(3)],
-            },
-        ),
-    )
-
-    assert set(starting_pictures()) == {1, 2, 3}
-
-
-@pytest.mark.usefixtures("six_scenes")
-def test_a_redo_of_a_shot_whose_plan_names_a_photo_needs_its_reason_too(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    drawn(fake_model, say, steps, shots(1, 2, 3))
     before = starting_pictures()
-    Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
+    assert set(before) == {1, 2, 3}
 
     drawn(fake_model, say, steps, redo((2, "Turn the handle to the left.")))
-
-    *_, refused = results_of("draw_product_shots")
-    assert refused.startswith("Refused: Scene 2's plan puts the shop's real product in")
-    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 3
-
-    drawn(
-        fake_model,
-        say,
-        steps,
-        (
-            "draw_product_shots",
-            {
-                "people_place_light": PEOPLE,
-                "redo": [
-                    {
-                        "scene": 2,
-                        "change": "Turn the handle to the left.",
-                        "drawn_because": "The handle side is not in any photo.",
-                    }
-                ],
-            },
-        ),
-    )
 
     assert starting_pictures()[2].pk != before[2].pk
 

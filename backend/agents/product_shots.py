@@ -1,22 +1,24 @@
-"""draw_product_shots: an ad's product shots, first drawn together in one wide picture as a
-guide that keeps the people, clothes, room and light the same, then each drawn alone at full
-size from the shop's real photo first and its panel second, plus the look line (ADR 0031).
+"""draw_product_shots: an ad's product shots, each drawn alone at full size from the shop's real
+photos, the cast pictures and the Producer's words, with the product bare and whole first, then,
+when the shot's on_product names something, what touches, holds or lies on it added in a second
+picture edit that keeps the product as drawn (ADR 0037). No wide guide picture is drawn.
 
-The wide picture is never filmed, checked, cut into a starting picture or put in the library:
-a panel enlarged to the frame is soft. Each shot is code's own call (`SHOT_TOOL`, agent
-`PRODUCT_SHOT_AGENT`) with a starting-picture step of its scene, so it is checked, kept and
-given to the Producer as any drawn picture is; the call itself never enters the Producer's
-conversation, which holds only its one draw_product_shots call."""
+Each shot is code's own call (`SHOT_TOOL`, agent `PRODUCT_SHOT_AGENT`) with a starting-picture
+step of its scene, so it is checked, kept and given to the Producer as any drawn picture is; the
+call itself never enters the Producer's conversation, which holds only its one draw_product_shots
+call.
 
-import io
+Without a wide picture, what the words leave open (the table, loose props, the light) would
+drift from shot to shot, so every later shot of a call also sends the first shot's final picture
+to match those only, waiting for it while it is drawn (spec #1688 part 16.7)."""
+
+from time import monotonic, sleep
 from typing import Any, Literal
 
-import PIL.Image
 from django.db import transaction
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field
 
-from adforge import file_store
 from chat import picture_progress
 from gateway.gateway import EDIT_SIZE, edit_picture
 from gateway.models import ModelCall
@@ -25,14 +27,13 @@ from jobs import (
     as_the_product,
     cut_and_send,
     drawn_size,
-    job_locks,
     library_items,
     notices,
     product_guides,
     product_look,
     step_lines,
 )
-from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.scene_look import with_ad_look
 
 from . import one_agent_changes, one_agent_scenes
@@ -50,16 +51,17 @@ from .scene_agent.photos import SelectedPhoto
 from .scene_agent.picture_check import check
 from .scene_prompts import PRODUCT_DESIGN_LINE
 
-WIDE_PURPOSE = "draw_product_shots"
 SHOT_PURPOSE = "draw_product_shot"
+# The second call: what touches, holds or lies on the product added to its bare picture.
+ADD_PURPOSE = "draw_product_shot_add"
 SHOT_TOOL = one_agent_scenes.PRODUCT_SHOT_TOOL
-# Shots in one wide picture: four is the most whose panels keep a usable size.
-MOST_PANELS = 4
-# The share of a panel's width trimmed off each side, for the dividing white line.
-TRIM = 0.012
 
 SHOT_REFUSED = "The picture model's safety filter refused these photos or this picture."
-WIDE_REFUSED = "The picture model's safety filter refused the wide picture of these shots."
+ADD_REFUSED = (
+    "The picture model's safety filter refused to add what scene {scene}'s on_product names. "
+    "A redo adds the same on_product again. To add something else, draw the scene again in "
+    "shots with a new on_product."
+)
 EITHER = "Give either shots (draw new product shots) or redo (shots to draw again), not both."
 NAMED_TWICE = "Name each scene once."
 BLANK_PEOPLE = (
@@ -67,40 +69,88 @@ BLANK_PEOPLE = (
     "for all the shots."
 )
 NO_WIDE = (
-    "No one earlier wide picture of draw_product_shots holds scenes {scenes}. Redo only "
-    "scenes drawn together, or draw them again with shots."
+    "No one earlier draw_product_shots call holds scenes {scenes}. Redo only scenes drawn "
+    "together, or draw them again with shots."
 )
-NOT_DRAWN = "The wide picture of scenes {scenes} isn't drawn yet. Wait for their starting pictures."
-PANEL_LINE = (
-    "Image {number}: the guide for this shot, cut from a wide picture of this ad's shots. Keep "
-    "its people, clothes, room, light, framing and pose, and draw the shot again as one "
-    "complete, sharp photo. The product's look comes from the real photos and the written "
-    "look, not from this guide."
+ON_PRODUCT_BOX = (
+    "What touches, holds or lies on the product in this shot: a hand holding it, food on it, "
+    'wool on its pins, a lid on it; or "nothing". The picture model redraws a product wrong '
+    "when something covers it or holds it as it is first drawn, so code draws the shot with "
+    "the product bare and whole first, as the description says, and then adds this in a "
+    "second step that keeps the product as drawn."
 )
-GUIDE_LINE = (
-    "Image {number} is an earlier wide picture of this ad's shots: keep the same people, the "
-    "same place, the same light and the same product as in it."
+DESCRIPTION_BOX = (
+    "This shot's own picture with the product bare and whole: framing, pose, where the product "
+    "is and how big it is in the frame, with hands and people clear of it. What touches, holds "
+    "or lies on it goes in on_product. Not what the product looks like."
 )
-CHANGE_LINE = (
-    "Change from the guide: {change} Where this change differs from the guide, the change wins."
+BLANK_ON_PRODUCT = (
+    "Scene {scene}'s on_product is empty. Write what touches, holds or lies on the product "
+    "in this shot, or nothing."
 )
+BARE_LINE = (
+    "The product is bare and whole in this picture: nothing lies on it, no hand touches or "
+    "holds it, and every part of it is in clear view."
+)
+REDO_CHANGE_LINE = (
+    "Change: {change} Anything that touches or lies on the product is added in a later step, "
+    "not here."
+)
+ADD_KEEP_LINE = (
+    "Edit image 1. Keep the product exactly as drawn in image 1: the same size, place, angle, "
+    "outline, proportions and every detail, redrawn nowhere except where the new things "
+    "cover it. Keep the people, clothes, place, light and framing of image 1. Keep printed "
+    "or engraved words on the product in view unless the added thing must cover them."
+)
+ADD_PHOTO_LINE = (
+    "Image {number}: The ad's product, a real photo of it. The product in image 1 already "
+    "matches it; keep it so."
+)
+# The most real product photos sent to the add call, after the bare picture.
+ADD_PHOTOS = 2
+# What on_product says when nothing touches the product, read stripped, lower-cased and
+# without one trailing full stop: no second call is made.
+NOTHING_ON = frozenset({"", "nothing", "none", "no", "n/a", "nothing touches it", "nothing on it"})
+# Stripped from both ends of on_product before it is read as "nothing": spaces and quotation
+# marks, straight and curly.
+ENDS = " \t\n\"'\u201c\u201d\u2018\u2019"
+# Saved between call 1's request and call 2's in the picture's saved request.
+THEN_EDITED = "--- then, as an edit of that picture ---"
+# Sent last to a later shot's first call: the call's first shot's final picture (part 16.7).
+MATCH_LINE = (
+    "Image {number}: an earlier shot of this same ad. Match its table, background props, "
+    "cloth, loose things and light only. The product comes from the shop's real photos and "
+    "the written look, not from this picture."
+)
+# A later shot looks for the first shot's final picture every MATCH_LOOK_SECONDS, at most
+# MATCH_WAIT_SECONDS, then draws without it. All shots start together; the worker runs many
+# steps at once, so a waiting shot does not hold the first one back.
+MATCH_LOOK_SECONDS = 3
+MATCH_WAIT_SECONDS = 420
 PIECE_PHOTO_LINE = "{line} It is the piece in library photo {number}."
 PIECE_LINE = " This {what} shows the piece in library photo {number}."
 
 TOLD = (
     "Draw an ad's product shots, the shots whose starting picture shows the product, in one "
-    "call. Code first draws them together in one wide picture, side by side, each in its own "
-    "tall panel: a guide that keeps the people, clothes, room and light the same from shot to "
-    "shot. Code then draws each shot alone at full size from the shop's real product photo "
-    "first and that shot's panel second, plus the look line, because a panel filmed as it is "
-    "comes out soft. Each full-size picture is checked and arrives like a drawn picture, "
-    "ready to film. Two to four shots share one wide picture; with five or more the rest go "
-    "in a second wide picture that gets the first as its guide. Shots in different places can "
-    "be listed together, each with its place in its own description. A shot that does not "
-    "show the product is drawn with draw_scene_picture. A bad shot is redone alone with redo "
-    "in place of shots: code draws only that shot again at full size from its same panel, "
-    "with your change; the wide picture and the other shots stay as they are. "
+    "call. Code draws each shot alone at full size from the shop's real product photos, the "
+    "cast pictures and your words, in two steps: first with the product bare and whole, as "
+    "each shot's description says, then, when on_product names something, it adds what "
+    "touches, holds or lies on the product to that picture, keeping the product as drawn. "
+    "The picture model redraws a product wrong when something covers it or a hand holds it "
+    "as it is first drawn, and when it copies a small drawn copy of it, so no wide guide "
+    "picture is sent. People, clothes, room and light stay matched from shot to shot through "
+    "people_place_light, written once for all the shots, and the cast pictures. Each "
+    "full-size picture is checked and arrives like a drawn picture, ready to film. Shots in "
+    "different places can be listed together, each with its place in its own description. A "
+    "shot that does not show the product is drawn with draw_scene_picture. A bad shot is "
+    "redone alone with redo in place of shots: code draws only that shot again, with your "
+    "change; the other shots stay as they are. "
     f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}"
+)
+STARTED = (
+    "Started scenes {scenes}. Each starting picture is drawn alone at full size from the real "
+    "photos with the product bare, then what touches it is added, checked, and arrives on its "
+    "own."
 )
 
 
@@ -108,10 +158,9 @@ class Shot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scene: int
-    description: str = Field(
-        description="This shot's own picture: framing, pose, what the hands do, where the "
-        "product is and how big it is in the frame. Not what the product looks like."
-    )
+    description: str = Field(description=DESCRIPTION_BOX)
+    # Defaults to blank so a call without it is refused with BLANK_ON_PRODUCT, not a schema error.
+    on_product: str = Field(default="", description=ON_PRODUCT_BOX)
     real_size: str = Field(description=one_agent_scenes.REAL_SIZE_BOX)
     product_words: Literal["none in view"] | list[one_agent_scenes.ProductWords] = Field(
         description=one_agent_scenes.PRODUCT_WORDS_BOX
@@ -135,7 +184,7 @@ class Redo(BaseModel):
 class DrawProductShots(AdTool):
     __doc__ = TOLD
 
-    name = WIDE_PURPOSE
+    name = "draw_product_shots"
     people_place_light: str = Field(
         default="",
         description="The people, the place and the light, written once for all the shots. "
@@ -174,7 +223,6 @@ class DrawProductShots(AdTool):
                 locked = one_agent_scenes.locked_scene(
                     call, each.scene, ad=self.ad, needs_clip=False
                 )
-                one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
             if self.shots:
                 groups = self._groups(call, changes)
@@ -187,9 +235,7 @@ class DrawProductShots(AdTool):
             started = ", ".join(map(str, scenes))
             call.result = " ".join(
                 [
-                    f"Started scenes {started}. Each starting picture is drawn alone at full "
-                    "size from the real photo and its panel of the wide guide picture, checked, "
-                    "and arrives on its own.",
+                    STARTED.format(scenes=started),
                     *changes,
                 ]
             )
@@ -207,6 +253,8 @@ class DrawProductShots(AdTool):
                 raise Refused(f"Scene {each.scene}'s description is empty.")
             if not each.real_size.strip():
                 raise Refused(f"Scene {each.scene}: {one_agent_scenes.REAL_SIZE_BLANK}")
+            if not each.on_product.strip():
+                raise Refused(BLANK_ON_PRODUCT.format(scene=each.scene))
         job = one_agent_scenes.locked_scene(
             call, self.shots[0].scene, ad=self.ad, needs_clip=False
         ).job
@@ -221,19 +269,14 @@ class DrawProductShots(AdTool):
                     "piece: it is not a real photo of the product."
                 )
             shots.append(dumped)
-        cast = [pick.model_dump() for pick in self.picks]
-        groups: list[dict[str, Any]] = []
-        for number, start in enumerate(range(0, len(shots), MOST_PANELS)):
-            group: dict[str, Any] = {
-                "group": f"{call.pk}-{number}",
-                "people_place_light": self.people_place_light.strip(),
-                "cast": cast,
-                "shots": shots[start : start + MOST_PANELS],
-            }
-            if number:
-                group["guide"] = {key: groups[0][key] for key in groups[0] if key != "guide"}
-            groups.append(group)
-        return [(group, {each["scene"]: "" for each in group["shots"]}) for group in groups]
+        # All the shots of one call are one group, however many there are.
+        group: dict[str, Any] = {
+            "group": str(call.pk),
+            "people_place_light": self.people_place_light.strip(),
+            "cast": [pick.model_dump() for pick in self.picks],
+            "shots": shots,
+        }
+        return [(group, {each["scene"]: "" for each in shots})]
 
     def _redone(self, call: ToolCall) -> list[tuple[dict[str, Any], dict[int, str]]]:
         wanted = {each.scene: each.change.strip() for each in self.redo}
@@ -259,8 +302,6 @@ class DrawProductShots(AdTool):
         )
         if group is None:
             raise Refused(NO_WIDE.format(scenes=named))
-        if drawn_wide(group["group"]) is None:
-            raise Refused(NOT_DRAWN.format(scenes=named))
         return [(group, wanted)]
 
 
@@ -269,8 +310,8 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
 
     name = SHOT_TOOL
     product_photo: int | None = None
-    # The shot's group: its wide picture's key name, every shot of it, the people, place and
-    # light, the cast picks and, for a second group, the first group as its guide.
+    # The shot's group: its name, every shot of it with its on_product, the people, place and
+    # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
     index: int
     change: str = ""
@@ -326,59 +367,13 @@ def _start_shot(
     child.save(update_fields=["result", "answer", "finished_at"])
 
 
-def wide_size(count: int) -> str:
-    """Panels of 1152x2048 side by side while the longest edge stays at most 3840 (the
-    picture model's limit); four panels are 960x1712."""
-    if count <= 3:
-        return f"{1152 * count}x2048"
-    return "3840x1712"
-
-
-def drawn_wide(group: str) -> str | None:
-    """The key of group `group`'s wide picture, once drawn."""
-    found = (
-        ModelCall.objects.filter(
-            purpose=WIDE_PURPOSE,
-            outcome=ModelCall.Outcome.SUCCEEDED,
-            handoff__details__group=group,
-            output__has_key="file",
-        )
-        .order_by("created_at", "pk")
-        .first()
-    )
-    if found is None or not isinstance(found.output, dict):
-        return None
-    return str(found.output["file"])
-
-
-def cut_panel(wide_key: str, count: int, index: int) -> str:
-    """Panel `index` of a wide picture of `count` panels, the dividing line trimmed off and
-    not enlarged."""
-    with PIL.Image.open(io.BytesIO(file_store.read(wide_key))) as wide:
-        picture = wide.convert("RGB")
-    width, height = picture.size
-    step = width / count
-    trim = step * TRIM
-    panel = picture.crop((round(step * index + trim), 0, round(step * (index + 1) - trim), height))
-    out = io.BytesIO()
-    panel.save(out, format="PNG")
-    return file_store.save("product-shot-panel.png", out.getvalue())
-
-
-def _kept_panel(group: str, scene: int) -> str | None:
-    """The panel an earlier shot of `scene` in `group` was drawn from, so a redo draws from
-    the very same one."""
-    found = (
-        ModelCall.objects.filter(
-            purpose=SHOT_PURPOSE,
-            outcome=ModelCall.Outcome.SUCCEEDED,
-            handoff__details__group=group,
-            handoff__details__scene=scene,
-        )
-        .order_by("created_at", "pk")
-        .first()
-    )
-    return str(found.handoff["details"]["panel_key"]) if found is not None else None
+def adds_on_product(on_product: str) -> bool:
+    """Whether a shot's on_product names something to add to its bare picture: not when it
+    is one of NOTHING_ON, read without spaces and quotation marks at its ends, one trailing
+    full stop and capitals (the box itself writes "nothing" in quotation marks)."""
+    text = on_product.strip(ENDS)
+    text = (text[:-1] if text.endswith(".") else text).strip(ENDS)
+    return text.lower() not in NOTHING_ON
 
 
 def _product_photos(
@@ -437,127 +432,25 @@ def _cast(scene: Scene, tool: ShotPicture, first: int) -> list[SelectedPhoto]:
     ]
 
 
-def _shot_lines(each: dict[str, Any], what: str) -> list[str]:
+def _shot_lines(each: dict[str, Any]) -> list[str]:
     words = one_agent_scenes.listed_words(each.get("product_words"))
     piece = (
-        PIECE_LINE.format(what=what, number=each["product_photo"])
+        PIECE_LINE.format(what="shot", number=each["product_photo"])
         if each.get("product_photo")
         else ""
     )
     return [
         f"{each['description'].strip()}{piece}",
-        f"Real size in this {what}: {each['real_size'].strip()}",
+        f"Real size in this shot: {each['real_size'].strip()}",
         f"{one_agent_scenes.PRODUCT_WORDS_LINE}\n{words}" if words else "",
     ]
 
 
-def _group_tool(scene: Scene, group: dict[str, Any]) -> ShotPicture:
-    each = group["shots"][0]
-    return ShotPicture.model_validate(
-        {
-            "scene": scene.number,
-            "real_size": each["real_size"],
-            "product_words": each["product_words"],
-            "description": each["description"],
-            "picks": group["cast"],
-            "wide": group,
-            "index": 0,
-        }
-    )
-
-
-def wide_picture(job: Job, group: dict[str, Any]) -> str:
-    """Group `group`'s wide picture: drawn once, by whichever of its shots comes first; a
-    second group's guide, the first group's wide picture, drawn first when it isn't yet."""
-    with job_locks.one_at_a_time(job_locks.PRODUCT_SHOTS_LOCK, group["group"]):
-        kept = drawn_wide(group["group"])
-        if kept is not None:
-            return kept
-        # Refused once, the group's other shots are refused too, with no new request.
-        if ModelCall.objects.filter(
-            purpose=WIDE_PURPOSE,
-            handoff__details__group=group["group"],
-            error__startswith=f"{BlockedBySafetyFilter.__name__}:",
-        ).exists():
-            raise Refused(WIDE_REFUSED)
-        guide = wide_picture(job, group["guide"]) if group.get("guide") else None
-        scenes = {scene.number: scene for scene in job.scenes.all()}
-        first = scenes[group["shots"][0]["scene"]]
-        tool = _group_tool(first, group)
-        pieces = [each["product_photo"] for each in group["shots"] if each.get("product_photo")]
-        photos, _ = _product_photos(first, tool, [])
-        if pieces:
-            sent = {photo.library_number for photo in photos}
-            more, _ = _product_photos(first, tool, [n for n in pieces if n not in sent])
-            for photo in more:
-                photos.append(
-                    photo.model_copy(
-                        update={"line": f"Image {len(photos) + 1}:{photo.line.split(':', 1)[1]}"}
-                    )
-                )
-        cast: dict[str, SelectedPhoto] = {}
-        for each in group["shots"]:
-            for photo in _cast(scenes[each["scene"]], _group_tool(scenes[each["scene"]], group), 0):
-                cast.setdefault(photo.file, photo)
-        people = [
-            photo.model_copy(
-                update={"line": f"Image {len(photos) + number}:{photo.line.split(':', 1)[1]}"}
-            )
-            for number, photo in enumerate(cast.values(), 1)
-        ]
-        files = [photo.file for photo in [*photos, *people]]
-        lines = [photo.line for photo in [*photos, *people]]
-        if guide is not None:
-            files.append(guide)
-            lines.append(GUIDE_LINE.format(number=len(files)))
-        count = len(group["shots"])
-        panels = [
-            "\n".join(
-                part for part in [f"Panel {number} (from the left): " + first_line, *rest] if part
-            )
-            for number, (first_line, *rest) in (
-                (number, _shot_lines(each, "panel"))
-                for number, each in enumerate(group["shots"], 1)
-            )
-        ]
-        prompt = "\n".join(
-            part
-            for part in [
-                *lines,
-                f"Make one wide image of {count} equal tall panels side by side, left to right, "
-                "each a complete vertical phone photo of its own, with a thin white line between "
-                "the panels. Every panel shows the same people, the same place, the same light "
-                "and the same product.",
-                f"People, place and light: {group['people_place_light']}",
-                product_look.drawing_line(job),
-                *panels,
-                PRODUCT_DESIGN_LINE,
-            ]
-            if part
-        )
-        try:
-            return edit_picture(
-                job=job,
-                purpose=WIDE_PURPOSE,
-                prompt=with_ad_look(job, prompt),
-                pictures=files,
-                size=wide_size(count),
-                details={
-                    "group": group["group"],
-                    "scenes": [each["scene"] for each in group["shots"]],
-                },
-            )
-        except BlockedBySafetyFilter:
-            notices.post_refused_by_the_filter(
-                job, "the product shots' photos", "no wide picture was drawn"
-            )
-            raise Refused(WIDE_REFUSED) from None
-
-
 def draw_shot(step: SceneStep) -> ProducedItem:
-    """One shot's starting picture, at full size, from the real photo first, its panel of
-    the group's wide picture second and the cast pictures, plus the look line; checked and
-    kept as a drawn picture is."""
+    """One shot's starting picture, at full size, from the real photos and the cast pictures,
+    plus the look line, with the product bare and whole (call 1); then, when the shot's
+    on_product names something, that added in a picture edit that keeps the product as drawn
+    (call 2). The final picture is checked and kept as a drawn picture is."""
     old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
     if old is not None:
         return old
@@ -570,6 +463,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     tool = ShotPicture.model_validate(call.arguments)
     group = tool.wide
     each = group["shots"][tool.index]
+    # A shot saved before the box existed has none: read as empty, so no second call.
+    on_product = str(each.get("on_product") or "").strip()
     tool.references(scene)
     one_agent_scenes.prepare_owner_part(scene)
     photos, changes = _product_photos(
@@ -583,48 +478,41 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         .order_by("created_at", "pk")
         .first()
     )
-    others = _scene_photos(scene, tool, len(photos) + 2)
-    first_cast = len(photos) + len(others) + 2
+    others = _scene_photos(scene, tool, len(photos) + 1)
+    first_cast = len(photos) + len(others) + 1
     if first_cast - 1 + len(_cast(scene, tool, 0)) > page_views.MOST_PICTURES:
         raise Refused(
             f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
-            "including the product photos, this shot's panel, cast portraits and place."
+            "including the product photos, cast portraits and place."
         )
+    cast = _cast(scene, tool, first_cast)
     if previous is not None and isinstance(previous.output, dict):
-        key = str(previous.output["file"])
+        bare_key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
-        wide_key = str(previous.handoff["details"]["wide_key"])
-        panel_key = str(previous.handoff["details"]["panel_key"])
-        cast = _cast(scene, tool, first_cast)
     else:
-        if call.model_calls.filter(
-            purpose=SHOT_PURPOSE, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
-        ).exists():
+        if _filter_refused(call, SHOT_PURPOSE):
             raise Refused(SHOT_REFUSED)
         if step.prompt:
             raise DrawRequestInterrupted
-        wide_key = wide_picture(scene.job, group)
-        panel_key = _kept_panel(group["group"], scene.number) or cut_panel(
-            wide_key, len(group["shots"]), tool.index
-        )
-        cast = _cast(scene, tool, first_cast)
-        files = [
-            *(photo.file for photo in photos),
-            panel_key,
-            *(photo.file for photo in [*others, *cast]),
-        ]
-        lines = [
-            *(photo.line for photo in photos),
-            PANEL_LINE.format(number=len(photos) + 1),
-            *(photo.line for photo in [*others, *cast]),
-        ]
+        # The look line first: writing it also reads the product's size, which decides below
+        # whether the product is tiny (on main the wide picture wrote it before any shot).
+        look = product_look.drawing_line(scene.job)
+        files = [photo.file for photo in [*photos, *others, *cast]]
+        lines = [photo.line for photo in [*photos, *others, *cast]]
         # A tiny product's enlarged real main part goes last, for its shape (#1625).
         guides = product_guides.for_drawing(
             scene.job, (photo.library_number for photo in photos), len(files)
         )
         lines.extend(product_guides.lines(guides, len(files) + 1))
         files.extend(guide.file for guide in guides)
-        description, *rest = _shot_lines(each, "shot")
+        # A later shot matches the first shot's table, props and light; left out, never
+        # refused, when the picture model's reference limit is already reached.
+        if tool.index and len(files) < page_views.MOST_PICTURES:
+            match = _first_shot_picture(call, group)
+            if match is not None:
+                files.append(match)
+                lines.append(MATCH_LINE.format(number=len(files)))
+        description, *rest = _shot_lines(each)
         prompt = with_ad_look(
             scene.job,
             "\n".join(
@@ -634,11 +522,12 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                     "Draw this one shot as one complete, sharp vertical phone photo.",
                     f"People, place and light: {group['people_place_light']}",
                     f"This shot: {description}",
+                    BARE_LINE,
                     *rest,
                     f"Product setting: {scene.product_setting}" if scene.product_setting else "",
                     f"Shot distance: {scene.distance}." if scene.distance else "",
-                    CHANGE_LINE.format(change=tool.change) if tool.change else "",
-                    product_look.drawing_line(scene.job),
+                    REDO_CHANGE_LINE.format(change=tool.change) if tool.change else "",
+                    look,
                     PRODUCT_DESIGN_LINE,
                 ]
                 if part
@@ -652,24 +541,22 @@ def draw_shot(step: SceneStep) -> ProducedItem:
             if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
                 picture_progress.start(call, EDIT_SIZE, step=step)
             try:
-                key = edit_picture(
+                bare_key = edit_picture(
                     job=scene.job,
                     purpose=SHOT_PURPOSE,
                     prompt=prompt,
                     pictures=files,
-                    details={
-                        "group": group["group"],
-                        "scene": scene.number,
-                        "panel_index": tool.index,
-                        "panel_key": panel_key,
-                        "wide_key": wide_key,
-                    },
+                    details={"group": group["group"], "scene": scene.number},
                 )
             except BlockedBySafetyFilter:
                 notices.post_refused_by_the_filter(
                     scene.job, "the scene's selected photos", "no starting picture was drawn"
                 )
                 raise Refused(SHOT_REFUSED) from None
+    key = bare_key
+    if adds_on_product(on_product):
+        key, added = _add_on_product(step, scene, group, photos, bare_key, on_product)
+        prompt = f"{prompt}\n\n{THEN_EDITED}\n{added}"
 
     def checked(picture: str) -> dict[str, Any]:
         return check(
@@ -697,21 +584,19 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         prompt=prompt,
         window=window,
         ruling=redrawn.ruling,
-        # The panel is kept in the form, never among the sent photos: a sent picture with no
-        # library number reads as a drawn place, and filming would then call the starting
-        # picture out of date (jobs.scene_pictures.matches).
+        # The bare picture and the tiny-product guides are never among the sent photos: a
+        # sent picture with no library number reads as a drawn place, and filming would then
+        # call the starting picture out of date (jobs.scene_pictures.matches).
         photos=[*photos, *others, *cast],
         colour=colour,
         form={
             "description": tool.description,
             "wide": {
-                "key": wide_key,
                 "group": group["group"],
-                "panels": len(group["shots"]),
                 "index": tool.index,
-                "panel_key": panel_key,
                 "redo_change": tool.change or None,
             },
+            "bare_first": {"bare_key": bare_key, "on_product": on_product},
             **({"body_size": sized.record} if sized is not None else {}),
         },
         step=step,
@@ -719,3 +604,118 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         code_changes=(*changes, *told),
         product_redraw=redrawn.record,
     )
+
+
+def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:
+    """The final picture of the group's first shot (call 2's when its on_product names
+    something, else call 1's): the newest succeeded one, so a redo of a later shot takes the
+    first shot's newest picture and does not wait for a redo of it still running. While it is
+    drawn, looked for every MATCH_LOOK_SECONDS; None once its draw step ended without a picture
+    or MATCH_WAIT_SECONDS are up."""
+    first = group["shots"][0]
+    purpose = ADD_PURPOSE if adds_on_product(str(first.get("on_product") or "")) else SHOT_PURPOSE
+    # Narrowed to this ad's calls (an indexed key) before the details are read, every look.
+    of_the_first = {
+        "job": call.job_id,
+        "handoff__details__group": group["group"],
+        "handoff__details__scene": first["scene"],
+    }
+    deadline = monotonic() + MATCH_WAIT_SECONDS
+    while True:
+        found = (
+            ModelCall.objects.filter(
+                purpose=purpose,
+                outcome=ModelCall.Outcome.SUCCEEDED,
+                output__has_key="file",
+                **of_the_first,
+            )
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        if found is not None and isinstance(found.output, dict):
+            return str(found.output["file"])
+        # A failed attempt alone does not end the wait: the gateway tries a picture again,
+        # and a call that fails for good ends the first shot's step.
+        if _first_shot_ended(call, group) or monotonic() > deadline:
+            return None
+        sleep(MATCH_LOOK_SECONDS)
+
+
+def _first_shot_ended(call: ToolCall, group: dict[str, Any]) -> bool:
+    """Whether the group's first shot's newest draw step has ended (failed, refused before any
+    paid call, or cancelled by a pause): its picture will not come."""
+    newest = (
+        SceneStep.objects.filter(
+            tool_call__session=call.session_id,
+            tool_call__tool=SHOT_TOOL,
+            tool_call__arguments__wide__group=group["group"],
+            tool_call__arguments__index=0,
+        )
+        .order_by("-pk")
+        .values_list("status", flat=True)
+        .first()
+    )
+    return newest is not None and newest != SceneStep.Status.RUNNING
+
+
+def _filter_refused(call: ToolCall, purpose: str) -> bool:
+    """Whether the safety filter already refused a `purpose` call of this shot: never asked
+    again."""
+    return call.model_calls.filter(
+        purpose=purpose, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
+    ).exists()
+
+
+def _add_on_product(
+    step: SceneStep,
+    scene: Scene,
+    group: dict[str, Any],
+    photos: list[SelectedPhoto],
+    bare_key: str,
+    on_product: str,
+) -> tuple[str, str]:
+    """Call 2: what on_product names added to the bare picture `bare_key`, the product kept as
+    drawn; the added picture's key and its request. A run picked up after a restart keeps the
+    added picture it already has, and a refused one is not asked again."""
+    call = step.tool_call
+    done = (
+        call.model_calls.filter(
+            purpose=ADD_PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
+        )
+        .order_by("created_at", "pk")
+        .first()
+    )
+    if done is not None and isinstance(done.output, dict):
+        return str(done.output["file"]), str(done.handoff["prompt"])
+    if _filter_refused(call, ADD_PURPOSE):
+        raise Refused(ADD_REFUSED.format(scene=scene.number))
+    shown = photos[:ADD_PHOTOS]
+    prompt = with_ad_look(
+        scene.job,
+        "\n".join(
+            part
+            for part in [
+                ADD_KEEP_LINE,
+                f"Add only this: {on_product}",
+                *(ADD_PHOTO_LINE.format(number=number) for number in range(2, len(shown) + 2)),
+                product_look.drawing_line(scene.job),
+                PRODUCT_DESIGN_LINE,
+            ]
+            if part
+        ),
+    )
+    with step_lines.showing(scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=step):
+        try:
+            key = edit_picture(
+                job=scene.job,
+                purpose=ADD_PURPOSE,
+                prompt=prompt,
+                pictures=[bare_key, *(photo.file for photo in shown)],
+                details={"scene": scene.number, "bare_key": bare_key, "group": group["group"]},
+            )
+        except BlockedBySafetyFilter:
+            notices.post_refused_by_the_filter(
+                scene.job, "the scene's bare picture", "nothing was added to the product"
+            )
+            raise Refused(ADD_REFUSED.format(scene=scene.number)) from None
+    return key, prompt

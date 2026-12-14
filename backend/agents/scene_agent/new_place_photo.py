@@ -13,6 +13,7 @@ it, and code pastes the photo's own pixels of the product's solid body back over
 copy.
 """
 
+import dataclasses
 import io
 import logging
 from collections.abc import Callable
@@ -35,6 +36,7 @@ from jobs import (
     library_items,
     new_place,
     notices,
+    on_screen_check,
     photo_quality,
     product_cut_out,
     product_guides,
@@ -63,31 +65,49 @@ FACT = (
     "has it, the picture model draws the place and light you write around it, and code pastes "
     "the photo's own product pixels back. The product can only appear in the view the photo has."
 )
-# Word for word from spec #1640 part 7.1. Its sentences on the photo's light predate the
-# relight (part 6); Julian chose to keep them as they are.
+# Word for word from spec #1688 part 6.1. Its sentences on the photo's light predate the
+# relight (spec #1640 part 6); Julian chose to keep them as they are.
 IN_SCENE_FACT = (
-    "real_product_in_scene puts the shop's real product into a scene the picture model draws "
-    "around it, people allowed: code cuts the product out of a sharp shop photo (the product "
-    "alone on any background, or worn or held: then only the product is cut, without skin, "
-    "fingers or the chain), lays it in the frame at the size frame_shows_cm makes (photo_width "
-    "when the product's real size is unknown) and where photo_middle says, the picture model "
-    "draws the scene you write in place_and_light around it, and code pastes the photo's own "
-    "pixels of the product's solid body back over the model's copy. A chain, cord or strap is "
-    "drawn by the model so it fits the scene, and so are the person, pose, place and light. So "
-    "the photo's pose, chain length and who wears it do not matter: it fits any shot that sees "
-    "the product's main part from the same side as the photo does, whole, with nothing in "
-    "front of it, such as a pendant on a neck or a bottle on a table. It does not fit a product "
-    "that is used, bent, worn as cloth or held in a closed hand: draw those with "
-    "draw_scene_picture, where the model draws the product. The picture model sees the cast "
-    "portraits and, for scenes named in match_scenes, those shots' current pictures, so people, "
-    "clothes, hair, room and light stay matched to other shots of the ad by naming them there. "
-    "The pasted product keeps its photo's angle, light and reflections: a polished product "
-    "shows the place it was photographed in, a product photographed at an angle stays at that "
-    "angle, and light that changes its colour (warm light making silver look gold) gives a "
-    "wrong-colour product. So for a shot on a person, a photo of the product straight-on in "
-    "plain light (a white or studio background, a size chart's product picture) pastes "
+    "real_product_in_scene puts the shop's real product into a scene the picture model "
+    "draws around it, people allowed: code cuts the product out of a shop photo (the "
+    "product alone on any background, or worn or held: then only the product is cut, "
+    "without skin, fingers or the chain), lays it in the frame at the size "
+    "frame_shows_cm makes (photo_width when the product's real size is unknown), where "
+    "photo_middle and photo_across say and turned by photo_turn, the picture model "
+    "draws the scene you write in place_and_light around it, and code pastes the "
+    "photo's own pixels of the product's solid body back over the model's copy. A "
+    "chain, cord or strap is drawn by the model so it fits the scene, and so are the "
+    "person, the hands, the pose, the place and the light. So the photo's pose, chain "
+    "length and who wears it do not matter: it fits any shot that sees the product's "
+    "main part from the same side as the photo does, people and hands included: a "
+    "pendant on a neck, a bottle on a table, a box handed over, a board held up, a tool "
+    "in use. A hand may hold the product: the picture model draws the fingers gripping "
+    "it at its edges, and where the drawing differs widely from the photo (fingers in "
+    "front) code keeps the drawing. A big product can be laid bigger than the frame "
+    "(photo_width over 100) so the frame shows only the part you place in it. The "
+    "picture model sees the cast portraits and, for scenes named in match_scenes, those "
+    "shots' current pictures, so people, clothes, hair, room and light stay matched to "
+    "other shots of the ad by naming them there. The pasted product keeps its photo's "
+    "angle, light and reflections: a polished product shows the place it was "
+    "photographed in, a product photographed at an angle stays at that angle, and light "
+    "that changes its colour (warm light making silver look gold) gives a wrong-colour "
+    "product. So for a shot on a person, a photo of the product straight-on in plain "
+    "light (a white or studio background, a size chart's product picture) pastes "
     "cleanly, and one taken at an angle or outdoors comes out turned or pale. "
     f"{PHOTO_DETAIL_FACT}"
+    " Things may lie on a pasted product or be held in front of it (wool on a carder's "
+    "pins, food on a board, a hand): code pastes the real product only where it is "
+    "still seen and keeps them as drawn, so something covering part of it is no reason "
+    "to draw it."
+)
+# Julian, Dec 13 2026 10:38 PM PT ("Yes, both parts"): told where the picture is written.
+HAND_CONTACT_FACT = (
+    "The video model makes up any contact the starting picture does not show (a hand "
+    "drawn behind a piece it is meant to take ends up grabbing through it), so write a "
+    "hand that holds or is about to move the product already touching it from the "
+    "camera's side: fingers and thumbs on its front near the edges, or closed on the "
+    "near edge of the piece it takes. Code has the picture model redraw such a hand "
+    "that way after the paste."
 )
 # The cut of a worn or held photo is CROP_AROUND times its main part's longer side, so the
 # part is about a third of it (the prototype's text said 60 percent; its code cuts at 3 times).
@@ -112,9 +132,9 @@ FRAME_CM_BLANK = (
     "the real product at the size its {mm:g} mm make at that framing."
 )
 NOT_IN_SCENE = (
-    "Library photo {number} can't put the real product in the scene: it needs a photo whose "
-    "product is whole in it (alone, worn or held; not cut off at its top or bottom). Choose "
-    "such a photo, or leave real_product_in_scene off."
+    "Library photo {number} can't put the real product in the scene: it needs a photo "
+    "whose product the cut-out finds (alone, worn or held). Choose such a photo, or "
+    "leave real_product_in_scene off."
 )
 NO_PLACE = (
     "Library photo {number} is put in a scene drawn around the real product. Write the scene "
@@ -128,6 +148,12 @@ LEAST_WIDTH = 30
 # A product laid in a scene with people may be small in the frame (a pendant on a neck).
 LEAST_WIDTH_IN_SCENE = 5
 MOST_WIDTH = 100
+# The real product in a scene may be laid bigger than the frame: a part view of a big product.
+MOST_WIDTH_IN_SCENE = 300
+# How far photo_middle and photo_across may put the photo's middle outside the frame (percent).
+MOST_OFF = 100
+# Degrees the real product may be turned in the picture's plane, either way.
+MOST_TURN = 180.0
 # Other shots of the ad the picture model keeps this one matched to.
 MOST_MATCHED = 2
 MATCH_LINE = (
@@ -168,28 +194,44 @@ def is_new_place(original: library.LibraryEntry, scene: Scene, asked: bool = Fal
 
 
 def in_scene_photo(original: library.LibraryEntry, scene: Scene) -> bool:
-    """A photo of the product alone (any background), or a worn or held photo's cut around its
-    main part (`in_scene_entry`), whose solid body, as the cut-out model finds it, is clear of
-    the photo's top and bottom and has no thin part at the cut's edge. Any error is "no", with
-    a notice."""
+    """Whether the photo can hold the real product in a scene at all (`in_scene_verdict`): a
+    photo that cuts the product off at its top or bottom, or has a thin part at the cut's edge,
+    fits too (spec #1688 part 6.5); the part the photo has is pasted, exact."""
+    return not in_scene_verdict(original, scene.job).startswith(BLOCKS)
+
+
+# A verdict starting with this can't hold the real product however it is laid.
+BLOCKS = "no:"
+
+
+def in_scene_verdict(original: library.LibraryEntry, job: Job | None = None) -> str:
+    """ "" when the photo's product is whole in it; "top" or "bottom" when the photo cuts it
+    off at that edge (kept for tests and notices: the photo fits all the same); else BLOCKS
+    and why. A photo of the product alone (any background), or a worn or held photo's cut
+    around its main part (`in_scene_entry`). Any error is a "no", with a notice once."""
     try:
         if original.alone != "yes" and product_cut_out.saved_box(original.file) is None:
-            return False
+            return f"{BLOCKS} the product's main part wasn't found in it"
         _, body = product_cut_out.body_of(original.file)
-        return (
-            bool(body.any())
-            and not product_cut_out.reaches_top_or_bottom(body)
-            and not product_cut_out.reaches_cut_edge(original.file, body)
-        )
+        if not body.any():
+            return f"{BLOCKS} no product was found in it"
+        rows = np.flatnonzero(body.any(axis=1))
+        edge = product_cut_out.EDGE
+        if rows[0] <= edge:
+            return "top"
+        if rows[-1] >= body.shape[0] - 1 - edge:
+            return "bottom"
+        return ""
     except Exception as error:
         logger.warning("Photo %s not checked for the real product: %s", original.number, error)
-        notices.post_once(
-            scene.job,
-            notices.IN_SCENE_PHOTO_FAILED,
-            f"Scene {scene.number}: library photo {original.number} couldn't be cut out for the "
-            f"real product in the scene, so it was refused as not fitting ({error}).",
-        )
-        return False
+        if job is not None:
+            notices.post_once(
+                job,
+                notices.IN_SCENE_PHOTO_FAILED,
+                f"Library photo {original.number} couldn't be cut out for the real product in "
+                f"the scene, so it was refused as not fitting ({error}).",
+            )
+        return f"{BLOCKS} it couldn't be cut out ({error})"
 
 
 def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryEntry:
@@ -233,6 +275,27 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
         ),
     )
     return original.model_copy(update={"file": key})
+
+
+ON_SCREEN_PASTED = (
+    "The on-screen check found this about library photo {number}, whose real product is "
+    "pasted as it is: {reason}"
+)
+ON_SCREEN_SHOT = (
+    "The on-screen check found this about library photo {number}, used as the shot itself: {reason}"
+)
+
+
+def on_screen_line(job: Job, item: library.LibraryEntry, *, pasted: bool) -> str:
+    """What the Producer is told when the on-screen check failed the library photo `item`
+    (spec #1688 part 6.6): the check never refuses a shop photo in use_shop_photo, whose
+    product is `pasted` into a new place or which is the shot itself. Empty when it passed or
+    has no verdict."""
+    verdict = on_screen_check.verdicts_for_files(job, [item.file]).get(item.file)
+    if verdict is None or verdict.passes:
+        return ""
+    words = ON_SCREEN_PASTED if pasted else ON_SCREEN_SHOT
+    return words.format(number=item.number, reason=verdict.reason)
 
 
 def library_file(job: Job, number: int, fallback: str) -> str:
@@ -361,10 +424,14 @@ class Laying:
     # the share of the frame's width its size wants before it is capped at the full width.
     frame_cm: float | None = None
     wanted_share: float = 0.0
+    # Where the photo's middle is across, in percent of the frame's width, and the degrees it
+    # is turned in the picture's plane, counter-clockwise (spec #1688 part 6.3).
+    centre_x: int = 50
+    turn: float = 0.0
 
     @property
     def placed(self) -> new_place.Placed:
-        return new_place.placement(self.size, self.share, self.centre_y)
+        return new_place.placement(self.size, self.share, self.centre_y, self.centre_x)
 
     def own_pixels(self, measurement: photo_quality.PhotoMeasure) -> int:
         """The photo's own pixels across the whole frame, counted as the detail check counts
@@ -396,30 +463,47 @@ def laying(
     width: int | None,
     middle: int | None,
     least: int = LEAST_WIDTH,
+    across: int | None = None,
+    turn: float | None = None,
 ) -> Laying | None:
     """How the photo is laid for the call's `width` (percent of the frame's width, at least
-    `least`) and `middle` (percent of its height); None when the photo cannot be opened (making
-    it says why). Under LEAST_WIDTH the photo is the real product in a scene, whose reach to the
-    sides is judged on its cut-out body."""
+    `least`), `middle` (percent of its height), `across` (percent of its width) and `turn`
+    (degrees); None when the photo cannot be opened (making it says why). Under LEAST_WIDTH the
+    photo is the real product in a scene: its reach to the sides is judged on its cut-out
+    body, it may be laid up to MOST_WIDTH_IN_SCENE wide, its middle outside the frame, and
+    turned. Otherwise it is centred across and never turned."""
     try:
         size = real_photo.opened(original.file).size
     except OSError, PIL.Image.DecompressionBombError:
         return None
+    in_scene = least < LEAST_WIDTH
     changed: list[str] = []
     asked = MOST_WIDTH if width is None else width
-    percent = min(max(asked, least), MOST_WIDTH)
+    percent = min(max(asked, least), MOST_WIDTH_IN_SCENE if in_scene else MOST_WIDTH)
     if percent != asked:
         changed.append(f"Code set photo_width to {percent}.")
-    if percent < MOST_WIDTH and reaches_sides(original, least < LEAST_WIDTH):
+    if percent < MOST_WIDTH and reaches_sides(original, in_scene):
         percent = MOST_WIDTH
         changed.append(
             f"Code laid library photo {original.number} across the full width, because the "
             "product reaches its left or right edge."
         )
-    centre_y = 50 if middle is None else min(max(middle, 0), 100)
+    low, high = (-MOST_OFF, 100 + MOST_OFF) if in_scene else (0, 100)
+    centre_y = 50 if middle is None else min(max(middle, low), high)
     if middle is not None and centre_y != middle:
         changed.append(f"Code set photo_middle to {centre_y}.")
-    return Laying(percent / 100, centre_y, size, tuple(changed))
+    centre_x, turned = 50, 0.0
+    if in_scene:
+        centre_x = 50 if across is None else min(max(across, low), high)
+        if across is not None and centre_x != across:
+            changed.append(f"Code set photo_across to {centre_x}.")
+        turned = _turn(turn)
+    return Laying(percent / 100, centre_y, size, tuple(changed), centre_x=centre_x, turn=turned)
+
+
+def _turn(turn: float | None) -> float:
+    """The call's turn, in degrees, clamped to -MOST_TURN..MOST_TURN; blank is 0."""
+    return 0.0 if turn is None else max(-MOST_TURN, min(MOST_TURN, float(turn)))
 
 
 def true_size_laying(
@@ -428,6 +512,8 @@ def true_size_laying(
     frame_cm: float,
     width: int | None,
     middle: int | None,
+    across: int | None = None,
+    turn: float | None = None,
 ) -> Laying | None:
     """The photo laid so its product's solid body is as long as `mm` makes it in a frame whose
     width shows `frame_cm` of the real scene (spec #1640 part 5.2); None when the photo cannot
@@ -451,11 +537,12 @@ def true_size_laying(
     wanted = mm / 10 / cm * FRAME_WIDTH
     target = min(max(wanted, LEAST_PRODUCT_PX), FRAME_WIDTH)
     wanted_share = wanted * size[0] / (longest * FRAME_WIDTH)
-    share = min(target * size[0] / (longest * FRAME_WIDTH), MOST_WIDTH / 100)
-    centre_y = 50 if middle is None else min(max(middle, 0), 100)
+    share = min(target * size[0] / (longest * FRAME_WIDTH), MOST_WIDTH_IN_SCENE / 100)
+    centre_y = 50 if middle is None else min(max(middle, -MOST_OFF), 100 + MOST_OFF)
     if middle is not None and centre_y != middle:
         changed.append(f"Code set photo_middle to {centre_y}.")
-    placed = new_place.placement(size, share, centre_y)
+    centre_x = 50 if across is None else min(max(across, -MOST_OFF), 100 + MOST_OFF)
+    placed = new_place.placement(size, share, centre_y, centre_x)
     length = round(longest * placed.width / size[0])
     changed.append(
         f"Code laid the product {length} px long: its real {mm:g} mm in a frame showing {cm:g} cm."
@@ -463,7 +550,8 @@ def true_size_laying(
     if wanted > FRAME_WIDTH or length < round(target) - 1:
         changed.append(
             f"At this framing the real product would be {round(wanted)} px long, more than "
-            "the photo laid at the frame's full width gives, so it is laid at full width."
+            f"the photo laid at {MOST_WIDTH_IN_SCENE}% of the frame's width gives, so it is laid "
+            "at that."
         )
     elif wanted < LEAST_PRODUCT_PX:
         changed.append(
@@ -477,7 +565,16 @@ def true_size_laying(
         )
     if width is not None:
         changed.append("photo_width was not used: frame_shows_cm sets the size.")
-    return Laying(share, centre_y, size, tuple(changed), cm, wanted_share)
+    return Laying(
+        share,
+        centre_y,
+        size,
+        tuple(changed),
+        cm,
+        wanted_share,
+        centre_x=centre_x,
+        turn=_turn(turn),
+    )
 
 
 def _drawn(
@@ -508,6 +605,7 @@ def _drawn(
             place_and_light,
             laid.share,
             laid.centre_y,
+            centre_x=laid.centre_x,
             people=people_pictures(scene, match_scenes) if in_scene else (),
             no_people=not in_scene,
             scale=scale_line(laid.frame_cm) if laid.frame_cm is not None else None,
@@ -518,6 +616,7 @@ def _drawn(
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
             checkpoint_key=f"new-place-step-{step.pk}.png",
+            scene_number=scene.number,
         )
     except BlockedBySafetyFilter as error:
         notices.post_refused_by_the_filter(
@@ -563,7 +662,12 @@ def make(
     ):
         if laid.sharpens(asked_sharpen):
             try:
-                photo, sharpened = sharpen.doubled(original.file), True
+                photo = sharpen.doubled(
+                    original.file,
+                    sharpen.telling(scene.job, scene.number, number),
+                    job=scene.job,
+                )
+                sharpened = True
                 if (box := product_cut_out.saved_box(original.file)) is not None:
                     # The sharpened copy of a worn or held photo's cut keeps its box.
                     product_cut_out.remember_box(photo, box)
@@ -576,6 +680,8 @@ def make(
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
+        if laid.turn:
+            photo, laid = turned(photo, laid)
         made = _drawn(call, step, original, photo, place_and_light, laid, in_scene, matching)
     told = [sharpen.SHARPENED] if sharpened else []
     if made.lined_up and made.note:
@@ -679,6 +785,62 @@ def make(
         step=step,
         code_changes=tuple(told),
     )
+
+
+def turned(photo: str, laid: Laying) -> tuple[str, Laying]:
+    """The photo turned `laid.turn` degrees counter-clockwise in the picture's plane, nothing
+    cut off, its new corners filled with its own border colour, and the laying that keeps the
+    product as wide as asked (spec #1688 part 6.4). The upright photo's cut-out goes with it,
+    turned, never made again: cut again, the filled corners read as part of the product (a
+    brown patch round a pouch, Dec 13 2026). A worn or held photo's box is turned with it."""
+    picture = real_photo.opened(photo).convert("RGB")
+    pixels = np.asarray(picture)
+    border = np.concatenate([pixels[0], pixels[-1], pixels[:, 0], pixels[:, -1]])
+    fill = tuple(int(value) for value in np.median(border, axis=0))
+    out = picture.rotate(
+        laid.turn, resample=PIL.Image.Resampling.BICUBIC, expand=True, fillcolor=fill
+    )
+    buffer = io.BytesIO()
+    out.save(buffer, format="PNG")
+    stem = photo.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    key = file_store.save(f"in-scene/{stem}-turned-{laid.turn:g}.png", buffer.getvalue())
+    box = product_cut_out.saved_box(photo)
+    if box is None:
+        soft = PIL.Image.fromarray(product_cut_out.soft_mask(photo).astype(np.uint8), mode="L")
+        product_cut_out.remember_soft_mask(
+            key,
+            np.asarray(
+                soft.rotate(
+                    laid.turn, resample=PIL.Image.Resampling.BILINEAR, expand=True, fillcolor=0
+                ),
+                np.uint8,
+            ),
+        )
+    else:
+        width, height = picture.size
+        corners = np.array(
+            [
+                [box[0] * width, box[1] * height],
+                [box[2] * width, box[1] * height],
+                [box[0] * width, box[3] * height],
+                [box[2] * width, box[3] * height],
+            ]
+        ) - [width / 2, height / 2]
+        angle = np.deg2rad(laid.turn)
+        # The picture library turns counter-clockwise with y pointing down.
+        turn = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+        moved = corners @ turn.T + [out.size[0] / 2, out.size[1] / 2]
+        product_cut_out.remember_box(
+            key,
+            (
+                max(0.0, moved[:, 0].min() / out.size[0]),
+                max(0.0, moved[:, 1].min() / out.size[1]),
+                min(1.0, moved[:, 0].max() / out.size[0]),
+                min(1.0, moved[:, 1].max() / out.size[1]),
+            ),
+        )
+    share = laid.share * out.size[0] / picture.size[0]
+    return key, dataclasses.replace(laid, share=share, size=out.size)
 
 
 def holds_paste(picture: ProducedItem | None) -> bool:

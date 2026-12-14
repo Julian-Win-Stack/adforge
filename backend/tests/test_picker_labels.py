@@ -15,6 +15,7 @@ from gateway.models import ModelCall
 from jobs import photos, work
 from jobs.library import PictureLabel
 from jobs.models import Job, ProductPhoto
+from jobs.notices import warnings_for_ad
 
 from .conftest import (
     LABELLED,
@@ -24,7 +25,6 @@ from .conftest import (
     SHAMPOO_PICKED,
     FakeFirecrawl,
     ScriptedProducer,
-    developer_warnings,
     given_to_the_producer,
     labelled_by_the_call,
     paid_for,
@@ -343,7 +343,7 @@ def test_every_kept_page_photo_carries_the_pickers_fixed_fields_and_one_label(
         PictureLabel.model_validate({key: fields[key] for key in fields if key != "from"})
     assert notices(api, session_id) == []
     # Every kept page photo is labelled again from its own file (#1689), which is said.
-    assert [warning["kind"] for warning in developer_warnings(Job.objects.get())] == [
+    assert [warning["kind"] for warning in warnings_for_ad(Job.objects.get())] == [
         "labelled_from_file",
         "shop_logo_missing",
     ]
@@ -432,7 +432,7 @@ def test_a_picture_whose_fields_break_their_rules_is_kept_unlabelled_and_named_i
     ]
     # Only recorded for the developer: the shop owner's chat doesn't show them.
     assert notices(api, session_id) == []
-    assert [warning["text"] for warning in developer_warnings(Job.objects.get())] == [
+    assert [warning["text"] for warning in warnings_for_ad(Job.objects.get())] == [
         text,
         relabelled(1, 2, 4, 5, 6, 7)[1],
         labelled_by_the_call(1),
@@ -508,7 +508,7 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     ]
     # Only recorded for the developer: the shop owner's chat doesn't show them.
     assert notices(api, session_id) == []
-    assert [warning["text"] for warning in developer_warnings(Job.objects.get())] == [
+    assert [warning["text"] for warning in warnings_for_ad(Job.objects.get())] == [
         text,
         relabelled(1, 2, 4, 6, 7)[1],
         labelled_by_the_call(2),

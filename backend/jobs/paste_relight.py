@@ -73,9 +73,13 @@ CAPPED = 10.0
 # rose at 4.8.
 TOP_SHARE = 0.2
 TINT_MOST = 3.7
-# The shares of the relight's colour change on the product tried, in order, until the tint is
-# within TINT_MOST; when none is, the last stands and the tint test refuses the relight.
-COLOUR_SHARES = (1.0, 0.75, 0.5, 0.3, 0.15)
+# On the product only the relight's broad change of brightness is taken (spec #1688 part 9):
+# its change in Lab blurred over this share of the product's longest side (3% kept the print and
+# the warm light by hand, Dec 14), and none of its change of colour. The picture model redraws
+# fine print as it relights (a jar's brand name came back with letters changed) and its colour
+# change turned black pads navy and dulled a red label; brightness alone still looked lit in all 7
+# pictures tried. Known limit: under strongly coloured light the product keeps its true colour.
+LIGHT_SHARE = 0.03
 # Where a stand-in paste covered the model's copy: the answer's grain (finer than COVER_BROAD
 # px) is taken in full; its broad colour only by how much it differs from the cover by more than
 # COVER_GLOW levels (a glow the model adds round a shiny product is less; an edge the cover
@@ -149,7 +153,8 @@ class Relit:
     pixels: Pixels
     fit: Fit
     # How much more coloured the product's brightest pixels came out (see TINT_MOST), and the
-    # share of the relight's colour change kept on the product.
+    # share of the relight's colour change kept on the product (always 0 since spec #1688
+    # part 9: brightness only).
     tint: float
     colour: float
     # The plain paste with only the covered surface taken from the answer, for when the tint
@@ -316,7 +321,7 @@ def take_back(
     """The relight's `answer` (BGR, any size, the crop's shape) laid over `box` of `scene`:
     only the product (`mask`, frame-sized) grown by its margin, feathered, after the answer's
     colour round it is matched to the scene's; outside the product only shadow, never a colour
-    or a brightening; the product's colour change softened until the tint test passes; and
+    or a brightening; on the product only the answer's broad brightness change; and
     where a stand-in covered the model's copy (`covered`, 0 to 1), the answer's surface."""
     x0, y0, x1, y1 = box
     crop = scene[y0:y1, x0:x1]
@@ -355,21 +360,22 @@ def take_back(
     shadowed = crop.astype(np.float32) * darker
     relit_lab = cv2.cvtColor(relit, cv2.COLOR_BGR2LAB).astype(np.float32)
     paste_lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    # On the product: the paste with the answer's broad change of brightness, so every letter,
+    # fine detail and colour stays the photo's. Off it: the answer, as shadow only.
+    broad = _broad_change(relit_lab - paste_lab, product > 127, LIGHT_SHARE * longest)
+    # The soft product edge reaches past the product: the product's gain must not light the
+    # scene there.
+    broad[product <= 127] = 0
+    lit_lab = paste_lab.copy()
+    lit_lab[..., 0] += broad[..., 0]
+    mixed_lab = on_product * lit_lab + (1 - on_product) * relit_lab
+    toned = cv2.cvtColor(np.clip(mixed_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    mixed = (
+        on_product * toned.astype(np.float32) + (1 - on_product) * shadowed
+    ) * alpha + crop.astype(np.float32) * (1 - alpha)
     out = scene.copy()
-    moved, colour = 0.0, COLOUR_SHARES[0]
-    for colour in COLOUR_SHARES:
-        # On the product: the answer's brightness in full, `colour` of its change in a and b.
-        mixed_lab = relit_lab.copy()
-        kept_ab = paste_lab[..., 1:] + colour * (relit_lab[..., 1:] - paste_lab[..., 1:])
-        mixed_lab[..., 1:] = on_product * kept_ab + (1 - on_product) * relit_lab[..., 1:]
-        toned = cv2.cvtColor(np.clip(mixed_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
-        mixed = (
-            on_product * toned.astype(np.float32) + (1 - on_product) * shadowed
-        ) * alpha + crop.astype(np.float32) * (1 - alpha)
-        out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
-        moved = tint(scene, out, mask)
-        if moved <= TINT_MOST:
-            break
+    out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
+    moved = tint(scene, out, mask)
     cover_only = None
     if covered is not None:
         share = covered[y0:y1, x0:x1].astype(np.float32)
@@ -381,7 +387,19 @@ def take_back(
         cover_only[y0:y1, x0:x1] = np.clip(
             cover * surface + (1 - cover) * crop.astype(np.float32), 0, 255
         ).astype(np.uint8)
-    return Relit(out, fit, moved, colour, cover_only)
+    return Relit(out, fit, moved, 0.0, cover_only)
+
+
+def _broad_change(
+    change: npt.NDArray[np.float32], inside: npt.NDArray[np.bool_], sigma: float
+) -> npt.NDArray[np.float32]:
+    """`change` blurred by `sigma` (at least 1 px) over the pixels `inside` alone: each pixel
+    gets the mean change of the inside pixels near it, so nothing outside reaches the edge."""
+    weight = inside.astype(np.float32)
+    sigma = max(1.0, sigma)
+    spread = cv2.GaussianBlur(change * weight[..., None], (0, 0), sigma)
+    norm = cv2.GaussianBlur(weight, (0, 0), sigma)[..., None]
+    return np.asarray(spread / np.maximum(norm, 1e-3), np.float32)
 
 
 def _surface(

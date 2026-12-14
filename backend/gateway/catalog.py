@@ -48,10 +48,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # the labelling call's vision model.
     "pick_measuring_photo": "gpt-6.2-sol",
     "write_product_look": "gpt-6.2-sol",
-    # The look line's test (jobs.product_look.LookTest): the drawn product found in a test
-    # picture, and compared with the real one.
+    # The drawn product found in a picture (jobs.product_look.BOX_PURPOSE).
     "find_drawn_product": "gpt-6.2-sol",
-    "compare_product_look": "gpt-6.2-sol",
     # Whether a library picture may be shown on screen as it is (jobs.on_screen_check): the
     # labelling call's model, which sees the same pictures.
     "check_on_screen": "gpt-6.2-sol",
@@ -78,8 +76,6 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The product-only version of a library photo that shows the product with other things
     # (spec #210 point 6): drawn as the clean picture of a shop owner's thing is.
     "make_product_only": "gpt-image-2.5-sunburst",
-    # A test picture of the look line: drawn from it as a drawing of the product is.
-    "draw_look_test": "gpt-image-2.5-sunburst",
     # The cut-out check (spec #210 point 6): the product-only version, or the clean picture of
     # a shop owner's thing, beside the photo it was cut from. The picture judges' model.
     "check_cut_out": "gpt-6.2-sol",
@@ -133,11 +129,11 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "extend_real_photo": "gpt-image-2.5-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.5-sunburst",
-    # One wide picture holding an ad's product shots side by side, a guide for the people,
-    # room and light (agents.product_shots); never filmed.
-    "draw_product_shots": "gpt-image-2.5-sunburst",
-    # One product shot drawn alone at full size from the real photo and its panel.
+    # One product shot drawn alone at full size from the real photos, the product bare and
+    # whole (agents.product_shots).
     "draw_product_shot": "gpt-image-2.5-sunburst",
+    # What touches, holds or lies on the product added to its bare shot (agents.product_shots).
+    "draw_product_shot_add": "gpt-image-2.5-sunburst",
     # A tiny product's main part in each real photo, once per product (jobs.product_guides).
     "find_product_in_photo": "gpt-6.2-sol",
     # The picture model's copy of the product boxed in a drawing, from the shop photo it was
@@ -166,6 +162,14 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "make_music": "fal-ai/lyria3/pro",
     # The real product pasted into a drawn picture, relit to the picture's light (#1640 part 6).
     "relight_pasted_product": "fal-ai/nano-banana-pro/edit",
+    # A small shop photo enlarged to twice its size before it is pasted (spec #1688 part 2):
+    # Recraft's crisp upscale keeps small printed words right.
+    "sharpen_shop_photo": "fal-ai/recraft/upscale/crisp",
+    # Where the pasted product is still seen in a drawing, and where the drawn hands are
+    # (spec #1688 part 8.1): SAM 3 by words.
+    "see_in_picture": "fal-ai/sam-3/image",
+    # A drawn hand redrawn once to grip the real pasted product (spec #1688 part 8.4).
+    "fix_hand_on_product": "gpt-image-2.5-sunburst",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
@@ -195,6 +199,8 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "watch_video": 600,
     "label_reference_ad": 600,
     "probe_video": 600,
+    "sharpen_shop_photo": 300,
+    "see_in_picture": 300,
 }
 
 
@@ -338,6 +344,28 @@ PRICE_PER_RELIT_PICTURE: dict[str, Decimal] = {
 
 def relight_cost_usd(model: str) -> Decimal:
     return PRICE_PER_RELIT_PICTURE[model]
+
+
+# US dollars per picture enlarged, from fal's Recraft crisp upscale model page
+# (fal.ai/models/fal-ai/recraft/upscale/crisp, read Dec 14 2026: "$0.004 per image").
+PRICE_PER_SHARPENED_PICTURE: dict[str, Decimal] = {
+    "fal-ai/recraft/upscale/crisp": Decimal("0.004"),
+}
+
+
+def sharpen_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_SHARPENED_PICTURE[model]
+
+
+# US dollars per request to find things in a picture, from fal's SAM 3 model page
+# (fal.ai/models/fal-ai/sam-3/image, read Dec 14 2026: "$0.005 per request").
+PRICE_PER_SEEN_PICTURE: dict[str, Decimal] = {
+    "fal-ai/sam-3/image": Decimal("0.005"),
+}
+
+
+def see_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_SEEN_PICTURE[model]
 
 
 # The picture model draws at any size whose sides are multiples of this, no longer than

@@ -90,12 +90,17 @@ class PhotoFit(BaseModel):
         description="For a plain photo or real_product_in_scene: the scene drawn around the "
         "real product, in your own words: the surface it sits on or the person wearing it, what "
         "is around it, where the light comes from. Blank uses the scene's product_setting. "
-        f"{new_place_photo.FACT}",
+        f"{new_place_photo.FACT} {new_place_photo.HAND_CONTACT_FACT}",
     )
     real_product_in_scene: bool = Field(
         default=False,
         description=f"{new_place_photo.IN_SCENE_FACT} Write the whole scene, people included, "
-        f"in place_and_light. {small_in_frame.REAL_PRODUCT_FILM_FACT}",
+        "in place_and_light. A picture holding the real product small in the frame (under "
+        f"{small_in_frame.SMALL_IN_FRAME:.1%} of its height) keeps it on film only pinned: the "
+        "video model redraws a small product's small parts within a second unless the clip's "
+        "last frame is pinned to a close picture made from the real product (end_picture, or "
+        "show_close_frame with its close_frame and a push in). Big in the frame it films either "
+        "way.",
     )
     match_scenes: list[int] = Field(
         default_factory=list,
@@ -110,19 +115,39 @@ class PhotoFit(BaseModel):
         default=None,
         description="For a plain photo or real_product_in_scene: how much of the frame's width "
         f"the photo takes, in percent ({new_place_photo.LEAST_WIDTH}-{new_place_photo.MOST_WIDTH}"
-        f", down to {new_place_photo.LEAST_WIDTH_IN_SCENE} with real_product_in_scene; default "
-        f"{new_place_photo.MOST_WIDTH}). With real_product_in_scene and a product whose real "
-        "size is known, frame_shows_cm sets the size and this box is not used. Otherwise it "
-        "sets how big the product is in the picture: the product takes the share of the "
-        "photo's width it takes in the photo. Narrower leaves more room for the place around "
-        "the product and holds more of the photo's own pixels across the frame. A photo whose "
-        "product reaches its left or right edge takes the full width. "
-        f"{new_place_photo.CUT_WIDTH_FACT} {VIDEO_FACT}",
+        f", from {new_place_photo.LEAST_WIDTH_IN_SCENE} to {new_place_photo.MOST_WIDTH_IN_SCENE} "
+        "with real_product_in_scene, where over 100 lays a big product bigger than the frame so "
+        f"only a part of it shows; default {new_place_photo.MOST_WIDTH}). With "
+        "real_product_in_scene and a product whose real size is known, frame_shows_cm sets the "
+        "size and this box is not used. Otherwise it sets how big the product is in the "
+        "picture: the product takes the share of the photo's width it takes in the photo. "
+        "Narrower leaves more room for the place around the product and holds more of the "
+        "photo's own pixels across the frame. A photo whose product reaches its left or right "
+        f"edge takes the full width. {new_place_photo.CUT_WIDTH_FACT} {VIDEO_FACT}",
     )
     photo_middle: int | None = Field(
         default=None,
         description="For a plain photo or real_product_in_scene: where the photo's middle "
-        "sits, in percent of the frame's height from the top (default 50).",
+        "sits, in percent of the frame's height from the top (default 50). With "
+        f"real_product_in_scene from -{new_place_photo.MOST_OFF} to "
+        f"{100 + new_place_photo.MOST_OFF}: a middle outside 0-100 puts part of the product "
+        "outside the frame.",
+    )
+    photo_across: int | None = Field(
+        default=None,
+        description="Only with real_product_in_scene: where the photo's middle sits, in percent "
+        f"of the frame's width from the left (default 50, from -{new_place_photo.MOST_OFF} to "
+        f"{100 + new_place_photo.MOST_OFF}). Up to photo_width {new_place_photo.MOST_WIDTH} "
+        "the photo stays inside the frame; wider, the frame shows only the part of the product "
+        "photo_across and photo_middle put in it (a part view of a big product: code cuts the "
+        "rest).",
+    )
+    photo_turn: float | None = Field(
+        default=None,
+        description="Only with real_product_in_scene: degrees the real product is turned in the "
+        f"picture's plane, counter-clockwise (default 0, -{new_place_photo.MOST_TURN:g} to "
+        f"{new_place_photo.MOST_TURN:g}): a box tilted in a hand, a board leaning. It turns "
+        "only in the picture's plane: the product keeps the side the photo shows.",
     )
 
     def focus(self) -> tuple[int, int]:
@@ -182,14 +207,22 @@ class PhotoFit(BaseModel):
         mm = self.true_size(job)
         if mm is not None and self.frame_shows_cm is not None:
             return new_place_photo.true_size_laying(
-                original, mm, self.frame_shows_cm, self.photo_width, self.photo_middle
+                original,
+                mm,
+                self.frame_shows_cm,
+                self.photo_width,
+                self.photo_middle,
+                self.photo_across,
+                self.photo_turn,
             )
         least = (
             new_place_photo.LEAST_WIDTH_IN_SCENE
             if self.real_product_in_scene
             else new_place_photo.LEAST_WIDTH
         )
-        return new_place_photo.laying(original, self.photo_width, self.photo_middle, least)
+        return new_place_photo.laying(
+            original, self.photo_width, self.photo_middle, least, self.photo_across, self.photo_turn
+        )
 
     def place(self, fallback: str) -> str:
         """The place and light to draw: the call's, else the scene's product setting."""
@@ -245,7 +278,12 @@ class PhotoFit(BaseModel):
         ):
             if self.sharpens(scene.job, original):
                 try:
-                    photo, sharpened = sharpen.doubled(original.file), True
+                    photo = sharpen.doubled(
+                        original.file,
+                        sharpen.telling(scene.job, scene.number, number),
+                        job=scene.job,
+                    )
+                    sharpened = True
                 except sharpen.SharpeningFailed as error:
                     notices.post_notice(
                         scene.job,

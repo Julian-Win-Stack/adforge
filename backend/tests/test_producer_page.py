@@ -48,7 +48,6 @@ from .conftest import (
     FakeDns,
     FakeFirecrawl,
     checked_plan,
-    developer_warnings,
     handoffs,
     labelled_by_the_call,
     openai_answer,
@@ -907,7 +906,7 @@ def test_a_product_page_leaves_out_its_cross_sells(
         "pick_photos",
     ]
     assert notices(api, session_id) == []
-    assert [warning["kind"] for warning in developer_warnings(job)] == [
+    assert [warning["kind"] for warning in warnings_for_ad(job)] == [
         "labelled_from_file",
         "shop_logo_missing",
     ]

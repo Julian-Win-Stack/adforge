@@ -34,7 +34,6 @@ from .conftest import (
     LABELLED,
     READABLE,
     SHAMPOO_PICKED,
-    developer_warnings,
     paid_for,
     photo,
     recorded,
@@ -276,7 +275,7 @@ def test_a_labelling_answer_that_breaks_the_fields_rules_leaves_the_photo_out_in
     asked = "I couldn't use a photo you sent, so I'm going on without it. Could you send it again?"
     assert [level for level, _ in notices(api, session_id)].count("problem") == 0
     assert ("info", asked) in notices(api, session_id)
-    assert [warning["kind"] for warning in developer_warnings(Job.objects.get())] == [
+    assert [warning["kind"] for warning in warnings_for_ad(Job.objects.get())] == [
         "labelled_from_file",
         "shop_logo_missing",
         "photo_not_labelled",

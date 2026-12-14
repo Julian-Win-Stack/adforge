@@ -21,7 +21,7 @@ from jobs import notices, product_look
 from jobs.models import LibraryItem, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import LOOK_WRITTEN, HeldSteps, handoffs, recorded, results_of
-from .test_draw_product_shots import drawn, redo, shots, six_scenes  # noqa: F401
+from .test_draw_product_shots import drawn, redo, shot, shots, six_scenes  # noqa: F401
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
 
@@ -182,7 +182,7 @@ def test_until_the_look_is_checked_the_scenes_picture_tools_are_refused_and_othe
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_from_its_same_panel(
+def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_bare_from_its_saved_shot(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     scene_2_drawn_and_filed(fake_model, say, steps)
@@ -194,17 +194,17 @@ def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_from_its_same
     assert after == {**before, "parts": NEW_PARTS}
     look = Product.objects.get().product_look
     assert "Parts: " + NEW_PARTS in look
-    # One new starting picture for scene 2, from its same panel, no new wide picture.
-    assert len(handoffs(product_shots.WIDE_PURPOSE)) == 1
+    # One new starting picture for scene 2, from its saved shot, drawn bare.
     first, second, again = shot_requests()
-    assert again["details"]["panel_index"] == second["details"]["panel_index"] == 1
+    assert again["details"]["scene"] == second["details"]["scene"] == 2
+    assert product_shots.BARE_LINE in again["prompt"]
     assert product_look.DRAWING_LINE.format(look=look) in again["prompt"]
     assert again["pictures"][0] == LibraryItem.objects.get(number=1).file
     old, new = pictures_of(2)
     assert new.sent["form"]["wide"]["index"] == old.sent["form"]["wide"]["index"]  # type: ignore[index]
     [answer] = results_of("check_product_look")
     assert "Changed the look line's parts; every other part is as it was." in answer
-    assert "from its same panel" in answer
+    assert "from its saved shot, with the product bare first" in answer
     assert look_check.OUT_OF_DATE in answer
     # The other scenes drawn with the older look line are listed, not redone.
     assert product_look.older_look_line(["scene 1", "scene 3"]) in answer
@@ -212,6 +212,33 @@ def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_from_its_same
     # The tools work again for scene 2.
     told(fake_model, say, "Lift it.", redo((2, "Lift it.")))
     assert results_of("draw_product_shots")[-1].startswith("Started scenes 2")
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_the_look_checks_redo_of_a_shot_with_something_on_the_product_makes_both_calls(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    hand = "A hand holds the mug by its handle."
+    two = (
+        "draw_product_shots",
+        {
+            "people_place_light": "No people. A pale wooden windowsill in soft morning light.",
+            "shots": [shot(1), shot(2, on_product=hand)],
+        },
+    )
+    drawn(fake_model, say, steps, two)
+    told(fake_model, say, OWNER, filed())
+    drawn(fake_model, say, steps, checked("right", "Draw one handle only."))
+
+    *_, again = shot_requests()
+    assert again["details"]["scene"] == 2
+    assert product_shots.REDO_CHANGE_LINE.format(change="Draw one handle only.") in again["prompt"]
+    first_add, second_add = handoffs(product_shots.ADD_PURPOSE)
+    assert f"Add only this: {hand}" in second_add["prompt"]
+    assert second_add["pictures"][0] != first_add["pictures"][0]
+    old, new = pictures_of(2)
+    assert new.sent["form"]["bare_first"]["bare_key"] == second_add["pictures"][0]  # type: ignore[index]
+    assert new.file != second_add["pictures"][0]
 
 
 @pytest.mark.usefixtures("six_scenes")
