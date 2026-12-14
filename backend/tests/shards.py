@@ -11,7 +11,9 @@ run never saw is guessed from its tests: 5 s for a slow one, a twentieth of a se
 fast one, about what they cost on average.
 
 `python -m tests.shards report.xml ...` writes `test_seconds.json` again from the JUnit reports
-of a whole run (every CI run keeps its shards' reports for a week)."""
+of a whole run. CI does that after every green main run and keeps the file in its cache; each
+later run picks the newest one once and hands that same file to all its shards
+(`.github/workflows/ci.yml`), so the committed file is only the fallback."""
 
 import json
 import sys
