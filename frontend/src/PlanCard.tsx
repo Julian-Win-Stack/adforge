@@ -620,7 +620,9 @@ export function PlanCardView({
       {readOnly && (
         <button
           type="button"
-          className={state === "answered" ? "plan-card-summary tap-area" : "plan-card-replaced"}
+          className={
+            state === "answered" ? "plan-card-summary tap-area" : "plan-card-replaced tap-area"
+          }
           aria-expanded={expanded}
           aria-controls={label}
           onClick={() => {

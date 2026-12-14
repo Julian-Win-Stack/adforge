@@ -4915,13 +4915,16 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
   .mark-fix-video-area {
     flex: 1 1 0;
+    min-height: auto;
     padding-bottom: 8px;
   }
 
+  /* Pictures added to a fix make the note box taller: the video stops at 160 px and the sheet
+     scrolls instead of the video shrinking to nothing. */
   .mark-fix-frame {
     flex: 1 1 0;
     height: auto;
-    min-height: 0;
+    min-height: 160px;
   }
 
   .mark-fix-sidebar {
@@ -4933,6 +4936,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   .mark-fix-empty {
     flex: none;
     height: 56px;
+  }
+
+  /* A smaller picture keeps one fix fully inside the strip. */
+  .mark-fix-thumbnail {
+    width: 24px;
   }
 }
 
@@ -7474,9 +7482,21 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     --tap-room-y: 6px;
   }
 
-  /* A chat's or folder's options stay inside its own row, so they never cover the next row. */
+  /* Download, Share and Mark a fix wrap above Earlier versions on a phone. */
+  .results-panel-actions {
+    --tap-room-y: 4px;
+  }
+
+  .folders-title {
+    --tap-room-y: 4px;
+  }
+
+  /* A chat's or folder's options, and a fix's Remove, stay inside their own row: they never
+     cover the next row or the row's own main button beside them. */
   .session-item,
-  .folder-row {
+  .folder-row,
+  .mark-fix-row {
+    --tap-room-x: 0px;
     --tap-room-y: 3px;
   }
 }

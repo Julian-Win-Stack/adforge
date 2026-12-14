@@ -544,12 +544,7 @@ export function MarkFixPanel({
               >
                 <ImageIcon size={16} />
               </button>
-              <button
-                type="button"
-                className="mark-fix-add tap-area"
-                disabled={!canAdd}
-                onClick={addFix}
-              >
+              <button type="button" className="mark-fix-add" disabled={!canAdd} onClick={addFix}>
                 Add fix
                 <kbd aria-hidden="true">Enter</kbd>
               </button>

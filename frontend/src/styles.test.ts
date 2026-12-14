@@ -394,7 +394,7 @@ test("no class is named like an advert, so ad blockers leave the app's pieces sh
   expect([...named].filter(readsLikeAnAdvert)).toEqual([]);
 });
 
-/** The media query each rule naming `piece` sits in, or "" for none. */
+/** For each rule naming `piece`, the media query it sits in ("" for none). */
 function mediaOf(piece: RegExp): string[] {
   const found: string[] = [];
   parse(readFileSync(resolve("src/styles.css"), "utf8")).walkRules((rule) => {
@@ -410,13 +410,21 @@ test("the grown tap areas exist only on touch screens", () => {
   expect(new Set(media)).toEqual(new Set(["(pointer: coarse)"]));
 });
 
-test("the Mark a fix video fills the free height only at phone width", () => {
+/** For each rule naming `selector` that sets `property`, the media query it sits in. */
+function mediaSetting(selector: string, property: string): string[] {
   const found: string[] = [];
   parse(readFileSync(resolve("src/styles.css"), "utf8")).walkRules((rule) => {
-    if (!rule.selectors.includes(".mark-fix-frame")) return;
-    rule.walkDecls("flex", () => {
+    if (!rule.selectors.includes(selector)) return;
+    rule.walkDecls(property, () => {
       found.push(rule.parent?.type === "atrule" ? (rule.parent as { params: string }).params : "");
     });
   });
-  expect(found).toEqual(["(max-width: 720px)"]);
+  return found;
+}
+
+test("the Mark a fix video fills the free height only at phone width", () => {
+  expect(mediaSetting(".mark-fix-frame", "flex")).toEqual(["(max-width: 720px)"]);
+  // The fixes keep one fixed strip there, so adding fixes never shrinks the video.
+  expect(mediaSetting(".mark-fix-list", "height")).toEqual(["(max-width: 720px)"]);
+  expect(mediaSetting(".mark-fix-empty", "height")).toEqual(["(max-width: 720px)"]);
 });
