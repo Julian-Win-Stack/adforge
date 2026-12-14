@@ -144,7 +144,12 @@ def infer(picture: PIL.Image.Image) -> Pixels:
 
 
 def soft_mask(key: str) -> Pixels:
-    """The model's soft mask of the whole photo at `key`, upright. Made once per photo."""
+    """The model's soft mask of the whole photo at `key`, upright. Made once per photo. A cut
+    around a photo's pieces (jobs.photo_pieces.cut_around) gives its pieces' mask: the model
+    is not run on it."""
+    pieces = pieces_mask(key)
+    if pieces is not None:
+        return pieces
     data = file_store.read(key)
     name = f"cut-outs/{_model_name()}-{_sha24(data)}.png"
     return _kept_mask(name, lambda: run(_upright(key)))
@@ -156,6 +161,19 @@ def remember_soft_mask(key: str, mask: Pixels) -> None:
     cut-out, turned with it). A mask already kept for the same content stands."""
     name = f"cut-outs/{_model_name()}-{_sha24(file_store.read(key))}.png"
     _kept_mask(name, lambda: np.asarray(mask, np.uint8))
+
+
+def remember_pieces_mask(key: str, mask: Pixels) -> None:
+    """Keep `mask` (0-255, the cut's size) as the cut-out of the cut at `key`, a cut of a shop
+    photo around the pieces a shot pastes (spec #1688 part 3.6): found from the cut's own key.
+    A mask already kept for that key stands."""
+    _kept_mask(_pieces_name(key), lambda: np.asarray(mask, np.uint8))
+
+
+def pieces_mask(key: str) -> Pixels | None:
+    """The pieces' mask kept for the cut at `key` (`remember_pieces_mask`), else None."""
+    name = _pieces_name(key)
+    return open_mask(name) if file_store.exists(name) else None
 
 
 def soft_mask_in(
@@ -229,12 +247,25 @@ def saved_box(key: str) -> Box | None:
 def body_of(key: str, box: Box | None = None) -> tuple[Pixels, Pixels]:
     """The model's soft mask of the photo at `key` and the product's solid body in it (0 or
     255). With `box`, or the photo's remembered box, from the cut-out around that box; then a
-    strand reaching where the cut-out was cut off is never body."""
+    strand reaching where the cut-out was cut off is never body.
+
+    A cut around a photo's pieces (`pieces_mask`) is cut already: its soft mask is the pieces'
+    mask (only inside the remembered box grown by BOX_MARGIN, when it has one), and every
+    separate part of it keeps its own body (`rigid_per_part`)."""
+    pieces = pieces_mask(key)
     box = box or saved_box(key)
+    if pieces is not None and box is None:
+        return pieces, rigid_per_part(pieces)
     if box is None:
         soft = soft_mask(key)
         return soft, rigid(soft)
-    soft = soft_mask_in(key, box)
+    if pieces is not None:
+        height, width = pieces.shape[:2]
+        x0, y0, x1, y1 = _grown(box, BOX_MARGIN, width, height)
+        soft = np.zeros_like(pieces)
+        soft[y0:y1, x0:x1] = pieces[y0:y1, x0:x1]
+    else:
+        soft = soft_mask_in(key, box)
     inside = (soft > 0).astype(np.uint8)
     edge = np.zeros_like(inside)
     rows, columns = np.nonzero(inside)
@@ -242,7 +273,28 @@ def body_of(key: str, box: Box | None = None) -> tuple[Pixels, Pixels]:
         frame = np.zeros_like(inside)
         frame[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1] = 1
         edge = np.asarray(frame - cv2.erode(frame, np.ones((5, 5), np.uint8)), np.uint8)
+    if pieces is not None:
+        return soft, rigid_per_part(soft, edge)
     return soft, rigid(soft, edge)
+
+
+def rigid_per_part(mask: Pixels, cut_edge: Pixels | None = None) -> Pixels:
+    """0 or 255: `rigid` on each separate part of `mask`, joined, so every piece of a cut around
+    a photo's pieces keeps its body (two jars, two carders in two fists) and leaves its strand
+    (a chain, cord or strap) for the picture model to draw. A part smaller than PIECE_SHARE of
+    the biggest (a loose bit of chain, a speck), or than 16 px, is no part."""
+    solid = np.asarray(mask > SOLID, np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(solid)
+    body = np.zeros_like(solid)
+    if count <= 1:
+        return body
+    least = max(16, PIECE_SHARE * int(stats[1:, cv2.CC_STAT_AREA].max()))
+    for label in range(1, count):
+        if stats[label, cv2.CC_STAT_AREA] < least:
+            continue
+        part = np.asarray((labels == label) * 255, np.uint8)
+        body |= np.asarray(rigid(part, cut_edge) > SOLID, np.uint8)
+    return np.asarray(body * 255, np.uint8)
 
 
 def rigid(soft: Pixels, cut_edge: Pixels | None = None) -> Pixels:
@@ -433,6 +485,12 @@ def _largest(mask: Pixels) -> Pixels:
     return np.asarray(labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])), np.uint8)
 
 
+def grown_box(box: Box, width: int, height: int) -> tuple[int, int, int, int]:
+    """Where a boxed cut-out may reach, in pixels of a picture `width` by `height`: `box`
+    grown by BOX_MARGIN of its size each way."""
+    return _grown(box, BOX_MARGIN, width, height)
+
+
 def _grown(box: Box, margin: float, width: int, height: int) -> tuple[int, int, int, int]:
     """`box` grown by `margin` of its size each way, in pixels, inside the photo."""
     left, top, right, bottom = box
@@ -474,6 +532,10 @@ def _model_name() -> str:
 
 def _sha24(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()[:24]
+
+
+def _pieces_name(key: str) -> str:
+    return f"cut-outs/pieces-of-{_sha24(key.encode())}.png"
 
 
 def _box_name(key: str) -> str:

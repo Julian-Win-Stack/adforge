@@ -15,6 +15,9 @@ else heard. Script "label_reference_ad" with the hook, pace and the measured sho
 A picture to relight needs no script either: it comes back as sent, unless a test draws it
 for "relight_pasted_product" (see `draws`); script an error for that purpose to make it fail.
 A picture to enlarge comes back at twice its size the same way, for "sharpen_shop_photo".
+A thing cut from a picture by its box ("cut_thing_from_photo") comes back as one mask that
+fills the box, unless a test sets `cuts_thing` to make the mask from the picture and the box;
+script an error for that purpose to make it fail.
 A picture to look in ("see_in_picture") finds nothing, unless a test sees in it itself (see
 `sees`); script an error for that purpose to make a look fail.
 
@@ -274,6 +277,10 @@ class FakeModel:
         self.relights_sent: list[tuple[str, bytes]] = []
         # The picture of every picture asked to be enlarged, in turn.
         self.upscales_sent: list[bytes] = []
+        # The box of every thing asked to be cut from a picture, in turn, and what makes its
+        # mask (from the picture and the box) when a test sets it.
+        self.cuts_sent: list[tuple[int, int, int, int]] = []
+        self.cuts_thing: Callable[[bytes, tuple[int, int, int, int]], bytes] | None = None
         # The words and the picture of every look in a picture, in turn, and what a test
         # finds in a picture itself (see `sees`).
         self.looks_sent: list[tuple[str, bytes]] = []
@@ -580,6 +587,22 @@ class FakeModel:
         big.save(out, format="PNG")
         return out.getvalue()
 
+    def segment_by_box(
+        self, *, model: str, picture: bytes, box: tuple[int, int, int, int], timeout: float
+    ) -> list[bytes]:
+        """One mask of the thing in `box`: the box filled, or as `cuts_thing` makes it."""
+        self.cuts_sent.append(box)
+        self._fail_if_scripted(CUT_THING)
+        if self.cuts_thing is not None:
+            return [self.cuts_thing(picture, box)]
+        with PIL.Image.open(io.BytesIO(picture)) as opened:
+            size = opened.size
+        mask = PIL.Image.new("L", size, 0)
+        mask.paste(255, box)
+        out = io.BytesIO()
+        mask.save(out, format="PNG")
+        return [out.getvalue()]
+
     def see(self, *, model: str, picture: bytes, prompt: str, timeout: float) -> list[bytes]:
         """No mask, or what a test's `sees` finds in the picture."""
         self.looks_sent.append((prompt, picture))
@@ -625,6 +648,8 @@ class FakeModel:
 RELIGHT = "relight_pasted_product"
 # The purpose of enlarging a small shop photo (jobs/sharpen.py).
 UPSCALE = "sharpen_shop_photo"
+# The purpose of cutting one thing out of a shop photo by its box (jobs/photo_pieces.py).
+CUT_THING = "cut_thing_from_photo"
 # The purpose of finding the product or hands in a picture (jobs/hand_front.py).
 SEE = "see_in_picture"
 

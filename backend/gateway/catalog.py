@@ -165,6 +165,10 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # A small shop photo enlarged to twice its size before it is pasted (spec #1688 part 2):
     # Recraft's crisp upscale keeps small printed words right.
     "sharpen_shop_photo": "fal-ai/recraft/upscale/crisp",
+    # A shop photo's separate things, listed with their boxes (spec #1688 part 3), then each
+    # cut by its box into one whole mask.
+    "split_photo_into_things": "gpt-6.2-sol",
+    "cut_thing_from_photo": "fal-ai/sam-3/image",
     # Where the pasted product is still seen in a drawing, and where the drawn hands are
     # (spec #1688 part 8.1): SAM 3 by words.
     "see_in_picture": "fal-ai/sam-3/image",
@@ -200,6 +204,7 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "label_reference_ad": 600,
     "probe_video": 600,
     "sharpen_shop_photo": 300,
+    "cut_thing_from_photo": 300,
     "see_in_picture": 300,
 }
 
