@@ -26,6 +26,8 @@ from .models import Job
 logger = logging.getLogger(__name__)
 
 TIMES = "paste-ready/{product}-times.json"
+# Advisory lock number for the background test (prototype; clear of job_locks' own).
+PASTE_READY_LOCK = 9101
 
 
 def _key(job: Job, number: int) -> str:
@@ -73,11 +75,25 @@ def test_all(job_id: str) -> None:
     job = Job.objects.select_related("product").filter(pk=job_id).first()
     if job is None:
         return
+    from . import job_locks
+
     started = time.time()
     tested = []
-    for item in _photos(job, chosen_option=False):
-        if not file_store.exists(_key(job, item.number)):
-            tested.append((item.number, verdict_for(job, item)))
+    # One run per product (a run already going tests the photos added meanwhile), and one
+    # photo at a time on the machine: 16 runs at once starved the picture steps (Dec 13).
+    with job_locks.try_one_at_a_time(PASTE_READY_LOCK, str(job.product_id)) as mine:
+        if not mine:
+            return
+        while True:
+            left = [
+                item
+                for item in _photos(job, chosen_option=False)
+                if not file_store.exists(_key(job, item.number))
+            ]
+            if not left:
+                break
+            with job_locks.one_at_a_time(PASTE_READY_LOCK, "machine"):
+                tested.append((left[0].number, verdict_for(job, left[0])))
     if not tested:
         return
     times_key = TIMES.format(product=job.product_id)
