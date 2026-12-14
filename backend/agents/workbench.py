@@ -333,13 +333,16 @@ def rss_gb(pid: int) -> float:
     return total / 1e6
 
 
-def calls_on(call: ToolCall, scene: Scene) -> int:
-    return (
-        ToolCall.objects.filter(session=call.session, tool__in=TOOLS, arguments__scene=scene.number)
-        .filter(job=scene.job)
-        .exclude(pk=call.pk)
-        .count()
-    )
+def calls_on(scene: Scene, picture: ProducedItem, *, count: bool = True) -> int:
+    """Workbench calls already made on `picture` (a shot's starting picture); counts this one."""
+    state = read_state(scene)
+    calls = state.setdefault("calls", {})
+    used = int(calls.get(str(picture.pk), 0))
+    if count and used < MOST_CALLS:
+        calls[str(picture.pk)] = used + 1
+        ROOT.mkdir(parents=True, exist_ok=True)
+        state_path(scene).write_text(json.dumps(state))
+    return used
 
 
 def shot_picture(scene: Scene, number: int | None) -> ProducedItem:
@@ -371,7 +374,7 @@ class RunPython(AdTool):
         "redraw, and the helpers load, save, zoom, side_by_side, show): print bench.help() for "
         "each one's arguments and cost. Names you set stay for your next call on the same "
         "picture (arrays, numbers, text); files stay too. Each call runs at most "
-        f"{SECONDS // 60} minutes. A shot has {MOST_CALLS} workbench calls (run_python and "
+        f"{SECONDS // 60} minutes. A starting picture has {MOST_CALLS} workbench calls (run_python and "
         f"use_workbench_picture together) and {MOST_REDRAWS} redraws. " + FACTS
     )
 
@@ -386,15 +389,19 @@ class RunPython(AdTool):
         if not self.code.strip():
             raise Refused("Write the code to run.")
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
-        used = calls_on(call, scene)
-        if used >= MOST_CALLS:
-            raise Refused(f"Scene {scene.number} has used its {MOST_CALLS} workbench calls.")
         picture = shot_picture(scene, self.picture)
+        used = calls_on(scene, picture)
+        if used >= MOST_CALLS:
+            raise Refused(
+                f"Starting picture {picture.pk} has used its {MOST_CALLS} workbench calls."
+            )
         folder = prepared(scene, picture)
         state = read_state(scene)
-        answer = run_child(folder, self.code, MOST_REDRAWS - int(state.get("redraws", 0)))
+        drawn = f"redraws-{picture.pk}"
+        answer = run_child(folder, self.code, MOST_REDRAWS - int(state.get(drawn, 0)))
         if answer.get("redraws"):
-            state["redraws"] = int(state.get("redraws", 0)) + int(answer["redraws"])
+            state = read_state(scene)
+            state[drawn] = int(state.get(drawn, 0)) + int(answer["redraws"])
             state_path(scene).write_text(json.dumps(state))
         if answer.get("stopped"):
             notices.post_notice(
@@ -410,8 +417,8 @@ class RunPython(AdTool):
         left = MOST_CALLS - used - 1
         text += (
             f"\n(Workbench folder of starting picture {picture.pk}: {files_line(folder)}. "
-            f"{left} workbench calls and {MOST_REDRAWS - int(state.get('redraws', 0))} redraws "
-            "left for this shot.)"
+            f"{left} workbench calls and {MOST_REDRAWS - int(state.get(drawn, 0))} redraws "
+            "left for this picture.)"
         )
         pictures = []
         for name, label in list(answer.get("shown") or [])[:MOST_SHOWN]:
@@ -488,11 +495,12 @@ class UseWorkbenchPicture(AdTool):
         if not self.what_was_wrong.strip():
             raise Refused("Say what was wrong with the app's picture.")
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
-        used = calls_on(call, scene)
-        if used >= MOST_CALLS:
-            raise Refused(f"Scene {scene.number} has used its {MOST_CALLS} workbench calls.")
         picture = shot_picture(scene, self.picture)
         folder = folder_for(scene, picture)
+        if self.file.strip().lower() != "none" and calls_on(scene, picture) >= MOST_CALLS:
+            raise Refused(
+                f"Starting picture {picture.pk} has used its {MOST_CALLS} workbench calls."
+            )
         if self.file.strip().lower() == "none":
             if not (self.reason or "").strip():
                 raise Refused("Say why no picture is right, and what the shot needs instead.")
