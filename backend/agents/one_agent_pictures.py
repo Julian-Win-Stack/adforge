@@ -111,9 +111,14 @@ class UseShopPhoto(AdTool, PhotoFit):
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = library_photo = self.photo(scene)
         asked = self.real_product_in_scene
+        pieces_note = ""
         if asked:
-            # A worn or held photo is used as a cut around the product.
-            original = new_place_photo.in_scene_entry(scene.job, original)
+            # Prototype: the photo is cut around the pieces the shot pastes; otherwise a worn
+            # or held photo is used as a cut around the product.
+            pieces, pieces_note = new_place_photo.with_pieces(
+                scene.job, original, self.photo_pieces
+            )
+            original = pieces or new_place_photo.in_scene_entry(scene.job, original)
             if not new_place_photo.is_new_place(original, scene, asked):
                 return Refused(new_place_photo.NOT_IN_SCENE.format(number=self.library_item))
         elif self.match_scenes:
@@ -130,7 +135,11 @@ class UseShopPhoto(AdTool, PhotoFit):
             if mm is not None and self.frame_shows_cm is None:
                 return Refused(new_place_photo.FRAME_CM_BLANK.format(mm=mm))
             laid = self.laid(original, scene.job)
-            changes = [self.ignored_note(original), *(laid.changed if laid else ())]
+            changes = [
+                self.ignored_note(original),
+                *(laid.changed if laid else ()),
+                *([pieces_note] if asked and pieces_note else []),
+            ]
         elif self.fit_used(original) is None:
             plain = new_place_photo.is_plain(original)
             why = (

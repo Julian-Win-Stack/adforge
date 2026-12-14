@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
+import cv2
 import numpy as np
 import PIL.Image
 
@@ -36,6 +37,7 @@ from jobs import (
     library_items,
     new_place,
     notices,
+    photo_pieces,
     photo_quality,
     product_cut_out,
     product_guides,
@@ -222,7 +224,11 @@ def in_scene_verdict(original: library.LibraryEntry, job: Job | None = None) -> 
     photo of the product alone (any background), or a worn or held photo's cut around its main
     part (`in_scene_entry`). Any error is a "no", with a notice."""
     try:
-        if original.alone != "yes" and product_cut_out.saved_box(original.file) is None:
+        if (
+            original.alone != "yes"
+            and product_cut_out.saved_box(original.file) is None
+            and photo_pieces.mask_for(original.file) is None
+        ):
             return f"{BLOCKS} {NOT_FOUND}"
         _, body = product_cut_out.body_of(original.file)
         if not body.any():
@@ -290,7 +296,11 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
     its box remembered so the cut-out is made only around it: no skin, finger or cloth comes
     along. A photo of the product alone, one already cut, or one whose main part isn't found is
     returned as it is."""
-    if original.alone == "yes" or product_cut_out.saved_box(original.file) is not None:
+    if (
+        original.alone == "yes"
+        or product_cut_out.saved_box(original.file) is not None
+        or photo_pieces.mask_for(original.file) is not None
+    ):
         return original
     try:
         found = product_guides.find_main_part(job, original.file, original.number)
@@ -321,6 +331,7 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
     buffer = io.BytesIO()
     picture.crop((x0, y0, x0 + side_x, y0 + side_y)).save(buffer, format="PNG")
     key = file_store.save(f"in-scene/photo-{original.number}.png", buffer.getvalue())
+    photo_pieces.remember_origin(key, x0, y0)
     product_cut_out.remember_box(
         key,
         (
@@ -331,6 +342,147 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
         ),
     )
     return original.model_copy(update={"file": key})
+
+
+# Prototype, least change (design thread, Dec 14): with no piece named, the pieces give way to
+# today's cut-out when the two agree this much (shared over joined area).
+PIECES_AGREE = 0.9
+
+
+def with_pieces(
+    job: Job, original: library.LibraryEntry, named: list[str]
+) -> tuple[library.LibraryEntry | None, str]:
+    """Prototype, one cut-out per thing: the photo as a cut around the product pieces the shot
+    pastes (`named` letters, else every product piece), whose cut-out is exactly their masks,
+    so props and other things never come along; and what to tell the Producer. None leaves the
+    photo to today's cut-out: the split failed or found no product (a developer notice, the
+    Producer told nothing), or, with no piece named, the pieces agree with today's cut-out of a
+    photo of the product alone."""
+    try:
+        pieces = photo_pieces.split(job, original.file, original.number)
+    except Exception as error:
+        logger.warning("Photo %s not split into its things: %s", original.number, error)
+        notices.post_notice(
+            job,
+            notices.PHOTO_SPLIT_FAILED,
+            f"Library photo {original.number} wasn't split into its separate things, so "
+            f"today's cut-out was used: {error}",
+            Message.Level.INFO,
+        )
+        return None, ""
+    picked, unknown = photo_pieces.chosen(pieces, named)
+    if not picked:
+        notices.post_notice(
+            job,
+            notices.PHOTO_SPLIT_FAILED,
+            f"Library photo {original.number}'s split found no piece that is the product, so "
+            "today's cut-out was used.",
+            Message.Level.INFO,
+        )
+        return None, ""
+    lettered = photo_pieces.product_pieces(pieces)
+    said = ", ".join(f"{letter}) {p.name}" for letter, p in picked)
+    note = ""
+    if unknown:
+        note = (
+            f"Library photo {original.number} has no piece {', '.join(unknown)}, so every "
+            f"piece of the product was pasted: {said}."
+        )
+    elif len(lettered) > 1 and not named:
+        note = (
+            f"Pasted every piece of the product in library photo {original.number} together, "
+            f"as photographed: {said}. photo_pieces pastes just the ones you name."
+        )
+    elif named:
+        note = f"Pasted piece {said} of library photo {original.number}."
+    if not named:
+        # Least change: today's path (a worn or held photo's finder cut, then the cut-out) is
+        # kept when the pieces agree with it.
+        today = original if original.alone == "yes" else in_scene_entry(job, original)
+        at = photo_pieces.origin(today.file)
+        comparable = today.file == original.file or at is not None
+        others = [p for p in pieces if not p.product]
+        if (
+            comparable
+            and _agrees(today.file, [p for _, p in picked], at)
+            and not _others_inside(today.file, others, at)
+        ):
+            return None, note
+    key = photo_pieces.cut_around(original.file, original.number, [p for _, p in picked])
+    return original.model_copy(update={"file": key}), note
+
+
+def _agrees(cut: str, pieces: list[photo_pieces.Piece], origin: tuple[int, int] | None) -> bool:
+    """Whether the pieces joined and today's cut-out of `cut` (the photo, or a cut of it at
+    `origin`) mostly cover the same pixels."""
+    try:
+        _, body = product_cut_out.body_of(cut)
+        joint: np.ndarray | None = None
+        for piece in pieces:
+            mask = product_cut_out.open_mask(piece.mask) > 127
+            joint = mask if joint is None else joint | mask
+        if joint is None:
+            return False
+        x0, y0 = origin or (0, 0)
+        height, width = body.shape[:2]
+        if origin is None and joint.shape != body.shape:
+            joint = (
+                np.asarray(
+                    cv2.resize(
+                        joint.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST
+                    )
+                )
+                > 0
+            )
+        else:
+            joint = joint[y0 : y0 + height, x0 : x0 + width]
+        ours = body > 127
+        if joint.shape != ours.shape:
+            return False
+        union = (joint | ours).sum()
+        return bool(union) and float((joint & ours).sum() / union) >= PIECES_AGREE
+    except Exception as error:
+        logger.warning("Pieces not compared with the cut-out of %s: %s", cut, error)
+        return False
+
+
+# More pixels than this of another thing (a hand, a leaf, a prop) inside today's cut-out
+# means it carries that thing, and the pieces win (design thread, Dec 14).
+SLIVER = 0.003
+
+
+def _others_inside(
+    cut: str, others: list[photo_pieces.Piece], origin: tuple[int, int] | None
+) -> bool:
+    """Whether today's cut-out of `cut` holds more than a sliver of another thing."""
+    if not others:
+        return False
+    try:
+        _, body = product_cut_out.body_of(cut)
+        ours = body > 127
+        x0, y0 = origin or (0, 0)
+        height, width = ours.shape
+        for piece in others:
+            mask = product_cut_out.open_mask(piece.mask) > 127
+            if origin is None and mask.shape != ours.shape:
+                mask = (
+                    np.asarray(
+                        cv2.resize(
+                            mask.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST
+                        )
+                    )
+                    > 0
+                )
+            else:
+                mask = mask[y0 : y0 + height, x0 : x0 + width]
+            if mask.shape == ours.shape and int((mask & ours).sum()) > SLIVER * max(
+                int(ours.sum()), 1
+            ):
+                return True
+        return False
+    except Exception as error:
+        logger.warning("Other things not compared with the cut-out of %s: %s", cut, error)
+        return True
 
 
 def library_file(job: Job, number: int, fallback: str) -> str:

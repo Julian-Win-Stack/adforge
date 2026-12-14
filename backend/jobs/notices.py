@@ -183,6 +183,8 @@ REAL_PRODUCT_NOT_PASTED_AGAIN = _developer("real_product_not_pasted_again")
 HAND_FIX_NOT_KEPT = _developer("hand_fix_not_kept", failure=False)
 PASTE_STEPS = _developer("paste_steps", failure=False)
 RECRAFT_NOT_USED = _developer("recraft_not_used", failure=False)
+# Prototype (one cut-out per thing): a shop photo couldn't be split into its separate things.
+PHOTO_SPLIT_FAILED = _developer("photo_split_failed")
 # With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
 # or the product couldn't be found in a worn or held photo (so the whole photo was used).
 IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")

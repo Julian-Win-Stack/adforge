@@ -145,6 +145,11 @@ def infer(picture: PIL.Image.Image) -> Pixels:
 
 def soft_mask(key: str) -> Pixels:
     """The model's soft mask of the whole photo at `key`, upright. Made once per photo."""
+    from . import photo_pieces  # Prototype: a cut around named pieces has their masks.
+
+    pieces = photo_pieces.mask_for(key)
+    if pieces is not None:
+        return pieces
     data = file_store.read(key)
     name = f"cut-outs/{_model_name()}-{_sha24(data)}.png"
     return _kept_mask(name, lambda: run(_upright(key)))
@@ -216,6 +221,11 @@ def body_of(key: str, box: Box | None = None) -> tuple[Pixels, Pixels]:
     """The model's soft mask of the photo at `key` and the product's solid body in it (0 or
     255). With `box`, or the photo's remembered box, from the cut-out around that box; then a
     strand reaching where the cut-out was cut off is never body."""
+    from . import photo_pieces  # Prototype: a cut around named pieces is exactly their masks.
+
+    pieces = photo_pieces.mask_for(key)
+    if pieces is not None:
+        return pieces, pieces.copy()
     box = box or saved_box(key)
     if box is None:
         soft = soft_mask(key)

@@ -19,6 +19,7 @@ from typing import Any
 from django.db import transaction
 
 from adforge import file_store
+from chat.models import Message
 
 from . import plan_form
 from .models import Job
@@ -28,6 +29,8 @@ logger = logging.getLogger(__name__)
 TIMES = "paste-ready/{product}-times.json"
 # Advisory lock number for the background test (prototype; clear of job_locks' own).
 PASTE_READY_LOCK = 9101
+# Photos split at once per product (API calls only: the vision model and SAM 3).
+SPLIT_AT_ONCE = 4
 
 
 def _key(job: Job, number: int) -> str:
@@ -70,48 +73,45 @@ def verdict_for(job: Job, item: object) -> dict[str, object]:
 
 
 def test_all(job_id: str) -> None:
-    """Test every original shop photo of the job's product that has no verdict yet, and keep
-    when the run started and ended (for the wait report)."""
+    """Split every original shop photo of the job's product into its separate things
+    (jobs.photo_pieces), a few at once, so the photo list can name each photo's pieces. Replaces
+    the old paste test here (design thread, Dec 14): the cut-out itself is made when
+    use_shop_photo is called."""
     job = Job.objects.select_related("product").filter(pk=job_id).first()
     if job is None:
         return
-    from . import job_locks
+    from concurrent.futures import ThreadPoolExecutor
 
-    started = time.time()
-    tested = []
-    # One run per product (a run already going tests the photos added meanwhile), and one
-    # photo at a time on the machine: 16 runs at once starved the picture steps (Dec 13).
+    from django.db import close_old_connections
+
+    from . import job_locks, notices, photo_pieces
+
+    def one(item: Any) -> None:
+        close_old_connections()
+        try:
+            photo_pieces.split(job, item.file, item.number)
+        except Exception as error:
+            logger.warning("Photo %s not split: %s", item.number, error)
+            notices.post_notice(
+                job,
+                notices.PHOTO_SPLIT_FAILED,
+                f"Library photo {item.number} wasn't split into its separate things at page "
+                f"read: {error}",
+                Message.Level.INFO,
+            )
+        finally:
+            close_old_connections()
+
     with job_locks.try_one_at_a_time(PASTE_READY_LOCK, str(job.product_id)) as mine:
         if not mine:
             return
-        while True:
-            left = [
-                item
-                for item in _photos(job, chosen_option=False)
-                if not file_store.exists(_key(job, item.number))
-            ]
-            if not left:
-                break
-            with job_locks.one_at_a_time(PASTE_READY_LOCK, "machine"):
-                tested.append((left[0].number, verdict_for(job, left[0])))
-    if not tested:
-        return
-    times_key = TIMES.format(product=job.product_id)
-    runs = []
-    if file_store.exists(times_key):
-        try:
-            runs = list(json.loads(file_store.read(times_key)))
-        except OSError, ValueError:
-            runs = []
-        file_store.delete(times_key)
-    runs.append(
-        {
-            "started": started,
-            "ended": time.time(),
-            "photos": [{"number": n, **v} for n, v in tested],
-        }
-    )
-    file_store.save(times_key, json.dumps(runs).encode())
+        left = [
+            item
+            for item in _photos(job, chosen_option=False)
+            if photo_pieces.kept(item.file) is None
+        ]
+        with ThreadPoolExecutor(SPLIT_AT_ONCE) as pool:
+            list(pool.map(one, left))
 
 
 def test_soon(job: Job) -> None:
@@ -158,10 +158,18 @@ def _table(job: Job) -> str:
     """Every original shop photo of the chosen option as usable, with what it shows, at once:
     the background test only makes the paste faster (Julian Dec 14, edge case 8); a photo whose
     product can't be cut is told when use_shop_photo is called."""
-    lines = [
-        f"Library photo {item.number}: usable; shows {item.label.rstrip('.')}."
-        for item in _photos(job, chosen_option=True)
-    ]
+    from . import photo_pieces
+
+    lines = []
+    for item in _photos(job, chosen_option=True):
+        line = f"Library photo {item.number}: usable; shows {item.label.rstrip('.')}."
+        try:
+            pieces = photo_pieces.kept(item.file)
+        except Exception:
+            pieces = None
+        if pieces:
+            line = f"{line} {photo_pieces.words(pieces)}".rstrip()
+        lines.append(line)
     if not lines:
         return ""
     return (
@@ -170,6 +178,7 @@ def _table(job: Job) -> str:
         "picture is made). Before writing the shots: a shot that shows the product holds the "
         "shop's real product when it sees the product the way one of these photos shows it. "
         + plan_form.SHOTS_FROM_PHOTOS
-        + "\n"
-        + "\n".join(lines)
+        + " A photo of several separate things of the product lists them as its pieces, by "
+        "letter: use_shop_photo pastes every piece together as photographed, or only those "
+        "named in photo_pieces; the photo's props never come along." + "\n" + "\n".join(lines)
     )

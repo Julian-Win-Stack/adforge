@@ -140,6 +140,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_product_shot": "gpt-image-2.5-sunburst",
     # A tiny product's main part in each real photo, once per product (jobs.product_guides).
     "find_product_in_photo": "gpt-6.2-sol",
+    # Prototype: every separate thing in a shop photo boxed, one cut-out each (jobs.photo_pieces).
+    "split_photo_into_things": "gpt-6.2-sol",
     # The picture model's copy of the product boxed in a drawing, from the shop photo it was
     # pasted from (jobs.copy_finder).
     "find_copy_in_drawing": "gpt-6.2-sol",

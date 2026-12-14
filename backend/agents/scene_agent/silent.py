@@ -140,6 +140,14 @@ class PhotoFit(BaseModel):
         "of the product photo_across and photo_middle put in it (a part view of a big product: "
         "code cuts the rest).",
     )
+    photo_pieces: list[str] = Field(
+        default_factory=list,
+        description="Only with real_product_in_scene: the letters of the photo's pieces this "
+        "shot pastes, from the photo list's 'Pieces:' (a photo of several separate things of "
+        "the product: two jars, a box and its lid). The pieces named are pasted together as "
+        "one cut-out, each where the photo has it. Empty: every piece of the product together, "
+        "as photographed. Props in the photo are never pasted.",
+    )
     photo_turn: float | None = Field(
         default=None,
         description="Only with real_product_in_scene: degrees the real product is turned in the "
