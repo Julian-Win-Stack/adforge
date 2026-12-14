@@ -43,6 +43,8 @@ const PAY: ShopOffer = {
     "30 video ads a month.",
     "One payment of $20 for your first month. No subscription.",
   ],
+  note: "",
+  button_note: "",
   button: "Pay $20",
   small_print: "By paying you agree to the {terms}.",
   terms_url: "/terms",

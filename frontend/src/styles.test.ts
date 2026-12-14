@@ -55,6 +55,7 @@ const circles = new Set([
   ".ideas-wait-ring", // the step at work
   ".ideas-wait-tick", // a finished step
   ".ideas-wait-photo-tick", // a picked photo the app has noted
+  ".offer-box-tick", // a row of the founding offer
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes
@@ -87,6 +88,7 @@ const brandMarks = new Set([
   ".video-play-ring", // a loading video's ring around its play button
   ".composer-upload-ring-fill", // an uploading video's ring in the message box
   ".menu-check", // a picked menu item
+  ".offer-box-tick", // a row of the founding offer
   ".send",
   '.send[data-look="send"]:not(:disabled)',
   '.send[data-look="queue"]:not(:disabled)',

@@ -184,27 +184,42 @@ class MoreAdsAsk(models.Model):
 # The founding offer's starting texts (spec #1544). Staff change them on the Offer page;
 # these are only what a fresh box starts with. Placeholders are filled by
 # accounts.founding_offer.fill.
+# The box Julian approved on Dec 13 2026 (#1544 shape: headline, then rows). Each row after
+# the headline is a bold lead and a quieter detail, split by "|".
+_FIXES_ROW = (
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
+    " and the fixes don't use up your limit."
+)
 BEFORE_LINES = "\n".join(
     [
-        "Founding shop offer. First {spots} shops only.",
-        "{ads} video ads a month. Free until launch day.",
-        "Then one payment of {price} for your first month. No subscription.",
-        "Fix it until it's right. Fixes are free and never use up your {ads}.",
-        "One video from a creator costs $150 or more. This is {ads} for {price}.",
-        "{ads} finished ads. No credits to count. Yours to keep and run anywhere.",
-        "You are not charged today. Your card is charged {price} once, on the day AdForge"
-        " launches.",
+        "First {spots} shops:",
+        "{ads} free video ads now | Free until the day we launch, in a few weeks. Need more"
+        " before then? Ask us and we add more, free.",
+        "Then {price}, one time | You pay {price} once, on the day we launch, and get {ads} more"
+        " ads. No subscription. We never charge you again unless you say OK.",
+        _FIXES_ROW,
+        "Money back for 14 days | We email you on the day we launch and charge your card. Not"
+        " happy? Email us within 14 days and you get your {price} back.",
     ]
 )
 AFTER_LINES = "\n".join(
     [
-        "Founding shop offer. First {spots} shops only.",
-        "{ads} video ads a month.",
-        "One payment of {price} for your first month. No subscription.",
-        "Fix it until it's right. Fixes are free and never use up your {ads}.",
-        "One video from a creator costs $150 or more. This is {ads} for {price}.",
-        "{ads} finished ads. No credits to count. Yours to keep and run anywhere.",
+        "First {spots} shops:",
+        "{price}, one time | You pay {price} once today and get {ads} video ads. No"
+        " subscription. We never charge you again unless you say OK.",
+        _FIXES_ROW,
+        "Money back for 14 days | Not happy? Email us within 14 days and you get your {price}"
+        " back.",
+        "Need more than {ads}? | Email us and we add more for a small extra price.",
     ]
+)
+WHY_SO_CHEAP = (
+    "Why so cheap? A single video from a creator usually costs $150 or more. Each ad costs us"
+    " $7 to $10 in AI to make. That is why only {spots} shops get this."
+)
+BEFORE_SMALL_PRINT = (
+    "Your card is charged {price} once, on the day AdForge launches, and never again without"
+    " your OK. By adding your card you agree to the {terms}."
 )
 RECEIPT_BODY = (
     "We charged your card {price} today for your first month of AdForge: {ads} video ads,"
@@ -225,13 +240,25 @@ class OfferSettings(models.Model):
     ads_a_month = models.PositiveIntegerField(default=30)
     price = models.PositiveIntegerField(default=20, help_text="US dollars.")
     spots = models.PositiveIntegerField(default=20)
-    before_lines = models.TextField(default=BEFORE_LINES, help_text="One line per line.")
-    before_button = models.CharField(max_length=200, default="Add your card")
-    before_small_print = models.CharField(
-        max_length=500, default="By adding your card you agree to the {terms}."
+    before_lines = models.TextField(
+        default=BEFORE_LINES, help_text='The headline, then one row a line: "lead | detail".'
     )
-    after_lines = models.TextField(default=AFTER_LINES, help_text="One line per line.")
+    before_note = models.CharField(
+        max_length=500, blank=True, default=WHY_SO_CHEAP, help_text="Quiet line under the rows."
+    )
+    before_button = models.CharField(max_length=200, default="Add your card")
+    before_button_note = models.CharField(
+        max_length=200, blank=True, default="You are not charged today."
+    )
+    before_small_print = models.CharField(max_length=500, default=BEFORE_SMALL_PRINT)
+    after_lines = models.TextField(
+        default=AFTER_LINES, help_text='The headline, then one row a line: "lead | detail".'
+    )
+    after_note = models.CharField(
+        max_length=500, blank=True, default=WHY_SO_CHEAP, help_text="Quiet line under the rows."
+    )
     after_button = models.CharField(max_length=200, default="Pay {price}")
+    after_button_note = models.CharField(max_length=200, blank=True, default="")
     after_small_print = models.CharField(
         max_length=500, default="By paying you agree to the {terms}."
     )

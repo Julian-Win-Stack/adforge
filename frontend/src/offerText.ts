@@ -26,3 +26,11 @@ export function offerLines(text: string): string[] {
     .map((line) => line.trim())
     .filter(Boolean);
 }
+
+/** A box line below the headline as a row: a bold lead and the quieter detail after the
+ * first "|". A line without one is all lead. */
+export function offerRow(line: string): { lead: string; detail: string } {
+  const split = line.indexOf("|");
+  if (split < 0) return { lead: line.trim(), detail: "" };
+  return { lead: line.slice(0, split).trim(), detail: line.slice(split + 1).trim() };
+}

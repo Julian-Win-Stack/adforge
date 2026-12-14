@@ -337,14 +337,18 @@ const STARTING_OFFER: OfferSettings = {
   price: 20,
   spots: 20,
   before_lines: [
-    "Founding shop offer. First {spots} shops only.",
-    "{ads} video ads a month. Free until launch day.",
-    "You are not charged today. Your card is charged {price} once, on the day AdForge launches.",
+    "First {spots} shops:",
+    "{ads} free video ads now | Free until the day we launch, in a few weeks.",
+    "Then {price}, one time | You pay {price} once, on the day we launch.",
   ].join("\n"),
+  before_note: "Why so cheap? That is why only {spots} shops get this.",
   before_button: "Add your card",
+  before_button_note: "You are not charged today.",
   before_small_print: "By adding your card you agree to the {terms}.",
-  after_lines: "Founding shop offer. First {spots} shops only.\n{ads} video ads a month.",
+  after_lines: "First {spots} shops:\n{price}, one time | You pay {price} once today.",
+  after_note: "Why so cheap? That is why only {spots} shops get this.",
   after_button: "Pay {price}",
+  after_button_note: "",
   after_small_print: "By paying you agree to the {terms}.",
   saved_line: "Your card is saved. You have {ads} ads a month, free until launch day.",
   failed_line: "We couldn't charge your card. Pay {price} to keep your {ads} ads a month.",
@@ -1070,8 +1074,11 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
   const page = within(await screen.findByRole("main", { name: "Offer" }));
 
   const before = within(await page.findByRole("region", { name: "Before launch preview" }));
-  expect(before.getByRole("heading", { name: "Founding shop offer. First 20 shops only." }));
-  expect(before.getByText("30 video ads a month. Free until launch day.")).toBeTruthy();
+  expect(before.getByRole("heading", { name: "First 20 shops:" }));
+  expect(before.getByText("30 free video ads now")).toBeTruthy();
+  expect(before.getByText("Free until the day we launch, in a few weeks.")).toBeTruthy();
+  expect(before.getByText("Why so cheap? That is why only 20 shops get this.")).toBeTruthy();
+  expect(before.getByText("You are not charged today.")).toBeTruthy();
   expect(before.getByRole("button", { name: "Add your card" })).toBeTruthy();
   expect(before.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
   const after = within(page.getByRole("region", { name: "After launch preview" }));
@@ -1086,13 +1093,24 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
   await user.clear(button);
   await user.type(button, "Save my card");
 
+  const beside = page.getByRole("textbox", { name: "Words beside the button before launch" });
+  await user.clear(beside);
+  await user.type(beside, "Nothing today.");
+
   expect(after.getByRole("button", { name: "Pay $25" })).toBeTruthy();
+  expect(after.getByText("$25, one time")).toBeTruthy();
   expect(before.getByRole("button", { name: "Save my card" })).toBeTruthy();
+  expect(before.getByText("Nothing today.")).toBeTruthy();
   await user.click(page.getByRole("button", { name: "Save" }));
 
   expect(await page.findByText("Saved")).toBeTruthy();
   expect(backend.offerSaves).toEqual([
-    { price: 25, before_button: "Save my card", terms_version: 1 },
+    {
+      price: 25,
+      before_button: "Save my card",
+      before_button_note: "Nothing today.",
+      terms_version: 1,
+    },
   ]);
   expect(page.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
 });

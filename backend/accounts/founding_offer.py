@@ -38,10 +38,14 @@ NUMBERS = {"ads_a_month": "Ads a month", "price": "Price", "spots": "Spots"}
 _EVERY_TEXT = {"ads", "price", "spots", "free_ads"}
 TEXTS: dict[str, tuple[str, set[str]]] = {
     "before_lines": ("Lines before launch", set()),
+    "before_note": ("Quiet line before launch", set()),
     "before_button": ("Button before launch", set()),
+    "before_button_note": ("Words beside the button before launch", set()),
     "before_small_print": ("Small print before launch", {"terms"}),
     "after_lines": ("Lines after launch", set()),
+    "after_note": ("Quiet line after launch", set()),
     "after_button": ("Button after launch", set()),
+    "after_button_note": ("Words beside the button after launch", set()),
     "after_small_print": ("Small print after launch", {"terms"}),
     "saved_line": ("Line once the card is saved", set()),
     "failed_line": ("Line after a failed charge", set()),
@@ -52,6 +56,9 @@ TEXTS: dict[str, tuple[str, set[str]]] = {
     "failed_body": ("Failed charge email", {"link"}),
     "terms": ("Terms", set()),
 }
+
+# Texts a box may go without: it then draws nothing in their place.
+OPTIONAL = {"before_note", "before_button_note", "after_note", "after_button_note"}
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
@@ -126,9 +133,9 @@ def _number(field: str, value: Any) -> int:
 
 def _text(field: str, value: Any) -> str:
     label, own = TEXTS[field]
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or (not value.strip() and field not in OPTIONAL):
         raise Refused(field, f"{label} can't be empty.")
-    text: str = value
+    text: str = value if value.strip() else ""
     allowed = _EVERY_TEXT | own
     for name in _PLACEHOLDER.findall(text):
         if name not in allowed:
@@ -261,12 +268,26 @@ def spots_taken() -> int:
     return Card.objects.filter(_taken()).values("user").distinct().count()
 
 
-def _box(kind: str, lines: str, button: str, small_print: str, **numbers: str) -> dict[str, Any]:
+def _box(
+    kind: str,
+    lines: str,
+    button: str,
+    small_print: str,
+    *,
+    note: str = "",
+    button_note: str = "",
+    **numbers: str,
+) -> dict[str, Any]:
+    """A box as the shop sees it: the first line its headline and each other line a row,
+    "lead | detail", which the page splits; the quiet note under the rows, the button with
+    the words beside it, and the small print."""
     offer = current()
     return {
         "kind": kind,
         "lines": [fill(line, offer, **numbers) for line in lines.splitlines() if line.strip()],
+        "note": fill(note, offer, **numbers),
         "button": fill(button, offer, **numbers),
+        "button_note": fill(button_note, offer, **numbers),
         "small_print": fill(small_print, offer, **numbers),
         "terms_url": TERMS_URL,
     }
@@ -299,8 +320,22 @@ def offer_for(user: User) -> dict[str, Any] | None:
     if live is not None:
         return None
     if offer.launched_at is not None:
-        return _box("pay", offer.after_lines, offer.after_button, offer.after_small_print)
-    return _box("card", offer.before_lines, offer.before_button, offer.before_small_print)
+        return _box(
+            "pay",
+            offer.after_lines,
+            offer.after_button,
+            offer.after_small_print,
+            note=offer.after_note,
+            button_note=offer.after_button_note,
+        )
+    return _box(
+        "card",
+        offer.before_lines,
+        offer.before_button,
+        offer.before_small_print,
+        note=offer.before_note,
+        button_note=offer.before_button_note,
+    )
 
 
 def _back(site: str, chat: Session | None) -> str:

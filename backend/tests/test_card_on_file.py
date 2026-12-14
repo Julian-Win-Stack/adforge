@@ -30,19 +30,28 @@ from .test_plan_card import _answer, _card_shown, _the_card
 pytestmark = pytest.mark.django_db(transaction=True)
 
 LINES = [
-    "Founding shop offer. First 20 shops only.",
-    "30 video ads a month. Free until launch day.",
-    "Then one payment of $20 for your first month. No subscription.",
-    "Fix it until it's right. Fixes are free and never use up your 30.",
-    "One video from a creator costs $150 or more. This is 30 for $20.",
-    "30 finished ads. No credits to count. Yours to keep and run anywhere.",
-    "You are not charged today. Your card is charged $20 once, on the day AdForge launches.",
+    "First 20 shops:",
+    "30 free video ads now | Free until the day we launch, in a few weeks. Need more before"
+    " then? Ask us and we add more, free.",
+    "Then $20, one time | You pay $20 once, on the day we launch, and get 30 more ads. No"
+    " subscription. We never charge you again unless you say OK.",
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
+    " and the fixes don't use up your limit.",
+    "Money back for 14 days | We email you on the day we launch and charge your card. Not"
+    " happy? Email us within 14 days and you get your $20 back.",
 ]
+WHY_SO_CHEAP = (
+    "Why so cheap? A single video from a creator usually costs $150 or more. Each ad costs us"
+    " $7 to $10 in AI to make. That is why only 20 shops get this."
+)
 CARD_OFFER = {
     "kind": "card",
     "lines": LINES,
+    "note": WHY_SO_CHEAP,
     "button": "Add your card",
-    "small_print": "By adding your card you agree to the {terms}.",
+    "button_note": "You are not charged today.",
+    "small_print": "Your card is charged $20 once, on the day AdForge launches, and never again"
+    " without your OK. By adding your card you agree to the {terms}.",
     "terms_url": "/terms",
 }
 MONTH = timedelta(days=30)
@@ -243,13 +252,17 @@ def test_a_shop_at_0_left_is_offered_the_card_box_with_the_saved_words() -> None
     offer = founding_offer.current()
     offer.before_lines = "Only {spots} spots.\n{ads} ads for {price}."
     offer.before_button = "Save my card"
+    offer.before_note = "Only {ads} ads."
+    offer.before_button_note = ""
     offer.ads_a_month = 40
     offer.save()
 
     assert _limit(api, chat)["offer"] == {
         **CARD_OFFER,
         "lines": ["Only 20 spots.", "40 ads for $20."],
+        "note": "Only 40 ads.",
         "button": "Save my card",
+        "button_note": "",
     }
     polled = api.get(f"/api/sessions/{chat.pk}/messages/").headers["X-Ad-Limit"]
     assert '"Save my card"' in polled
@@ -402,7 +415,15 @@ def test_after_launch_the_box_asks_to_pay_and_a_failed_charge_asks_to_retry() ->
     assert offer["kind"] == "pay"
     assert offer["button"] == "Pay $20"
     assert offer["small_print"] == "By paying you agree to the {terms}."
-    assert offer["lines"][2] == "One payment of $20 for your first month. No subscription."
+    assert offer["lines"][1] == (
+        "$20, one time | You pay $20 once today and get 30 video ads. No subscription. We never"
+        " charge you again unless you say OK."
+    )
+    assert offer["lines"][-1] == (
+        "Need more than 30? | Email us and we add more for a small extra price."
+    )
+    assert offer["note"] == WHY_SO_CHEAP
+    assert offer["button_note"] == ""
     _card_on_file(shop_owner(), failed_at=timezone.now(), failed_reason="Card declined")
 
     failed = _limit(api, chat)
@@ -413,6 +434,7 @@ def test_after_launch_the_box_asks_to_pay_and_a_failed_charge_asks_to_retry() ->
         "We couldn't charge your card. Pay $20 to keep your 30 ads a month."
     ]
     assert failed["offer"]["button"] == "Pay $20"
+    assert (failed["offer"]["note"], failed["offer"]["button_note"]) == ("", "")
 
 
 # Spots.
@@ -433,7 +455,8 @@ def test_with_more_cards_than_spots_a_shop_without_a_card_still_gets_the_offer(
 
     assert _limit(api, chat)["offer"] == {
         **CARD_OFFER,
-        "lines": ["Founding shop offer. First 2 shops only.", *LINES[1:]],
+        "lines": ["First 2 shops:", *LINES[1:]],
+        "note": WHY_SO_CHEAP.replace("20 shops", "2 shops"),
     }
     opened = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
     assert opened.status_code == 201

@@ -143,6 +143,8 @@ export function PricingWindow({
           <OfferBox
             lines={offer.lines}
             button={offer.button}
+            note={offer.note}
+            buttonNote={offer.button_note}
             smallPrint={offer.small_print}
             termsUrl={offer.terms_url}
             onPress={() => void press(offer.kind)}
