@@ -310,6 +310,11 @@ def _png(pixels: Pixels) -> bytes:
     return out.getvalue()
 
 
+# How broad the relight's change of light on the product is: this share of the product's
+# longest side (3% kept the print and the warm light in the by-hand test, Dec 14).
+LIGHT_SHARE = 0.03
+
+
 def take_back(
     scene: Pixels, mask: Pixels, box: Box, answer: Pixels, covered: Floats | None = None
 ) -> Relit:
@@ -355,13 +360,18 @@ def take_back(
     shadowed = crop.astype(np.float32) * darker
     relit_lab = cv2.cvtColor(relit, cv2.COLOR_BGR2LAB).astype(np.float32)
     paste_lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    # On the product only the answer's broad change of light is taken: the picture model
+    # redraws fine print as it relights ("MAMA TEAV'S" came back "MAMAR TEAV'S", Dec 14), so
+    # every letter and fine detail stays the pasted photo's. Blurred inside the product only,
+    # so the background's change doesn't bleed into its edge.
+    broad = _broad_change(relit_lab - paste_lab, product > 127, LIGHT_SHARE * longest)
     out = scene.copy()
     moved, colour = 0.0, COLOUR_SHARES[0]
     for colour in COLOUR_SHARES:
-        # On the product: the answer's brightness in full, `colour` of its change in a and b.
-        mixed_lab = relit_lab.copy()
-        kept_ab = paste_lab[..., 1:] + colour * (relit_lab[..., 1:] - paste_lab[..., 1:])
-        mixed_lab[..., 1:] = on_product * kept_ab + (1 - on_product) * relit_lab[..., 1:]
+        # On the product: the paste with the answer's broad brightness change in full and
+        # `colour` of its broad change in a and b.
+        lit_lab = paste_lab + broad * np.asarray([1.0, colour, colour], np.float32)
+        mixed_lab = on_product * lit_lab + (1 - on_product) * relit_lab
         toned = cv2.cvtColor(np.clip(mixed_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
         mixed = (
             on_product * toned.astype(np.float32) + (1 - on_product) * shadowed
@@ -382,6 +392,18 @@ def take_back(
             cover * surface + (1 - cover) * crop.astype(np.float32), 0, 255
         ).astype(np.uint8)
     return Relit(out, fit, moved, colour, cover_only)
+
+
+def _broad_change(
+    change: npt.NDArray[np.float32], inside: npt.NDArray[np.bool_], sigma: float
+) -> npt.NDArray[np.float32]:
+    """`change` blurred by `sigma` over the pixels `inside` alone (each pixel the mean of the
+    inside pixels near it), so nothing outside reaches it."""
+    weight = inside.astype(np.float32)
+    sigma = max(1.0, sigma)
+    spread = cv2.GaussianBlur(change * weight[..., None], (0, 0), sigma)
+    norm = cv2.GaussianBlur(weight, (0, 0), sigma)[..., None]
+    return np.asarray(spread / np.maximum(norm, 1e-3), np.float32)
 
 
 def _surface(
