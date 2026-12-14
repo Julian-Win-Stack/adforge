@@ -62,7 +62,7 @@ class FalProvider:
         # A picture has been billed: one that can't be fetched is still paid for.
         try:
             return _download(str(made["image"]["url"]), what="picture", timeout=FETCH_SECONDS)
-        except (OutsideServiceDown, httpx.HTTPStatusError) as error:
+        except (OutsideServiceDown, httpx.HTTPStatusError, KeyError, TypeError) as error:
             raise UpscaleFailed(
                 f"fal enlarged the picture, but it could not be fetched: {error}",
                 billable_units=Decimal(1),

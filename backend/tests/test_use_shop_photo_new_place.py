@@ -333,6 +333,23 @@ def test_a_plain_photo_narrower_than_where_it_is_laid_is_sharpened_first(
     assert form["own_pixels"] == 800
 
 
+RECRAFT_GREEN = np.array([20, 200, 40], np.int16)
+
+
+def _recrafted(pictures: Sequence[bytes]) -> bytes:
+    """Recraft's faked answer: the photo at three times its size (not the asked twice), its
+    printed product block turned RECRAFT_GREEN so a test can tell which copy was pasted."""
+    (photo,) = pictures
+    with PIL.Image.open(io.BytesIO(photo)) as opened_photo:
+        big = np.asarray(
+            opened_photo.convert("RGB").resize((opened_photo.width * 3, opened_photo.height * 3))
+        ).copy()
+    big[big.min(axis=2) < 235] = RECRAFT_GREEN
+    out = io.BytesIO()
+    PIL.Image.fromarray(big).save(out, format="PNG")
+    return out.getvalue()
+
+
 def test_a_small_plain_photo_is_sharpened_by_recraft_and_the_producer_reads_the_line(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -343,11 +360,15 @@ def test_a_small_plain_photo_is_sharpened_by_recraft_and_the_producer_reads_the_
 ) -> None:
     settings.FAL_KEY = "fal-test-key"
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(800))
+    fake_model.draws(sharpen.RECRAFT_PURPOSE, _recrafted)
 
     _, answer = made(producer, fake_model, place_and_light=PLACE)
 
-    (sent,) = fake_model.upscales_sent
+    assert len(fake_model.upscales_sent) == 1
     assert sharpening.enlarged == []
+    # The pasted product is Recraft's copy: its printed block came back in RECRAFT_GREEN.
+    green = (np.abs(opened(starting_picture().file) - RECRAFT_GREEN).max(axis=2) < 8).sum()
+    assert green > 10_000
     assert ModelCall.objects.filter(purpose=sharpen.RECRAFT_PURPOSE).count() == 1
     assert sharpen.SHARPENED in answer
     assert starting_picture().sent["form"]["sharpened"] is True  # type: ignore[index]

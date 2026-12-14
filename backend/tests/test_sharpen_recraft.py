@@ -66,7 +66,7 @@ def test_recrafts_answer_of_another_size_comes_back_exactly_twice_the_photo(
 def test_recraft_is_sent_the_upright_photo_as_an_rgb_png(recraft: FakeModel) -> None:
     sharpen.doubled(_photo(300, 200))
 
-    ((sent,),) = recraft.upscales_sent
+    (sent,) = recraft.upscales_sent
     with PIL.Image.open(io.BytesIO(sent)) as opened:
         assert (opened.format, opened.mode, opened.size) == ("PNG", "RGB", (300, 200))
 
@@ -172,17 +172,62 @@ def test_with_no_fal_key_recraft_is_never_asked_and_nothing_is_told(
     assert sharpening.enlarged == [(300, 200)]
 
 
-def test_a_photo_already_sharpened_by_todays_model_is_found_again_after_a_failure(
+def test_a_photo_already_sharpened_by_todays_model_is_not_sent_to_recraft_again(
     recraft: FakeModel, sharpening: StandInSharpening
 ) -> None:
     photo = _photo()
-    recraft.respond(PURPOSE, OutsideServiceDown("down"), OutsideServiceDown("down"))
+    recraft.respond(PURPOSE, OutsideServiceDown("down"))
+    told: list[str] = []
 
-    first = sharpen.doubled(photo)
-    second = sharpen.doubled(photo)
+    first = sharpen.doubled(photo, told.append)
+    second = sharpen.doubled(photo, told.append)
 
     assert first == second
+    assert first.startswith("sharpened-x2/")
+    assert len(recraft.upscales_sent) == 1
+    assert len(told) == 1
     assert sharpening.enlarged == [(300, 200)]
+
+
+def test_a_photo_sharpened_by_recraft_is_found_again_without_a_fal_key(
+    recraft: FakeModel, sharpening: StandInSharpening, settings: Settings
+) -> None:
+    photo = _photo()
+    first = sharpen.doubled(photo)
+    settings.FAL_KEY = ""
+
+    assert sharpen.doubled(photo) == first
+    assert sharpening.enlarged == []
+
+
+def test_a_fault_in_code_falls_back_and_is_logged(
+    recraft: FakeModel, sharpening: StandInSharpening, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(_: object) -> bytes:
+        raise KeyError("image")
+
+    recraft.draws(PURPOSE, broken)
+    told: list[str] = []
+
+    key = sharpen.doubled(_photo(), told.append)
+
+    assert key.startswith("sharpened-x2/")
+    (why,) = told
+    assert "KeyError" in why
+    assert "Recraft's sharpening failed" in caplog.text
+
+
+def test_a_photo_that_cant_be_opened_fails_without_asking_recraft_or_telling(
+    recraft: FakeModel,
+) -> None:
+    told: list[str] = []
+    broken = file_store.save("shop-photo.png", b"not a photo")
+
+    with pytest.raises(sharpen.SharpeningFailed, match="can't be opened"):
+        sharpen.doubled(broken, told.append)
+
+    assert recraft.upscales_sent == []
+    assert told == []
 
 
 def test_a_pause_before_the_call_stops_the_step(recraft: FakeModel) -> None:

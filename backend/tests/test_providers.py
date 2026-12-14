@@ -601,6 +601,36 @@ def test_an_upscale_is_asked_once_even_when_fal_is_down(
     assert (made.outcome, made.cost_usd) == ("failed", None)
 
 
+def test_an_upscale_refused_by_fals_content_policy_is_recorded_with_its_cost(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("sharpen-sent.png", b"the photo")
+    httpserver.expect_oneshot_request("/fal-ai/recraft/upscale/crisp").respond_with_json(
+        {"detail": [{"type": "content_policy_violation", "msg": "flagged"}]},
+        status=422,
+        headers={"X-Fal-Billable-Units": "1"},
+    )
+
+    with use_model(fal), pytest.raises(UpscaleFailed, match="upscale request"):
+        upscale_picture(job=None, purpose="sharpen_shop_photo", picture=sent)
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.004"))
+
+
+def test_a_billed_upscale_answer_without_a_picture_is_still_billed(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("sharpen-sent.png", b"the photo")
+    httpserver.expect_oneshot_request("/fal-ai/recraft/upscale/crisp").respond_with_json({})
+
+    with use_model(fal), pytest.raises(UpscaleFailed):
+        upscale_picture(job=None, purpose="sharpen_shop_photo", picture=sent)
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.004"))
+
+
 def test_an_upscaled_picture_that_cannot_be_fetched_is_still_billed(
     httpserver: HTTPServer, fal: FalProvider
 ) -> None:

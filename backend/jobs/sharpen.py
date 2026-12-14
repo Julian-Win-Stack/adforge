@@ -14,18 +14,22 @@ and a different photo never reuses it."""
 
 import hashlib
 import io
+import logging
 import threading
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import httpx
 import PIL.Image
 from django.conf import settings
 
 from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway import gateway
+from gateway.types import RefusedForMoney, UpscaleFailed
 
 from . import notices, real_photo
 from .models import Job
@@ -45,8 +49,19 @@ MOST_PIXELS = 2_100_000
 LOSES_DETAIL = "Sharpening can make the product lose some of its details."
 SHARPENED = f"Code sharpened this shop photo. {LOSES_DETAIL}"
 
+logger = logging.getLogger(__name__)
+
 # The gateway purpose of Recraft's enlargement.
 RECRAFT_PURPOSE = "sharpen_shop_photo"
+# How Recraft's copy is expected to fail: the service, its answer, or the file store.
+_RECRAFT_FAILED = (
+    httpx.HTTPError,
+    OutsideServiceDown,
+    RefusedForMoney,
+    UpscaleFailed,
+    OSError,
+    PIL.Image.DecompressionBombError,
+)
 
 _running = threading.Lock()
 
@@ -67,23 +82,30 @@ def doubled(
     except OSError as error:
         raise SharpeningFailed(f"the photo can't be read ({error})") from error
     digest = hashlib.sha256(data).hexdigest()
-    if settings.FAL_KEY:
+    recrafted = f"sharpened-recraft-x{SCALE}/{digest}.png"
+    name = f"sharpened-x{SCALE}/{digest}.png"
+    # Each model's copy is kept under its own name, Recraft's looked for first: a photo already
+    # sharpened by one model is never sharpened again by the other.
+    if _kept(recrafted):
+        return recrafted
+    if settings.FAL_KEY and not _kept(name):
         from agents.pause import StoppedByPause  # Not at the top: agents imports this module.
 
+        photo = _opened(key)
         try:
-            return _by_recraft(key, digest, job)
+            return _by_recraft(photo, recrafted, job)
         except StoppedByPause:
             raise
-        except Exception as error:  # Any Recraft failure falls back to today's model.
-            if on_fallback is not None:
-                on_fallback(_why(error))
-    name = f"sharpened-x{SCALE}/{digest}.png"
+        except _RECRAFT_FAILED as error:
+            why = _why(error)
+        except Exception as error:  # A code fault falls back too, and is logged.
+            logger.exception("Recraft's sharpening failed")
+            why = f"Recraft failed ({type(error).__name__}: {error})"
+        if on_fallback is not None:
+            on_fallback(why)
 
     def make() -> bytes:
-        try:
-            photo = real_photo.opened(key)
-        except (OSError, PIL.Image.DecompressionBombError) as error:
-            raise SharpeningFailed(f"the photo can't be opened ({error})") from error
+        photo = _opened(key)
         if photo.width * photo.height > MOST_PIXELS:
             raise SharpeningFailed(
                 f"the photo is {photo.width} x {photo.height}, too big to sharpen quickly"
@@ -123,11 +145,24 @@ def telling(job: Job, scene: int, number: object) -> Callable[[str], None]:
     return told
 
 
-def _by_recraft(key: str, digest: str, job: Job | None) -> str:
-    """The photo's copy enlarged by Recraft and brought to exactly twice its size, made once."""
+def _opened(key: str) -> PIL.Image.Image:
+    """The photo at `key`, upright."""
+    try:
+        return real_photo.opened(key)
+    except (OSError, PIL.Image.DecompressionBombError) as error:
+        raise SharpeningFailed(f"the photo can't be opened ({error})") from error
+
+
+def _kept(name: str) -> bool:
+    """Whether a whole copy is already stored as `name`."""
+    return file_store.exists(name) and file_store.whole_picture(file_store.read(name))
+
+
+def _by_recraft(photo: PIL.Image.Image, name: str, job: Job | None) -> str:
+    """`photo` enlarged by Recraft and brought to exactly twice its size, stored once as
+    `name`."""
 
     def make() -> bytes:
-        photo = real_photo.opened(key)
         sent = io.BytesIO()
         photo.convert("RGB").save(sent, format="PNG")
         answer = gateway.upscale_picture(
@@ -143,9 +178,7 @@ def _by_recraft(key: str, digest: str, job: Job | None) -> str:
         big.save(out, format="PNG")
         return out.getvalue()
 
-    return file_store.save_once(
-        f"sharpened-recraft-x{SCALE}/{digest}.png", make, whole=file_store.whole_picture
-    )
+    return file_store.save_once(name, make, whole=file_store.whole_picture)
 
 
 def _why(error: Exception) -> str:
@@ -154,7 +187,7 @@ def _why(error: Exception) -> str:
         return f"its answer can't be opened ({error})"
     if isinstance(error, OSError):
         return f"its copy can't be made or stored ({error})"
-    return f"Recraft failed ({type(error).__name__}: {error})"
+    return f"Recraft failed ({error})"
 
 
 def enlarge(photo: PIL.Image.Image) -> PIL.Image.Image:

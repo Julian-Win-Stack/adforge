@@ -271,7 +271,7 @@ class FakeModel:
         # The prompt and the picture of every picture asked to be relit, in turn.
         self.relights_sent: list[tuple[str, bytes]] = []
         # The picture of every picture asked to be enlarged, in turn.
-        self.upscales_sent: list[tuple[bytes]] = []
+        self.upscales_sent: list[bytes] = []
         # Every turn an agent was asked to take, as it was sent, pictures and all.
         self.turns_taken: list[TurnRequest] = []
         # The summary of its reasoning every agent's turn comes with, as a real model gives
@@ -558,7 +558,7 @@ class FakeModel:
     def upscale(self, *, model: str, picture: bytes, timeout: float) -> bytes:
         """The picture at twice its size, or as a test's drawing for "sharpen_shop_photo"
         makes it from it (see `draws`)."""
-        self.upscales_sent.append((picture,))
+        self.upscales_sent.append(picture)
         self._fail_if_scripted(UPSCALE)
         drawing = self._drawings.get(UPSCALE)
         if drawing is not None:
