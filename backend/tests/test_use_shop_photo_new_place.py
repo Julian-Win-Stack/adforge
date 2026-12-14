@@ -12,9 +12,11 @@ import numpy as np
 import PIL.Image
 import pytest
 from django.db.models.signals import post_save
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from agents import tasks
 from agents.models import ToolCall
 from agents.one_agent_pictures import UseShopPhoto
@@ -329,6 +331,50 @@ def test_a_plain_photo_narrower_than_where_it_is_laid_is_sharpened_first(
     assert form["sharpened"] is True
     # Counted on the original photo, before sharpening.
     assert form["own_pixels"] == 800
+
+
+def test_a_small_plain_photo_is_sharpened_by_recraft_and_the_producer_reads_the_line(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+    settings: Settings,
+    api: APIClient,
+) -> None:
+    settings.FAL_KEY = "fal-test-key"
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(800))
+
+    _, answer = made(producer, fake_model, place_and_light=PLACE)
+
+    (sent,) = fake_model.upscales_sent
+    assert sharpening.enlarged == []
+    assert ModelCall.objects.filter(purpose=sharpen.RECRAFT_PURPOSE).count() == 1
+    assert sharpen.SHARPENED in answer
+    assert starting_picture().sent["form"]["sharpened"] is True  # type: ignore[index]
+    assert not recorded(api, producer.session_id, kind="recraft_not_used")
+
+
+def test_a_failed_recraft_still_makes_the_picture_and_is_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+    settings: Settings,
+    api: APIClient,
+) -> None:
+    settings.FAL_KEY = "fal-test-key"
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(800))
+    fake_model.respond(sharpen.RECRAFT_PURPOSE, OutsideServiceDown("fal answered 503"))
+
+    _, answer = made(producer, fake_model, place_and_light=PLACE)
+
+    assert sharpening.enlarged == [(800, 800)]
+    assert sharpen.SHARPENED in answer
+    assert starting_picture().sent["form"]["sharpened"] is True  # type: ignore[index]
+    ((level, text),) = recorded(api, producer.session_id, kind="recraft_not_used")
+    assert level == "info"
+    assert text.startswith("Scene 1: library item 2 was sharpened by today's model, not Recraft: ")
+    assert "fal answered 503" in text
 
 
 def test_a_plain_photo_with_sharpening_off_keeps_its_own_pixels(
