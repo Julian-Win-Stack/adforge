@@ -171,7 +171,9 @@ def test_the_who_and_sells_lines_never_reach_the_later_steps(
     before = PlanCard(card=copy.deepcopy(card.card), answer=card.answer)
     for idea in before.card["questions"][0]["choices"]:
         del idea["who_in_it"], idea["sells"]
-    assert plan_card.for_producer(card) == plan_card.for_producer(before)
+    original_answer = plan_card.for_producer(before)
+    assert card.photo_list
+    assert plan_card.for_producer(card) == f"{original_answer[:-1]}\n{card.photo_list}]"
 
 
 def test_an_older_whole_ad_card_without_the_new_lines_still_shows(

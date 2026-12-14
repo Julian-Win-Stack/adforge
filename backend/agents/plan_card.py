@@ -29,7 +29,7 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_look, product_options
+from jobs import notices, pace, plan_photo_list, product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
 from . import free_ads
@@ -2190,8 +2190,21 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return {**answer, AD_TITLES: card.answer[AD_TITLES]}
 
 
-def for_producer(card: PlanCard) -> str:
+def for_producer(card: PlanCard, *, prepare_photo_list: bool = True) -> str:
     """The selected ideas and answers read beside the owner's chat message."""
+    if card.answer is None:
+        return ""
+    text = _for_producer(card)
+    if text.endswith("]"):
+        photos = (
+            plan_photo_list.for_card(card) if prepare_photo_list else plan_photo_list.stored(card)
+        )
+        if photos:
+            return f"{text[:-1]}\n{photos}]"
+    return text
+
+
+def _for_producer(card: PlanCard) -> str:
     if card.answer is not None and FIRST_ANSWER in card.answer:
         card = PlanCard(
             pk=card.pk, session_id=card.session_id, card=card.card, answer=owner_answer(card)
