@@ -13,17 +13,17 @@ pastes the pieces it names (use_shop_photo's `photo_pieces`), by default all of 
 is cut around them (`cut_around`) and that cut's cut-out is their mask, so props and hands
 never come along (agents/scene_agent/new_place_photo.py: `with_pieces`).
 
-Photos are split in the background after the page is read (`split_soon`), and at first use.
-With no fal key (a developer's machine) nothing is split and nothing is said.
+Photos are split in the background after the page is read (`split_soon`), at first use, and
+when the Ideas-card answer needs its photo list. With no fal key no new split is made.
 """
 
 import hashlib
 import io
 import json
 import logging
+import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextvars import copy_context
 from dataclasses import asdict, dataclass
 from functools import partial
 from typing import Any
@@ -398,37 +398,44 @@ def shop_photos(job: Job) -> list[Any]:
     ]
 
 
-def split_each(
-    job: Job, items: Sequence[Any], when: str = "", *, wait_seconds: float | None = None
-) -> None:
+def split_each(job: Job, items: Sequence[Any], when: str = "") -> None:
     """Split each library photo in `items` that has no kept split, SPLIT_AT_ONCE at a time. A
     photo whose split fails gets PHOTO_SPLIT_FAILED (`when` names the moment in its words); the
-    others go on. With a wait limit, unfinished splits continue after the caller returns."""
+    others go on."""
     left = [item for item in items if kept(item.file) is None]
     if not left:
         return
-    split_one = partial(_split_one, job, when)
-    if wait_seconds is None:
-        threads.each_in_its_thread(SPLIT_AT_ONCE, split_one, left)
-        return
+    threads.each_in_its_thread(SPLIT_AT_ONCE, partial(_split_one, job, when), left)
+
+
+def pieces_for_planning(
+    job: Job, photos: Sequence[Any], *, wait_seconds: float
+) -> list[list[Piece] | None]:
+    """Read or split each photo under one time limit, with unfinished splits left to finish."""
+    deadline = time.monotonic() + wait_seconds
     pool = ThreadPoolExecutor(SPLIT_AT_ONCE)
     try:
-        asked = [
-            pool.submit(copy_context().run, threads.closing_its_connection, split_one, item)
-            for item in left
-        ]
-        done, _ = wait(asked, timeout=wait_seconds)
-        for finished in done:
-            finished.result()
+        asked = threads.submit_in_threads(pool, partial(_split_one, job, ""), photos)
+        done, _ = wait(asked, timeout=max(0, deadline - time.monotonic()))
+        results = []
+        for item, future in zip(photos, asked, strict=True):
+            try:
+                results.append(future.result() if future in done else None)
+            except Exception:
+                logger.warning(
+                    "Library photo %s: could not collect its split", item.number, exc_info=True
+                )
+                results.append(None)
+        return results
     finally:
         pool.shutdown(wait=False)
 
 
-def _split_one(job: Job, when: str, item: Any) -> None:
+def _split_one(job: Job, when: str, item: Any) -> list[Piece] | None:
     try:
-        split(job, item.file, item.number)
+        return split(job, item.file, item.number)
     except NoKey:
-        return
+        return None
     except Exception as error:
         logger.warning("Library photo %s not split: %s", item.number, error)
         at = f" {when}" if when else ""
@@ -438,6 +445,7 @@ def _split_one(job: Job, when: str, item: Any) -> None:
             f"Library photo {item.number} wasn't split into its separate things{at}: {error}",
             Message.Level.PROBLEM,
         )
+        return None
 
 
 def _keep(name: str, data: bytes) -> None:

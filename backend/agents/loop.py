@@ -2013,7 +2013,8 @@ def _as_given(
         # Imported here: the plan card's tool is built on this module.
         from .plan_card import for_producer
 
-        text = f"{text}\n\n{for_producer(happened.answers_plan_card)}"
+        card_answer = for_producer(happened.answers_plan_card, prepare_photo_list=False)
+        text = f"{text}\n\n{card_answer}"
     return Said(
         by="user" if happened.role == Message.Role.USER else "agent",
         source_id=f"message:{happened.pk}",

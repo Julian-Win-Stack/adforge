@@ -46,6 +46,11 @@ def for_card(card: PlanCard) -> str:
             card.photo_list = kept
         else:
             card.refresh_from_db(fields=["photo_list"])
+    return stored(card)
+
+
+def stored(card: PlanCard) -> str:
+    """Read the frozen list without starting or waiting for outside work."""
     return "" if card.photo_list == _NO_PHOTOS else card.photo_list
 
 
@@ -55,29 +60,24 @@ def _table(job: Job) -> str:
     ]
     if not photos:
         return ""
-    _split_the_rest(job, photos)
-    return "\n".join([_INTRO, *(_line(item) for item in photos)])
+    splits = _split_the_rest(job, photos)
+    return "\n".join(
+        [_INTRO, *(_line(item, pieces) for item, pieces in zip(photos, splits, strict=True))]
+    )
 
 
 def _split_the_rest(
     job: Job, photos: Sequence[LibraryEntry], *, wait_seconds: float = SPLIT_WAIT_SECONDS
-) -> None:
+) -> list[list[photo_pieces.Piece] | None]:
     try:
-        if photo_pieces.can_split():
-            photo_pieces.split_each(job, photos, wait_seconds=wait_seconds)
+        return photo_pieces.pieces_for_planning(job, photos, wait_seconds=wait_seconds)
     except Exception:
         logger.warning("Job %s: photos not split before the photo list", job.pk, exc_info=True)
+        return [None] * len(photos)
 
 
-def _line(photo: LibraryEntry) -> str:
+def _line(photo: LibraryEntry, pieces: Sequence[photo_pieces.Piece] | None) -> str:
     line = f"Library photo {photo.number}: usable; shows {photo.label.rstrip('.')}."
-    try:
-        pieces = photo_pieces.kept(photo.file)
-    except Exception:
-        logger.warning(
-            "Library photo %s: could not read the kept split", photo.number, exc_info=True
-        )
-        pieces = None
     if pieces is None:
         return f"{line} {_NOT_READ}"
     return " ".join(filter(None, (line, photo_pieces.words(pieces), photo_pieces.covered(pieces))))

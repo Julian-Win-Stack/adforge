@@ -1,13 +1,17 @@
 """The Ideas-card photo list is frozen on its first read."""
 
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
-from pytest_django import Settings
+from django.db import transaction
 
-from agents import plan_card
-from jobs import library, photo_pieces, plan_photo_list
+from agents import loop, plan_card
+from agents.producer import PRODUCER
+from chat.models import Message, Session
+from gateway.types import Said
+from jobs import library, photo_pieces, threads
 from jobs.models import Job, PlanCard, Product
 
 from .conftest import LABELLED
@@ -54,30 +58,74 @@ def test_the_first_read_stands_even_if_the_ad_had_no_photos(session_id: str) -> 
     assert plan_card.for_producer(PlanCard.objects.get(pk=card.pk)) == _OWN_GO
 
 
-def test_the_list_stops_waiting_while_a_photo_still_splits(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.django_db
+def test_history_lookups_under_the_session_lock_do_not_prepare_a_photo_list(
+    session_id: str,
 ) -> None:
-    settings.FAL_KEY = "fal-test-key"
-    entered, release, finished = Event(), Event(), Event()
-    job = Job()
-    item = library.LibraryEntry(
-        **LABELLED, number=1, file=photo(), source=library.PagePhoto(photo=1)
+    card = PlanCard.objects.create(
+        session_id=session_id,
+        card={"questions": [{"key": "plan", "pick": 0}]},
+        answer={"plan": None, "idea": "Just the jar."},
+    )
+    Message.objects.create(
+        session_id=session_id, seq=1, role=Message.Role.USER, answers_plan_card=card
+    )
+    product = Product.objects.create(session_id=session_id, product_url="https://example.com/jar")
+    job = Job.objects.create(session_id=session_id, product=product, number=1)
+    library.add_to_library(
+        job, photo(), library.PictureLabel.model_validate(LABELLED), library.PagePhoto(photo=1)
     )
 
-    def split(job: Job, file: str, number: int) -> None:
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=session_id)
+        history, _, _, _ = loop._conversation(PRODUCER, locked)
+        [said] = [item.text for item in history if isinstance(item, Said)]
+        assert said.endswith(_OWN_GO)
+    assert "Library photo 1: usable" in plan_card.for_producer(card)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_list_keeps_the_unread_words_when_a_split_finishes_after_the_limit(
+    session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    card = PlanCard.objects.create(
+        session_id=session_id,
+        card={"questions": [{"key": "plan", "pick": 0}]},
+        answer={"plan": None, "idea": "Just the jar."},
+    )
+    product = Product.objects.create(session_id=session_id, product_url="https://example.com/jar")
+    job = Job.objects.create(session_id=session_id, product=product, number=1)
+    library.add_to_library(
+        job, photo(), library.PictureLabel.model_validate(LABELLED), library.PagePhoto(photo=1)
+    )
+    entered, release, finished = Event(), Event(), Event()
+    pieces = [
+        photo_pieces.Piece(number=1, name="jar", product=True, mask="jar.png", box=(0, 0, 1, 1))
+    ]
+
+    def split(job: Job, file: str, number: int) -> list[photo_pieces.Piece]:
         entered.set()
         release.wait()
         finished.set()
+        return pieces
+
+    bounded_split = photo_pieces.pieces_for_planning
+
+    def short_limit(
+        job: Job, photos: Sequence[library.LibraryEntry], *, wait_seconds: float
+    ) -> list[list[photo_pieces.Piece] | None]:
+        return bounded_split(job, photos, wait_seconds=0.05)
 
     monkeypatch.setattr(photo_pieces, "split", split)
+    monkeypatch.setattr(photo_pieces, "pieces_for_planning", short_limit)
     with ThreadPoolExecutor(1) as pool:
-        stopped_waiting = pool.submit(
-            plan_photo_list._split_the_rest, job, [item], wait_seconds=0.05
-        )
+        stopped_waiting = pool.submit(threads.closing_its_connection, plan_card.for_producer, card)
         try:
             assert entered.wait(2)
-            assert stopped_waiting.result(timeout=2) is None
+            go = stopped_waiting.result(timeout=2)
+            assert go.endswith("Its pieces are not read yet: use_shop_photo's answer names them.]")
             assert not finished.is_set()
         finally:
             release.set()
         assert finished.wait(2)
+    assert plan_card.for_producer(PlanCard.objects.get(pk=card.pk)) == go

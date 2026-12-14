@@ -13,6 +13,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents import plan_card
 from agents.models import ProducerSummary
 from chat.models import Session
 from gateway import anthropic_adapter
@@ -28,7 +29,8 @@ from gateway.types import (
     Turn,
 )
 from jobs import library, photo_pieces
-from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
+from jobs.models import Job, LibraryItem, PlanCard, ProducedItem, SceneStep
+from jobs.plan_form import SHOTS_FROM_PHOTOS
 
 from .conftest import (
     LABELLED,
@@ -109,28 +111,34 @@ def test_the_photo_list_in_the_owners_go_is_frozen(
         item.text for item in reversed(with_go) if isinstance(item, Said) and item.by == "user"
     )
     first, paragraph, *photos = go.strip().removesuffix("]").splitlines()[-5:]
-    assert first.startswith("[The shop owner gave their go")
-    assert first.endswith("Plan the ad from this idea.")
-    assert paragraph.startswith("Every shop photo below can hold the shop's real product in a shot")
-    assert paragraph.endswith("the photo's props never come along.")
-    assert len(photos) == 3
-    assert all(
-        line.startswith(f"Library photo {n}: usable; shows ") for n, line in enumerate(photos, 1)
+    assert first + "]" == plan_card._for_producer(PlanCard.objects.get(pk=card_id))
+    assert paragraph == (
+        "Every shop photo below can hold the shop's real product in a shot "
+        "(use_shop_photo with real_product_in_scene; code cuts the product out of it when the "
+        "picture is made). Before writing the shots: a shot that shows the product holds the "
+        "shop's real product when it sees the product the way one of these photos shows it. "
+        f"{SHOTS_FROM_PHOTOS} "
+        "A photo of several separate things of the product lists them as its pieces, by "
+        "letter: use_shop_photo pastes every piece together as photographed, or only those "
+        "named in photo_pieces; the photo's props never come along."
     )
+    assert len(photos) == 3
+    openings = [f"Library photo {n}: usable; shows {LABELLED['label']}" for n in range(1, 4)]
     cover = (
         "Part of second jar is hidden in the photo (a hand on its lid), so that part is missing "
         "from the paste: it looks whole only in a shot that covers the same spot again; "
         "elsewhere that part shows as missing."
     )
-    assert photos[0].endswith(f"Pieces: a) first jar, b) second jar. {cover}")
-    assert "Pieces:" not in photos[1] and photos[1].endswith(cover)
+    assert photos[0] == f"{openings[0]} Pieces: a) first jar, b) second jar. {cover}"
+    assert photos[1] == f"{openings[1]} {cover}"
     assert go.endswith("]")
 
     job = Job.objects.get(session_id=session_id)
     first_photo, _, third_photo = library.library_of(job)
     if split_fails:
-        assert photos[2].endswith(
-            "Its pieces are not read yet: use_shop_photo's answer names them."
+        assert (
+            photos[2]
+            == f"{openings[2]} Its pieces are not read yet: use_shop_photo's answer names them."
         )
         [(level, warning)] = recorded(api, session_id, kind="photo_split_failed")
         assert level == "problem"
@@ -138,7 +146,7 @@ def test_the_photo_list_in_the_owners_go_is_frozen(
         fake_model.answer_unscripted(photo_pieces.LIST_PURPOSE, lambda _: {"things": things})
         photo_pieces.split(job, third_photo.file, third_photo.number)
     else:
-        assert "Its pieces are not read yet" not in photos[2]
+        assert photos[2] == openings[2]
     settings.FAL_KEY = ""
     label = library.PictureLabel.model_validate(LABELLED)
     library.add_to_library(job, first_photo.file, label, library.PagePhoto(photo=1))

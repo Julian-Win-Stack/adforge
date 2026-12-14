@@ -2190,13 +2190,17 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return {**answer, AD_TITLES: card.answer[AD_TITLES]}
 
 
-def for_producer(card: PlanCard) -> str:
+def for_producer(card: PlanCard, *, prepare_photo_list: bool = True) -> str:
     """The selected ideas and answers read beside the owner's chat message."""
     if card.answer is None:
         return ""
     text = _for_producer(card)
-    if text.endswith("]") and (photos := plan_photo_list.for_card(card)):
-        return f"{text[:-1]}\n{photos}]"
+    if text.endswith("]"):
+        photos = (
+            plan_photo_list.for_card(card) if prepare_photo_list else plan_photo_list.stored(card)
+        )
+        if photos:
+            return f"{text[:-1]}\n{photos}]"
     return text
 
 
