@@ -537,6 +537,8 @@ class FilmScene(AdTool):
         ):
             return
         ruling = picture.ruling or {}
+        if small_in_frame.big_real_films_free(ruling):
+            return
         if small_in_frame.holds_real_product(ruling):
             raise TinyFilmBlocked(
                 small_in_frame.REAL_PRODUCT_REFUSAL,

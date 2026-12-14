@@ -42,6 +42,32 @@ REAL_PRODUCT_FILM_FACT = (
     "close_frame and a push in, the action kept small."
 )
 REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
+# Prototype paste-by-default change 4: what is measured, told for a real product big in the
+# frame, which films free (settings.BIG_REAL_FILMS_FREE).
+BIG_REAL_PRODUCT_FILM_FACT = (
+    "This picture holds the shop's real product, big in the frame. Measured with the video "
+    "model: a still real product whose clip's last frame was pinned to a picture made from it "
+    "held in 14 of 16 clips; an unpinned clip of a small pendant kept it in 0 of 2; a card "
+    "swung by a hand lost its letters mid-clip even with an end picture. A clip where a hand "
+    "moves a big real product, pinned or not, is not measured yet. Pinning the last frame "
+    "(end_picture, or show_close_frame with a push in) holds the product at the clip's end."
+)
+
+
+def big_real_films_free(ruling: Mapping[str, object] | None) -> bool:
+    """Whether a picture holding the real product films unpinned: the switch is on and the
+    product's main part is at least SMALL_IN_FRAME of the picture's height."""
+    from django.conf import settings
+
+    if not settings.BIG_REAL_FILMS_FREE or not holds_real_product(ruling):
+        return False
+    product = (ruling or {}).get(PRODUCT_HEIGHT)
+    picture = (ruling or {}).get(PICTURE_HEIGHT)
+    if not isinstance(product, int) or not isinstance(picture, int) or picture <= 0:
+        return False
+    return product / picture >= SMALL_IN_FRAME
+
+
 # What the drawn-product finder is told it is looking for in a fitted shop photo.
 SEARCHING_REAL_PRODUCT = "the shop's real product in a fitted shop photo"
 
@@ -134,6 +160,8 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
 def line(job: Job, ruling: dict[str, object] | None) -> str:
     """What the starting picture's answer adds when it holds the shop's real product, else when
     its tiny product is small in the frame."""
+    if big_real_films_free(ruling):
+        return f" {BIG_REAL_PRODUCT_FILM_FACT}"
     if holds_real_product(ruling):
         return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)

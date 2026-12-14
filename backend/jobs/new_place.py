@@ -65,11 +65,20 @@ CUT_OUT_PROMPT = (
     "the product exactly as it is: do not move, turn, resize or redraw it; keep every detail, "
     "every printed word, every colour and every reflection. Replace all of the grey with the "
     "scene below, so the whole frame reads as one real photograph taken in that place and "
-    "light, with the product resting or worn naturally in it and casting a soft shadow where it "
-    "touches something. A chain, cord or strap joins the product exactly as the cut-out shows: "
+    "light, with the product resting, worn, held or in use naturally in it and casting a soft "
+    "shadow where it touches something. Where the product reaches the frame's edge it carries "
+    "on past the edge. A chain, cord or strap joins the product exactly as the cut-out shows: "
     "continue it from its ends in the same thickness and look, the way the scene needs it "
     "(around a neck, over a surface), and add no ring, loop or connector the cut-out doesn't "
-    "show. Nothing covers any part of the product. No text and no second product."
+    "show. {cover} No text and no second product."
+)
+# Whether anything may be in front of the product (prototype paste-by-default): with people,
+# a hand may hold it at its edges.
+UNCOVERED = "Nothing covers any part of the product."
+HELD = (
+    "When the scene has a hand holding or using the product, draw the hand gripping it at its "
+    "edges, fingers in front of the product only where they grip it, the rest of the product "
+    "left uncovered."
 )
 NO_PEOPLE = " No people and no hands."
 # With people in the scene and the product's size known, so they are drawn to scale.
@@ -187,17 +196,29 @@ class Repasted:
     relit: str = ""
 
 
-def placement(size: tuple[int, int], share: float, centre_y: int) -> Placed:
-    """A photo of `size` laid `share` of the frame's width wide, centred across, its middle at
-    `centre_y` percent of the frame's height, kept inside the frame."""
+def placement(size: tuple[int, int], share: float, centre_y: int, centre_x: int = 50) -> Placed:
+    """A photo of `size` laid `share` of the frame's width wide, its middle at `centre_x`
+    percent of the frame's width and `centre_y` percent of its height. Up to the frame's width
+    it is kept inside the frame (as tall as the frame at most). Wider (a part view of a big
+    product, prototype paste-by-default) it overflows the frame where the middles put it: the
+    frame shows only part of the product."""
     width = max(1, round(FRAME_WIDTH * share))
     height = max(1, round(size[1] * width / size[0]))
+    if share > 1.0:
+        left = round(FRAME_WIDTH * centre_x / 100 - width / 2)
+        top = round(FRAME_HEIGHT * centre_y / 100 - height / 2)
+        return Placed(left, top, width, height)
     if height > FRAME_HEIGHT:
         height = FRAME_HEIGHT
         width = max(1, round(size[0] * height / size[1]))
-    left = (FRAME_WIDTH - width) // 2
+    left = round(FRAME_WIDTH * min(max(centre_x, 0), 100) / 100 - width / 2)
     top = round(FRAME_HEIGHT * min(max(centre_y, 0), 100) / 100 - height / 2)
-    return Placed(left, min(max(top, 0), FRAME_HEIGHT - height), width, height)
+    return Placed(
+        min(max(left, 0), FRAME_WIDTH - width),
+        min(max(top, 0), FRAME_HEIGHT - height),
+        width,
+        height,
+    )
 
 
 def request(
@@ -220,7 +241,14 @@ def request(
     else:
         size = ""
     lines = "".join(f" Image {number}: {line}" for number, (_, line) in enumerate(people, start=2))
-    return CUT_OUT_PROMPT + size + lines + "\nScene: " + " ".join(place_and_light.split())
+    cover = UNCOVERED if no_people else HELD
+    return (
+        CUT_OUT_PROMPT.format(cover=cover)
+        + size
+        + lines
+        + "\nScene: "
+        + " ".join(place_and_light.split())
+    )
 
 
 def make(
@@ -230,6 +258,7 @@ def make(
     share: float,
     centre_y: int,
     *,
+    centre_x: int = 50,
     people: Sequence[tuple[str, str]] = (),
     no_people: bool = True,
     scale: str | None = None,
@@ -255,7 +284,7 @@ def make(
     if locate is None and job is not None:
         locate = partial(copy_finder.locate, job, photo)
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
-    placed = placement(picture.size, share, centre_y)
+    placed = placement(picture.size, share, centre_y, centre_x)
     soft, body = product_cut_out.body_of(photo)
     prompt = request(place_and_light, people=people, no_people=no_people, scale=scale, mm=mm)
     key = drawn_before

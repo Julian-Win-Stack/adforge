@@ -158,7 +158,8 @@ def soft_mask_in(
     zero outside it and outside the box grown by `margin` of its size each way. Made once per
     photo and box."""
     data = file_store.read(key)
-    where = "-".join(str(round(share * 1000)) for share in box)
+    # "-r": the cut is no longer a square capped at the photo's shorter side (bug 1).
+    where = "-".join(str(round(share * 1000)) for share in box) + "-r"
     if (around, margin) != (AROUND, BOX_MARGIN):
         where += f"-a{round(around * 100)}-m{round(margin * 100)}"
     name = f"cut-outs/{_model_name()}-{_sha24(data)}-{where}.png"
@@ -168,12 +169,15 @@ def soft_mask_in(
         width, height = picture.size
         left, top, right, bottom = box
         side = round(around * max((right - left) * width, (bottom - top) * height))
-        side = max(16, min(side, width, height))
+        side = max(16, side)
+        side_x, side_y = min(side, width), min(side, height)
         middle_x, middle_y = (left + right) / 2 * width, (top + bottom) / 2 * height
-        x0 = min(max(round(middle_x - side / 2), 0), width - side)
-        y0 = min(max(round(middle_y - side / 2), 0), height - side)
+        x0 = min(max(round(middle_x - side_x / 2), 0), width - side_x)
+        y0 = min(max(round(middle_y - side_y / 2), 0), height - side_y)
         mask = np.zeros((height, width), np.uint8)
-        mask[y0 : y0 + side, x0 : x0 + side] = run(picture.crop((x0, y0, x0 + side, y0 + side)))
+        mask[y0 : y0 + side_y, x0 : x0 + side_x] = run(
+            picture.crop((x0, y0, x0 + side_x, y0 + side_y))
+        )
         x0, y0, x1, y1 = _grown(box, margin, width, height)
         keep = np.zeros_like(mask)
         keep[y0:y1, x0:x1] = 1

@@ -194,6 +194,12 @@ STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 # in the starting picture's answer is told either way.
 TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
 
+# Prototype paste-by-default change 4: a starting picture holding the shop's real product big in
+# the frame (at or above small_in_frame.SMALL_IN_FRAME of its height) films free, the fact
+# told; only a small one is refused an unpinned clip. On unless BIG_REAL_FILMS_FREE=0, so both
+# ways can be filmed.
+BIG_REAL_FILMS_FREE = os.environ.get("BIG_REAL_FILMS_FREE", "1").strip() != "0"
+
 # A real product pasted into a drawn picture is relit once to the picture's light by a picture
 # model at fal (jobs/paste_relight.py, spec #1640 part 6). On unless RELIGHT=0; with it off, or
 # with no FAL_KEY, the plain paste is kept and nothing is said.

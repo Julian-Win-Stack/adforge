@@ -573,6 +573,9 @@ def add_to_library(
         )
         product.library.create(**item.model_dump())
     on_screen_check.check_soon(job)
+    from . import paste_ready
+
+    paste_ready.test_soon(job)
     return item
 
 

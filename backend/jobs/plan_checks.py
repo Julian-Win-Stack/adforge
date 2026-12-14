@@ -171,12 +171,14 @@ def real_photo_first_problems(
         if shot.photo_showing_shot is None:
             problems.append(
                 f"Scene {number}: Fill photo_showing_shot with the library number of the shop "
-                'photo that already shows this shot, or "none" when no shop photo shows it.'
+                "photo whose real product goes into this shot (use_shop_photo; with "
+                'real_product_in_scene for any scene around it), or "none" with draw_reason.'
             )
         elif shot.photo_showing_shot != "none" and not shot.draw_reason:
             problems.append(
-                f"Scene {number}: Shop photo {shot.photo_showing_shot} shows this shot. Start "
-                "from it with start_photo, or fill draw_reason with why it is drawn anyway."
+                f"Scene {number}: Shop photo {shot.photo_showing_shot}'s real product goes into "
+                "this shot. Start from it with start_photo, or fill draw_reason with why it is "
+                "drawn anyway."
             )
     return problems
 

@@ -232,3 +232,11 @@ def _logo_picture(content: bytes) -> tuple[bytes, list[str]]:
         if all(max(abs(a - b) for a, b in zip(rgb, other, strict=True)) >= 24 for other in colours):
             colours.append(rgb)
     return output.getvalue(), [f"#{r:02x}{g:02x}{b:02x}" for r, g, b in colours]
+
+
+@shared_task
+def paste_ready_test(job_id: str) -> None:
+    """Prototype paste-by-default change 1: test every shop photo for the real product."""
+    from . import paste_ready
+
+    paste_ready.test_all(job_id)

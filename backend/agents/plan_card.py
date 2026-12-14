@@ -2191,6 +2191,21 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
 
 
 def for_producer(card: PlanCard) -> str:
+    """The selected ideas and answers read beside the owner's chat message, then (prototype
+    paste-by-default) which shop photos can hold the real product."""
+    said = _for_producer(card)
+    if card.answer is None:
+        return said
+    from jobs import paste_ready
+
+    job = card.session.jobs.order_by("number").first()
+    table = paste_ready.table(job) if job is not None else ""
+    if not table or not said.endswith("]"):
+        return said
+    return f"{said[:-1]}\n{table}]"
+
+
+def _for_producer(card: PlanCard) -> str:
     """The selected ideas and answers read beside the owner's chat message."""
     if card.answer is not None and FIRST_ANSWER in card.answer:
         card = PlanCard(
