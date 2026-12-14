@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+# One run per PR: a new push cancels the PR's run still going. On main a run is never cancelled;
+# while one runs, only the newest commit waits (GitHub cancels an older waiting run), and its run
+# covers the commits skipped.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   backend-checks:
     runs-on: ubuntu-latest
@@ -28,16 +35,40 @@ jobs:
           restore-keys: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-
       - run: uv run mypy .
 
-  # The whole suite, split by file into 8 shards on 8 machines, evened out by how long each
+  # The seconds each test file took on the newest green main run (saved by `test-seconds`
+  # below), or the committed file when there is none yet. Every shard of a run must split by the
+  # same file: with two different files some test files would run twice and others not at all.
+  # So it is picked once here and handed to every shard, re-runs too.
+  shard-seconds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: backend/tests/test_seconds.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: backend/tests/test_seconds.json
+          key: test-seconds-${{ github.run_id }}
+          restore-keys: test-seconds-
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-seconds
+          path: backend/tests/test_seconds.json
+          retention-days: 7
+
+  # The whole suite, split by file into 24 shards on 24 machines, evened out by how long each
   # file took on a recent run (tests/shards.py).
   backend-tests:
+    needs: shard-seconds
     runs-on: ubuntu-24.04
     # A test that hangs, as a browser test can, fails the job instead of running for hours.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # The shard count is also in TEST_SHARD below and in the `backend` check: change all three.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     defaults:
       run:
         working-directory: backend
@@ -113,6 +144,12 @@ jobs:
           path: ${{ steps.apt-files.outputs.folder }}
           key: ${{ steps.apt-files.outputs.key }}
       - run: uv sync --frozen
+      - uses: actions/download-artifact@v4
+        with:
+          name: shard-seconds
+          path: backend/tests
+      # The `backend` check compares these: every shard must have split by the same file.
+      - run: sha256sum tests/test_seconds.json | cut -d' ' -f1 > seconds-sha.txt
       # The browser the marked screenshot's steps are tested in (tests/test_firecrawl_browser.py).
       # The runner image already has the system libraries it needs, so nothing comes from
       # Ubuntu's mirror here either.
@@ -130,13 +167,15 @@ jobs:
       # queued for a busy one.
       - run: uv run pytest -q -n auto --dist worksteal --junitxml=test-report.xml
         env:
-          TEST_SHARD: ${{ matrix.shard }}/8
+          TEST_SHARD: ${{ matrix.shard }}/24
       # Each test's seconds, kept a week: `python -m tests.shards` evens the shards out from them.
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-report-${{ matrix.shard }}
-          path: backend/test-report.xml
+          path: |
+            backend/test-report.xml
+            backend/seconds-sha.txt
           retention-days: 7
 
   # The one check to require: green only when the checks and every shard are.
@@ -146,6 +185,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.backend-checks.result }}" = success && test "${{ needs.backend-tests.result }}" = success
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-report-*
+          path: reports
+      # 24 shards that all split by the same seconds file, so every test file ran exactly once.
+      - name: Every shard split the suite the same way
+        run: |
+          test "$(ls reports/*/seconds-sha.txt | wc -l)" = 24
+          test "$(cat reports/*/seconds-sha.txt | sort -u | wc -l)" = 1
+
+  # After a green main run: its shards' seconds become the split every later run starts from.
+  test-seconds:
+    if: github.event_name == 'push' && needs.backend.result == 'success'
+    needs: backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-report-*
+          path: reports
+      - run: python3 -m tests.shards ../reports/*/test-report.xml
+      - uses: actions/cache/save@v4
+        with:
+          path: backend/tests/test_seconds.json
+          key: test-seconds-${{ github.run_id }}
 
   web-image:
     runs-on: ubuntu-latest

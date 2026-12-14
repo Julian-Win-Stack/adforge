@@ -3,7 +3,7 @@
 Tests that commit to the database (`django_db(transaction=True)`, nearly every chat test) take
 almost all of the suite's time, so they are marked `slow`, and `-m "not slow"` is the fast run.
 
-CI splits the suite into shards (`TEST_SHARD=2/8`), each run on its own machine. Every shard
+CI splits the suite into shards (`TEST_SHARD=2/24`), each run on its own machine. Every shard
 collects the same tests, so each works out the same split by itself: whole files, heaviest
 first, each onto the shard with the least weight so far. A file weighs the seconds its tests
 took on a recent run (`test_seconds.json`), scaled by how many tests it has now. A file that
@@ -11,7 +11,9 @@ run never saw is guessed from its tests: 5 s for a slow one, a twentieth of a se
 fast one, about what they cost on average.
 
 `python -m tests.shards report.xml ...` writes `test_seconds.json` again from the JUnit reports
-of a whole run (every CI run keeps its shards' reports for a week)."""
+of a whole run. CI does that after every green main run and keeps the file in its cache; each
+later run picks the newest one once and hands that same file to all its shards
+(`.github/workflows/ci.yml`), so the committed file is only the fallback."""
 
 import json
 import sys
