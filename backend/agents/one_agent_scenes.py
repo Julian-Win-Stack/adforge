@@ -57,6 +57,7 @@ from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
 from .scene_agent.draw_starting_picture import (
+    BARE_FIRST_FACT,
     DRAW_PURPOSE,
     DrawRequestInterrupted,
     Pick,
@@ -423,6 +424,19 @@ DRAWN_BECAUSE_BOX = (
 )
 
 
+# Spec #1688 part 18: why a picture is drawn in one step. Only a blank is refused; what is
+# written is read by no code (Julian, Dec 14 2026: told, not forced).
+ONE_STEP_BOX = (
+    "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
+    'the product bare first. Write "no product" when this picture does not show the product. '
+    "Any reason is taken as written."
+)
+ONE_STEP_BLANK = (
+    "one_step_because is empty. Write why this picture is drawn in one step and not with "
+    'draw_product_shots, or "no product" when it does not show the product.'
+)
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
@@ -432,7 +446,8 @@ class DrawScenePicture(AdTool):
         f"own words, including what's visible at the start. {LOOK_FACT} {SIDE_RULE} {OPEN_RULE} "
         f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that sees the product's main part from "
         "the same side as a shop photo does, people and hands too, can hold the real product: "
-        f"use_shop_photo with real_product_in_scene. {MATCH_FACT}"
+        f"use_shop_photo with real_product_in_scene. {MATCH_FACT} {BARE_FIRST_FACT} A picture "
+        "that does not show the product has no product to draw bare first."
     )
 
     name = DRAW_PURPOSE
@@ -450,6 +465,7 @@ class DrawScenePicture(AdTool):
         "excluded for this scene can't be used in it.",
     )
     drawn_because: str = Field(default="", description=DRAWN_BECAUSE_BOX)
+    one_step_because: str = Field(default="", description=ONE_STEP_BOX)
 
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
 
@@ -462,7 +478,9 @@ class DrawScenePicture(AdTool):
         draws, with no line for that box; a new call is refused a blank box in `run`."""
         if not isinstance(data, dict):
             return handler(data)
-        missing = frozenset(box for box in ("real_size", "product_words") if box not in data)
+        missing = frozenset(
+            box for box in ("real_size", "product_words", "one_step_because") if box not in data
+        )
         filled = dict(data)
         if "real_size" in missing:
             filled["real_size"] = ""
@@ -490,6 +508,11 @@ class DrawScenePicture(AdTool):
                     raise Refused(REAL_SIZE_BLANK)
                 if self.product_words_blank() and "product_words" not in self._saved_before:
                     raise Refused(PRODUCT_WORDS_BLANK)
+                if (
+                    not self.one_step_because.strip()
+                    and "one_step_because" not in self._saved_before
+                ):
+                    raise Refused(ONE_STEP_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)

@@ -64,6 +64,7 @@ from agents import loop, one_agent_scenes, producer_versions, tasks
 from agents.models import ToolCall
 from agents.producer import PRODUCER
 from agents.scene_agent import make_end_picture
+from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from chat import session_copy
 from chat.models import Attachment, Session
 from gateway import gateway
@@ -204,6 +205,9 @@ def _unshown(copy: Session, job: Job) -> None:
     ).delete()
 
 
+SAVED_BEFORE_THE_BOX = "Saved before the box existed."
+
+
 def _call_again(saved: ToolCall, arguments: dict[str, object] | None = None) -> ToolCall:
     """A new tool call row in the copy, as the Producer would have asked for the same tool with
     the same arguments (or `arguments`): nothing run, no step started."""
@@ -211,6 +215,10 @@ def _call_again(saved: ToolCall, arguments: dict[str, object] | None = None) -> 
     again.pk = None
     if arguments is not None:
         again.arguments = arguments
+    if again.tool == DRAW_PURPOSE and "one_step_because" not in again.arguments:
+        # A call saved before the box existed (spec #1688 part 18) is drawn again as it was;
+        # the box's words are read by no code.
+        again.arguments = {**again.arguments, "one_step_because": SAVED_BEFORE_THE_BOX}
     again.call_id = f"bench-{uuid.uuid4()}"
     for blank in ("result", "answer", "why", "left_for_later"):
         setattr(again, blank, "")

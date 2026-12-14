@@ -21,6 +21,7 @@ from pytest_django import Settings as SettingsWrapper
 from adforge import file_store
 from agents import one_agent_changes, one_agent_scenes
 from agents.loop import Refused
+from agents.models import ToolCall
 from bench import new_steps
 from chat import session_copy
 from chat.models import Session
@@ -520,3 +521,35 @@ def test_more_tries_than_the_bench_runs_at_once_are_refused(
             "--times",
             "9",
         )
+
+
+def test_a_picture_saved_before_the_one_step_box_is_redone(
+    end_ad: ProducedItem, fake_model: FakeModel, tmp_path: Path
+) -> None:
+    session = end_ad.job.session
+    assert session is not None
+    for call in ToolCall.objects.filter(session=session, tool="draw_scene_picture"):
+        call.arguments = {k: v for k, v in call.arguments.items() if k != "one_step_because"}
+        call.save(update_fields=["arguments"])
+    saved = saved_request(scene_picture(2))
+    fake_model.answer_unscripted("check_scene_picture", lambda _: FAILS_PRODUCT)
+
+    redo(
+        tmp_path,
+        session,
+        "--ad",
+        "1",
+        "--scene",
+        "2",
+        "--what",
+        "picture",
+        "--label",
+        "old",
+        "--times",
+        "1",
+    )
+
+    [item] = run_of(tmp_path / "old")["items"]
+    assert item["error"] is None, item["error"]
+    assert item["same_as_saved"] is True
+    assert saved["prompt"] in [sent[0] for sent in fake_model.edits_sent]

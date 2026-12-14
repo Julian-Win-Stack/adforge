@@ -56,7 +56,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         "reaches its top or bottom edge is cut to the tall frame instead. Any other photo is "
         "cropped around a focus or its background extended to fit the tall frame: choose which "
         "in method. A photo needs 400 real pixels across the frame, counted before any "
-        "sharpening. A photo below that line can still be a reference in draw_scene_picture."
+        "sharpening. A photo below that line can still be a reference for a drawn picture."
     )
 
     name = "use_shop_photo"
@@ -333,9 +333,8 @@ class UseShopPhoto(AdTool, PhotoFit):
             reason = (
                 f"Library photo {self.library_item} would give {int(detail)} real pixels across "
                 f"the frame at {round(laid.share * 100)} percent of its width. A starting "
-                f"picture needs {floor}.{narrower} Or use this photo as a drawing reference with "
-                "draw_scene_picture."
-                + shop_photo_detail.alternative(scene, original, measurement, None, x, y)
+                f"picture needs {floor}.{narrower} Or use this photo as a reference for a drawn "
+                "picture." + shop_photo_detail.alternative(scene, original, measurement, None, x, y)
             )
         else:
             assert method is not None
@@ -343,7 +342,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             reason = (
                 f"Library photo {self.library_item} would give {int(detail)} real pixels "
                 f"across the frame with the {method} fit. A starting picture needs {floor}. "
-                "Use this photo as a drawing reference with draw_scene_picture." + alternative
+                "This photo can still be a reference for a drawn picture." + alternative
             )
         notices.post_notice(
             scene.job,

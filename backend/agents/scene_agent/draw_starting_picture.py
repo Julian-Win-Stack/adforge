@@ -46,6 +46,20 @@ from .picture_check import check, told
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
 SHOP_MODEL_REDRAW = "shop_model_redraw"
 DRAW_PURPOSE = "draw_scene_picture"
+# A model fact (spec #1688 part 18), told wherever the Producer is about to draw the product:
+# draw_scene_picture's description, a starting picture failed on the product, and the owner's
+# product fix (agents.look_check). Told, never forced (Julian, Dec 14 2026).
+BARE_FIRST_FACT = (
+    "The picture model redraws a product wrong when something covers it or a hand holds it as "
+    "it is first drawn. draw_product_shots draws the product bare and whole first and adds what "
+    "touches it in a second step, so the product keeps the look of the shop's photos. "
+    "draw_scene_picture draws the whole picture in one step."
+)
+DRAW_NEXT_FACT = f"If you draw this scene's product next: {BARE_FIRST_FACT}"
+# The calls a starting picture can come from (agents.one_agent_scenes, agents.one_agent_pictures).
+_SHOT_TOOL = "draw_product_shot"
+_EDIT_TOOL = "edit_scene_picture"
+_SHOP_PHOTO_TOOL = "use_shop_photo"
 SHOP_MODEL_PROMPT = (
     "Keep the shop model's clothes, setting and product, with the face out of frame where possible."
 )
@@ -703,9 +717,39 @@ def result(made: ProducedItem) -> ToolResult:
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
             + unused_starts(made)
+            + (f" {DRAW_NEXT_FACT}" if failed_on_the_product(made) else "")
         ),
         pictures=pictures,
     )
+
+
+def failed_on_the_product(made: ProducedItem) -> bool:
+    """Whether a starting picture's check failed it on the product in a way a drawing bare
+    first helps (spec #1688 part 18.3): a real product laid in a scene that failed question 1
+    or 2, or a picture drawn or edited in one step that failed question 1. Never for a product
+    shot or an edit of one, which was drawn bare first already."""
+    answers = (made.ruling or {}).get("answers")
+    if not isinstance(answers, dict):
+        return False
+
+    def failed(question: str) -> bool:
+        answer = answers.get(question)
+        return isinstance(answer, dict) and answer.get("passes") is False
+
+    picture, edited = made, False
+    while picture.step is not None:
+        call = picture.step.tool_call
+        if call.tool == _EDIT_TOOL and picture.step.picture is not None:
+            picture, edited = picture.step.picture, True
+            continue
+        if call.tool == _SHOT_TOOL:
+            return False
+        if edited or call.tool == DRAW_PURPOSE:
+            return failed("product_same")
+        if call.tool == _SHOP_PHOTO_TOOL and call.arguments.get("real_product_in_scene"):
+            return failed("product_same") or failed("physics")
+        return False
+    return edited and failed("product_same")
 
 
 def swapped(scene: Scene, originals: list[LibraryEntry], original: LibraryEntry) -> LibraryEntry:

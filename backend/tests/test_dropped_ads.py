@@ -59,6 +59,7 @@ def draw(scene: int, *, ad: int | None = None) -> tuple[str, dict[str, Any]]:
             "scene": scene,
             "real_size": "The whole mug, about a palm high.",
             "product_words": "none in view",
+            "one_step_because": "no product",
             "description": f"Scene {scene}'s opening frame.",
             **({"ad": ad} if ad is not None else {}),
         },

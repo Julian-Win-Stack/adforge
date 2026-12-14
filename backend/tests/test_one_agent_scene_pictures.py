@@ -96,6 +96,7 @@ def draw(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
         "real_size": REAL_SIZE,
         "product_words": NONE_IN_VIEW,
         "description": FIRST_DESCRIPTION,
+        "one_step_because": "no product",
         **details,
     }
 

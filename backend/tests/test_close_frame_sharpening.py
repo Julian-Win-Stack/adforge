@@ -437,6 +437,10 @@ def test_a_plain_photo_cut_instead_of_extended_is_counted_as_cut(
     assert answer.startswith("Refused:")
     assert "would give 329 real pixels" in answer and "with the crop fit" in answer
     assert "This photo has enough detail" not in answer
+    assert "A starting picture needs 400. This photo can still be a reference for a drawn " in (
+        answer
+    )
+    assert "draw_scene_picture" not in answer
 
 
 def test_a_failed_sharpening_falls_back_to_the_photo_and_is_recorded(

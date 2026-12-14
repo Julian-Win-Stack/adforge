@@ -506,6 +506,7 @@ SCENE_REQUEST = {
     "scene": 1,
     "real_size": "The whole mug, about a palm high.",
     "product_words": "none in view",
+    "one_step_because": "no product",
     "description": "Hold it by the handle.",
 }
 
