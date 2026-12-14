@@ -391,7 +391,7 @@ export function SessionList({
               <span className="spinner session-spinner" role="img" aria-label="Duplicating" />
             )}
             <button
-              className={`icon-button${menuOpen ? " pressed" : ""}`}
+              className={`icon-button tap-area${menuOpen ? " pressed" : ""}`}
               aria-label="Chat options"
               title="Chat options"
               aria-haspopup="menu"
@@ -551,7 +551,7 @@ export function SessionList({
           <span className="brand-name">AdForge</span>
           <span className="brand-spacer" />
           <button
-            className="icon-button"
+            className="icon-button tap-area"
             onClick={onHide}
             aria-label="Hide chats"
             title="Hide chats"
@@ -560,7 +560,7 @@ export function SessionList({
           </button>
         </div>
 
-        <button className="new-session" onClick={onNew}>
+        <button className="new-session tap-area" onClick={onNew}>
           <PlusIcon size={16} />
           New chat
         </button>
@@ -575,7 +575,7 @@ export function SessionList({
           <div className="session-group-title folders-title">
             <span>Folders</span>
             <button
-              className="icon-button small"
+              className="icon-button small tap-area"
               aria-label="New folder"
               title="New folder"
               onClick={() => startNaming(null)}
@@ -615,7 +615,7 @@ export function SessionList({
                         <span className="folder-count">{members.length}</span>
                       </button>
                       <button
-                        className={`icon-button${menu?.for === `folder:${folder.id}` ? " pressed" : ""}`}
+                        className={`icon-button tap-area${menu?.for === `folder:${folder.id}` ? " pressed" : ""}`}
                         aria-label="Folder options"
                         title="Folder options"
                         aria-haspopup="menu"
@@ -698,7 +698,7 @@ export function SessionList({
             {account.email}
           </span>
           <button
-            className={`icon-button${menu?.for === ACCOUNT_MENU ? " pressed" : ""}`}
+            className={`icon-button tap-area${menu?.for === ACCOUNT_MENU ? " pressed" : ""}`}
             aria-label="Account options"
             title="Account options"
             aria-haspopup="menu"

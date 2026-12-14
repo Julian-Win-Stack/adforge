@@ -199,7 +199,7 @@ export function OtherIdeas({
         </span>
         <button
           type="button"
-          className="plan-card-shots-toggle"
+          className="plan-card-shots-toggle tap-area"
           aria-expanded={open}
           aria-controls={listId}
           onClick={() => setOpen((was) => !was)}
@@ -620,7 +620,7 @@ export function PlanCardView({
       {readOnly && (
         <button
           type="button"
-          className={state === "answered" ? "plan-card-summary" : "plan-card-replaced"}
+          className={state === "answered" ? "plan-card-summary tap-area" : "plan-card-replaced"}
           aria-expanded={expanded}
           aria-controls={label}
           onClick={() => {
@@ -684,7 +684,7 @@ export function PlanCardView({
             <div className="plan-card-steps">
               <button
                 type="button"
-                className="plan-card-step plan-card-step-back"
+                className="plan-card-step plan-card-step-back tap-area"
                 aria-label="Previous question"
                 disabled={step === 0}
                 onClick={() => setStep((was) => Math.max(0, was - 1))}
@@ -693,7 +693,7 @@ export function PlanCardView({
               </button>
               <button
                 type="button"
-                className="plan-card-step plan-card-step-next"
+                className="plan-card-step plan-card-step-next tap-area"
                 aria-label="Next question"
                 disabled={last}
                 onClick={forward}
@@ -859,7 +859,7 @@ export function PlanCardView({
               )}
               <button
                 type="submit"
-                className="plan-card-go"
+                className="plan-card-go tap-area"
                 disabled={sending || !ready || ((atStop || overLimit) && !noted)}
               >
                 {noted ? "Update the ideas" : last ? make : "Next"}
@@ -980,7 +980,7 @@ function IdeaRow({
     >
       <button
         type="button"
-        className="plan-card-shots-toggle"
+        className="plan-card-shots-toggle tap-area"
         aria-expanded={!fold.folded}
         onClick={fold.onToggle}
       >
@@ -1066,7 +1066,7 @@ function IdeaRow({
           >
             <button
               type="button"
-              className="plan-card-shots-toggle"
+              className="plan-card-shots-toggle tap-area"
               aria-expanded={shotsOpen}
               aria-controls={shotsListId}
               onClick={() => setShotsOpen((was) => !was)}
@@ -1076,7 +1076,7 @@ function IdeaRow({
             {note && note.text === undefined && (
               <button
                 type="button"
-                className="plan-card-shots-toggle"
+                className="plan-card-shots-toggle tap-area"
                 aria-expanded={false}
                 aria-controls={noteId}
                 disabled={note.disabled}
@@ -1162,7 +1162,7 @@ function IdeaRow({
               {note.onSend && (
                 <button
                   type="button"
-                  className="plan-card-shots-toggle"
+                  className="plan-card-shots-toggle tap-area"
                   disabled={note.disabled || !note.text?.trim()}
                   onClick={note.onSend}
                 >

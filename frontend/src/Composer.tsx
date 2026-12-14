@@ -380,7 +380,7 @@ export function Composer({
         />
         <button
           type="button"
-          className="attach"
+          className="attach tap-area"
           aria-label="Attach photos"
           title="Attach photos or videos"
           disabled={sending}
@@ -391,7 +391,7 @@ export function Composer({
         {look === "pause" ? (
           <button
             type="button"
-            className="send"
+            className="send tap-area"
             data-look="pause"
             aria-label="Pause"
             title="Stop starting new work until you write"
@@ -403,7 +403,7 @@ export function Composer({
         ) : (
           <button
             type="submit"
-            className="send"
+            className="send tap-area"
             data-look={look}
             aria-label={look === "queue" ? "Send, the agent reads it next" : "Send"}
             title={
