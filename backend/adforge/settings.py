@@ -193,6 +193,12 @@ STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 # refused before anything is paid (#1630, ADR 0033). On unless TINY_FILM_BLOCK=0; the size fact
 # in the starting picture's answer is told either way.
 TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
+# Prototype bare-first: a drawn product shot is drawn with the product bare and whole, with no
+# panel of a wide guide picture, then what touches or lies on it is added in a second call.
+# BARE_FIRST=0 draws it as before (wide picture, panel, one call). BARE_FIRST_PANEL=1 draws
+# the wide picture and sends the shot's panel to the second call only, for people, room and light.
+BARE_FIRST = os.environ.get("BARE_FIRST", "1").strip() != "0"
+BARE_FIRST_PANEL = os.environ.get("BARE_FIRST_PANEL", "0").strip() == "1"
 
 # Prototype paste-by-default change 4: a starting picture holding the shop's real product big in
 # the frame (at or above small_in_frame.SMALL_IN_FRAME of its height) films free, the fact
