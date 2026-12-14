@@ -39,6 +39,9 @@ SILVER = (185, 185, 190)
 # pictures).
 SKIN = (120, 150, 200)
 NOT_RELIT = "the pasted product was not relit (the plain paste was kept): "
+# The bar on the product, and a strong yellow one for the tint test.
+BAR_BOTTOM = 40
+YELLOW = (20, 170, 185)
 
 
 def solid_photo() -> np.ndarray:
@@ -64,8 +67,9 @@ def laid_mask(matrix: np.ndarray | None = None) -> np.ndarray:
     return np.where(laid > 127, 255, 0).astype(np.uint8)
 
 
-def pasted_picture() -> np.ndarray:
-    """A drawn scene with the plain paste of the product in it: silver with a dark bar."""
+def pasted_picture(bar: tuple[int, int, int] = (60, 60, 60)) -> np.ndarray:
+    """A drawn scene with the plain paste of the product in it: silver with a bar (dark grey
+    unless told)."""
     rng = np.random.default_rng(3)
     scene = np.empty((FRAME_HEIGHT, FRAME_WIDTH, 3), np.uint8)
     scene[:] = SKIN
@@ -74,7 +78,7 @@ def pasted_picture() -> np.ndarray:
     product = np.empty_like(scene)
     product[:] = SILVER
     x, y = PLACE
-    product[y + 20 : y + 40, x + 30 : x + 210] = (60, 60, 60)
+    product[y + 20 : y + BAR_BOTTOM, x + 30 : x + 210] = bar
     scene[mask] = product[mask]
     return scene
 
@@ -151,6 +155,25 @@ def skin_brightened(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
     out = sent.astype(np.int16)
     out[near & ~product] += 45
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def bar_brightened(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+    """The product's bar (its top rows) brightened a lot, so it is its brightest part: a yellow
+    bar brightened moves the colour the tint test measures, though no colour is taken."""
+    rows = np.nonzero(product.any(axis=1))[0]
+    bar = product.copy()
+    sent_bar = round((BAR_BOTTOM + 4) * paste_relight.SENT_SIZE[1] / crop_tall())
+    bar[rows.min() + sent_bar :] = False
+    lab = cv2.cvtColor(sent, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab[bar, 0] += 60
+    out = sent.copy()
+    out[bar] = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)[bar]
+    return out
+
+
+def crop_tall(covered: np.ndarray | None = None) -> int:
+    _, y0, _, y1 = paste_relight.crop_for(laid_mask(), covered)
+    return y1 - y0
 
 
 def relit(
@@ -350,28 +373,33 @@ def test_an_answer_that_moves_the_product_8_px_is_refused_and_the_plain_paste_ke
     assert notice.endswith(".")
 
 
-def test_a_slight_rose_tint_is_softened_until_it_passes(relighting: FakeModel) -> None:
-    answering(relighting, tinted(0.25))
-    picture = pasted_picture()
-
-    out, words = relit(picture)
-
-    assert words == paste_relight.RELIT
-    assert paste_relight.tint(picture, out, laid_mask()) <= paste_relight.TINT_MOST
-    assert paste_relight.tint(picture, out, laid_mask()) > 0.5
-
-
-def test_a_rose_tint_over_the_limit_even_at_15_percent_is_refused(
+def test_a_rose_tint_of_the_whole_product_is_not_taken_and_the_relight_is_kept(
     relighting: FakeModel, job: Job
 ) -> None:
+    # Before part 9 of spec #1688 the rose was softened until the tint test passed; now none of
+    # the relight's colour is taken on the product, so its colour stays the photo's.
     answering(relighting, tinted(1.0))
     picture = pasted_picture()
 
     out, words = relit(picture, job=job)
 
+    assert words == paste_relight.RELIT
+    assert abs(paste_relight.tint(picture, out, laid_mask())) < 1.0
+    (notice,) = said(job, "new_place_relit")
+    assert "with 0% of the relight's colour change kept" in notice
+
+
+def test_brightening_a_strongly_coloured_part_is_still_refused_by_the_tint_test(
+    relighting: FakeModel, job: Job
+) -> None:
+    answering(relighting, bar_brightened)
+    picture = pasted_picture(bar=YELLOW)
+
+    out, words = relit(picture, job=job)
+
     assert np.array_equal(out, picture)
     assert words.startswith(NOT_RELIT + "refused by the tint test: ")
-    assert "with 15% of the relight's colour change kept" in words
+    assert "with 0% of the relight's colour change kept" in words
     (notice,) = said(job, "new_place_relight_dropped")
     assert "refused by the tint test" in notice
 
@@ -393,6 +421,123 @@ def test_the_tint_of_a_neutral_change_is_near_zero() -> None:
     darker = (picture * 0.8).astype(np.uint8)
 
     assert abs(paste_relight.tint(picture, darker, laid_mask())) < 1.0
+
+
+# Brightness only on the product (spec #1688 part 9)
+
+
+def product_inside(pixels: int) -> np.ndarray:
+    """The product less `pixels` round its outer and inner outline."""
+    return np.asarray(cv2.erode(laid_mask(), np.ones((2 * pixels + 1,) * 2, np.uint8)) > 0)
+
+
+def left_half() -> np.ndarray:
+    half = np.zeros((FRAME_HEIGHT, FRAME_WIDTH), bool)
+    half[:, : PLACE[0] + PRODUCT_W // 2] = True
+    return half
+
+
+def fine(pixels: np.ndarray) -> np.ndarray:
+    """The grain of a picture's grey: itself less its blur."""
+    grey = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    return np.asarray(grey - cv2.GaussianBlur(grey, (0, 0), 3.0), np.float32)
+
+
+def checked_picture() -> np.ndarray:
+    """The pasted picture with fine print on the product: a 2 px checkerboard."""
+    picture = pasted_picture()
+    ys, xs = np.indices((FRAME_HEIGHT, FRAME_WIDTH))
+    board = ((ys // 2 + xs // 2) % 2).astype(bool)
+    mask = laid_mask() > 0
+    picture[mask & board] = (140, 140, 140)
+    picture[mask & ~board] = (200, 200, 200)
+    return picture
+
+
+def left_brighter_and_redrawn(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+    """The product's left half 20 levels brighter, its print redrawn as other grain."""
+    out = sent.astype(np.int16)
+    left = product.copy()
+    columns = np.nonzero(product.any(axis=0))[0]
+    left[:, (columns.min() + columns.max()) // 2 :] = False
+    rng = np.random.default_rng(8)
+    out[left] = 170 + 20 + rng.integers(-30, 31, (int(left.sum()), 1))
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def bluer_and_brighter(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+    """The product 10 Lab points toward blue and 20 levels brighter."""
+    lab = cv2.cvtColor(sent, cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab[product, 0] += 20
+    lab[product, 2] -= 10
+    out = sent.copy()
+    out[product] = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)[product]
+    return out
+
+
+def test_a_relight_that_redraws_the_print_gives_back_the_photos_print_with_its_light(
+    relighting: FakeModel,
+) -> None:
+    answering(relighting, left_brighter_and_redrawn)
+    picture = checked_picture()
+
+    out, words = relit(picture)
+
+    assert words == paste_relight.RELIT
+    inside = product_inside(6)
+    # The print is the paste's: its grain, contrast and phase, not the answer's.
+    print_left = (
+        inside
+        & left_half()
+        & ~cv2.dilate((~left_half()).astype(np.uint8), np.ones((1, 61), np.uint8)).astype(bool)
+    )
+    assert np.abs(fine(out)[inside] - fine(picture)[inside]).mean() < 2.0
+    assert np.corrcoef(fine(out)[print_left], fine(picture)[print_left])[0, 1] > 0.95
+    # And the left half took the answer's brightness.
+    grey_out = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    grey_in = cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    assert grey_out[print_left].mean() - grey_in[print_left].mean() == pytest.approx(20, abs=4)
+    right = (
+        inside
+        & ~left_half()
+        & ~cv2.dilate(left_half().astype(np.uint8), np.ones((1, 61), np.uint8)).astype(bool)
+    )
+    assert abs(grey_out[right].mean() - grey_in[right].mean()) < 3
+
+
+def test_a_colour_shift_on_the_product_is_not_taken_and_a_brightness_change_is() -> None:
+    picture = pasted_picture()
+    box = paste_relight.crop_for(laid_mask(), None)
+    x0, y0, x1, y1 = box
+    crop = picture[y0:y1, x0:x1]
+    answer = bluer_and_brighter(crop, laid_mask()[y0:y1, x0:x1] > 0)
+
+    made = paste_relight.take_back(picture, laid_mask(), box, answer)
+
+    inside = product_inside(4)
+    before = cv2.cvtColor(picture, cv2.COLOR_BGR2LAB)[inside].astype(np.float32)
+    after = cv2.cvtColor(made.pixels, cv2.COLOR_BGR2LAB)[inside].astype(np.float32)
+    assert after[:, 1].mean() == pytest.approx(before[:, 1].mean(), abs=1)
+    assert after[:, 2].mean() == pytest.approx(before[:, 2].mean(), abs=1)
+    assert after[:, 0].mean() > before[:, 0].mean() + 15
+    assert made.colour == 0
+    # Off the product the answer is as it was, so as before this change the picture's own stays
+    # (within the 1 level the feathered mix rounds away).
+    outside = farther_than(3) & ~farther_than(3 * margin())
+    moved = np.abs(made.pixels[outside].astype(np.int16) - picture[outside])
+    assert moved.max() <= 1
+
+
+def test_the_broad_change_takes_nothing_from_outside_the_product() -> None:
+    inside = np.zeros((200, 200), bool)
+    inside[50:150, 50:150] = True
+    change = np.zeros((200, 200, 3), np.float32)
+    change[~inside] = 100
+
+    broad = paste_relight._broad_change(change, inside, 7.0)
+
+    assert np.abs(broad[50:150, 50]).max() < 0.5
+    assert np.abs(broad[inside]).max() < 0.5
 
 
 # A failed call (no retry anywhere)
@@ -474,9 +619,9 @@ def cover_in_sent() -> np.ndarray:
     return cv2.resize(crop, paste_relight.SENT_SIZE, interpolation=cv2.INTER_NEAREST) > 0.5
 
 
-def flat_cover_picture() -> np.ndarray:
+def flat_cover_picture(bar: tuple[int, int, int] = (60, 60, 60)) -> np.ndarray:
     """The pasted picture whose covered patch is smooth, as the cover fills it."""
-    picture = pasted_picture()
+    picture = pasted_picture(bar)
     picture[covered_map() > 0] = SKIN
     return picture
 
@@ -550,10 +695,10 @@ def test_a_tint_refusal_with_a_cover_map_gives_the_cover_only(
     relighting: FakeModel, job: Job
 ) -> None:
     def rose_and_grain(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
-        return grainy(tinted(1.0)(sent, product), cover_in_sent() & ~product)
+        return grainy(bar_brightened(sent, product), cover_in_sent() & ~product)
 
     answering(relighting, rose_and_grain, covered=covered_map())
-    picture = flat_cover_picture()
+    picture = flat_cover_picture(YELLOW)
 
     out, words = relit(picture, job=job, covered=covered_map())
 
