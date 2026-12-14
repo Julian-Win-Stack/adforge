@@ -314,15 +314,15 @@ class CheckProductLook(AdTool):
             filing.refresh_from_db()
             if fixed is not None:
                 lines.append(_keep(scene, fixed))
-            elif self.fix == SELF:
-                # The Producer draws the scene itself, with the tool it chooses.
-                lines.append(SELF_TOLD.format(scene=scene.number))
-            else:
+            elif self.fix != SELF:
                 lines.append(self._redo(call, scene, filing))
             if changes and (
                 older := product_look.drawn_with_an_older_look(call.session, leave_out=scene.pk)
             ):
                 lines.append(product_look.older_look_line(older))
+            if self.fix == SELF:
+                # The Producer draws the scene itself, with the tool it chooses: told last.
+                lines.append(SELF_TOLD.format(scene=scene.number))
             call.result = "\n".join(lines)
             call.answer = "made"
             shown = fixed.shown if fixed else []

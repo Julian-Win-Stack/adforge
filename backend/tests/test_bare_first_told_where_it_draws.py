@@ -277,10 +277,10 @@ def test_i_draw_it_myself_saves_the_look_line_draws_nothing_and_lifts_the_block(
     steps.run_held()
 
     [answer] = results_of("check_product_look")
-    assert answer.startswith(
-        "Changed the look line's parts; every other part is as it was.\n"
-        + look_check.SELF_TOLD.format(scene=2)
-    )
+    assert answer.startswith("Changed the look line's parts; every other part is as it was.\n")
+    # The other scenes drawn with the older look line are listed before the last line.
+    assert "older look line: scene 1, scene 3" in answer
+    assert answer.endswith("\n" + look_check.SELF_TOLD.format(scene=2))
     assert Product.objects.get().product_look_parts["parts"]
     assert len(shot_requests()) + len(handoffs(DRAW_PURPOSE)) == requests_before
     assert len(fake_model.edits_asked) == calls_before

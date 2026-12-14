@@ -73,3 +73,9 @@ def test_the_too_small_photo_sentences_name_no_drawing_tool() -> None:
     )
     assert "draw a new picture, the shop photo as its reference;" in silent.SHARPEN_CHOICE
     assert "draw_scene_picture" not in silent.SHARPEN_CHOICE
+
+
+def test_the_tool_names_the_failed_check_reads_are_the_tools_own() -> None:
+    assert draw_starting_picture._SHOT_TOOL == one_agent_scenes.PRODUCT_SHOT_TOOL
+    assert draw_starting_picture._EDIT_TOOL == one_agent_pictures.EditScenePicture.name
+    assert draw_starting_picture._SHOP_PHOTO_TOOL == one_agent_pictures.UseShopPhoto.name
