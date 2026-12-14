@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Max
 from pydantic import BaseModel, Field
@@ -134,8 +135,14 @@ def draw_starting_picture(
     step: SceneStep,
     earlier: tuple[tuple[ProducedItem, str], ...] = (),
     code_changes: tuple[str, ...] = (),
+    on_product: str | None = None,
 ) -> ProducedItem:
-    """Draw or edit a starting picture using this Producer step's saved inputs."""
+    """Draw or edit a starting picture using this Producer step's saved inputs. Bare-first
+    (prototype, `on_product` given, BARE_FIRST on): a fresh drawing of the product is drawn
+    with the product bare and whole, then what touches it is added in a second call."""
+    from agents import product_shots  # Imported here: product_shots imports this module.
+
+    bare = settings.BARE_FIRST and editing is None and on_product is not None
     window = call.scene_run
     assert window is not None
     old = ProducedItem.objects.filter(
@@ -255,7 +262,13 @@ def draw_starting_picture(
         photos.append(
             SelectedPhoto(
                 file=picture.file,
-                line=f"Image {len(photos) + 1}: {take}",
+                line=f"Image {len(photos) + 1}: {take}"
+                + (
+                    f"{'' if take.rstrip()[-1:] in '.!?' else '.'} "
+                    f"{product_shots.EARLIER_NOT_PRODUCT}"
+                    if bare
+                    else ""
+                ),
                 scene_picture=picture.pk,
             )
         )
@@ -276,6 +289,7 @@ def draw_starting_picture(
             key = str(previous.output["file"])
             prompt = str(previous.handoff["prompt"])
             logo_record = previous.handoff.get("details", {}).get("logo")
+            bare = bare and bool(previous.handoff.get("details", {}).get("bare"))
         else:
             setting = (
                 "Draw the same action with a hand or a faceless person, without the shop model."
@@ -300,6 +314,8 @@ def draw_starting_picture(
             look = product_look.line_for_drawing(
                 scene.job, ((photo.library_number, photo.page_view) for photo in evidence)
             )
+            # Bare-first applies only to a picture that draws the product.
+            bare = bare and bool(look)
             prompt = (
                 edit_prompt(form, jobs, look)
                 if isinstance(form, PictureEdit)
@@ -308,6 +324,10 @@ def draw_starting_picture(
                     for part in [
                         *jobs,
                         form.description,
+                        product_shots.BARE_LINE if bare else "",
+                        f"On the product: {on_product}"
+                        if on_product and not settings.BARE_FIRST and editing is None
+                        else "",
                         look,
                         action,
                         face,
@@ -360,10 +380,17 @@ def draw_starting_picture(
                         details={
                             "logo": logo_record,
                             "whole_shop_model_numbers": [photo.number for photo in shop_models],
+                            "bare": bare,
                         },
                     )
         if isinstance(key, BlockedBySafetyFilter):
             raise key
+        bare_key = key if bare else None
+        if bare_key is not None and on_product and product_shots.adds_on_product(on_product):
+            real = {item.number for item in as_the_product.real_photos(scene.job)}
+            shown = [photo for photo in product_photos if photo.library_number in real]
+            key, added = product_shots._add_on_product(step, scene, shown, bare_key, "", on_product)
+            prompt = f"{prompt}\n\n--- then, as an edit of that picture ---\n{added}"
     except BlockedBySafetyFilter:
         notices.post_refused_by_the_filter(
             scene.job, "the scene's selected photos", "no starting picture was drawn"
@@ -390,6 +417,8 @@ def draw_starting_picture(
         )
 
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
+    if bare_key is not None:
+        kept_form = {**kept_form, "bare_first": {"bare_key": bare_key, "on_product": on_product}}
     # Imported here: new_place_photo imports this module.
     from . import new_place_photo, real_product_again
 

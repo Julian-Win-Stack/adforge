@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from pydantic import (
@@ -416,6 +417,17 @@ MATCH_FACT = (
 )
 # Spec #1640 part 10.3: the box on draw_scene_picture and on each shot and redo of
 # draw_product_shots.
+SCENE_ON_PRODUCT_BOX = (
+    "What touches, holds or lies on the product in this picture: a hand holding it, food on "
+    'it, a lid on it; or "nothing" (also when the product isn\'t in the picture). The '
+    "picture model redraws a product wrong when something covers it or holds it as it is "
+    "first drawn, so code draws the picture with the product bare and whole first, as the "
+    "description says, and then adds this in a second step that keeps the product as drawn."
+)
+SCENE_ON_PRODUCT_BLANK = (
+    "on_product is empty. Write what touches, holds or lies on the product in this picture, "
+    "or nothing."
+)
 DRAWN_BECAUSE_BOX = (
     "Only when the scene's plan names a shop photo whose real product goes into this shot "
     "(photo_showing_shot): why this picture is drawn instead of made with use_shop_photo and "
@@ -448,7 +460,12 @@ class DrawScenePicture(AdTool):
     product_words: Literal["none in view"] | list[ProductWords] = Field(
         description=PRODUCT_WORDS_BOX
     )
-    description: str = Field(description="The picture in your own words.")
+    description: str = Field(
+        description="The picture in your own words. When it shows the product: with the "
+        "product bare and whole, hands and people clear of it; what touches, holds or lies on "
+        "it goes in on_product."
+    )
+    on_product: str = Field(default="", description=SCENE_ON_PRODUCT_BOX)
     picks: list[LibraryPick | EarlierPicturePick | CastPick] = Field(
         default_factory=list,
         description="Never pick a how-to photo (Kind how-to): the picture model copies its "
@@ -497,6 +514,12 @@ class DrawScenePicture(AdTool):
                     raise Refused(REAL_SIZE_BLANK)
                 if self.product_words_blank() and "product_words" not in self._saved_before:
                     raise Refused(PRODUCT_WORDS_BLANK)
+                if (
+                    settings.BARE_FIRST
+                    and self.name == DRAW_PURPOSE
+                    and not self.on_product.strip()
+                ):
+                    raise Refused(SCENE_ON_PRODUCT_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
@@ -692,6 +715,7 @@ def draw(step: SceneStep) -> ProducedItem:
         step=step,
         earlier=earlier,
         code_changes=tuple(change for change in changes if change not in step.tool_call.result),
+        on_product=tool.on_product.strip(),
     )
 
 

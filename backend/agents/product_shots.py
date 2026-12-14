@@ -118,6 +118,10 @@ ADD_PANEL_LINE = (
     "hair and clothes, the room and the light only: make those in image 1 match it. Its "
     "product is a rough sketch and wrong: take nothing of the product from it."
 )
+EARLIER_NOT_PRODUCT = (
+    "Take nothing of the product from this picture: the product comes from the shop's real "
+    "photos and the written look."
+)
 MATCH_LINE = (
     "Image {number}: an earlier shot of this same ad. Match its table, background props, "
     "cloth, loose things and light only. The product comes from the shop's real photos and "
@@ -900,7 +904,7 @@ def _add_on_product(
 
 
 def tool_group(call: ToolCall) -> str:
-    return str(call.arguments["wide"]["group"])
+    return str((call.arguments.get("wide") or {}).get("group") or "")
 
 
 def _first_shot_picture(group: dict[str, Any], scene: int) -> str | None:

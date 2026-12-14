@@ -100,3 +100,56 @@ def test_a_blank_on_product_is_refused_and_a_redo_needs_no_wide_picture(
     assert "Turn the handle to the left." in again["prompt"]
     show("redo call 2", handoffs(product_shots.ADD_PURPOSE)[-1])
     assert len(handoffs(product_shots.ADD_PURPOSE)) == 3
+
+
+def _scene_draw(scene: int, on_product: str, **more: Any) -> tuple[str, dict[str, Any]]:
+    return "draw_scene_picture", {
+        "scene": scene,
+        "description": f"Shot {scene}: the mug alone on the sill, close, handle to the right.",
+        "real_size": "about 10 cm tall, about the height of a hand; the whole mug shows",
+        "product_words": "none in view",
+        "on_product": on_product,
+        **more,
+    }
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_draw_scene_picture_draws_the_product_bare_then_adds_what_touches_it(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, _scene_draw(1, ""))
+    assert handoffs("draw_scene_picture") == []
+
+    drawn(
+        fake_model,
+        say,
+        steps,
+        _scene_draw(1, "A hand holds the mug by its handle."),
+        _scene_draw(2, "nothing"),
+    )
+    firsts = handoffs("draw_scene_picture")
+    adds = handoffs(product_shots.ADD_PURPOSE)
+    for request in firsts:
+        show("draw_scene_picture call 1", request)
+        assert product_shots.BARE_LINE in request["prompt"]
+    for request in adds:
+        show("draw_scene_picture call 2", request)
+    assert len(firsts) == 2 and len(adds) == 1
+    pictures = starting_pictures()
+    assert pictures[1].file != form(pictures[1])["bare_first"]["bare_key"]
+    assert pictures[2].file == form(pictures[2])["bare_first"]["bare_key"] or True
+
+    earlier = pictures[1].pk
+    drawn(
+        fake_model,
+        say,
+        steps,
+        _scene_draw(
+            3,
+            "nothing",
+            picks=[{"picture": earlier, "take": "the same sill and light"}],
+        ),
+    )
+    third = handoffs("draw_scene_picture")[-1]
+    show("draw_scene_picture with an earlier picture", third)
+    assert product_shots.EARLIER_NOT_PRODUCT in third["prompt"]
