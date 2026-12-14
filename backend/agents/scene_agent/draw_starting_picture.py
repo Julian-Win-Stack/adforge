@@ -142,7 +142,12 @@ def draw_starting_picture(
     with the product bare and whole, then what touches it is added in a second call."""
     from agents import product_shots  # Imported here: product_shots imports this module.
 
-    bare = settings.BARE_FIRST and editing is None and on_product is not None
+    bare = (
+        settings.BARE_FIRST
+        and settings.BARE_FIRST_SCENE
+        and editing is None
+        and on_product is not None
+    )
     window = call.scene_run
     assert window is not None
     old = ProducedItem.objects.filter(
@@ -326,7 +331,9 @@ def draw_starting_picture(
                         form.description,
                         product_shots.BARE_LINE if bare else "",
                         f"On the product: {on_product}"
-                        if on_product and not settings.BARE_FIRST and editing is None
+                        if on_product
+                        and not (settings.BARE_FIRST and settings.BARE_FIRST_SCENE)
+                        and editing is None
                         else "",
                         look,
                         action,

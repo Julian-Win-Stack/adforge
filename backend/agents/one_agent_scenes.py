@@ -516,6 +516,7 @@ class DrawScenePicture(AdTool):
                     raise Refused(PRODUCT_WORDS_BLANK)
                 if (
                     settings.BARE_FIRST
+                    and settings.BARE_FIRST_SCENE
                     and self.name == DRAW_PURPOSE
                     and not self.on_product.strip()
                 ):

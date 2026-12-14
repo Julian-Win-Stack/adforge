@@ -201,6 +201,8 @@ BARE_FIRST = os.environ.get("BARE_FIRST", "1").strip() != "0"
 BARE_FIRST_PANEL = os.environ.get("BARE_FIRST_PANEL", "0").strip() == "1"
 # Bare-first: later shots get the first shot's final picture for table, props and light.
 BARE_FIRST_MATCH = os.environ.get("BARE_FIRST_MATCH", "1").strip() != "0"
+# Bare-first in draw_scene_picture too: off unless BARE_FIRST_SCENE=1 (no measured failure there).
+BARE_FIRST_SCENE = os.environ.get("BARE_FIRST_SCENE", "0").strip() == "1"
 
 # Prototype paste-by-default change 4: a starting picture holding the shop's real product big in
 # the frame (at or above small_in_frame.SMALL_IN_FRAME of its height) films free, the fact

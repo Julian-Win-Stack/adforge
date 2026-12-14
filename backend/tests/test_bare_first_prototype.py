@@ -32,6 +32,7 @@ def bare_first() -> None:
     settings.BARE_FIRST = True
     settings.BARE_FIRST_PANEL = False
     settings.BARE_FIRST_MATCH = True
+    settings.BARE_FIRST_SCENE = True
 
 
 def _shots() -> tuple[str, dict[str, Any]]:
