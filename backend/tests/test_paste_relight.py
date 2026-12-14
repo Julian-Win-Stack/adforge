@@ -523,9 +523,27 @@ def test_a_colour_shift_on_the_product_is_not_taken_and_a_brightness_change_is()
     assert made.colour == 0
     # Off the product the answer is as it was, so as before this change the picture's own stays
     # (within the 1 level the feathered mix rounds away).
-    outside = farther_than(3) & ~farther_than(3 * margin())
+    outside = farther_than(1) & ~farther_than(3 * margin())
     moved = np.abs(made.pixels[outside].astype(np.int16) - picture[outside])
     assert moved.max() <= 1
+
+
+def test_a_strongly_brightened_product_does_not_light_the_scene_at_its_edge() -> None:
+    picture = pasted_picture()
+    box = paste_relight.crop_for(laid_mask(), None)
+    x0, y0, x1, y1 = box
+    product = laid_mask()[y0:y1, x0:x1] > 0
+    lab = cv2.cvtColor(picture[y0:y1, x0:x1], cv2.COLOR_BGR2LAB).astype(np.float32)
+    lab[product, 0] += 60
+    answer = picture[y0:y1, x0:x1].copy()
+    answer[product] = cv2.cvtColor(np.clip(lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)[
+        product
+    ]
+
+    made = paste_relight.take_back(picture, laid_mask(), box, answer)
+
+    edge = farther_than(0) & ~farther_than(4)
+    assert (made.pixels[edge].astype(np.int16) <= picture[edge].astype(np.int16) + 1).all()
 
 
 def test_the_broad_change_takes_nothing_from_outside_the_product() -> None:
@@ -694,10 +712,12 @@ def test_the_products_pixels_are_the_same_with_or_without_the_map(relighting: Fa
 def test_a_tint_refusal_with_a_cover_map_gives_the_cover_only(
     relighting: FakeModel, job: Job
 ) -> None:
-    def rose_and_grain(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+    # A rose tint no longer reaches the product (spec #1688 part 9: brightness only), so the
+    # tint refusal comes from a strongly coloured bar brightened into the product's highlights.
+    def bright_bar_and_grain(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
         return grainy(bar_brightened(sent, product), cover_in_sent() & ~product)
 
-    answering(relighting, rose_and_grain, covered=covered_map())
+    answering(relighting, bright_bar_and_grain, covered=covered_map())
     picture = flat_cover_picture(YELLOW)
 
     out, words = relit(picture, job=job, covered=covered_map())

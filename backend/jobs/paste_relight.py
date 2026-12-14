@@ -76,8 +76,8 @@ TINT_MOST = 3.7
 # On the product only the relight's broad change of brightness is taken (spec #1688 part 9):
 # its change in Lab blurred over this share of the product's longest side (3% kept the print and
 # the warm light by hand, Dec 14), and none of its change of colour. The picture model redraws
-# fine print as it relights ("MAMA TEAV'S" came back "MAMAR TEAV'S") and its colour change
-# turned black pads navy and dulled a red label; brightness alone still looked lit in all 7
+# fine print as it relights (a jar's brand name came back with letters changed) and its colour
+# change turned black pads navy and dulled a red label; brightness alone still looked lit in all 7
 # pictures tried. Known limit: under strongly coloured light the product keeps its true colour.
 LIGHT_SHARE = 0.03
 # Where a stand-in paste covered the model's copy: the answer's grain (finer than COVER_BROAD
@@ -363,6 +363,9 @@ def take_back(
     # On the product: the paste with the answer's broad change of brightness, so every letter,
     # fine detail and colour stays the photo's. Off it: the answer, as shadow only.
     broad = _broad_change(relit_lab - paste_lab, product > 127, LIGHT_SHARE * longest)
+    # The soft product edge reaches past the product: the product's gain must not light the
+    # scene there.
+    broad[product <= 127] = 0
     lit_lab = paste_lab.copy()
     lit_lab[..., 0] += broad[..., 0]
     mixed_lab = on_product * lit_lab + (1 - on_product) * relit_lab
