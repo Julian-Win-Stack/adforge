@@ -22,6 +22,8 @@ import io
 import json
 import logging
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import asdict, dataclass
 from functools import partial
 from typing import Any
@@ -242,6 +244,15 @@ def product_pieces(pieces: Sequence[Piece]) -> list[tuple[str, Piece]]:
     return list(zip(LETTERS, [piece for piece in pieces if piece.product], strict=False))
 
 
+def words(pieces: Sequence[Piece]) -> str:
+    """Name the lettered product pieces in the photo list when there are several."""
+    lettered = product_pieces(pieces)
+    if len(lettered) < 2:
+        return ""
+    named = ", ".join(f"{letter}) {' '.join(piece.name.split())}" for letter, piece in lettered)
+    return f"Pieces: {named}."
+
+
 def chosen(
     pieces: Sequence[Piece], named: Sequence[str]
 ) -> tuple[list[tuple[str, Piece]], list[str]]:
@@ -387,14 +398,30 @@ def shop_photos(job: Job) -> list[Any]:
     ]
 
 
-def split_each(job: Job, items: Sequence[Any], when: str = "") -> None:
+def split_each(
+    job: Job, items: Sequence[Any], when: str = "", *, wait_seconds: float | None = None
+) -> None:
     """Split each library photo in `items` that has no kept split, SPLIT_AT_ONCE at a time. A
     photo whose split fails gets PHOTO_SPLIT_FAILED (`when` names the moment in its words); the
-    others go on."""
+    others go on. With a wait limit, unfinished splits continue after the caller returns."""
     left = [item for item in items if kept(item.file) is None]
     if not left:
         return
-    threads.each_in_its_thread(SPLIT_AT_ONCE, partial(_split_one, job, when), left)
+    split_one = partial(_split_one, job, when)
+    if wait_seconds is None:
+        threads.each_in_its_thread(SPLIT_AT_ONCE, split_one, left)
+        return
+    pool = ThreadPoolExecutor(SPLIT_AT_ONCE)
+    try:
+        asked = [
+            pool.submit(copy_context().run, threads.closing_its_connection, split_one, item)
+            for item in left
+        ]
+        done, _ = wait(asked, timeout=wait_seconds)
+        for finished in done:
+            finished.result()
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _split_one(job: Job, when: str, item: Any) -> None:

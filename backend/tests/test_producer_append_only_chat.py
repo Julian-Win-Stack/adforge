@@ -17,14 +17,27 @@ from agents.models import ProducerSummary
 from chat.models import Session
 from gateway import anthropic_adapter
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.types import Happened, Said, StepFinished, Summary, ToolUse, Turn
+from gateway.types import (
+    Happened,
+    ModelRequest,
+    ModelRequestFailed,
+    Said,
+    StepFinished,
+    Summary,
+    ToolUse,
+    Turn,
+)
+from jobs import library, photo_pieces
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
 from .conftest import (
+    LABELLED,
     REVIEW_FIRST_AD,
+    FakeFirecrawl,
     ScriptedProducer,
     given_to_the_producer,
     producer_turns,
+    recorded,
     results_of,
     scripted_turns,
 )
@@ -38,10 +51,100 @@ from .test_plan_card import _answer, _card_shown, _the_card
 from .test_producer_see import _library_picture, _see
 from .test_producer_summary import _BLOCK, _check, _summary_reply
 from .test_scene_pictures import PICTURE_PASSES
+from .test_shop_gallery_read import (
+    SHOP_LIST,
+    picked_with_records,
+    shop_lists_four_photos,  # noqa: F401 (a fixture)
+)
 from .test_steering_rows import Watched, watched  # noqa: F401 (a fixture)
+from .test_use_shop_photo_pieces import thing
 from .test_write_plan import MIXED_SCENES, free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.usefixtures("producer_starts_page_read", "shop_lists_four_photos")
+@pytest.mark.parametrize("split_fails", [False, True])
+def test_the_photo_list_in_the_owners_go_is_frozen(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    api: APIClient,
+    session_id: str,
+    settings: Settings,
+    split_fails: bool,
+) -> None:
+    firecrawl.shop_records["detox-shampoo"]["images"] = SHOP_LIST[:3]
+    fake_model.respond("pick_photos", picked_with_records([1, 2, 3]))
+    _card_shown(producer, shampoo_page_url)
+    before = fake_model.turns_taken[-1].handoff.conversation
+    card_id = _the_card(api, session_id)["id"]
+
+    settings.FAL_KEY = "fal-test-key"
+    things = [
+        thing("first jar", (100, 100, 500, 900)),
+        thing("  second   jar ", (600, 100, 1000, 900), covered_by="A hand on its lid."),
+        thing("hand", (650, 100, 950, 400), product=False),
+    ]
+    split_photos: set[int] = set()
+
+    def list_things(request: ModelRequest[Any]) -> dict[str, Any]:
+        number = request.handoff.model_dump()["photo"]
+        split_photos.add(number)
+        if number == 3 and split_fails:
+            raise ModelRequestFailed("The split service rejected the photo.")
+        return {"things": {1: things, 2: things[1:2], 3: []}[number]}
+
+    def split_before_the_go() -> None:
+        assert split_photos == {1, 2, 3}
+
+    fake_model.answer_unscripted(photo_pieces.LIST_PURPOSE, list_things)
+    fake_model.respond("produce", meanwhile(split_before_the_go, turn(says="I’ll start planning.")))
+    answered = _answer(api, session_id, card_id, ideas=[0], choices=OWNERS_15)
+    assert answered.status_code == 201, answered.json()
+    with_go = fake_model.turns_taken[-1].handoff.conversation
+    assert as_sent(with_go)[: len(as_sent(before))] == as_sent(before)
+    go = next(
+        item.text for item in reversed(with_go) if isinstance(item, Said) and item.by == "user"
+    )
+    first, paragraph, *photos = go.strip().removesuffix("]").splitlines()[-5:]
+    assert first.startswith("[The shop owner gave their go")
+    assert first.endswith("Plan the ad from this idea.")
+    assert paragraph.startswith("Every shop photo below can hold the shop's real product in a shot")
+    assert paragraph.endswith("the photo's props never come along.")
+    assert len(photos) == 3
+    assert all(
+        line.startswith(f"Library photo {n}: usable; shows ") for n, line in enumerate(photos, 1)
+    )
+    cover = (
+        "Part of second jar is hidden in the photo (a hand on its lid), so that part is missing "
+        "from the paste: it looks whole only in a shot that covers the same spot again; "
+        "elsewhere that part shows as missing."
+    )
+    assert photos[0].endswith(f"Pieces: a) first jar, b) second jar. {cover}")
+    assert "Pieces:" not in photos[1] and photos[1].endswith(cover)
+    assert go.endswith("]")
+
+    job = Job.objects.get(session_id=session_id)
+    first_photo, _, third_photo = library.library_of(job)
+    if split_fails:
+        assert photos[2].endswith(
+            "Its pieces are not read yet: use_shop_photo's answer names them."
+        )
+        [(level, warning)] = recorded(api, session_id, kind="photo_split_failed")
+        assert level == "problem"
+        assert warning.startswith("Library photo 3 wasn't split into its separate things: ")
+        fake_model.answer_unscripted(photo_pieces.LIST_PURPOSE, lambda _: {"things": things})
+        photo_pieces.split(job, third_photo.file, third_photo.number)
+    else:
+        assert "Its pieces are not read yet" not in photos[2]
+    settings.FAL_KEY = ""
+    label = library.PictureLabel.model_validate(LABELLED)
+    library.add_to_library(job, first_photo.file, label, library.PagePhoto(photo=1))
+    producer.told("Use soft light.", "I’ll use soft light.")
+    later = fake_model.turns_taken[-1].handoff.conversation
+    assert as_sent(later)[: len(as_sent(with_go))] == as_sent(with_go)
 
 
 def test_three_ads_keep_the_whole_conversation(

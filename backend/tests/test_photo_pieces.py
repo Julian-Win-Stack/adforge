@@ -7,6 +7,7 @@ stand-in, answering with the mask a test gives (`cut_out.answer`)."""
 
 import io
 import itertools
+from dataclasses import replace
 
 import numpy as np
 import PIL.Image
@@ -20,6 +21,15 @@ from jobs.photo_pieces import Piece
 from .conftest import StandInCutOut
 
 _seeds = itertools.count()
+
+
+def test_the_photo_list_names_only_multiple_product_pieces() -> None:
+    first = Piece(number=1, name="  jar   front  ", product=True, mask="mask.png", box=(0, 0, 1, 1))
+    prop = replace(first, number=2, name="spoon", product=False)
+    second = replace(first, number=3, name="jar\t back")
+    assert photo_pieces.words([prop]) == ""
+    assert photo_pieces.words([first, prop]) == ""
+    assert photo_pieces.words([first, prop, second]) == "Pieces: a) jar front, b) jar back."
 
 
 def noise(width: int, height: int) -> bytes:

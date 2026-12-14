@@ -239,6 +239,8 @@ def schedule_after_delivery(session: Session) -> None:
 @shared_task(acks_late=False)
 def summarize_when_idle(session_id: str, after_turn: int) -> None:
     """Claim under the session lock, then let the owner write while Claude summarizes."""
+    from jobs import plan_photo_list
+
     from . import loop
     from .producer import PRODUCER
 
@@ -254,6 +256,7 @@ def summarize_when_idle(session_id: str, after_turn: int) -> None:
             or timezone.now() - last.created_at
             < timedelta(seconds=settings.PRODUCER_SUMMARY_IDLE_SECONDS)
             or loop.owner_messages_since(session, last.created_at).exists()
+            or plan_photo_list.pending_cards(session).exists()
             or SceneStep.objects.filter(
                 tool_call__session=session, finished_at__isnull=True
             ).exists()
