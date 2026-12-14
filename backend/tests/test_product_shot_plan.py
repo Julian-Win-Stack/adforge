@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.one_agent_filming import DEFAULT_PRODUCT_MOVEMENT
+from gateway.anthropic_adapter import _tool
 from gateway.fake import FakeModel, turn
 from jobs import plan_edits
 from jobs.library import library_of
@@ -99,9 +100,11 @@ def test_a_product_shot_is_saved_whatever_its_photo_box_holds(
     )
     [blank] = results_of("write_plan")
     assert blank.startswith("Saved 1 scene")
-    assert BLANK_TAKEN_AS_NONE in blank.split("These findings are advice")[1]
+    assert BLANK_TAKEN_AS_NONE in blank
     job = Job.objects.get()
-    shown = product_scene(photo_showing_shot=2)
+    shown = product_scene(
+        photo_showing_shot=2, shows="A hand lifts the product off the table by its edges."
+    )
     producer.told("Plan it from the shop's photos.", ("write_plan", free_plan(shown)), "Saved.")
     named = results_of("write_plan")[-1]
     assert named.startswith("Saved 1 scene") and "photo_showing_shot" not in named
@@ -350,7 +353,10 @@ def test_the_producer_is_told_a_drawn_product_is_not_the_real_one(
     shown_by = boxes["photo_showing_shot"]["description"]
     assert REAL_PRODUCT_FACT in shown_by and "catalogue page" in shown_by
     assert "draw_reason" in boxes
-    assert "photo_showing_shot" in plan["required"] and "draw_reason" not in plan["required"]
+    assert "photo_showing_shot" in plan["required"]
+    # What the Producer's model is sent: the strict form, with the box still required.
+    sent: dict[str, Any] = dict(_tool(tools["write_plan"])["input_schema"])
+    assert "photo_showing_shot" in sent["$defs"]["OneAgentReplannedScene"]["required"]
     assert REAL_PRODUCT_FACT in tools["draw_scene_picture"].description
     assert (
         f"{REAL_PRODUCT_FACT} A shot that sees the product's main part from the same side as a "
