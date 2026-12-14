@@ -4,7 +4,7 @@ biggest (spec #1688 part 10.2): the pieces of the cut-out are joined into one bo
 import cv2
 import numpy as np
 
-from agents.scene_agent.real_product_again import _every_thing, things
+from agents.scene_agent.real_product_again import _every_thing, _things_may_move, things
 from jobs import product_cut_out
 
 HEIGHT, WIDTH = 400, 600
@@ -95,3 +95,12 @@ def test_two_pieces_that_touch_are_one_thing() -> None:
     [thing] = things(body_with((40, 100, 240, 300), (240, 120, 400, 280)))
 
     assert thing[200, 140] == 255 and thing[200, 300] == 255
+
+
+def test_only_a_fitted_photo_with_no_true_size_and_no_people_has_its_things_placed_alone() -> None:
+    assert _things_may_move({"how": "cropped"})
+    assert _things_may_move({"how": "extended", "true_scale": None, "in_scene": False})
+    assert not _things_may_move({"how": "cropped", "true_scale": 0.42})
+    assert not _things_may_move({"how": "cropped", "in_scene": True})
+    assert not _things_may_move({"how": "new_place"})
+    assert not _things_may_move({})

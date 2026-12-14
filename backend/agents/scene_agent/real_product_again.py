@@ -215,6 +215,7 @@ def _each_by_itself(form: dict[str, object], key: str) -> dict[str, object]:
         return {}  # The flow says it couldn't open a file.
     separate = things(body)
     if len(separate) <= 1:
+        logger.info("One thing in the fitted shop photo: it is pasted again as one body")
         return {}
     scene = bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
     near = np.asarray(form["matrix"], np.float32)
