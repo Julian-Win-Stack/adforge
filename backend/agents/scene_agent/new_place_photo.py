@@ -922,6 +922,18 @@ def widest_keeping(
     return widest if widest >= least else None
 
 
+def _keep_sharpened_cut(original: str, sharpened: str) -> None:
+    """Carry the selected pieces and any main-part box to the doubled photo."""
+    if (box := product_cut_out.saved_box(original)) is not None:
+        product_cut_out.remember_box(sharpened, box)
+    if (pieces := product_cut_out.pieces_mask(original)) is not None:
+        height, width = pieces.shape
+        doubled = cv2.resize(
+            pieces, (width * sharpen.SCALE, height * sharpen.SCALE), interpolation=cv2.INTER_LINEAR
+        )
+        product_cut_out.remember_pieces_mask(sharpened, np.asarray(doubled, np.uint8))
+
+
 def make(
     call: ToolCall,
     window: SceneAgentRun,
@@ -953,9 +965,7 @@ def make(
                     job=scene.job,
                 )
                 sharpened = True
-                if (box := product_cut_out.saved_box(original.file)) is not None:
-                    # The sharpened copy of a worn or held photo's cut keeps its box.
-                    product_cut_out.remember_box(photo, box)
+                _keep_sharpened_cut(original.file, photo)
             except sharpen.SharpeningFailed as error:
                 notices.post_notice(
                     scene.job,

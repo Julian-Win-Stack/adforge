@@ -133,8 +133,8 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    and `match_scenes` can send two other pictures for the people, room and light. When the
    product's size is known, `frame_shows_cm` sets the physical scale in place of `photo_width`
    (`agents/scene_agent/new_place_photo.py:in_scene_verdict`, `laying`, `true_size_laying`,
-   `on_screen_line`, `matched`). When a photo is turned, the selected pieces' mask turns with it
-   and still governs the wider cut-out used to draw around it
+   `on_screen_line`, `matched`). When a photo is sharpened or turned, the selected pieces' mask
+   follows the new copy and still governs the wider cut-out used to draw around it
    (`agents/scene_agent/new_place_photo.py:turned`, `jobs/product_cut_out.py:laying_mask`).
    After the picture model draws, in order:
    1. **Find the model's copy** (`jobs/new_place.py:find_copy`, `find_copy_at`). Try near the laid product, then against the whole frame, then by its look at many sizes. For a large photo, find the fit on smaller copies and apply it to the original pixels. A tight fit is pasted as it is.
