@@ -75,7 +75,12 @@ TOP_SHARE = 0.2
 TINT_MOST = 3.7
 # The shares of the relight's colour change on the product tried, in order, until the tint is
 # within TINT_MOST; when none is, the last stands and the tint test refuses the relight.
-COLOUR_SHARES = (1.0, 0.75, 0.5, 0.3, 0.15)
+# Prototype (design thread (5), Dec 14): none. On the product the relight gives brightness only
+# and the product keeps the photo's colour, so it stays exact: taken whole, the colour change
+# turned a carder's black pin pads navy and dulled a jar's red, while brightness alone still
+# looked lit in all 7 tried. Known limit: under strongly coloured light the product keeps its
+# true colour.
+COLOUR_SHARES = (0.0,)
 # Where a stand-in paste covered the model's copy: the answer's grain (finer than COVER_BROAD
 # px) is taken in full; its broad colour only by how much it differs from the cover by more than
 # COVER_GLOW levels (a glow the model adds round a shiny product is less; an edge the cover
