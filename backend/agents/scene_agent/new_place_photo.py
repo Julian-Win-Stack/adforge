@@ -395,6 +395,8 @@ def with_pieces(
         )
     elif named:
         note = f"Pasted piece {said} of library photo {original.number}."
+    covered = photo_pieces.covered([p for _, p in picked])
+    note = f"{note} {covered}".strip()
     # Today's path: a worn or held photo's finder cut, then the cut-out.
     today = original if original.alone == "yes" else in_scene_entry(job, original)
     at = photo_pieces.origin(today.file)

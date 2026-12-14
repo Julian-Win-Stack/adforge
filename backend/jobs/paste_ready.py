@@ -169,6 +169,7 @@ def _table(job: Job) -> str:
             pieces = None
         if pieces:
             line = f"{line} {photo_pieces.words(pieces)}".rstrip()
+            line = f"{line} {photo_pieces.covered(pieces)}".rstrip()
         lines.append(line)
     if not lines:
         return ""
