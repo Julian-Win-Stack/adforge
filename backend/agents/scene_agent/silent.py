@@ -43,7 +43,7 @@ SHARPEN_CHOICE = (
     "When the owner says the product lost detail, pick "
     "one way out and tell the owner which: use the photo unsharpened for that shot (this "
     "choice off: softer, but every detail is the real one); stay wider, so the photo's own "
-    "pixels are enough; draw a new picture with draw_scene_picture, the shop photo as its "
+    "pixels are enough; draw a new picture, the shop photo as its "
     "reference; or ask the owner for a bigger photo of that view."
 )
 

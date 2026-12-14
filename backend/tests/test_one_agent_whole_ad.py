@@ -201,6 +201,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
                     "scene": number,
                     "real_size": "The whole mug, about a palm high.",
                     "product_words": "none in view",
+                    "one_step_because": "no product",
                     "description": scene["shows"],
                 },
             )

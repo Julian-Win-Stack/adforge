@@ -268,6 +268,7 @@ def test_direct_scene_progress_keeps_its_key_until_the_picture_lands(
                         "scene": 1,
                         "real_size": "The whole mug, about a palm high.",
                         "product_words": "none in view",
+                        "one_step_because": "no product",
                         "description": "A mug on a shelf.",
                     },
                 )
@@ -341,6 +342,7 @@ def test_direct_picture_with_references_reopens_progress_after_worker_restart(
                         "scene": 1,
                         "real_size": "The whole mug, about a palm high.",
                         "product_words": "none in view",
+                        "one_step_because": "no product",
                         "description": "The mug on a shelf.",
                         "picks": [{"library_item": 2, "take": "Use the side angle."}],
                     },

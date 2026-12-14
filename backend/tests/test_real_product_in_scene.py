@@ -574,8 +574,8 @@ def test_the_detail_refusal_offers_a_narrower_width(
     assert answer.startswith(
         "Refused: Library photo 2 would give 300 real pixels across the frame at 100 percent "
         "of its width. A starting picture needs 400. Laid at 75 percent of the frame's width or "
-        "less in photo_width, it keeps 400. Or use this photo as a drawing reference with "
-        "draw_scene_picture."
+        "less in photo_width, it keeps 400. Or use this photo as a reference for a drawn "
+        "picture."
     )
 
 

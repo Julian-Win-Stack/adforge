@@ -74,3 +74,9 @@ the product gains.
   not always bare.
 - The board showed no clear gain; the test was small (2 to 3 pictures per case).
 - The add call can still cover print; its keep line asks it not to.
+- **Dec 14 2026 (spec #1688 part 18):** `draw_scene_picture` stays for any picture, with or
+  without the product. The Producer is told the bare-first fact where it draws (the tool's
+  description, a starting picture whose check failed on the product, and the owner's product fix,
+  which gained "I draw it myself"), and writes why a picture is drawn in one step in a box,
+  `one_step_because`, whose words are never judged; only a blank is refused. Julian, Dec 14 2026
+  12:52 PM PT: told, not forced, so the Producer can cover edge cases itself.

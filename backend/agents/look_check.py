@@ -33,7 +33,7 @@ from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
 from .producer_page import LookPartChange, look_changes, save_look_changes
 from .scene_agent import lifecycle, product_redraw
-from .scene_agent.draw_starting_picture import DRAW_PURPOSE
+from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
 from .scene_agent.photos import evidence_photos
 from .scene_agent.picture_check import check
@@ -43,11 +43,16 @@ logger = logging.getLogger(__name__)
 RIGHT = "right"
 PRODUCT_ONLY = "fix only the product"
 WHOLE = "draw the picture again"
+SELF = "I draw it myself"
 FIX_FACTS = (
     f'"{PRODUCT_ONLY}": code redraws just the small square around the product. It can change '
     "the product's shape, parts and colour. It cannot change its size or where it sits. "
     f'Everything else in the picture stays. "{WHOLE}": the whole picture is drawn new. Use it '
-    "when the size or the place is wrong, or when something else in the picture must change."
+    "when the size or the place is wrong, or when something else in the picture must change. "
+    "A picture from draw_scene_picture is drawn new in one step; a picture from "
+    "draw_product_shots is drawn new with the product bare first. "
+    f'"{SELF}": code draws nothing and you draw the scene\'s starting picture with the tool you '
+    f"choose. {BARE_FIRST_FACT}"
 )
 FIX_BLANK = f"fix is blank. Choose one: {FIX_FACTS}"
 # The redraw's words when the Producer gave none.
@@ -104,6 +109,10 @@ NO_FILING = (
 OUT_OF_DATE = (
     "A clip filmed from the old starting picture is out of date: film the scene again once "
     "the new pictures are there."
+)
+SELF_TOLD = (
+    "Code drew nothing for scene {scene}: you chose to draw it yourself. Draw its starting "
+    f"picture now. {OUT_OF_DATE}"
 )
 
 
@@ -215,7 +224,7 @@ class CheckProductLook(AdTool):
     either redraws only the product in the scene's pictures before answering (a product
     redraw and its check), or redoes the scene's starting picture the way it was drawn (a
     drawing), with the real photos, the current look line and your picture change, and its
-    end picture once the new start is in."""
+    end picture once the new start is in, or draws nothing when you draw it yourself."""
 
     name = one_agent_changes.CHECK_LOOK_TOOL
     scene: int
@@ -228,8 +237,8 @@ class CheckProductLook(AdTool):
         description="What must change in the picture, in your words. Required when look_line "
         "is right.",
     )
-    fix: Literal["fix only the product", "draw the picture again"] | None = Field(
-        default=None, description=f"How code fixes the picture. {FIX_FACTS}"
+    fix: Literal["fix only the product", "draw the picture again", "I draw it myself"] | None = (
+        Field(default=None, description=f"How code fixes the picture. {FIX_FACTS}")
     )
 
     def run(self, call: ToolCall) -> str | ToolResult:
@@ -303,7 +312,13 @@ class CheckProductLook(AdTool):
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
             ).update(look_checked=call)
             filing.refresh_from_db()
-            lines.append(_keep(scene, fixed) if fixed else self._redo(call, scene, filing))
+            if fixed is not None:
+                lines.append(_keep(scene, fixed))
+            elif self.fix == SELF:
+                # The Producer draws the scene itself, with the tool it chooses.
+                lines.append(SELF_TOLD.format(scene=scene.number))
+            else:
+                lines.append(self._redo(call, scene, filing))
             if changes and (
                 older := product_look.drawn_with_an_older_look(call.session, leave_out=scene.pk)
             ):
@@ -406,7 +421,8 @@ class CheckProductLook(AdTool):
             return _not_redone(
                 scene,
                 f"Scene {scene.number}'s starting picture wasn't drawn by draw_scene_picture or "
-                "draw_product_shots, so code redrew nothing. Draw it again yourself.",
+                "draw_product_shots, so code redrew nothing. Draw it again yourself. "
+                + BARE_FIRST_FACT,
             )
         root, edits = found
         change = " ".join(

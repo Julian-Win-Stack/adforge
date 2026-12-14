@@ -58,6 +58,7 @@ def draws(*scenes: int) -> Turn:
                     "scene": number,
                     "real_size": "The whole mug, about a palm high.",
                     "product_words": "none in view",
+                    "one_step_because": "no product",
                     "description": "The mug in window light.",
                 },
             )
