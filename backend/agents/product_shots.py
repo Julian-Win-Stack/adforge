@@ -174,7 +174,6 @@ class DrawProductShots(AdTool):
                 locked = one_agent_scenes.locked_scene(
                     call, each.scene, ad=self.ad, needs_clip=False
                 )
-                one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
             if self.shots:
                 groups = self._groups(call, changes)
