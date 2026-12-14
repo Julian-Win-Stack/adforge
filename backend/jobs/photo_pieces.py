@@ -21,9 +21,7 @@ import hashlib
 import io
 import json
 import logging
-from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from functools import partial
 from typing import Any
@@ -180,7 +178,7 @@ def split(job: Job, photo: str, number: int) -> list[Piece]:
             # record of its call would wait on that lock: cut one at a time here.
             masks = [cut(box) for _, box in boxed]
         else:
-            masks = _each_in_its_thread(SAM_AT_ONCE, cut, [box for _, box in boxed])
+            masks = threads.each_in_its_thread(SAM_AT_ONCE, cut, [box for _, box in boxed])
     sha = _sha24(file_store.read(photo))
     pieces: list[Piece] = []
     for (thing, _), mask in zip(boxed, masks, strict=True):
@@ -234,18 +232,6 @@ def _mask(job: Job, sent: str, size: tuple[int, int], box: tuple[int, int, int, 
         with PIL.Image.open(io.BytesIO(answer)) as opened:
             total |= np.asarray(opened.convert("L").resize(size)) > product_cut_out.SOLID
     return total
-
-
-def _each_in_its_thread[T, R](at_once: int, work: Callable[[T], R], items: Sequence[T]) -> list[R]:
-    """`work` on each of `items`, `at_once` at a time, in order: each in a thread of its own
-    with this one's context (so a gateway call is charged and paused as here) and its own
-    database connection, closed after."""
-    with ThreadPoolExecutor(at_once) as pool:
-        asked = [
-            pool.submit(copy_context().run, threads.closing_its_connection, work, item)
-            for item in items
-        ]
-        return [each.result() for each in asked]
 
 
 # --- Which pieces a shot pastes, and what the Producer reads ------------------------------
@@ -408,7 +394,7 @@ def split_each(job: Job, items: Sequence[Any], when: str = "") -> None:
     left = [item for item in items if kept(item.file) is None]
     if not left:
         return
-    _each_in_its_thread(SPLIT_AT_ONCE, partial(_split_one, job, when), left)
+    threads.each_in_its_thread(SPLIT_AT_ONCE, partial(_split_one, job, when), left)
 
 
 def _split_one(job: Job, when: str, item: Any) -> None:

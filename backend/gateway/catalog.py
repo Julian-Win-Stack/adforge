@@ -169,11 +169,15 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # cut by its box into one whole mask.
     "split_photo_into_things": "gpt-6.2-sol",
     "cut_thing_from_photo": "fal-ai/sam-3/image",
-    # Where the pasted product is still seen in a drawing, and where the drawn hands are
-    # (spec #1688 part 8.1): SAM 3 by words.
+    # Each thing named on a pasted product, and the drawn hands, traced in a picture (spec
+    # #1688 parts 8.1, 17.2): SAM 3 by words, never the product's own name.
     "see_in_picture": "fal-ai/sam-3/image",
     # A drawn hand redrawn once to grip the real pasted product (spec #1688 part 8.4).
     "fix_hand_on_product": "gpt-image-2.5-sunburst",
+    # What lies on a pasted product or is held in front of it, named from the shop photo and
+    # the picture (spec #1688 part 17.1): 25 of 25 runs never named the product; gpt-6-luna
+    # once named the product's own second piece.
+    "name_things_on_product": "gpt-6.2-sol",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
