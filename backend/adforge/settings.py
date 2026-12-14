@@ -199,6 +199,8 @@ TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
 # the wide picture and sends the shot's panel to the second call only, for people, room and light.
 BARE_FIRST = os.environ.get("BARE_FIRST", "1").strip() != "0"
 BARE_FIRST_PANEL = os.environ.get("BARE_FIRST_PANEL", "0").strip() == "1"
+# Bare-first: later shots get the first shot's final picture for table, props and light.
+BARE_FIRST_MATCH = os.environ.get("BARE_FIRST_MATCH", "1").strip() != "0"
 
 # Prototype paste-by-default change 4: a starting picture holding the shop's real product big in
 # the frame (at or above small_in_frame.SMALL_IN_FRAME of its height) films free, the fact

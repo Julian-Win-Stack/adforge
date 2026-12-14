@@ -9,6 +9,7 @@ given to the Producer as any drawn picture is; the call itself never enters the 
 conversation, which holds only its one draw_product_shots call."""
 
 import io
+import time
 from typing import Any, Literal
 
 import PIL.Image
@@ -105,7 +106,8 @@ BARE_LINE = (
 ADD_KEEP_LINE = (
     "Edit image 1. Keep the product exactly as drawn in image 1: the same size, place, angle, "
     "outline, proportions and every detail, redrawn nowhere except where the new things "
-    "cover it. Keep the people, clothes, place, light and framing of image 1."
+    "cover it. Keep the people, clothes, place, light and framing of image 1. Keep printed "
+    "or engraved words on the product in view unless the added thing must cover them."
 )
 ADD_PHOTO_LINE = (
     "Image {number}: The ad's product, a real photo of it. The product in image 1 already "
@@ -116,6 +118,14 @@ ADD_PANEL_LINE = (
     "hair and clothes, the room and the light only: make those in image 1 match it. Its "
     "product is a rough sketch and wrong: take nothing of the product from it."
 )
+MATCH_LINE = (
+    "Image {number}: an earlier shot of this same ad. Match its table, background props, "
+    "cloth, loose things and light only. The product comes from the shop's real photos and "
+    "the written look, not from this picture."
+)
+# How long a later shot waits for the first shot's final picture, and how often it looks.
+MATCH_WAIT_SECONDS = 420
+MATCH_LOOK_SECONDS = 3
 NOTHING_ON = {"", "nothing", "none", "no", "n/a", "nothing touches it", "nothing on it"}
 PIECE_PHOTO_LINE = "{line} It is the piece in library photo {number}."
 PIECE_LINE = " This {what} shows the piece in library photo {number}."
@@ -707,6 +717,12 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         )
         lines.extend(product_guides.lines(guides, len(files) + 1))
         files.extend(guide.file for guide in guides)
+        # Bare-first: a later shot takes the group's first shot's final picture for the
+        # table, props and light, so what the words leave open matches from shot to shot.
+        match = _first_shot_picture(group, scene.number) if bare else None
+        if match is not None and len(files) < page_views.MOST_PICTURES:
+            files.append(match)
+            lines.append(MATCH_LINE.format(number=len(files)))
         description, *rest = _shot_lines(each, "shot")
         prompt = with_ad_look(
             scene.job,
@@ -869,7 +885,11 @@ def _add_on_product(
                 purpose=ADD_PURPOSE,
                 prompt=prompt,
                 pictures=files,
-                details={"scene": scene.number, "bare_key": bare_key},
+                details={
+                    "scene": scene.number,
+                    "bare_key": bare_key,
+                    "group": tool_group(call),
+                },
             )
         except BlockedBySafetyFilter:
             notices.post_refused_by_the_filter(
@@ -877,3 +897,42 @@ def _add_on_product(
             )
             raise Refused(SHOT_REFUSED) from None
     return key, prompt
+
+
+def tool_group(call: ToolCall) -> str:
+    return str(call.arguments["wide"]["group"])
+
+
+def _first_shot_picture(group: dict[str, Any], scene: int) -> str | None:
+    """The final picture of the group's first shot (after its add step, if it has one), for a
+    later shot of the group to match; waits for it while it is drawn. None for the first
+    shot itself, with BARE_FIRST_MATCH=0, or when it never comes."""
+    first = group["shots"][0]
+    if not settings.BARE_FIRST_MATCH or first["scene"] == scene:
+        return None
+    adds = adds_on_product(str(first.get("on_product") or ""))
+    purpose = ADD_PURPOSE if adds else SHOT_PURPOSE
+    deadline = time.monotonic() + MATCH_WAIT_SECONDS
+    while True:
+        found = (
+            ModelCall.objects.filter(
+                purpose=purpose,
+                outcome=ModelCall.Outcome.SUCCEEDED,
+                handoff__details__group=group["group"],
+                handoff__details__scene=first["scene"],
+                output__has_key="file",
+            )
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        if found is not None and isinstance(found.output, dict):
+            return str(found.output["file"])
+        failed = ModelCall.objects.filter(
+            purpose__in=[SHOT_PURPOSE, ADD_PURPOSE],
+            outcome=ModelCall.Outcome.FAILED,
+            handoff__details__group=group["group"],
+            handoff__details__scene=first["scene"],
+        )
+        if failed.exists() or time.monotonic() > deadline:
+            return None
+        time.sleep(MATCH_LOOK_SECONDS)

@@ -31,6 +31,7 @@ PEOPLE = "No people. A pale wooden windowsill in soft morning light."
 def bare_first() -> None:
     settings.BARE_FIRST = True
     settings.BARE_FIRST_PANEL = False
+    settings.BARE_FIRST_MATCH = True
 
 
 def _shots() -> tuple[str, dict[str, Any]]:
