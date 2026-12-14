@@ -23,6 +23,7 @@ import {
   type PlanCardDraft,
   type FreeAdsLimit,
 } from "./api";
+import { QUESTION_SHOWN } from "./follow";
 import { LimitStop, stopped } from "./FreeAdsStop";
 import { CheckIcon, ChevronIcon } from "./icons";
 import { useUnsentWork } from "./newVersion";
@@ -394,6 +395,17 @@ export function PlanCardView({
       foldedLine.current?.focus();
     }
   }, [folded]);
+  // Moving to another question tells the thread, which brings its "Question N of M" row into
+  // view (spec #1677, ticket #1678). The first question shown isn't a move.
+  const head = useRef<HTMLDivElement>(null);
+  const shownStep = useRef(step);
+  useLayoutEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    // An answered card, opened to look back at it, doesn't move the thread.
+    if (readOnly) return;
+    head.current?.dispatchEvent(new Event(QUESTION_SHOWN, { bubbles: true }));
+  }, [step, readOnly]);
   const answered = state === "answered";
   const savedPlan = answer?.plan;
   const savedIdeas = Array.isArray(savedPlan)
@@ -672,7 +684,7 @@ export function PlanCardView({
         onSubmit={submit}
       >
         {steps > 1 && (
-          <div className="plan-card-head">
+          <div className="plan-card-head" ref={head}>
             <span className="plan-card-count" aria-live="polite" aria-atomic="true">
               Question {step + 1} of {steps}
             </span>
