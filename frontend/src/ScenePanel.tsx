@@ -8,6 +8,7 @@ import { usePreloadWhenNear } from "./nearScreen";
 import { SceneClipPlayer } from "./SceneClipPlayer";
 import { noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
 import { MOST_NOTE_PHOTOS, type SceneWork, type WatchClip } from "./sceneWork";
+import { enterActs } from "./enterKey";
 
 const EMPTY: CardVersion[] = [];
 
@@ -559,7 +560,7 @@ function NoteBox({
         value={note}
         onChange={(event) => onNote(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          if (enterActs(event)) {
             event.preventDefault();
             if (canAdd) onAdd();
           }

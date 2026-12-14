@@ -418,6 +418,20 @@ test("signed out, only the sign-in page shows; the right password opens the app"
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
 });
 
+test("on a touch screen Return in the sign-in form still signs in", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Pearl studs", "aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  await user.type(await screen.findByLabelText("Email"), "aryi@shop.example");
+  await user.type(screen.getByLabelText("Password"), "pearls-forever{Enter}");
+
+  expect(await (await shownSidebar()).findByRole("button", { name: "Pearl studs" })).toBeTruthy();
+});
+
 test("a wrong password shows the server's words and keeps the sign-in page", async () => {
   const backend = fakeBackend();
   backend.account("aryi@shop.example", "pearls-forever");

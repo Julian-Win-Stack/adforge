@@ -470,6 +470,21 @@ test("the arrow keys go into the folder list and back out of it", async () => {
   expect(backend.folderOf(mug)).toBeNull();
 });
 
+test("on a touch screen Return in the rename box still renames the chat", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  const backend = fakeBackend();
+  backend.session("Mug ad");
+  const user = setup();
+  await renderApp();
+
+  const row = await openMenu(user, "Mug ad");
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  await user.clear(within(row).getByLabelText("Chat name"));
+  await user.type(within(row).getByLabelText("Chat name"), "Mug teaser{Enter}");
+
+  await waitFor(() => expect(looseSessions()).toEqual(["Mug teaser"]));
+});
+
 test("renames a chat from its menu in the row; Escape leaves the name as it was", async () => {
   const backend = fakeBackend();
   backend.session("Mug ad");

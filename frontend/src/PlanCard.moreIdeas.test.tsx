@@ -310,3 +310,21 @@ test("with no free ads left the opened card shows the stop box and its make butt
   }
   expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
 });
+
+test("on a touch screen Return in the change box starts a line, and Send sends both lines", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  const sent = await chatWith(answered());
+  await userEvent.click(summary());
+  const row = ideasCard().getByText(TITLES[2]).closest(".plan-card-row") as HTMLElement;
+
+  await userEvent.click(within(row).getByRole("button", { name: "Change this idea" }));
+  const box = within(row).getByRole("textbox", { name: "What should change in this idea?" });
+  await userEvent.type(box, "A beach dinner{Enter}at sunset");
+  expect((box as HTMLTextAreaElement).value).toBe("A beach dinner\nat sunset");
+  expect(sent).toEqual([]);
+
+  await userEvent.click(within(row).getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect(sent).toEqual(["Change idea 3 (A friend asks about it): A beach dinner\nat sunset"]),
+  );
+});

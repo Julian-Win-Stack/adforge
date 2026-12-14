@@ -103,6 +103,7 @@
   --font-size-13: 13px;
   --font-size-14: 14px;
   --font-size-15: 15px;
+  --font-size-16: 16px;
   --font-size-17: 17px;
   --font-size-20: 20px;
   --font-size-32: 32px;
@@ -7423,4 +7424,30 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   white-space: nowrap;
   transform: translateX(-50%);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* iPhone Safari zooms the page when a text box under 16 px is tapped, and stays zoomed.
+   On touch screens every text box and its placeholder is 16 px, whatever its own rule says,
+   so a new box gets it too. The one use of --font-size-16 (docs/app-style.md rule 1). */
+@media (pointer: coarse) {
+  textarea,
+  textarea::placeholder,
+  input:not([type]),
+  input:not([type])::placeholder,
+  input[type="text"],
+  input[type="text"]::placeholder,
+  input[type="email"],
+  input[type="email"]::placeholder,
+  input[type="password"],
+  input[type="password"]::placeholder,
+  input[type="search"],
+  input[type="search"]::placeholder,
+  input[type="url"],
+  input[type="url"]::placeholder,
+  input[type="number"],
+  input[type="number"]::placeholder,
+  input[type="tel"],
+  input[type="tel"]::placeholder {
+    font-size: var(--font-size-16) !important;
+  }
 }

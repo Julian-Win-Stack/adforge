@@ -16,6 +16,7 @@ import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { cancelPreparing, usePlayThrough } from "./usePlayThrough";
+import { enterActs } from "./enterKey";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -455,7 +456,7 @@ function WholeAdBox({ work }: { work: SceneWork }) {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (enterActs(event)) {
               event.preventDefault();
               addNote();
             }
