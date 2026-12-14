@@ -66,11 +66,13 @@ def affected_scenes(job: Job, name: str, *, look: bool, voice: bool) -> list[Sce
     ]
 
 
-def portrait(job: Job, name: str) -> ProducedItem | None:
+def portrait(job: Job, name: str, *, earliest: bool = False) -> ProducedItem | None:
+    """The person's portrait now, or with `earliest` their first one."""
     portraits = job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exclude(file="")
-    found = portraits.filter(cast_name=name).order_by("version").last()
+    order = "-version" if earliest else "version"
+    found = portraits.filter(cast_name=name).order_by(order).last()
     if found is None and name == EARLIER_PRESENTER:
-        return portraits.filter(cast_name="").order_by("version").last()
+        return portraits.filter(cast_name="").order_by(order).last()
     return found
 
 
@@ -104,6 +106,9 @@ def portraits_fit(
         return portraits == now
     if not portraits.keys() <= set(shown):
         return False
+    pictured_before = [name for name in shown if name not in portraits and name in now]
+    if pictured_before and not set(people) <= set(shown):
+        return False  # It shows someone the scene no longer does.
     return all(
         now.get(name) == portraits[name]
         if name in portraits
@@ -114,16 +119,12 @@ def portraits_fit(
 
 def recorded_portraits_fit(record: Mapping[str, Any] | None, scene: Scene) -> bool:
     shown = visible(scene)
-    first = {name: item.file for name in shown if (item := _first_portrait(scene.job, name))}
+    first = {
+        name: item.file
+        for name in shown
+        if (item := portrait(scene.job, name, earliest=True)) is not None
+    }
     return portraits_fit(record, shown, portrait_keys(scene), first)
-
-
-def _first_portrait(job: Job, name: str) -> ProducedItem | None:
-    portraits = job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exclude(file="")
-    found = portraits.filter(cast_name=name).order_by("version").first()
-    if found is None and name == EARLIER_PRESENTER:
-        return portraits.filter(cast_name="").order_by("version").first()
-    return found
 
 
 def made_before_first_portrait(record: Mapping[str, Any] | None, name: str) -> bool:

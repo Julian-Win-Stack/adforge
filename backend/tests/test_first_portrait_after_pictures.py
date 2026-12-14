@@ -170,6 +170,21 @@ def test_another_scene_of_the_same_people_may_reuse_the_picture(
         reusable_media.check_picture_presenter(scene(1), picture)
 
 
+def test_a_picture_of_two_people_is_not_reused_for_a_scene_of_one_after_a_first_portrait(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    without_portrait(producer, fake_model, product_page_url, [1, 2])
+    picture = pasted(producer, fake_model, 2)
+    assert picture.step is not None
+    # As if scene 2 had shown Mia and Kai when it was pasted, before any portrait.
+    picture.step.plan_choices["people"] = ["Mia", "Kai"]
+    picture.step.save(update_fields=["plan_choices"])
+    first_portrait(producer)
+
+    with pytest.raises(loop.Refused, match="doesn't show scene 1's saved cast"):
+        reusable_media.check_picture_presenter(scene(1), picture)
+
+
 def filmed_from(picture: ProducedItem) -> ProducedItem:
     """A clip whose step recorded the scene's people and portraits as the picture's did."""
     assert picture.step is not None
@@ -200,6 +215,23 @@ def test_a_clip_filmed_before_the_first_portrait_stays_current_until_it_is_repla
         "Remade.",
     )
     assert not work.clip_presenter_is_current(scene(2), clip), results_of("remake_person")
+
+
+def test_a_clip_filmed_before_the_first_portrait_may_be_reused_for_the_same_person(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    job = without_portrait(producer, fake_model, product_page_url, [1, 2])
+    clip = filmed_from(pasted(producer, fake_model, 2))
+    first_portrait(producer)
+
+    reusable_media._check_clip_people(scene(1), clip)
+
+    job.scenes.filter(number=1).update(people=["Kai"])
+    job.cast = [*(job.cast or []), {"name": "Kai", "looks": "Grey beard.", "gender": "man"}]
+    job.save(update_fields=["cast"])
+    job.produced.create(kind=ProducedItem.Kind.PORTRAIT, cast_name="Kai", file=clip.file, version=2)
+    with pytest.raises(loop.Refused, match="doesn't show scene 1's saved cast"):
+        reusable_media._check_clip_people(scene(1), clip)
 
 
 def test_frozen_texts() -> None:

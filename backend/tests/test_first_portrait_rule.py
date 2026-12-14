@@ -39,6 +39,11 @@ def test_a_person_the_record_holds_a_portrait_for_whom_the_scene_no_longer_shows
     assert portraits_fit(record, MIA, {"Mia": "a.png"}, {"Mia": "a.png"}) is False
 
 
+def test_a_picture_of_two_made_before_any_portrait_for_a_scene_of_one() -> None:
+    now = {"Mia": "a.png"}
+    assert portraits_fit(recorded(["Mia", "Kai"], {}), MIA, now, now) is False
+
+
 def test_a_person_added_to_the_scene_after_the_picture() -> None:
     record = recorded(MIA, {"Mia": "a.png"})
     now = {"Mia": "a.png", "Kai": "k.png"}

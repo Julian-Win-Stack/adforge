@@ -364,7 +364,7 @@ class CreateCastPerson(CreatePerson):
             f'Showed the portrait of "{member.name}" in the chat and saved library item {number}.'
         )
         if first and (scenes := _pictured_before_portrait(job, member.name)):
-            joined = ", ".join(str(number) for number in scenes)
+            joined = ", ".join(str(scene_number) for scene_number in scenes)
             answer += " " + MADE_BEFORE.format(name=member.name, scenes=joined)
         return answer
 
