@@ -550,7 +550,7 @@ class CardPage(APIView):
     """A shop taps the offer's button in one of its chats, or in the Pricing window with no
     chat open: answers the Stripe card page to send its browser to, which comes back to that
     chat or to the start page. Refused when the account isn't offered a card now: it has
-    one, no spot is free, or it is staff."""
+    one or it is staff."""
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
@@ -631,8 +631,8 @@ class StripeWebhook(APIView):
 
 
 class RemoveCard(APIView):
-    """Staff remove an account's card: it is never charged, its month ends and its spot is
-    free. Always done here; when Stripe fails to take it off, the answer says so."""
+    """Staff remove an account's card: it is never charged, its month ends.
+    Always done here; when Stripe fails to take it off, the answer says so."""
 
     permission_classes = [permissions.IsAdminUser]
 
