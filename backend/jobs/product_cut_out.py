@@ -246,21 +246,28 @@ def body_of(key: str, box: Box | None = None) -> tuple[Pixels, Pixels]:
         frame = np.zeros_like(inside)
         frame[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1] = 1
         edge = np.asarray(frame - cv2.erode(frame, np.ones((5, 5), np.uint8)), np.uint8)
+    if pieces is not None:
+        # Each piece keeps its body, however many there are (two carders in two fists).
+        return soft, rigid_per_part(soft, edge)
     return soft, rigid(soft, edge)
 
 
-def rigid_per_part(mask: Pixels) -> Pixels:
+def rigid_per_part(mask: Pixels, cut_edge: Pixels | None = None) -> Pixels:
     """0 or 255: `rigid` on each separate part of `mask` (prototype: a cut around a photo's
     pieces), joined, so every piece keeps its body and leaves its strand (a chain, cord or
     strap) for the picture model to draw, as today's cut-out does."""
     solid = np.asarray(mask > 127, np.uint8)
-    count, labels = cv2.connectedComponents(solid)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(solid)
     body = np.zeros_like(solid)
+    if count <= 1:
+        return body
+    # A bit of chain or a speck cut loose is no part; two carders side by side both are.
+    least = max(16, PIECE_SHARE * int(stats[1:, cv2.CC_STAT_AREA].max()))
     for label in range(1, count):
-        part = np.asarray((labels == label) * 255, np.uint8)
-        if int((part > 0).sum()) < 16:
+        if stats[label, cv2.CC_STAT_AREA] < least:
             continue
-        body |= np.asarray(rigid(part) > 127, np.uint8)
+        part = np.asarray((labels == label) * 255, np.uint8)
+        body |= np.asarray(rigid(part, cut_edge) > 127, np.uint8)
     return np.asarray(body * 255, np.uint8)
 
 

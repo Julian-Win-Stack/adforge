@@ -403,7 +403,7 @@ def with_pieces(
     chosen = [p for _, p in picked]
     edged = _with_cut_out_edges(original.file, today.file, at, chosen)
     key = photo_pieces.cut_around(original.file, original.number, chosen, edged)
-    _carry_box(today.file, at, key)
+    _carry_box(original.file, today.file, at, key, chosen)
     if not named:
         # Least change: today's path is kept when the pieces agree with it.
         comparable = today.file == original.file or at is not None
@@ -469,8 +469,9 @@ def _with_cut_out_edges(
                 edged = np.maximum(edged, np.where(around, ours, 0).astype(np.uint8))
             else:
                 edged = np.maximum(edged, own.astype(np.uint8) * 255)
-        # Another thing the split found (a clove, a leaf, a hand) never comes along.
-        others = [p for p in photo_pieces.kept(photo) or [] if p not in pieces and not p.product]
+        # Every thing not chosen (a clove, a leaf, a hand, a product piece not named) never
+        # comes along.
+        others = [p for p in photo_pieces.kept(photo) or [] if p not in pieces]
         if others:
             mine = photo_pieces.joint_mask(photo, pieces)
             edged[photo_pieces.joint_mask(photo, others) & ~mine] = 0
@@ -480,13 +481,29 @@ def _with_cut_out_edges(
         return None
 
 
-def _carry_box(today: str, at: tuple[int, int] | None, cut: str) -> None:
+# A worn or held photo's box carries over only when each chosen piece lies this much inside
+# it: a box around one of two carders would drop the other.
+PIECE_IN_BOX = 0.8
+
+
+def _carry_box(
+    photo: str, today: str, at: tuple[int, int] | None, cut: str, pieces: list[photo_pieces.Piece]
+) -> None:
     """A worn or held photo: the finder's main-part box of today's cut, moved onto the cut
-    around the pieces, so the pieces' cut-out leaves a chain or strap out as today's does."""
+    around the pieces, so the pieces' cut-out leaves a chain or strap out as today's does;
+    not when the box leaves out much of a chosen piece."""
     box = product_cut_out.saved_box(today)
     where = photo_pieces.origin(cut)
     if box is None or at is None or where is None:
         return
+    with PIL.Image.open(io.BytesIO(file_store.read(today))) as opened:
+        size = opened.size
+    gx0, gy0, gx1, gy1 = product_cut_out.grown_box(box, size[0], size[1])
+    for piece in pieces:
+        own = photo_pieces.joint_mask(photo, [piece])
+        inside = own[at[1] + gy0 : at[1] + gy1, at[0] + gx0 : at[0] + gx1].sum()
+        if inside < PIECE_IN_BOX * max(int(own.sum()), 1):
+            return
     with PIL.Image.open(io.BytesIO(file_store.read(today))) as opened:
         today_w, today_h = opened.size
     with PIL.Image.open(io.BytesIO(file_store.read(cut))) as opened:
