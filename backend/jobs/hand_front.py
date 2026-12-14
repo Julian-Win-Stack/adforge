@@ -1,53 +1,85 @@
-"""What lies on the pasted product stays as drawn, and a hand that holds it (spec #1688 part 8).
+"""What lies on the pasted product stays as drawn, and a hand that holds it (spec #1688 parts 8
+and 17).
 
 The paste lays the shop photo's pixels over the picture model's copy of the product, so whatever
 the model drew in front of the product (fingers that grip it, wool on a carder's pins, food on
 a board) was pasted over. Three steps plug into the core paste flow (`new_place.make`):
 
-- before the paste, `covered_mask` finds what lies on the product in the drawing (where SAM 3
-  no longer sees the product inside its laid place), and in a scene with people
+- before the paste, `named_on_product` has a vision model name what lies on the product in the
+  drawing and `things_mask` has SAM 3 trace only those things; in a scene with people
   `hand_at_product` finds a drawn hand that comes to the product;
 - after the paste and the relight, `fix_hand` has the picture model redraw only that hand so it
   grips the real product; code lines the photo up on the answer and lays the pasted pixels back
-  everywhere the hand is not. Kept only when the answer lines up within the paste's own bar;
+  everywhere the hand and what is named on the product are not. Kept only when the answer lines
+  up within the paste's own bar;
 - last, when the hand fix was not kept or did not run, `put_back` lays the drawing's own pixels
-  back where something lies well inside the product (`inside_product`).
+  back where something lies on the product's final place.
 
-`covered_mask` is the one answer to "what lies on the product in this picture", asked before the
-paste and inside the hand fix, so it can be swapped without touching the rest of the flow.
+The product is never searched by name: SAM 3 matches words only and marked other things with the
+product's name (a wooden gift box among wrapped presents: 0% of the box), so the old search
+backwards ("every part of the product SAM 3 does not mark is covered") kept whole redrawn
+products.
 """
 
 import io
 import time
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 import PIL.Image
+from django.db import connection
+from pydantic import BaseModel, ConfigDict
 
 from adforge import file_store
 from gateway import gateway
+from gateway.types import Handoff, Image
 from jobs.models import Job
 
 from .real_paste import Floats, Pixels, as_picture
 
 SEE_PURPOSE = "see_in_picture"
 FIX_PURPOSE = "fix_hand_on_product"
+NAME_PURPOSE = "name_things_on_product"
 # The words SAM 3 is given for the drawn hands.
 HAND = "hand"
+# Names the vision model gives that mean a hand, lower-cased.
+HAND_WORDS = frozenset({"hand", "hands", "a hand", "finger", "fingers"})
+# A name is cut to this many characters.
+NAME_LONGEST = 60
 # Sent to SAM 3 at this JPEG quality.
 JPEG_QUALITY = 95
+# The naming call's pictures: the shop photo no longer than this on its longest side, the
+# picture looked at brought to this size, both JPEG at this quality.
+NAME_PHOTO_LONGEST = 1024
+NAME_PICTURE_SIZE = (540, 960)
+NAME_JPEG_QUALITY = 90
+# The named things are traced this many at a time (a board with food listed 5 things and took
+# about 20 s one after another).
+TRACED_AT_ONCE = 6
+# What lies on the product is grown by this square before it is kept.
+GROW = 7
 
-# What lies on the product counts when it is at least this share of the product's place.
-COVERED_SHARE = 0.005
+# Spec #1688 part 17.1, word for word: the measures were made with exactly this text.
+NAME_INSTRUCTIONS = (
+    "Image 1 is the shop's own photo of our product. Everything that is part of the product in "
+    "that photo is the product: every piece, part, tool, lid, box and bag of the set, all of "
+    "it. Image 2 is a picture 540 pixels wide and 960 tall that shows our product in a scene. "
+    "Find our product in image 2. Then list only OTHER things, not part of the product, that "
+    "lie on our product or are held in front of it and hide part of it: hands and fingers "
+    "included, and things like wool, food, a cup or a cloth. Never list the product or any "
+    'piece of it, and never its print. Answer only JSON: {"product_box": [x0, y0, x1, y1], '
+    '"on_product": [{"name": "a short plain noun a segmentation model understands, like '
+    'hand or green wool", "box": [x0, y0, x1, y1]}]} with boxes in image-2 pixels. Use an '
+    "empty list when nothing lies on or in front of the product."
+)
 # A drawn hand comes to the product when it reaches within this share of the product's longest
 # side of its laid place; under LEAST_HAND_PX kept in all is no hand.
 NEAR_SHARE = 0.25
 LEAST_HAND_PX = 50
-# Only what lies this share of the product's longest side inside its final place is put back:
-# its own outline, base and shadow read as "not seen" (Dec 14: on a pouch standing alone, 35,000
-# px of drawing were put back with nothing lying on it).
-INSIDE_SHARE = 0.03
 
 # Design thread, Dec 14 2026, word for word (spec #1688 part 8.4.2).
 FIX_PROMPT = (
@@ -68,14 +100,6 @@ FIX_PROMPT = (
     "Scene, for the place and who the person is; where it says how a hand comes in or where it "
     "is, the lines above win: {scene}"
 )
-
-
-def plain_name(name: str) -> str:
-    """The product's name without its long tail, for SAM 3: cut at the first dash, bar,
-    bracket or comma, then its first five words; "product" when nothing is left."""
-    for cut in (" — ", " – ", " - ", " | ", "(", ","):
-        name = name.split(cut)[0]
-    return " ".join(name.split()[:5]) or "product"
 
 
 def seen_mask(job: Job | None, scene: Pixels, name: str) -> Pixels:
@@ -99,31 +123,117 @@ def seen_mask(job: Job | None, scene: Pixels, name: str) -> Pixels:
     return np.asarray(total, np.uint8) * 255
 
 
-def covered_mask(job: Job | None, scene: Pixels, near: Pixels, name: str) -> Pixels | None:
-    """0/255: inside the product's place `near` (0/255), where the product isn't seen in
-    `scene` any more (something lies on it or is held in front of it), grown a little; None
-    when that is too little to count, or SAM 3 sees no product at all."""
-    place = near > 127
-    if not place.any():
-        return None
-    seen = seen_mask(job, scene, name)
-    if not seen.any():
-        return None
-    seen = np.asarray(cv2.morphologyEx(seen, cv2.MORPH_CLOSE, _square(9)), np.uint8)
-    covered = np.asarray(place & (seen < 128), np.uint8) * 255
-    covered = np.asarray(cv2.morphologyEx(covered, cv2.MORPH_OPEN, _square(5)), np.uint8)
-    if (covered > 127).sum() < COVERED_SHARE * place.sum():
-        return None
-    return np.asarray(cv2.dilate(covered, _square(7)), np.uint8)
+class _NoHandoff(Handoff):
+    """The naming call is handed nothing but its two pictures."""
 
 
-def hand_at_product(job: Job | None, scene: Pixels, near: Pixels) -> Pixels | None:
+class _Thing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    box: list[int]
+
+
+class _Named(BaseModel):
+    """The naming call's answer. Code reads only the names: the boxes stay in the wording
+    because the model was measured finding the product first, but they were up to 52 px off."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    product_box: list[int]
+    on_product: list[_Thing]
+
+
+def named_on_product(job: Job | None, photo_key: str, picture: Pixels) -> list[str]:
+    """What the vision model names lying on the product, or held in front of it, in `picture`
+    (BGR), from the shop photo at `photo_key` the product is pasted from: cleaned names, none
+    when nothing lies on it. Raises when the call fails: the caller says why."""
+    with PIL.Image.open(io.BytesIO(file_store.read(photo_key))) as opened:
+        photo = opened.convert("RGB")
+    photo.thumbnail((NAME_PHOTO_LONGEST, NAME_PHOTO_LONGEST), PIL.Image.Resampling.LANCZOS)
+    shown = PIL.Image.fromarray(np.ascontiguousarray(picture[:, :, ::-1])).resize(
+        NAME_PICTURE_SIZE, PIL.Image.Resampling.LANCZOS
+    )
+    answer = gateway.call_model(
+        job=job,
+        purpose=NAME_PURPOSE,
+        instructions=NAME_INSTRUCTIONS,
+        handoff=_NoHandoff(),
+        output=_Named,
+        images=[
+            Image("Image 1", _jpeg(photo, "name-photo.jpg")),
+            Image("Image 2", _jpeg(shown, "name-picture.jpg")),
+        ],
+    )
+    return clean_names([thing.name for thing in answer.on_product])
+
+
+def clean_names(names: Sequence[str]) -> list[str]:
+    """Whitespace squeezed, cut to NAME_LONGEST characters, blanks and exact repeats dropped,
+    in order; every word for a hand becomes the one name HAND."""
+    kept: list[str] = []
+    for name in names:
+        name = " ".join(name.split())[:NAME_LONGEST].strip()
+        if name.lower() in HAND_WORDS:
+            name = HAND
+        if name and name not in kept:
+            kept.append(name)
+    return kept
+
+
+def things_mask(
+    job: Job | None, picture: Pixels, names: Sequence[str], seen: dict[str, Pixels] | None = None
+) -> Pixels:
+    """0/255: where SAM 3 traces the things `names` names in `picture` (BGR), joined and grown;
+    all 0 for no names. `seen` holds what this picture was already asked for, by words, and
+    gains every answer, so the same picture is never asked for the same words twice."""
+    seen = {} if seen is None else seen
+    asked = [name for name in names if name not in seen]
+    for name, mask in zip(asked, _traced(job, picture, asked), strict=True):
+        seen[name] = mask
+    total = np.zeros(picture.shape[:2], np.uint8)
+    for name in names:
+        total = np.maximum(total, seen[name])
+    if not total.any():
+        return total
+    return np.asarray(cv2.dilate(total, _square(GROW)), np.uint8)
+
+
+def _traced(job: Job | None, picture: Pixels, names: Sequence[str]) -> list[Pixels]:
+    """`seen_mask` for each name, up to TRACED_AT_ONCE at a time, in order."""
+    if len(names) < 2 or connection.in_atomic_block:
+        # A caller holding an open transaction needs its own connection to see its writes.
+        return [seen_mask(job, picture, name) for name in names]
+
+    def trace(name: str) -> Pixels:
+        try:
+            return seen_mask(job, picture, name)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=min(TRACED_AT_ONCE, len(names))) as pool:
+        asked = [pool.submit(copy_context().run, trace, name) for name in names]
+        return [each.result() for each in asked]
+
+
+def _jpeg(picture: PIL.Image.Image, name: str) -> str:
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=NAME_JPEG_QUALITY)
+    return file_store.save(name, out.getvalue())
+
+
+def hand_at_product(
+    job: Job | None, scene: Pixels, near: Pixels, seen: dict[str, Pixels] | None = None
+) -> Pixels | None:
     """0/255: the drawn hands in `scene` that come within NEAR_SHARE of the product's size of
-    its laid place `near` (0/255); None when none does."""
+    its laid place `near` (0/255); None when none does. `seen` as for `things_mask`."""
     place = np.asarray(near > 127, np.uint8)
     if not place.any():
         return None
-    hands = seen_mask(job, scene, HAND)
+    seen = {} if seen is None else seen
+    if HAND not in seen:
+        seen[HAND] = seen_mask(job, scene, HAND)
+    hands = seen[HAND]
     if not hands.any():
         return None
     reach = max(3, int(NEAR_SHARE * _longest_side(place)))
@@ -137,21 +247,6 @@ def hand_at_product(job: Job | None, scene: Pixels, near: Pixels) -> Pixels | No
     if kept.sum() < LEAST_HAND_PX:
         return None
     return np.asarray(kept, np.uint8) * 255
-
-
-def inside_product(covered: Pixels, place: Pixels) -> Pixels | None:
-    """`covered` (0/255) kept only well inside the product's final `place` (0/255), and only
-    parts big enough to be a thing lying on it, grown a little; None when nothing is left."""
-    inside = np.asarray(place > 127, np.uint8)
-    if not inside.any():
-        return None
-    cut = max(4, int(INSIDE_SHARE * _longest_side(inside)))
-    inside = np.asarray(cv2.erode(inside, _square(2 * cut + 1)), np.uint8)
-    kept = np.asarray((covered > 0) & (inside > 0), np.uint8)
-    kept = np.asarray(cv2.morphologyEx(kept, cv2.MORPH_OPEN, _square(7)), np.uint8)
-    if kept.sum() < COVERED_SHARE * max(1, int(inside.sum())):
-        return None
-    return np.asarray(cv2.dilate(kept * 255, _square(5)), np.uint8)
 
 
 def put_back(pixels: Pixels, drawing: Pixels, mask: Pixels) -> Pixels:
@@ -178,11 +273,14 @@ def fix_hand(
     matrix: Floats,
     photo_key: str,
     scene_words: str,
-    name: str,
+    told: list[str] | None = None,
 ) -> HandFix | str:
     """The pasted (and relit) `picture` with the hand that holds the product laid at `matrix`
     redrawn once by the picture model, the photo `own`'s product (`body`) laid back everywhere
-    the hand is not; or why the pasted picture is kept as it is."""
+    the hand and what is named on the product are not; or why the pasted picture is kept as it
+    is. What is named on the answer is added to `told`, for the log."""
+    from agents.pause import StoppedByPause
+
     from .new_place import find_copy, most_error
     from .real_photo import save_picture
 
@@ -208,15 +306,24 @@ def fix_hand(
     moved = np.asarray(cv2.warpAffine(picture, to_edited[:2], size, flags=cv2.INTER_LINEAR))
     laid = np.asarray(cv2.warpAffine(body, np.asarray(found.matrix, np.float32), size), np.uint8)
     product = np.asarray(cv2.erode(laid, _square(3)), np.uint8)
-    on_it = covered_mask(job, edited, product, name)
-    # The redrawn hand (its arm may move) stays wherever it is, also at the product's edge.
-    hand = seen_mask(job, edited, HAND)
-    if hand.any():
-        hand = np.asarray(cv2.dilate(hand, _square(7)), np.uint8)
-        on_it = hand if on_it is None else np.maximum(on_it, hand)
+    try:
+        names = named_on_product(job, photo_key, edited)
+        if told is not None:
+            told.append(said_named(names))
+        seen: dict[str, Pixels] = {}
+        on_it = things_mask(job, edited, names, seen)
+        # The redrawn hand (its arm may move) stays wherever it is, also at the product's
+        # edge: always asked, also when the vision model names no hand.
+        if HAND not in seen:
+            seen[HAND] = seen_mask(job, edited, HAND)
+    except StoppedByPause:
+        raise
+    except Exception as error:  # The pasted picture stands.
+        return f"code couldn't look for what lies on the product ({type(error).__name__}: {error})"
+    if seen[HAND].any():
+        on_it = np.maximum(on_it, np.asarray(cv2.dilate(seen[HAND], _square(GROW)), np.uint8))
     keep = product.copy()
-    if on_it is not None:
-        keep[on_it > 0] = 0
+    keep[on_it > 0] = 0
     alpha = (cv2.GaussianBlur(keep, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]
     mixed = moved.astype(np.float32) * alpha + edited.astype(np.float32) * (1 - alpha)
     return HandFix(
@@ -224,6 +331,11 @@ def fix_hand(
         error=float(found.error),
         seconds=round(time.monotonic() - started, 1),
     )
+
+
+def said_named(names: Sequence[str]) -> str:
+    """The log's words for what was named on the product in one picture."""
+    return f"named on the product: {', '.join(names) or 'nothing'}"
 
 
 def _three(matrix: Floats) -> np.ndarray:

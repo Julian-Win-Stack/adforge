@@ -296,7 +296,7 @@ def make(
     model drew for this call before. `before_drawing` is given the request just before the
     paid call and `on_drawing` called as it starts; the result is saved once under
     `checkpoint_key` when one is given. What lies on the product in the drawing is kept, and
-    a drawn hand that comes to it is redrawn to grip the real product (spec #1688 part 8);
+    a drawn hand that comes to it is redrawn to grip the real product (spec #1688 parts 8 and 17);
     `scene_number` names the scene in what is recorded about that."""
     if locate is None and job is not None:
         locate = partial(copy_finder.locate, job, photo)
@@ -324,8 +324,7 @@ def make(
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     record = partial(NewPlace, prompt=prompt, placed=placed)
     said_scene = f"Scene {scene_number}: " if scene_number is not None else ""
-    name = hand_front.plain_name(job.product.product_name if job is not None else "")
-    looked = _on_product(job, drawn, body, placed, picture.size, name, no_people, scene_number)
+    looked = _on_product(job, drawn, body, placed, picture.size, photo, no_people, scene_number)
     trail = list(looked.trail)
 
     def relit_kept(
@@ -340,7 +339,7 @@ def make(
     def save(pixels: Pixels, matrix: Floats | None = None, solid: Pixels | None = None) -> str:
         """The pasted picture saved, after the hand fix where a drawn hand comes to the
         product and code holds one matrix for it, else with the drawing put back where
-        something lies on the product (spec #1688 parts 8.3, 8.4)."""
+        something lies on the product (spec #1688 parts 8.4, 17.4)."""
         if looked.near_hand and (matrix is None or solid is None):
             trail.append("hand fix not run: the product was resized after the line-up")
         elif looked.near_hand and matrix is not None and solid is not None:
@@ -356,7 +355,7 @@ def make(
                     matrix,
                     photo,
                     place_and_light,
-                    name,
+                    trail,
                 ),
             )
             if isinstance(fix, hand_front.HandFix):
@@ -373,7 +372,7 @@ def make(
                     Message.Level.INFO,
                     scene=scene_number,
                 )
-        if looked.covered is not None:
+        if looked.hands.any():
             place = (
                 looked.near
                 if matrix is None or solid is None
@@ -384,8 +383,8 @@ def make(
                     np.uint8,
                 )
             )
-            on_top = hand_front.inside_product(looked.covered, place)
-            if on_top is not None:
+            on_top = np.where(place > 127, looked.hands, 0).astype(np.uint8)
+            if on_top.any():
                 pixels = hand_front.put_back(pixels, bgr(drawn), on_top)
                 trail.append(
                     "drawing put back where something lies on the product "
@@ -914,12 +913,12 @@ def _guarded[T](job: Job | None, step: str, seam: Callable[[], T]) -> T | str:
 @dataclass(frozen=True)
 class _OnProduct:
     """What the drawing has on the product before the paste: `near`, the body laid where the
-    photo was laid (0/255, frame pixels); `covered`, where something lies on it (0/255, an
-    empty mask when only a hand comes to it), or None; `near_hand`, whether a drawn hand comes
-    to it; and the log's words."""
+    photo was laid (0/255, frame pixels); `hands`, whatever lies on it or is held in front of it
+    (0/255, the name is historical), not yet cut to where the product ends up; `near_hand`,
+    whether a drawn hand comes to it; and the log's words."""
 
     near: Pixels
-    covered: Pixels | None
+    hands: Pixels
     near_hand: bool
     trail: tuple[str, ...]
 
@@ -930,13 +929,13 @@ def _on_product(
     body: Pixels,
     placed: Placed,
     photo_size: tuple[int, int],
-    name: str,
+    photo: str,
     no_people: bool,
     scene_number: int | None,
 ) -> _OnProduct:
-    """Before the paste (spec #1688 part 8.2): what lies on the product in the drawing and,
-    in a scene with people, whether a drawn hand comes to it. Not looked for with no fal key;
-    a look that fails is taken as nothing there and recorded."""
+    """Before the paste (spec #1688 part 17.3): what the vision model names on the product in
+    the drawing, traced, and in a scene with people a drawn hand that comes to it. Not looked
+    for with no fal key; a look that fails is taken as nothing there and recorded once."""
     laid_at = floats(
         [
             [placed.width / photo_size[0], 0, placed.left],
@@ -944,27 +943,46 @@ def _on_product(
         ]
     )
     near = np.asarray(cv2.warpAffine(body, laid_at, (FRAME_WIDTH, FRAME_HEIGHT)), np.uint8)
+    nothing = np.zeros((FRAME_HEIGHT, FRAME_WIDTH), np.uint8)
     if not settings.FAL_KEY or not body.any():
-        return _OnProduct(near, None, False, ())
+        return _OnProduct(near, nothing, False, ())
     scene = bgr(drawn)
-    covered, failed = _looked(
-        job, scene_number, partial(hand_front.covered_mask, job, scene, near, name)
+    seen: dict[str, Pixels] = {}
+    trail: list[str] = []
+
+    def named() -> Pixels:
+        names = hand_front.named_on_product(job, photo, scene)
+        trail.append(hand_front.said_named(names))
+        return hand_front.things_mask(job, scene, names, seen)
+
+    hands, failed = _looked(job, scene_number, named)
+    hands = nothing if hands is None else hands
+    if no_people:
+        return _OnProduct(near, hands, False, tuple(trail))
+    # A failure is said once: a second one here is only logged.
+    hand, _ = _looked(
+        job,
+        scene_number,
+        partial(hand_front.hand_at_product, job, scene, near, seen),
+        say=not failed,
     )
-    if no_people or failed:
-        # A look that failed once is not asked again for the hands: one notice says it.
-        return _OnProduct(near, covered, False, ())
-    hand, _ = _looked(job, scene_number, partial(hand_front.hand_at_product, job, scene, near))
     if hand is None:
-        return _OnProduct(near, covered, False, ("no drawn hand at the product",))
-    if covered is None:
-        covered = np.zeros(hand.shape, np.uint8)
-    return _OnProduct(near, covered, True, ("a drawn hand comes to the product",))
+        return _OnProduct(near, hands, False, (*trail, "no drawn hand at the product"))
+    grown = np.asarray(cv2.dilate(hand, np.ones((hand_front.GROW,) * 2, np.uint8)), np.uint8)
+    return _OnProduct(
+        near, np.maximum(hands, grown), True, (*trail, "a drawn hand comes to the product")
+    )
 
 
 def _looked(
-    job: Job | None, scene_number: int | None, look: Callable[[], Pixels | None]
+    job: Job | None,
+    scene_number: int | None,
+    look: Callable[[], Pixels | None],
+    *,
+    say: bool = True,
 ) -> tuple[Pixels | None, bool]:
-    """What `look` finds, and False; (None, True), recorded, when it fails."""
+    """What `look` finds, and False; (None, True), recorded (unless not `say`), when it
+    fails."""
     from agents.pause import StoppedByPause
 
     said_scene = f"Scene {scene_number}: " if scene_number is not None else ""
@@ -974,7 +992,7 @@ def _looked(
         raise
     except Exception as error:  # A look never loses the picture.
         logger.exception("Looking for what lies on the pasted product failed")
-        if job is not None:
+        if job is not None and say:
             notices.post_notice(
                 job,
                 notices.ON_PRODUCT_NOT_SEEN,
