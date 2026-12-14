@@ -5,8 +5,8 @@ redraws the whole frame, so a pasted real product becomes the model's copy again
 pinned between a real first frame and a look-alike last frame morphs. So when the picture it is
 made from holds the shop's real product (a pasted picture, or a shop photo fitted to the frame,
 whatever else the photo shows), code finds the model's copy in the new drawing and pastes the
-real product over it again (`jobs/new_place.py:find_and_paste`). When that can't be done the model's drawing
-is kept and the Producer is told why.
+real product over it again (`jobs/new_place.py:find_and_paste`). When that can't be done the
+model's drawing is kept and the Producer is told why.
 """
 
 import io
