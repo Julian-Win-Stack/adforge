@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 
 import numpy as np
@@ -42,6 +43,7 @@ SAM_MODEL = "fal-ai/sam-3/image"
 # A cut around the named pieces is this many times their box's longer side (as in_scene_entry).
 CROP_AROUND = 1.6
 # A thing whose mask is under this share of the photo is noise.
+SAM_AT_ONCE = 6
 SMALLEST_SHARE = 0.0005
 INSTRUCTIONS = (
     "The picture is a shop's photo of its product. List every separate physical thing in it "
@@ -175,18 +177,27 @@ def split(job: Job, photo: str, number: int) -> list[Piece]:
     width, height = picture.size
     sha = _sha24(file_store.read(photo))
     pieces: list[Piece] = []
+    boxed = []
     for thing in things:
         left, right = sorted((min(max(thing.box.left, 0), 1), min(max(thing.box.right, 0), 1)))
         top, bottom = sorted((min(max(thing.box.top, 0), 1), min(max(thing.box.bottom, 0), 1)))
         if right - left < 0.003 or bottom - top < 0.003:
             continue
-        pixels = (
-            round(left * width),
-            round(top * height),
-            round(right * width),
-            round(bottom * height),
+        boxed.append(
+            (
+                thing,
+                (
+                    round(left * width),
+                    round(top * height),
+                    round(right * width),
+                    round(bottom * height),
+                ),
+            )
         )
-        mask = _sam_box(picture, pixels)
+    # One SAM call per thing, a few at once (a plate of food lists 30 things).
+    with ThreadPoolExecutor(SAM_AT_ONCE) as pool:
+        masks = list(pool.map(lambda one: _sam_box(picture, one[1]), boxed))
+    for (thing, _), mask in zip(boxed, masks, strict=True):
         if (mask > 127).mean() < SMALLEST_SHARE:
             continue
         rows = np.flatnonzero((mask > 127).any(axis=1))
