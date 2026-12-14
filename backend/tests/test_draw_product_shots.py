@@ -514,71 +514,17 @@ def test_a_pause_cancels_shots_not_yet_taken(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_one_shot_of_three_without_its_reason_refuses_the_whole_call_naming_that_scene(
+def test_shots_and_a_redo_whose_plan_names_a_photo_are_drawn_without_any_reason(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
 
     drawn(fake_model, say, steps, shots(1, 2, 3))
 
-    (answer,) = results_of("draw_product_shots")
-    assert answer.startswith(
-        "Refused: Scene 2's plan puts the shop's real product in from library photo 1. Make it "
-        "with use_shop_photo, library_item 1 and real_product_in_scene, or fill drawn_because "
-        "with why this picture is drawn instead."
-    )
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == []
-    assert not ToolCall.objects.filter(tool=product_shots.SHOT_TOOL).exists()
-
-    reason = "The shot sees the back of the mug."
-    drawn(
-        fake_model,
-        say,
-        steps,
-        (
-            "draw_product_shots",
-            {
-                "people_place_light": PEOPLE,
-                "shots": [shot(1), shot(2, drawn_because=reason), shot(3)],
-            },
-        ),
-    )
-
-    assert set(starting_pictures()) == {1, 2, 3}
-
-
-@pytest.mark.usefixtures("six_scenes")
-def test_a_redo_of_a_shot_whose_plan_names_a_photo_needs_its_reason_too(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    drawn(fake_model, say, steps, shots(1, 2, 3))
     before = starting_pictures()
-    Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
+    assert set(before) == {1, 2, 3}
 
     drawn(fake_model, say, steps, redo((2, "Turn the handle to the left.")))
-
-    *_, refused = results_of("draw_product_shots")
-    assert refused.startswith("Refused: Scene 2's plan puts the shop's real product in")
-    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 3
-
-    drawn(
-        fake_model,
-        say,
-        steps,
-        (
-            "draw_product_shots",
-            {
-                "people_place_light": PEOPLE,
-                "redo": [
-                    {
-                        "scene": 2,
-                        "change": "Turn the handle to the left.",
-                        "drawn_because": "The handle side is not in any photo.",
-                    }
-                ],
-            },
-        ),
-    )
 
     assert starting_pictures()[2].pk != before[2].pk
 
