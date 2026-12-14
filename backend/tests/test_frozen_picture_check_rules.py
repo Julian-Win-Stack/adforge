@@ -140,3 +140,43 @@ def test_the_enlarged_check_paragraph_is_unchanged_from_the_one_approved() -> No
     assert CHECK_BELOW == 150
     for starting in (True, False):
         assert ENLARGED_CHECK_PARAGRAPH not in instructions(starting)
+
+
+# Spec #1688 part 19 (Julian, Dec 14 2026): question 3 no longer fails a starting picture whose
+# action has already begun; a product still closed when the action needs it open fails.
+ACTION_BEGUN_AS_APPROVED = (
+    "An action that has already begun in this first frame is not by itself a reason to fail "
+    "it: a hand already lifting, pouring or putting on the product, or a thing already lifted "
+    "off it, passes. A product still closed while the action needs it open fails as before."
+)
+STARTING_PICTURE_CONTEXT_AS_APPROVED = """\
+This is the starting picture: the first frame of the scene, which is filmed from it. You are \
+given the scene's kind, its line and its action.
+3. Is the product visibly ready for the scene's action in this first frame? A product \
+closed when the action needs it to start open fails. If the action can start with the \
+product closed, or the scene only shows the problem, it passes. An action that has already \
+begun in this first frame is not by itself a reason to fail it: a hand already lifting, \
+pouring or putting on the product, or a thing already lifted off it, passes. A product still \
+closed while the action needs it open fails as before.
+"""
+
+
+def test_question_3_is_word_for_word_as_approved() -> None:
+    from agents.scene_agent.picture_check import STARTING_PICTURE_CONTEXT, StartingPictureAnswers
+
+    assert STARTING_PICTURE_CONTEXT == STARTING_PICTURE_CONTEXT_AS_APPROVED
+    assert StartingPictureAnswers.model_fields["product_ready"].description == (
+        "Question 3: is the product visibly ready for the scene's action? "
+        "An action that has already begun passes."
+    )
+
+
+def test_only_the_starting_picture_is_told_an_action_already_begun_passes() -> None:
+    from agents.scene_agent.picture_check import instructions
+
+    def told(starting: bool, passed_start: bool = False) -> str:
+        return " ".join(instructions(starting, passed_start=passed_start).split())
+
+    assert ACTION_BEGUN_AS_APPROVED in told(starting=True)
+    assert ACTION_BEGUN_AS_APPROVED not in told(starting=False)
+    assert ACTION_BEGUN_AS_APPROVED not in told(starting=False, passed_start=True)

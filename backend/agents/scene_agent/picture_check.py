@@ -56,7 +56,10 @@ This is the starting picture: the first frame of the scene, which is filmed from
 given the scene's kind, its line and its action.
 3. Is the product visibly ready for the scene's action in this first frame? A product \
 closed when the action needs it to start open fails. If the action can start with the \
-product closed, or the scene only shows the problem, it passes.
+product closed, or the scene only shows the problem, it passes. An action that has already \
+begun in this first frame is not by itself a reason to fail it: a hand already lifting, \
+pouring or putting on the product, or a thing already lifted off it, passes. A product still \
+closed while the action needs it open fails as before.
 """
 
 
@@ -212,7 +215,10 @@ class PictureCheckAnswers(BaseModel):
 
 class StartingPictureAnswers(PictureCheckAnswers):
     product_ready: Answer = Field(
-        description="Question 3: is the product visibly ready to start the scene's action?"
+        description=(
+            "Question 3: is the product visibly ready for the scene's action? "
+            "An action that has already begun passes."
+        )
     )
 
 

@@ -65,7 +65,7 @@
   },
   {
    "id": "a3-232",
-   "rule": "Starting picture check question 3: the product is ready for the action (pack torn, cap off); a problem-only scene or an action that doesn't open it passes.",
+   "rule": "Starting picture check question 3: the product is ready for the action (pack torn, cap off); a problem-only scene, an action that doesn't open it, or an action already begun in the first frame passes (still closed when it must be open fails).",
    "where": [
     "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 46)"
    ],
@@ -189,7 +189,7 @@
   },
   {
    "id": "a4-177",
-   "rule": "Starting picture Q3: is the product ready for the action in frame one (pack torn, cap off)? Closed when it must be open fails; others pass.",
+   "rule": "Starting picture Q3: is the product ready for the action in frame one (pack torn, cap off)? Closed when it must be open fails; an action already begun in frame one passes; others pass.",
    "example": "A sealed stick pack 'poured' unopened fails",
    "where": [
     "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 50)"
