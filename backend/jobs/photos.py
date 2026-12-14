@@ -126,10 +126,11 @@ list says which box each one sits in and which drawn pictures share that box: a 
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
 by the same rules and answer with their I numbers in gallery_images or more_images.
 
-- Official photos R1, R2, ... come from the shop's own gallery and can include photos the \
-screenshot didn't show. Apply the same keep rules and put each kept R number in record_images \
-when no picked I picture is a copy of that shot. Use the page itself to decide which I pictures \
-to keep; use the official photos for finding copies and completing the gallery.
+- Official photos R1, R2, ... are the shop's own gallery list and can include photos the \
+screenshot didn't show. Every one of them is kept, so put every R number in record_images and \
+give each an entry in pictures: label it for what it shows, even when that is another product, \
+a card or packaging, and give it the copy_group of the I picture it is a copy of. Use the page \
+itself to decide which I pictures to keep.
 
 - Video players V1, V2, ... are the page's videos, each shown as its poster or first frame, \
 with where it sits (box, position, and which pictures share its box). Answer gallery_videos \
@@ -483,14 +484,18 @@ class PickedLink(NamedTuple):
 
 
 def picked_links(
-    picked: PickedPhotos, marks: dict[str, Any], record_urls: list[str]
+    picked: PickedPhotos,
+    marks: dict[str, Any],
+    record_urls: list[str],
+    *,
+    gallery_first: bool = False,
 ) -> tuple[list[PickedLink], frozenset[str]]:
     """The picked photos' links, the gallery's, then the rest of the page's, then the
     record's official photos. Numbers the page or record didn't show are dropped, and so are
     marks of pictures that weren't picked. Review links are returned separately as exclusion
     keys so a photo marked as a review stays out if the declared photos are used later."""
     by_number = {picture["n"]: picture for picture in numbered(marks)}
-    links = [
+    page_links = [
         PickedLink(
             best_url(by_number[number]),
             widest_url(by_number[number]),
@@ -499,11 +504,15 @@ def picked_links(
         )
         for number in [*picked.gallery_images, *picked.more_images]
         if number in by_number
-    ] + [
-        PickedLink(full_size(record_urls[number - 1]), record_urls[number - 1], None, f"R{number}")
-        for number in picked.record_images
-        if 1 <= number <= len(record_urls)
     ]
+    # Prototype (Dec 14): code keeps every official photo, the shop's own gallery, whatever
+    # the picker answered; copies of a page picture are merged when the files are compared.
+    # A list read from the shop itself is in its gallery order, so it comes first.
+    record_links = [
+        PickedLink(full_size(url), url, None, f"R{number}")
+        for number, url in enumerate(record_urls, 1)
+    ]
+    links = [*record_links, *page_links] if gallery_first else [*page_links, *record_links]
     review_marks = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
     shop_marks = {
         picture.picture
@@ -804,19 +813,38 @@ def _photo_crops(image: Image.Image, shape: float) -> Iterator[Image.Image]:
             yield image.crop((0, top, width, top + crop_height))
 
 
+# Two copies of one photo differ in no part of an 8 x 8 colour grid by more than this, as an
+# average over its three channels (prototype, Dec 14: copies at 0 to 2; Foustman's flavour
+# photos, the same shot with another wrapper colour, at 17 and up).
+MOST_CELL_APART = 8
+COLOUR_GRID = (8, 8)
+
+
 def same_photo(one: PhotoLook, other: PhotoLook) -> bool:
-    """Match the smaller picture's fingerprint and colour against the original or its crops."""
+    """Match the smaller picture's fingerprint and colours against the original or its
+    crops: its colour overall and part by part, so the same shot of another colour is
+    another photo."""
     small, large = sorted((one, other), key=lambda look: (look.pixels, look.size))
     width, height = small.size
     fingerprint = _fingerprint(small.sample)
     mean = ImageStat.Stat(small.sample).mean
+    grid = small.sample.resize(COLOUR_GRID, Image.Resampling.BOX)
     return any(
         alike(fingerprint, _fingerprint(crop))
         and all(
             abs(channel - candidate) <= 10
             for channel, candidate in zip(mean, ImageStat.Stat(crop).mean, strict=True)
         )
+        and _same_colours(grid, crop.resize(COLOUR_GRID, Image.Resampling.BOX))
         for crop in _photo_crops(large.sample, width / height)
+    )
+
+
+def _same_colours(one: Image.Image, other: Image.Image) -> bool:
+    """Whether no cell of two colour grids differs by more than MOST_CELL_APART."""
+    return all(
+        sum(abs(a - b) for a, b in zip(first, second, strict=True)) / 3 <= MOST_CELL_APART
+        for first, second in zip(one.getdata(), other.getdata(), strict=True)
     )
 
 
