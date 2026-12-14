@@ -403,7 +403,7 @@ The app's written description of what the product really looks like: one per pro
 _Avoid_: Product description, look (the ad's **Look** is something else)
 
 **Look check**:
-The Producer's answer about the look line after filing an owner's change whose box says the product itself looks wrong in a scene (`check_product_look`): the parts that are wrong, or that the look line is right and only the picture is wrong. Until it answers, the tools that redo that scene's pictures are refused; then code redoes them.
+The Producer's answer after filing an owner's change about a product that looks wrong in a scene (`check_product_look`). It names the wrong look-line parts or says the look line is right, then picks how to fix the picture. The check must be answered before the scene can be drawn again. Code can redraw the product patch or the whole picture, or the Producer can choose to draw the picture itself.
 _Avoid_: Look review
 
 **Writer** (of the look line):
@@ -411,6 +411,7 @@ The model call that writes the look line. It is not the Producer.
 
 **Real photo** (of the product):
 A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
+_Avoid_: Reference (for these), source photo
 
 **Shop's gallery list**:
 The product photos the shop itself lists for the product, read from the shop. Each listed original keeps its place in the list and gets its own label.
@@ -432,7 +433,6 @@ One edit that redraws a hand to grip the pasted product. Code lays the photo's p
 
 **Fitted shop photo**:
 An original shop photo used as the scene's picture itself, fitted by crop or extension to the frame. It counts as the real product when the product is found in it.
-_Avoid_: Reference (for these), source photo
 
 **Measuring photo**:
 The one real photo the look line's proportions are measured on: the one that shows the product largest and sharpest, front on, in its true colour.
@@ -447,7 +447,7 @@ Call 1's picture of a product shot drawn by `draw_product_shots`: the product wh
 The second call of a product shot, made when its `on_product` names something: an edit of the bare picture that adds what touches, holds or lies on the product and keeps the product as drawn.
 
 **Product photo**:
-A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.
+A photo the shop uses to sell what's on the page. The reader keeps the shop's listed gallery photos and the picker can add distinct selling photos from the numbered screenshot. It leaves out reviews and distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.
 _Avoid_: Image, picture (for these), asset
 
 **Hidden picture**:
