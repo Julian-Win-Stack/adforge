@@ -13,6 +13,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import product_shots
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
@@ -21,7 +22,7 @@ from jobs.body_measure import Measured
 from jobs.models import ProducedItem, Product
 
 from .conftest import LOOK_WRITTEN, HeldSteps, recorded
-from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
+from .test_draw_product_shots import drawn, shots, six_scenes, touched  # noqa: F401
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
@@ -98,6 +99,7 @@ def sized(fake_model: FakeModel) -> None:
     fake_model.draws(DRAW_PURPOSE, disc_at(MIDDLE))
     fake_model.draws("make_end_picture", disc_at(MIDDLE))
     fake_model.draws("draw_product_shot", disc_at(MIDDLE))
+    fake_model.draws("draw_product_shot_add", disc_at(MIDDLE))
 
 
 def drawn_start(
@@ -303,12 +305,15 @@ def test_a_product_shot_drawn_too_big_next_to_a_person_is_shrunk(
 ) -> None:
     fake_model.respond(body_measure.PURPOSE, wearer(TWICE))
 
-    drawn(fake_model, say, steps, shots(1))
+    drawn(fake_model, say, steps, touched("A hand holds the mug by its handle."))
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     [shot_call] = ModelCall.objects.filter(purpose="draw_product_shot")
-    assert isinstance(shot_call.output, dict)
-    assert picture.file != shot_call.output["file"]
+    [added] = ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE)
+    assert isinstance(shot_call.output, dict) and isinstance(added.output, dict)
+    assert picture.file not in (shot_call.output["file"], added.output["file"])
+    # Sized after the add call: the kept request holds both calls' words.
+    assert product_shots.THEN_EDITED in picture.text
     record = body_size(picture)
     assert record is not None and record["s_done"] == 0.6
     line = f"In this picture {true_size.resized_line(2.0, 0.5 / true_size.WARP_LEAST, BESIDE)}."

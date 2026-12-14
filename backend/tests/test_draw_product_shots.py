@@ -16,6 +16,7 @@ from agents.models import ToolCall
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
+from agents.scene_agent import page_views
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway import catalog
@@ -238,6 +239,32 @@ def test_call_one_sends_the_product_photos_then_the_owners_photo_with_no_panel_b
     assert side in {photo["file"] for photo in sent_record(starting_pictures()[1])["photos"]}
 
 
+@pytest.mark.parametrize(("most", "drawn_ok"), [(2, True), (1, False)])
+@pytest.mark.usefixtures("six_scenes")
+def test_the_reference_limit_counts_no_panel(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+    most: int,
+    drawn_ok: bool,
+) -> None:
+    """One product photo and the owner's photo are two references: at a limit of two they fit
+    (with the panel they were three), at one the call is refused with the line."""
+    monkeypatch.setattr(page_views, "MOST_PICTURES", most)
+    Scene.objects.filter(number=1).update(scene_pictures=[{"number": 2, "for": "content"}])
+    drawn(fake_model, say, steps, shots(1))
+
+    if drawn_ok:
+        assert sorted(starting_pictures()) == [1]
+        return
+    assert not handoffs(product_shots.SHOT_PURPOSE)
+    assert (
+        "The picture model takes at most 1 reference photos"
+        in (results_of("draw_product_shots")[-1])
+    )
+
+
 @pytest.mark.usefixtures("six_scenes")
 def test_six_shots_are_one_group_each_drawn_on_its_own(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
@@ -254,7 +281,21 @@ def test_six_shots_are_one_group_each_drawn_on_its_own(
 
 @pytest.mark.parametrize(
     "words",
-    ["nothing", "Nothing.", "  NONE ", "no", "N/A", "Nothing touches it.", "nothing on it", ""],
+    [
+        '"nothing"',
+        "'Nothing.'",
+        "\u201cnone\u201d.",
+        "\u2018n/a.\u2019",
+        '"Nothing touches it".',
+        "nothing",
+        "Nothing.",
+        "  NONE ",
+        "no",
+        "N/A",
+        "Nothing touches it.",
+        "nothing on it",
+        "",
+    ],
 )
 def test_nothing_on_the_product_makes_no_second_call(words: str) -> None:
     assert not product_shots.adds_on_product(words)
@@ -267,7 +308,7 @@ def test_anything_else_on_the_product_is_added(words: str) -> None:
     assert product_shots.adds_on_product(words)
 
 
-@pytest.mark.parametrize("words", ["Nothing.", "none", "N/A"])
+@pytest.mark.parametrize("words", ["Nothing.", "none", "N/A", '"nothing"'])
 @pytest.mark.usefixtures("six_scenes")
 def test_a_shot_with_nothing_on_the_product_is_drawn_in_one_call(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, words: str
@@ -413,7 +454,8 @@ def test_an_add_call_the_safety_filter_refuses_refuses_the_shot_and_is_asked_onc
     drawn(fake_model, say, steps, touched(HAND))
 
     [step] = SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL)
-    assert product_shots.SHOT_REFUSED in step.result
+    refused = product_shots.ADD_REFUSED.format(scene=1)
+    assert refused in step.result
     assert not starting_pictures()
     assert (
         "problem",
@@ -425,8 +467,9 @@ def test_an_add_call_the_safety_filter_refuses_refuses_the_shot_and_is_asked_onc
 
     # The step run again asks nothing again.
     SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.RUNNING)
-    with pytest.raises(Refused, match="safety filter"):
+    with pytest.raises(Refused) as again:
         product_shots.draw_shot(SceneStep.objects.get(pk=step.pk))
+    assert str(again.value) == refused
     assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
     assert len(handoffs(product_shots.ADD_PURPOSE)) == 1
 

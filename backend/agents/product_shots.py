@@ -52,6 +52,11 @@ ADD_PURPOSE = "draw_product_shot_add"
 SHOT_TOOL = one_agent_scenes.PRODUCT_SHOT_TOOL
 
 SHOT_REFUSED = "The picture model's safety filter refused these photos or this picture."
+ADD_REFUSED = (
+    "The picture model's safety filter refused to add what scene {scene}'s on_product names. "
+    "A redo adds the same on_product again. To add something else, draw the scene again in "
+    "shots with a new on_product."
+)
 EITHER = "Give either shots (draw new product shots) or redo (shots to draw again), not both."
 NAMED_TWICE = "Name each scene once."
 BLANK_PEOPLE = (
@@ -101,6 +106,9 @@ ADD_PHOTOS = 2
 # What on_product says when nothing touches the product, read stripped, lower-cased and
 # without one trailing full stop: no second call is made.
 NOTHING_ON = frozenset({"", "nothing", "none", "no", "n/a", "nothing touches it", "nothing on it"})
+# Stripped from both ends of on_product before it is read as "nothing": spaces and quotation
+# marks, straight and curly.
+ENDS = " \t\n\"'\u201c\u201d\u2018\u2019"
 # Saved between call 1's request and call 2's in the picture's saved request.
 THEN_EDITED = "--- then, as an edit of that picture ---"
 PIECE_PHOTO_LINE = "{line} It is the piece in library photo {number}."
@@ -344,9 +352,12 @@ def _start_shot(
 
 
 def adds_on_product(on_product: str) -> bool:
-    """Whether a shot's on_product names something to add to its bare picture."""
-    text = on_product.strip().lower()
-    return (text[:-1] if text.endswith(".") else text) not in NOTHING_ON
+    """Whether a shot's on_product names something to add to its bare picture: not when it
+    is one of NOTHING_ON, read without spaces and quotation marks at its ends, one trailing
+    full stop and capitals (the box itself writes "nothing" in quotation marks)."""
+    text = on_product.strip(ENDS)
+    text = (text[:-1] if text.endswith(".") else text).strip(ENDS)
+    return text.lower() not in NOTHING_ON
 
 
 def _product_photos(
@@ -463,9 +474,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         bare_key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
     else:
-        if call.model_calls.filter(
-            purpose=SHOT_PURPOSE, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
-        ).exists():
+        if _filter_refused(call, SHOT_PURPOSE):
             raise Refused(SHOT_REFUSED)
         if step.prompt:
             raise DrawRequestInterrupted
@@ -574,6 +583,14 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     )
 
 
+def _filter_refused(call: ToolCall, purpose: str) -> bool:
+    """Whether the safety filter already refused a `purpose` call of this shot: never asked
+    again."""
+    return call.model_calls.filter(
+        purpose=purpose, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
+    ).exists()
+
+
 def _add_on_product(
     step: SceneStep,
     scene: Scene,
@@ -595,10 +612,8 @@ def _add_on_product(
     )
     if done is not None and isinstance(done.output, dict):
         return str(done.output["file"]), str(done.handoff["prompt"])
-    if call.model_calls.filter(
-        purpose=ADD_PURPOSE, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
-    ).exists():
-        raise Refused(SHOT_REFUSED)
+    if _filter_refused(call, ADD_PURPOSE):
+        raise Refused(ADD_REFUSED.format(scene=scene.number))
     shown = photos[:ADD_PHOTOS]
     prompt = with_ad_look(
         scene.job,
@@ -627,5 +642,5 @@ def _add_on_product(
             notices.post_refused_by_the_filter(
                 scene.job, "the scene's bare picture", "nothing was added to the product"
             )
-            raise Refused(SHOT_REFUSED) from None
+            raise Refused(ADD_REFUSED.format(scene=scene.number)) from None
     return key, prompt

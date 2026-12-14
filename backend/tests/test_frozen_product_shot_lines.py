@@ -31,6 +31,11 @@ def test_the_refusals_read_as_approved() -> None:
         "Scene 2's on_product is empty. Write what touches, holds or lies on the product in "
         "this shot, or nothing."
     )
+    assert product_shots.ADD_REFUSED.format(scene=3) == (
+        "The picture model's safety filter refused to add what scene 3's on_product names. A "
+        "redo adds the same on_product again. To add something else, draw the scene again in "
+        "shots with a new on_product."
+    )
     assert product_shots.NO_WIDE.format(scenes="1, 3") == (
         "No one earlier draw_product_shots call holds scenes 1, 3. Redo only scenes drawn "
         "together, or draw them again with shots."
