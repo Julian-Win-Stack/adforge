@@ -43,7 +43,6 @@ from gateway.gateway import (
     make_music,
     relight_picture,
     see_in_picture,
-    segment_by_box,
     submit_broll_clip,
     take_turn,
     transcribe,
@@ -64,7 +63,6 @@ from gateway.types import (
     RelightFailed,
     Said,
     SeeFailed,
-    SegmentFailed,
     UpscaleFailed,
     Word,
 )
@@ -722,80 +720,6 @@ def test_a_look_whose_mask_cannot_be_fetched_is_still_billed(
 
     with use_model(fal), pytest.raises(SeeFailed):
         see_in_picture(job=None, purpose="see_in_picture", picture=sent, prompt="hand")
-
-    (made,) = ModelCall.objects.all()
-    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.005"))
-
-
-def test_a_thing_is_cut_from_a_photo_by_its_box_through_fal_and_its_masks_fetched(
-    httpserver: HTTPServer, fal: FalProvider
-) -> None:
-    sent = file_store.save("split-sent.jpg", b"the photo")
-    httpserver.expect_oneshot_request(
-        "/fal-ai/sam-3/image",
-        method="POST",
-        headers={"Authorization": "Key fal-test-key"},
-        json={
-            "image_url": "data:image/jpeg;base64," + base64.b64encode(b"the photo").decode(),
-            "box_prompts": [{"x_min": 1, "y_min": 2, "x_max": 30, "y_max": 40}],
-            "return_multiple_masks": False,
-            "apply_mask": False,
-        },
-    ).respond_with_json({"masks": [{"url": httpserver.url_for("/files/mask.png")}]})
-    httpserver.expect_oneshot_request("/files/mask.png", method="GET").respond_with_data(
-        b"a mask", content_type="image/png"
-    )
-
-    with use_model(fal):
-        masks = segment_by_box(
-            job=None, purpose="cut_thing_from_photo", picture=sent, box=(1, 2, 30, 40)
-        )
-
-    assert masks == [b"a mask"]
-    assert "Authorization" not in httpserver.log[-1][0].headers
-    (made,) = ModelCall.objects.all()
-    assert (made.provider, made.model) == ("fal", "fal-ai/sam-3/image")
-    assert made.cost_usd == Decimal("0.005")
-    httpserver.check_assertions()
-
-
-def test_a_cut_by_box_is_asked_once_even_when_fal_is_down(
-    httpserver: HTTPServer, fal: FalProvider
-) -> None:
-    sent = file_store.save("split-sent.jpg", b"the photo")
-    httpserver.expect_request("/fal-ai/sam-3/image").respond_with_data("busy", status=503)
-
-    with use_model(fal), pytest.raises(OutsideServiceDown):
-        segment_by_box(job=None, purpose="cut_thing_from_photo", picture=sent, box=(0, 0, 9, 9))
-
-    (made,) = ModelCall.objects.all()
-    assert (made.outcome, made.cost_usd) == ("failed", None)
-
-
-def test_a_cut_by_box_whose_mask_cannot_be_fetched_is_still_billed(
-    httpserver: HTTPServer, fal: FalProvider
-) -> None:
-    sent = file_store.save("split-sent.jpg", b"the photo")
-    httpserver.expect_oneshot_request("/fal-ai/sam-3/image").respond_with_json(
-        {"masks": [{"url": httpserver.url_for("/files/mask.png")}]}
-    )
-    httpserver.expect_request("/files/mask.png").respond_with_data("gone", status=404)
-
-    with use_model(fal), pytest.raises(SegmentFailed):
-        segment_by_box(job=None, purpose="cut_thing_from_photo", picture=sent, box=(0, 0, 9, 9))
-
-    (made,) = ModelCall.objects.all()
-    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.005"))
-
-
-def test_a_cut_by_box_answered_with_no_mask_is_a_failure_and_still_billed(
-    httpserver: HTTPServer, fal: FalProvider
-) -> None:
-    sent = file_store.save("split-sent.jpg", b"the photo")
-    httpserver.expect_oneshot_request("/fal-ai/sam-3/image").respond_with_json({"masks": []})
-
-    with use_model(fal), pytest.raises(SegmentFailed):
-        segment_by_box(job=None, purpose="cut_thing_from_photo", picture=sent, box=(0, 0, 9, 9))
 
     (made,) = ModelCall.objects.all()
     assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.005"))

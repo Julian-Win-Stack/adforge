@@ -149,14 +149,6 @@ class PhotoFit(BaseModel):
         f"{new_place_photo.MOST_TURN:g}): a box tilted in a hand, a board leaning. It turns "
         "only in the picture's plane: the product keeps the side the photo shows.",
     )
-    photo_pieces: list[str] = Field(
-        default_factory=list,
-        description="Only with real_product_in_scene: the letters of the photo's pieces this "
-        "shot pastes, from the photo list's 'Pieces:' (a photo of several separate things of "
-        "the product: two jars, a box and its lid). The pieces named are pasted together as "
-        "one cut-out, each where the photo has it. Empty: every piece of the product together, "
-        "as photographed. Props in the photo are never pasted.",
-    )
 
     def focus(self) -> tuple[int, int]:
         """The crop centre, moved inside 0-100."""
