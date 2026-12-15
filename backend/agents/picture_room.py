@@ -244,6 +244,9 @@ def places_left(
     ]
 
 
+_LABEL_MOST = PictureLeft._meta.get_field("label").max_length or 500
+
+
 def _save(
     session: Session, history: Sequence[Happened], rendered: Sequence[Happened], keys: list[str]
 ) -> None:
@@ -253,7 +256,8 @@ def _save(
         PictureLeft(
             session=session,
             source={kind: int(pk)},
-            label=picture.label,
+            # A label is only kept for reading by people; a long one must not stop the chat.
+            label=picture.label[:_LABEL_MOST],
             key=picture.key,
             again=drawings.get(picture.key) or _how_to_see_again(item),
         )

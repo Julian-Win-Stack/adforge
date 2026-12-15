@@ -395,3 +395,17 @@ def recorded_kinds(
     return [
         warning["kind"] for warning in notices.warnings_for(session) if warning["kind"] == kind.name
     ]
+
+
+def test_a_picture_with_a_label_longer_than_its_column_still_leaves(session: Session) -> None:
+    long = "Picture " + "x" * 600
+    item = ToolUse(
+        call_id="call_1",
+        tool="see",
+        arguments={},
+        result="Scene 1.",
+        pictures=[Shown(label=long, key="a")],
+        source_id="tool:1",
+    )
+    picture_room._save(session, [item], [item], ["a"])
+    assert PictureLeft.objects.get().label == long[:500]
