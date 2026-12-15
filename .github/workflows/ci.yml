@@ -114,6 +114,11 @@ jobs:
       # instead of each worker running every migration itself.
       - name: Start migrating the template database
         run: (uv run python manage.py migrate -v0 > migrate.log 2>&1; echo $? > migrate.exit) &
+      # uv sync leaves Python's compiled files (.pyc) unwritten, so every pytest worker would
+      # compile what it imports as it starts: about 40 s on 4 cores. Compiled here instead, while
+      # ffmpeg installs. A file that does not compile (a package's test data) is skipped.
+      - name: Start compiling Python files
+        run: (.venv/bin/python -m compileall -q -j 0 . > compile.log 2>&1; touch compile.done) &
       # The package files come from GitHub's cache: Ubuntu's mirror some days takes up to half
       # an hour to send them, and one slow shard holds up the whole run. The cache is kept per
       # runner image, since what an image already has decides which files the install needs.
@@ -166,9 +171,9 @@ jobs:
         with:
           path: ${{ steps.apt-files.outputs.folder }}
           key: ${{ steps.apt-files.outputs.key }}
-      - name: Finish migrating the template database
+      - name: Finish migrating the template database and compiling
         run: |
-          while [ ! -f migrate.exit ]; do sleep 1; done
+          while [ ! -f migrate.exit ] || [ ! -f compile.done ]; do sleep 1; done
           cat migrate.log
           exit "$(cat migrate.exit)"
       - uses: actions/download-artifact@v4
