@@ -1,3 +1,6 @@
+Superseded by ADR 0036 (Dec 14 2026): the refusal is removed and the facts are told.
+[ADR 0036](0036-paste-the-real-product-by-default.md)
+
 # An unpinned clip of a picture holding the shop's real product is refused
 
 Decided by Julian on Dec 11, 2026, as part of the go to build the real product in scenes.
