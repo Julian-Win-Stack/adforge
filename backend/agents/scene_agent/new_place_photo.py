@@ -563,12 +563,7 @@ def make(
     ):
         if laid.sharpens(asked_sharpen):
             try:
-                photo = sharpen.doubled(
-                    original.file,
-                    sharpen.telling(scene.job, scene.number, number),
-                    job=scene.job,
-                )
-                sharpened = True
+                photo, sharpened = sharpen.doubled(original.file), True
                 if (box := product_cut_out.saved_box(original.file)) is not None:
                     # The sharpened copy of a worn or held photo's cut keeps its box.
                     product_cut_out.remember_box(photo, box)

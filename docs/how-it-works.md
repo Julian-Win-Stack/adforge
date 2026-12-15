@@ -112,18 +112,14 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    2. **Not lined up tightly** (`jobs/paste_not_lined_up.py`): the best same-shape fit, then the outline, then the outline inside the box a vision check (the copy finder, `jobs/copy_finder.py`) gives; the copy's leftover beside the real product is covered with the surface around it.
    3. **Never lined up** (`jobs/paste_over_copy.py`): the copy is covered and the real product pasted over it as a **stand-in**, at the copy's place, angle and join with its strand.
    4. **Size** (`jobs/paste_size.py`): a vision check measures the person who wears or holds the product (`jobs/body_measure.py`); drawn too big, or too small, next to them, the picture is resized smoothly round the product with its chain, shadow and light (`jobs/true_size.py`). When a resize would bend a wall, neckline or border close by, the stand-in pastes it at its true size instead. A person who can't be measured leaves the size as drawn and nothing is said.
-   5. **Light** (`jobs/paste_relight.py`): one relight call (`fal-ai/nano-banana-pro/edit`); kept only when the product's outline and colour pass their tests, else the plain paste. On the product only the relight's broad brightness change is taken, so its print, fine detail and colour stay the shop photo's. A stand-in's covered surface is taken from the relight's redraw, so it never shows as a blur.
+   5. **Light** (`jobs/paste_relight.py`): one relight call; kept only when the product's outline and colour pass their tests, else the plain paste. On the product only the relight's broad brightness change is taken, so its print, fine detail and colour stay the shop photo's. A stand-in's covered surface is taken from the relight's redraw, so it never shows as a blur.
 
    The answer leads with which product the picture holds: the photo's own pixels, or the picture model's copy and why. Then come what was off and covered, what was done about size and light. The picture's ruling gets `real_product`, so it is filmed only pinned (see Film and decide). A picture is never lost: each failed step keeps what came before it, at worst the drawing as drawn, with a developer notice (`new_place_not_lined_up`, `new_place_stand_in`, `new_place_step_failed`, `person_measure_failed`, `new_place_relight_dropped`). An edit or end picture of a picture holding the real product gets it pasted again over the model's new copy, brought to the same true size; when that copy can't be found, the model's drawing is kept and the Producer is told the product is the model's copy and why (`agents/scene_agent/real_product_again.py`). Its closer cut pastes the real product again at its known place (`agents/scene_agent/close_frame.py:_pasted_again`). The whole flow is proven by the chat tests in `backend/tests/test_real_product_whole_flow.py`.
 
    Any other photo needs crop or extend in `method`. When the fitted frame holds fewer of the photo's own pixels
    across than the clip is wide (768), the fit is made in the background from a copy enlarged
-   twice by a sharpening model and the answer says sharpening
-   can lose some of the product's details. Recraft's crisp upscale (`fal-ai/recraft/upscale/crisp`,
-   through the gateway, purpose `sharpen_shop_photo`) makes the copy first, brought to exactly
-   twice the size, because it keeps small printed words right; when it fails, Real-ESRGAN x2plus
-   (BSD 3-Clause, on the CPU) makes it, with the developer notice `recraft_not_used`, and with no
-   `FAL_KEY` Real-ESRGAN makes it and nothing is said (`backend/jobs/sharpen.py`); its `sharpen` box (on by default) turns that off.
+   twice by a sharpening model (Real-ESRGAN x2plus, BSD 3-Clause) and the answer says sharpening
+   can lose some of the product's details; its `sharpen` box (on by default) turns that off.
    Photos below the line can still be drawing references. `edit_scene_picture`,
    `make_end_picture` and `show_close_frame` handle a single change, an exact ending and a
    previewed crop. A close crop of a small shop photo is cut from the same sharpened copy, and

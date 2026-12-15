@@ -12,11 +12,9 @@ import numpy as np
 import PIL.Image
 import pytest
 from django.db.models.signals import post_save
-from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from adforge.retry import OutsideServiceDown
 from agents import tasks
 from agents.models import ToolCall
 from agents.one_agent_pictures import UseShopPhoto
@@ -331,71 +329,6 @@ def test_a_plain_photo_narrower_than_where_it_is_laid_is_sharpened_first(
     assert form["sharpened"] is True
     # Counted on the original photo, before sharpening.
     assert form["own_pixels"] == 800
-
-
-RECRAFT_GREEN = np.array([20, 200, 40], np.int16)
-
-
-def _recrafted(pictures: Sequence[bytes]) -> bytes:
-    """Recraft's faked answer: the photo at three times its size (not the asked twice), its
-    printed product block turned RECRAFT_GREEN so a test can tell which copy was pasted."""
-    (photo,) = pictures
-    with PIL.Image.open(io.BytesIO(photo)) as opened_photo:
-        big = np.asarray(
-            opened_photo.convert("RGB").resize((opened_photo.width * 3, opened_photo.height * 3))
-        ).copy()
-    big[big.min(axis=2) < 235] = RECRAFT_GREEN
-    out = io.BytesIO()
-    PIL.Image.fromarray(big).save(out, format="PNG")
-    return out.getvalue()
-
-
-def test_a_small_plain_photo_is_sharpened_by_recraft_and_the_producer_reads_the_line(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    sharpening: StandInSharpening,
-    settings: Settings,
-    api: APIClient,
-) -> None:
-    settings.FAL_KEY = "fal-test-key"
-    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(800))
-    fake_model.draws(sharpen.RECRAFT_PURPOSE, _recrafted)
-
-    _, answer = made(producer, fake_model, place_and_light=PLACE)
-
-    assert len(fake_model.upscales_sent) == 1
-    assert sharpening.enlarged == []
-    # The pasted product is Recraft's copy: its printed block came back in RECRAFT_GREEN.
-    green = (np.abs(opened(starting_picture().file) - RECRAFT_GREEN).max(axis=2) < 8).sum()
-    assert green > 10_000
-    assert ModelCall.objects.filter(purpose=sharpen.RECRAFT_PURPOSE).count() == 1
-    assert sharpen.SHARPENED in answer
-    assert starting_picture().sent["form"]["sharpened"] is True  # type: ignore[index]
-    assert not recorded(api, producer.session_id, kind="recraft_not_used")
-
-
-def test_a_failed_recraft_still_makes_the_picture_and_is_recorded(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    sharpening: StandInSharpening,
-    settings: Settings,
-    api: APIClient,
-) -> None:
-    settings.FAL_KEY = "fal-test-key"
-    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(800))
-    fake_model.respond(sharpen.RECRAFT_PURPOSE, OutsideServiceDown("fal answered 503"))
-
-    _, answer = made(producer, fake_model, place_and_light=PLACE)
-
-    assert sharpening.enlarged == [(800, 800)]
-    assert sharpen.SHARPENED in answer
-    assert starting_picture().sent["form"]["sharpened"] is True  # type: ignore[index]
-    ((level, text),) = recorded(api, producer.session_id, kind="recraft_not_used")
-    assert level == "info"
-    assert text.startswith("Scene 1: library item 2 was sharpened by today's model, not Recraft: ")
-    assert "fal answered 503" in text
 
 
 def test_a_plain_photo_with_sharpening_off_keeps_its_own_pixels(

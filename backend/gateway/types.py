@@ -766,30 +766,3 @@ class PictureRelighter(Protocol):
     def relight(self, *, model: str, prompt: str, picture: bytes) -> bytes:
         """Return the picture `picture` relit as `prompt` says."""
         ...
-
-
-class UpscaleHandoff(Handoff):
-    """A picture to enlarge: its key in the file store."""
-
-    picture: str = Field(min_length=1)
-
-
-class UpscaleFailed(Exception):
-    """An enlargement ended without a picture the app can use: the service refused it under its
-    content policy, or the picture it made couldn't be fetched. `billable_units` is what it
-    billed, when it did."""
-
-    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
-        super().__init__(message)
-        self.billable_units = billable_units
-
-
-class PictureUpscaler(Protocol):
-    """Enlarges a picture. Raises OutsideServiceDown when the service can't be reached or
-    answers that it is busy or down."""
-
-    name: str
-
-    def upscale(self, *, model: str, picture: bytes, timeout: float) -> bytes:
-        """Return `picture` (PNG) enlarged, waiting at most `timeout` seconds for the answer."""
-        ...

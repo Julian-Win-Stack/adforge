@@ -15,7 +15,6 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from adforge.retry import OutsideServiceDown
 from agents.models import ToolCall
 from agents.scene_prompts import PUSH_IN
 from gateway.fake import FakeModel, turn
@@ -254,82 +253,6 @@ def test_a_shop_photo_with_400_to_599_own_pixels_starts_the_scene_from_its_sharp
     made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert made.sent is not None and made.sent["form"]["sharpened"] is True
     assert _middle(made.file) == SHARPENED_COLOUR
-
-
-RECRAFT_COLOUR = (20, 200, 40)
-
-
-def _recraft_answer(_: object) -> bytes:
-    """Recraft's faked answer: a picture of another size than twice, in RECRAFT_COLOUR."""
-    out = io.BytesIO()
-    PIL.Image.new("RGB", (1013, 1013), RECRAFT_COLOUR).save(out, format="PNG")
-    return out.getvalue()
-
-
-def test_a_fitted_shop_photo_starts_from_recrafts_copy(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    sharpening: StandInSharpening,
-    settings: Settings,
-    api: APIClient,
-) -> None:
-    settings.FAL_KEY = "fal-test-key"
-    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(500, 500, PHOTO_COLOUR))
-    fake_model.draws(sharpen.RECRAFT_PURPOSE, _recraft_answer)
-
-    answer = _fitted(producer, fake_model)
-
-    assert sharpening.enlarged == []
-    assert sharpen.SHARPENED in answer
-    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
-    assert _middle(made.file) == RECRAFT_COLOUR
-    assert not recorded(api, producer.session_id, kind="recraft_not_used")
-
-
-def test_a_fitted_shop_photo_with_recraft_failing_says_so_and_uses_todays_model(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    sharpening: StandInSharpening,
-    settings: Settings,
-    api: APIClient,
-) -> None:
-    settings.FAL_KEY = "fal-test-key"
-    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(500, 500, PHOTO_COLOUR))
-    sharpening.colour = SHARPENED_COLOUR
-    fake_model.respond(sharpen.RECRAFT_PURPOSE, OutsideServiceDown("fal answered 503"))
-
-    answer = _fitted(producer, fake_model)
-
-    assert sharpen.SHARPENED in answer
-    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
-    assert _middle(made.file) == SHARPENED_COLOUR
-    ((level, text),) = recorded(api, producer.session_id, kind="recraft_not_used")
-    assert level == "info"
-    assert text.startswith("Scene 1: library item 2 was sharpened by today's model, not Recraft: ")
-
-
-def test_a_close_frame_with_recraft_failing_says_so_and_uses_todays_model(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    sharpening: StandInSharpening,
-    settings: Settings,
-    api: APIClient,
-) -> None:
-    _starts_from_shop_photo(producer, fake_model, product_page_url, 896)
-    settings.FAL_KEY = "fal-test-key"
-    sharpening.colour = SHARPENED_COLOUR
-    fake_model.respond(sharpen.RECRAFT_PURPOSE, OutsideServiceDown("fal answered 503"))
-
-    _, close = _previewed(producer, fake_model, 2)
-
-    assert _middle(close.key) == SHARPENED_COLOUR
-    ((level, text),) = recorded(api, producer.session_id, kind="recraft_not_used")
-    assert level == "info"
-    assert text.startswith("Scene 1: library item 2 was sharpened by today's model, not Recraft: ")
-    assert "fal answered 503" in text
 
 
 def test_a_shop_photo_under_400_own_pixels_is_refused_with_its_count_and_the_line(
