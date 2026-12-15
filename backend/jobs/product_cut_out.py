@@ -150,14 +150,6 @@ def soft_mask(key: str) -> Pixels:
     return _kept_mask(name, lambda: run(_upright(key)))
 
 
-def remember_soft_mask(key: str, mask: Pixels) -> None:
-    """Keep `mask` as the cut-out model's soft mask of the photo at `key`, so `soft_mask` gives
-    it and the model never runs on that photo (a turned photo keeps its upright photo's
-    cut-out, turned with it). A mask already kept for the same content stands."""
-    name = f"cut-outs/{_model_name()}-{_sha24(file_store.read(key))}.png"
-    _kept_mask(name, lambda: np.asarray(mask, np.uint8))
-
-
 def soft_mask_in(
     key: str, box: Box, *, around: float = AROUND, margin: float = BOX_MARGIN
 ) -> Pixels:
@@ -289,6 +281,28 @@ def rigid(soft: Pixels, cut_edge: Pixels | None = None) -> Pixels:
         else:
             kept |= _thick_part(piece, touching)
     return _largest(kept) * 255
+
+
+def reaches_top_or_bottom(body: Pixels) -> bool:
+    """Whether the product's body reaches the photo's top or bottom edge: it is cut off there."""
+    rows = np.flatnonzero(body.any(axis=1))
+    return bool(len(rows)) and (rows[0] <= EDGE or rows[-1] >= body.shape[0] - 1 - EDGE)
+
+
+def reaches_cut_edge(key: str, body: Pixels) -> bool:
+    """For a photo with a remembered box: whether a thin part of the body lies where its
+    cut-out was cut off, so a strand stayed in the body. The product's own thick part may."""
+    box = saved_box(key)
+    if box is None or not body.any():
+        return False
+    height, width = body.shape
+    x0, y0, x1, y1 = _grown(box, BOX_MARGIN, width, height)
+    inner = np.zeros(body.shape, bool)
+    inner[y0 + EDGE : y1 - EDGE, x0 + EDGE : x1 - EDGE] = True
+    solid = (body > 0).astype(np.uint8)
+    core = cv2.morphologyEx(solid, cv2.MORPH_OPEN, _disk(_strand_size(solid)))
+    thin = (solid > 0) & ~(cv2.dilate(core, _disk(3)) > 0)
+    return bool((thin & ~inner).any())
 
 
 def laying_mask(key: str, soft: Pixels, body: Pixels) -> Pixels:

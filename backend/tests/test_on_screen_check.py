@@ -13,8 +13,13 @@ from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import ModelRequestFailed
 from jobs import ad_words, end_card_example, library, library_items, on_screen_check, words_page
-from jobs.models import Job, LibraryItem, ProducedItem
-from jobs.notices import ON_SCREEN_CHECK_FAILED, ON_SCREEN_FAILED_SHOWN
+from jobs.models import Job, LibraryItem, ProducedItem, SceneAgentRun
+from jobs.notices import (
+    ON_SCREEN_CHECK_FAILED,
+    ON_SCREEN_FAILED_SHOWN,
+    ON_SCREEN_OWNER_OVERRIDE,
+    ON_SCREEN_REFUSED,
+)
 from jobs.work import end_card_photo
 
 from .conftest import ScriptedProducer, handoffs, picture, recorded, results_of
@@ -114,6 +119,7 @@ def test_a_failing_picture_is_drawn_and_reported_before_a_passing_one_joins(
     assert stored.startswith("Stored the words page")
     assert len(drawn) == 2 and failing in drawn[0] and passing in drawn[1]
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
     ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_SHOWN.name)
     assert text.startswith("write_words_page: Drawn") and failing in text
 
@@ -152,10 +158,11 @@ def test_when_every_photo_fails_the_producer_may_show_one_or_make_a_clean_pictur
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failing_shop_photo_starts_a_scene_and_the_finding_is_told(
+def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
+    api: APIClient,
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
@@ -167,57 +174,52 @@ def test_a_failing_shop_photo_starts_a_scene_and_the_finding_is_told(
     producer.told(
         "Start the scene from the photo.",
         ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "extend"}),
-        "Fitting it.",
+        "I'll draw it instead.",
     )
 
     answer = results_of("use_shop_photo")[-1]
-    assert not answer.startswith("Refused:")
-    assert (
-        "The on-screen check found this about library photo 2, used as the shot itself: "
-        f"{BUYER_REASON}"
-    ) in answer
-
-
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_the_finding_is_told_also_when_the_owners_words_are_quoted(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    settings: Settings,
-) -> None:
-    settings.QUALITY_CHECKS = False
-    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
-    _answered(Job.objects.get(), 2, "no", BUYER_REASON)
-    ask = "Use photo 2 as the starting picture for scene 1."
-    use = {"scene": 1, "library_item": 2, "method": "extend", "owner_photo_quote": ask}
-
-    producer.told(ask, ("use_shop_photo", use), "Fitting it.")
-
-    answer = results_of("use_shop_photo")[-1]
-    assert not answer.startswith("Refused:")
-    assert f"used as the shot itself: {BUYER_REASON}" in answer
-
-
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failing_shop_photo_can_still_guide_a_drawing(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    settings: Settings,
-) -> None:
-    settings.QUALITY_CHECKS = False
-    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
-    job = Job.objects.get()
-    _answered(job, 2, "no", BUYER_REASON)
+    assert answer.startswith("Refused:") and BUYER_REASON in answer
+    assert "draw_scene_picture" in answer
+    assert not producer.steps.held
+    assert not Job.objects.get().scenes.get(number=1).steps.exists()
+    assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
+    assert recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
 
     producer.told(
-        "Draw the scene from photo 2.",
+        "Go ahead and draw it.",
         draw(picks=[{"library_item": 2, "take": "Use the shape and finish."}]),
         "The picture is being drawn.",
     )
     producer.steps.run_next()
     reference = job.product.library.get(number=2).file
     assert reference in handoffs("draw_scene_picture")[0]["pictures"]
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_the_owners_own_ask_starts_a_scene_from_a_failing_shop_photo(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
+    _answered(Job.objects.get(), 2, "no", BUYER_REASON)
+    use = {"scene": 1, "library_item": 2, "method": "extend"}
+    ask = "Use photo 2 as the starting picture for scene 1."
+
+    producer.told(
+        ask,
+        ("use_shop_photo", use | {"owner_photo_quote": "Use photo 2."}),
+        ("use_shop_photo", use | {"owner_photo_quote": ask}),
+        "Fitting it.",
+    )
+
+    refused, started = results_of("use_shop_photo")
+    assert refused.startswith("Refused:")
+    assert not started.startswith("Refused:")
+    assert recorded(api, producer.session_id, kind=ON_SCREEN_OWNER_OVERRIDE.name)
 
 
 @pytest.mark.real_words_page
@@ -263,6 +265,7 @@ def test_words_page_reports_a_script_font_and_failed_picture_in_the_same_answer(
     assert job.words_page is not None
     assert job.words_page["end_card_seconds"] == 4
     assert "Shop now" in job.words_page["text"]
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
 
 
 def test_the_page_reports_every_failing_picture_without_a_quote(

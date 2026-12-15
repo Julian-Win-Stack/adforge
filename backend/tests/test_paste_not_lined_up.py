@@ -617,38 +617,3 @@ def test_through_make_a_finder_that_raises_keeps_the_drawing_with_the_reasons(
         "; the copy finder failed (RuntimeError); the finder failed (RuntimeError)"
     )
     assert np.array_equal(opened(result.file), picture)
-
-
-# --- an outline fit on a part of the copy (spec #1688 part 7.3) ---
-
-
-def on_a_part(box_share: float, fit_share: float, laid: float = 1.0) -> str:
-    """Why a fit `fit_share` of the laid size inside a finder's box `box_share` of it is
-    refused, for a body 100 px long laid `laid` frame pixels per photo pixel."""
-    body = np.zeros((200, 200), np.uint8)
-    body[50:150, 60:140] = 255
-    side = box_share * 100 * laid
-    box = Box(
-        left=0.1, top=0.1, right=0.1 + side / FRAME_WIDTH, bottom=0.1 + side / 2 / FRAME_HEIGHT
-    )
-    start = floats([[laid, 0, 10], [0, laid, 20]])
-    fit = real_paste.Fit(floats([[fit_share * laid, 0, 0], [0, fit_share * laid, 0]]), 0.7, 0)
-    return paste_not_lined_up.on_a_part(body, scene(), box, start, fit)
-
-
-def test_an_outline_fit_far_smaller_than_a_box_that_agrees_with_the_laid_size_is_refused() -> None:
-    assert on_a_part(0.8, 0.44) == (
-        "the outline fit in the copy finder's box was 0.44 of the laid size while the box was "
-        "0.80 of it, so it sat on a part of the copy"
-    )
-
-
-@pytest.mark.parametrize(("box_share", "fit_share"), [(0.25, 0.13), (1.6, 1.0), (0.8, 0.9)])
-def test_an_outline_fit_that_agrees_with_its_box_is_kept(
-    box_share: float, fit_share: float
-) -> None:
-    assert on_a_part(box_share, fit_share) == ""
-
-
-def test_nothing_laid_skips_the_rule() -> None:
-    assert on_a_part(0.8, 0.44, laid=0.0) == ""

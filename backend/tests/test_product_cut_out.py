@@ -147,19 +147,39 @@ def test_in_a_boxed_cut_out_a_short_thin_part_reaching_the_cut_is_a_strand() -> 
     assert _box_of(product_cut_out.rigid(soft, edge))[1] >= 66
 
 
+# Checks on a body.
+
+
+def test_a_body_near_the_photos_top_or_bottom_reaches_it() -> None:
+    assert product_cut_out.reaches_top_or_bottom(_disk(_canvas(100, 100), (50, 41), 40))
+    assert product_cut_out.reaches_top_or_bottom(_disk(_canvas(100, 100), (50, 58), 40))
+    assert not product_cut_out.reaches_top_or_bottom(_disk(_canvas(100, 100), (50, 50), 40))
+    assert not product_cut_out.reaches_top_or_bottom(_canvas(100, 100))
+
+
+def test_a_thin_part_of_the_body_at_the_cut_is_a_strand_left_in_it() -> None:
+    blank = _photo(_canvas(400, 400))
+    product_cut_out.remember_box(blank, (0.375, 0.375, 0.625, 0.625))
+    # The kept area runs from 135 to 265 each way.
+    product = _disk(_canvas(400, 400), (200, 200), 40)
+    with_strand = product.copy()
+    with_strand[135:165, 199:202] = 255
+    thick_at_cut = _disk(_canvas(400, 400), (200, 180), 46)
+
+    assert product_cut_out.reaches_cut_edge(blank, with_strand)
+    assert not product_cut_out.reaches_cut_edge(blank, product)
+    assert not product_cut_out.reaches_cut_edge(blank, thick_at_cut)
+
+
+def test_a_photo_without_a_remembered_box_has_no_cut_to_reach() -> None:
+    body = _canvas(400, 400)
+    body[0:200, 199:202] = 255
+    body = _disk(body, (200, 200), 40)
+
+    assert not product_cut_out.reaches_cut_edge(_photo(_canvas(400, 400)), body)
+
+
 # Soft masks, made once per photo and kept.
-
-
-def test_a_remembered_soft_mask_is_the_photos_and_the_model_never_runs_on_it(
-    cut_out: StandInCutOut,
-) -> None:
-    photo = _photo(_canvas(400, 400))
-    mask = _disk(_canvas(400, 400), (200, 200), 40)
-
-    product_cut_out.remember_soft_mask(photo, mask)
-
-    assert np.array_equal(product_cut_out.soft_mask(photo), mask)
-    assert cut_out.sizes == []
 
 
 def test_a_photos_soft_mask_is_made_once_and_kept(cut_out: StandInCutOut) -> None:

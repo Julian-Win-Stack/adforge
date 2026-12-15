@@ -33,6 +33,7 @@ from . import (
 )
 from .loop import Refused, ToolResult
 from .models import ToolCall
+from .on_screen_gate import shop_photo_refusal
 from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture, new_place_photo
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
@@ -146,12 +147,11 @@ class UseShopPhoto(AdTool, PhotoFit):
         override = self._check_detail(call, scene, original, laid)
         if isinstance(override, Refused):
             return override
-        # The on-screen check never refuses a shop photo here (spec #1688 part 6.6): its
-        # finding on the library's own photo, not a cut of it, is told.
-        if told := new_place_photo.on_screen_line(
-            scene.job, library_photo, pasted=laid is not None
-        ):
-            changes.append(told)
+        # After the detail check, so a photo too small or unreadable is refused for that.
+        # The library's own photo, not a cut of it: the on-screen verdict is kept for that.
+        if not_on_screen := shop_photo_refusal(call, library_photo, self.owner_photo_quote, scene):
+            # Returned, not raised, so its notice is kept.
+            return Refused(not_on_screen)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
