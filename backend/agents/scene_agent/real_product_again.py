@@ -3,10 +3,10 @@
 An edit or an end picture is a new drawing the picture model makes from a starting picture: it
 redraws the whole frame, so a pasted real product becomes the model's copy again, and a clip
 pinned between a real first frame and a look-alike last frame morphs. So when the picture it is
-made from holds the shop's real product (a pasted picture, or a shop photo fitted to the frame,
-whatever else the photo shows), code finds the model's copy in the new drawing and pastes the
-real product over it again (`jobs/new_place.py:find_and_paste`). When that can't be done the
-model's drawing is kept and the Producer is told why.
+made from holds the shop's real product (a pasted picture, or a shop photo of the product alone
+fitted to the frame), code finds the model's copy in the new drawing and pastes the real product
+over it again (`jobs/new_place.py:find_and_paste`). When that can't be done the model's drawing
+is kept and the Producer is told why.
 """
 
 import io
@@ -14,7 +14,6 @@ import logging
 from dataclasses import dataclass
 from functools import partial
 
-import cv2
 import numpy as np
 import PIL.Image
 
@@ -36,14 +35,14 @@ FITTED = ("cropped", "extended")
 MOST_BODY_SHARE = 0.5
 NO_MOVE = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 
-NOT_HELD = "the picture it was made from holds no fitted shop photo"
+NOT_HELD = "the picture it was made from holds no shop photo of the product alone"
 NO_BODY = "the cut-out found no product in the fitted shop photo"
 TOO_BIG = (
     "the cut-out of the fitted shop photo covers more than half the frame, so it is not one product"
 )
 EDIT_COPY = (
-    "The product in this picture is now the picture model's copy, because code couldn't find it "
-    "to paste the real product again ({why})."
+    "The product in this edit is the picture model's copy: code couldn't find it to paste the "
+    "real product again ({why})."
 )
 END_COPY = (
     "The product in this end picture is the picture model's copy: code couldn't find it to "
@@ -65,20 +64,20 @@ class Pasted:
 
 
 def holds_real(picture: ProducedItem | None) -> bool:
-    """Whether `picture` holds the shop's real product: pasted by code, or a shop photo fitted
-    to the frame."""
+    """Whether `picture` holds the shop's real product: pasted by code, or a shop photo of the
+    product alone fitted to the frame."""
     return new_place_photo.holds_paste(picture) or holds_own_photo(picture)
 
 
 def holds_own_photo(picture: ProducedItem | None) -> bool:
-    """Whether `picture` is a shop photo still in the product's library, fitted to the frame by
-    crop or extend, whatever the library says about what else the photo shows."""
+    """Whether `picture` is a shop photo the library marks as the product alone, fitted to the
+    frame by crop or extend."""
     if picture is None:
         return False
     form = (picture.sent or {}).get("form") or {}
     if form.get("how") not in FITTED or form.get("real_photo") is None:
         return False
-    return picture.job.product.library.filter(number=form["real_photo"]).exists()
+    return picture.job.product.library.filter(number=form["real_photo"], alone="yes").exists()
 
 
 def paste_into(source: ProducedItem, key: str, name: str) -> Pasted | str:
@@ -169,25 +168,9 @@ def not_pasted(source: ProducedItem, name: str, why: str) -> str:
     return why
 
 
-def _every_thing(soft: np.ndarray, body: np.ndarray) -> np.ndarray:
-    """The body of every separate thing in a fitted shop photo (three jars on a ledge), not only
-    the biggest one `body` holds: each piece of the soft cut-out at least PIECE_SHARE of the
-    biggest is made solid on its own (its strands opened away) and joined to `body`. The photo
-    is fitted where it is, so the things keep their places and are found together."""
-    solid = (soft > product_cut_out.SOLID).astype(np.uint8)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(solid)
-    if count <= 2:
-        return body
-    areas = stats[1:, cv2.CC_STAT_AREA]
-    joined = body > 0
-    for piece in 1 + np.flatnonzero(areas >= product_cut_out.PIECE_SHARE * areas.max()):
-        joined |= product_cut_out.rigid(np.where(labels == piece, soft, 0).astype(soft.dtype)) > 0
-    return joined.astype(np.uint8) * 255
-
-
 def _own_photo_paste(source: ProducedItem) -> dict[str, object] | str:
-    """For a shop photo fitted to the frame: the picture itself as the photo to paste from, the
-    body of every separate thing in it as the cut-out model finds them, laid where it is (no
+    """For a shop photo of the product alone fitted to the frame: the picture itself as the
+    photo to paste from, its product's body as the cut-out model finds it, laid where it is (no
     move). Why not when it isn't such a picture, or its body is empty or too big to be one
     product."""
     if not holds_own_photo(source):
@@ -198,8 +181,7 @@ def _own_photo_paste(source: ProducedItem) -> dict[str, object] | str:
                 (FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS
             )
         key = real_photo.save_picture(frame, "fitted-before-edit.png")
-        soft, body = product_cut_out.body_of(key)
-        body = _every_thing(soft, body)
+        _, body = product_cut_out.body_of(key)
     except Exception as error:  # The model's drawing is kept, with the reason.
         logger.exception("The fitted shop photo's product could not be cut out")
         return f"the fitted shop photo's product could not be cut out ({type(error).__name__})"
