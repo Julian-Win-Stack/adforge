@@ -220,11 +220,7 @@ class FakeModel:
 
     def __init__(self) -> None:
         self._scripts: defaultdict[str, deque[Outcome]] = defaultdict(deque)
-        # What lies on a pasted product (jobs/hand_front.py): nothing, as `see` finds nothing,
-        # unless a test says.
-        self._unscripted: dict[str, Callable[[Any], dict[str, Any] | Turn]] = {
-            NAME_ON_PRODUCT: lambda _: {"product_box": [0, 0, 0, 0], "on_product": []}
-        }
+        self._unscripted: dict[str, Callable[[Any], dict[str, Any] | Turn]] = {}
         self._provider_scripts: dict[tuple[TextProvider, str], deque[Outcome]] = {}
         self._provider_unscripted: dict[
             tuple[TextProvider, str], Callable[[Any], dict[str, Any] | Turn]
@@ -654,10 +650,8 @@ RELIGHT = "relight_pasted_product"
 UPSCALE = "sharpen_shop_photo"
 # The purpose of cutting one thing out of a shop photo by its box (jobs/photo_pieces.py).
 CUT_THING = "cut_thing_from_photo"
-# The purpose of tracing what lies on the product, or hands, in a picture (jobs/hand_front.py).
+# The purpose of finding the product or hands in a picture (jobs/hand_front.py).
 SEE = "see_in_picture"
-# The purpose of naming what lies on a pasted product (jobs/hand_front.py).
-NAME_ON_PRODUCT = "name_things_on_product"
 
 
 # The colour of each clip made, in turn, so a test can see which clip plays where.

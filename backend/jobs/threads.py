@@ -25,17 +25,6 @@ def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
         connection.close()
 
 
-def each_in_its_thread[T, R](at_once: int, work: Callable[[T], R], items: Sequence[T]) -> list[R]:
-    """`work` on each of `items`, `at_once` at a time, in order: each in a thread of its own
-    with this one's context (so a gateway call is charged and paused as here) and its own
-    database connection, closed after."""
-    with ThreadPoolExecutor(at_once) as pool:
-        asked = [
-            pool.submit(copy_context().run, closing_its_connection, work, item) for item in items
-        ]
-        return [each.result() for each in asked]
-
-
 @contextmanager
 def page_photo_answers[Photo, Out](
     work: Callable[[Photo], Out], photos: Sequence[Photo]

@@ -1,20 +1,14 @@
-"""What lies on the pasted product stays as drawn, and a hand that holds it (spec #1688 parts
-8 and 17).
+"""What lies on the pasted product stays as drawn, and a hand that holds it (spec #1688 part 8).
 
 The picture model is faked by a drawing made here from the canvas it is sent: a smooth place
-around the canvas's own copy of the product (a busy print), with wool, a rim or a hand painted
-on. The wool is the print faded, so close to it that the paste alone would cover it. The vision
-model that names what lies on the product is faked at the gateway by `names` (nothing, unless a
-test says). SAM 3 is faked at the gateway by `seen`: it traces the wool where the picture is
-faintly busy, a hand by its flat colour, and for any other words marks some other object, far
-from the product. The hand fix's picture is faked by a drawing made from the pasted picture it is
-sent."""
+around the canvas's own copy of the product (a busy print), with a flat patch or a hand painted
+on. SAM 3 is faked at the gateway by `sees`: it sees the product where the picture is busy (the
+print) and a hand where the picture is a hand's flat colour. The hand fix's picture is faked by
+a drawing made from the pasted picture it is sent."""
 
 import io
-import logging
 from collections.abc import Sequence
 from decimal import Decimal
-from typing import Any
 
 import cv2
 import numpy as np
@@ -26,11 +20,10 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.pause import StoppedByPause
 from agents.scene_agent import new_place_photo
-from gateway import catalog
 from gateway.fake import SEE, FakeModel
 from gateway.models import ModelCall
 from jobs import hand_front, new_place, notices
-from jobs.models import ProducedItem
+from jobs.models import Job, ProducedItem
 
 from .conftest import ScriptedProducer, recorded
 from .test_real_product_in_scene import NECK, ON, in_chat, picture_of
@@ -47,55 +40,37 @@ from .test_use_shop_photo_new_place import made as made_alone
 RIM = (230, 40, 200)
 SKIN = (200, 150, 110)
 FIXED_HAND = (90, 60, 220)
-# A word of the print the hand fix's answer gets wrong.
-SLIP = (250, 20, 250)
-WOOL_WORDS = "green wool"
-NAME = hand_front.NAME_PURPOSE
 
 
 @pytest.fixture
 def looking(settings: Settings, fake_model: FakeModel) -> FakeModel:
-    """fal is set up, the relight is off (so the paste's pixels stay the photo's), SAM 3 traces
-    wool and hands by their colours, and the vision model names nothing on the product."""
+    """fal is set up, the relight is off (so the paste's pixels stay the photo's), and SAM 3
+    sees the busy print as the product and a hand's flat colour as a hand."""
     settings.FAL_KEY = "fal-test-key"
     settings.RELIGHT = False
     fake_model.sees(seen)
-    names(fake_model)
     return fake_model
-
-
-def names(fake_model: FakeModel, *named: str) -> None:
-    """The vision model names `named` on the product in every picture it is asked about."""
-    fake_model.answer_unscripted(NAME, lambda _: named_answer(*named))
-
-
-def named_answer(*named: str) -> dict[str, Any]:
-    return {
-        "product_box": [10, 10, 100, 100],
-        "on_product": [{"name": each, "box": [0, 0, 10, 10]} for each in named],
-    }
 
 
 def seen(picture: bytes, prompt: str) -> list[bytes]:
     pixels = decoded(picture).astype(np.float32)
     if prompt == hand_front.HAND:
-        near = np.zeros(pixels.shape[:2], bool)
-        for colour in (SKIN, FIXED_HAND):
-            near |= np.abs(pixels - np.array(colour)).max(axis=2) < 40
+        near = [np.abs(pixels - np.array(colour)).max(axis=2) < 40 for colour in (SKIN, FIXED_HAND)]
         # Whole hands only, not a print's stray pixels of the same colour.
-        mask = cv2.morphologyEx(near.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    elif prompt == WOOL_WORDS:
+        mask = cv2.morphologyEx(
+            (near[0] | near[1]).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)
+        ).astype(bool)
+    else:
         grey = pixels.mean(axis=2)
         mean = cv2.blur(grey, (7, 7))
         spread = np.sqrt(np.maximum(cv2.blur(grey * grey, (7, 7)) - mean * mean, 0))
-        # The faded print: busier than the smooth place, calmer than the full print.
-        faint = ((spread > 4) & (spread < 20)).astype(np.uint8)
-        mask = cv2.morphologyEx(faint, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8))
-    else:
-        # Some other object with that name, far from the product.
-        mask = np.zeros(pixels.shape[:2], np.uint8)
-        mask[20:120, 20:120] = 1
-    return [encoded(np.repeat((mask * 255)[..., None], 3, axis=2))] if mask.any() else []
+        # The full print is the product; a faded print laid on it is not.
+        mask = spread > 20
+    return (
+        [encoded(np.repeat((mask.astype(np.uint8) * 255)[..., None], 3, axis=2))]
+        if mask.any()
+        else []
+    )
 
 
 def decoded(content: bytes) -> np.ndarray:
@@ -117,22 +92,25 @@ def product_box(canvas: np.ndarray) -> tuple[int, int, int, int]:
 
 
 def painted(paint: str, drawn: list[np.ndarray] | None = None) -> object:
-    """The drawing around the canvas, with `paint` on the product: "wool" (its own print faded)
-    from its middle out past its right edge, and a fine grain on the rest of the copy, so the
-    copy is not the photo; a thin "rim" just inside its outline; or a "hand" (skin) reaching up
-    onto its bottom edge. Each drawing is kept in `drawn` when given."""
+    """The drawing around the canvas, with `paint` on the product: a "cloth" over its middle
+    (its own print faded, so close to it that the paste alone would cover it) and a fine
+    grain on the rest of the copy, so the copy is not the photo; a thin "rim" just inside its
+    outline; or a "hand" (skin) reaching up onto its bottom edge. Each drawing is kept in
+    `drawn` when given."""
 
     def draw(pictures: Sequence[bytes]) -> bytes:
         canvas = decoded(pictures[0])
         drawing = decoded(drawn_around(pictures[:1])).copy()
         left, top, right, bottom = product_box(canvas)
         middle_x, middle_y = (left + right) // 2, (top + bottom) // 2
-        if paint == "wool":
+        if paint == "cloth":
             copy = drawing[top:bottom, left:right].astype(np.int16)
             grain = np.random.default_rng(5).integers(-12, 13, size=copy.shape)
             drawing[top:bottom, left:right] = np.clip(copy + grain, 0, 255).astype(np.uint8)
-            wool = (slice(middle_y - 60, middle_y + 60), slice(middle_x - 60, right + 60))
-            drawing[wool] = (drawing[wool].astype(np.int16) // 3 + 80).astype(np.uint8)
+            under = drawing[middle_y - 60 : middle_y + 60, middle_x - 60 : middle_x + 60]
+            drawing[middle_y - 60 : middle_y + 60, middle_x - 60 : middle_x + 60] = (
+                under.astype(np.int16) // 3 + 80
+            ).astype(np.uint8)
         elif paint == "rim":
             inner = drawing[top + 9 : bottom - 9, left + 9 : right - 9].copy()
             drawing[top + 3 : bottom - 3, left + 3 : right - 3] = RIM
@@ -146,6 +124,11 @@ def painted(paint: str, drawn: list[np.ndarray] | None = None) -> object:
     return draw
 
 
+def cloth_spread(pixels: np.ndarray, middle_x: int, middle_y: int) -> float:
+    """How busy the picture is under the cloth's middle: the faded print, or the full one."""
+    return float(pixels[middle_y - 40 : middle_y + 40, middle_x - 40 : middle_x + 40].std())
+
+
 def body_box(picture: object) -> tuple[int, int, int, int]:
     form = picture.sent["form"]  # type: ignore[attr-defined]
     left, top, right, bottom = form["body_box"]
@@ -156,100 +139,49 @@ def purposes() -> list[str]:
     return list(ModelCall.objects.order_by("pk").values_list("purpose", flat=True))
 
 
-def wool_spread(pixels: np.ndarray, middle_x: int, middle_y: int) -> float:
-    """How busy the picture is under the wool's middle: the faded print, or the full one."""
-    return float(pixels[middle_y - 40 : middle_y + 40, middle_x - 40 : middle_x + 40].std())
-
-
-def is_colour(pixel: np.ndarray, colour: tuple[int, int, int]) -> bool:
-    return bool(np.abs(pixel.astype(np.int16) - np.array(colour)).max() < 30)
-
-
-# --- what lies on the product (17.1 to 17.4) ----------------------------------------------
+# --- what lies on the product (8.2, 8.3) -------------------------------------------------
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_what_the_vision_model_names_keeps_the_drawing_also_at_the_products_outline(
-    producer: ScriptedProducer,
-    looking: FakeModel,
-    product_page_url: str,
-    caplog: pytest.LogCaptureFixture,
+def test_what_lies_on_the_product_keeps_the_drawings_pixels_and_the_rest_is_the_photos(
+    producer: ScriptedProducer, looking: FakeModel, product_page_url: str
 ) -> None:
     plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
     drawn: list[np.ndarray] = []
-    looking.draws(new_place.PURPOSE, painted("wool", drawn))  # type: ignore[arg-type]
-    names(looking, WOOL_WORDS)
+    looking.draws(new_place.PURPOSE, painted("cloth", drawn))  # type: ignore[arg-type]
 
-    with caplog.at_level(logging.INFO, logger=new_place.__name__):
-        made_alone(producer, looking, place_and_light=PLACE)
+    made_alone(producer, looking, place_and_light=PLACE)
 
     picture = starting_picture()
     assert new_place_photo.holds_paste(picture)
     pixels = decoded(file_store.read(picture.file)).astype(np.int16)
     left, top, right, bottom = body_box(picture)
     middle_x, middle_y = (left + right) // 2, (top + bottom) // 2
+    # The cloth the drawing laid on the product is the drawing's faded print...
+    assert cloth_spread(pixels, middle_x, middle_y) < 25
     (drawing,) = drawn
-    # The wool the drawing laid on the product stays, also where it reaches the outline...
-    assert wool_spread(pixels, middle_x, middle_y) < 25
-    edge = (slice(middle_y - 30, middle_y + 30), slice(right - 12, right - 1))
-    assert np.abs(pixels[edge] - drawing[edge].astype(np.int16)).mean() < 3
+    cloth = (slice(middle_y - 40, middle_y + 40), slice(middle_x - 40, middle_x + 40))
+    assert np.abs(pixels[cloth] - drawing[cloth].astype(np.int16)).mean() < 3
     # ...and the product around it is the photo's print, not the grained copy put back.
     around = (slice(middle_y - 150, middle_y - 80), slice(middle_x - 150, middle_x + 150))
     assert pixels[around].std() > 40
     assert np.abs(pixels[around] - drawing[around].astype(np.int16)).mean() > 4
-    # Only the named thing is traced: never the product's name, and no hand (no people).
-    assert [prompt for prompt, _ in looking.looks_sent] == [WOOL_WORDS]
-    # One naming call, on the vision model, with the photo and the drawing at their sizes.
-    (call,) = ModelCall.objects.filter(purpose=NAME)
-    assert call.model == "gpt-6.2-sol"
-    assert call.tool_call is not None
-    (asked,) = [each for each in looking.asked if each.purpose == NAME]
-    assert asked.instructions == hand_front.NAME_INSTRUCTIONS
-    photo, shown = asked.images
-    assert (photo.label, shown.label) == ("Image 1", "Image 2")
-    assert photo.media_type == shown.media_type == "image/jpeg"
-    with PIL.Image.open(io.BytesIO(photo.data)) as opened:
-        assert opened.size == (1024, 1024)
-    with PIL.Image.open(io.BytesIO(shown.data)) as opened:
-        assert opened.size == (540, 960)
-    assert "named on the product: green wool" in caplog.text
+    # One look, for the product by its plain name only: the scene has no people.
+    (look,) = looking.looks_sent
+    assert look[0] == hand_front.plain_name(Job.objects.get().product.product_name)
+    assert purposes().count(hand_front.SEE_PURPOSE) == 1
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_two_named_things_are_traced_each_in_its_thread_and_kept_where_on_the_product(
+def test_the_products_own_rim_is_not_put_back_the_photos_pixels_reach_its_outline(
     producer: ScriptedProducer, looking: FakeModel, product_page_url: str
-) -> None:
-    plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
-    drawn: list[np.ndarray] = []
-    looking.draws(new_place.PURPOSE, painted("wool", drawn))  # type: ignore[arg-type]
-    # The cup is some other object far from the product: off the product, it is not put back.
-    names(looking, WOOL_WORDS, "cup")
-
-    made_alone(producer, looking, place_and_light=PLACE)
-
-    picture = starting_picture()
-    pixels = decoded(file_store.read(picture.file)).astype(np.int16)
-    left, top, right, bottom = body_box(picture)
-    assert wool_spread(pixels, (left + right) // 2, (top + bottom) // 2) < 25
-    assert sorted(prompt for prompt, _ in looking.looks_sent) == ["cup", WOOL_WORDS]
-    assert purposes().count(hand_front.SEE_PURPOSE) == 2
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_nothing_named_pastes_the_photo_up_to_the_outline_and_traces_nothing(
-    producer: ScriptedProducer,
-    looking: FakeModel,
-    product_page_url: str,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
     looking.draws(new_place.PURPOSE, painted("rim"))  # type: ignore[arg-type]
 
-    with caplog.at_level(logging.INFO, logger=new_place.__name__):
-        made_alone(producer, looking, place_and_light=PLACE)
+    made_alone(producer, looking, place_and_light=PLACE)
 
     picture = starting_picture()
     assert new_place_photo.holds_paste(picture)
@@ -258,14 +190,11 @@ def test_nothing_named_pastes_the_photo_up_to_the_outline_and_traces_nothing(
     middle_y = (top + bottom) // 2
     rim = pixels[middle_y - 100 : middle_y + 100, left + 5]
     assert (np.abs(rim - RIM).max(axis=1) > 60).mean() > 0.9
-    assert looking.looks_sent == []
-    assert purposes().count(NAME) == 1
-    assert "named on the product: nothing" in caplog.text
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failed_naming_call_still_pastes_the_picture_and_is_recorded(
+def test_a_failed_look_still_pastes_the_picture_and_is_recorded(
     producer: ScriptedProducer,
     looking: FakeModel,
     product_page_url: str,
@@ -273,38 +202,7 @@ def test_a_failed_naming_call_still_pastes_the_picture_and_is_recorded(
     session_id: str,
 ) -> None:
     plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
-    looking.draws(new_place.PURPOSE, painted("wool"))  # type: ignore[arg-type]
-    looking.respond(NAME, RuntimeError("vision is down"))
-
-    made_alone(producer, looking, place_and_light=PLACE)
-
-    picture = starting_picture()
-    assert new_place_photo.holds_paste(picture)
-    pixels = decoded(file_store.read(picture.file)).astype(np.int16)
-    left, top, right, bottom = body_box(picture)
-    # Taken as nothing lying on it: the photo's print is pasted over the wool.
-    assert wool_spread(pixels, (left + right) // 2, (top + bottom) // 2) > 40
-    assert looking.looks_sent == []
-    [(level, text)] = recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name)
-    assert level == "problem"
-    assert text == (
-        "Scene 1: code couldn't look for what lies on the pasted product (RuntimeError: "
-        "vision is down), so the paste went on as if nothing does."
-    )
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failed_tracing_call_still_pastes_the_picture_and_is_recorded(
-    producer: ScriptedProducer,
-    looking: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
-    looking.draws(new_place.PURPOSE, painted("wool"))  # type: ignore[arg-type]
-    names(looking, WOOL_WORDS)
+    looking.draws(new_place.PURPOSE, painted("cloth"))  # type: ignore[arg-type]
     looking.respond(SEE, RuntimeError("fal is down"))
 
     made_alone(producer, looking, place_and_light=PLACE)
@@ -313,14 +211,19 @@ def test_a_failed_tracing_call_still_pastes_the_picture_and_is_recorded(
     assert new_place_photo.holds_paste(picture)
     pixels = decoded(file_store.read(picture.file)).astype(np.int16)
     left, top, right, bottom = body_box(picture)
-    assert wool_spread(pixels, (left + right) // 2, (top + bottom) // 2) > 40
-    [(_, text)] = recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name)
-    assert "(RuntimeError: fal is down)" in text
+    # Taken as nothing lying on it: the photo's full print is pasted over the cloth.
+    assert cloth_spread(pixels, (left + right) // 2, (top + bottom) // 2) > 40
+    [(level, text)] = recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name)
+    assert level == "problem"
+    assert text == (
+        "Scene 1: code couldn't look for what lies on the pasted product (RuntimeError: fal is "
+        "down), so the paste went on as if nothing does."
+    )
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failed_naming_call_in_a_scene_with_people_still_keeps_the_drawn_hand(
+def test_a_failed_look_in_a_scene_with_people_is_not_asked_again_for_the_hands(
     producer: ScriptedProducer,
     looking: FakeModel,
     product_page_url: str,
@@ -329,45 +232,19 @@ def test_a_failed_naming_call_in_a_scene_with_people_still_keeps_the_drawn_hand(
 ) -> None:
     in_chat(producer, looking, product_page_url, plain_photo())
     looking.draws(new_place.PURPOSE, painted("hand"))  # type: ignore[arg-type]
-    looking.draws(hand_front.FIX_PURPOSE, product_redrawn)
-    looking.respond(NAME, RuntimeError("vision is down"))
-
-    made_in_scene(producer, looking, place_and_light=NECK, **ON)
-
-    picture = picture_of()
-    assert new_place_photo.holds_paste(picture)
-    pixels = decoded(file_store.read(picture.file)).astype(np.int16)
-    left, top, right, bottom = body_box(picture)
-    # The hand fix wasn't kept; the drawn hand on the product's bottom edge is put back.
-    assert is_colour(pixels[bottom - 15, (left + right) // 2], SKIN)
-    assert len(recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name)) == 1
-    assert len(recorded(api, session_id, kind=notices.HAND_FIX_NOT_KEPT.name)) == 1
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_fal_down_in_a_scene_with_people_is_recorded_once(
-    producer: ScriptedProducer,
-    looking: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    in_chat(producer, looking, product_page_url, plain_photo())
-    looking.draws(new_place.PURPOSE, painted("hand"))  # type: ignore[arg-type]
-    names(looking, "hand")
-    looking.respond(SEE, RuntimeError("fal is down"), RuntimeError("fal is down"))
+    looking.respond(SEE, RuntimeError("fal is down"))
 
     made_in_scene(producer, looking, place_and_light=NECK, **ON)
 
     assert new_place_photo.holds_paste(picture_of())
+    assert len(looking.looks_sent) == 1
     assert len(recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name)) == 1
     assert not ModelCall.objects.filter(purpose=hand_front.FIX_PURPOSE).exists()
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_with_no_fal_key_nothing_is_named_or_looked_for_and_nothing_said(
+def test_with_no_fal_key_nothing_is_looked_for_and_nothing_said(
     producer: ScriptedProducer,
     looking: FakeModel,
     product_page_url: str,
@@ -377,13 +254,12 @@ def test_with_no_fal_key_nothing_is_named_or_looked_for_and_nothing_said(
 ) -> None:
     settings.FAL_KEY = ""
     plain_photo_in_chat(producer, looking, product_page_url, plain_photo())
-    looking.draws(new_place.PURPOSE, painted("wool"))  # type: ignore[arg-type]
+    looking.draws(new_place.PURPOSE, painted("cloth"))  # type: ignore[arg-type]
 
     made_alone(producer, looking, place_and_light=PLACE)
 
     assert new_place_photo.holds_paste(starting_picture())
     assert looking.looks_sent == []
-    assert NAME not in purposes()
     assert recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name) == []
 
 
@@ -439,9 +315,8 @@ def test_a_hand_at_the_product_is_redrawn_and_the_photos_product_laid_back(
         > 20
     )
     assert recorded(api, session_id, kind=notices.HAND_FIX_NOT_KEPT.name) == []
-    # The drawing is named and looked in for hands, the answer the same again.
-    assert purposes().count(NAME) == 2
-    assert [prompt for prompt, _ in looking.looks_sent] == ["hand", "hand"]
+    # The drawing is looked in for the product and for hands, the answer for both again.
+    assert purposes().count(hand_front.SEE_PURPOSE) == 4
 
 
 @pytest.mark.django_db(transaction=True)
@@ -484,80 +359,9 @@ def test_a_scene_without_a_hand_at_the_product_asks_no_hand_fix(
     made_in_scene(producer, looking, place_and_light=NECK, **ON)
 
     assert new_place_photo.holds_paste(picture_of())
-    assert [prompt for prompt, _ in looking.looks_sent] == ["hand"]
+    name = hand_front.plain_name(Job.objects.get().product.product_name)
+    assert [prompt for prompt, _ in looking.looks_sent] == [name, "hand"]
     assert not ModelCall.objects.filter(purpose=hand_front.FIX_PURPOSE).exists()
-
-
-def print_slipped(pictures: Sequence[bytes]) -> bytes:
-    """The hand fix's answer with the hand redrawn and one word of the product's print redrawn
-    wrong: a small patch near the product's top, small enough that it still lines up."""
-    answer = decoded(hand_fixed(pictures)).copy()
-    hand = np.abs(answer.astype(np.int16) - np.array(FIXED_HAND)).max(axis=2) < 40
-    ys, xs = np.nonzero(hand)
-    middle_x = int(xs.mean())
-    top = int(ys.min()) - 120
-    answer[top : top + 30, middle_x - 20 : middle_x + 20] = SLIP
-    return encoded(answer)
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_hand_fix_that_redraws_the_print_keeps_the_hand_and_the_pasted_print(
-    producer: ScriptedProducer,
-    looking: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    in_chat(producer, looking, product_page_url, plain_photo())
-    looking.draws(new_place.PURPOSE, painted("hand"))  # type: ignore[arg-type]
-    looking.draws(hand_front.FIX_PURPOSE, print_slipped)
-    names(looking, "hand")
-
-    made_in_scene(producer, looking, place_and_light=NECK, **ON)
-
-    picture = picture_of()
-    assert recorded(api, session_id, kind=notices.HAND_FIX_NOT_KEPT.name) == []
-    pixels = decoded(file_store.read(picture.file)).astype(np.int16)
-    left, top, right, bottom = body_box(picture)
-    middle_x = (left + right) // 2
-    # The answer's hand...
-    assert is_colour(pixels[bottom + 120, middle_x], FIXED_HAND)
-    # ...and, everywhere else on the product, the pasted print: never the slipped word.
-    slip = np.abs(pixels - np.array(SLIP)).max(axis=2) < 40
-    assert not slip[top:bottom, left:right].any()
-    # The product's name is never asked; each picture is asked for "hand" once.
-    assert [prompt for prompt, _ in looking.looks_sent] == ["hand", "hand"]
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failed_naming_call_in_the_hand_fix_keeps_the_pasted_picture(
-    producer: ScriptedProducer,
-    looking: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    in_chat(producer, looking, product_page_url, plain_photo())
-    looking.draws(new_place.PURPOSE, painted("hand"))  # type: ignore[arg-type]
-    looking.draws(hand_front.FIX_PURPOSE, hand_fixed)
-    looking.respond(NAME, named_answer(), RuntimeError("vision is down"))
-
-    made_in_scene(producer, looking, place_and_light=NECK, **ON)
-
-    picture = picture_of()
-    pixels = decoded(file_store.read(picture.file)).astype(np.int16)
-    left, top, right, bottom = body_box(picture)
-    # The pasted picture stands: the drawn hand, not the answer's.
-    assert is_colour(pixels[bottom + 120, (left + right) // 2], SKIN)
-    [(level, text)] = recorded(api, session_id, kind=notices.HAND_FIX_NOT_KEPT.name)
-    assert level == "info"
-    assert text == (
-        "Scene 1: The hand fix wasn't kept, the pasted picture was: code couldn't look for "
-        "what lies on the product (RuntimeError: vision is down)"
-    )
-    assert recorded(api, session_id, kind=notices.ON_PRODUCT_NOT_SEEN.name) == []
 
 
 def shifted(pictures: Sequence[bytes]) -> bytes:
@@ -622,55 +426,22 @@ def test_a_pause_during_the_hand_fix_stops_the_step_and_is_not_recorded_as_a_fai
 # --- pure logic ----------------------------------------------------------------------------
 
 
-def test_the_names_are_cleaned_and_every_word_for_a_hand_becomes_hand() -> None:
-    long = "x" * 70
-    assert hand_front.clean_names(
-        ["Hands", "  green   wool ", "a hand", "", "left hand", "green wool", "FINGERS", long]
-    ) == ["hand", "green wool", "left hand", "x" * 60]
-
-
-@pytest.mark.django_db
-def test_no_names_trace_nothing(fake_model: FakeModel) -> None:
-    scene = np.zeros((100, 100, 3), np.uint8)
-    mask = hand_front.things_mask(None, scene, [])
-    assert mask.shape == (100, 100) and not mask.any()
-    assert fake_model.looks_sent == []
-
-
-@pytest.mark.django_db
-def test_the_named_things_are_traced_together_and_grown(fake_model: FakeModel) -> None:
-    def thing_at(prompt: str) -> list[bytes]:
-        mask = np.zeros((100, 100, 3), np.uint8)
-        left = 10 if prompt == "cup" else 60
-        mask[40:50, left : left + 10] = 255
-        return [encoded(mask)]
-
-    fake_model.sees(lambda _, prompt: thing_at(prompt))
-    scene = np.zeros((100, 100, 3), np.uint8)
-    mask = hand_front.things_mask(None, scene, ["cup", "cloth"])
-    assert mask[45, 15] == 255 and mask[45, 65] == 255
-    # Grown by 3 px each way (7 x 7), no more.
-    assert mask[37, 15] == 255 and mask[36, 15] == 0
-    assert sorted(prompt for prompt, _ in fake_model.looks_sent) == ["cloth", "cup"]
-
-
-@pytest.mark.django_db
-def test_a_trace_that_fails_keeps_the_others_and_none_is_asked_again(
-    fake_model: FakeModel,
-) -> None:
-    def thing(_: bytes, prompt: str) -> list[bytes]:
-        if prompt == "cup":
-            raise RuntimeError("fal is down")
-        return [encoded(np.full((100, 100, 3), 255, np.uint8))]
-
-    fake_model.sees(thing)
-    scene = np.zeros((100, 100, 3), np.uint8)
-    seen: dict[str, np.ndarray] = {}
-    with pytest.raises(RuntimeError, match="fal is down"):
-        hand_front.things_mask(None, scene, ["hand", "cup"], seen)
-    assert list(seen) == ["hand"]
-    hand_front.hand_at_product(None, scene, square_place(100, 40), seen)
-    assert [prompt for prompt, _ in fake_model.looks_sent] == ["hand", "cup"]
+@pytest.mark.parametrize(
+    ("name", "plain"),
+    [
+        ("Chili Crisp — Extra Hot", "Chili Crisp"),
+        ("Chili Crisp – Extra Hot", "Chili Crisp"),
+        ("Chili Crisp - Extra Hot", "Chili Crisp"),
+        ("Chili Crisp | Shop", "Chili Crisp"),
+        ("Chili Crisp (8 oz)", "Chili Crisp"),
+        ("Chili Crisp, 8 oz", "Chili Crisp"),
+        ("One two three four five six seven", "One two three four five"),
+        ("", "product"),
+        ("(8 oz)", "product"),
+    ],
+)
+def test_the_plain_name_is_cut_at_its_first_tail_and_five_words(name: str, plain: str) -> None:
+    assert hand_front.plain_name(name) == plain
 
 
 def square_place(size: int = 400, side: int = 200) -> np.ndarray:
@@ -678,6 +449,18 @@ def square_place(size: int = 400, side: int = 200) -> np.ndarray:
     start = (size - side) // 2
     place[start : start + side, start : start + side] = 255
     return place
+
+
+def test_inside_product_drops_a_ring_round_the_outline_and_keeps_a_blob_in_the_middle() -> None:
+    place = square_place()
+    ring = np.asarray(cv2.subtract(place, cv2.erode(place, np.ones((7, 7), np.uint8))), np.uint8)
+    assert hand_front.inside_product(ring, place) is None
+    blob = ring.copy()
+    blob[180:220, 180:220] = 255
+    kept = hand_front.inside_product(blob, place)
+    assert kept is not None
+    assert kept[200, 200] == 255
+    assert kept[100, 200] == 0
 
 
 @pytest.mark.django_db
@@ -699,17 +482,37 @@ def test_a_hand_within_reach_comes_to_the_product_and_one_far_off_does_not(
     assert hand_front.hand_at_product(None, scene, place) is None
 
 
-def test_the_three_purposes_are_in_the_catalogue_with_their_models_and_prices() -> None:
+@pytest.mark.django_db
+def test_what_lies_on_the_product_counts_from_half_a_percent_of_its_place(
+    fake_model: FakeModel,
+) -> None:
+    place = square_place(1000, 400)  # 160,000 px: 800 px is half a percent
+
+    def seen_but(side: int) -> list[bytes]:
+        mask = np.repeat(place[..., None], 3, axis=2).copy()
+        mask[500 : 500 + side, 500 : 500 + side] = 0
+        return [encoded(mask)]
+
+    scene = np.zeros((1000, 1000, 3), np.uint8)
+    fake_model.sees(lambda _, __: seen_but(20))  # 400 px
+    assert hand_front.covered_mask(None, scene, place, "jar") is None
+    fake_model.sees(lambda _, __: seen_but(40))  # 1,600 px
+    covered = hand_front.covered_mask(None, scene, place, "jar")
+    assert covered is not None and covered[520, 520] == 255
+    fake_model.sees(lambda _, __: [])
+    assert hand_front.covered_mask(None, scene, place, "jar") is None
+
+
+def test_the_two_new_purposes_are_in_the_catalogue_with_their_models_and_prices() -> None:
+    from gateway import catalog
+
     assert catalog.MODEL_FOR_PURPOSE[hand_front.SEE_PURPOSE] == "fal-ai/sam-3/image"
     assert catalog.MODEL_FOR_PURPOSE[hand_front.FIX_PURPOSE] == "gpt-image-2.5-sunburst"
-    assert catalog.MODEL_FOR_PURPOSE[NAME] == "gpt-6.2-sol"
-    assert catalog.MODEL_FOR_PURPOSE[NAME] != catalog.MODEL_FOR_PURPOSE["produce"]
-    assert catalog.cost_usd("gpt-6.2-sol", 1000, 100) > 0
     assert catalog.see_cost_usd("fal-ai/sam-3/image") == Decimal("0.005")
     assert catalog.SLOW_ANSWER_SECONDS[hand_front.SEE_PURPOSE] == 300
 
 
-def test_the_two_notice_kinds_are_for_the_developer() -> None:
+def test_the_two_new_notice_kinds_are_for_the_developer() -> None:
     assert notices.HAND_FIX_NOT_KEPT.name == "hand_fix_not_kept"
     assert not notices.HAND_FIX_NOT_KEPT.for_owner and not notices.HAND_FIX_NOT_KEPT.failure
     assert notices.ON_PRODUCT_NOT_SEEN.name == "on_product_not_seen"
