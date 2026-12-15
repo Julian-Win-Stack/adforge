@@ -559,7 +559,7 @@ def summarize_producer(
 
 
 def _log_producer_cache(session: Session, previous: ModelCall | None, call: ModelCall) -> None:
-    from agents.models import ProducerSummary
+    from agents.models import PictureLeft, ProducerSummary
     from chat.models import Message
     from jobs import notices
 
@@ -584,6 +584,12 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
             session=session,
             saved_at__gt=previous.created_at,
             saved_at__lte=call.created_at,
+        ).exists()
+        # Pictures that left for room change the conversation's start, as a summary does.
+        or PictureLeft.objects.filter(
+            session=session,
+            created_at__gt=previous.created_at,
+            created_at__lte=call.created_at,
         ).exists()
     ):
         return
@@ -2010,6 +2016,26 @@ def check_readable(image: Image) -> None:
 def _load(image: Image) -> LoadedImage:
     """Read an image, shrunk to fit what the model looks at. The stored file is unchanged."""
     return shrunk_image(image, file_store.read(image.key))
+
+
+# Each picture's size inside a request, by its key: a stored key never changes its bytes.
+_INLINE_SIZES_KEPT = 50_000
+_inline_sizes: OrderedDict[str, int] = OrderedDict()
+
+
+def inline_size(image: Image) -> int:
+    """How many bytes `image` takes inside a request that carries its pictures, as sent."""
+    with _shrunk_lock:
+        size = _inline_sizes.get(image.key)
+    if size is None:
+        from .anthropic_adapter import inline_size as sent_size
+
+        size = sent_size(_load(image))
+        with _shrunk_lock:
+            _inline_sizes[image.key] = size
+            while len(_inline_sizes) > _INLINE_SIZES_KEPT:
+                _inline_sizes.popitem(last=False)
+    return size
 
 
 # How many bytes of shrunk pictures each process keeps, newest used first. An agent is shown

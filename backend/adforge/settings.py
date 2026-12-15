@@ -222,6 +222,11 @@ PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS = int(
     os.environ.get("PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS", "800000")
 )
 PRODUCER_SUMMARY_SAFETY_PICTURES = int(os.environ.get("PRODUCER_SUMMARY_SAFETY_PICTURES", "500"))
+# Where pictures go inside the request (Bedrock, which refuses a request over 32 MB), the most
+# picture megabytes a Producer request carries, and how many are left once the oldest leave
+# (spec #1745).
+PRODUCER_PICTURES_MOST_MB = float(os.environ.get("PRODUCER_PICTURES_MOST_MB", "24"))
+PRODUCER_PICTURES_LEFT_MB = float(os.environ.get("PRODUCER_PICTURES_LEFT_MB", "12"))
 # How often a producer waiting on its model call looks whether the shop owner cut the turn
 # (agents/cut.py). Pause stops the wait within this many seconds.
 CUT_POLL_SECONDS = 0.5

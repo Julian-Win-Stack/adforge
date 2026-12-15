@@ -64,7 +64,15 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import card_words, cut, execution_boundary, fold, picture_budget, producer_history
+from . import (
+    card_words,
+    cut,
+    execution_boundary,
+    fold,
+    picture_budget,
+    picture_room,
+    producer_history,
+)
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall, step_agents
 
 logger = logging.getLogger(__name__)
@@ -710,6 +718,9 @@ def take_a_turn(
         recovered = prepared.replayed
         summarized = prepared.summarized
         first_request = prepared.history
+        if prepared.made_room:
+            # A retry without a refused picture is sent without the thinking too.
+            conversation = picture_room.without_thinking(conversation)
     # A picture shown twice is one picture.
     shown = list(
         dict.fromkeys(

@@ -613,6 +613,16 @@ def _inline_pictures(
     return sources
 
 
+def sends_pictures_inline() -> bool:
+    """Whether Claude's requests carry every picture inside them (Bedrock), not by file."""
+    return _on_bedrock()
+
+
+def inline_size(image: LoadedImage) -> int:
+    """How many bytes `image` takes inside a request, as it is sent."""
+    return len(_as_jpeg(image))
+
+
 def _as_jpeg(image: LoadedImage) -> str:
     """The picture as base64 JPEG at the same size: a JPEG as it is, anything else at quality
     90, transparency on white. The same picture gives the same bytes on every turn, so
