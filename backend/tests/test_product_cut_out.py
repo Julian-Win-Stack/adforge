@@ -628,3 +628,91 @@ def _sha24(key: str) -> str:
     import hashlib
 
     return hashlib.sha256(file_store.read(key)).hexdigest()[:24]
+
+
+# Opening and growing a mask with a big round kernel, done by counting (`_opened`, `_grown_by`).
+
+
+def _shapes(scale: float) -> Iterator[tuple[str, Pixels]]:
+    """0/1 masks like shop photos give: the shapes `rigid` meets, `scale` times a 3000 px photo."""
+
+    def at(value: float) -> int:
+        return max(1, round(value * scale))
+
+    def blank(height: float = 3000, width: float = 3000) -> Pixels:
+        return np.zeros((at(height), at(width)), np.uint8)
+
+    block = blank()
+    block[at(750) : at(2250), at(900) : at(2100)] = 1
+    yield "a block", block
+    pendant = blank()
+    cv2.circle(pendant, (at(1500), at(1900)), at(420), 1, -1)
+    for top in (1100, 1900):
+        cv2.line(pendant, (at(1500), at(1500)), (at(top), 0), 1, at(14))
+    yield "a pendant on a chain to the photo's edge", pendant
+    linked = blank()
+    cv2.circle(linked, (at(900), at(1500)), at(380), 1, -1)
+    cv2.circle(linked, (at(2100), at(1500)), at(340), 1, -1)
+    cv2.line(linked, (at(1280), at(1500)), (at(1760), at(1500)), 1, at(9))
+    yield "two parts joined by a thin link", linked
+    cut_off = blank()
+    cut_off[: at(2600), : at(1800)] = 1
+    cv2.line(cut_off, (at(1800), at(1300)), (at(2999), at(1300)), 1, at(21))
+    yield "a product cut off at two edges with a strap to a third", cut_off
+    bail = blank(2000, 1400)
+    cv2.ellipse(bail, (at(700), at(1200)), (at(330), at(520)), 20, 0, 360, 1, -1)
+    cv2.line(bail, (at(700), at(700)), (at(300), at(40)), 1, at(11))
+    cv2.circle(bail, (at(705), at(690)), at(46), 1, at(9))
+    yield "a boxed cut-out with a bail", bail
+    rng = np.random.default_rng(7)
+    blobs = blank(1600, 1600)
+    for _ in range(40):
+        centre = tuple(at(int(v)) for v in rng.integers(100, 1500, 2))
+        cv2.circle(blobs, centre, at(int(rng.integers(8, 160))), 1, -1)
+    for _ in range(25):
+        ends = [tuple(at(int(v)) for v in rng.integers(0, 1600, 2)) for _ in range(2)]
+        cv2.line(blobs, ends[0], ends[1], 1, at(int(rng.integers(3, 15))))
+    yield "random blobs and lines", blobs
+    small = blank(4000, 3000)
+    cv2.circle(small, (at(1500), at(2000)), at(300), 1, -1)
+    cv2.line(small, (at(1500), at(1700)), (at(1500), at(200)), 1, at(10))
+    yield "a small product in a tall photo", small
+    yield "a mask filling the photo", np.ones((at(600), at(900)), np.uint8)
+    yield "an empty mask", blank(600, 900)
+
+
+@pytest.mark.parametrize("size", [15, 51, 75, 151])
+def test_a_big_round_kernel_opens_and_grows_a_mask_exactly_as_opencv_does(size: int) -> None:
+    disk = product_cut_out._disk(size)
+    for name, mask in _shapes(0.15):
+        want_open = cv2.morphologyEx(mask, cv2.MORPH_OPEN, disk)
+        want_grown = cv2.dilate(mask, disk)
+        got_open = product_cut_out._opened(mask, disk)
+        got_grown = product_cut_out._grown_by(mask, disk)
+        assert got_open.dtype == np.uint8 and got_grown.dtype == np.uint8, name
+        assert np.array_equal(got_open, want_open), name
+        assert np.array_equal(got_grown, want_grown), name
+
+
+def test_the_kernel_a_5000_px_product_gives_still_counts_its_points_exactly() -> None:
+    """The counts are whole numbers to well within the 0.5 the open and the grow cut at, for the
+    biggest kernel a real photo gives: STRAND_SHARE of a product 5,000 px wide."""
+    size = round(5000 * product_cut_out.STRAND_SHARE) | 1
+    disk = product_cut_out._disk(size)
+    rng = np.random.default_rng(3)
+    mask = (rng.random((1600, 1600)) < 0.5).astype(np.uint8)
+    mask[:800, :800] = 1
+    counts = product_cut_out._points_on(mask, disk)
+    assert np.abs(counts - np.round(counts)).max() < 0.01
+    assert round(float(counts.max())) <= int(disk.sum())
+
+
+def test_a_mask_opencv_must_open_itself_is_left_to_opencv() -> None:
+    """A small kernel, or a mask that isn't 0 or 1, takes OpenCV's own call."""
+    mask = np.zeros((60, 60), np.uint8)
+    mask[10:50, 10:50] = 255
+    for disk in (product_cut_out._disk(5), product_cut_out._disk(21)):
+        assert np.array_equal(
+            product_cut_out._opened(mask, disk), cv2.morphologyEx(mask, cv2.MORPH_OPEN, disk)
+        )
+        assert np.array_equal(product_cut_out._grown_by(mask, disk), cv2.dilate(mask, disk))
