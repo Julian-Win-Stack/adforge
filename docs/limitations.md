@@ -139,3 +139,4 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   tries and kept an already-correct product right in 2 of 2 tries. The rate of faults left
   by this fix on covered products in real ads is unknown. (Spec #1688 part 21, 2026-12-14.)
 
+
