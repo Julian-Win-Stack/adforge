@@ -681,7 +681,7 @@ def _shapes(scale: float) -> Iterator[tuple[str, Pixels]]:
     yield "an empty mask", blank(600, 900)
 
 
-@pytest.mark.parametrize("size", [15, 31, 75, 151])
+@pytest.mark.parametrize("size", [15, 51, 75, 151])
 def test_a_big_round_kernel_opens_and_grows_a_mask_exactly_as_opencv_does(size: int) -> None:
     disk = product_cut_out._disk(size)
     for name, mask in _shapes(0.15):
