@@ -2240,7 +2240,6 @@ class PlanCard(models.Model):
         "question's key. Null while the card is open.",
     )
     answered_at = models.DateTimeField(null=True, blank=True)
-    photo_list = models.TextField(blank=True, default="", db_default="")
     replaced_at = models.DateTimeField(
         null=True, blank=True, help_text="When a newer card replaced it; it then takes no answer."
     )

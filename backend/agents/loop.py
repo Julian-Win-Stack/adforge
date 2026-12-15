@@ -8,8 +8,8 @@ replaced by one that runs the loop again and carries on where the checkpoints sa
 
 import inspect
 import logging
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache, partial
@@ -413,31 +413,6 @@ def idle_since_its_copy_stopped(sessions: QuerySet[Session]) -> None:
     )
 
 
-@contextmanager
-def _gathering(agent: Agent, session: Session) -> Iterator[Session | None]:
-    """Keep the read mark and its conversation under the same session lock."""
-    from jobs import plan_photo_list
-
-    if not agent.keeps_read_mark:
-        yield None
-        return
-    while True:
-        with transaction.atomic():
-            locked = Session.objects.select_for_update().get(pk=session.pk)
-            cards = (
-                list(plan_photo_list.pending_cards(locked))
-                if agent.name == "producer" and locked.paused_at is None
-                else []
-            )
-            if not cards:
-                yield locked
-                return
-        # Gateway calls on the photo threads also write to the session. Release the lock
-        # before starting them, then check for any newly answered cards under the lock again.
-        for card in cards:
-            plan_photo_list.for_card(card)
-
-
 def _turns(
     agent: Agent,
     session: Session,
@@ -459,7 +434,12 @@ def _turns(
         )
     worked = bool(interrupted)
     while True:
-        with _gathering(agent, session) as locked:
+        with transaction.atomic() if agent.keeps_read_mark else nullcontext():
+            locked = (
+                Session.objects.select_for_update().get(pk=session.pk)
+                if agent.keeps_read_mark
+                else None
+            )
             # While the shop owner's pause holds, the agent takes no turn: it reads what came
             # meanwhile with their next message.
             if agent.pausable and paused(session):
@@ -2013,8 +1993,7 @@ def _as_given(
         # Imported here: the plan card's tool is built on this module.
         from .plan_card import for_producer
 
-        card_answer = for_producer(happened.answers_plan_card, prepare_photo_list=False)
-        text = f"{text}\n\n{card_answer}"
+        text = f"{text}\n\n{for_producer(happened.answers_plan_card)}"
     return Said(
         by="user" if happened.role == Message.Role.USER else "agent",
         source_id=f"message:{happened.pk}",

@@ -1,7 +1,7 @@
 """Work run in a thread of its own."""
 
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
 from typing import Any
@@ -30,14 +30,10 @@ def each_in_its_thread[T, R](at_once: int, work: Callable[[T], R], items: Sequen
     with this one's context (so a gateway call is charged and paused as here) and its own
     database connection, closed after."""
     with ThreadPoolExecutor(at_once) as pool:
-        return [each.result() for each in submit_in_threads(pool, work, items)]
-
-
-def submit_in_threads[T, R](
-    pool: ThreadPoolExecutor, work: Callable[[T], R], items: Sequence[T]
-) -> list[Future[R]]:
-    """Give each item its own context and database connection on the caller's pool."""
-    return [pool.submit(copy_context().run, closing_its_connection, work, item) for item in items]
+        asked = [
+            pool.submit(copy_context().run, closing_its_connection, work, item) for item in items
+        ]
+        return [each.result() for each in asked]
 
 
 @contextmanager
