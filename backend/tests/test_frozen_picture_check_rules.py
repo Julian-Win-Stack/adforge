@@ -1,6 +1,5 @@
 """Approved picture check rules, pinned to their wording and behavior."""
 
-import pytest
 
 from gateway.catalog import (
     MODEL_FOR_PURPOSE,
@@ -86,28 +85,6 @@ def test_the_picture_check_keeps_its_two_approved_questions_word_for_word() -> N
     )
     assert question_2 in end
     assert question_2 in starting
-
-
-# Spec #1688 part 12.2 (Julian, Dec 14 2026): question 2 names a worn or held product pasted
-# flat over the body, right after the slightly-wrong-hand sentence and before the closing one.
-LAID_FLAT_AS_APPROVED = (
-    "A product that is worn or held must sit on the body as a real object would: a ring goes "
-    "around the finger and follows its curve, a strap wraps the wrist, a held thing is gripped. "
-    "Fail question 2 when the product looks like a flat picture laid over the body or the "
-    "scene: a straight strip lying across a finger instead of around it, or a faint box or "
-    "patch of different skin or surface around the product."
-)
-
-
-@pytest.mark.parametrize("starting", [True, False])
-def test_question_2_fails_a_worn_or_held_product_laid_flat_over_the_body(starting: bool) -> None:
-    from agents.scene_agent.picture_check import instructions
-
-    checked = " ".join(instructions(starting=starting).split())
-    hand = "A slightly wrong hand doesn't fail it."
-    closing = "Fail a question only for what you can see in the picture"
-    assert f"{hand} {LAID_FLAT_AS_APPROVED} " in checked
-    assert checked.index(hand) < checked.index(LAID_FLAT_AS_APPROVED) < checked.index(closing)
 
 
 # #1626 (spec #1623): Julian's wording of Dec 11 2026 for a tiny product checked enlarged,

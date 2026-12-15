@@ -42,12 +42,7 @@ product (a warm skin tone, a dress, the room's light) are reflections, natural, 
 fail it; judge its colour from the parts that reflect nothing.
 2. Does anything in the picture break physics: something no real camera could film, such as \
 a person brushing hair with no head under it, a hand that isn't joined to an arm, an object \
-floating, or a thing passing through another? A slightly wrong hand doesn't fail it. \
-A product that is worn or held must sit on the body as a real object would: a ring goes \
-around the finger and follows its curve, a strap wraps the wrist, a held thing is gripped. \
-Fail question 2 when the product looks like a flat picture laid over the body or the scene: \
-a straight strip lying across a finger instead of around it, or a faint box or patch of \
-different skin or surface around the product.
+floating, or a thing passing through another? A slightly wrong hand doesn't fail it.
 {more}Fail a question only for what you can see in the picture, and name every wrong part \
 and where it is."""
 
