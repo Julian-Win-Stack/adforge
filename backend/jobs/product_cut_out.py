@@ -55,8 +55,8 @@ SOLID = 127
 # A part thinner than this share of the product's thickest part is a chain, cord or strap.
 STRAND_SHARE = 0.25
 # A round kernel this wide or wider opens and grows a mask by counting (`_opened`); below it
-# OpenCV's own morphology is as fast.
-BIG_KERNEL = 15
+# OpenCV's own morphology is faster (measured on a 3,000 px mask, 4 cores).
+BIG_KERNEL = 51
 # Solid pieces smaller than this share of the largest are specks or a clasp.
 PIECE_SHARE = 0.1
 # When the body left once the strands are dropped is under this share of the whole cut-out,
