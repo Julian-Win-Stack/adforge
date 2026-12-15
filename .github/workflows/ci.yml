@@ -71,8 +71,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The whole suite, split by file into 24 shards on 24 machines, evened out by how long each
-  # file took on a recent run (tests/shards.py).
+  # The whole suite, split by file into shards (24 on a PR, 9 on main), each on its own machine,
+  # evened out by how long each file took on recent runs (tests/shards.py).
   backend-tests:
     needs: shard-seconds
     runs-on: ubuntu-24.04
@@ -82,7 +82,9 @@ jobs:
       fail-fast: false
       matrix:
         # The shard count is also in TEST_SHARD below and in the `backend` check: change all three.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        # A PR run takes 27 of the 40 machines GitHub Pro runs at once; a main run, which nobody
+        # waits on, takes 9 shards (12 jobs at most at once), so both fit side by side.
+        shard: ${{ fromJSON(github.event_name == 'push' && '[1, 2, 3, 4, 5, 6, 7, 8, 9]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]') }}
     defaults:
       run:
         working-directory: backend
@@ -191,7 +193,7 @@ jobs:
       # queued for a busy one.
       - run: uv run pytest -q -n auto --dist worksteal --junitxml=test-report.xml
         env:
-          TEST_SHARD: ${{ matrix.shard }}/24
+          TEST_SHARD: ${{ matrix.shard }}/${{ github.event_name == 'push' && 9 || 24 }}
           TEST_DB_TEMPLATE: adforge
       # Each test's seconds, kept a week: `python -m tests.shards` evens the shards out from them.
       - if: always()
@@ -214,10 +216,13 @@ jobs:
         with:
           pattern: test-report-*
           path: reports
-      # 24 shards that all split by the same seconds file, so every test file ran exactly once.
+      # Every shard (24 on a PR, 9 on main) split by the same seconds file, so every test file ran
+      # exactly once.
       - name: Every shard split the suite the same way
+        env:
+          SHARDS: ${{ github.event_name == 'push' && 9 || 24 }}
         run: |
-          test "$(ls reports/*/seconds-sha.txt | wc -l)" = 24
+          test "$(ls reports/*/seconds-sha.txt | wc -l)" = "$SHARDS"
           test "$(cat reports/*/seconds-sha.txt | sort -u | wc -l)" = 1
 
   # After a green main run: its shards' seconds become the split every later run starts from.
