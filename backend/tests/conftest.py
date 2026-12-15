@@ -601,6 +601,8 @@ def pytest_configure(config: pytest.Config) -> None:
 def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.MEDIA_ROOT = tmp_path / "media"
     settings.RETRY_DELAYS_SECONDS = [0, 0]
+    # A developer's own Bedrock key would send every Claude test to Bedrock.
+    settings.CLAUDE_BEDROCK_API_KEY = ""
     settings.CLIP_POLL_SECONDS = 0
     # Account pacing is exercised with real waits in test_service_limits.
     settings.OPENAI_PICTURES_PER_MINUTE = 600_000
