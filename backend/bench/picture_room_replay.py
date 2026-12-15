@@ -50,6 +50,7 @@ def replay(session: Session) -> Replay:
         assistant_starts=starts,
     )
     owner_photos = {photo.file for photo in messages.owner_photos(session).values()}
+    scene_of = picture_room.scenes_of_steps(session)
     report = Replay()
     sizes: dict[str, int] = {}
 
@@ -74,7 +75,12 @@ def replay(session: Session) -> Replay:
             report.biggest_without_mb, _weight(loop.first_pictures(request), weigh) / _MB
         )
         step = picture_room.choose_step(
-            request, rendered, seen=seen, owner_photos=owner_photos, weigh=weigh
+            request,
+            rendered,
+            seen=seen,
+            owner_photos=owner_photos,
+            weigh=weigh,
+            scene_of=scene_of,
         )
         if step is not None:
             leaving, places = step

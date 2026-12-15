@@ -2,9 +2,10 @@
 picture goes inside the request (Bedrock refuses one over 32 MB; spec #1745).
 
 The pictures of a request are weighed as they are sent. When the next request would carry
-more than `PRODUCER_PICTURES_MOST_MB`, the oldest pictures leave the conversation until at
-most `PRODUCER_PICTURES_LEFT_MB` is left: one big step, rarely, so Claude's cached prefix is
-written again once per step and the conversation stays word for word the same between steps.
+more than `PRODUCER_PICTURES_MOST_MB`, pictures leave the conversation in the order `choose`
+gives until at most `PRODUCER_PICTURES_LEFT_MB` is left: one big step, rarely, so Claude's
+cached prefix is written again once per step and the conversation stays word for word the
+same between steps.
 A picture leaves the places it had then (`PictureLeft`), each saying so in one line; shown
 again later, it is shown at its new place. The shop's photos and the answers the Producer is
 about to read never leave. Where pictures go by uploaded file, nothing leaves."""
@@ -22,6 +23,7 @@ from gateway.anthropic_adapter import sends_pictures_inline
 from gateway.models import ModelCall
 from gateway.types import Happened, Image, Said, Shown, StepFinished, Summary, ToolUse
 from jobs import notices
+from jobs.models import SceneStep
 
 from . import picture_budget
 from .models import PictureLeft
@@ -40,17 +42,33 @@ class Leaving:
     after: int
 
 
+# The order pictures leave in (spec #1745): pictures judged once to check a result, then
+# drawings a newer one of the same scene replaced, then other pictures, each group oldest first.
+# A scene's newest drawing leaves last, and only down to `PRODUCER_PICTURES_CURRENT_MB`.
+# "oldest" lets every picture that may leave go oldest first instead.
+STAYS, JUDGED_ONCE, REPLACED, OTHER, CURRENT = range(5)
+# Labels code gives a picture shown once to check a result: clip and ad frames, words-page
+# previews, end-card previews and close frames.
+_JUDGED_ONCE = re.compile(
+    r"Frames? at|Words page|words at|End card|Close frame|Whole starting picture", re.IGNORECASE
+)
+_DRAWING = re.compile(r"starting picture|end picture", re.IGNORECASE)
+
+
 def choose(
     conversation: Sequence[Happened],
     *,
     weigh: Callable[[Shown], int],
     most: int,
     down_to: int,
-    stays: Callable[[Happened, Shown], bool],
+    current_down_to: int,
+    group: Callable[[Happened, Shown], int],
 ) -> Leaving | None:
     """Which pictures of `conversation`, a request as it would be sent, leave so that it
-    carries at most `most` picture bytes: none while it fits, otherwise the oldest that may
-    leave until at most `down_to` is left. A picture shown twice is weighed once."""
+    carries at most `most` picture bytes: none while it fits, otherwise group by group
+    (`group`; STAYS never leaves), oldest first in each, until at most `down_to` is left, and
+    CURRENT pictures only while more than `current_down_to` is left. A picture shown twice is
+    weighed once."""
     shown: dict[str, tuple[Happened, Shown]] = {}
     for item in conversation:
         for picture in item.pictures:
@@ -59,15 +77,17 @@ def choose(
     before = sum(weights.values())
     if before <= most:
         return None
+    groups = {key: group(item, picture) for key, (item, picture) in shown.items()}
     left = before
     keys: list[str] = []
-    for key, (item, picture) in shown.items():
-        if left <= down_to:
-            break
-        if stays(item, picture):
-            continue
-        keys.append(key)
-        left -= weights[key]
+    for leaving in (JUDGED_ONCE, REPLACED, OTHER, CURRENT):
+        floor = current_down_to if leaving == CURRENT else down_to
+        for key in shown:
+            if left <= floor:
+                break
+            if groups[key] == leaving:
+                keys.append(key)
+                left -= weights[key]
     return Leaving(keys, before, left) if keys else None
 
 
@@ -98,6 +118,7 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
         seen={picture["key"] for picture in previous},
         owner_photos=owner_photos,
         weigh=weigh,
+        scene_of=scenes_of_steps(session),
     )
     if step is None:
         return False
@@ -131,21 +152,42 @@ def choose_step(
     seen: set[str],
     owner_photos: set[str],
     weigh: Callable[[Shown], int],
+    scene_of: Callable[[Happened], object | None],
 ) -> tuple[Leaving, list[tuple[str, Shown]]] | None:
     """Which pictures leave `rendered`, the request about to be sent from `history`, when
     the previous request showed the pictures `seen`, and every place in `history` each leaves:
-    its later "already shown" places too, so they don't show it instead."""
+    its later "already shown" places too, so they don't show it instead. `scene_of` names the
+    scene a scene step's answer is about."""
     reading = {picture.key for item in rendered for picture in item.pictures} - seen
+    newest: dict[object, str] = {}
+    for item in history:
+        if (scene := scene_of(item)) is not None:
+            for picture in item.pictures:
+                if _DRAWING.search(picture.label) and not picture.label.startswith("Previous"):
+                    newest[scene] = picture.key
+    by_groups = settings.PRODUCER_PICTURES_LEAVE_ORDER != "oldest"
 
-    def stays(item: Happened, picture: Shown) -> bool:
-        return picture.key in reading or is_shop_photo(item, picture, owner_photos)
+    def group(item: Happened, picture: Shown) -> int:
+        if picture.key in reading or is_shop_photo(item, picture, owner_photos):
+            return STAYS
+        if not by_groups:
+            return OTHER
+        if _JUDGED_ONCE.search(picture.label):
+            return JUDGED_ONCE
+        scene = scene_of(item)
+        if scene is not None and newest.get(scene) == picture.key:
+            return CURRENT
+        if scene is not None and _DRAWING.search(picture.label):
+            return REPLACED
+        return OTHER
 
     leaving = choose(
         rendered,
         weigh=weigh,
         most=int(settings.PRODUCER_PICTURES_MOST_MB * _MB),
         down_to=int(settings.PRODUCER_PICTURES_LEFT_MB * _MB),
-        stays=stays,
+        current_down_to=int(settings.PRODUCER_PICTURES_CURRENT_MB * _MB),
+        group=group,
     )
     if leaving is None:
         return None
@@ -161,16 +203,29 @@ def choose_step(
     return leaving, places
 
 
+def scenes_of_steps(session: Session) -> Callable[[Happened], object | None]:
+    """The scene each of the session's scene step answers is about, as (ad, scene)."""
+    scenes = {
+        pk: (ad, scene)
+        for pk, ad, scene in SceneStep.objects.filter(scene__job__session=session).values_list(
+            "pk", "scene__job__number", "scene__number"
+        )
+    }
+
+    def scene_of(item: Happened) -> object | None:
+        if isinstance(item, StepFinished) and item.scene_step_id is not None:
+            return scenes.get(item.scene_step_id)
+        return None
+
+    return scene_of
+
+
 def is_shop_photo(item: Happened, picture: Shown, owner_photos: set[str]) -> bool:
-    """The shop's own photos: its library pages and the owner's photos. The Producer checks
-    every new scene against them."""
+    """The shop's photos, as a saved summary's note carries them: its library pages and the
+    owner's photos. The Producer checks every new scene against them."""
     from .producer_summary import _library_sheet_start
 
-    return (
-        picture.key in owner_photos
-        or _library_sheet_start(picture) is not None
-        or (isinstance(item, ToolUse) and item.tool in picture_budget.PAGE_TOOLS)
-    )
+    return picture.key in owner_photos or _library_sheet_start(picture) is not None
 
 
 def without_left(session: Session, history: Sequence[Happened]) -> list[Happened]:

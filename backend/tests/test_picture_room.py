@@ -37,14 +37,15 @@ def _keys(history: Sequence[Happened]) -> list[str]:
 
 
 def _choose(
-    history: Sequence[Happened], *, stays: frozenset[str] = frozenset()
+    history: Sequence[Happened], *, groups: dict[str, int] | None = None
 ) -> list[str] | None:
     leaving = picture_room.choose(
         history,
         weigh=lambda _: 4 * _MB,
         most=24 * _MB,
         down_to=12 * _MB,
-        stays=lambda _, picture: picture.key in stays,
+        current_down_to=18 * _MB,
+        group=lambda _, picture: (groups or {}).get(picture.key, picture_room.OTHER),
     )
     return leaving.keys if leaving is not None else None
 
@@ -61,7 +62,65 @@ def test_the_oldest_leave_down_to_the_lower_size() -> None:
 
 def test_a_picture_that_stays_is_skipped_and_a_repeat_weighs_once() -> None:
     history = [_see(1, "shop", "b"), _see(2, "c", "d", "b"), _see(3, "e", "f", "g")]
-    assert _choose(history, stays=frozenset({"shop"})) == ["b", "c", "d", "e"]
+    assert _choose(history, groups={"shop": picture_room.STAYS}) == ["b", "c", "d", "e"]
+
+
+def test_pictures_leave_by_group_and_a_current_drawing_only_down_to_its_line() -> None:
+    history = [_see(1, "draw1", "old1", "frame"), _see(2, "draw2", "other", "draw3")]
+    groups = {
+        "draw1": picture_room.CURRENT,
+        "draw2": picture_room.CURRENT,
+        "draw3": picture_room.CURRENT,
+        "old1": picture_room.REPLACED,
+        "frame": picture_room.JUDGED_ONCE,
+    }
+    # 6 pictures of 4 MB: 24 MB fits.
+    assert _choose(history, groups=groups) is None
+    history.append(_see(3, "draw4"))
+    groups["draw4"] = picture_room.STAYS
+    # 28 MB: the frame, then the replaced drawing, then the other picture leave. 16 MB is
+    # left, under the 18 MB line, so every current drawing stays.
+    assert _choose(history, groups=groups) == ["frame", "old1", "other"]
+    history.append(_see(4, "draw5", "draw6"))
+    groups |= {"draw5": picture_room.STAYS, "draw6": picture_room.STAYS}
+    # 36 MB: the three leave (24 MB), then current drawings oldest first down to 18 MB.
+    assert _choose(history, groups=groups) == ["frame", "old1", "other", "draw1", "draw2"]
+
+
+def test_a_scenes_newest_drawing_is_current_and_its_older_ones_replaced(
+    settings: Settings,
+) -> None:
+    settings.PRODUCER_PICTURES_MOST_MB = 8
+    settings.PRODUCER_PICTURES_LEFT_MB = 4
+    settings.PRODUCER_PICTURES_CURRENT_MB = 6
+
+    def step(pk: int, label: str) -> StepFinished:
+        return StepFinished(
+            text="[System note] Drawn.",
+            pictures=[Shown(label=label, key=f"k{pk}")],
+            scene_step_id=pk,
+            source_id=f"step:{pk}",
+        )
+
+    history: list[Happened] = [
+        step(1, "Starting picture 1"),
+        step(2, "Starting picture 2"),
+        step(3, "Try 1, new clip, Frames at 0 s, 1 s, left to right"),
+        step(4, "Starting picture 3"),
+    ]
+    chosen = picture_room.choose_step(
+        history,
+        history,
+        seen={"k1", "k2", "k3", "k4"},
+        owner_photos=set(),
+        weigh=lambda _: 3 * _MB,
+        scene_of=lambda item: {1: "a", 2: "a", 3: "a", 4: "b"}.get(
+            getattr(item, "scene_step_id", 0) or 0
+        ),
+    )
+    assert chosen is not None
+    # The clip frames, then scene a's replaced first drawing; its newest stays at 6 MB.
+    assert chosen[0].keys == ["k3", "k1"]
 
 
 @pytest.fixture
