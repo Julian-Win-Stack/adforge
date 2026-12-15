@@ -125,6 +125,7 @@ def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Ite
         client.beta.messages.create(**kwargs)
     )
     settings.CLAUDE_API_KEY = "test-key"
+    settings.CLAUDE_BEDROCK_API_KEY = ""
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
     gateway._anthropic.cache_clear()
     yield client

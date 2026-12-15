@@ -867,6 +867,7 @@ def install_transport(
 ) -> None:
     sdk = anthropic.Anthropic
     settings.CLAUDE_API_KEY = "app-key"
+    settings.CLAUDE_BEDROCK_API_KEY = ""
     client = httpx2.Client(transport=httpx2.MockTransport(send))
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: sdk(http_client=client, **kwargs))
 
@@ -1169,3 +1170,77 @@ def test_a_summary_stream_that_reports_overload_is_a_passing_outage(
         AnthropicProvider().summarize(request([Said(by="user", text="Keep working.")]), "Summarize")
 
     assert len(sent) == 1
+
+
+def bedrock_transport(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    send: Callable[[httpx2.Request], httpx2.Response],
+) -> None:
+    sdk = anthropic.AnthropicBedrockMantle
+    settings.CLAUDE_API_KEY = ""
+    settings.CLAUDE_BEDROCK_API_KEY = "bedrock-key"
+    settings.CLAUDE_BEDROCK_REGION = "us-east-1"
+    client = httpx2.Client(transport=httpx2.MockTransport(send))
+    monkeypatch.setattr(
+        anthropic, "AnthropicBedrockMantle", lambda **kwargs: sdk(http_client=client, **kwargs)
+    )
+
+
+def test_with_a_bedrock_key_a_turn_goes_to_bedrock_with_its_pictures_inline(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    sent: list[httpx2.Request] = []
+
+    def send(sent_request: httpx2.Request) -> httpx2.Response:
+        sent.append(sent_request)
+        return httpx2.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=stream_reply("Seen.")
+        )
+
+    bedrock_transport(monkeypatch, settings, send)
+    photo = Shown(label="Shop photo", key="shop.png")
+    turn_request = replace(
+        request([Said(by="user", text="Look.", pictures=[photo])]),
+        images=(LoadedImage("Shop photo", "shop.png", "image/png", b"png-bytes"),),
+    )
+
+    AnthropicProvider().take_turn(turn_request)
+
+    [message] = sent
+    assert str(message.url) == "https://bedrock-mantle.us-east-1.api.aws/anthropic/v1/messages"
+    assert message.headers["authorization"] == "Bearer bedrock-key"
+    body = json.loads(message.content)
+    assert body["model"] == "anthropic.claude-opus-5-5"
+    image = next(
+        block
+        for block in body["messages"][0]["content"]
+        if isinstance(block, dict) and block.get("type") == "image"
+    )
+    assert image["source"] == {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "cG5nLWJ5dGVz",
+    }
+
+
+def test_with_a_bedrock_key_a_summary_goes_to_bedrock(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    from .test_producer_summary import _BLOCK
+
+    sent: list[httpx2.Request] = []
+
+    def send(sent_request: httpx2.Request) -> httpx2.Response:
+        sent.append(sent_request)
+        return httpx2.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=compaction_stream(_BLOCK)
+        )
+
+    bedrock_transport(monkeypatch, settings, send)
+
+    AnthropicProvider().summarize(request([Said(by="user", text="Keep working.")]), "Summarize")
+
+    [message] = sent
+    assert message.url.host == "bedrock-mantle.us-east-1.api.aws"
+    assert json.loads(message.content)["model"] == "anthropic.claude-opus-5-5"

@@ -21,7 +21,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def _sent(conversation: list[Happened]) -> list[dict[str, Any]]:
     messages, _ = anthropic_adapter._messages(
-        conversation, {picture.key: "" for item in conversation for picture in item.pictures}
+        conversation, {picture.key: {} for item in conversation for picture in item.pictures}
     )
     # Where the cache mark sits moves with the end; the words do not.
     for message in messages:

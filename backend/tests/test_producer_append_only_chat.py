@@ -242,8 +242,12 @@ def starts_a_tool_turn_without_thinking(added: Sequence[Happened]) -> bool:
 def as_sent(conversation: Sequence[Happened]) -> list[tuple[str, dict[str, Any]]]:
     """Each block of the messages Claude is sent for `conversation`, with its role, in order,
     without the cache marks that move to the end of each request."""
-    ids = {picture.key: f"file_{picture.key}" for item in conversation for picture in item.pictures}
-    messages, _ = anthropic_adapter._messages(conversation, ids)
+    sources = {
+        picture.key: {"type": "file", "file_id": f"file_{picture.key}"}
+        for item in conversation
+        for picture in item.pictures
+    }
+    messages, _ = anthropic_adapter._messages(conversation, sources)
     return [
         (message["role"], {key: value for key, value in block.items() if key != "cache_control"})
         for message in messages
