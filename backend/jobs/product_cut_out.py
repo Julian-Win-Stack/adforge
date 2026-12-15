@@ -54,6 +54,9 @@ THREADS = 2
 SOLID = 127
 # A part thinner than this share of the product's thickest part is a chain, cord or strap.
 STRAND_SHARE = 0.25
+# A round kernel this wide or wider opens and grows a mask by counting (`_opened`); below it
+# OpenCV's own morphology is faster (measured on a 3,000 px mask, 4 cores).
+BIG_KERNEL = 51
 # Solid pieces smaller than this share of the largest are specks or a clasp.
 PIECE_SHARE = 0.1
 # When the body left once the strands are dropped is under this share of the whole cut-out,
@@ -250,7 +253,7 @@ def rigid(soft: Pixels, cut_edge: Pixels | None = None) -> Pixels:
     if not solid.any():
         return solid
     disk = _disk(_strand_size(solid))
-    opened = cv2.morphologyEx(solid, cv2.MORPH_OPEN, disk)
+    opened = _opened(solid, disk)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
     if count <= 1:
         return _largest(solid) * 255
@@ -267,7 +270,7 @@ def rigid(soft: Pixels, cut_edge: Pixels | None = None) -> Pixels:
     ys, xs = np.nonzero(body)
     body_side = max(int(xs.max() - xs.min()), int(ys.max() - ys.min())) + 1
     # The body's own edge, which the opening rounded off, comes back from the cut-out.
-    kept = solid & np.asarray(cv2.dilate(body, disk), np.uint8)
+    kept = solid & _grown_by(body, disk)
     thin = solid & (1 - kept)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(thin)
     touching = np.asarray(cv2.dilate(kept, np.ones((3, 3), np.uint8)), np.uint8)
@@ -336,13 +339,13 @@ def product_only(lay: Pixels, body: Pixels) -> Pixels:
         area = int(piece.sum())
         if area > LONG * _width(piece) ** 2:
             continue
-        if int(cv2.morphologyEx(piece, cv2.MORPH_OPEN, disk).sum()) > BLOB_SHARE * area:
+        if int(_opened(piece, disk).sum()) > BLOB_SHARE * area:
             dropped |= piece
     if not dropped.any():
         return lay
     edge = _disk(2 * SOFT_EDGE + 1)
-    kept = cv2.dilate((solid & (1 - dropped)) | real, edge) > 0
-    gone = ((cv2.dilate(dropped, edge) > 0) & ~kept) | (dropped > 0)
+    kept = _grown_by((solid & (1 - dropped)) | real, edge) > 0
+    gone = ((_grown_by(dropped, edge) > 0) & ~kept) | (dropped > 0)
     return np.asarray(np.where(gone, 0, lay), np.uint8)
 
 
@@ -410,19 +413,17 @@ def _thick_part(strand: Pixels, body: Pixels) -> Pixels:
     """The part of a strand next to the body clearly thicker than the strand itself."""
     width = 3
     area = int(strand.sum())
-    while width < 101 and int(cv2.morphologyEx(strand, cv2.MORPH_OPEN, _disk(width)).sum()) > (
-        STRAND_LEFT * area
-    ):
+    while width < 101 and int(_opened(strand, _disk(width)).sum()) > (STRAND_LEFT * area):
         width += 2
     wider = _disk(max(3, round(width * THICKER) | 1))
-    count, labels = cv2.connectedComponents(cv2.morphologyEx(strand, cv2.MORPH_OPEN, wider))
-    near = np.asarray(cv2.dilate(body, wider), np.uint8)
+    count, labels = cv2.connectedComponents(_opened(strand, wider))
+    near = _grown_by(body, wider)
     out = np.zeros_like(strand)
     for label in range(1, count):
         part = (labels == label).astype(np.uint8)
         if (part & near).any():
             out |= part
-    return np.asarray(strand & np.asarray(cv2.dilate(out, wider), np.uint8), np.uint8)
+    return np.asarray(strand & _grown_by(out, wider), np.uint8)
 
 
 def _strand_size(solid: Pixels) -> int:
@@ -438,6 +439,58 @@ def _width(solid: Pixels) -> float:
 
 def _disk(size: int) -> Pixels:
     return np.asarray(cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), np.uint8)
+
+
+def _opened(mask: Pixels, kernel: Pixels) -> Pixels:
+    """OpenCV's open of `mask` by `kernel`, pixel for pixel. A 0/1 mask and a big round kernel
+    are eroded and grown by counting (`_points_on`): OpenCV's own morphology visits every kernel
+    point for every pixel, 82 s for one `rigid` on a 3,000 px photo the product fills."""
+    if not _by_counting(mask, kernel):
+        return np.asarray(cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel), np.uint8)
+    # OpenCV's erode counts outside the photo as mask: a pixel stays where the kernel holds no
+    # hole, and outside holds none.
+    eroded = np.asarray(_points_on(1 - mask, kernel) < 0.5, np.uint8)
+    return _grown_by(eroded, kernel)
+
+
+def _grown_by(mask: Pixels, kernel: Pixels) -> Pixels:
+    """OpenCV's dilate of `mask` by `kernel`, pixel for pixel, by counting for a 0/1 mask and a
+    big round kernel (see `_opened`). Outside the photo is empty, as in OpenCV's dilate."""
+    if not _by_counting(mask, kernel):
+        return np.asarray(cv2.dilate(mask, kernel), np.uint8)
+    return np.asarray(_points_on(mask, kernel) > 0.5, np.uint8)
+
+
+def _points_on(mask: Pixels, kernel: Pixels) -> npt.NDArray[np.float64]:
+    """For each pixel, how many of the kernel's points centred there lie on the 0/1 `mask`,
+    outside the photo counting as empty. One convolution, which OpenCV does by Fourier
+    transform for a big kernel; in float64 each count is a whole number to far better than
+    0.5 for the biggest kernel a photo gives (1,251 px, 1.2 million points; a test proves it)."""
+    return np.asarray(
+        cv2.filter2D(
+            mask.astype(np.float64),
+            cv2.CV_64F,
+            kernel.astype(np.float64),
+            borderType=cv2.BORDER_CONSTANT,
+        ),
+        np.float64,
+    )
+
+
+def _by_counting(mask: Pixels, kernel: Pixels) -> bool:
+    """Whether counting gives OpenCV's answer here and is faster: a 0/1 uint8 mask, and a
+    square kernel of odd side at least BIG_KERNEL that is the same turned half a turn (a
+    round one), so OpenCV's anchor at its centre and the convolution's agree."""
+    side = kernel.shape[0]
+    return (
+        mask.dtype == np.uint8
+        and mask.ndim == 2
+        and kernel.shape == (side, side)
+        and side % 2 == 1
+        and side >= BIG_KERNEL
+        and bool(np.array_equal(kernel, kernel[::-1, ::-1]))
+        and int(mask.max(initial=0)) <= 1
+    )
 
 
 def _largest(mask: Pixels) -> Pixels:
