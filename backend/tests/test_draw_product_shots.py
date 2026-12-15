@@ -711,7 +711,7 @@ def test_one_shot_of_three_without_its_reason_refuses_the_whole_call_naming_that
         "with use_shop_photo, library_item 1 and real_product_in_scene, or fill drawn_because "
         "with why this picture is drawn instead."
     )
-    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == []
+    assert sizes(fake_model, product_shots.SHOT_PURPOSE) == []
     assert not ToolCall.objects.filter(tool=product_shots.SHOT_TOOL).exists()
 
     reason = "The shot sees the back of the mug."

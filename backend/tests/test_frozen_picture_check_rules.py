@@ -1,6 +1,5 @@
 """Approved picture check rules, pinned to their wording and behavior."""
 
-
 from gateway.catalog import (
     MODEL_FOR_PURPOSE,
 )
