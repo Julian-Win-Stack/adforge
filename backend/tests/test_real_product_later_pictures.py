@@ -177,7 +177,7 @@ def test_an_edit_of_a_pasted_picture_gets_the_real_product_pasted_again(
     assert ruling[REAL_PRODUCT] is True
     assert ruling[PRODUCT_HEIGHT] == box[3] - box[1]
     assert ruling[PICTURE_HEIGHT] == FRAME_HEIGHT
-    assert f" {small_in_frame.TURNING_FACT}" in answer
+    assert f" {small_in_frame.REAL_PRODUCT_FILM_FACT}" in answer
     form = (edit.sent or {})["form"]
     start_form = (start.sent or {})["form"]
     for key in real_product_again.CARRIED:

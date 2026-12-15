@@ -95,12 +95,7 @@ class PhotoFit(BaseModel):
     real_product_in_scene: bool = Field(
         default=False,
         description=f"{new_place_photo.IN_SCENE_FACT} Write the whole scene, people included, "
-        "in place_and_light. A picture holding the real product small in the frame (under "
-        f"{small_in_frame.SMALL_IN_FRAME:.1%} of its height) keeps it on film only pinned: the "
-        "video model redraws a small product's small parts within a second unless the clip's "
-        "last frame is pinned to a close picture made from the real product (end_picture, or "
-        "show_close_frame with its close_frame and a push in). Big in the frame it films either "
-        "way.",
+        f"in place_and_light. {small_in_frame.REAL_PRODUCT_FILM_FACT}",
     )
     match_scenes: list[int] = Field(
         default_factory=list,

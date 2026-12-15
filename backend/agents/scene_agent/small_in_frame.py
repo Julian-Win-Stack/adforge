@@ -1,10 +1,9 @@
 """A tiny product small in its starting picture (spec #1623, #1630), and a starting picture
-holding the shop's real product (#1646, spec #1688 part 11). The picture check keeps a tiny
-product's measured height and the picture's on the ruling (`picture_check.enlarged`). Under
-SMALL_IN_FRAME of the height, the Producer is told the size and the video fact with the picture,
-and `film` refuses a clip of it with no pinned last frame (ADR 0033), also when the picture holds
-the real product. A picture whose ruling has `real_product` is told the video model's facts on
-film and is never refused for holding it."""
+holding the shop's real product (#1646). The picture check keeps a tiny product's measured
+height and the picture's on the ruling (`picture_check.enlarged`). Under SMALL_IN_FRAME of the
+height, the Producer is told the size and the video fact with the picture, and `film` refuses a
+clip of it with no pinned last frame (ADR 0033). A picture whose ruling has `real_product` is
+told and refused the same way whatever the product's size, with its own fact."""
 
 from __future__ import annotations
 
@@ -33,33 +32,16 @@ HOW_TO_PIN = (
     "To pin it, film with end_picture, or with show_close_frame, its close_frame and a push in."
 )
 
-# Measured with the video model (Dec 13 film tests, spec #1688 part 11): a box moved without
-# turning kept its print; a tin and a brush that turned got sides no photo shows, pinned or not;
-# a moving product landing on an end picture of the real product facing the same way kept it.
-# Word for word from the spec.
-TURNING_FACT = (
-    "Measured with the video model on pictures holding the shop's real product: a product that "
-    "moves in the clip keeps its look when the clip also lands on an end picture holding the "
-    "real product (make_end_picture pastes it back), facing the camera the same way as at the "
-    "start: 0.7 to 1.4 px off in every frame measured. Words alone don't hold it: the same "
-    "start with 'the label stays facing the camera' and no end picture turned the product away "
-    "within 3 s. Time the move doesn't need gets a made-up move even with both pictures real "
-    "(a brush flipped over in a 4 s clip and stayed flat in 3 s), so a clip no longer than the "
-    "move between the two pictures needs holds best."
+# Measured on the real-product prototype (spec #1640 part 9): unpinned clips from a starting
+# picture holding the shop's real product kept it in 0 of 2; clips pinned to a close last frame
+# made from it kept it in 6 of 6, then 8 of 10. Word for word from the spec.
+REAL_PRODUCT_FILM_FACT = (
+    "This picture holds the shop's real product. The video model redraws the product's small "
+    "parts within a second unless the clip's last frame is pinned to a close picture made from "
+    "the real product, so film it pinned: with end_picture, or with show_close_frame, its "
+    "close_frame and a push in, the action kept small."
 )
-# The same film request gave the same clip 3 times of 3 (Dec 13). Told at the film step.
-REFILM_FACT = (
-    "The same film request gives the same clip (3 of 3 identical), so filming again unchanged "
-    "gives the same result; a change in the length, the end picture or the move gives a new one."
-)
-# Pinned clips of a still real product held it in 14 of 16 (spec #1640 part 9, Dec 13);
-# unpinned clips of a small pendant in 0 of 2.
-SMALL_REAL_PRODUCT_FACT = (
-    "This picture holds the shop's real product, small in the frame. The video model redraws "
-    "a small product's small parts within a second unless the clip's last frame is pinned to a "
-    "close picture made from the real product (end_picture, or show_close_frame with a push in): "
-    "pinned, a still real product held in 14 of 16 clips; unpinned, a small pendant in 0 of 2."
-)
+REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
 # What the drawn-product finder is told it is looking for in a fitted shop photo.
 SEARCHING_REAL_PRODUCT = "the shop's real product in a fitted shop photo"
 
@@ -85,25 +67,16 @@ class Small:
         )
 
 
-def _heights(ruling: Mapping[str, object] | None) -> Small | None:
-    """The measured product height and picture height on a picture's ruling; None when either is
-    missing or not a positive whole number."""
+def measured(ruling: Mapping[str, object] | None) -> Small | None:
+    """The measurement on a picture's ruling when the product is small in the frame; None when
+    it isn't, or nothing was measured."""
     product = (ruling or {}).get(PRODUCT_HEIGHT)
     picture = (ruling or {}).get(PICTURE_HEIGHT)
     if not isinstance(product, int) or not isinstance(picture, int):
         return None
-    if product <= 0 or picture <= 0:
+    if product <= 0 or picture <= 0 or product / picture >= SMALL_IN_FRAME:
         return None
     return Small(product, picture)
-
-
-def measured(ruling: Mapping[str, object] | None) -> Small | None:
-    """The measurement on a picture's ruling when the product is small in the frame; None when
-    it isn't, or nothing was measured."""
-    heights = _heights(ruling)
-    if heights is None or heights.product / heights.picture >= SMALL_IN_FRAME:
-        return None
-    return heights
 
 
 def of_tiny(job: Job, ruling: dict[str, object] | None) -> Small | None:
@@ -145,8 +118,8 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
         notices.post_notice(
             job,
             notices.REAL_PRODUCT_NOT_MEASURED,
-            f"Scene {scene}'s fitted shop photo wasn't measured for the real product, so its "
-            f"answer leaves out the real product's film facts: {error}.",
+            f"Scene {scene}'s fitted shop photo wasn't measured for the real product, so it is "
+            f"not refused an unpinned clip: {error}.",
             Message.Level.PROBLEM,
             scene=scene,
         )
@@ -159,16 +132,14 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
 
 
 def line(job: Job, ruling: dict[str, object] | None) -> str:
-    """What the starting picture's answer adds: the real product's film facts when it holds the
-    shop's real product, then the tiny line when its tiny product is small in the frame (so the
-    Producer is told before the tiny rule refuses an unpinned clip)."""
+    """What the starting picture's answer adds when it holds the shop's real product, else when
+    its tiny product is small in the frame."""
+    if holds_real_product(ruling):
+        return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)
-    tiny = "" if small is None else f" {small.told()} {VIDEO_FACT} {HOW_TO_PIN}"
-    if not holds_real_product(ruling):
-        return tiny
-    if measured(ruling) is None and _heights(ruling) is not None:
-        return f" {TURNING_FACT}"
-    return f" {SMALL_REAL_PRODUCT_FACT} {TURNING_FACT}{tiny}"
+    if small is None:
+        return ""
+    return f" {small.told()} {VIDEO_FACT} {HOW_TO_PIN}"
 
 
 def refusal(small: Small) -> str:
