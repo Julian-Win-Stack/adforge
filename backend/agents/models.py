@@ -278,6 +278,9 @@ class PictureLeft(models.Model):
     )
     label = models.CharField(max_length=500, help_text="The label code gave the picture.")
     key = models.CharField(max_length=500, help_text="The picture's key in the file store.")
+    again = models.TextField(
+        help_text="The free call that shows it again, as the Producer is told, fixed once."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

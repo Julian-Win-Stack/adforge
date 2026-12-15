@@ -63,7 +63,7 @@ def replay(session: Session) -> Replay:
                 sizes[picture.key] = 0
         return sizes[picture.key]
 
-    left: dict[str, set[str]] = {}
+    left: dict[str, dict[str, str]] = {}
     left_keys: set[str] = set()
     seen: set[str] = set()
     sent: list[Any] = []
@@ -74,23 +74,18 @@ def replay(session: Session) -> Replay:
         report.biggest_without_mb = max(
             report.biggest_without_mb, _weight(loop.first_pictures(request), weigh) / _MB
         )
-        step = picture_room.choose_step(
-            request,
-            rendered,
-            seen=seen,
-            owner_photos=owner_photos,
-            weigh=weigh,
-            scene_of=scene_of,
+        kinds = picture_room.Kinds.of(
+            request, rendered, seen=seen, owner_photos=owner_photos, scene_of=scene_of
         )
+        step = picture_room.choose_step(rendered, kinds, weigh=weigh) if report.turns else None
         if step is not None:
-            leaving, places = step
-            for source_id, picture in places:
-                left.setdefault(source_id, set()).add(picture.key)
-            left_keys.update(leaving.keys)
+            for item, picture in picture_room.places_left(request, rendered, step.keys):
+                left.setdefault(str(item.source_id), {})[picture.key] = ""
+            left_keys.update(step.keys)
             rendered = loop.first_pictures(picture_room.apply_left(request, left))
             report.steps.append(
-                f"turn {report.turns + 1}: {len(leaving.keys)} pictures left, "
-                f"{leaving.before / _MB:.1f} MB -> {leaving.after / _MB:.1f} MB"
+                f"turn {report.turns + 1}: {len(step.keys)} pictures left, "
+                f"{step.before / _MB:.1f} MB -> {step.after / _MB:.1f} MB"
             )
         elif rendered[: len(sent)] != sent:
             report.changed_starts += 1

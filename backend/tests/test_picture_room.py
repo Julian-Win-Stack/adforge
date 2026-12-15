@@ -14,6 +14,7 @@ from gateway import anthropic_adapter, gateway
 from gateway.models import ModelCall
 from gateway.types import Happened, LoadedImage, Said, Shown, StepFinished, ToolUse
 from jobs import notices
+from jobs.models import Job, ProducedItem, Product, Scene
 
 _MB = 1_000_000
 
@@ -43,8 +44,13 @@ def _choose(
         history,
         weigh=lambda _: 4 * _MB,
         most=24 * _MB,
-        down_to=12 * _MB,
-        current_down_to=18 * _MB,
+        floors={
+            picture_room.JUDGED_ONCE: 12 * _MB,
+            picture_room.REPLACED: 12 * _MB,
+            picture_room.OTHER: 12 * _MB,
+            picture_room.CURRENT_DONE: 18 * _MB,
+            picture_room.CURRENT: 24 * _MB,
+        },
         group=lambda _, picture: (groups or {}).get(picture.key, picture_room.OTHER),
     )
     return leaving.keys if leaving is not None else None
@@ -68,8 +74,8 @@ def test_a_picture_that_stays_is_skipped_and_a_repeat_weighs_once() -> None:
 def test_pictures_leave_by_group_and_a_current_drawing_only_down_to_its_line() -> None:
     history = [_see(1, "draw1", "old1", "frame"), _see(2, "draw2", "other", "draw3")]
     groups = {
-        "draw1": picture_room.CURRENT,
-        "draw2": picture_room.CURRENT,
+        "draw1": picture_room.CURRENT_DONE,
+        "draw2": picture_room.CURRENT_DONE,
         "draw3": picture_room.CURRENT,
         "old1": picture_room.REPLACED,
         "frame": picture_room.JUDGED_ONCE,
@@ -81,46 +87,59 @@ def test_pictures_leave_by_group_and_a_current_drawing_only_down_to_its_line() -
     # 28 MB: the frame, then the replaced drawing, then the other picture leave. 16 MB is
     # left, under the 18 MB line, so every current drawing stays.
     assert _choose(history, groups=groups) == ["frame", "old1", "other"]
-    history.append(_see(4, "draw5", "draw6"))
-    groups |= {"draw5": picture_room.STAYS, "draw6": picture_room.STAYS}
-    # 36 MB: the three leave (24 MB), then current drawings oldest first down to 18 MB.
+    history.append(_see(4, "draw5", "draw6", "draw7"))
+    groups |= dict.fromkeys(["draw5", "draw6", "draw7"], picture_room.STAYS)
+    # 40 MB: the three leave (28 MB), the drawings of finished scenes down to 18 MB (20 MB:
+    # both go), then a drawing of a scene being made only while over 24 MB: none.
     assert _choose(history, groups=groups) == ["frame", "old1", "other", "draw1", "draw2"]
+    history.append(_see(5, "new1", "new2"))
+    groups |= {"new1": picture_room.STAYS, "new2": picture_room.STAYS}
+    # 48 MB: after the rest, 28 MB is left, so the scene being made gives its drawing.
+    assert _choose(history, groups=groups) == [
+        "frame",
+        "old1",
+        "other",
+        "draw1",
+        "draw2",
+        "draw3",
+    ]
+
+
+def _step(pk: int, label: str) -> StepFinished:
+    return StepFinished(
+        text="[System note] Drawn.",
+        pictures=[Shown(label=label, key=f"k{pk}")],
+        scene_step_id=pk,
+        source_id=f"step:{pk}",
+    )
 
 
 def test_a_scenes_newest_drawing_is_current_and_its_older_ones_replaced(
     settings: Settings,
 ) -> None:
-    settings.PRODUCER_PICTURES_MOST_MB = 8
-    settings.PRODUCER_PICTURES_LEFT_MB = 4
+    settings.PRODUCER_PICTURES_MOST_MB = 9
+    settings.PRODUCER_PICTURES_LEFT_MB = 3
     settings.PRODUCER_PICTURES_CURRENT_MB = 6
-
-    def step(pk: int, label: str) -> StepFinished:
-        return StepFinished(
-            text="[System note] Drawn.",
-            pictures=[Shown(label=label, key=f"k{pk}")],
-            scene_step_id=pk,
-            source_id=f"step:{pk}",
-        )
-
     history: list[Happened] = [
-        step(1, "Starting picture 1"),
-        step(2, "Starting picture 2"),
-        step(3, "Try 1, new clip, Frames at 0 s, 1 s, left to right"),
-        step(4, "Starting picture 3"),
+        _step(1, "Starting picture 1"),
+        _step(2, "Starting picture 2"),
+        _step(3, "Try 1, new clip, Frames at 0 s, 1 s, left to right"),
+        _step(4, "Starting picture 3"),
+        ToolUse(call_id="c", tool="keep_clip", arguments={"ad": 1, "scene": 1}, result="Kept."),
     ]
-    chosen = picture_room.choose_step(
+    scenes = {1: (1, 1), 2: (1, 1), 3: (1, 1), 4: (1, 2)}
+    kinds = picture_room.Kinds.of(
         history,
         history,
         seen={"k1", "k2", "k3", "k4"},
         owner_photos=set(),
-        weigh=lambda _: 3 * _MB,
-        scene_of=lambda item: {1: "a", 2: "a", 3: "a", 4: "b"}.get(
-            getattr(item, "scene_step_id", 0) or 0
-        ),
+        scene_of=lambda item: scenes.get(getattr(item, "scene_step_id", 0) or 0),
     )
+    chosen = picture_room.choose_step(history, kinds, weigh=lambda _: 3 * _MB)
     assert chosen is not None
-    # The clip frames, then scene a's replaced first drawing; its newest stays at 6 MB.
-    assert chosen[0].keys == ["k3", "k1"]
+    # The clip frames, then scene 1's replaced first drawing. 6 MB is left: scene 1's newest
+    # (its clip is kept) stays at its 6 MB line, and scene 2 is still being made.
+    assert chosen.keys == ["k3", "k1"]
 
 
 @pytest.fixture
@@ -132,6 +151,7 @@ def session(db: None) -> Session:
 def inline(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
     settings.PRODUCER_PICTURES_MOST_MB = 24
     settings.PRODUCER_PICTURES_LEFT_MB = 12
+    monkeypatch.setattr(picture_room, "request_bytes", lambda *_: 1_000)
     monkeypatch.setattr(picture_room, "sends_pictures_inline", lambda: True)
     monkeypatch.setattr(gateway, "inline_size", lambda _: 4 * _MB)
 
@@ -238,6 +258,50 @@ def test_a_later_repeat_of_a_picture_that_left_leaves_too(session: Session) -> N
     assert isinstance(second, ToolUse) and "Picture a has left" in second.result
 
 
+@pytest.mark.usefixtures("inline")
+def test_the_last_net_takes_even_new_pictures_when_the_whole_request_is_too_big(
+    session: Session, monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    settings.PRODUCER_REQUEST_MOST_MB = 30
+    # The words alone take 18 MB, so the pictures have 12 MB.
+    monkeypatch.setattr(picture_room, "request_bytes", lambda *_: 18 * _MB)
+    history: list[Happened] = [_see(1, "a"), _see(2, *"bcdef", reasoning=True)]
+    _answered(session, history[:1])
+    made, sent = _turn(session, history)
+    # 24 MB of pictures is not over their line, but the request is: a goes, then new b and c.
+    assert made
+    assert _keys(sent) == list("def")
+    assert recorded_kinds(session, notices.PICTURES_LEFT_AT_THE_NET) == [
+        notices.PICTURES_LEFT_AT_THE_NET.name
+    ]
+
+
+@pytest.mark.usefixtures("inline")
+def test_a_scene_drawing_that_left_names_the_see_call_for_that_picture(session: Session) -> None:
+    product = Product.objects.create(session=session)
+    job = Job.objects.create(session=session, product=product, number=2)
+    scene = Scene.objects.create(job=job, number=3, line="Scene 3.")
+    ProducedItem.objects.create(
+        job=job, scene=scene, kind=ProducedItem.Kind.STARTING_PICTURE, version=4, file="d.png"
+    )
+    step = StepFinished(
+        text="[System note] Scene 3 drawn.",
+        pictures=[Shown(label="Starting picture 9", key="d.png"), *_see(5, *"abcdef").pictures],
+        scene_step_id=41,
+        source_id="step:41",
+    )
+    history: list[Happened] = [step, Said(by="agent", text="Ok.", source_id="message:2")]
+    _answered(session, history)
+    assert _turn(session, history)[0]
+    sent = with_summaries(session, history)[0]
+    assert isinstance(sent, StepFinished)
+    assert sent.text.endswith(
+        'Call see with {"what": "starting_picture", "ad": 2, "scene": 3, "number": 4} to show '
+        'it again. Call read_earlier_call with call_id "scene_step_41" to see the pictures '
+        "from this step again."
+    )
+
+
 def test_nothing_leaves_where_pictures_go_by_file(
     session: Session, monkeypatch: pytest.MonkeyPatch, settings: Settings
 ) -> None:
@@ -283,9 +347,9 @@ def test_a_picture_weighs_what_it_takes_inside_the_request() -> None:
     assert base64.b64decode(sent)[:2] == b"\xff\xd8"
 
 
-def recorded_kinds(session: Session) -> list[str]:
+def recorded_kinds(
+    session: Session, kind: notices.Kind = notices.PICTURES_LEFT_FOR_ROOM
+) -> list[str]:
     return [
-        warning["kind"]
-        for warning in notices.warnings_for(session)
-        if warning["kind"] == notices.PICTURES_LEFT_FOR_ROOM.name
+        warning["kind"] for warning in notices.warnings_for(session) if warning["kind"] == kind.name
     ]

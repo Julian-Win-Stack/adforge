@@ -618,6 +618,23 @@ def sends_pictures_inline() -> bool:
     return _on_bedrock()
 
 
+def request_bytes(history: Sequence[Happened], instructions: str, tools: Sequence[ToolSpec]) -> int:
+    """About how many bytes a request carrying `history` takes besides its pictures' data:
+    its words, thinking, tools and instructions, as JSON."""
+    no_data = {
+        picture.key: {"type": "base64", "media_type": "image/jpeg", "data": ""}
+        for item in history
+        for picture in item.pictures
+    }
+    messages, _ = _messages(history, no_data)
+    request = {
+        "system": instructions,
+        "tools": [_tool(spec) for spec in tools],
+        "messages": messages,
+    }
+    return len(json.dumps(request))
+
+
 def inline_size(image: LoadedImage) -> int:
     """How many bytes `image` takes inside a request, as it is sent."""
     return len(_as_jpeg(image))
