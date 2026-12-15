@@ -47,7 +47,8 @@ def ad() -> Job:
 
 
 def _sells(job: Job, options: list[str], *, photographed: dict[str, int] | None = None) -> None:
-    """The page sells `options`; each photographed option has a library picture of it."""
+    """The page sells `options`; each photographed option ('all' for a picture of no single
+    one) has a library picture of it, kept as the picker's labels are."""
     job.product.product_options = options
     job.product.save(update_fields=["product_options"])
     for option, number in (photographed or {}).items():
@@ -55,7 +56,7 @@ def _sells(job: Job, options: list[str], *, photographed: dict[str, int] | None 
             number=number,
             file=f"library/{number}.png",
             source={"came_from": "page_photo", "photo": 1},
-            option=option,
+            option=product_options.kept_as(option, options),
         )
 
 
@@ -91,7 +92,10 @@ def _saved(job: Job) -> dict[str, Any]:
 
 def _owner_view(job: Job) -> dict[str, Any]:
     """The card as the owner's chat shows it."""
-    [card] = [message.plan_card for message in Message.objects.filter(session=job.session)]
+    [card] = [
+        message.plan_card
+        for message in Message.objects.filter(session=job.session, plan_card__isnull=False)
+    ]
     assert card is not None
     view: dict[str, Any] = plan_card.shown(card)
     return view
@@ -608,9 +612,7 @@ def test_the_ideas_card_checks_which_versions_are_in_the_photos(ad: Job, named: 
 def test_no_options_block_without_a_labelled_photo_or_a_second_option(
     options: list[str], photographed: dict[str, int], ad: Job
 ) -> None:
-    _sells(ad, options, photographed=photographed)
-    # A picture of no single option.
-    _sells(ad, options, photographed={"": 9})
+    _sells(ad, options, photographed={**photographed, "all": 9})
 
     assert product_options.in_the_photos(ad.product) == ""
 

@@ -1826,8 +1826,3 @@ def test_a_card_saved_with_the_15_or_30_step_shows_and_answers_as_before(
     assert job.target_seconds == 30
     assert job.chosen_plan is not None
     assert "length_by_owner" not in job.chosen_plan
-
-
-class _SceneSeconds:
-    def __init__(self, seconds: float | None) -> None:
-        self.seconds = seconds
