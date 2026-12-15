@@ -33,9 +33,6 @@ CLAUDE_FILE_LOCK = 16
 PRODUCT_LOOK_LOCK = 17
 # A tiny product's enlarged guides (jobs.product_guides): made once per product's photos.
 PRODUCT_GUIDES_LOCK = 19
-# A product's shop photos split into their separate things in the background
-# (jobs.photo_pieces): one run at a time per product, the others skip.
-PHOTO_SPLIT_LOCK = 20
 
 
 @contextmanager

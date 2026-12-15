@@ -433,7 +433,7 @@ def _check_form(
         checked.warnings.extend(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
         )
-    checked.warnings.extend(real_photo_first_problems(scenes, checking=photo_checks, reused=reused))
+    checked.problems.extend(real_photo_first_problems(scenes, checking=photo_checks, reused=reused))
     if person is not None and saved_person is not None and saved_person != person:
         checked.warnings.append("The ad already has a saved person. Change it with remake_person.")
     if voice and saved_voice and voice.strip() != saved_voice:

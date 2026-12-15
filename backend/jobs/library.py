@@ -35,7 +35,7 @@ from pydantic import (
 )
 
 from gateway.types import MOST_EXAMPLE_PICTURES, MOST_PIECE_SECONDS, PieceTrim, Word
-from jobs import cards, on_screen_check, photo_pieces
+from jobs import cards, on_screen_check
 from jobs.models import Job, LibraryItem, ProducedItem, Product, ProductVideo
 
 logger = logging.getLogger(__name__)
@@ -573,7 +573,6 @@ def add_to_library(
         )
         product.library.create(**item.model_dump())
     on_screen_check.check_soon(job)
-    photo_pieces.split_soon(job)
     return item
 
 

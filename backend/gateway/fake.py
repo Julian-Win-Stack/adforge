@@ -14,12 +14,6 @@ else heard. Script "label_reference_ad" with the hook, pace and the measured sho
 
 A picture to relight needs no script either: it comes back as sent, unless a test draws it
 for "relight_pasted_product" (see `draws`); script an error for that purpose to make it fail.
-A picture to enlarge comes back at twice its size the same way, for "sharpen_shop_photo".
-A thing cut from a picture by its box ("cut_thing_from_photo") comes back as one mask that
-fills the box, unless a test sets `cuts_thing` to make the mask from the picture and the box;
-script an error for that purpose to make it fail.
-A picture to look in ("see_in_picture") finds nothing, unless a test sees in it itself (see
-`sees`); script an error for that purpose to make a look fail.
 
 Music needs no script either: each piece asked for is a low hum as long as was asked, with
 its number written into it so each is its own. Script an error for "make_music" to make one
@@ -220,11 +214,7 @@ class FakeModel:
 
     def __init__(self) -> None:
         self._scripts: defaultdict[str, deque[Outcome]] = defaultdict(deque)
-        # What lies on a pasted product (jobs/hand_front.py): nothing, as `see` finds nothing,
-        # unless a test says.
-        self._unscripted: dict[str, Callable[[Any], dict[str, Any] | Turn]] = {
-            NAME_ON_PRODUCT: lambda _: {"product_box": [0, 0, 0, 0], "on_product": []}
-        }
+        self._unscripted: dict[str, Callable[[Any], dict[str, Any] | Turn]] = {}
         self._provider_scripts: dict[tuple[TextProvider, str], deque[Outcome]] = {}
         self._provider_unscripted: dict[
             tuple[TextProvider, str], Callable[[Any], dict[str, Any] | Turn]
@@ -279,16 +269,6 @@ class FakeModel:
         self.music: list[bytes] = []
         # The prompt and the picture of every picture asked to be relit, in turn.
         self.relights_sent: list[tuple[str, bytes]] = []
-        # The picture of every picture asked to be enlarged, in turn.
-        self.upscales_sent: list[bytes] = []
-        # The box of every thing asked to be cut from a picture, in turn, and what makes its
-        # mask (from the picture and the box) when a test sets it.
-        self.cuts_sent: list[tuple[int, int, int, int]] = []
-        self.cuts_thing: Callable[[bytes, tuple[int, int, int, int]], bytes] | None = None
-        # The words and the picture of every look in a picture, in turn, and what a test
-        # finds in a picture itself (see `sees`).
-        self.looks_sent: list[tuple[str, bytes]] = []
-        self._seeing: Callable[[bytes, str], list[bytes]] | None = None
         # Every turn an agent was asked to take, as it was sent, pictures and all.
         self.turns_taken: list[TurnRequest] = []
         # The summary of its reasoning every agent's turn comes with, as a real model gives
@@ -326,11 +306,6 @@ class FakeModel:
         """Make every picture for `purpose` with `drawing`, from the pictures it is sent, in
         place of the plain picture of its own the fake makes."""
         self._drawings[purpose] = drawing
-
-    def sees(self, seeing: Callable[[bytes, str], list[bytes]]) -> None:
-        """Answer every look in a picture with the masks `seeing` finds, from the picture (a
-        JPEG) and the words, in place of finding nothing."""
-        self._seeing = seeing
 
     def left(self, purpose: str) -> int:
         """How many scripted outcomes for `purpose` haven't been used yet."""
@@ -577,42 +552,6 @@ class FakeModel:
         drawing = self._drawings.get(RELIGHT)
         return drawing([picture]) if drawing is not None else picture
 
-    def upscale(self, *, model: str, picture: bytes, timeout: float) -> bytes:
-        """The picture at twice its size, or as a test's drawing for "sharpen_shop_photo"
-        makes it from it (see `draws`)."""
-        self.upscales_sent.append(picture)
-        self._fail_if_scripted(UPSCALE)
-        drawing = self._drawings.get(UPSCALE)
-        if drawing is not None:
-            return drawing([picture])
-        with PIL.Image.open(io.BytesIO(picture)) as opened:
-            big = opened.resize((opened.width * 2, opened.height * 2))
-        out = io.BytesIO()
-        big.save(out, format="PNG")
-        return out.getvalue()
-
-    def segment_by_box(
-        self, *, model: str, picture: bytes, box: tuple[int, int, int, int], timeout: float
-    ) -> list[bytes]:
-        """One mask of the thing in `box`: the box filled, or as `cuts_thing` makes it."""
-        self.cuts_sent.append(box)
-        self._fail_if_scripted(CUT_THING)
-        if self.cuts_thing is not None:
-            return [self.cuts_thing(picture, box)]
-        with PIL.Image.open(io.BytesIO(picture)) as opened:
-            size = opened.size
-        mask = PIL.Image.new("L", size, 0)
-        mask.paste(255, box)
-        out = io.BytesIO()
-        mask.save(out, format="PNG")
-        return [out.getvalue()]
-
-    def see(self, *, model: str, picture: bytes, prompt: str, timeout: float) -> list[bytes]:
-        """No mask, or what a test's `sees` finds in the picture."""
-        self.looks_sent.append((prompt, picture))
-        self._fail_if_scripted(SEE)
-        return [] if self._seeing is None else self._seeing(picture, prompt)
-
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         self._fail_if_scripted("make_music")
         # A low hum, so a test can hear it under the voice's higher tone, but for its first
@@ -650,14 +589,6 @@ class FakeModel:
 
 # The purpose of relighting a pasted product (jobs/paste_relight.py).
 RELIGHT = "relight_pasted_product"
-# The purpose of enlarging a small shop photo (jobs/sharpen.py).
-UPSCALE = "sharpen_shop_photo"
-# The purpose of cutting one thing out of a shop photo by its box (jobs/photo_pieces.py).
-CUT_THING = "cut_thing_from_photo"
-# The purpose of tracing what lies on the product, or hands, in a picture (jobs/hand_front.py).
-SEE = "see_in_picture"
-# The purpose of naming what lies on a pasted product (jobs/hand_front.py).
-NAME_ON_PRODUCT = "name_things_on_product"
 
 
 # The colour of each clip made, in turn, so a test can see which clip plays where.

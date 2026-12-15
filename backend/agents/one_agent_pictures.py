@@ -1,6 +1,5 @@
 """Fit, edit and preview a starting picture or make the scene's end frame."""
 
-import logging
 import math
 
 from django.conf import settings
@@ -16,7 +15,6 @@ from jobs import (
     library,
     library_items,
     notices,
-    photo_pieces,
     photo_quality,
     real_photo,
     scene_references,
@@ -35,15 +33,14 @@ from . import (
 )
 from .loop import Refused, ToolResult
 from .models import ToolCall
-from .producer_common import AdTool, _a_planned_scene
+from .on_screen_gate import shop_photo_refusal
+from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture, new_place_photo
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
 from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
 from .scene_agent.silent import PhotoFit, PhotoFitRefused
 from .scene_prompts import PictureEdit
-
-logger = logging.getLogger(__name__)
 
 DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
 END = SceneStep.Kind.END_SCENE_PICTURE
@@ -96,35 +93,13 @@ class UseShopPhoto(AdTool, PhotoFit):
         return original
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        failed = self._split_first(call) if self.real_product_in_scene else None
         with transaction.atomic():
-            answer = self._run(call, failed)
+            answer = self._run(call)
         if isinstance(answer, Refused):
             raise answer
         return answer
 
-    def _split_first(self, call: ToolCall) -> tuple[str, Exception] | None:
-        """Split the named photo into its separate things before the tool's transaction, so
-        its things are cut several at a time (jobs/photo_pieces.py): inside it, each cut's
-        record would wait on the ad's lock. A refusal is left to `_run`; a failed split is
-        given back with its photo's file, so `_run` says so without paying for it again."""
-        if not photo_pieces.can_split():
-            return None
-        try:
-            scene = _a_planned_scene(call, self.scene, ad=self.ad)
-            original = self.photo(scene)
-        except Exception as error:
-            logger.info("Library photo %s not split before its use: %s", self.library_item, error)
-            return None
-        try:
-            photo_pieces.split(scene.job, original.file, original.number)
-        except Exception as error:
-            return original.file, error
-        return None
-
-    def _run(
-        self, call: ToolCall, failed: tuple[str, Exception] | None = None
-    ) -> str | ToolResult | Refused:
+    def _run(self, call: ToolCall) -> str | ToolResult | Refused:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
@@ -136,17 +111,9 @@ class UseShopPhoto(AdTool, PhotoFit):
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = library_photo = self.photo(scene)
         asked = self.real_product_in_scene
-        pieces_note = ""
         if asked:
-            # The photo is cut around the pieces the shot pastes (spec #1688 part 3.5);
-            # otherwise a worn or held photo is used as a cut around the product.
-            pieces, pieces_note = new_place_photo.with_pieces(
-                scene.job,
-                original,
-                self.photo_pieces,
-                failed[1] if failed is not None and failed[0] == original.file else None,
-            )
-            original = pieces or new_place_photo.in_scene_entry(scene.job, original)
+            # A worn or held photo is used as a cut around the product.
+            original = new_place_photo.in_scene_entry(scene.job, original)
             if not new_place_photo.is_new_place(original, scene, asked):
                 return Refused(new_place_photo.NOT_IN_SCENE.format(number=self.library_item))
         elif self.match_scenes:
@@ -163,7 +130,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             if mm is not None and self.frame_shows_cm is None:
                 return Refused(new_place_photo.FRAME_CM_BLANK.format(mm=mm))
             laid = self.laid(original, scene.job)
-            changes = [self.ignored_note(original), *(laid.changed if laid else ()), pieces_note]
+            changes = [self.ignored_note(original), *(laid.changed if laid else ())]
         elif self.fit_used(original) is None:
             plain = new_place_photo.is_plain(original)
             why = (
@@ -180,12 +147,11 @@ class UseShopPhoto(AdTool, PhotoFit):
         override = self._check_detail(call, scene, original, laid)
         if isinstance(override, Refused):
             return override
-        # The on-screen check never refuses a shop photo here (spec #1688 part 6.6): its
-        # finding on the library's own photo, not a cut of it, is told.
-        if told := new_place_photo.on_screen_line(
-            scene.job, library_photo, pasted=laid is not None
-        ):
-            changes.append(told)
+        # After the detail check, so a photo too small or unreadable is refused for that.
+        # The library's own photo, not a cut of it: the on-screen verdict is kept for that.
+        if not_on_screen := shop_photo_refusal(call, library_photo, self.owner_photo_quote, scene):
+            # Returned, not raised, so its notice is kept.
+            return Refused(not_on_screen)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():

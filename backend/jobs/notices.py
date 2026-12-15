@@ -209,18 +209,6 @@ REAL_PHOTO_DETAIL_FELL_BACK = _developer("real_photo_detail_fell_back")
 # A small shop photo couldn't be enlarged by the sharpening model (jobs/sharpen.py), so the
 # pinned zoom's close frame was cut from its own pixels and may be soft.
 CLOSE_FRAME_NOT_SHARPENED = _developer("close_frame_not_sharpened")
-# Recraft couldn't make a small shop photo's bigger copy, so today's model made it
-# (jobs/sharpen.py): a fallback that worked, not a failure.
-RECRAFT_NOT_USED = _developer("recraft_not_used", failure=False)
-# A shop photo couldn't be split into its separate things (jobs/photo_pieces.py), or the split
-# found no piece that is the product, so that photo uses today's single cut-out.
-PHOTO_SPLIT_FAILED = _developer("photo_split_failed")
-# The hand fix ran on a pasted picture and its answer wasn't kept, so the plain paste was
-# (jobs/hand_front.py, spec #1688 part 8.4): a fallback that worked, not a failure.
-HAND_FIX_NOT_KEPT = _developer("hand_fix_not_kept", failure=False)
-# Looking for what lies on the pasted product failed, so the paste went on as if nothing does
-# (jobs/hand_front.py, spec #1688 part 8.2).
-ON_PRODUCT_NOT_SEEN = _developer("on_product_not_seen")
 STARTING_PICTURE_LOGO = _developer("starting_picture_logo")
 PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept", product_wide=True)
 # A product photo the producer couldn't be shown once the page was read (#769): it plans
@@ -261,8 +249,8 @@ PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
 # (agents/scene_agent/picture_check.py).
 ENLARGED_CHECK_SKIPPED = _developer("enlarged_check_skipped")
 # A shop photo fitted to the frame couldn't be measured for the real product: the finder failed
-# (agents/scene_agent/small_in_frame.py:measured_real_product, #1646). Unmarked, the picture's
-# answer leaves out the real product's film facts.
+# (agents/scene_agent/small_in_frame.py:measured_real_product, #1646). Unmarked, the picture is
+# not refused an unpinned clip.
 REAL_PRODUCT_NOT_MEASURED = _developer("real_product_not_measured")
 # A film call refused for a tiny product small in its starting picture with no pinned last frame
 # (#1630, ADR 0033): a record of the rule working, so the shots it stopped can be listed.
@@ -343,11 +331,13 @@ PHOTO_NOT_LABELLED = _developer("photo_not_labelled", product_wide=True)
 PHOTO_NOT_MEASURED = _developer("photo_not_measured", product_wide=True)
 SHOP_PHOTO_TOO_LITTLE_DETAIL = _developer("shop_photo_too_little_detail")
 SHOP_PHOTO_DETAIL_OWNER_OVERRIDE = _developer("shop_photo_detail_owner_override", failure=False)
-# The on-screen check (jobs.on_screen_check): its call failed; the words page drew a picture
-# that failed it.
+# The on-screen check (jobs.on_screen_check): its call failed; a tool refused a picture that
+# failed it; the shop owner's own ask let such a picture through.
 ON_SCREEN_CHECK_FAILED = _developer("on_screen_check_failed", product_wide=True)
+ON_SCREEN_REFUSED = _developer("on_screen_refused", failure=False)
 ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
 WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
+ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

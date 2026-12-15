@@ -68,5 +68,3 @@ where the pasted product looks stuck on more often than a drawn one looks wrong.
 In [limitations](../limitations.md): the pasted product keeps its photo's angle; a stand-in's
 cover shows on a busy surface; the relight is kept on about 7 of 10 pictures; pinned clips held
 the real product in 8 of 10.
-
-ADR 0036 updates where and how the product is laid, what lies on it, the hand fix, the relight's broad brightness, and the cut-out per thing. [ADR 0036](0036-paste-the-real-product-by-default.md)

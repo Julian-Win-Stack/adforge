@@ -31,7 +31,7 @@ from agents.scene_agent import (
 from agents.scene_agent.picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT, REAL_PRODUCT
 from agents.scene_agent.still_shot import crop_box
 from gateway.fake import FakeModel
-from jobs import new_place, notices, real_photo
+from jobs import new_place, notices
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem
 
@@ -177,7 +177,7 @@ def test_an_edit_of_a_pasted_picture_gets_the_real_product_pasted_again(
     assert ruling[REAL_PRODUCT] is True
     assert ruling[PRODUCT_HEIGHT] == box[3] - box[1]
     assert ruling[PICTURE_HEIGHT] == FRAME_HEIGHT
-    assert f" {small_in_frame.TURNING_FACT}" in answer
+    assert f" {small_in_frame.REAL_PRODUCT_FILM_FACT}" in answer
     form = (edit.sent or {})["form"]
     start_form = (start.sent or {})["form"]
     for key in real_product_again.CARRIED:
@@ -375,7 +375,6 @@ def test_a_fitted_shop_photo_is_pasted_from_where_it_lies(
     redraws: list[str],
     monkeypatch: pytest.MonkeyPatch,
     cut_out: StandInCutOut,
-    re_laid: list[str],
 ) -> None:
     fitted_start(producer, fake_model, product_page_url, cut_out)
     drawing(fake_model, redrawn_copy)
@@ -402,8 +401,6 @@ def test_a_fitted_shop_photo_is_pasted_from_where_it_lies(
     assert redraws == []
     if call is EDIT:
         assert record["how"] == "cropped" and record["real_photo"] == 2
-    # One thing: nothing is placed by itself (spec #1688 part 15.2).
-    assert re_laid == []
 
 
 def test_a_fitted_photo_whose_cut_out_covers_most_of_the_frame_is_not_pasted_from(
@@ -534,266 +531,3 @@ def test_a_closer_cut_of_an_edited_fitted_photo_is_pasted_again_with_no_failure(
     _, close = ToolCall.objects.filter(tool="show_close_frame").latest("pk").pictures
     assert "close-frame-real" in close["key"]
     assert not recorded(api, session_id, kind=notices.REAL_PHOTO_DETAIL_FELL_BACK.name)
-
-
-# --- a fitted shop photo that shows more than the product (spec #1688 part 10) ------------------
-
-# Three jars on a white ledge, each a busy print, clear of each other; all inside the middle of
-# the photo, so a crop to the frame keeps every one.
-JARS = ((330, 380, 480, 820), (525, 360, 675, 840), (720, 380, 870, 820))
-
-
-def three_jars() -> bytes:
-    photo = np.full((1200, 1200, 3), 255, np.uint8)
-    rng = np.random.default_rng(11)
-    for left, top, right, bottom in JARS:
-        photo[top:bottom, left:right] = rng.integers(40, 200, (bottom - top, right - left, 3))
-    return png(photo)
-
-
-def not_white(picture: PIL.Image.Image) -> np.ndarray:
-    """The faked cut-out: every thing that is not the white ledge, so three separate blobs."""
-    pixels = np.asarray(picture.convert("RGB"))
-    return np.where(pixels.min(axis=2) < 235, 255, 0).astype(np.uint8)
-
-
-def jar_boxes(pixels: np.ndarray) -> list[tuple[int, int, int, int]]:
-    """The box of each jar in a fitted picture, left to right."""
-    count, _, stats, _ = cv2.connectedComponentsWithStats(
-        (pixels.min(axis=2) < 235).astype(np.uint8)
-    )
-    boxes = [
-        (int(x), int(y), int(x + w), int(y + h))
-        for x, y, w, h, area in stats[1:count]
-        if area > 1000
-    ]
-    return sorted(boxes)
-
-
-def three_jars_start(
-    producer: ScriptedProducer, fake_model: FakeModel, link: str, cut_out: StandInCutOut
-) -> ProducedItem:
-    """Scene 1 started from a shop photo of three jars, labelled not alone, cropped to the
-    frame."""
-    _shop_photo_in_chat(producer, fake_model, link, three_jars(), alone="no")
-    run(producer, fake_model, CROP)
-    start = latest(ProducedItem.Kind.STARTING_PICTURE)
-    assert (start.sent or {})["form"]["how"] == "cropped"
-    cut_out.answer = not_white
-    return start
-
-
-@pytest.mark.parametrize("call", [EDIT, END], ids=["edit", "end picture"])
-def test_every_thing_of_a_fitted_photo_not_alone_is_pasted_again(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    call: tuple[str, Any],
-    redraws: list[str],
-    cut_out: StandInCutOut,
-) -> None:
-    start = three_jars_start(producer, fake_model, product_page_url, cut_out)
-    assert real_product_again.holds_own_photo(start)
-    jars = jar_boxes(opened(start.file))
-    assert len(jars) == 3
-    drawing(fake_model, redrawn_copy)
-
-    answer = run(producer, fake_model, call)
-
-    made = latest(
-        ProducedItem.Kind.END_PICTURE if call is END else ProducedItem.Kind.STARTING_PICTURE
-    )
-    record = (made.sent or {})["real_product_pasted" if call is END else "form"]
-    assert isinstance(record, dict) and record["pasted_photo"] and record["body_mask"]
-    assert new_place_photo.pasted_fact(2) in answer
-    assert redraws == []
-    real = opened(start.file)
-    copy = opened(file_store.save("copy.png", redrawn_copy([file_store.read(start.file)])))
-    kept = opened(made.file)
-    for left, top, right, bottom in jars:
-        # Each jar lies where the model drew its copy (moved by SHIFT), with the photo's pixels.
-        moved = (left + SHIFT[0], top + SHIFT[1], right + SHIFT[0], bottom + SHIFT[1])
-        assert detail(inside(kept, moved)) > 0.6 * detail(inside(real, (left, top, right, bottom)))
-        assert detail(inside(kept, moved)) > 3 * detail(inside(copy, moved))
-    if call is EDIT:
-        assert record["how"] == "cropped" and record["real_photo"] == 2
-
-
-def test_an_edit_of_a_fitted_photo_not_alone_whose_copy_is_not_found_says_why(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    cut_out: StandInCutOut,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    three_jars_start(producer, fake_model, product_page_url, cut_out)
-    drawing(fake_model, without_product)
-    copy_not_found(fake_model)
-
-    answer = run(producer, fake_model, EDIT)
-
-    edit = latest(ProducedItem.Kind.STARTING_PICTURE)
-    told = (edit.sent or {})["code_changes"]
-    opening = real_product_again.EDIT_COPY.split("{why}")[0]
-    assert opening == (
-        "The product in this picture is now the picture model's copy, because code couldn't "
-        "find it to paste the real product again ("
-    )
-    [line] = [each for each in told if each.startswith(opening)]
-    why = line.removeprefix(opening).removesuffix(").")
-    assert why != real_product_again.NOT_HELD
-    assert line in answer
-    [(_, text)] = recorded(api, session_id, kind=notices.REAL_PRODUCT_NOT_PASTED_AGAIN.name)
-    assert why in text
-    assert opened(edit.file)[960, 540].tolist() == [90, 120, 150]
-    assert new_place_photo.pasted_fact(2) not in answer
-
-
-def test_the_reason_for_a_picture_with_no_fitted_shop_photo_is_worded_as_the_spec_says() -> None:
-    assert real_product_again.NOT_HELD == "the picture it was made from holds no fitted shop photo"
-
-
-# --- each thing of a fitted photo placed by itself (spec #1688 part 15) -------------------------
-
-
-def each_moved(*shifts: int | None) -> Callable[[Sequence[bytes]], bytes]:
-    """The picture model's edit of a picture of separate things: each thing redrawn moved
-    sideways by its own shift (left to right), on the plain ledge, softened and recoloured. A
-    shift of None leaves that thing out: flat grey where it was."""
-
-    def draw(pictures: Sequence[bytes]) -> bytes:
-        with PIL.Image.open(io.BytesIO(pictures[0])) as source:
-            pixels = np.asarray(source.convert("RGB").resize((FRAME_WIDTH, FRAME_HEIGHT)))
-        out = np.full_like(pixels, 255)
-        for (left, top, right, bottom), shift in zip(jar_boxes(pixels), shifts, strict=True):
-            if shift is None:
-                out[top:bottom, left:right] = 150
-                continue
-            out[top:bottom, left + shift : right + shift] = pixels[top:bottom, left:right]
-        soft = cv2.GaussianBlur(out.astype(np.float32), (0, 0), 1.2) * np.array(RECOLOUR)
-        return png(np.clip(soft, 0, 255))
-
-    return draw
-
-
-def likeness(made: np.ndarray, real: np.ndarray) -> float:
-    """How alike two patches of the same size are, whatever their light: 1 is the same."""
-    grey = [
-        cv2.cvtColor(np.ascontiguousarray(each.astype(np.uint8)), cv2.COLOR_RGB2GRAY).astype(
-            np.float32
-        )
-        for each in (made, real)
-    ]
-    return float(cv2.matchTemplate(grey[0], grey[1], cv2.TM_CCOEFF_NORMED).max())
-
-
-def at(box: Sequence[int], shift: int) -> tuple[int, int, int, int]:
-    left, top, right, bottom = box
-    return left + shift, top, right + shift, bottom
-
-
-def holds_each_jar_where_drawn(
-    made: ProducedItem, real: np.ndarray, jars: Sequence[Sequence[int]], shifts: Sequence[int]
-) -> None:
-    """Each jar in `made` is the photo's own pixels, lying where the drawing has it."""
-    kept = opened(made.file)
-    for jar, shift in zip(jars, shifts, strict=True):
-        assert likeness(inside(kept, at(jar, shift)), inside(real, jar)) > 0.8
-        # Under a fit off by the shift of another jar the pixels would not match.
-        assert likeness(inside(kept, at(jar, shift + 8)), inside(real, jar)) < 0.5
-
-
-@pytest.fixture
-def re_laid(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The key of every re-laid photo saved."""
-    keys: list[str] = []
-    save = real_photo.save_picture
-
-    def spied(picture: PIL.Image.Image, name: str, **kwargs: Any) -> str:
-        key = save(picture, name, **kwargs)
-        if name == real_product_again.RE_LAID:
-            keys.append(key)
-        return key
-
-    monkeypatch.setattr(real_photo, "save_picture", spied)
-    return keys
-
-
-def test_each_thing_of_a_fitted_photo_is_placed_where_the_edit_drew_it(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    cut_out: StandInCutOut,
-    re_laid: list[str],
-) -> None:
-    start = three_jars_start(producer, fake_model, product_page_url, cut_out)
-    real = opened(start.file)
-    jars = jar_boxes(real)
-    looked_at: list[np.ndarray] = []
-
-    def spied(picture: PIL.Image.Image) -> np.ndarray:
-        looked_at.append(np.asarray(picture.convert("RGB")))
-        return not_white(picture)
-
-    cut_out.answer = spied
-    shifts = (-8, 0, 8)
-    drawing(fake_model, each_moved(*shifts))
-
-    answer = run(producer, fake_model, EDIT)
-
-    edit = latest(ProducedItem.Kind.STARTING_PICTURE)
-    holds_each_jar_where_drawn(edit, real, jars, shifts)
-    form = (edit.sent or {})["form"]
-    [key] = re_laid
-    assert form["pasted_photo"] == key
-    assert form["how"] == "cropped" and form["real_photo"] == 2
-    assert form["true_scale"] is None
-    assert new_place_photo.pasted_fact(2) in answer
-    # The cut-out model looked at the fitted picture, never at the re-laid photo.
-    photo = opened(key)
-    assert looked_at
-    assert not any(each.shape == photo.shape and np.array_equal(each, photo) for each in looked_at)
-
-
-def test_each_thing_is_placed_by_itself_again_in_an_edit_of_the_edit(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    cut_out: StandInCutOut,
-    re_laid: list[str],
-) -> None:
-    start = three_jars_start(producer, fake_model, product_page_url, cut_out)
-    real = opened(start.file)
-    jars = jar_boxes(real)
-    drawing(fake_model, each_moved(-8, 0, 8))
-    run(producer, fake_model, EDIT)
-    first = latest(ProducedItem.Kind.STARTING_PICTURE)
-    drawing(fake_model, each_moved(8, -8, 0))
-
-    run(producer, fake_model, ("edit_scene_picture", {**EDIT[1], "change": "Softer light."}))
-
-    second = latest(ProducedItem.Kind.STARTING_PICTURE)
-    assert second.pk != first.pk and (second.sent or {})["edited_from"] == first.pk
-    holds_each_jar_where_drawn(second, real, jars, (0, -8, 8))
-    assert len(re_laid) == 2
-    assert (second.sent or {})["form"]["pasted_photo"] == re_laid[1]
-
-
-def test_a_thing_the_edit_left_out_places_no_thing_by_itself(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    cut_out: StandInCutOut,
-    re_laid: list[str],
-) -> None:
-    three_jars_start(producer, fake_model, product_page_url, cut_out)
-    drawing(fake_model, each_moved(-8, None, 8))
-
-    run(producer, fake_model, EDIT)
-
-    assert re_laid == []
-    form = (latest(ProducedItem.Kind.STARTING_PICTURE).sent or {})["form"]
-    assert form.get("pasted_photo") is None or real_product_again.RE_LAID not in str(
-        form["pasted_photo"]
-    )

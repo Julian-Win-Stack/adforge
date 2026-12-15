@@ -1,5 +1,9 @@
 # Paste the real product by default
 
+Superseded by ADR 0038 (Dec 14 2026): taken off main before it was deployed. Main pastes as it did
+before this page (ADR 0034 and 0035 apply). The code is kept on branch `keep/main-dec14-paste-by-default`.
+[ADR 0038](0038-take-paste-by-default-off-main.md)
+
 Decided on Dec 13, 2026, and refined on Dec 14. This decision supersedes ADR 0034.
 [ADR 0034](0034-refuse-an-unpinned-clip-of-the-shops-real-product.md) · [Spec #1688](https://github.com/Julian-Win-Stack/adforge/issues/1688)
 

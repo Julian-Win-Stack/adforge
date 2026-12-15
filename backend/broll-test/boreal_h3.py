@@ -21,21 +21,16 @@ import json
 import math
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "adforge.settings")
-
-from gateway.creatify_adapter import CreatifyProvider  # noqa: E402
-
 MEDIA = Path("/app/media")
 OUT = MEDIA / "broll-test" / "boreal-h3"
 CREATIFY = "https://api.creatify.ai/api/boreal/"
+FAL_STORAGE = "https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3"
 TESTED = ["02-2", "03-2", "05-3", "06-5", "07-3", "07-4", "08-2", "08-3"]
 CREDITS_PER_SECOND = 0.4  # 768p
 DOLLARS_PER_CREDIT = 99 / 500  # API Starter, 2026-10-03
@@ -61,7 +56,9 @@ class Creatify:
                 "User-Agent": "adforge",
             },
         )
-        self.storage = CreatifyProvider()
+        self.fal = httpx.Client(
+            timeout=120, headers={"Authorization": f"Key {os.environ['FAL_KEY']}"}
+        )
         self.links: dict[str, str] = {}
 
     def link(self, key: str) -> str:
@@ -69,7 +66,14 @@ class Creatify:
         if key not in self.links:
             data = (MEDIA / key).read_bytes()
             kind = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
-            self.links[key] = self.storage.store(data, Path(key).stem, kind)
+            slot = self.fal.post(
+                FAL_STORAGE, json={"content_type": kind, "file_name": Path(key).name}
+            )
+            slot.raise_for_status()
+            self.fal.put(
+                slot.json()["upload_url"], content=data, headers={"Content-Type": kind}
+            ).raise_for_status()
+            self.links[key] = slot.json()["file_url"]
         return self.links[key]
 
     def body(self, ask: dict[str, Any], seconds: int) -> dict[str, Any]:

@@ -110,14 +110,6 @@ SHAPE_LEAST_COVER = 0.85
 BOXED_SIZES = np.arange(0.6, 1.45, 0.1)
 BOXED_MARGIN = 0.25
 
-# An outline fit inside the finder's box is refused when the box agrees with the size the
-# product was laid at (BOX_AGREES of it) but the fit is much smaller (under LEAST_BOXED_SHARE
-# of it): the outline then sits on a part of the copy, such as a carder's pin pad inside the
-# drawn carder (spec #1688 part 7.3). Measured on every outline fit of 22 test chats (Dec 14
-# 2026): the one false fit (box 0.80, fit 0.44 of the laid size) is refused, the rest kept.
-BOX_AGREES = (0.7, 1.4)
-LEAST_BOXED_SHARE = 0.7
-
 BY_OUTLINE = "by its outline"
 IN_THE_BOX = "by its outline inside the box where the copy finder saw it"
 
@@ -554,27 +546,7 @@ def shape_or_boxed_fit(
     boxed = boxed_fit(photo, body, scene, box, turn=_turn(start))
     if isinstance(boxed, str):
         return f"{shaped}; {boxed}"
-    if part := on_a_part(body, scene, box, start, boxed):
-        return f"{shaped}; {part}"
     return boxed, IN_THE_BOX
-
-
-def on_a_part(body: Pixels, scene: Pixels, box: Box, start: Floats, fit: Fit) -> str:
-    """Why the outline fit inside the finder's `box` lies on a part of the copy, not the whole
-    of it, else "": the box agrees with the laid size but the fit is far smaller."""
-    laid = scale_of(start)
-    if laid <= 0:
-        return ""
-    height, width = scene.shape[:2]
-    side = max((box.right - box.left) * width, (box.bottom - box.top) * height)
-    box_share = side / (_longest(body) * laid)
-    fit_share = scale_of(fit.matrix) / laid
-    if BOX_AGREES[0] <= box_share <= BOX_AGREES[1] and fit_share < LEAST_BOXED_SHARE:
-        return (
-            f"the outline fit in the copy finder's box was {fit_share:.2f} of the laid size "
-            f"while the box was {box_share:.2f} of it, so it sat on a part of the copy"
-        )
-    return ""
 
 
 def shape_fit(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> Fit | str:

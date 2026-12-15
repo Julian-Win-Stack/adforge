@@ -68,18 +68,11 @@ from .types import (
     PictureProvider,
     PictureQuality,
     PictureRelighter,
-    PictureSeer,
-    PictureSegmenter,
-    PictureUpscaler,
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
     RelightFailed,
     RelightHandoff,
-    SeeFailed,
-    SeeHandoff,
-    SegmentFailed,
-    SegmentHandoff,
     ToolInputSoFar,
     ToolRequest,
     ToolSpec,
@@ -91,8 +84,6 @@ from .types import (
     TurnHandoff,
     TurnRequest,
     UnusableReply,
-    UpscaleFailed,
-    UpscaleHandoff,
     Word,
     rules_broken,
     step_line_text,
@@ -281,18 +272,6 @@ def _music() -> MusicProvider:
 
 def _relighter() -> PictureRelighter:
     return cast(PictureRelighter, _override) if _override is not None else _fal()
-
-
-def _upscaler() -> PictureUpscaler:
-    return cast(PictureUpscaler, _override) if _override is not None else _fal()
-
-
-def _segmenter() -> PictureSegmenter:
-    return cast(PictureSegmenter, _override) if _override is not None else _fal()
-
-
-def _seer() -> PictureSeer:
-    return cast(PictureSeer, _override) if _override is not None else _fal()
 
 
 @cache
@@ -1436,82 +1415,6 @@ def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str)
     )
 
 
-def upscale_picture(*, job: Job | None, purpose: str, picture: str) -> str:
-    """Have a model enlarge the picture whose key in the file store is `picture` (a PNG). Asked
-    once: neither a failure nor a refusal is asked again. Returns the enlarged picture's key in
-    the file store; the model does not promise an exact size."""
-    before_paying(purpose)
-    handoff = UpscaleHandoff(picture=picture)
-    model = catalog.MODEL_FOR_PURPOSE[purpose]
-    provider = _upscaler()
-    timeout = catalog.SLOW_ANSWER_SECONDS.get(purpose, catalog.ANSWER_SECONDS)
-
-    def upscale() -> _Made[str]:
-        made = provider.upscale(
-            model=model, picture=file_store.read(handoff.picture), timeout=timeout
-        )
-        key = file_store.save("upscale-answer-1.png", made)
-        return _Made(
-            result=key, output={"file": key}, bill=_Bill(cost_usd=catalog.sharpen_cost_usd(model))
-        )
-
-    return _recorded(
-        job, purpose, model, provider.name, handoff, upscale, remake=False, retry=False
-    )
-
-
-def segment_by_box(
-    *, job: Job | None, purpose: str, picture: str, box: tuple[int, int, int, int]
-) -> list[bytes]:
-    """Have a model cut the thing in `box` (left, top, right, bottom in pixels) out of the
-    picture whose key in the file store is `picture` (a JPEG). Asked once: neither a failure nor
-    a refusal is asked again. Returns the thing's masks, as pictures."""
-    before_paying(purpose)
-    handoff = SegmentHandoff(picture=picture, box=box)
-    model = catalog.MODEL_FOR_PURPOSE[purpose]
-    provider = _segmenter()
-    timeout = catalog.SLOW_ANSWER_SECONDS.get(purpose, catalog.ANSWER_SECONDS)
-
-    def segment() -> _Made[list[bytes]]:
-        masks = provider.segment_by_box(
-            model=model, picture=file_store.read(handoff.picture), box=handoff.box, timeout=timeout
-        )
-        return _Made(
-            result=masks,
-            output={"masks": len(masks)},
-            bill=_Bill(cost_usd=catalog.see_cost_usd(model)),
-        )
-
-    return _recorded(
-        job, purpose, model, provider.name, handoff, segment, remake=False, retry=False
-    )
-
-
-def see_in_picture(*, job: Job | None, purpose: str, picture: str, prompt: str) -> list[str]:
-    """Have a model find what `prompt` names in the picture whose key in the file store is
-    `picture` (a JPEG). Asked once: neither a failure nor a refusal is asked again. Returns the
-    key of each mask found (white where the thing is), none when nothing is."""
-    before_paying(purpose)
-    handoff = SeeHandoff(picture=picture, prompt=prompt)
-    model = catalog.MODEL_FOR_PURPOSE[purpose]
-    provider = _seer()
-    timeout = catalog.SLOW_ANSWER_SECONDS.get(purpose, catalog.ANSWER_SECONDS)
-
-    def see() -> _Made[list[str]]:
-        masks = provider.see(
-            model=model,
-            picture=file_store.read(handoff.picture),
-            prompt=handoff.prompt,
-            timeout=timeout,
-        )
-        keys = [file_store.save(f"see-mask-{n}.png", mask) for n, mask in enumerate(masks, 1)]
-        return _Made(
-            result=keys, output={"files": keys}, bill=_Bill(cost_usd=catalog.see_cost_usd(model))
-        )
-
-    return _recorded(job, purpose, model, provider.name, handoff, see, remake=False, retry=False)
-
-
 @dataclass(frozen=True)
 class _Bill:
     """What one call was billed for."""
@@ -1838,12 +1741,6 @@ def _recorded[Result](
                     cost = catalog.music_cost_usd(model) * error.billable_units
                 if isinstance(error, RelightFailed) and error.billable_units is not None:
                     cost = catalog.relight_cost_usd(model) * error.billable_units
-                if isinstance(error, UpscaleFailed) and error.billable_units is not None:
-                    cost = catalog.sharpen_cost_usd(model) * error.billable_units
-                if isinstance(error, SegmentFailed) and error.billable_units is not None:
-                    cost = catalog.see_cost_usd(model) * error.billable_units
-                if isinstance(error, SeeFailed) and error.billable_units is not None:
-                    cost = catalog.see_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",

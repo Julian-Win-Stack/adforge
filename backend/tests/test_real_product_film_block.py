@@ -1,8 +1,8 @@
-"""A starting picture holding the shop's real product (#1646; spec #1688 part 11): a shop photo
-fitted to the frame is measured by the drawn-product finder and its answer tells the Producer the
-video model's facts. It films unpinned whatever its size; only a tiny product small in the frame
-is still refused an unpinned clip, by the tiny rule (ADR 0033). Through the chat, outside
-services faked."""
+"""A starting picture holding the shop's real product (#1646, spec #1640 parts 8.6 and 9): a shop
+photo fitted to the frame is measured by the drawn-product finder, its answer tells the Producer
+the video fact, and a film call with no pinned last frame is refused before anything is paid,
+whatever the product's size. TINY_FILM_BLOCK=0 and an archived-clip replay film it. Through the
+chat, outside services faked."""
 
 from typing import Any
 
@@ -11,68 +11,39 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
-from agents.one_agent_filming import FILM_FIRST_LOOK_RULE, FilmScene
 from agents.scene_agent import picture_check, small_in_frame
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import key_moment, notices, product_look
 from jobs.models import Job, ProducedItem, Product, SceneStep
-from jobs.picture_rules import SIDE_RULE
 from jobs.tiny_product import VIDEO_FACT
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
 from .test_close_frame_sharpening import EXTEND, _shop_photo_in_chat
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import recent_results
+from .test_scene_end_pictures import end_picture
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
-TURNING = small_in_frame.TURNING_FACT
-SMALL_FACT = small_in_frame.SMALL_REAL_PRODUCT_FACT
+FACT = small_in_frame.REAL_PRODUCT_FILM_FACT
 CROP = {"scene": 1, "library_item": 2, "method": "crop"}
 MOVEMENT = "The product rests where it is while the light shifts."
 # The finder's box for the real product: 40% of the fitted picture's height.
 FOUND = {"box": {"left": 0.3, "top": 0.3, "right": 0.7, "bottom": 0.7}}
-# 2% of the fitted picture's height: small in the frame.
-SMALL = {"box": {"left": 0.48, "top": 0.4, "right": 0.5, "bottom": 0.42}}
 NOT_FOUND = {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
 
 
-def test_the_facts_are_word_for_word() -> None:
-    assert TURNING == (
-        "Measured with the video model on pictures holding the shop's real product: a product "
-        "that moves in the clip keeps its look when the clip also lands on an end picture "
-        "holding the real product (make_end_picture pastes it back), facing the camera the same "
-        "way as at the start: 0.7 to 1.4 px off in every frame measured. Words alone don't hold "
-        "it: the same start with 'the label stays facing the camera' and no end picture turned "
-        "the product away within 3 s. Time the move doesn't need gets a made-up move even with "
-        "both pictures real (a brush flipped over in a 4 s clip and stayed flat in 3 s), so a "
-        "clip no longer than the move between the two pictures needs holds best."
+def test_the_fact_is_word_for_word() -> None:
+    assert FACT == (
+        "This picture holds the shop's real product. The video model redraws the product's "
+        "small parts within a second unless the clip's last frame is pinned to a close picture "
+        "made from the real product, so film it pinned: with end_picture, or with "
+        "show_close_frame, its close_frame and a push in, the action kept small."
     )
-    assert SMALL_FACT == (
-        "This picture holds the shop's real product, small in the frame. The video model "
-        "redraws a small product's small parts within a second unless the clip's last frame is "
-        "pinned to a close picture made from the real product (end_picture, or show_close_frame "
-        "with a push in): pinned, a still real product held in 14 of 16 clips; unpinned, a "
-        "small pendant in 0 of 2."
-    )
-    assert small_in_frame.REFILM_FACT == (
-        "The same film request gives the same clip (3 of 3 identical), so filming again "
-        "unchanged gives the same result; a change in the length, the end picture or the move "
-        "gives a new one."
-    )
-    assert not hasattr(small_in_frame, "REAL_PRODUCT_FILM_FACT")
-    assert not hasattr(small_in_frame, "REAL_PRODUCT_REFUSAL")
-
-
-def test_the_film_step_tells_the_refilm_fact_after_the_side_rule() -> None:
-    told = FilmScene.__doc__ or ""
-    assert told.count(small_in_frame.REFILM_FACT) == 1
-    assert told.index(SIDE_RULE) < told.index(small_in_frame.REFILM_FACT)
-    assert told.index(small_in_frame.REFILM_FACT) < told.index(FILM_FIRST_LOOK_RULE)
 
 
 def test_the_ruling_the_producer_reads_leaves_out_the_real_product_mark() -> None:
@@ -129,11 +100,12 @@ def blocks(api: APIClient, session_id: str) -> Any:
 
 
 @pytest.mark.parametrize("fit", [CROP, EXTEND], ids=["crop", "extend"])
-def test_a_fitted_shop_photo_big_in_the_frame_is_measured_told_and_filmed_unpinned(
+def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     blocks: Any,
+    session_id: str,
     fit: dict[str, Any],
 ) -> None:
     made, answer = fitted(producer, fake_model, product_page_url, fit=fit)
@@ -143,28 +115,21 @@ def test_a_fitted_shop_photo_big_in_the_frame_is_measured_told_and_filmed_unpinn
     assert ruling["picture_height_px"] == 1920
     assert ruling["product_height_px"] == round(0.4 * 1920)
     # Told once, in words only: the mark and the heights stay out of the ruling it reads.
-    assert answer.count(f" {TURNING}") == 1
-    assert SMALL_FACT not in answer
+    assert answer.count(FACT) == 1
     assert '"real_product"' not in answer and "product_height_px" not in answer
     assert VIDEO_FACT not in answer
 
-    assert filmed(producer, move="action").startswith("Started filming")
-    assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).count() == 1
-    assert not blocks()
+    refused = filmed(producer, move="action")
 
-
-def test_a_real_product_small_in_the_frame_is_told_the_small_fact_and_filmed_unpinned(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    blocks: Any,
-) -> None:
-    _, answer = fitted(producer, fake_model, product_page_url, SMALL)
-    assert answer.count(f" {SMALL_FACT} {TURNING}") == 1
-    assert small_in_frame.HOW_TO_PIN not in answer and VIDEO_FACT not in answer
-
-    assert filmed(producer, move="action").startswith("Started filming")
-    assert not blocks()
+    assert refused.startswith("Refused")
+    assert f"Not filmed, nothing was charged. {FACT}" in refused
+    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
+    assert fake_model.broll_clips_asked == []
+    [(_, text)] = blocks()
+    assert f"Chat {session_id}, scene 1:" in text
+    assert "holds the shop's real product" in text
+    assert f"768 of 1920 px tall in starting picture {made.pk}" in text
+    assert "move action" in text
 
 
 def test_the_finder_is_asked_with_the_shop_photo_as_its_reference(
@@ -196,7 +161,7 @@ def test_a_fitted_photo_whose_product_is_not_found_is_kept_untold_and_filmed(
     made, answer = fitted(producer, fake_model, product_page_url, found)
     ruling = made.ruling or {}
     assert "real_product" not in ruling and "product_height_px" not in ruling
-    assert TURNING not in answer
+    assert FACT not in answer
     # A failed find is recorded; not found is a plain answer, recorded by nothing.
     failures = recorded(api, session_id, kind=notices.REAL_PRODUCT_NOT_MEASURED.name)
     if isinstance(found, Exception):
@@ -210,42 +175,38 @@ def test_a_fitted_photo_whose_product_is_not_found_is_kept_untold_and_filmed(
     assert not blocks()
 
 
-def test_a_tiny_real_product_small_in_the_frame_is_told_both_and_refused_by_the_tiny_rule(
+def test_a_real_product_picture_with_an_end_picture_is_filmed(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     blocks: Any,
-    session_id: str,
 ) -> None:
-    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(1200, 1600, (9, 9, 9)))
-    Product.objects.update(longest_side_mm=9)
-    finder(fake_model, SMALL)
-    producer.told("Use the shop photo for the scene.", ("use_shop_photo", CROP), "Fitting.")
-    if producer.steps.held:
-        producer.steps.run_next()
-    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
-    small = small_in_frame.of_tiny(Job.objects.get(), made.ruling)
-    assert small is not None
-    answer = recent_results(fake_model)[-1].text
-    # Told before it is refused: the real product's facts, then the tiny line.
-    told = f" {SMALL_FACT} {TURNING} {small.told()} {VIDEO_FACT} {small_in_frame.HOW_TO_PIN}"
-    assert answer.count(told) == 1
+    fitted(producer, fake_model, product_page_url)
+    fake_model.draws("make_end_picture", lambda *_: picture(1080, 1920, (90, 110, 130)))
+    producer.told("Make the end picture.", end_picture(), "Started.")
+    producer.steps.run_next()
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
 
-    refused = filmed(producer, move="action")
-    assert refused.startswith("Refused")
-    assert small_in_frame.refusal(small) in refused
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
-    assert fake_model.broll_clips_asked == []
-    [(_, text)] = blocks()
-    assert f"Chat {session_id}, scene 1: film call refused, product {small.product}" in text
+    assert filmed(producer, end_picture=end.pk).startswith("Started filming")
+    assert not blocks()
 
+
+def test_a_push_in_to_a_close_frame_is_filmed_and_a_pull_back_is_refused(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    blocks: Any,
+) -> None:
+    fitted(producer, fake_model, product_page_url)
     producer.told("Preview a close frame.", ("show_close_frame", {"scene": 1, "closeness": 2}), "")
     frame = ToolCall.objects.filter(tool="show_close_frame").latest("pk").pk
+
+    assert filmed(producer, move="pull back", close_frame=frame).startswith("Refused")
     assert filmed(producer, move="push in", close_frame=frame).startswith("Started filming")
     assert len(blocks()) == 1
 
 
-def test_a_tiny_real_product_small_in_the_frame_is_filmed_with_the_setting_off(
+def test_with_the_setting_off_it_is_filmed_and_the_fact_still_told(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -253,30 +214,44 @@ def test_a_tiny_real_product_small_in_the_frame_is_filmed_with_the_setting_off(
     blocks: Any,
 ) -> None:
     settings.TINY_FILM_BLOCK = False
-    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(1200, 1600, (9, 9, 9)))
-    Product.objects.update(longest_side_mm=9)
-    finder(fake_model, SMALL)
-    producer.told("Use the shop photo for the scene.", ("use_shop_photo", CROP), "Fitting.")
-    if producer.steps.held:
-        producer.steps.run_next()
+    _, answer = fitted(producer, fake_model, product_page_url)
+    assert FACT in answer
 
     assert filmed(producer, move="action").startswith("Started filming")
     assert not blocks()
 
 
-def test_an_archived_clip_replay_of_a_tiny_real_product_is_filmed(
+def test_an_archived_clip_replay_is_filmed(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     blocks: Any,
 ) -> None:
-    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(1200, 1600, (9, 9, 9)))
-    Product.objects.update(longest_side_mm=9)
-    finder(fake_model, SMALL)
-    producer.told("Use the shop photo for the scene.", ("use_shop_photo", CROP), "Fitting.")
-    if producer.steps.held:
-        producer.steps.run_next()
+    fitted(producer, fake_model, product_page_url)
 
     with key_moment.replay_archived_clip():
         assert filmed(producer, move="action").startswith("Started filming")
     assert not blocks()
+
+
+def test_a_tiny_real_product_small_in_the_frame_gets_the_real_product_fact_not_the_tiny_line(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    blocks: Any,
+) -> None:
+    small = {"box": {"left": 0.48, "top": 0.4, "right": 0.5, "bottom": 0.42}}
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(1200, 1600, (9, 9, 9)))
+    Product.objects.update(longest_side_mm=9)
+    finder(fake_model, small)
+    producer.told("Use the shop photo for the scene.", ("use_shop_photo", CROP), "Fitting.")
+    if producer.steps.held:
+        producer.steps.run_next()
+    answer = recent_results(fake_model)[-1].text
+    assert answer.count(FACT) == 1
+    assert small_in_frame.HOW_TO_PIN not in answer and VIDEO_FACT not in answer
+
+    refused = filmed(producer, move="action")
+    assert refused.startswith("Refused") and FACT in refused
+    assert VIDEO_FACT not in refused
+    assert len(blocks()) == 1
