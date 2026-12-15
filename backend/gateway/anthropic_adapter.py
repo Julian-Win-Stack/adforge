@@ -2,9 +2,12 @@
 
 import base64
 import hashlib
+import io
 import json
 import logging
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from time import sleep
@@ -13,6 +16,7 @@ from typing import Any, cast
 import anthropic
 import httpx2
 import jiter
+import PIL.Image
 from anthropic.types import (
     AnthropicBetaParam,
     CacheControlEphemeralParam,
@@ -40,6 +44,7 @@ from .claude_files import file_ids_for
 from .types import (
     ChatTooLong,
     Happened,
+    Image,
     LoadedImage,
     ModelRequestFailed,
     Said,
@@ -578,19 +583,63 @@ def _picture_sources(request: TurnRequest, file_ids: Mapping[str, str]) -> dict[
     """Each picture by its uploaded file, or sent inline where there is no Files API."""
     if not _on_bedrock():
         return {key: {"type": "file", "file_id": file_id} for key, file_id in file_ids.items()}
+    return _inline_pictures(request.images, request.load_image)
+
+
+# How many bytes of converted pictures each process keeps, newest used first: a chat sends
+# the same pictures on every turn, and converting them again took seconds.
+_INLINED_KEPT_BYTES = 32 * 1024 * 1024
+_inlined_lately: OrderedDict[bytes, str] = OrderedDict()
+_inline_lock = threading.Lock()
+
+
+def _inline_pictures(
+    images: Sequence[Image], load_image: Callable[[Image], LoadedImage] | None
+) -> dict[str, Any]:
+    """Pictures inside the request, as JPEG: Bedrock refuses a request over 32 MB, and a
+    2048 px PNG is about five times the size of the same picture as JPEG."""
     sources: dict[str, Any] = {}
-    for picture in request.images:
+    for picture in images:
         if isinstance(picture, LoadedImage):
             image = picture
         else:
-            assert request.load_image is not None
-            image = request.load_image(picture)
+            assert load_image is not None
+            image = load_image(picture)
         sources[picture.key] = {
             "type": "base64",
-            "media_type": image.media_type,
-            "data": base64.b64encode(image.data).decode(),
+            "media_type": "image/jpeg",
+            "data": _as_jpeg(image),
         }
     return sources
+
+
+def _as_jpeg(image: LoadedImage) -> str:
+    """The picture as base64 JPEG at the same size: a JPEG as it is, anything else at quality
+    90, transparency on white. The same picture gives the same bytes on every turn, so
+    Claude's cache holds; kept per process, since a chat shows them on every turn."""
+    if image.media_type == "image/jpeg":
+        return base64.b64encode(image.data).decode()
+    marker = hashlib.sha256(image.data).digest()
+    with _inline_lock:
+        kept = _inlined_lately.get(marker)
+        if kept is not None:
+            _inlined_lately.move_to_end(marker)
+            return kept
+    with PIL.Image.open(io.BytesIO(image.data)) as opened:
+        opened.seek(0)
+        picture = opened.convert("RGBA")
+    flat = PIL.Image.new("RGB", picture.size, (255, 255, 255))
+    flat.paste(picture, mask=picture.getchannel("A"))
+    out = io.BytesIO()
+    flat.save(out, format="JPEG", quality=90)
+    encoded = base64.b64encode(out.getvalue()).decode()
+    with _inline_lock:
+        _inlined_lately[marker] = encoded
+        held = sum(len(data) for data in _inlined_lately.values())
+        while held > _INLINED_KEPT_BYTES and _inlined_lately:
+            _, dropped = _inlined_lately.popitem(last=False)
+            held -= len(dropped)
+    return encoded
 
 
 def _conversation(

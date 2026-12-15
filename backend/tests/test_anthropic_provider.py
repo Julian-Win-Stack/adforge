@@ -1202,7 +1202,7 @@ def test_with_a_bedrock_key_a_turn_goes_to_bedrock_with_its_pictures_inline(
     photo = Shown(label="Shop photo", key="shop.png")
     turn_request = replace(
         request([Said(by="user", text="Look.", pictures=[photo])]),
-        images=(LoadedImage("Shop photo", "shop.png", "image/png", b"png-bytes"),),
+        images=(LoadedImage("Shop photo", "shop.png", "image/png", picture(40, 30, (0, 0, 255))),),
     )
 
     AnthropicProvider().take_turn(turn_request)
@@ -1217,11 +1217,8 @@ def test_with_a_bedrock_key_a_turn_goes_to_bedrock_with_its_pictures_inline(
         for block in body["messages"][0]["content"]
         if isinstance(block, dict) and block.get("type") == "image"
     )
-    assert image["source"] == {
-        "type": "base64",
-        "media_type": "image/png",
-        "data": "cG5nLWJ5dGVz",
-    }
+    assert image["source"]["type"] == "base64"
+    assert image["source"]["media_type"] == "image/jpeg"
 
 
 def test_with_a_bedrock_key_a_summary_goes_to_bedrock(
@@ -1244,3 +1241,45 @@ def test_with_a_bedrock_key_a_summary_goes_to_bedrock(
     [message] = sent
     assert message.url.host == "bedrock-mantle.us-east-1.api.aws"
     assert json.loads(message.content)["model"] == "anthropic.claude-opus-5-5"
+
+
+def test_on_bedrock_pictures_go_as_jpeg_at_the_same_size_and_the_same_bytes_each_turn() -> None:
+    import base64
+    import io
+
+    import PIL.Image
+
+    from gateway.anthropic_adapter import _inline_pictures
+
+    png = LoadedImage("Photo 1", "p.png", "image/png", picture(1152, 2048, (200, 10, 10)))
+    first = _inline_pictures((png,), None)["p.png"]
+    again = _inline_pictures((png,), None)["p.png"]
+
+    assert first == again
+    assert first["media_type"] == "image/jpeg"
+    sent = PIL.Image.open(io.BytesIO(base64.b64decode(first["data"])))
+    assert (sent.format, sent.size) == ("JPEG", (1152, 2048))
+
+
+def test_on_bedrock_a_jpeg_goes_as_it_is_and_transparency_goes_on_white() -> None:
+    import base64
+    import io
+
+    import PIL.Image
+
+    from gateway.anthropic_adapter import _inline_pictures
+
+    jpeg = picture(300, 200, (10, 200, 10), format="JPEG")
+    clear = io.BytesIO()
+    PIL.Image.new("RGBA", (20, 20), (0, 0, 0, 0)).save(clear, format="PNG")
+    sources = _inline_pictures(
+        (
+            LoadedImage("Photo 1", "p.jpg", "image/jpeg", jpeg),
+            LoadedImage("Photo 2", "cut.png", "image/png", clear.getvalue()),
+        ),
+        None,
+    )
+
+    assert base64.b64decode(sources["p.jpg"]["data"]) == jpeg
+    flat = PIL.Image.open(io.BytesIO(base64.b64decode(sources["cut.png"]["data"])))
+    assert flat.convert("RGB").getpixel((10, 10)) == (255, 255, 255)
