@@ -323,23 +323,6 @@ def test_a_held_photos_box_round_one_of_two_chosen_pieces_is_not_carried() -> No
     assert body[200 - y0, 110 - x0] == 255 and body[200 - y0, 290 - x0] == 255
 
 
-def test_a_sharpened_photo_keeps_its_selected_mask_and_box() -> None:
-    original = photo(100, 80)
-    sharpened = photo(200, 160)
-    box = (0.2, 0.125, 0.8, 0.875)
-    product_cut_out.remember_box(original, box)
-    product_cut_out.remember_pieces_mask(original, mask_of((20, 10, 80, 70), width=100, height=80))
-
-    new_place_photo._keep_sharpened_cut(original, sharpened)
-
-    assert product_cut_out.saved_box(sharpened) == box
-    kept = product_cut_out.pieces_mask(sharpened)
-    assert kept is not None and kept.shape == (160, 200)
-    assert (kept[24:136, 44:156] == 255).all()
-    assert not kept[:, :38].any()
-    assert not kept[:, 162:].any()
-
-
 # --- least change: today's cut-out kept when it agrees ------------------------------------
 
 

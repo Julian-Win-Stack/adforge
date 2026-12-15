@@ -390,7 +390,7 @@ def _pieces_note(
             f"Pasted every piece of the product in library photo {number} together, as "
             f"photographed: {said}. photo_pieces pastes just the ones you name."
         )
-    if len(pieces) > 1 or any(name.strip() for name in named):
+    if any(name.strip() for name in named):
         return f"Pasted piece {said} of library photo {number}."
     return ""
 
@@ -922,18 +922,6 @@ def widest_keeping(
     return widest if widest >= least else None
 
 
-def _keep_sharpened_cut(original: str, sharpened: str) -> None:
-    """Carry the selected pieces and any main-part box to the doubled photo."""
-    if (box := product_cut_out.saved_box(original)) is not None:
-        product_cut_out.remember_box(sharpened, box)
-    if (pieces := product_cut_out.pieces_mask(original)) is not None:
-        height, width = pieces.shape
-        doubled = cv2.resize(
-            pieces, (width * sharpen.SCALE, height * sharpen.SCALE), interpolation=cv2.INTER_LINEAR
-        )
-        product_cut_out.remember_pieces_mask(sharpened, np.asarray(doubled, np.uint8))
-
-
 def make(
     call: ToolCall,
     window: SceneAgentRun,
@@ -965,7 +953,9 @@ def make(
                     job=scene.job,
                 )
                 sharpened = True
-                _keep_sharpened_cut(original.file, photo)
+                if (box := product_cut_out.saved_box(original.file)) is not None:
+                    # The sharpened copy of a worn or held photo's cut keeps its box.
+                    product_cut_out.remember_box(photo, box)
             except sharpen.SharpeningFailed as error:
                 notices.post_notice(
                     scene.job,
@@ -1100,21 +1090,18 @@ def turned(photo: str, laid: Laying) -> tuple[str, Laying]:
     stem = photo.rsplit("/", 1)[-1].rsplit(".", 1)[0]
     key = file_store.save(f"in-scene/{stem}-turned-{laid.turn:g}.png", buffer.getvalue())
     box = product_cut_out.saved_box(photo)
-    pieces = product_cut_out.pieces_mask(photo)
-    if pieces is not None or box is None:
-        mask = pieces if pieces is not None else product_cut_out.soft_mask(photo)
-        soft = PIL.Image.fromarray(mask.astype(np.uint8), mode="L")
-        turned_mask = np.asarray(
-            soft.rotate(
-                laid.turn, resample=PIL.Image.Resampling.BILINEAR, expand=True, fillcolor=0
+    if box is None:
+        soft = PIL.Image.fromarray(product_cut_out.soft_mask(photo).astype(np.uint8), mode="L")
+        product_cut_out.remember_soft_mask(
+            key,
+            np.asarray(
+                soft.rotate(
+                    laid.turn, resample=PIL.Image.Resampling.BILINEAR, expand=True, fillcolor=0
+                ),
+                np.uint8,
             ),
-            np.uint8,
         )
-        if pieces is None:
-            product_cut_out.remember_soft_mask(key, turned_mask)
-        else:
-            product_cut_out.remember_pieces_mask(key, turned_mask)
-    if box is not None:
+    else:
         width, height = picture.size
         corners = np.array(
             [

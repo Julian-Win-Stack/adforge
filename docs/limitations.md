@@ -57,59 +57,16 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - **A plain shop photo's new place keeps the photo's view.** The product appears only in the view a shop photo has, so a shop with few photos gets few different product views. Product areas the same colour as the photo's background (a white label on white) are not pasted and stay the picture model's copy there. Words or a logo the shop printed over the photo's background may be pasted back as if they were product. Only the first frame and a pinned last frame are real pixels; the video model draws the product in between. (#1506, #1510, 2026-12-10.)
 
-- **Real product in scenes: what still gets drawn or can look pasted.** In the 12-product
-  round, 40 of 47 shots held the real product and 38 of those looked right. The two wrong
-  pastes were of a ring worn at an angle. [Spec #1688](https://github.com/Julian-Win-Stack/adforge/issues/1688) · [ADR 0036](adr/0036-paste-the-real-product-by-default.md)
-
-  - A side or state absent from the shop photos is drawn. The photo of a closed tin cannot
-    show its contents as opened. When a drawing turns the product away from the photo's view,
-    the picture can keep a stand-in or a drawing and the Producer is told. Of 26 failed or
-    outline-fitted pastes, 12 lined up within 2 px by hand and 11 of those looked right. Five
-    needed a perspective fit. The true-size step dropped 5 of 40 good line-ups for smaller
-    stand-ins, and all five failed the picture check.
-  - A small product worn at an angle can paste as a flat strip. The ring lined up in 0 of 9 tries.
-    The new physics example caught 4 of 6 rechecks on the two bad pictures, with 0 of 27 false
-    alarms on good pictures. The Producer can draw the shot or fit a shop photo that already
-    shows the product worn. The outline guard refused one of five wrong fits in a set of seven.
-  - A stand-in can show its cover on a busy surface. The relight was kept on 7 of 10 pictures in
-    the earlier round. It gives the product broad brightness while the original colour stays
-    under strongly coloured light. Busy print at around 270 px tall can still trip the outline test.
-  - A hand fix that moves the product leaves the plain paste with the put-back. It was kept on
-    10 of 14 held products. A hand or prop in the shop photo leaves a gap in the product. Covering
-    the same spot in the scene looked right on two measured photos, with 1.0 and 3.2 px fit error.
-    The paste leaves the absent pixels missing when the spot is exposed.
-  - For later pictures from a fitted shop photo, touching things keep one shared fit. A missed
-    line-up sends all the things back to that shared fit. One fit for three jars had 6–10 px of
-    drift, while individual fits measured 0.78, 1.30 and 1.23 px. Matching a look-alike thing to
-    the wrong copy can go undetected. First pastes, true-size and in-scene pastes, and closer
-    crops use their existing placement.
-  - A naming model that calls the product a thing on itself leaves that area drawn. In the
-    measured round this happened in 1 of 13 with the smaller model and 0 of 25 with GPT-6.2 Sol.
-    A missed thing can be pasted over. Tracing too much can leave product pixels drawn, as on
-    watch links inside a traced wrist. Tracing too little can paste over parts of a thing. Five
-    named things need five traces. Food on a board and fibre beside a hand tool were measured
-    only for naming, without a finished paste.
-
-- **Drawing the product bare first still has limits.** Drawing a watch side the photos did not
-  show got 0 of 1 right. A printed name appeared on the wrong side in 3 of 4 first draws, and a
-  misplaced handle appeared twice. Four shots needed five redos. A description can contradict
-  its own `on_product` box and put hands on the bare picture. The box was filled in 9 of 9 shots,
-  and 7 of 9 still ended right. The board showed no clear gain across three shots and three tries
-  per method. An early add call covered print in 1 of 3 tries, before the final keep-print line.
-  In 20 prototype chats, `draw_product_shots` was called six times in three chats, compared with
-  20 one-step drawings and 99 uses of shop photos. The prior panel failed the picture check on
-  6 of 12 product shots. The two-call path is used by `draw_product_shots`. In 28 trials the
-  one-step tool already got the hand tool's head proportions within 1.42–1.55, compared with
-  1.45–1.57 in the two-call trial. This evidence comes from five products by hand, two in the
-  code bench, and three with the Producer, with two or three pictures per case. [ADR 0037](adr/0037-draw-a-product-shot-bare-first-with-no-wide-guide.md)
-
-- **A lone bare-first drawing can drift from other shots.** The one-step choice remains and its
-  frequency on main is unmeasured. A one-shot call matches by the words and cast pictures, without
-  a first shot of the same call for props and light. On the two by-hand pictures, background props
-  were missing in one and thinner in the other. The added call took about 26 seconds before app
-  overhead. A ring that one step drew right was 6 of 6 right with either method. Part 18 tested
-  two requests for one product and three scenes of another, with two pictures per method.
-  [Spec #1688 part 18](https://github.com/Julian-Win-Stack/adforge/issues/1688#issuecomment-7713719888)
+- **The shop's real product pasted into a scene keeps some of its photo.** It keeps the view
+  it has in the shop photo: code may turn it in the frame to follow the model's copy, but never
+  shows another side of it. A stand-in covers the model's copy with the surface beside it, which can
+  show on a busy surface (a pattern, a weave). The relight was kept on 7 of 10 measured pictures;
+  on the rest the plain paste stays, with the photo's own light. The relight's outline test can also refuse a
+  relight that moved nothing when the product has a busy print and is about 270 px or more tall
+  (edges inside the print fit a slightly smaller outline better); found Dec 13, held for
+  Julian's call. Clips pinned to a close picture
+  made from the real product held it in 8 of 10, not 10 of 10. A product used, bent, worn as
+  cloth or held in a closed hand stays drawn. (Spec #1640, ADR 0035, 2026-12-13.)
 
 - **With the naming call down, a hand fix is paid for and thrown away.** What lies on a
   pasted product is named by a vision model (`name_things_on_product`). When that call fails
