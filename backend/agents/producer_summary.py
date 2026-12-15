@@ -39,6 +39,8 @@ class PreparedTurn:
     history: list[Happened]
     replayed: tuple[Turn, list[Image]] | None = None
     summarized: bool = False
+    # Old pictures left the conversation for room, and the thinking given back with them.
+    made_room: bool = False
 
 
 SUMMARY_INSTRUCTIONS = """\
@@ -77,9 +79,12 @@ def before_turn(
     replay: Callable[[ModelCall], tuple[Turn, list[Image]] | None],
 ) -> PreparedTurn:
     """Shorten an oversized Producer request once, or recover a turn already paid for."""
-    from . import loop
+    from . import loop, picture_room
 
     rendered = with_summaries(session, history)
+    if made_room := picture_room.make_room(session, history, rendered):
+        history = picture_room.without_thinking(history)
+        rendered = with_summaries(session, history)
     last = _last_turn(str(session.pk))
     input_tokens = (last.input_tokens or 0) if last is not None else 0
     max_pictures = settings.PRODUCER_SUMMARY_SAFETY_PICTURES
@@ -89,11 +94,11 @@ def before_turn(
         or session.producer_summaries.filter(saved_at__gt=last.created_at).exists()
     ):
         # A saved summary already addressed the previous turn's input count.
-        return PreparedTurn(rendered)
+        return PreparedTurn(rendered, made_room=made_room)
     if last is not None and (paid := replay(last)) is not None:
         # A worker may have paid for this same turn before it stopped. Reuse the answer
         # before changing its conversation and having to pay for it again.
-        return PreparedTurn(rendered, replayed=paid)
+        return PreparedTurn(rendered, replayed=paid, made_room=made_room)
 
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
@@ -103,7 +108,7 @@ def before_turn(
             or locked.producer_gathered_at != gathered_at
             or loop.owner_messages_since(locked, gathered_at).exists()
         ):
-            return PreparedTurn(rendered)
+            return PreparedTurn(rendered, made_room=made_room)
         fields = {"input_tokens_before": input_tokens, "worker_copy": locked.producer_copy}
         attempt, claimed = ProducerSummary.objects.get_or_create(
             session=session,
@@ -128,7 +133,7 @@ def before_turn(
             Message.Level.PROBLEM,
         )
     if not claimed:
-        return PreparedTurn(rendered)
+        return PreparedTurn(rendered, made_room=made_room)
 
     def may_save(locked: Session) -> bool:
         # The summary replaces only the old part of an append-only conversation, so a message
@@ -160,7 +165,7 @@ def before_turn(
             "The Producer did not have enough complete messages for a safety summary.",
             Message.Level.PROBLEM,
         )
-    return PreparedTurn(rendered, summarized=summarized)
+    return PreparedTurn(rendered, summarized=summarized, made_room=made_room)
 
 
 def _try_again(attempt: ProducerSummary, gathered_at: datetime, fields: dict[str, Any]) -> bool:
@@ -396,9 +401,12 @@ def with_summaries(
     through: int | None = None,
     omitted: Sequence[Image] | None = None,
 ) -> list[Happened]:
-    """Replay each cut after deduping its original tail, then dedupe new items in view."""
+    """Replay each cut after deduping its original tail, then dedupe new items in view.
+    Pictures that left for room are gone first, so a picture shown again is shown."""
     from .loop import _as_given, _leaving_out, _refused_pictures, first_pictures
+    from .picture_room import without_left
 
+    history = without_left(session, history)
     summaries = session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
     if through is not None:
         summaries = summaries.filter(pk__lte=through)

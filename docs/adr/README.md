@@ -42,6 +42,7 @@ so you can follow how the design changed.
 | [0036](0036-paste-the-real-product-by-default.md) | Dec 14 | Paste the real product by default | [0038](0038-take-paste-by-default-off-main.md) |
 | [0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md) | Dec 14 | A drawn product shot is drawn bare first, with no wide guide picture | |
 | [0038](0038-take-paste-by-default-off-main.md) | Dec 14 | Paste by default taken off main; the bare-first drawing stays | Supersedes 0036 |
+| [0039](0039-old-pictures-leave-the-producers-chat-on-bedrock.md) | Dec 15 | Old pictures leave the Producer's chat where pictures go inside the request | Amends 0026 |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

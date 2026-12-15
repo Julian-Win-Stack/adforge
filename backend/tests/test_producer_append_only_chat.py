@@ -13,11 +13,13 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.models import ProducerSummary
+from agents import picture_room
+from agents.models import PictureLeft, ProducerSummary
 from chat.models import Session
-from gateway import anthropic_adapter
+from gateway import anthropic_adapter, gateway
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Happened, Said, StepFinished, Summary, ToolUse, Turn
+from jobs import notices
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
 from .conftest import (
@@ -233,6 +235,43 @@ def test_three_ads_keep_the_whole_conversation(
         for ad in (1, 2, 3)
     ]
     assert counts == [1, 2, 1]
+
+    # Where pictures go inside the request (Bedrock), the oldest leave once in one step when
+    # the request would carry too many, and the next request starts word for word the same
+    # (spec #1745).
+    monkeypatch.setattr(picture_room, "sends_pictures_inline", lambda: True)
+    monkeypatch.setattr(gateway, "inline_size", lambda _: 1_000_000)
+    in_view = {picture.key for item in after[-1] for picture in item.pictures}
+    # One picture over: every picture that may leave does, and ad one's frames fit after.
+    settings.PRODUCER_PICTURES_MOST_MB = len(in_view) - 1
+    settings.PRODUCER_PICTURES_LEFT_MB = 1
+    first_after = len(fake_model.turns_taken)
+    producer.told(
+        "Thanks, all good.",
+        ("see", {**REVIEW_FIRST_AD[1], "ad": 1}),
+        "I looked at ad one again.",
+    )
+    stepped, looked_again = [
+        request.handoff.conversation
+        for request in fake_model.turns_taken[first_after:]
+        if request.purpose == "produce"
+    ][:2]
+    assert len({picture.key for item in stepped for picture in item.pictures}) < len(in_view)
+    gone = PictureLeft.objects.filter(session=session).first()
+    assert gone is not None
+    assert any(
+        gone.label in told_text_of(item) and gone.again in told_text_of(item) for item in stepped
+    )
+    assert not any(isinstance(item, ToolUse) and item.reasoning for item in stepped)
+    sent = as_sent(stepped)
+    assert as_sent(looked_again)[: len(sent)] == sent
+    left = [w for w in notices.warnings_for(session) if w["kind"] == "pictures_left_for_room"]
+    assert len(left) == 1
+    assert looked_again[-1].pictures
+
+
+def told_text_of(item: Happened) -> str:
+    return item.result if isinstance(item, ToolUse) else getattr(item, "text", "")
 
 
 def starts_a_tool_turn_without_thinking(added: Sequence[Happened]) -> bool:

@@ -323,6 +323,12 @@ CLAUDE_REQUEST_FAILED = _developer("claude_request_failed")
 CLAUDE_FILE_REJECTED = _developer("claude_file_rejected")
 CLAUDE_CACHE_MISS = _developer("claude_cache_miss")
 CLAUDE_SUMMARY_FAILED = _developer("claude_summary_failed")
+# Old pictures left the Producer's conversation to keep its request under the size limit
+# (spec #1745): how many, and the picture megabytes before and after.
+PICTURES_LEFT_FOR_ROOM = _developer("pictures_left_for_room", failure=False)
+# The whole request would still pass the model's size limit after that step: more pictures,
+# even ones the Producer was about to read, left at the last net (spec #1745).
+PICTURES_LEFT_AT_THE_NET = _developer("pictures_left_at_the_net")
 JUDGE_FIRST_QUESTION = _developer("judge_first_question")
 CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")

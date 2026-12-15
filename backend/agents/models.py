@@ -265,6 +265,31 @@ class RefusedPicture(models.Model):
         return f"{self.purpose}: {self.label}"
 
 
+class PictureLeft(models.Model):
+    """A picture that left one place in the Producer's conversation to keep its requests under
+    the size the AI model takes, where pictures are sent inside the request (Bedrock,
+    spec #1745). It leaves only that place: shown again later, the picture is shown there."""
+
+    session = models.ForeignKey(
+        "chat.Session", on_delete=models.CASCADE, related_name="pictures_left"
+    )
+    source = models.JSONField(
+        help_text='The conversation item the picture left, as {"tool": 12} or {"step": 3}.'
+    )
+    label = models.CharField(max_length=500, help_text="The label code gave the picture.")
+    key = models.CharField(max_length=500, help_text="The picture's key in the file store.")
+    again = models.TextField(
+        help_text="The free call that shows it again, as the Producer is told, fixed once."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.source}: {self.label}"
+
+
 class PlannerQuestion(models.Model):
     """One pre-plan question round, with a durable clock starting when the owner sees it."""
 
