@@ -145,20 +145,40 @@ def _new_shot_with_people(
 def real_photo_first_problems(
     scenes: Sequence[ScenePlan], *, checking: Collection[int], reused: Collection[int] = ()
 ) -> list[str]:
-    """Notes, never problems: a plan is not sent back for the which-photo box (spec #1688 part
-    5.2). The box is required in the form; a blank that still arrives (a plan saved before, or
-    a model that ignored the form) is taken as "none" and said so. What is written in it or in
-    draw_reason is never judged."""
-    notes = []
+    """A new drawn product-only shot names the shop photo that shows it, or none; one a photo
+    shows says why it is drawn. A new shot with people that shows the product names the shop
+    photo whose real product goes into it, or none with why it is drawn. Only a blank box is
+    sent back; what is written is not judged."""
+    problems = []
     for number, scene in enumerate(scenes, 1):
-        shot = _new_shot_with_people(scene, number, checking, reused) or _new_product_only_shot(
-            scene, number, checking, reused
-        )
-        if shot is not None and shot.photo_showing_shot is None:
-            notes.append(
-                f'Scene {number}: photo_showing_shot was blank, so code took it as "none".'
+        with_people = _new_shot_with_people(scene, number, checking, reused)
+        if with_people is not None:
+            if with_people.photo_showing_shot is None:
+                problems.append(
+                    f"Scene {number}: Fill photo_showing_shot with the library number of the "
+                    "shop photo whose real product goes into this shot (use_shop_photo with "
+                    'real_product_in_scene), or "none" with draw_reason saying why it is drawn.'
+                )
+            elif with_people.photo_showing_shot == "none" and not with_people.draw_reason:
+                problems.append(
+                    f"Scene {number}: Fill draw_reason with why this shot is drawn rather than "
+                    "holding the shop's real product."
+                )
+            continue
+        shot = _new_product_only_shot(scene, number, checking, reused)
+        if shot is None or shot.start_photo is not None:
+            continue
+        if shot.photo_showing_shot is None:
+            problems.append(
+                f"Scene {number}: Fill photo_showing_shot with the library number of the shop "
+                'photo that already shows this shot, or "none" when no shop photo shows it.'
             )
-    return notes
+        elif shot.photo_showing_shot != "none" and not shot.draw_reason:
+            problems.append(
+                f"Scene {number}: Shop photo {shot.photo_showing_shot} shows this shot. Start "
+                "from it with start_photo, or fill draw_reason with why it is drawn anyway."
+            )
+    return problems
 
 
 def product_shot_problems(

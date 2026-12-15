@@ -437,6 +437,19 @@ ONE_STEP_BLANK = (
 )
 
 
+def refuse_unexplained_draw(scene: Scene, drawn_because: str) -> None:
+    """A shot whose plan names the shop photo its real product comes from is drawn only with a
+    reason, the plan's or the call's. Only blanks are refused; no reason is judged."""
+    photo = scene.photo_showing_shot
+    if photo.isdigit() and not scene.draw_reason.strip() and not drawn_because.strip():
+        raise Refused(
+            f"Scene {scene.number}'s plan puts the shop's real product in from library photo "
+            f"{photo}. Make it with use_shop_photo, library_item {photo} and "
+            "real_product_in_scene, or fill drawn_because with why this picture is drawn "
+            "instead."
+        )
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
@@ -445,9 +458,10 @@ class DrawScenePicture(AdTool):
         f"photos, portraits and place code adds. {WEARER_PICK_GUIDANCE} Give the picture in your "
         f"own words, including what's visible at the start. {LOOK_FACT} {SIDE_RULE} {OPEN_RULE} "
         f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that sees the product's main part from "
-        "the same side as a shop photo does, people and hands too, can hold the real product: "
-        f"use_shop_photo with real_product_in_scene. {MATCH_FACT} {BARE_FIRST_FACT} A picture "
-        "that does not show the product has no product to draw bare first."
+        "the same side as a shop photo does (whole, nothing in front of it), people too, can "
+        f"hold the real product: use_shop_photo with real_product_in_scene. {MATCH_FACT} "
+        f"{BARE_FIRST_FACT} A picture that does not show the product has no product to draw "
+        "bare first."
     )
 
     name = DRAW_PURPOSE
@@ -514,6 +528,7 @@ class DrawScenePicture(AdTool):
                 ):
                     raise Refused(ONE_STEP_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+                refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)

@@ -7,7 +7,6 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.one_agent_filming import DEFAULT_PRODUCT_MOVEMENT
-from gateway.anthropic_adapter import _tool
 from gateway.fake import FakeModel, turn
 from jobs import plan_edits
 from jobs.library import library_of
@@ -16,7 +15,6 @@ from jobs.plan_form import (
     PHOTO_DETAIL_FACT,
     PRODUCT_MOTION_FACT,
     REAL_PRODUCT_FACT,
-    FreeScenePlan,
     SceneWithPurpose,
 )
 
@@ -88,31 +86,23 @@ def test_a_plain_photo_start_asks_for_its_place_and_light_and_a_drawn_scene_keep
     assert job.scenes.get().product_setting == SETTING
 
 
-BLANK_TAKEN_AS_NONE = 'Scene 1: photo_showing_shot was blank, so code took it as "none".'
-
-
-def test_a_product_shot_is_saved_whatever_its_photo_box_holds(
+def test_a_drawn_product_shot_names_the_shop_photo_that_shows_it(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    # A model that ignores the form's required box still gets its plan saved, and is told.
     write_through_chat(
         producer, fake_model, product_page_url, free_plan(product_scene(photo_showing_shot=None))
     )
     [blank] = results_of("write_plan")
-    assert blank.startswith("Saved 1 scene")
-    assert BLANK_TAKEN_AS_NONE in blank
+    assert blank.startswith("Refused: the plan has problems:")
+    assert "Scene 1: Fill photo_showing_shot" in blank and '"none"' in blank
     job = Job.objects.get()
-    shown = product_scene(
-        photo_showing_shot=2, shows="A hand lifts the product off the table by its edges."
-    )
-    producer.told("Plan it from the shop's photos.", ("write_plan", free_plan(shown)), "Saved.")
-    named = results_of("write_plan")[-1]
-    assert named.startswith("Saved 1 scene") and "photo_showing_shot" not in named
-    scene = job.scenes.get()
-    assert (scene.photo_showing_shot, scene.draw_reason, scene.start_photo) == ("2", "", None)
-    read_back = plan_edits.scene_plan(scene)
-    assert isinstance(read_back, SceneWithPurpose)
-    assert (read_back.photo_showing_shot, read_back.draw_reason) == (2, "")
+    assert not job.scenes.exists()
+    shown = product_scene(photo_showing_shot=2)
+    producer.told("Plan it from the shop's photos.", ("write_plan", free_plan(shown)), "Fixing.")
+    unexplained = results_of("write_plan")[-1]
+    assert unexplained.startswith("Refused: the plan has problems:")
+    assert "Shop photo 2 shows this shot" in unexplained and "draw_reason" in unexplained
+    assert not job.scenes.exists()
     reason = "A hand lifts the lid, which no photo shows."
     producer.told(
         "Draw it with the lid lifting.",
@@ -121,7 +111,10 @@ def test_a_product_shot_is_saved_whatever_its_photo_box_holds(
     )
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")
     scene = job.scenes.get()
-    assert (scene.photo_showing_shot, scene.draw_reason) == ("2", reason)
+    assert (scene.photo_showing_shot, scene.draw_reason, scene.start_photo) == ("2", reason, None)
+    read_back = plan_edits.scene_plan(scene)
+    assert isinstance(read_back, SceneWithPurpose)
+    assert (read_back.photo_showing_shot, read_back.draw_reason) == (2, reason)
 
     producer.told(
         "Shorten it.",
@@ -134,15 +127,9 @@ def test_a_product_shot_is_saved_whatever_its_photo_box_holds(
     )
     retimed, renamed = results_of("edit_scene")
     assert retimed.startswith("Changed the plan")
-    assert renamed.startswith("Changed the plan")
+    assert renamed.startswith("Refused:") and "Shop photo 3 shows this shot" in renamed
     scene = job.scenes.get()
-    assert (scene.photo_showing_shot, scene.draw_reason, scene.seconds) == ("3", "", 4)
-    producer.told(
-        "Name the photo and why again.",
-        ("edit_scene", {"scene": 1, "scene_plan": shown | {"draw_reason": reason}}),
-        "Done.",
-    )
-    assert results_of("edit_scene")[-1].startswith("Changed the plan")
+    assert (scene.photo_showing_shot, scene.draw_reason, scene.seconds) == ("2", reason, 4)
 
     # A changed scene that leaves both boxes empty keeps the earlier scene's choices.
     producer.told(
@@ -199,19 +186,23 @@ def test_an_added_or_changed_product_shot_is_asked_and_a_retimed_one_is_not(
     producer.told(
         "Show it in the evening instead.",
         ("edit_scene", {"scene": 1, "scene_plan": unasked | {"product_setting": "At dusk."}}),
-        "It is in the evening now.",
+        "I need to name the photo.",
     )
     changed = results_of("edit_scene")[-1]
-    assert changed.startswith("Changed the plan") and BLANK_TAKEN_AS_NONE in changed
-    assert job.scenes.get().product_setting == "At dusk."
+    assert changed.startswith("Refused:") and "Fill photo_showing_shot" in changed
+    assert job.scenes.get().product_setting == SETTING
     producer.told(
         "Add a detail of the product.",
         ("add_scene", {"at": 2, "scene_plan": unasked | {"distance": "detail"}}),
-        "The detail is added.",
+        (
+            "add_scene",
+            {"at": 2, "scene_plan": unasked | {"distance": "detail", "start_photo": 1}},
+        ),
+        "The detail is added from the shop photo.",
     )
-    [added] = results_of("add_scene")
+    refused, added = results_of("add_scene")
+    assert refused.startswith("Refused:") and "Fill photo_showing_shot" in refused
     assert added.startswith("Changed the plan")
-    assert 'Scene 2: photo_showing_shot was blank, so code took it as "none".' in added
     assert job.scenes.count() == 2
 
 
@@ -353,26 +344,7 @@ def test_the_producer_is_told_a_drawn_product_is_not_the_real_one(
     shown_by = boxes["photo_showing_shot"]["description"]
     assert REAL_PRODUCT_FACT in shown_by and "catalogue page" in shown_by
     assert "draw_reason" in boxes
-    assert "photo_showing_shot" in plan["required"]
-    # What the Producer's model is sent: the strict form, with the box still required.
-    sent: dict[str, Any] = dict(_tool(tools["write_plan"])["input_schema"])
-    assert "photo_showing_shot" in sent["$defs"]["OneAgentReplannedScene"]["required"]
     assert REAL_PRODUCT_FACT in tools["draw_scene_picture"].description
-    assert (
-        f"{REAL_PRODUCT_FACT} A shot that sees the product's main part from the same side as a "
-        "shop photo does, people and hands too, can hold the real product: use_shop_photo with "
-        "real_product_in_scene." in tools["draw_scene_picture"].description
-    )
-
-
-def test_a_saved_plan_without_the_photo_box_still_loads() -> None:
-    saved = {
-        box: value
-        for box, value in free_scene(product_setting=SETTING, distance="close").items()
-        if box != "photo_showing_shot"
-    }
-    loaded = FreeScenePlan.model_validate(saved).for_storage()
-    assert loaded.photo_showing_shot is None
 
 
 # --- A shot with people names the photo whose real product goes into it (#1656) ----------------
@@ -395,25 +367,34 @@ def person_scene(**changes: Any) -> dict[str, Any]:
     )
 
 
-def test_a_new_shot_with_people_is_saved_with_its_photo_box_blank_or_none_without_a_reason(
+def test_a_new_shot_with_people_names_the_photo_its_real_product_comes_from_or_why_it_is_drawn(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(
         producer, fake_model, product_page_url, free_plan(person_scene(), cast=[MIA])
     )
     [blank] = results_of("write_plan")
-    assert blank.startswith("Saved 1 scene") and BLANK_TAKEN_AS_NONE in blank
+    assert blank.startswith("Refused: the plan has problems:")
+    assert (
+        "Scene 1: Fill photo_showing_shot with the library number of the shop photo whose real "
+        'product goes into this shot (use_shop_photo with real_product_in_scene), or "none" '
+        "with draw_reason saying why it is drawn." in blank
+    )
     job = Job.objects.get()
+    assert not job.scenes.exists()
 
     producer.told(
         "Draw it.",
         ("write_plan", free_plan(person_scene(photo_showing_shot="none"), cast=[MIA])),
-        "Saved.",
+        "Fixing.",
     )
     unexplained = results_of("write_plan")[-1]
-    assert unexplained.startswith("Saved 1 scene")
-    assert "draw_reason" not in unexplained and "photo_showing_shot" not in unexplained
-    assert (job.scenes.get().photo_showing_shot, job.scenes.get().draw_reason) == ("none", "")
+    assert unexplained.startswith("Refused: the plan has problems:")
+    assert (
+        "Scene 1: Fill draw_reason with why this shot is drawn rather than holding the shop's "
+        "real product." in unexplained
+    )
+    assert not job.scenes.exists()
 
     producer.told(
         "Draw it with a reason.",
