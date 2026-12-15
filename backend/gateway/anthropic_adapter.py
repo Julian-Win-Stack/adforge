@@ -1,5 +1,6 @@
 """Run a Producer turn through the Anthropic Messages API."""
 
+import base64
 import hashlib
 import json
 import logging
@@ -39,6 +40,7 @@ from .claude_files import file_ids_for
 from .types import (
     ChatTooLong,
     Happened,
+    LoadedImage,
     ModelRequestFailed,
     Said,
     Shown,
@@ -54,6 +56,9 @@ from .types import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Claude through the Anthropic API, or through Amazon Bedrock when a Bedrock key is set.
+type _Client = anthropic.Anthropic | anthropic.AnthropicBedrockMantle
 
 # Marks the first tool call even on a turn where Claude wrote no thinking.
 _TURN_MARK = {"type": "claude_turn"}
@@ -84,9 +89,18 @@ class AnthropicProvider:
     name = "anthropic"
 
     def __init__(self) -> None:
-        self._client: anthropic.Anthropic | None = None
+        self._client: _Client | None = None
 
-    def _sdk(self) -> anthropic.Anthropic:
+    def _sdk(self) -> _Client:
+        if self._client is None and settings.CLAUDE_BEDROCK_API_KEY:
+            # Bedrock has no Files API: pictures go inline (_picture_sources).
+            self._client = anthropic.AnthropicBedrockMantle(
+                api_key=settings.CLAUDE_BEDROCK_API_KEY,
+                aws_region=settings.CLAUDE_BEDROCK_REGION,
+                max_retries=2,
+                timeout=900,
+            )
+            self._client._custom_headers = {}
         if self._client is None:
             if not settings.CLAUDE_API_KEY:
                 raise ModelRequestFailed("Set CLAUDE_API_KEY to enable Claude Producer turns.")
@@ -129,7 +143,7 @@ class AnthropicProvider:
             # Streamed: Claude reads the whole chat before it writes, and a silent request
             # that long is cut by the gateway in front of the API (a 504 after about 80 s).
             with client.beta.messages.stream(
-                model=request.model,
+                model=_model_id(request.model),
                 max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
                 system=_marked_instructions(request.instructions),
                 messages=cast(list[BetaMessageParam], messages),
@@ -180,9 +194,7 @@ class AnthropicProvider:
         return SummaryReply(block.to_dict(), fresh, read, written, output)
 
 
-def _take_with_recovery(
-    client: anthropic.Anthropic, request: TurnRequest
-) -> tuple[Message, int, str]:
+def _take_with_recovery(client: _Client, request: TurnRequest) -> tuple[Message, int, str]:
     (reply, mismatches), cache_end = _with_recovery(
         client,
         request,
@@ -193,7 +205,7 @@ def _take_with_recovery(
 
 
 def _with_recovery[Reply](
-    client: anthropic.Anthropic,
+    client: _Client,
     request: TurnRequest,
     ask: Callable[[list[dict[str, Any]]], Reply],
     *,
@@ -201,18 +213,20 @@ def _with_recovery[Reply](
 ) -> tuple[Reply, str]:
     """Ask once, again with every picture uploaded afresh when Claude lost one, and again
     without the replayed thinking when Claude refuses it (`retrying` says so)."""
-    file_ids = file_ids_for(client, request)
+    file_ids = {} if _on_bedrock() else file_ids_for(cast(anthropic.Anthropic, client), request)
     with_thinking = True
     replaced_file = False
-    messages, cache_end = _conversation(request, file_ids)
+    sources = _picture_sources(request, file_ids)
+    messages, cache_end = _conversation(request, sources)
     while True:
         try:
             return ask(messages), cache_end
         except anthropic.APIError as error:
             if not replaced_file and _rejected_file_ids(error, file_ids.values()):
-                file_ids = _replace_every_file(client, request, file_ids)
+                file_ids = _replace_every_file(cast(anthropic.Anthropic, client), request, file_ids)
                 replaced_file = True
-                messages, cache_end = _conversation(request, file_ids, with_thinking=with_thinking)
+                sources = _picture_sources(request, file_ids)
+                messages, cache_end = _conversation(request, sources, with_thinking=with_thinking)
                 continue
             if not (
                 with_thinking
@@ -220,7 +234,7 @@ def _with_recovery[Reply](
                 and _refused_thinking(error)
             ):
                 raise
-            without_thinking, cache_end = _conversation(request, file_ids, with_thinking=False)
+            without_thinking, cache_end = _conversation(request, sources, with_thinking=False)
             if messages == without_thinking:
                 raise
             logger.warning("%s", retrying)
@@ -231,7 +245,7 @@ def _with_recovery[Reply](
 
 
 def _ask(
-    client: anthropic.Anthropic,
+    client: _Client,
     request: TurnRequest,
     messages: list[dict[str, Any]],
 ) -> tuple[Message, int]:
@@ -310,12 +324,12 @@ class _InputsAsWritten:
 
 
 def _ask_once(
-    client: anthropic.Anthropic,
+    client: _Client,
     request: TurnRequest,
     messages: list[dict[str, Any]],
 ) -> tuple[Message, int]:
     with client.messages.stream(
-        model=request.model,
+        model=_model_id(request.model),
         max_tokens=CLAUDE_MAX_OUTPUT_TOKENS,
         system=_marked_instructions(request.instructions),
         messages=cast(list[MessageParam], messages),
@@ -535,7 +549,7 @@ def _tool(spec: ToolSpec) -> ToolParam:
 
 
 def _with_pictures(
-    text: str, pictures: Sequence[Shown], file_ids: Mapping[str, str]
+    text: str, pictures: Sequence[Shown], sources: Mapping[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = [{"type": "text", "text": text or "(empty)"}]
     for picture in pictures:
@@ -544,19 +558,47 @@ def _with_pictures(
                 {"type": "text", "text": picture.label},
                 {
                     "type": "image",
-                    "source": {"type": "file", "file_id": file_ids[picture.key]},
+                    "source": sources[picture.key],
                 },
             ]
         )
     return blocks
 
 
+def _on_bedrock() -> bool:
+    return bool(settings.CLAUDE_BEDROCK_API_KEY)
+
+
+def _model_id(model: str) -> str:
+    """Bedrock names Anthropic's models with an `anthropic.` prefix."""
+    return f"anthropic.{model}" if _on_bedrock() else model
+
+
+def _picture_sources(request: TurnRequest, file_ids: Mapping[str, str]) -> dict[str, Any]:
+    """Each picture by its uploaded file, or sent inline where there is no Files API."""
+    if not _on_bedrock():
+        return {key: {"type": "file", "file_id": file_id} for key, file_id in file_ids.items()}
+    sources: dict[str, Any] = {}
+    for picture in request.images:
+        if isinstance(picture, LoadedImage):
+            image = picture
+        else:
+            assert request.load_image is not None
+            image = request.load_image(picture)
+        sources[picture.key] = {
+            "type": "base64",
+            "media_type": image.media_type,
+            "data": base64.b64encode(image.data).decode(),
+        }
+    return sources
+
+
 def _conversation(
-    request: TurnRequest, file_ids: Mapping[str, str], *, with_thinking: bool = True
+    request: TurnRequest, sources: Mapping[str, dict[str, Any]], *, with_thinking: bool = True
 ) -> tuple[list[dict[str, Any]], str]:
     return _messages(
         request.handoff.conversation,
-        file_ids,
+        sources,
         previous_cache_end=request.previous_cache_end,
         with_thinking=with_thinking,
     )
@@ -565,7 +607,9 @@ def _conversation(
 def ends_with_the_user(history: Sequence[Happened]) -> bool:
     """Whether a request with this conversation would end with a user message, as Claude
     requires: it answers any other with a 400 ("must end with a user message")."""
-    placeholder_ids = {picture.key: "" for item in history for picture in item.pictures}
+    placeholder_ids: dict[str, dict[str, Any]] = {
+        picture.key: {} for item in history for picture in item.pictures
+    }
     messages, _ = _messages(history, placeholder_ids)
     return bool(messages[-1]["role"] == "user")
 
@@ -575,7 +619,9 @@ def summary_cut(
 ) -> int | None:
     """Find the first retained item using the same assistant grouping as a live turn."""
     starts: list[int] = []
-    placeholder_ids = {picture.key: "" for item in history for picture in item.pictures}
+    placeholder_ids: dict[str, dict[str, Any]] = {
+        picture.key: {} for item in history for picture in item.pictures
+    }
     _messages(history, placeholder_ids, assistant_starts=starts)
     if len(starts) > keep or (allow_opening and len(starts) == keep and starts[0] > 0):
         return starts[-keep]
@@ -584,7 +630,7 @@ def summary_cut(
 
 def _messages(
     history: Sequence[Happened],
-    file_ids: Mapping[str, str],
+    sources: Mapping[str, dict[str, Any]],
     *,
     previous_cache_end: str = "",
     with_thinking: bool = True,
@@ -622,13 +668,13 @@ def _messages(
             continue
         if isinstance(each, Said):
             flush_results()
-            blocks = _with_pictures(each.text, each.pictures, file_ids)
+            blocks = _with_pictures(each.text, each.pictures, sources)
             add("user" if each.by == "user" else "assistant", blocks)
             item_ends.append((each.source_id, blocks[-1]))
             continue
         if isinstance(each, StepFinished):
             flush_results()
-            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, file_ids)
+            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, sources)
             add("user", blocks)
             item_ends.append((each.source_id, blocks[-1]))
             continue
@@ -649,7 +695,7 @@ def _messages(
         result = {
             "type": "tool_result",
             "tool_use_id": each.call_id,
-            "content": _with_pictures(each.result, each.pictures, file_ids),
+            "content": _with_pictures(each.result, each.pictures, sources),
         }
         pending_results.append(result)
         item_ends.append((each.source_id, result))
