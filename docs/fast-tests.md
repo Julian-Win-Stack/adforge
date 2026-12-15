@@ -160,3 +160,4 @@ Every run is one folder `<out>/<label>/`: `run.json` (label, command, chat, comm
 - A deleted copy takes its model call records with it; a run's cost lives only in its `run.json`.
 - Picture pacing is counted per database (`docs/rate-limits.md`), so a bench paces itself apart from deployed machines but shares the same OpenAI account limit.
 - Not covered: the page read, the Ideas card itself, voice, music and on-screen words; answering questions the Producer asks mid-run.
+
