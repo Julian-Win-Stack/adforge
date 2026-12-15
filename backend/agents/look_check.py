@@ -44,18 +44,10 @@ RIGHT = "right"
 PRODUCT_ONLY = "fix only the product"
 WHOLE = "draw the picture again"
 SELF = "I draw it myself"
-COVERED_FACT = (
-    "A hand that holds the product and anything that lies on it stay in that square, and the "
-    "picture model redraws a product wrong when something covers it, so with something on the "
-    "product this fix often leaves the fault. Then the product drawn bare first fixes it: "
-    f'"{WHOLE}" for a picture from draw_product_shots, "{SELF}" with draw_product_shots for '
-    "any other picture."
-)
 FIX_FACTS = (
     f'"{PRODUCT_ONLY}": code redraws just the small square around the product. It can change '
     "the product's shape, parts and colour. It cannot change its size or where it sits. "
-    f"Everything else in the picture stays. {COVERED_FACT} "
-    f'"{WHOLE}": the whole picture is drawn new. Use it '
+    f'Everything else in the picture stays. "{WHOLE}": the whole picture is drawn new. Use it '
     "when the size or the place is wrong, or when something else in the picture must change. "
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
     "draw_product_shots is drawn new with the product bare first. "
