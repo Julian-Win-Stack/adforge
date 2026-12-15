@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobs import hand_front, watcher
+from jobs import watcher
 from jobs.photos import PICK_INSTRUCTIONS
 
 from .test_frozen_fact_check_rules import FACT_CHECK_VIDEO_WORDS
@@ -102,25 +102,3 @@ name, rating or review."""
 
 def test_the_photo_picker_keeps_selling_pictures_as_approved() -> None:
     assert PICKER_KEEP_RULE_AS_APPROVED in PICK_INSTRUCTIONS
-
-
-def test_the_hand_fix_request_is_word_for_word() -> None:
-    assert hand_front.FIX_PROMPT == (
-        "Edit image 1. Change only the hand or hands that hold the product, or are about to "
-        "move it or take a piece of it, and the arm of each such hand. Each such hand is "
-        "between the camera and the product, already clearly touching it. A hand that reaches "
-        "for a product lying on a surface (to lift it, slide it or take a piece of it) comes "
-        "in with its forearm from the bottom edge of the frame, the camera's side, not from "
-        "behind the product and not from above it; its thumb and fingertips are already "
-        "closed on the edge nearest the camera of the product, or of the piece it takes. A "
-        "person who faces the camera and holds the product up keeps their arms where they are "
-        "and holds it naturally and firmly, fingers and thumbs resting on the product's front "
-        "near its edges rather than cut off by it. It is the same person as in image 1: the "
-        "same skin, sleeve and cuff. The product's printed words, logo and pictures stay fully "
-        "visible. Keep the product exactly as it is in image 1: same place, size and angle, "
-        "same colours, same print and words in the same places. Keep everything else exactly "
-        "as in image 1. Image 2 is the shop's own photo of the product: the product must stay "
-        "exactly like it. Do not alter the product design.\nScene, for the place and who the "
-        "person is; where it says how a hand comes in or where it is, the lines above win: "
-        "{scene}"
-    )

@@ -784,35 +784,6 @@ class UpscaleFailed(Exception):
         self.billable_units = billable_units
 
 
-class SeeHandoff(Handoff):
-    """A picture to look in: its key in the file store, and the words for what to find."""
-
-    picture: str = Field(min_length=1)
-    prompt: str = Field(min_length=1)
-
-
-class SeeFailed(Exception):
-    """A look ended without masks the app can use: the service refused it under its content
-    policy, or a mask it made couldn't be fetched. `billable_units` is what it billed, when it
-    did."""
-
-    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
-        super().__init__(message)
-        self.billable_units = billable_units
-
-
-class PictureSeer(Protocol):
-    """Finds what words name in a picture, as masks. Raises OutsideServiceDown when the service
-    can't be reached or answers that it is busy or down."""
-
-    name: str
-
-    def see(self, *, model: str, picture: bytes, prompt: str, timeout: float) -> list[bytes]:
-        """Return one mask picture (white where it is) for each thing `prompt` names in
-        `picture` (a JPEG), none when nothing is found, waiting at most `timeout` seconds."""
-        ...
-
-
 class PictureUpscaler(Protocol):
     """Enlarges a picture. Raises OutsideServiceDown when the service can't be reached or
     answers that it is busy or down."""

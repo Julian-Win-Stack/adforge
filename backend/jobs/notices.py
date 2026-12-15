@@ -212,12 +212,6 @@ CLOSE_FRAME_NOT_SHARPENED = _developer("close_frame_not_sharpened")
 # Recraft couldn't make a small shop photo's bigger copy, so today's model made it
 # (jobs/sharpen.py): a fallback that worked, not a failure.
 RECRAFT_NOT_USED = _developer("recraft_not_used", failure=False)
-# The hand fix ran on a pasted picture and its answer wasn't kept, so the plain paste was
-# (jobs/hand_front.py, spec #1688 part 8.4): a fallback that worked, not a failure.
-HAND_FIX_NOT_KEPT = _developer("hand_fix_not_kept", failure=False)
-# Looking for what lies on the pasted product failed, so the paste went on as if nothing does
-# (jobs/hand_front.py, spec #1688 part 8.2).
-ON_PRODUCT_NOT_SEEN = _developer("on_product_not_seen")
 STARTING_PICTURE_LOGO = _developer("starting_picture_logo")
 PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept", product_wide=True)
 # A product photo the producer couldn't be shown once the page was read (#769): it plans

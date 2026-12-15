@@ -15,8 +15,6 @@ else heard. Script "label_reference_ad" with the hook, pace and the measured sho
 A picture to relight needs no script either: it comes back as sent, unless a test draws it
 for "relight_pasted_product" (see `draws`); script an error for that purpose to make it fail.
 A picture to enlarge comes back at twice its size the same way, for "sharpen_shop_photo".
-A picture to look in ("see_in_picture") finds nothing, unless a test sees in it itself (see
-`sees`); script an error for that purpose to make a look fail.
 
 Music needs no script either: each piece asked for is a low hum as long as was asked, with
 its number written into it so each is its own. Script an error for "make_music" to make one
@@ -274,10 +272,6 @@ class FakeModel:
         self.relights_sent: list[tuple[str, bytes]] = []
         # The picture of every picture asked to be enlarged, in turn.
         self.upscales_sent: list[bytes] = []
-        # The words and the picture of every look in a picture, in turn, and what a test
-        # finds in a picture itself (see `sees`).
-        self.looks_sent: list[tuple[str, bytes]] = []
-        self._seeing: Callable[[bytes, str], list[bytes]] | None = None
         # Every turn an agent was asked to take, as it was sent, pictures and all.
         self.turns_taken: list[TurnRequest] = []
         # The summary of its reasoning every agent's turn comes with, as a real model gives
@@ -315,11 +309,6 @@ class FakeModel:
         """Make every picture for `purpose` with `drawing`, from the pictures it is sent, in
         place of the plain picture of its own the fake makes."""
         self._drawings[purpose] = drawing
-
-    def sees(self, seeing: Callable[[bytes, str], list[bytes]]) -> None:
-        """Answer every look in a picture with the masks `seeing` finds, from the picture (a
-        JPEG) and the words, in place of finding nothing."""
-        self._seeing = seeing
 
     def left(self, purpose: str) -> int:
         """How many scripted outcomes for `purpose` haven't been used yet."""
@@ -580,12 +569,6 @@ class FakeModel:
         big.save(out, format="PNG")
         return out.getvalue()
 
-    def see(self, *, model: str, picture: bytes, prompt: str, timeout: float) -> list[bytes]:
-        """No mask, or what a test's `sees` finds in the picture."""
-        self.looks_sent.append((prompt, picture))
-        self._fail_if_scripted(SEE)
-        return [] if self._seeing is None else self._seeing(picture, prompt)
-
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         self._fail_if_scripted("make_music")
         # A low hum, so a test can hear it under the voice's higher tone, but for its first
@@ -625,8 +608,6 @@ class FakeModel:
 RELIGHT = "relight_pasted_product"
 # The purpose of enlarging a small shop photo (jobs/sharpen.py).
 UPSCALE = "sharpen_shop_photo"
-# The purpose of finding the product or hands in a picture (jobs/hand_front.py).
-SEE = "see_in_picture"
 
 
 # The colour of each clip made, in turn, so a test can see which clip plays where.

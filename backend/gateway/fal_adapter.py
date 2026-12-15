@@ -1,5 +1,4 @@
-"""Makes background music, relights pictures, enlarges them and finds things in them, through
-fal's HTTP API."""
+"""Makes background music, relights pictures and enlarges them, through fal's HTTP API."""
 
 import base64
 from decimal import Decimal, InvalidOperation
@@ -11,7 +10,7 @@ from django.conf import settings
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
 from .money import refuse_if_out_of_money
-from .types import MusicDownloadFailed, MusicRefused, RelightFailed, SeeFailed, UpscaleFailed
+from .types import MusicDownloadFailed, MusicRefused, RelightFailed, UpscaleFailed
 
 
 class FalProvider:
@@ -69,42 +68,12 @@ class FalProvider:
                 billable_units=Decimal(1),
             ) from error
 
-    def see(self, *, model: str, picture: bytes, prompt: str, timeout: float) -> list[bytes]:
-        # fal.run answers once the masks are made, with a link to each (SAM 3 by words).
-        uri = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
-        made = self._post(
-            f"/{model}",
-            {
-                "image_url": uri,
-                "prompt": prompt,
-                "return_multiple_masks": True,
-                "max_masks": MOST_MASKS,
-                "apply_mask": False,
-            },
-            refused=SeeFailed,
-            timeout=timeout,
-        )
-        # The look has been billed: a mask that can't be fetched is still paid for.
-        try:
-            return [
-                _download(str(mask["url"]), what="mask", timeout=FETCH_SECONDS)
-                for mask in made.get("masks") or []
-            ]
-        except (OutsideServiceDown, httpx.HTTPStatusError, KeyError, TypeError) as error:
-            raise SeeFailed(
-                f"fal found the masks, but one could not be fetched: {error}",
-                billable_units=Decimal(1),
-            ) from error
-
     def _post(
         self,
         path: str,
         body: dict[str, Any],
         *,
-        refused: type[MusicRefused]
-        | type[RelightFailed]
-        | type[UpscaleFailed]
-        | type[SeeFailed] = MusicRefused,
+        refused: type[MusicRefused] | type[RelightFailed] | type[UpscaleFailed] = MusicRefused,
         timeout: float | None = None,
     ) -> dict[str, Any]:
         try:
@@ -134,11 +103,7 @@ _ASKED: dict[type[Exception], str] = {
     MusicRefused: "music",
     RelightFailed: "relight",
     UpscaleFailed: "upscale",
-    SeeFailed: "find-in-picture",
 }
-
-# How many masks one look asks for at most (spec #1688 part 8.1).
-MOST_MASKS = 8
 
 
 def _content_policy_refusal(response: httpx.Response) -> bool:
