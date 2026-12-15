@@ -1,12 +1,13 @@
 """Old pictures leave the Producer's conversation when its request would carry too many
 picture bytes inside it (Bedrock, spec #1745)."""
 
+import json
 from collections.abc import Sequence
 
 import pytest
 from pytest_django import Settings
 
-from agents import picture_room
+from agents import picture_budget, picture_room
 from agents.models import PictureLeft
 from agents.producer_summary import with_summaries
 from chat.models import Message, Session
@@ -114,9 +115,20 @@ def _step(pk: int, label: str) -> StepFinished:
     )
 
 
+@pytest.mark.parametrize(
+    ("order", "leaving"),
+    [
+        # The clip frames, then scene 1's replaced first drawing. 6 MB is left: scene 1's
+        # newest (its clip is kept) stays at its 6 MB line, and scene 2 is still being made.
+        ("groups", ["k3", "k1"]),
+        # The switch back: oldest first, whatever each picture is, down to 3 MB.
+        ("oldest", ["k1", "k2", "k3"]),
+    ],
+)
 def test_a_scenes_newest_drawing_is_current_and_its_older_ones_replaced(
-    settings: Settings,
+    settings: Settings, order: str, leaving: list[str]
 ) -> None:
+    settings.PRODUCER_PICTURES_LEAVE_ORDER = order
     settings.PRODUCER_PICTURES_MOST_MB = 9
     settings.PRODUCER_PICTURES_LEFT_MB = 3
     settings.PRODUCER_PICTURES_CURRENT_MB = 6
@@ -137,9 +149,44 @@ def test_a_scenes_newest_drawing_is_current_and_its_older_ones_replaced(
     )
     chosen = picture_room.choose_step(history, kinds, weigh=lambda _: 3 * _MB)
     assert chosen is not None
-    # The clip frames, then scene 1's replaced first drawing. 6 MB is left: scene 1's newest
-    # (its clip is kept) stays at its 6 MB line, and scene 2 is still being made.
-    assert chosen.keys == ["k3", "k1"]
+    assert chosen.keys == leaving
+
+
+def test_a_scenes_start_stays_current_beside_its_end_and_under_a_close_frames_label(
+    settings: Settings,
+) -> None:
+    settings.PRODUCER_PICTURES_MOST_MB = 8
+    settings.PRODUCER_PICTURES_LEFT_MB = 3
+    settings.PRODUCER_PICTURES_CURRENT_MB = 6
+    history: list[Happened] = [
+        ToolUse(
+            call_id="o",
+            tool="see",
+            arguments={},
+            result="Old.",
+            pictures=[Shown(label="Picture z", key="kz")],
+        ),
+        ToolUse(
+            call_id="c",
+            tool="close_frame",
+            arguments={},
+            result="Close.",
+            pictures=[Shown(label="Whole starting picture 1", key="k1")],
+        ),
+        _step(1, "Starting picture 1"),
+        _step(2, "End picture 1"),
+    ]
+    kinds = picture_room.Kinds.of(
+        history,
+        history,
+        seen={"kz", "k1", "k2"},
+        owner_photos=set(),
+        scene_of=lambda item: (1, 1) if isinstance(item, StepFinished) else None,
+    )
+    chosen = picture_room.choose_step(history, kinds, weigh=lambda _: 3 * _MB)
+    assert chosen is not None
+    # The end picture replaces no start, and the start is current wherever it is shown.
+    assert chosen.keys == ["kz"]
 
 
 @pytest.fixture
@@ -194,10 +241,10 @@ def test_old_pictures_leave_once_and_each_place_says_so(session: Session) -> Non
     assert _keys(sent) == ["e", "f", "g"]
     first = sent[0]
     assert isinstance(first, ToolUse)
-    assert first.result == (
-        "Scene 1.\nPicture a and Picture b have left the conversation to save room: each "
-        "request to the AI model has a size limit, so older pictures leave. "
-        'Call see again with {"what": "scene", "scene": 1} to show the pictures again.'
+    asked = history[0]
+    assert isinstance(asked, ToolUse)
+    assert first.result == "Scene 1.\n" + picture_room.left_line(
+        ["Picture a", "Picture b"], picture_budget.recovery_hint(asked)
     )
     assert recorded_kinds(session) == [notices.PICTURES_LEFT_FOR_ROOM.name]
     # Claude refuses thinking written before the conversation's start changed.
@@ -295,11 +342,9 @@ def test_a_scene_drawing_that_left_names_the_see_call_for_that_picture(session: 
     assert _turn(session, history)[0]
     sent = with_summaries(session, history)[0]
     assert isinstance(sent, StepFinished)
-    assert sent.text.endswith(
-        'Call see with {"what": "starting_picture", "ad": 2, "scene": 3, "number": 4} to show '
-        'it again. Call read_earlier_call with call_id "scene_step_41" to see the pictures '
-        "from this step again."
-    )
+    see = json.dumps({"what": "starting_picture", "ad": 2, "scene": 3, "number": 4})
+    assert see in sent.text
+    assert sent.text.endswith(picture_budget.step_recovery_hint(41))
 
 
 def test_nothing_leaves_where_pictures_go_by_file(
@@ -325,10 +370,7 @@ def test_a_step_picture_says_to_read_its_step_again(session: Session) -> None:
     assert _turn(session, history)[0]
     sent = with_summaries(session, history)[0]
     assert isinstance(sent, StepFinished)
-    assert sent.text.endswith(
-        'Call read_earlier_call with call_id "scene_step_41" to see the '
-        "pictures from this step again."
-    )
+    assert sent.text.endswith(picture_budget.step_recovery_hint(41))
 
 
 def test_a_picture_weighs_what_it_takes_inside_the_request() -> None:

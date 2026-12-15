@@ -104,7 +104,8 @@ class Kinds:
     reading: set[str]
     owner_photos: set[str]
     scene_of: Callable[[Happened], tuple[int, int] | None]
-    newest: dict[tuple[int, int], str]
+    # Each scene's newest starting picture and newest end picture, by key: the scene it is in.
+    current: dict[str, tuple[int, int]]
     finished: set[tuple[int, int]]
 
     @classmethod
@@ -117,20 +118,21 @@ class Kinds:
         owner_photos: set[str],
         scene_of: Callable[[Happened], tuple[int, int] | None],
     ) -> Kinds:
-        newest: dict[tuple[int, int], str] = {}
+        newest: dict[tuple[tuple[int, int], bool], str] = {}
         finished: set[tuple[int, int]] = set()
         for item in history:
             if (scene := scene_of(item)) is not None:
                 for picture in item.pictures:
                     if _DRAWING.search(picture.label) and not picture.label.startswith("Previous"):
-                        newest[scene] = picture.key
+                        # A scene's start and end are two pictures: a new end replaces no start.
+                        newest[scene, "end picture" in picture.label.lower()] = picture.key
             if isinstance(item, ToolUse) and item.tool in _SCENE_ENDS:
                 finished.add((item.arguments.get("ad") or 1, item.arguments.get("scene") or 0))
         return cls(
             reading={picture.key for item in rendered for picture in item.pictures} - seen,
             owner_photos=owner_photos,
             scene_of=scene_of,
-            newest=newest,
+            current={key: scene for (scene, _), key in newest.items()},
             finished=finished,
         )
 
@@ -141,11 +143,13 @@ class Kinds:
             return NEW
         if settings.PRODUCER_PICTURES_LEAVE_ORDER == "oldest":
             return OTHER
+        # By key first: a current drawing shown again under another label (a close frame's
+        # whole picture) is still current.
+        if (current := self.current.get(picture.key)) is not None:
+            return CURRENT_DONE if current in self.finished else CURRENT
         if _JUDGED_ONCE.search(picture.label):
             return JUDGED_ONCE
         scene = self.scene_of(item)
-        if scene is not None and self.newest.get(scene) == picture.key:
-            return CURRENT_DONE if scene in self.finished else CURRENT
         if scene is not None and _DRAWING.search(picture.label):
             return REPLACED
         return OTHER

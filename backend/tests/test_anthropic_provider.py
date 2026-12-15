@@ -26,6 +26,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import loop
+from agents.models import PictureLeft
 from chat.models import Session
 from gateway import catalog, gateway
 from gateway.anthropic_adapter import AnthropicProvider
@@ -286,7 +287,14 @@ def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("seconds", "read", "missed"), [(60, 0, True), (360, 0, False), (60, 119_000, False)]
+    ("seconds", "read", "pictures_left", "missed"),
+    [
+        (60, 0, False, True),
+        (360, 0, False, False),
+        (60, 119_000, False, False),
+        # Pictures that left for room change the conversation's start, as a summary does.
+        (60, 0, True, False),
+    ],
 )
 def test_a_claude_cache_miss_is_recorded_only_for_a_warm_turn(
     api: APIClient,
@@ -294,6 +302,7 @@ def test_a_claude_cache_miss_is_recorded_only_for_a_warm_turn(
     anthropic_client: MagicMock,
     seconds: int,
     read: int,
+    pictures_left: bool,
     missed: bool,
 ) -> None:
     stream = anthropic_client.messages.stream.return_value.__enter__.return_value
@@ -328,6 +337,8 @@ def test_a_claude_cache_miss_is_recorded_only_for_a_warm_turn(
     ModelCall.objects.filter(pk=previous.pk).update(
         created_at=timezone.now() - timedelta(seconds=seconds)
     )
+    if pictures_left:
+        PictureLeft.objects.create(session=session, source={}, label="Drawing", key="a.png")
     ask("A follow-up")
     current = ModelCall.objects.last()
     assert current is not None and current.outcome == ModelCall.Outcome.SUCCEEDED

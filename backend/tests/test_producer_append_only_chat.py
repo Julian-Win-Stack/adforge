@@ -14,7 +14,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import picture_room
-from agents.models import ProducerSummary
+from agents.models import PictureLeft, ProducerSummary
 from chat.models import Session
 from gateway import anthropic_adapter, gateway
 from gateway.fake import FakeModel, meanwhile, turn
@@ -257,7 +257,11 @@ def test_three_ads_keep_the_whole_conversation(
         if request.purpose == "produce"
     ][:2]
     assert len({picture.key for item in stepped for picture in item.pictures}) < len(in_view)
-    assert any("left the conversation to save room" in told_text_of(item) for item in stepped)
+    gone = PictureLeft.objects.filter(session=session).first()
+    assert gone is not None
+    assert any(
+        gone.label in told_text_of(item) and gone.again in told_text_of(item) for item in stepped
+    )
     assert not any(isinstance(item, ToolUse) and item.reasoning for item in stepped)
     sent = as_sent(stepped)
     assert as_sent(looked_again)[: len(sent)] == sent
