@@ -63,14 +63,21 @@ class PhotoFitRefused(Refused):
         )
 
 
+WHOLE_PRODUCT_FACT = (
+    "The video model makes up any part of the product that lies outside the starting picture, "
+    "so a crop that cuts the product leaves that part to be made up in the clip."
+)
+
+
 class PhotoFit(BaseModel):
     """How a shop photo is fitted and checked for a scene."""
 
     method: real_photo.FitChoice | None = Field(
         default=None,
-        description="For a photo that is not plain: choose crop if it preserves the product and "
-        "everything the shot needs, extend if they would be cut off and the background can "
-        "continue cleanly. Does not apply to a plain photo.",
+        description=f"For a photo that is not plain: {WHOLE_PRODUCT_FACT} Choose crop if the "
+        "tall frame still holds the whole product and everything the shot needs, extend if any "
+        "of it would be cut off and the background can continue cleanly. Does not apply to a "
+        "plain photo.",
     )
     focus_x: int = Field(
         default=50, description="Crop centre as a percent (0-100) of the width from the left."
