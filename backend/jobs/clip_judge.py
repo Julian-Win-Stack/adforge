@@ -665,17 +665,35 @@ def _judge_against_sent(step: SceneStep, clip: ProducedItem, sent: SentList) -> 
     return ruling
 
 
+def judged_pictures(clip: ProducedItem, sent: SentList) -> dict[str, Any]:
+    """What the judge is shown of `clip` and its sent list: the pictures kept on its ruling
+    while every file of them is still kept, else cut again (snapshots are deleted after
+    SNAPSHOT_DAYS)."""
+    pictures: dict[str, Any] | None = (clip.ruling or {}).get("pictures")
+    if pictures and all(still_kept(each) for each in pictures.values()):
+        return pictures
+    references = sent_references(sent)
+    return {**cut_pictures(clip.file, beside=len(references)), "references": references}
+
+
+def kept_frames(clip: ProducedItem) -> list[dict[str, Any]] | None:
+    """The clip's frames for movement kept on its ruling, or None when it has none or a file
+    of them was deleted (snapshots are deleted after SNAPSHOT_DAYS)."""
+    kept: list[dict[str, Any]] | None = ((clip.ruling or {}).get("pictures") or {}).get("frames")
+    return kept if kept and still_kept(kept) else None
+
+
+def still_kept(pictures: list[dict[str, Any]]) -> bool:
+    """Whether the file of each of `pictures`, each with its "key", is still in the store,
+    each marked as used now so the nightly clean-up doesn't take it while it is shown."""
+    return all([file_store.used(each["key"]) for each in pictures])
+
+
 def _asked_against_sent(
     step: SceneStep, clip: ProducedItem, sent: SentList
 ) -> tuple[dict[str, Any], list[_Answered]]:
     """_judge_against_sent's ruling and every answer it was given."""
-    pictures: dict[str, Any] | None = (clip.ruling or {}).get("pictures")
-    if not pictures:
-        references = sent_references(sent)
-        pictures = {
-            **cut_pictures(clip.file, beside=len(references)),
-            "references": references,
-        }
+    pictures = judged_pictures(clip, sent)
     clip.ruling = {"pictures": pictures}
     clip.save(update_fields=["ruling"])
     shown = [Image(label=each["label"], key=each["key"]) for each in pictures["references"]]
@@ -1098,7 +1116,8 @@ def piece_frames(piece: str, most: int = PIECE_FRAMES_SHOWN) -> list[dict[str, A
     """The frames of the video piece at `piece`, FRAMES_PER_SECOND a second thinned evenly to
     at most `most`, kept in the file store, each with its time in the piece. Cut once: the
     same piece gives the same frames under the same keys every time it is asked for, so a
-    turn showing them again is the same turn (a paid answer replayed, a refused frame known)."""
+    turn showing them again is the same turn (a paid answer replayed, a refused frame known),
+    until a frame is deleted as an old snapshot: then they are cut again under new keys."""
     name = f"piece_frames_{hashlib.sha256(f'{piece}|{most}'.encode()).hexdigest()[:32]}.json"
     kept = file_store.save_once(name, lambda: _cut_piece(piece, most), whole=_a_frame_list)
     frames: list[dict[str, Any]] = json.loads(file_store.read(kept))
@@ -1117,11 +1136,13 @@ def _cut_piece(piece: str, most: int) -> bytes:
 
 
 def _a_frame_list(data: bytes) -> bool:
-    """Whether `data` is a whole list of frames, not one a stopped worker left half-saved."""
+    """Whether `data` is a whole list of frames, not one a stopped worker left half-saved,
+    whose frames are all still kept (snapshots are deleted after SNAPSHOT_DAYS)."""
     try:
-        return isinstance(json.loads(data), list)
+        frames = json.loads(data)
     except ValueError:
         return False
+    return isinstance(frames, list) and still_kept(frames)
 
 
 def sent_pictures(sent: SentList, label: str) -> list[Image]:
@@ -1321,6 +1342,13 @@ def _kept(frames: list[tuple[Path, float]], room: int) -> list[dict[str, Any]]:
         {"times": [t for _, t in group], "key": _side_by_side([path for path, _ in group])}
         for group in groups
     ]
+
+
+# Julian, Dec 15 2026: "every night, delete clip snapshots older than 7 days" (#1751). Every
+# reader of a kept snapshot cuts it again from its clip once it is gone.
+SNAPSHOT_DAYS = 7
+# The stored names `_side_by_side` gives, with the suffix the store adds to a taken name.
+SNAPSHOT_NAMES = re.compile(r"clip_frames?(_[A-Za-z0-9]{7})?\.jpg")
 
 
 def _side_by_side(paths: list[Path]) -> str:

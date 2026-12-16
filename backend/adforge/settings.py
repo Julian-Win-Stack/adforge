@@ -5,6 +5,7 @@ from pathlib import Path
 
 import dj_database_url
 import django_stubs_ext
+from celery.schedules import crontab
 
 # Lets admin and other Django classes take type parameters at runtime, for mypy.
 django_stubs_ext.monkeypatch()
@@ -260,6 +261,12 @@ CELERY_BEAT_SCHEDULE = {
     "recover-page-branding": {
         "task": "jobs.tasks.recover_page_branding",
         "schedule": 60.0,
+    },
+    # Julian, Dec 15 2026 (#1751): clip snapshots older than 7 days go every night, 3:17 AM
+    # Pacific, when few ads are made.
+    "delete-old-clip-snapshots": {
+        "task": "jobs.tasks.delete_old_clip_snapshots",
+        "schedule": crontab(hour=11, minute=17),
     },
 }
 

@@ -57,10 +57,10 @@ def clip_frames(clip: ProducedItem, named: str) -> list[Image]:
 
 def frames(clip: ProducedItem) -> list[dict[str, Any]]:
     """The clip's frames as the judge was shown them for movement, kept on its ruling, or
-    cut now for a clip it never judged."""
-    kept = ((clip.ruling or {}).get("pictures") or {}).get("frames")
+    cut now for a clip it never judged or whose kept frames were deleted."""
+    kept = clip_judge.kept_frames(clip)
     if kept:
-        return kept  # type: ignore[no-any-return]
+        return kept
     return clip_judge.cut_pictures(clip.file, beside=0, sets=("frames",))["frames"]
 
 

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 import pytest
 from pytest_django import Settings
 
+from adforge import file_store
 from agents import picture_budget, picture_room
 from agents.models import PictureLeft
 from agents.producer_summary import with_summaries
@@ -192,6 +193,12 @@ def test_a_scenes_start_stays_current_beside_its_end_and_under_a_close_frames_la
 @pytest.fixture
 def session(db: None) -> Session:
     return Session.objects.create()
+
+
+@pytest.fixture(autouse=True)
+def _kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every picture's file is kept, but those named "gone"."""
+    monkeypatch.setattr(file_store, "exists", lambda key: not key.startswith("gone"))
 
 
 @pytest.fixture
@@ -409,3 +416,29 @@ def test_a_picture_with_a_label_longer_than_its_column_still_leaves(session: Ses
     )
     picture_room._save(session, [item], [item], ["a"])
     assert PictureLeft.objects.get().label == long[:500]
+
+
+@pytest.mark.parametrize("inline", [True, False], ids=["inside the request", "by file"])
+def test_a_picture_whose_file_was_deleted_leaves_saying_how_to_see_it_again(
+    session: Session, monkeypatch: pytest.MonkeyPatch, inline: bool
+) -> None:
+    monkeypatch.setattr(picture_room, "sends_pictures_inline", lambda: inline)
+    monkeypatch.setattr(gateway, "inline_size", lambda _: 1_000)
+    history: list[Happened] = [_see(1, "a", "gone1", reasoning=True), _see(2, "gone1", "b")]
+    _answered(session, history)
+    made, sent = _turn(session, history)
+    assert made
+    assert _keys(sent) == ["a", "b"]
+    first = sent[0]
+    asked = history[0]
+    assert isinstance(first, ToolUse) and isinstance(asked, ToolUse)
+    assert first.result == "Scene 1.\n" + picture_room.left_line(
+        ["Picture gone1"], picture_budget.recovery_hint(asked)
+    )
+    assert recorded_kinds(session, notices.PICTURE_FILE_MISSING) == [
+        notices.PICTURE_FILE_MISSING.name
+    ]
+    # Gone once, it stays out: the next turn leaves the conversation as it is.
+    made, later = _turn(session, history)
+    assert not made
+    assert later == sent
