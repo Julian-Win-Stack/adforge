@@ -20,6 +20,7 @@ from playwright.async_api import Error as BrowserError
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Message, Session
+from gateway import gateway
 
 from . import branding_browser, clip_judge, notices, owner_video_shrink, page, page_branding
 from .models import Job, Product
@@ -246,4 +247,17 @@ def delete_old_clip_snapshots() -> tuple[int, int]:
         clip_judge.SNAPSHOT_NAMES, timezone.now() - timedelta(days=clip_judge.SNAPSHOT_DAYS)
     )
     logger.info("Deleted %d old clip snapshots, %.1f MB.", count, size / 1_000_000)
+    return count, size
+
+
+@shared_task
+def delete_old_sent_pictures() -> tuple[int, int]:
+    """Delete the pictures' copies kept as Bedrock requests carry them
+    (`gateway.SENT_COPY_NAMES`) not used for `gateway.SENT_COPY_DAYS` days, and nothing else;
+    how many files and bytes went. A chat opened again makes its copies again, with the same
+    bytes. Run every night by beat."""
+    count, size = file_store.delete_old(
+        gateway.SENT_COPY_NAMES, timezone.now() - timedelta(days=gateway.SENT_COPY_DAYS)
+    )
+    logger.info("Deleted %d old sent picture copies, %.1f MB.", count, size / 1_000_000)
     return count, size

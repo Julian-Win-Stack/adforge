@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import tempfile
 import threading
 import time
@@ -361,7 +362,7 @@ def take_turn(
         images=tuple(shown) if uses_file_ids else tuple(_load(image) for image in shown),
         on_reasoning_dropped=drop_reasoning,
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
-        load_image=_load if uses_file_ids else None,
+        load_image=load_for_claude if uses_file_ids else None,
         on_tool_input=on_tool_input,
     )
     images = _shown(shown)
@@ -516,7 +517,7 @@ def summarize_producer(
         tuple(shown),
         on_reasoning_dropped=partial(_reasoning_dropped, session),
         on_file_rejected=partial(_file_rejected, session),
-        load_image=_load,
+        load_image=load_for_claude,
     )
     provider = _anthropic()
 
@@ -1192,6 +1193,11 @@ def _say_out_of_money(
 def _kept(purpose: str, model: str, picture: Picture) -> _Made[str]:
     """A picture a model made, kept in the file store, with what it was billed for."""
     key = file_store.save(f"{purpose}.{_picture_extension(picture.data)}", picture.data)
+    from .anthropic_adapter import sends_pictures_inline
+
+    if sends_pictures_inline():
+        # Made now, so the Producer's first turn that shows it waits for nothing.
+        _sent_copy(Image(label=purpose, key=key))
     return _Made(
         result=key,
         output={"file": key},
@@ -2018,6 +2024,42 @@ def _load(image: Image) -> LoadedImage:
     return shrunk_image(image, file_store.read(image.key))
 
 
+def load_for_claude(image: Image) -> LoadedImage:
+    """`image` as Claude is sent it. On Bedrock, where every request carries all of a chat's
+    pictures, that is its sent copy (`_sent_copy`); Claude's own API is sent an upload of
+    the shrunk picture."""
+    from .anthropic_adapter import sends_pictures_inline
+
+    return _sent_copy(image) if sends_pictures_inline() else _load(image)
+
+
+# A picture's sent copy is kept as `sent-<hash of its stored key>.jpg` at the file store's
+# top level, where the nightly clean-up (`jobs.tasks.delete_old_sent_pictures`) finds it.
+SENT_COPY_NAMES = re.compile(r"sent-[0-9a-f]{40}\.jpg")
+SENT_COPY_DAYS = 7
+
+
+def _sent_copy_name(key: str) -> str:
+    return f"sent-{hashlib.sha256(key.encode()).hexdigest()[:40]}.jpg"
+
+
+def _sent_copy(image: Image) -> LoadedImage:
+    """`image` shrunk and as JPEG, exactly as a Bedrock request carries it, made once and
+    kept beside the media, so every worker process reads it instead of making it again before
+    every turn: a chat shows the same pictures on every turn, and remaking them took ~0.3 s
+    a picture, 14 s a turn (Dec 16 2026). A stored key never changes its bytes, so its copy
+    never goes stale, and reading it back gives the same bytes on every turn, as Claude's
+    cache needs. A copy the clean-up deleted is made again, the same way."""
+    name = _sent_copy_name(image.key)
+    data = file_store.read_if_kept(name)
+    if data is None:
+        from .anthropic_adapter import jpeg_sent
+
+        data = jpeg_sent(_load(image))
+        file_store.keep_as(name, data)
+    return LoadedImage(label=image.label, key=image.key, media_type="image/jpeg", data=data)
+
+
 # Each picture's size inside a request, by its key: a stored key never changes its bytes.
 _INLINE_SIZES_KEPT = 50_000
 _inline_sizes: OrderedDict[str, int] = OrderedDict()
@@ -2030,7 +2072,7 @@ def inline_size(image: Image) -> int:
     if size is None:
         from .anthropic_adapter import inline_size as sent_size
 
-        size = sent_size(_load(image))
+        size = sent_size(load_for_claude(image))
         with _shrunk_lock:
             _inline_sizes[image.key] = size
             while len(_inline_sizes) > _INLINE_SIZES_KEPT:
