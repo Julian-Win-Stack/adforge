@@ -1,0 +1,437 @@
+// Times on the Activity page are the viewer's own; these tests read them in UTC.
+process.env.TZ = "UTC";
+
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App";
+import type {
+  ActivityLinks,
+  ActivityList,
+  ActivityPerson,
+  ActivityRow,
+  ActivityStep,
+} from "./activityApi";
+
+const NOW = "2026-12-16T12:00:00Z";
+const CSRF = "csrf-from-cookie";
+
+const STEP_KEYS: [string, string][] = [
+  ["signed_up", "Signed up"],
+  ["first_message", "First message"],
+  ["ideas_shown", "Ideas shown"],
+  ["idea_picked", "Idea picked"],
+  ["ad_finished", "Ad finished"],
+  ["watched", "Watched"],
+  ["took_it", "Downloaded or shared"],
+  ["came_back", "Came back"],
+  ["offer_seen", "Saw the offer"],
+  ["card_tapped", "Tapped the card button"],
+  ["card_saved", "Card saved"],
+  ["paid", "Paid"],
+];
+
+/** The twelve steps, those named reached with their time taken, `unknown` ones with "?". */
+function steps(
+  reached: Record<string, { at: string; took: number | null }>,
+  unknown: string[] = [],
+): ActivityStep[] {
+  return STEP_KEYS.map(([key, label]) => ({
+    key,
+    label,
+    at: reached[key]?.at ?? null,
+    took_seconds: reached[key]?.took ?? null,
+    known: !unknown.includes(key),
+  }));
+}
+
+const SHOP: ActivityPerson = {
+  id: 12,
+  email: "shop@example.com",
+  joined_at: "2026-12-15T21:50:00Z",
+  joined_by: "shared link",
+  last_seen_at: "2026-12-16T09:00:00Z",
+  on_now: false,
+  device: "phone",
+  visits: 3,
+  days: 2,
+  chats: 1,
+  ads_finished: 1,
+  steps: steps(
+    {
+      signed_up: { at: "2026-12-15T21:50:00Z", took: null },
+      first_message: { at: "2026-12-15T21:50:09Z", took: 9 },
+      ideas_shown: { at: "2026-12-15T21:56:20Z", took: 371 },
+      idea_picked: { at: "2026-12-15T21:57:09Z", took: 49 },
+      ad_finished: { at: "2026-12-15T22:09:09Z", took: 720 },
+    },
+    ["watched", "took_it"],
+  ),
+  stopped_at: "ad_finished",
+};
+
+const OTHER: ActivityPerson = {
+  ...SHOP,
+  id: 13,
+  email: "other@example.com",
+  on_now: true,
+  last_seen_at: NOW,
+  device: "computer",
+  steps: steps({ signed_up: { at: "2026-12-16T11:00:00Z", took: null } }),
+  stopped_at: "signed_up",
+};
+
+function row(
+  at: string,
+  kind: string,
+  label: string,
+  more: Partial<ActivityRow> = {},
+): ActivityRow {
+  return {
+    at,
+    kind,
+    by: "owner",
+    label,
+    text: null,
+    session: null,
+    details: {},
+    gap: null,
+    ...more,
+  };
+}
+
+const CHAT = { id: "session-1", name: "Double Knot Ring", hidden: false };
+
+/** The shop's newest rows: a visit, a click, a pick, gaps of each kind. */
+const NEWEST: ActivityRow[] = [
+  row("2026-12-15T21:50:00Z", "visit_started", "Opened the app on a phone in Safari", {
+    details: { replay: "https://replay.example/r/1" },
+  }),
+  row("2026-12-15T21:50:12Z", "click", "Pressed “New chat” in Chat list", {
+    text: "New chat",
+    gap: { seconds: 12, on_page_seconds: 12 },
+  }),
+  row("2026-12-15T21:52:22Z", "message", "Sent a message", {
+    text: "https://shop.example/products/ring",
+    session: CHAT,
+    gap: { seconds: 130, on_page_seconds: 130 },
+  }),
+  row("2026-12-15T21:57:09Z", "idea_picked", "Picked an idea on the Ideas card", {
+    text: "Ad 1: “Sisters with matching knot rings”",
+    session: CHAT,
+    gap: { seconds: 287, on_page_seconds: 60 },
+  }),
+  row("2026-12-16T01:09:09Z", "failed_call", "The app answered 409 to sending a message", {
+    by: "app",
+    session: CHAT,
+    gap: { seconds: 11520, on_page_seconds: 0 },
+  }),
+  row("2026-12-16T01:29:09Z", "ad_finished", "Showed finished ad 1", {
+    by: "app",
+    session: CHAT,
+    gap: { seconds: 1200, on_page_seconds: null },
+  }),
+];
+
+const OLDER: ActivityRow[] = [
+  row("2026-12-14T08:00:00Z", "chat_opened", "Started a chat", { session: CHAT }),
+];
+
+const LINKS: ActivityLinks = {
+  sign_up_links: [
+    {
+      kind: "one-person link",
+      email: null,
+      made_at: "2026-12-14T10:00:00Z",
+      working: true,
+      opens: 2,
+      last_opened_at: "2026-12-15T21:49:00Z",
+      accounts_made: 1,
+      opened: [{ at: "2026-12-15T21:49:00Z", device: "phone", browser: "Safari" }],
+    },
+  ],
+  shared_videos: [
+    {
+      session: { id: "session-1", name: "Double Knot Ring" },
+      owner_email: "shop@example.com",
+      made_by_email: "shop@example.com",
+      video: "Ad 1",
+      made_at: "2026-12-15T22:20:00Z",
+      stopped_at: null,
+      link: "https://app.example/watch/abc",
+      opens: 3,
+      plays: 2,
+      furthest: 19,
+      length: 19,
+      downloads: 1,
+      last_opened_at: "2026-12-16T08:00:00Z",
+      seen: [
+        { at: "2026-12-16T08:00:00Z", kind: "shared_opened", device: "phone", browser: "Chrome" },
+      ],
+    },
+  ],
+};
+
+/** Stands in for the server: who is signed in, their chats, and the three Activity reads. */
+function fakeBackend({ staff }: { staff: boolean }) {
+  const requests: string[] = [];
+  const list: ActivityList = {
+    recorded_from: "2026-12-16T00:00:00Z",
+    people: [OTHER, SHOP],
+    not_confirmed: [{ email: "waiting@example.com", at: "2026-12-16T10:30:05Z" }],
+  };
+  let rows = [...NEWEST];
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(url);
+    const asked = new URL(url, "http://app.example");
+    const path = asked.pathname;
+    if (path === "/api/auth/me/") {
+      return Response.json({
+        email: staff ? "staff@example.com" : "shop@example.com",
+        is_staff: staff,
+      });
+    }
+    if (path === "/api/sessions/") {
+      return Response.json([
+        {
+          id: "session-1",
+          name: "Double Knot Ring",
+          created_at: NOW,
+          owner_email: staff ? "shop@example.com" : null,
+        },
+      ]);
+    }
+    if (path === "/api/folders/" || path === "/api/staff-statuses/") return Response.json([]);
+    if (path.match(/^\/api\/sessions\/[\w-]+\/messages\/$/)) {
+      return Response.json([], {
+        headers: { "X-Session-Name": encodeURIComponent("Double Knot Ring") },
+      });
+    }
+    if (path.match(/^\/api\/sessions\/[\w-]+\/scenes\/$/)) return Response.json([]);
+    if (!staff && path.startsWith("/api/activity/")) {
+      return Response.json({ detail: "Staff only." }, { status: 403 });
+    }
+    if (path === "/api/activity/") return Response.json(list);
+    if (path === "/api/activity/links/") return Response.json(LINKS);
+    if (path === "/api/activity/12/") {
+      const before = asked.searchParams.get("before");
+      if (before) return Response.json({ person: SHOP, more: false, rows: OLDER });
+      return Response.json({ person: SHOP, more: true, rows });
+    }
+    return Response.json({ detail: "Not found." }, { status: 404 });
+  });
+  return {
+    requests,
+    /** The next look at the shop's timeline has this row at its end. */
+    addRow(one: ActivityRow) {
+      rows = [...rows, one];
+    },
+  };
+}
+
+function setup() {
+  return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+}
+
+async function openMenu(user: ReturnType<typeof setup>) {
+  const sidebar = within(await screen.findByRole("navigation", { name: "Chats" }));
+  await user.click(sidebar.getByRole("button", { name: "Account options" }));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(NOW));
+  localStorage.clear();
+  document.cookie = `csrftoken=${CSRF}; path=/`;
+  window.history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test("staff open Activity from the menu, between People and Offer", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  render(<App />);
+
+  await openMenu(user);
+  const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(items.slice(items.indexOf("People"), items.indexOf("Offer") + 1)).toEqual([
+    "People",
+    "Activity",
+    "Offer",
+  ]);
+  await user.click(screen.getByRole("menuitem", { name: "Activity" }));
+
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  expect(await dialog.findByRole("button", { name: /shop@example\.com/ })).toBeTruthy();
+});
+
+test("the /activity address opens Activity at once for staff", async () => {
+  fakeBackend({ staff: true });
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  expect(await dialog.findByRole("button", { name: /other@example\.com/ })).toBeTruthy();
+});
+
+test("a shop owner has no Activity in the menu, and /activity shows the normal app", async () => {
+  const backend = fakeBackend({ staff: false });
+  window.history.replaceState(null, "", "/activity");
+  const user = setup();
+  render(<App />);
+
+  await openMenu(user);
+  expect(screen.queryByRole("menuitem", { name: "Activity" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull();
+  expect(backend.requests.some((url) => url.startsWith("/api/activity/"))).toBe(false);
+});
+
+/** The shop's timeline, opened from its address. */
+async function shopTimeline() {
+  window.history.replaceState(null, "", "/activity/12");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  const timeline = within(await dialog.findByRole("list", { name: "Timeline" }));
+  return { dialog, timeline };
+}
+
+test("the steps strip shows the time a reached step took, grey unreached ones and ? for unknown", async () => {
+  fakeBackend({ staff: true });
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  const shop = within(await dialog.findByRole("button", { name: "shop@example.com" }));
+
+  const chip = (label: string) => shop.getByText(label).closest("li")!;
+  expect(chip("Idea picked").textContent).toBe("Idea picked49 s");
+  expect(chip("Idea picked").getAttribute("data-state")).toBe("reached");
+  expect(chip("Ad finished").textContent).toBe("Ad finished12 min");
+  expect(chip("Ad finished").getAttribute("data-stopped")).toBe("true");
+  expect(chip("Watched").textContent).toBe("Watched?");
+  expect(chip("Watched").getAttribute("data-state")).toBe("unknown");
+  expect(chip("Came back").textContent).toBe("Came back");
+  expect(chip("Came back").getAttribute("data-state")).toBe("unreached");
+  expect(dialog.getByText(/recorded from/).textContent).toBe(
+    "Visits, clicks, plays, downloads, offer views and link opens are recorded from Dec 16, 2026. " +
+      "Before that, only what the app already saved is shown.",
+  );
+  const other = within(dialog.getByRole("button", { name: "other@example.com" }));
+  expect(other.getByText("on now")).toBeTruthy();
+  expect(shop.getByText("3 h ago").getAttribute("title")).toBe("Wed, Dec 16, 2026, 9:00:00 AM UTC");
+  expect(dialog.getByText("waiting@example.com")).toBeTruthy();
+});
+
+test("a person's timeline shows seconds, day headings, the gap lines and the replay link", async () => {
+  fakeBackend({ staff: true });
+  const { timeline } = await shopTimeline();
+
+  expect(timeline.getByText("9:57:09 PM").getAttribute("title")).toBe(
+    "Tue, Dec 15, 2026, 9:57:09 PM UTC",
+  );
+  expect(timeline.getAllByRole("heading").map((one) => one.textContent)).toEqual([
+    "Tue Dec 15",
+    "Wed Dec 16",
+  ]);
+  expect(timeline.getByText("+12 s")).toBeTruthy();
+  expect(timeline.getByText("2 min 10 s on the page")).toBeTruthy();
+  expect(timeline.getByText("4 min 47 s, 1 min of it on the page")).toBeTruthy();
+  expect(timeline.getByText("3 h 12 min away")).toBeTruthy();
+  expect(timeline.getByText("20 min")).toBeTruthy();
+  expect(timeline.getByRole("link", { name: "Watch replay" }).getAttribute("href")).toBe(
+    "https://replay.example/r/1",
+  );
+  expect(timeline.getByText("Ad 1: “Sisters with matching knot rings”")).toBeTruthy();
+});
+
+test("pressing a row's chat name closes Activity and opens that chat", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const { timeline } = await shopTimeline();
+
+  await user.click(timeline.getAllByRole("link", { name: "Double Knot Ring" })[0]);
+
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
+  await waitFor(() =>
+    expect(document.querySelector(".chat-title")?.textContent).toBe("Double Knot Ring"),
+  );
+});
+
+test("Main steps hides clicks and visits, and adds their gaps to the next row", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const { dialog, timeline } = await shopTimeline();
+  expect(timeline.getByText("Pressed “New chat” in Chat list")).toBeTruthy();
+
+  await user.click(dialog.getByRole("button", { name: "Main steps" }));
+
+  expect(timeline.queryByText("Pressed “New chat” in Chat list")).toBeNull();
+  expect(timeline.queryByText("Opened the app on a phone in Safari")).toBeNull();
+  expect(timeline.getByText("Sent a message")).toBeTruthy();
+  expect(timeline.queryByText("+12 s")).toBeNull();
+
+  await user.click(dialog.getByRole("button", { name: "Everything" }));
+  expect(timeline.getByText("Pressed “New chat” in Chat list")).toBeTruthy();
+});
+
+test("Show earlier loads older rows above, and goes once there are no more", async () => {
+  const backend = fakeBackend({ staff: true });
+  const user = setup();
+  const { dialog, timeline } = await shopTimeline();
+  expect(timeline.queryByText("Started a chat")).toBeNull();
+
+  await user.click(dialog.getByRole("button", { name: "Show earlier" }));
+
+  expect(await timeline.findByText("Started a chat")).toBeTruthy();
+  expect(
+    backend.requests.includes(`/api/activity/12/?before=${encodeURIComponent(NEWEST[0].at)}`),
+  ).toBe(true);
+  const labels = timeline
+    .getAllByText(/Started a chat|Opened the app/)
+    .map((one) => one.textContent);
+  expect(labels).toEqual(["Started a chat", "Opened the app on a phone in Safari"]);
+  expect(dialog.queryByRole("button", { name: "Show earlier" })).toBeNull();
+  expect(timeline.getAllByRole("heading").map((one) => one.textContent)).toEqual([
+    "Mon Dec 14",
+    "Tue Dec 15",
+    "Wed Dec 16",
+  ]);
+});
+
+test("the timeline asks again every 30 s while open, keeping the earlier rows", async () => {
+  const backend = fakeBackend({ staff: true });
+  const user = setup();
+  const { dialog, timeline } = await shopTimeline();
+  await user.click(dialog.getByRole("button", { name: "Show earlier" }));
+  await timeline.findByText("Started a chat");
+
+  backend.addRow(row("2026-12-16T11:59:00Z", "play", "Played finished ad 1 to 0:12 of 0:19"));
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+  expect(await timeline.findByText("Played finished ad 1 to 0:12 of 0:19")).toBeTruthy();
+  expect(timeline.getByText("Started a chat")).toBeTruthy();
+});
+
+test("the Links tab lists sign-up links and shared videos, and a row unfolds its opens", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+
+  await user.click(dialog.getByRole("tab", { name: "Links" }));
+
+  const videos = within(await dialog.findByRole("table", { name: "Shared videos" }));
+  expect(videos.getByText("0:19 of 0:19")).toBeTruthy();
+  expect(videos.queryByText(/Chrome/)).toBeNull();
+  await user.click(videos.getByRole("button", { name: "Double Knot Ring" }));
+  expect(videos.getByText(/Opened · phone · Chrome/)).toBeTruthy();
+
+  const links = within(dialog.getByRole("table", { name: "Sign-up links" }));
+  await user.click(links.getByRole("button", { name: "one-person link" }));
+  expect(links.getByText(/phone · Safari/).textContent).toBe("Dec 15, 9:49:00 PM · phone · Safari");
+});

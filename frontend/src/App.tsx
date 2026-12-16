@@ -4,6 +4,7 @@ import { Chat } from "./Chat";
 import { NewVersionBar } from "./NewVersionBar";
 import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
+import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { TermsPage, termsInPath } from "./TermsPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
@@ -116,6 +117,7 @@ function AccountApp() {
   const [backFromCard, setBackFromCard] = useState(backFromCardPage);
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
+  const [activityLink] = useState(activityInPath);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -142,7 +144,11 @@ function AccountApp() {
   useEffect(() => {
     if (
       account &&
-      (chatInPath() !== null || peopleInPath() || offerInPath() || backFromCardPage() !== null)
+      (chatInPath() !== null ||
+        peopleInPath() ||
+        offerInPath() ||
+        activityInPath() !== null ||
+        backFromCardPage() !== null)
     ) {
       window.history.replaceState(null, "", "/");
     }
@@ -204,6 +210,7 @@ function AccountApp() {
             setOpenId={setOpenId}
             peopleLink={peopleLink}
             offerLink={offerLink}
+            activityLink={activityLink}
             backFromCard={backFromCard}
             onCardChecked={() => setBackFromCard(null)}
             onSignOut={() => void leave()}
@@ -222,6 +229,7 @@ function Workspace({
   setOpenId,
   peopleLink = false,
   offerLink = false,
+  activityLink = null,
   backFromCard = null,
   onCardChecked,
   onSignOut,
@@ -235,6 +243,8 @@ function Workspace({
   peopleLink?: boolean;
   /** The page was opened at `/offer`: staff see the Offer page at once. */
   offerLink?: boolean;
+  /** The page was opened at `/activity` or `/activity/<user id>`: staff see Activity at once. */
+  activityLink?: ActivityLink | null;
   /** Where Stripe's card page sent the shop back to, which checks for the card. */
   backFromCard?: BackFromCard | null;
   /** The check on the way back from Stripe has answered: its line shows only that once. */
@@ -249,6 +259,9 @@ function Workspace({
   const [inviting, setInviting] = useState(false);
   const [seeingPeople, setSeeingPeople] = useState(() => peopleLink && account.is_staff);
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
+  const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
+    account.is_staff ? activityLink : null,
+  );
   // The account's free ad limit for the meter (ticket #1585): first as the server said who
   // is signed in, then as the open chat of their own or the card check last heard it.
   const [limit, setLimit] = useState<FreeAdsLimit | null>(account.ad_limit ?? null);
@@ -418,6 +431,13 @@ function Workspace({
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
       {seeingPeople && <PeopleDialog onClose={() => setSeeingPeople(false)} />}
       {seeingOffer && <OfferPage onClose={() => setSeeingOffer(false)} />}
+      {seeingActivity && (
+        <ActivityDialog
+          personId={seeingActivity.person}
+          onClose={() => setSeeingActivity(null)}
+          onOpenChat={go}
+        />
+      )}
       {seeingPricing && limit && (
         <PricingWindow
           limit={limit}
@@ -430,6 +450,7 @@ function Workspace({
         onSignOut={onSignOut}
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
+        onActivity={account.is_staff ? () => setSeeingActivity({ person: null }) : undefined}
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
         meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing(true)} />}
         sessions={sessions}
