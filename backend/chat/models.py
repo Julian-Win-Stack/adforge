@@ -685,3 +685,19 @@ def folders_of(user: User) -> models.QuerySet[Folder]:
     accounts, which have no owner."""
     own = Q(owner=user) | Q(owner__isnull=True) if user.is_staff else Q(owner=user)
     return Folder.objects.filter(own)
+
+
+class StaffNote(models.Model):
+    """A staff account's private text on one session, for faults to fix later (#1749). Shop
+    owners and the Producer never see it: it is not a message and no chat answer carries it.
+    A blank text means no note."""
+
+    session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="staff_note")
+    text = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    def __str__(self) -> str:
+        return f"Staff note on {self.session}"

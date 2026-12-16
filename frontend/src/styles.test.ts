@@ -59,6 +59,7 @@ const circles = new Set([
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes
+  ".chat-notes-dot", // a chat with a staff note
   ".mark-fix-play", // the video play button
   ".video-play", // the round play button over a loading video
   ".video-play-disc", // its middle
@@ -118,6 +119,7 @@ const brandMarks = new Set([
   '.scene-bar-part[aria-pressed="true"]', // the open scene
   ".scene-bar-part.noted::after", // a scene's note mark
   ".results-panel-tab-noted", // an ad's note mark
+  ".chat-notes-dot", // a chat with a staff note
   ".mark-fix-chip", // the moment being marked
   ".mark-fix-row-time", // the moment of a saved fix
   ".mark-fix-dot", // a saved fix on the timeline

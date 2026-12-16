@@ -1668,3 +1668,25 @@ export async function getIdeasWait(sessionId: string): Promise<IdeasWait | null>
   if (wait === null) throw new ApiError("The ideas wait answered in another shape.");
   return wait;
 }
+
+/** A staff account's private note on one chat (#1749): blank, with no time, when it has none.
+ * Only staff may read or write it; the shop owner and the agent never see it. */
+export type StaffNote = { text: string; updated_at: string | null };
+
+export async function getStaffNote(sessionId: string): Promise<StaffNote> {
+  return readJson<StaffNote>(await apiFetch(`/api/sessions/${sessionId}/notes/`));
+}
+
+/** Saves the note. `keepalive` lets the save finish while the page closes. */
+export async function saveStaffNote(
+  sessionId: string,
+  text: string,
+  { keepalive = false } = {},
+): Promise<StaffNote> {
+  return readJson<StaffNote>(
+    await apiFetch(`/api/sessions/${sessionId}/notes/`, {
+      ...jsonRequest("PUT", { text }),
+      keepalive,
+    }),
+  );
+}

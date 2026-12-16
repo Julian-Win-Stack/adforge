@@ -12,6 +12,9 @@ A person's sign-in: their email and a password they chose from an invite. A shop
 **Staff**:
 An account that sees and can act in every session, and makes invites. Scripts on the machine act as the staff account `machine`.
 
+**Staff note**:
+A staff account's private text on one session, for faults to fix later. Shop owners and the Producer never see it.
+
 **Invite**:
 A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
 

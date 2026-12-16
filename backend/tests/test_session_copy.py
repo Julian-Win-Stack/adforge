@@ -20,6 +20,7 @@ from chat.models import (
     PictureProgress,
     Session,
     SharedVideo,
+    StaffNote,
     StepLine,
 )
 from evals.owner_notes.chat import Chat
@@ -368,7 +369,8 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
     # links stay with the original's videos: a copy shares nothing until its owner says so.
     # An ask for more ads is the account's, and only names the chat it was asked from; so
     # are a Stripe card page, which names the chat it returns to, and its card. What a page
-    # read has found so far only tells the original's ideas wait.
+    # read has found so far only tells the original's ideas wait. A staff note stays with
+    # the chat it was written on.
     assert set(session_copy.MODELS) == belongs - {
         StepLine,
         ReadProgress,
@@ -377,6 +379,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         MoreAdsAsk,
         CardPage,
         Card,
+        StaffNote,
     }
 
 

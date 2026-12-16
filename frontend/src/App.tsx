@@ -468,6 +468,7 @@ function Workspace({
         key={openId ?? "new"}
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
+        staff={account.is_staff}
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
         onLimitChanged={setLimit}

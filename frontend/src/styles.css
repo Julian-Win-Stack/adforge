@@ -4311,6 +4311,51 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-left: auto;
 }
 
+/* Staff's private notes on the chat (#1749), built like the ads panel and to its right. */
+.notes-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 300px;
+  min-height: 0;
+  padding-bottom: 12px;
+  background: var(--bg-sidebar);
+}
+
+.notes-panel-who {
+  margin: 0 16px 12px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  line-height: 1.5;
+}
+
+.notes-panel-box {
+  flex: 1;
+  min-height: 0;
+  margin: 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  resize: none;
+}
+
+.notes-panel-box:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.notes-panel-state {
+  min-height: 18px;
+  margin: 8px 16px 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
 /* One tab per ad, the chosen one a lighter shade. */
 .results-panel-tabs {
   display: flex;
@@ -5046,6 +5091,33 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 /* The top bar's way back to the panel: "Your ads · 3". */
+/* Staff's quiet notes icon (#1749): grey, no words, just left of "Your ads". */
+.chat-notes-button {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.chat-notes-button[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.chat-notes-button + .results-panel-pill {
+  margin-left: 0;
+}
+
+/* The chat has a note. */
+.chat-notes-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .results-panel-pill {
   margin-left: auto;
   flex-shrink: 0;
@@ -5680,6 +5752,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 /* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
    from the right, and follows a swipe back to the right. */
 @media (max-width: 1099.98px) {
+  .notes-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: auto;
+    animation: results-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
   .results-panel {
     position: fixed;
     inset: 0;
@@ -5707,7 +5787,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .results-panel {
+  .results-panel,
+  .notes-panel {
     animation: none;
   }
 }
