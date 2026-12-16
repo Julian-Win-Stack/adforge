@@ -1741,3 +1741,84 @@ def test_a_summary_todays_door_is_too_busy_for_goes_to_the_global_door(
     assert message.url.host == _GLOBAL_HOST
     assert json.loads(message.content)["model"] == "global.anthropic.claude-opus-5-5"
     assert [door for door, _ in moved] == ["global"]
+
+
+@pytest.mark.parametrize("chat", ["user", "staff"])
+def test_a_global_door_that_refuses_the_call_is_passed_over(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, chat: str
+) -> None:
+    direct: list[httpx2.Request] = []
+    moved: list[tuple[str, str]] = []
+    busy: list[str] = []
+
+    def not_enabled(sent: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            403, json={"type": "error", "error": {"type": "permission_error", "message": "No"}}
+        )
+
+    every_route(
+        monkeypatch, settings, bedrock_overloaded("529"), not_enabled, answered("Direct.", direct)
+    )
+    turn_request = replace(
+        request([]),
+        on_bedrock_busy=busy.append if chat == "user" else None,
+        on_bedrock_door=lambda door, detail: moved.append((door, detail)),
+    )
+
+    if chat == "user":
+        assert AnthropicProvider().take_turn(turn_request).turn.says == "Direct."
+        assert len(direct) == 1 and "Busy" in busy[0]
+    else:
+        # Today's overload, as if there were no global door.
+        with pytest.raises(OutsideServiceDown, match="Busy"):
+            AnthropicProvider().take_turn(turn_request)
+        assert not direct
+    assert not moved
+
+
+def test_a_chat_on_the_global_door_tries_todays_door_when_global_is_busy(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    regional: list[httpx2.Request] = []
+    global_door: list[httpx2.Request] = []
+    moved: list[tuple[str, str]] = []
+    every_route(
+        monkeypatch,
+        settings,
+        answered("Today.", regional),
+        overloaded_into(global_door),
+        regional.append,  # type: ignore[arg-type]
+    )
+
+    reply = AnthropicProvider().take_turn(
+        replace(
+            request([]),
+            bedrock_door="global",
+            on_bedrock_door=lambda door, detail: moved.append((door, detail)),
+        )
+    )
+
+    assert reply.turn.says == "Today."
+    assert global_door and len(regional) == 1
+    assert [door for door, _ in moved] == ["regional"]
+
+
+def test_a_503_from_todays_door_alone_stops_the_turn_as_before(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    regional: list[httpx2.Request] = []
+    direct: list[httpx2.Request] = []
+    busy: list[str] = []
+    every_route(
+        monkeypatch,
+        settings,
+        overloaded_into(regional, "503"),
+        direct.append,  # type: ignore[arg-type]
+        direct.append,  # type: ignore[arg-type]
+    )
+    settings.CLAUDE_BEDROCK_DOORS = "regional"
+
+    with pytest.raises(OutsideServiceDown, match="Busy"):
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=busy.append))
+
+    assert regional and not direct and not busy

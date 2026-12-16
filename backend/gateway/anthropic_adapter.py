@@ -165,20 +165,25 @@ class AnthropicProvider:
         if falls_back and request.direct:
             return call(self._direct_sdk())
         doors = _bedrock_doors(request.bedrock_door)
-        first_busy: Exception | None = None
         busy: Exception | None = None
         for door in doors:
             try:
                 reply = call(self._door(door))
             except Exception as error:
-                if not _door_busy(error):
+                # Only a busy first door sends the call on. A later door that fails in any
+                # way (busy, or refusing the call: a profile not enabled) is passed over,
+                # and the first door's overload stands, as if that door weren't there.
+                if busy is None and not _door_busy(error, door):
                     raise
-                logger.warning("Bedrock's %s door is too busy for Claude: %s", door, error)
-                first_busy = first_busy or error
-                busy = error
+                if busy is not None and not isinstance(
+                    error, (anthropic.APIError, OutsideServiceDown)
+                ):
+                    raise
+                logger.warning("Bedrock's %s door couldn't answer Claude: %s", door, error)
+                busy = busy or error
                 continue
-            if first_busy is not None and request.on_bedrock_door is not None:
-                request.on_bedrock_door(door, str(first_busy))
+            if busy is not None and request.on_bedrock_door is not None:
+                request.on_bedrock_door(door, str(busy))
             return reply
         assert busy is not None
         if not falls_back or request.on_bedrock_busy is None:
@@ -661,32 +666,45 @@ def _model_id(model: str, client: _Client) -> str:
 
 
 def _bedrock_doors(chat_door: str) -> tuple[str, ...]:
-    """The Bedrock doors a call tries in order: CLAUDE_BEDROCK_DOORS from the chat's door,
-    or from the first when the chat's door is not among them (or it has none)."""
-    named = (each.strip() for each in settings.CLAUDE_BEDROCK_DOORS.split(","))
+    """The Bedrock doors a call tries in order: CLAUDE_BEDROCK_DOORS, turned round to start
+    at the chat's door when it is among them, so a chat on a later door still tries the
+    first one when its own is busy."""
+    named = [each.strip() for each in settings.CLAUDE_BEDROCK_DOORS.split(",") if each.strip()]
+    if unknown := [each for each in named if each not in _BEDROCK_DOORS]:
+        logger.warning("CLAUDE_BEDROCK_DOORS names unknown doors, left out: %s", unknown)
     doors = tuple(dict.fromkeys(each for each in named if each in _BEDROCK_DOORS))
     doors = doors or ("regional",)
-    return doors[doors.index(chat_door) :] if chat_door in doors else doors
+    if chat_door not in doors:
+        return doors
+    start = doors.index(chat_door)
+    return doors[start:] + doors[:start]
 
 
-def _door_busy(error: BaseException) -> bool:
-    """Whether a Bedrock door answered `error`, or what caused it, as too busy: overloaded,
-    or a 503, which Amazon also gives for no capacity."""
+def _door_busy(error: BaseException, door: str) -> bool:
+    """Whether a Bedrock door answered `error` as too busy: overloaded, or on the global door
+    also a 503, which Amazon gives there for no capacity (today's door keeps its old reading
+    of a 503, so with the global door off nothing changes)."""
+    if door == "global" and _caused_by(error, 503):
+        return True
+    return _overloaded(error)
+
+
+def _caused_by(error: BaseException, status: int) -> bool:
     seen: BaseException | None = error
     while seen is not None:
-        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == 503:
+        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == status:
             return True
         seen = seen.__cause__
-    return _overloaded(error)
+    return False
 
 
 def _overloaded(error: BaseException) -> bool:
     """Whether Claude's route answered `error`, or what caused it, as overloaded: an HTTP 529,
     or an overloaded error inside the stream."""
+    if _caused_by(error, 529):
+        return True
     seen: BaseException | None = error
     while seen is not None:
-        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == 529:
-            return True
         if isinstance(seen, anthropic.APIError) and _error_body(seen).get("type") == (
             "overloaded_error"
         ):
