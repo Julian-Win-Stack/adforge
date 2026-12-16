@@ -280,17 +280,19 @@ function Workspace({
   }, []);
 
   /** Keeps the sidebar in step: a renamed session stays where it is, a new one goes on top.
-   * Only the chat list carries staff's fix status, so a row keeps it when an answer that
-   * doesn't carry it replaces the row. */
+   * Only the chat list carries staff's fix status and copyable ads, so a row keeps them when
+   * an answer that doesn't carry them replaces the row. */
   function remember(session: Session) {
     setSessions((all) =>
       all.some((one) => one.id === session.id)
         ? all.map((one) =>
             one.id !== session.id
               ? one
-              : "fix_status" in session
-                ? session
-                : { ...session, fix_status: one.fix_status },
+              : {
+                  ...session,
+                  fix_status: "fix_status" in session ? session.fix_status : one.fix_status,
+                  copyable_ads: "copyable_ads" in session ? session.copyable_ads : one.copyable_ads,
+                },
           )
         : [session, ...all],
     );
@@ -508,6 +510,15 @@ function Workspace({
           setSessions((all) =>
             all.some((session) => session.id === id && (session.waiting ?? false) !== waiting)
               ? all.map((session) => (session.id === id ? { ...session, waiting } : session))
+              : all,
+          );
+        }}
+        onFinishedAdShown={(id) => {
+          if (!account.is_staff) return;
+          // A chat's first finished ad gets the row's copy button without a reload (#1755).
+          setSessions((all) =>
+            all.some((one) => one.id === id && !one.copyable_ads)
+              ? all.map((one) => (one.id === id ? { ...one, copyable_ads: 1 } : one))
               : all,
           );
         }}

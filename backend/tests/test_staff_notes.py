@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from chat.api import SessionSerializer
 from chat.models import Session, StaffNote
+from jobs.models import Job, ProducedItem, Product
 
 from .conftest import shop_owner, signed_in_client
 
@@ -142,6 +143,13 @@ def test_staff_see_each_chats_fix_status_in_the_list_and_an_owner_sees_no_key() 
     fixing, plain, fixed = chat("Fixing", owner), chat("Plain", owner), chat("Fixed", owner)
     StaffNote.objects.create(session=fixing, text="clasp", status=StaffNote.Status.FIXING)
     StaffNote.objects.create(session=fixed, status=StaffNote.Status.FIXED)
+    ProducedItem.objects.create(
+        job=Job.objects.create(
+            session=fixed, product=Product.objects.create(product_url="https://s.test/p")
+        ),
+        kind=ProducedItem.Kind.FINISHED_AD,
+        file="ad_fixed.mp4",
+    )
 
     listed = signed_in_client(staff()).get("/api/sessions/").json()
 
@@ -150,9 +158,16 @@ def test_staff_see_each_chats_fix_status_in_the_list_and_an_owner_sees_no_key() 
         "Plain": None,
         "Fixed": "fixed",
     }
+    # How many ads staff can copy share links of from the row (#1755).
+    assert {row["name"]: row["copyable_ads"] for row in listed} == {
+        "Fixing": 0,
+        "Plain": 0,
+        "Fixed": 1,
+    }
     assert "clasp" not in str(listed)
     for row in signed_in_client(owner).get("/api/sessions/").json():
         assert "fix_status" not in row
+        assert "copyable_ads" not in row
     assert StaffNote.objects.filter(session=plain).count() == 0
 
 

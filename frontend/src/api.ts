@@ -351,6 +351,9 @@ export type Session = {
   video_limits?: { most_seconds: number; most_bytes: number };
   /** Staff's fix status on the chat (#1749), set by hand; only staff lists carry it. */
   fix_status?: FixStatus | null;
+  /** For staff, how many of the chat's ads have a finished video to copy a share link of
+   * (#1755); only staff lists carry it. */
+  copyable_ads?: number;
 };
 
 /** Where staff stand on fixing a chat's faults (#1749). */
@@ -907,6 +910,13 @@ export async function shareVideo(
 ): Promise<string> {
   const response = await apiFetch(shareAddress(sessionId, message, position), { method: "POST" });
   return (await readJson<{ link: string }>(response)).link;
+}
+
+/** Staff only: the share link of each ad's newest video in the chat, in ad-number order,
+ * made now for any not shared yet (#1755). */
+export async function copyableAdLinks(sessionId: string): Promise<string[]> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/ad-links/`, { method: "POST" });
+  return (await readJson<{ links: string[] }>(response)).links;
 }
 
 /** Ends the video's link for good: sharing it again makes a new one. */
