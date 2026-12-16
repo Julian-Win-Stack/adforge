@@ -7,6 +7,8 @@ from django.conf import settings
 
 from adforge import tracing
 
+from . import catalog
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,7 +29,7 @@ class GatewayConfig(AppConfig):
                     "Once OpenAI refuses a picture for money, that session's pictures are "
                     "drawn on %s (deployment %s), at most %s a minute",
                     _host(settings.AZURE_PICTURES_BASE_URL),
-                    settings.AZURE_PICTURES_DEPLOYMENT or "named as the model",
+                    settings.AZURE_PICTURES_DEPLOYMENT or catalog.AZURE_PICTURE_MODEL,
                     settings.AZURE_PICTURES_PER_MINUTE,
                 )
             else:

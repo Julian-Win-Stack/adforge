@@ -209,7 +209,7 @@ def test_a_picture_is_made_from_other_pictures_through_openai(
 
     (request,) = sent
     assert request.form.to_dict() == {
-        "model": "gpt-image-2.5-sunburst",
+        "model": "gpt-image-2.6-sunburst",
         "prompt": "She holds the mug up beside her face.",
         "size": "1152x2048",
         "quality": "high",
@@ -247,7 +247,7 @@ def test_a_portrait_is_drawn_through_openai(httpserver: HTTPServer, settings: Se
         "/v1/images/generations",
         method="POST",
         json={
-            "model": "gpt-image-2.5-sunburst",
+            "model": "gpt-image-2.6-sunburst",
             "prompt": "A potter in her thirties in a linen apron.",
             "size": "720x1280",
             "quality": "high",
@@ -1329,7 +1329,7 @@ def test_with_azure_set_up_a_portrait_is_still_drawn_on_openai(
         method="POST",
         headers={"Authorization": "Bearer sk-openai"},
         json={
-            "model": "gpt-image-2.5-sunburst",
+            "model": "gpt-image-2.6-sunburst",
             "prompt": "A potter in her thirties in a linen apron.",
             "size": "720x1280",
             "quality": "high",
@@ -1631,18 +1631,23 @@ def test_a_picture_openai_refuses_for_money_is_said_so_and_not_asked_again(
     assert ModelCall.objects.get().outcome == ModelCall.Outcome.FAILED
 
 
-@pytest.mark.parametrize("quality", [None, "medium"], ids=["default-high", "explicit-medium"])
+@pytest.mark.parametrize(
+    ("quality", "deployment"),
+    [(None, "our-picture-deployment"), ("medium", "our-picture-deployment"), (None, "")],
+    ids=["default-high", "explicit-medium", "no-deployment-named"],
+)
 def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deployment(
     httpserver: HTTPServer,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
     quality: PictureQuality | None,
+    deployment: str,
 ) -> None:
     settings.OPENAI_PICTURES_KEY = "sk-openai"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = httpserver.url_for("/openai/v1/")
-    settings.AZURE_PICTURES_DEPLOYMENT = "our-picture-deployment"
+    settings.AZURE_PICTURES_DEPLOYMENT = deployment
     monkeypatch.setattr(gateway, "_wait", lambda seconds: None)
     portrait = picture(720, 1280, (180, 150, 120))
     purpose = "draw_person" if quality is None else "make_picture"
@@ -1657,7 +1662,9 @@ def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deploymen
         "/openai/v1/images/generations",
         method="POST",
         headers={"Authorization": "Bearer azure-key"},
-        json={**request, "model": "our-picture-deployment"},
+        # Azure has no copy of 2.6: it is always asked for its 2.5 copy, by the deployment's
+        # name when one is set.
+        json={**request, "model": deployment or "gpt-image-2.5-sunburst"},
     ).respond_with_json(
         {"created": 1_789_849_905, "data": [{"b64_json": base64.b64encode(portrait).decode()}]}
     )
@@ -1666,9 +1673,12 @@ def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deploymen
         key = draw_picture(job=None, purpose=purpose, prompt="A potter.", quality=quality)
 
     assert file_store.read(key) == portrait
-    assert [(call.provider, call.outcome) for call in ModelCall.objects.order_by("id")] == [
-        ("openai", "failed"),
-        ("azure", "succeeded"),
+    # Each picture is recorded under the model that really drew it.
+    assert [
+        (call.provider, call.model, call.outcome) for call in ModelCall.objects.order_by("id")
+    ] == [
+        ("openai", "gpt-image-2.6-sunburst", "failed"),
+        ("azure", "gpt-image-2.5-sunburst", "succeeded"),
     ]
 
 
@@ -1735,7 +1745,7 @@ def test_a_picture_made_from_others_on_azure_is_asked_of_azures_deployment(
     ).respond_with_handler(reply)
 
     drawn = OpenAIProvider().edit(
-        model="gpt-image-2.5-sunburst",
+        model="gpt-image-2.6-sunburst",
         prompt="She holds the mug up.",
         pictures=[picture(720, 1280, (180, 150, 120))],
         size="1376x1712",
@@ -1795,7 +1805,7 @@ def test_a_picture_azure_is_too_busy_for_is_asked_again_when_azure_says(
     )
 
     drawn = retry.with_retries(
-        lambda: OpenAIProvider().draw(model="gpt-image-2.5-sunburst", prompt="A.", on_azure=True)
+        lambda: OpenAIProvider().draw(model="gpt-image-2.6-sunburst", prompt="A.", on_azure=True)
     )
 
     assert drawn.data == portrait
@@ -1803,7 +1813,7 @@ def test_a_picture_azure_is_too_busy_for_is_asked_again_when_azure_says(
     assert slept == [31.0]
 
 
-def test_with_no_deployment_named_azure_is_asked_for_the_catalogs_model(
+def test_with_no_deployment_named_azure_is_asked_for_its_copy_of_image_2_5(
     httpserver: HTTPServer, settings: Settings
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
@@ -1812,10 +1822,15 @@ def test_with_no_deployment_named_azure_is_asked_for_the_catalogs_model(
     portrait = picture(720, 1280, (180, 150, 120))
     httpserver.expect_oneshot_request(
         "/openai/v1/images/generations",
-        json={"model": "some-picture-model", "prompt": "A.", "size": "720x1280", "quality": "high"},
+        json={
+            "model": "gpt-image-2.5-sunburst",
+            "prompt": "A.",
+            "size": "720x1280",
+            "quality": "high",
+        },
     ).respond_with_json({"created": 1, "data": [{"b64_json": base64.b64encode(portrait).decode()}]})
 
-    drawn = OpenAIProvider().draw(model="some-picture-model", prompt="A.", on_azure=True)
+    drawn = OpenAIProvider().draw(model="gpt-image-2.6-sunburst", prompt="A.", on_azure=True)
 
     assert drawn.data == portrait
 
@@ -1972,3 +1987,23 @@ def test_another_service_out_of_money_never_moves_pictures_to_azure(
     draw_picture(job=job, purpose="draw_person", prompt="A potter.")
 
     assert fake_model.pictures_drawn_on == ["openai"]
+
+
+def test_every_picture_is_drawn_on_image_2_6_and_azure_keeps_its_2_5_copy() -> None:
+    picture_purposes = [
+        purpose
+        for purpose, model in catalog.MODEL_FOR_PURPOSE.items()
+        if model.startswith("gpt-image-")
+    ]
+
+    assert len(picture_purposes) >= 20
+    assert {catalog.MODEL_FOR_PURPOSE[purpose] for purpose in picture_purposes} == {
+        "gpt-image-2.6-sunburst"
+    }
+    assert catalog.AZURE_PICTURE_MODEL == "gpt-image-2.5-sunburst"
+
+
+def test_a_2_6_picture_is_priced_like_a_2_5_one() -> None:
+    # 60 text tokens at $5 a million, 1,000 picture tokens in at $8 and 2,000 out at $30.
+    for model in ("gpt-image-2.6-sunburst", "gpt-image-2.5-sunburst"):
+        assert catalog.picture_cost_usd(model, 1_060, 2_000, 1_000) == Decimal("0.0683")

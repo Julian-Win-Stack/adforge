@@ -65,17 +65,17 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # 2026): text only, on the planner's model.
     "check_scene_cohesion": "gpt-6.2-sol",
     "shorten_line": "gpt-6.2-sol",
-    "draw_person": "gpt-image-2.5-sunburst",
+    "draw_person": "gpt-image-2.6-sunburst",
     # A B-roll scene's video prompt written again from a note, by the same model that wrote it.
     # A B-roll clip's first-send prompt (#210 point 16): written by the model that writes
     # B-roll video prompts today.
-    "make_starting_picture": "gpt-image-2.5-sunburst",
+    "make_starting_picture": "gpt-image-2.6-sunburst",
     # A clean picture of only the thing a shop owner's photo is taken for (Reference photo,
     # CONTEXT.md), drawn as starting pictures are.
-    "make_reference_photo_picture": "gpt-image-2.5-sunburst",
+    "make_reference_photo_picture": "gpt-image-2.6-sunburst",
     # The product-only version of a library photo that shows the product with other things
     # (spec #210 point 6): drawn as the clean picture of a shop owner's thing is.
-    "make_product_only": "gpt-image-2.5-sunburst",
+    "make_product_only": "gpt-image-2.6-sunburst",
     # The cut-out check (spec #210 point 6): the product-only version, or the clean picture of
     # a shop owner's thing, beside the photo it was cut from. The picture judges' model.
     "check_cut_out": "gpt-6.2-sol",
@@ -84,36 +84,36 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "pick_cut_out_helpers": "gpt-6.2-sol",
     # A picture the producer makes from its own prompt and library items (spec #247 point 5),
     # drawn as cut-outs are, and its check, asked once as the cut-out check is.
-    "make_picture": "gpt-image-2.5-sunburst",
+    "make_picture": "gpt-image-2.6-sunburst",
     "check_made_picture": "gpt-6.2-sol",
     # An owner part's own picture (spec #210 point 20): drawn from its sentence beside a
     # product photo, or changed from the shop owner's photo of it, as cut-outs are drawn; and
     # its check against the sentence, on the picture judges' model.
-    "make_part_picture": "gpt-image-2.5-sunburst",
+    "make_part_picture": "gpt-image-2.6-sunburst",
     "check_part_picture": "gpt-6.2-sol",
     # The ad's before-picture: planned from every B-roll scene, then drawn.
     "plan_before_picture": "gpt-6.2-sol",
-    "make_before_picture": "gpt-image-2.5-sunburst",
+    "make_before_picture": "gpt-image-2.6-sunburst",
     # The presenter in the ad's room, drawn in one go from the portrait and words (spec #401),
     # then the room alone, taken out of it once per ad (from the before-picture when the ad
     # has no presenter).
-    "make_room_alone": "gpt-image-2.5-sunburst",
+    "make_room_alone": "gpt-image-2.6-sunburst",
     # A library picture recoloured to a colour reference's colour (spec #210 point 8), on
     # the picture model that cleans the shop owner's photos, and its check, on the picture
     # judges' model.
-    "recolour_picture": "gpt-image-2.5-sunburst",
+    "recolour_picture": "gpt-image-2.6-sunburst",
     # A library photo's stranger's face redrawn as the presenter's (#275), on the picture model
     # that paints, and its face-only check, on the picture judges' model.
-    "swap_face": "gpt-image-2.5-sunburst",
+    "swap_face": "gpt-image-2.6-sunburst",
     "check_face_swap": "gpt-6.2-sol",
-    "make_person_in_room": "gpt-image-2.5-sunburst",
+    "make_person_in_room": "gpt-image-2.6-sunburst",
     # The fixing agent's place_edit (#237), for one scene: a small edit of its room or
     # person-in-room picture, or a new place drawn fresh: a room alone from words, or the
     # presenter in it drawn in one go, then its room taken out of that picture.
-    "edit_scene_place": "gpt-image-2.5-sunburst",
-    "draw_scene_room": "gpt-image-2.5-sunburst",
-    "make_scene_person_in_room": "gpt-image-2.5-sunburst",
-    "make_scene_room": "gpt-image-2.5-sunburst",
+    "edit_scene_place": "gpt-image-2.6-sunburst",
+    "draw_scene_room": "gpt-image-2.6-sunburst",
+    "make_scene_person_in_room": "gpt-image-2.6-sunburst",
+    "make_scene_room": "gpt-image-2.6-sunburst",
     # Judges the starting picture beside its shop photo. With the photo, sol caught 7 of Julian's
     # 10 wrong pictures and failed none of 88 good ones; luna missed the bent neck, the bag clasp
     # and the logo (evals/picture-judge/wrong-pictures-and-photo-test.md; Julian 10 Oct 23:05).
@@ -124,16 +124,16 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "fix_scene": "gpt-6.2-sol",
     "scene_agent": "gpt-6.2-sol",
     "scene_picture_check": "gpt-6.2-sol",
-    "draw_scene_picture": "gpt-image-2.5-sunburst",
+    "draw_scene_picture": "gpt-image-2.6-sunburst",
     # A wide real product photo's background extended above and below it (#772).
-    "extend_real_photo": "gpt-image-2.5-sunburst",
+    "extend_real_photo": "gpt-image-2.6-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
-    "new_place_real_photo": "gpt-image-2.5-sunburst",
+    "new_place_real_photo": "gpt-image-2.6-sunburst",
     # One product shot drawn alone at full size from the real photos, the product bare and
     # whole (agents.product_shots).
-    "draw_product_shot": "gpt-image-2.5-sunburst",
+    "draw_product_shot": "gpt-image-2.6-sunburst",
     # What touches, holds or lies on the product added to its bare shot (agents.product_shots).
-    "draw_product_shot_add": "gpt-image-2.5-sunburst",
+    "draw_product_shot_add": "gpt-image-2.6-sunburst",
     # A tiny product's main part in each real photo, once per product (jobs.product_guides).
     "find_product_in_photo": "gpt-6.2-sol",
     # The picture model's copy of the product boxed in a drawing, from the shop photo it was
@@ -142,7 +142,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The person who wears or holds the product measured in a picture (jobs.body_measure).
     "measure_person_in_picture": "gpt-6.2-sol",
     # A drawn picture's product patch redrawn, enlarged, after a product flag (ADR 0032).
-    "redraw_product_patch": "gpt-image-2.5-sunburst",
+    "redraw_product_patch": "gpt-image-2.6-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).
@@ -157,7 +157,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "transcribe_reference_ad": "scribe_v2",
     # H3 renders are submitted, then collected; only submission is paid.
     "make_broll_clip": "creatify/boreal-h3",
-    "make_end_picture": "gpt-image-2.5-sunburst",
+    "make_end_picture": "gpt-image-2.6-sunburst",
     "collect_broll_clip": "creatify/boreal-h3",
     "make_music": "fal-ai/lyria3/pro",
     # The real product pasted into a drawn picture, relit to the picture's light (#1640 part 6).
@@ -242,8 +242,14 @@ CACHE_PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
 # output). From OpenAI's pricing page. Pictures go in when one is made from others, such as
 # a scene's starting picture from the portrait and a product photo.
 PRICE_PER_MILLION_PICTURE_TOKENS: dict[str, tuple[Decimal, Decimal, Decimal]] = {
+    "gpt-image-2.6-sunburst": (Decimal("5.00"), Decimal("8.00"), Decimal("30.00")),
     "gpt-image-2.5-sunburst": (Decimal("5.00"), Decimal("8.00"), Decimal("30.00")),
 }
+
+# The picture model on our Azure copy, which draws a session's pictures once OpenAI refused
+# one for money. Azure has no 2.6 deployment, so it stays on 2.5 whatever the purposes above
+# name (ADR 0040).
+AZURE_PICTURE_MODEL = "gpt-image-2.5-sunburst"
 
 
 # US dollars per hour of audio heard. From ElevenLabs' API pricing page (Scribe, not realtime).

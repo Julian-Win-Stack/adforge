@@ -43,6 +43,7 @@ so you can follow how the design changed.
 | [0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md) | Dec 14 | A drawn product shot is drawn bare first, with no wide guide picture | |
 | [0038](0038-take-paste-by-default-off-main.md) | Dec 14 | Paste by default taken off main; the bare-first drawing stays | Supersedes 0036 |
 | [0039](0039-old-pictures-leave-the-producers-chat-on-bedrock.md) | Dec 15 | Old pictures leave the Producer's chat where pictures go inside the request | Amends 0026 |
+| [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) | Dec 16 | Pictures are drawn on gpt-image-2.6-sunburst; the Azure money fallback stays on 2.5 | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".
