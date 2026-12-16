@@ -366,6 +366,7 @@ def take_turn(
         on_tool_input=on_tool_input,
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
+        on_overload_wait=_waits_out_overload(session) if uses_file_ids else None,
         bedrock_door=_bedrock_door(session) if uses_file_ids else "",
         on_bedrock_door=_may_change_door(session) if uses_file_ids else None,
     )
@@ -515,13 +516,45 @@ def _may_go_direct(session: Session, *, moves_chat: bool = True) -> Callable[[st
     API answered; None for a staff chat or one made before accounts, which keeps trying
     Bedrock (Julian, Dec 16: only users' chats fall back). A call that doesn't `moves_chat`
     (a summary, taken while the chat is idle) only records it."""
-    from chat.models import Session
 
-    if not _falls_back():
-        return None
-    if not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
+    if not _falls_back() or _keeps_to_bedrock(session):
         return None
     return partial(_bedrock_busy, session, moves_chat=moves_chat)
+
+
+def _keeps_to_bedrock(session: Session) -> bool:
+    """Whether the chat is a staff chat or one made before accounts, which never moves off
+    Bedrock (Julian, Dec 16)."""
+    from chat.models import Session
+
+    return not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists()
+
+
+def _waits_out_overload(session: Session) -> Callable[[float, bool], None] | None:
+    """What a Producer turn of the chat tells once it waited out an overloaded Bedrock; None
+    for a user's chat, which gives up after the quick tries, then falls back to the direct
+    API where it can (Julian, Dec 16: only staff chats wait, users' chats as before). A chat
+    made before accounts counts as staff, as in `_may_go_direct`."""
+    if not settings.CLAUDE_BEDROCK_API_KEY or not _keeps_to_bedrock(session):
+        return None
+    return partial(_overload_waited, session)
+
+
+def _overload_waited(session: Session, seconds: float, answered: bool) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    if answered:
+        text = f"Bedrock was overloaded; after waiting {seconds:.0f} s, it answered."
+    else:
+        text = f"Bedrock was overloaded; after waiting {seconds:.0f} s, it was still overloaded."
+    logger.warning("Chat %s: %s", session.pk, text)
+    notices.record(
+        session,
+        notices.CLAUDE_BEDROCK_WAITED,
+        text,
+        Message.Level.INFO if answered else Message.Level.PROBLEM,
+    )
 
 
 def _bedrock_busy(session: Session, detail: str, *, moves_chat: bool) -> None:

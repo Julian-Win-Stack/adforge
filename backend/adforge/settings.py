@@ -336,6 +336,10 @@ CLAUDE_BEDROCK_DOORS = os.environ.get("CLAUDE_BEDROCK_DOORS", "regional,global")
 # With both keys set, a user's chat whose Claude call every Bedrock door is too busy for
 # (overloaded) goes to the direct API until its work is done. 0 keeps every call on Bedrock.
 CLAUDE_FALLBACK_TO_DIRECT = os.environ.get("CLAUDE_FALLBACK_TO_DIRECT", "1").strip() != "0"
+# A staff chat's Claude turn that Bedrock is still overloaded for after the quick tries asks
+# again with growing waits (10, 20, 40, then 60 s) for up to this many seconds before it stops:
+# Bedrock's overloads come in bursts of 3 to 7 minutes (Julian, Dec 16). 0 turns it off.
+CLAUDE_OVERLOAD_WAIT_SECONDS = float(os.environ.get("CLAUDE_OVERLOAD_WAIT_SECONDS", "480"))
 OPENAI_API_KEY, OPENAI_BASE_URL = openai_account(os.environ)
 OPENAI_PICTURES_KEY, OPENAI_PICTURES_BASE_URL = openai_pictures_account(os.environ)
 AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)

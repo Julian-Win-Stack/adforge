@@ -380,6 +380,12 @@ class TurnRequest:
     # answered on the direct API.
     # None keeps the call on Bedrock however busy it is, as for staff chats.
     on_bedrock_busy: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+    # Claude only, for a chat that keeps to Bedrock (staff): an overloaded Bedrock is waited
+    # out, asked again with growing waits up to CLAUDE_OVERLOAD_WAIT_SECONDS. Told the seconds
+    # waited and whether Bedrock answered. None gives up after the usual quick tries.
+    on_overload_wait: Callable[[float, bool], None] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Claude on Bedrock only: the Bedrock door the chat's calls start at ("" = the first of
     # CLAUDE_BEDROCK_DOORS), where a door was too busy for an earlier call of its work.
     bedrock_door: str = ""

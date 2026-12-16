@@ -1822,3 +1822,193 @@ def test_a_503_from_todays_door_alone_stops_the_turn_as_before(
         AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=busy.append))
 
     assert regional and not direct and not busy
+
+
+class Clock:
+    """Stands in for the adapter's clock and sleep: each sleep moves the clock on."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def waiting_on_bedrock(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    bedrock: Callable[[httpx2.Request], httpx2.Response],
+) -> Clock:
+    """A staff chat's turn on Bedrock that waits out an overload, its waits on a fake clock;
+    the SDK's own short waits are not counted."""
+    direct: list[httpx2.Request] = []
+    both_routes(monkeypatch, settings, bedrock, direct.append)  # type: ignore[arg-type]
+    settings.CLAUDE_OVERLOAD_WAIT_SECONDS = 480.0
+    settings.CLAUDE_BEDROCK_DOORS = "regional"
+    settings.RETRY_JITTER_SHARE = 0.0
+    clock = Clock()
+    monkeypatch.setattr("gateway.anthropic_adapter._overload_clock", clock.monotonic)
+    monkeypatch.setattr("gateway.anthropic_adapter._overload_sleep", clock.sleep)
+    return clock
+
+
+@pytest.mark.parametrize("how", ["529", "mid-stream"])
+def test_a_staff_turn_waits_out_a_bedrock_overload_with_growing_waits(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, how: str
+) -> None:
+    calls = 0
+
+    def busy_then_answers(sent: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        # Each overloaded try is three requests: the first one and its two quick retries.
+        if calls <= 6:
+            return bedrock_overloaded(how)(sent)
+        return httpx2.Response(200, headers=_STREAM, content=stream_reply("Back on Bedrock."))
+
+    clock = waiting_on_bedrock(monkeypatch, settings, busy_then_answers)
+    waited: list[tuple[float, bool]] = []
+
+    reply = AnthropicProvider().take_turn(
+        replace(
+            request([]),
+            on_overload_wait=lambda seconds, answered: waited.append((seconds, answered)),
+        )
+    )
+
+    assert reply.turn.says == "Back on Bedrock."
+    assert clock.slept == [10.0, 20.0]
+    assert waited == [(30.0, True)]
+
+
+def test_a_staff_turn_still_overloaded_after_the_wait_stops_as_before(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    clock = waiting_on_bedrock(monkeypatch, settings, bedrock_overloaded("529"))
+    waited: list[tuple[float, bool]] = []
+
+    with pytest.raises(OutsideServiceDown, match="Busy"):
+        AnthropicProvider().take_turn(
+            replace(
+                request([]),
+                on_overload_wait=lambda seconds, answered: waited.append((seconds, answered)),
+            )
+        )
+
+    # Growing waits, the last cut to the budget of 8 minutes.
+    assert clock.slept == [10.0, 20.0, 40.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 50.0]
+    assert waited == [(480.0, False)]
+
+
+def test_a_staff_turn_honours_bedrock_saying_how_long_to_wait(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    calls = 0
+
+    def says_wait(sent: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 3:
+            # Only the last of the SDK's quick tries says 45 s, which the SDK itself would wait.
+            return httpx2.Response(
+                529,
+                headers={"retry-after": "45"} if calls == 3 else {"retry-after-ms": "1"},
+                json={"type": "error", "error": {"type": "overloaded_error", "message": "Busy"}},
+            )
+        return httpx2.Response(200, headers=_STREAM, content=stream_reply("Answered."))
+
+    clock = waiting_on_bedrock(monkeypatch, settings, says_wait)
+
+    reply = AnthropicProvider().take_turn(
+        replace(request([]), on_overload_wait=lambda seconds, answered: None)
+    )
+
+    assert reply.turn.says == "Answered."
+    assert clock.slept == [45.0]
+
+
+@pytest.mark.parametrize("why", ["another error", "switched off", "not a staff chat"])
+def test_a_turn_does_not_wait_unless_a_staff_chat_is_overloaded(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, why: str
+) -> None:
+    def refused(sent: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            400, json={"type": "error", "error": {"type": "invalid_request_error", "message": "No"}}
+        )
+
+    sent = refused if why == "another error" else bedrock_overloaded("529")
+    clock = waiting_on_bedrock(monkeypatch, settings, sent)
+    if why == "switched off":
+        settings.CLAUDE_OVERLOAD_WAIT_SECONDS = 0.0
+    waited: list[tuple[float, bool]] = []
+    told = (
+        None if why == "not a staff chat" else lambda s, a: waited.append((s, a))  # noqa: E731
+    )
+
+    with pytest.raises((ModelRequestFailed, OutsideServiceDown)):
+        AnthropicProvider().take_turn(replace(request([]), on_overload_wait=told))
+
+    assert not clock.slept and not waited
+
+
+def test_a_summary_never_waits_out_an_overload(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    clock = waiting_on_bedrock(monkeypatch, settings, bedrock_overloaded("529"))
+
+    with pytest.raises(OutsideServiceDown):
+        AnthropicProvider().summarize(
+            replace(request([]), on_overload_wait=lambda seconds, answered: None), "Summarize"
+        )
+
+    assert not clock.slept
+
+
+def test_a_staff_turn_waits_only_once_every_door_is_busy_then_asks_every_door_again(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    regional: list[httpx2.Request] = []
+    global_door: list[httpx2.Request] = []
+    direct: list[httpx2.Request] = []
+
+    def global_busy_then_answers(sent: httpx2.Request) -> httpx2.Response:
+        # Its first try (three requests) answers 503, the global door's "no room".
+        if len(global_door) < 3:
+            return overloaded_into(global_door, "503")(sent)
+        return answered("Global, after the wait.", global_door)(sent)
+
+    every_route(
+        monkeypatch,
+        settings,
+        overloaded_into(regional),
+        global_busy_then_answers,
+        direct.append,  # type: ignore[arg-type]
+    )
+    settings.CLAUDE_OVERLOAD_WAIT_SECONDS = 480.0
+    settings.RETRY_JITTER_SHARE = 0.0
+    clock = Clock()
+    monkeypatch.setattr("gateway.anthropic_adapter._overload_clock", clock.monotonic)
+    monkeypatch.setattr("gateway.anthropic_adapter._overload_sleep", clock.sleep)
+    waited: list[tuple[float, bool]] = []
+    moved: list[tuple[str, str]] = []
+
+    reply = AnthropicProvider().take_turn(
+        replace(
+            request([]),
+            on_overload_wait=lambda seconds, answered: waited.append((seconds, answered)),
+            on_bedrock_door=lambda door, why: moved.append((door, why)),
+        )
+    )
+
+    assert reply.turn.says == "Global, after the wait."
+    # Both doors were tried before the one wait, and today's door again after it.
+    assert len(regional) == 6 and len(global_door) == 4
+    assert clock.slept == [10.0]
+    assert waited == [(10.0, True)]
+    assert [door for door, _ in moved] == ["global"]
+    assert not direct
