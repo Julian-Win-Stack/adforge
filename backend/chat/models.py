@@ -115,6 +115,15 @@ class Session(models.Model):
         "the direct Anthropic API until its work is done (no scene step running, no page "
         "video being watched); then they try Bedrock again.",
     )
+    claude_bedrock_door = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The Bedrock door this chat's Claude calls start at (settings "
+        "CLAUDE_BEDROCK_DOORS) because the first one was too busy for one of them; blank = "
+        "the first door. Kept until its work is done, like claude_on_direct.",
+    )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,
         db_default=0,

@@ -380,6 +380,14 @@ class TurnRequest:
     # answered on the direct API.
     # None keeps the call on Bedrock however busy it is, as for staff chats.
     on_bedrock_busy: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+    # Claude on Bedrock only: the Bedrock door the chat's calls start at ("" = the first of
+    # CLAUDE_BEDROCK_DOORS), where a door was too busy for an earlier call of its work.
+    bedrock_door: str = ""
+    # Claude on Bedrock only: told the door and the busy door's error once a later Bedrock
+    # door answered a call the first one was too busy for.
+    on_bedrock_door: Callable[[str, str], None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)

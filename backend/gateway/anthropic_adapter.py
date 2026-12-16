@@ -67,6 +67,9 @@ logger = logging.getLogger(__name__)
 type _Client = anthropic.Anthropic | anthropic.AnthropicBedrockMantle
 # Kept apart from the module's name, which tests replace with a factory.
 _BEDROCK_CLIENT = anthropic.AnthropicBedrockMantle
+# Bedrock's global door is bedrock-runtime in the region, reached as a plain Anthropic client.
+_GLOBAL_HOST_PREFIX = "bedrock-runtime."
+_BEDROCK_DOORS = ("regional", "global")
 
 # Marks the first tool call even on a turn where Claude wrote no thinking.
 _TURN_MARK = {"type": "claude_turn"}
@@ -99,6 +102,7 @@ class AnthropicProvider:
     def __init__(self) -> None:
         self._client: _Client | None = None
         self._direct: anthropic.Anthropic | None = None
+        self._global: anthropic.Anthropic | None = None
 
     def _sdk(self) -> _Client:
         if self._client is None and settings.CLAUDE_BEDROCK_API_KEY:
@@ -130,31 +134,64 @@ class AnthropicProvider:
             self._direct = client
         return self._direct
 
+    def _global_sdk(self) -> anthropic.Anthropic:
+        """Bedrock's global door: the Anthropic Messages API on bedrock-runtime, on the same
+        Bedrock key, where the global profile lets Amazon pick a region with room."""
+        if self._global is None:
+            client = anthropic.Anthropic(
+                api_key=settings.CLAUDE_BEDROCK_API_KEY,
+                base_url=f"https://{_GLOBAL_HOST_PREFIX}{settings.CLAUDE_BEDROCK_REGION}"
+                ".amazonaws.com/anthropic",
+                max_retries=2,
+                timeout=900,
+            )
+            client._custom_headers = {}
+            self._global = client
+        return self._global
+
+    def _door(self, name: str) -> _Client:
+        return self._global_sdk() if name == "global" else self._sdk()
+
     def _routed[Reply](self, request: TurnRequest, call: Callable[[_Client], Reply]) -> Reply:
-        """`call` on Bedrock, or on the direct API when the chat was moved there
-        (`request.direct`) or Bedrock is too busy for it now, unless the chat keeps to Bedrock
-        (no `request.on_bedrock_busy`). The request is the same on both routes, its pictures
-        inside it; only the client and the model's name differ."""
-        if not (_on_bedrock() and settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY):
+        """`call` on Bedrock's doors in order (CLAUDE_BEDROCK_DOORS), from the one the chat is
+        on (`request.bedrock_door`), each next one asked when one is too busy; then on the
+        direct API when the chat was moved there (`request.direct`) or every door is too busy
+        for it now, unless the chat keeps to Bedrock (no `request.on_bedrock_busy`). The
+        request is the same on every route, its pictures inside it; only the client and the
+        model's name differ."""
+        if not _on_bedrock():
             return call(self._sdk())
-        if request.direct:
+        falls_back = bool(settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY)
+        if falls_back and request.direct:
             return call(self._direct_sdk())
-        if request.on_bedrock_busy is None:
-            return call(self._sdk())
-        try:
-            return call(self._sdk())
-        except Exception as busy:
-            if not _overloaded(busy):
-                raise
-            logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
+        doors = _bedrock_doors(request.bedrock_door)
+        first_busy: Exception | None = None
+        busy: Exception | None = None
+        for door in doors:
             try:
-                reply = call(self._direct_sdk())
-            except Exception:
-                # The chat stays on Bedrock, as if there were no direct route.
-                logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
-                raise busy from None
-            request.on_bedrock_busy(str(busy))
+                reply = call(self._door(door))
+            except Exception as error:
+                if not _door_busy(error):
+                    raise
+                logger.warning("Bedrock's %s door is too busy for Claude: %s", door, error)
+                first_busy = first_busy or error
+                busy = error
+                continue
+            if first_busy is not None and request.on_bedrock_door is not None:
+                request.on_bedrock_door(door, str(first_busy))
             return reply
+        assert busy is not None
+        if not falls_back or request.on_bedrock_busy is None:
+            raise busy
+        logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
+        try:
+            reply = call(self._direct_sdk())
+        except Exception:
+            # The chat stays on Bedrock, as if there were no direct route.
+            logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
+            raise busy from None
+        request.on_bedrock_busy(str(busy))
+        return reply
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         try:
@@ -616,8 +653,31 @@ def _on_bedrock() -> bool:
 
 
 def _model_id(model: str, client: _Client) -> str:
-    """Bedrock names Anthropic's models with an `anthropic.` prefix."""
+    """Bedrock names Anthropic's models with an `anthropic.` prefix, and the global profile
+    on its global door with a further `global.` prefix. The door is the client's address."""
+    if str(client.base_url.host).startswith(_GLOBAL_HOST_PREFIX):
+        return f"global.anthropic.{model}"
     return f"anthropic.{model}" if isinstance(client, _BEDROCK_CLIENT) else model
+
+
+def _bedrock_doors(chat_door: str) -> tuple[str, ...]:
+    """The Bedrock doors a call tries in order: CLAUDE_BEDROCK_DOORS from the chat's door,
+    or from the first when the chat's door is not among them (or it has none)."""
+    named = (each.strip() for each in settings.CLAUDE_BEDROCK_DOORS.split(","))
+    doors = tuple(dict.fromkeys(each for each in named if each in _BEDROCK_DOORS))
+    doors = doors or ("regional",)
+    return doors[doors.index(chat_door) :] if chat_door in doors else doors
+
+
+def _door_busy(error: BaseException) -> bool:
+    """Whether a Bedrock door answered `error`, or what caused it, as too busy: overloaded,
+    or a 503, which Amazon also gives for no capacity."""
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == 503:
+            return True
+        seen = seen.__cause__
+    return _overloaded(error)
 
 
 def _overloaded(error: BaseException) -> bool:
