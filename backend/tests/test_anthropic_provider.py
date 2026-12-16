@@ -1383,7 +1383,7 @@ def test_a_chat_already_moved_to_the_direct_api_skips_bedrock(
     assert json.loads(direct[0].content)["model"] == "claude-opus-5-5"
 
 
-@pytest.mark.parametrize("why", ["no direct key", "switched off", "a staff chat"])
+@pytest.mark.parametrize("why", ["no direct key", "switched off", "the chat keeps to bedrock"])
 def test_without_the_direct_route_a_busy_bedrock_stops_the_turn_as_before(
     monkeypatch: pytest.MonkeyPatch, settings: Settings, why: str
 ) -> None:
@@ -1394,8 +1394,8 @@ def test_without_the_direct_route_a_busy_bedrock_stops_the_turn_as_before(
         settings.CLAUDE_API_KEY = ""
     elif why == "switched off":
         settings.CLAUDE_FALLBACK_TO_DIRECT = False
-    # A staff chat is given no on_bedrock_busy: it keeps to Bedrock.
-    told = None if why == "a staff chat" else busy.append
+    # A chat that keeps to Bedrock (a staff chat) is given no on_bedrock_busy.
+    told = None if why == "the chat keeps to bedrock" else busy.append
 
     with pytest.raises(OutsideServiceDown, match="Busy"):
         AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=told))
@@ -1418,7 +1418,8 @@ def test_when_the_direct_api_fails_too_the_bedrock_overload_stops_the_turn(
     with pytest.raises(OutsideServiceDown, match="Busy"):
         AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=busy.append))
 
-    assert len(busy) == 1
+    # Not moved: its retries try Bedrock again, as if there were no direct route.
+    assert not busy
 
 
 def test_another_bedrock_error_does_not_go_to_the_direct_api(

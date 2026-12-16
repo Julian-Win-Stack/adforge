@@ -484,11 +484,22 @@ def _reasoning_dropped(session: Session, detail: str) -> None:
     notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
 
 
+def _falls_back() -> bool:
+    """Whether a Claude call Bedrock is too busy for may go to the direct API."""
+    return bool(
+        settings.CLAUDE_BEDROCK_API_KEY
+        and settings.CLAUDE_API_KEY
+        and settings.CLAUDE_FALLBACK_TO_DIRECT
+    )
+
+
 def _on_direct(session: Session) -> bool:
     """Whether the chat's Claude calls go to the direct API (Bedrock was too busy), read
     afresh: another call of the chat may have moved it since `session` was loaded."""
     from chat.models import Session
 
+    if not _falls_back():
+        return False
     return (
         Session.objects.filter(pk=session.pk, claude_on_direct=True)
         .filter(owner__is_staff=False)
@@ -496,27 +507,32 @@ def _on_direct(session: Session) -> bool:
     )
 
 
-def _may_go_direct(session: Session) -> Callable[[str], None] | None:
-    """What a Claude call of the chat tells when Bedrock is too busy and it goes direct; None
-    for a staff chat or one made before accounts, which keeps trying Bedrock (Julian, Dec 16:
-    only users' chats fall back)."""
+def _may_go_direct(session: Session, *, moves_chat: bool = True) -> Callable[[str], None] | None:
+    """What a Claude call of the chat tells once Bedrock was too busy for it and the direct
+    API answered; None for a staff chat or one made before accounts, which keeps trying
+    Bedrock (Julian, Dec 16: only users' chats fall back). A call that doesn't `moves_chat`
+    (a summary, taken while the chat is idle) only records it."""
     from chat.models import Session
 
+    if not _falls_back():
+        return None
     if not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
         return None
-    return partial(_bedrock_busy, session)
+    return partial(_bedrock_busy, session, moves_chat=moves_chat)
 
 
-def _bedrock_busy(session: Session, detail: str) -> None:
-    """Bedrock was too busy for one of the chat's Claude calls, which went direct: the chat's
-    calls stay direct until its work is done (agents.loop moves it back)."""
+def _bedrock_busy(session: Session, detail: str, *, moves_chat: bool) -> None:
+    """Bedrock was too busy for one of the chat's Claude calls, which the direct API answered:
+    with `moves_chat`, the chat's calls stay direct until its work is done (agents.loop moves
+    it back)."""
     from chat.models import Message, Session
     from jobs import notices
 
-    Session.objects.filter(pk=session.pk).update(claude_on_direct=True)
-    logger.warning(
-        "Claude route for chat %s: Bedrock -> direct (Bedrock busy: %s)", session.pk, detail
-    )
+    if moves_chat:
+        Session.objects.filter(pk=session.pk).update(claude_on_direct=True)
+        logger.warning(
+            "Claude route for chat %s: Bedrock -> direct (Bedrock busy: %s)", session.pk, detail
+        )
     notices.record(
         session,
         notices.CLAUDE_BEDROCK_BUSY,
@@ -561,7 +577,7 @@ def summarize_producer(
         on_file_rejected=partial(_file_rejected, session),
         load_image=_load,
         direct=_on_direct(session),
-        on_bedrock_busy=_may_go_direct(session),
+        on_bedrock_busy=_may_go_direct(session, moves_chat=False),
     )
     provider = _anthropic()
 

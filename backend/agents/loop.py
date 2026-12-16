@@ -389,6 +389,9 @@ def _work(
 ) -> WorkEnd:
     """Let `agent` work, and, for the Producer, record when it stops: a message sent from
     then on arrived while it was idle, not while a turn was in flight."""
+    if agent.name == "producer":
+        # Work may have ended while it was idle (a page video watched, a step dropped).
+        back_to_bedrock_when_done(session)
     try:
         return _turns(agent, session, before_turn=before_turn, before_reply=before_reply)
     finally:
@@ -406,8 +409,9 @@ def _work(
 
 def back_to_bedrock_when_done(session: Session) -> None:
     """A chat moved to the direct API when Bedrock was too busy tries Bedrock again once its
-    work is done: its Producer stopped, with no scene step running and no page video being
-    watched. Until then it stays direct, so the ads it is making keep one route and cache."""
+    work is done: no scene step running and no page video being watched, as its Producer
+    stops or starts. Until then it stays direct, so the ads it is making keep one route and
+    cache."""
     moved = (
         Session.objects.filter(pk=session.pk, claude_on_direct=True)
         .exclude(Exists(running_steps(OuterRef("pk"))))

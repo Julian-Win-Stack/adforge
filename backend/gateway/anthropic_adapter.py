@@ -147,12 +147,14 @@ class AnthropicProvider:
             if not _overloaded(busy):
                 raise
             logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
-            request.on_bedrock_busy(str(busy))
             try:
-                return call(self._direct_sdk())
+                reply = call(self._direct_sdk())
             except Exception:
+                # The chat stays on Bedrock, as if there were no direct route.
                 logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
                 raise busy from None
+            request.on_bedrock_busy(str(busy))
+            return reply
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         try:

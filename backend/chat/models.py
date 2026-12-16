@@ -112,8 +112,8 @@ class Session(models.Model):
         default=False,
         db_default=False,
         help_text="Bedrock was too busy for one of this chat's Claude calls, so its calls go to "
-        "the direct Anthropic API until its work is done (the Producer idle, no scene step "
-        "running); then they try Bedrock again.",
+        "the direct Anthropic API until its work is done (no scene step running, no page "
+        "video being watched); then they try Bedrock again.",
     )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,
