@@ -37,7 +37,7 @@ class AttachedFile(NamedTuple):
     number of the scene it is the starting picture or clip of, if any, and `version` the
     label of the scene version it is shown as, and `clip` the clip a video shows, so the
     chat can show what that clip was sent. `note_for` is the scene whose note an owner
-    photo or video was sent with."""
+    photo or video was sent with. `ad` is the ad it belongs to, when not the message's."""
 
     kind: Attachment.Kind
     file: str
@@ -45,6 +45,7 @@ class AttachedFile(NamedTuple):
     version: str = ""
     clip: ProducedItem | None = None
     note_for: Scene | None = None
+    ad: int | None = None
 
 
 class StepSignal(NamedTuple):
@@ -207,6 +208,8 @@ def _passage_reply_as_read(message: Message) -> str:
 
 
 def _attachment_ad(attached: AttachedFile, ad: int | None) -> int | None:
+    if attached.ad is not None:
+        return attached.ad
     if attached.note_for is not None:
         return attached.note_for.job.number
     if attached.clip is not None:

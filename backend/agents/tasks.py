@@ -59,6 +59,7 @@ from . import (
     pause,
     producer_page,
     producer_summary,
+    show_pictures,
     step_signals,
 )
 from .loop import (
@@ -976,8 +977,7 @@ def _finish(
             .exists()
         )
         silent = ad.dropped_at is not None or held
-        if not silent:
-            _post_made(step, work, made, session)
+        posted = None if silent else _post_made(step, work, made, session)
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
         result = work.finished(step, made)
@@ -996,6 +996,9 @@ def _finish(
         # A picture it just posted says its chat picture number (#1424). One held finishes
         # unposted: resume's answer says its number once it is posted.
         step.pictures = messages.with_chat_picture_numbers(session, step.pictures)
+        if not silent and posted is None and (unseen := _unposted_picture(made)):
+            # The owner can't see it: the Producer posts it if it wants them to (#1761).
+            step.result = f"{step.result} {show_pictures.not_in_chat(unseen)}"
         if held:
             step.result = f"{FINISHED_ON_HOLD} {step.result}"
             # Looked at when the producer resumes the work (show_held_results).
@@ -1006,6 +1009,18 @@ def _finish(
         # The producer wake commits with FINISHED so an interrupted dispatch can resume it.
         if not silent:
             wake_producer(str(session.pk))
+
+
+def _unposted_picture(made: ProducedItem | None) -> str:
+    """How the Producer is given a new starting or end picture, such as "Starting picture
+    12"; blank for anything else."""
+    if made is None or not made.file:
+        return ""
+    if made.kind == ProducedItem.Kind.STARTING_PICTURE:
+        return f"Starting picture {made.pk}"
+    if made.kind == ProducedItem.Kind.END_PICTURE:
+        return f"End picture {made.pk}"
+    return ""
 
 
 def _post_made(

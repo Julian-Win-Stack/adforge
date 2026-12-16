@@ -11,7 +11,7 @@ import numpy
 import pytest
 from rest_framework.test import APIClient
 
-from agents import look_check
+from agents import look_check, show_pictures
 from agents.models import AskedChangeFiling, ToolCall
 from agents.scene_agent import product_redraw
 from gateway.fake import FakeModel
@@ -145,6 +145,8 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     [answer] = results_of("check_product_look")
     assert kept(look_check.KEPT, scene=2, picture=new.pk) in answer
     assert look_check.OUT_OF_DATE in answer
+    # Kept, not posted: the Producer is told the owner can't see it yet (#1761).
+    assert show_pictures.not_in_chat(f"Starting picture {new.pk}") in answer
     shown = [each["key"] for each in answer_call().pictures]
     assert shown == [record["patch"], record["tries"][record["kept_try"]], new.file]
     # The Producer is shown them on its next turn.
@@ -201,6 +203,7 @@ def test_an_end_picture_is_fixed_the_same_way_and_tied_to_the_new_start(
     assert len(handoffs("make_end_picture")) == 1
     [answer] = results_of("check_product_look")
     assert kept(look_check.END_KEPT, picture=new_end.pk) in answer
+    assert show_pictures.not_in_chat(f"End picture {new_end.pk}") in answer
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing")
