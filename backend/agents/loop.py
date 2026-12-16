@@ -17,7 +17,7 @@ from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
 from django.db import transaction
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
@@ -26,6 +26,7 @@ from adforge import tracing
 from adforge.retry import OutsideServiceDown
 from chat import marked_fix_pictures, messages
 from chat.models import MarkedVideo, Message, Session
+from chat.session_copy import running_steps, watching_page_videos
 from gateway.gateway import (
     IMAGE_TYPE_NAMES,
     UnreadableImage,
@@ -394,12 +395,27 @@ def _work(
         if agent.name == "producer":
             # However the work ended, a card it was writing is either saved or not coming.
             card_words.clear(session.pk)
+            back_to_bedrock_when_done(session)
         if agent.keeps_read_mark:
             # Only once it has gathered since it last went idle: a run that failed before its
             # first turn leaves the last idle time standing.
             _in_a_turn(Session.objects.filter(pk=session.pk)).update(
                 producer_idle_since=timezone.now()
             )
+
+
+def back_to_bedrock_when_done(session: Session) -> None:
+    """A chat moved to the direct API when Bedrock was too busy tries Bedrock again once its
+    work is done: its Producer stopped, with no scene step running and no page video being
+    watched. Until then it stays direct, so the ads it is making keep one route and cache."""
+    moved = (
+        Session.objects.filter(pk=session.pk, claude_on_direct=True)
+        .exclude(Exists(running_steps(OuterRef("pk"))))
+        .exclude(Exists(watching_page_videos(OuterRef("pk"), queued=True)))
+        .update(claude_on_direct=False)
+    )
+    if moved:
+        logger.info("Claude route for chat %s: direct -> Bedrock (its work is done)", session.pk)
 
 
 def _in_a_turn(sessions: QuerySet[Session]) -> QuerySet[Session]:

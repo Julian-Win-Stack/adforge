@@ -363,6 +363,8 @@ def take_turn(
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=_load if uses_file_ids else None,
         on_tool_input=on_tool_input,
+        direct=uses_file_ids and _on_direct(session),
+        on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
     )
     images = _shown(shown)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
@@ -482,6 +484,47 @@ def _reasoning_dropped(session: Session, detail: str) -> None:
     notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
 
 
+def _on_direct(session: Session) -> bool:
+    """Whether the chat's Claude calls go to the direct API (Bedrock was too busy), read
+    afresh: another call of the chat may have moved it since `session` was loaded."""
+    from chat.models import Session
+
+    return (
+        Session.objects.filter(pk=session.pk, claude_on_direct=True)
+        .filter(owner__is_staff=False)
+        .exists()
+    )
+
+
+def _may_go_direct(session: Session) -> Callable[[str], None] | None:
+    """What a Claude call of the chat tells when Bedrock is too busy and it goes direct; None
+    for a staff chat or one made before accounts, which keeps trying Bedrock (Julian, Dec 16:
+    only users' chats fall back)."""
+    from chat.models import Session
+
+    if not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
+        return None
+    return partial(_bedrock_busy, session)
+
+
+def _bedrock_busy(session: Session, detail: str) -> None:
+    """Bedrock was too busy for one of the chat's Claude calls, which went direct: the chat's
+    calls stay direct until its work is done (agents.loop moves it back)."""
+    from chat.models import Message, Session
+    from jobs import notices
+
+    Session.objects.filter(pk=session.pk).update(claude_on_direct=True)
+    logger.warning(
+        "Claude route for chat %s: Bedrock -> direct (Bedrock busy: %s)", session.pk, detail
+    )
+    notices.record(
+        session,
+        notices.CLAUDE_BEDROCK_BUSY,
+        f"Bedrock was too busy, so Claude was asked on the direct API: {detail}",
+        Message.Level.PROBLEM,
+    )
+
+
 def _file_rejected(session: Session) -> None:
     from chat.models import Message
     from jobs import notices
@@ -517,6 +560,8 @@ def summarize_producer(
         on_reasoning_dropped=partial(_reasoning_dropped, session),
         on_file_rejected=partial(_file_rejected, session),
         load_image=_load,
+        direct=_on_direct(session),
+        on_bedrock_busy=_may_go_direct(session),
     )
     provider = _anthropic()
 

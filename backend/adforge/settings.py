@@ -324,6 +324,9 @@ CLAUDE_API_BASE_URL = "https://api.anthropic.com"
 # Set, the Producer runs on Claude in Amazon Bedrock instead of the Anthropic API.
 CLAUDE_BEDROCK_API_KEY = os.environ.get("CLAUDE_BEDROCK_API_KEY", "")
 CLAUDE_BEDROCK_REGION = os.environ.get("CLAUDE_BEDROCK_REGION", "us-east-1")
+# With both keys set, a chat whose Claude call Bedrock is too busy for (overloaded) goes to
+# the direct API until its work is done. 0 keeps every call on Bedrock.
+CLAUDE_FALLBACK_TO_DIRECT = os.environ.get("CLAUDE_FALLBACK_TO_DIRECT", "1").strip() != "0"
 OPENAI_API_KEY, OPENAI_BASE_URL = openai_account(os.environ)
 OPENAI_PICTURES_KEY, OPENAI_PICTURES_BASE_URL = openai_pictures_account(os.environ)
 AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)

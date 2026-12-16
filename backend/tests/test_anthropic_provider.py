@@ -1294,3 +1294,190 @@ def test_on_bedrock_a_jpeg_goes_as_it_is_and_transparency_goes_on_white() -> Non
     assert base64.b64decode(sources["p.jpg"]["data"]) == jpeg
     flat = PIL.Image.open(io.BytesIO(base64.b64decode(sources["cut.png"]["data"])))
     assert flat.convert("RGB").getpixel((10, 10)) == (255, 255, 255)
+
+
+def both_routes(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    bedrock: Callable[[httpx2.Request], httpx2.Response],
+    direct: Callable[[httpx2.Request], httpx2.Response],
+) -> None:
+    bedrock_transport(monkeypatch, settings, bedrock)
+    install_transport(monkeypatch, settings, direct)
+    settings.CLAUDE_BEDROCK_API_KEY = "bedrock-key"
+    settings.CLAUDE_FALLBACK_TO_DIRECT = True
+    monkeypatch.setattr("gateway.anthropic_adapter.sleep", lambda seconds: None)
+
+
+_STREAM = {"Content-Type": "text/event-stream", "Retry-After": "0.001"}
+
+
+def bedrock_overloaded(how: str) -> Callable[[httpx2.Request], httpx2.Response]:
+    def send(sent: httpx2.Request) -> httpx2.Response:
+        if how == "529":
+            return httpx2.Response(
+                529,
+                headers={"retry-after-ms": "1"},
+                json={"type": "error", "error": {"type": "overloaded_error", "message": "Busy"}},
+            )
+        return httpx2.Response(200, headers=_STREAM, content=stream_reply(error=True))
+
+    return send
+
+
+@pytest.mark.parametrize("how", ["529", "mid-stream"])
+def test_a_turn_bedrock_is_too_busy_for_goes_to_the_direct_api_the_same(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, how: str
+) -> None:
+    on_bedrock: list[httpx2.Request] = []
+    direct: list[httpx2.Request] = []
+    busy: list[str] = []
+
+    def to_bedrock(sent: httpx2.Request) -> httpx2.Response:
+        on_bedrock.append(sent)
+        return bedrock_overloaded(how)(sent)
+
+    def to_direct(sent: httpx2.Request) -> httpx2.Response:
+        direct.append(sent)
+        return httpx2.Response(200, headers=_STREAM, content=stream_reply("Carrying on."))
+
+    both_routes(monkeypatch, settings, to_bedrock, to_direct)
+    photo = Shown(label="Shop photo", key="shop.png")
+    turn_request = replace(
+        request([Said(by="user", text="Look.", pictures=[photo])]),
+        images=(LoadedImage("Shop photo", "shop.png", "image/png", picture(40, 30, (0, 0, 255))),),
+        on_bedrock_busy=busy.append,
+    )
+
+    reply = AnthropicProvider().take_turn(turn_request)
+
+    assert reply.turn.says == "Carrying on."
+    assert on_bedrock and len(direct) == 1
+    assert len(busy) == 1 and "Busy" in busy[0]
+    assert direct[0].url.host == "api.anthropic.com"
+    sent_bedrock = json.loads(on_bedrock[0].content)
+    sent_direct = json.loads(direct[0].content)
+    assert sent_bedrock["model"] == "anthropic.claude-opus-5-5"
+    assert sent_direct["model"] == "claude-opus-5-5"
+    # The very same request, pictures inside it, so it fits the direct route as it is.
+    assert sent_direct["messages"] == sent_bedrock["messages"]
+    assert sent_direct["system"] == sent_bedrock["system"]
+
+
+def test_a_chat_already_moved_to_the_direct_api_skips_bedrock(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    on_bedrock: list[httpx2.Request] = []
+    direct: list[httpx2.Request] = []
+
+    def to_direct(sent: httpx2.Request) -> httpx2.Response:
+        direct.append(sent)
+        return httpx2.Response(200, headers=_STREAM, content=stream_reply("Direct."))
+
+    both_routes(monkeypatch, settings, on_bedrock.append, to_direct)  # type: ignore[arg-type]
+
+    reply = AnthropicProvider().take_turn(replace(request([]), direct=True))
+
+    assert reply.turn.says == "Direct."
+    assert not on_bedrock
+    assert json.loads(direct[0].content)["model"] == "claude-opus-5-5"
+
+
+@pytest.mark.parametrize("why", ["no direct key", "switched off", "a staff chat"])
+def test_without_the_direct_route_a_busy_bedrock_stops_the_turn_as_before(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, why: str
+) -> None:
+    direct: list[httpx2.Request] = []
+    busy: list[str] = []
+    both_routes(monkeypatch, settings, bedrock_overloaded("529"), direct.append)  # type: ignore[arg-type]
+    if why == "no direct key":
+        settings.CLAUDE_API_KEY = ""
+    elif why == "switched off":
+        settings.CLAUDE_FALLBACK_TO_DIRECT = False
+    # A staff chat is given no on_bedrock_busy: it keeps to Bedrock.
+    told = None if why == "a staff chat" else busy.append
+
+    with pytest.raises(OutsideServiceDown, match="Busy"):
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=told))
+
+    assert not direct and not busy
+
+
+def test_when_the_direct_api_fails_too_the_bedrock_overload_stops_the_turn(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    def refused(sent: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            400,
+            json={"type": "error", "error": {"type": "invalid_request_error", "message": "Cap"}},
+        )
+
+    both_routes(monkeypatch, settings, bedrock_overloaded("529"), refused)
+    busy: list[str] = []
+
+    with pytest.raises(OutsideServiceDown, match="Busy"):
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=busy.append))
+
+    assert len(busy) == 1
+
+
+def test_another_bedrock_error_does_not_go_to_the_direct_api(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    direct: list[httpx2.Request] = []
+
+    def refused(sent: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            400, json={"type": "error", "error": {"type": "invalid_request_error", "message": "No"}}
+        )
+
+    both_routes(monkeypatch, settings, refused, direct.append)  # type: ignore[arg-type]
+
+    with pytest.raises(ModelRequestFailed, match="No"):
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=print))
+
+    assert not direct
+
+
+def test_a_summary_bedrock_is_too_busy_for_goes_to_the_direct_api(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    from .test_producer_summary import _BLOCK
+
+    direct: list[httpx2.Request] = []
+    busy: list[str] = []
+
+    def to_direct(sent: httpx2.Request) -> httpx2.Response:
+        direct.append(sent)
+        return httpx2.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=compaction_stream(_BLOCK)
+        )
+
+    both_routes(monkeypatch, settings, bedrock_overloaded("529"), to_direct)
+
+    AnthropicProvider().summarize(
+        replace(request([Said(by="user", text="Keep working.")]), on_bedrock_busy=busy.append),
+        "Summarize",
+    )
+
+    [message] = direct
+    assert message.url.host == "api.anthropic.com"
+    assert json.loads(message.content)["model"] == "claude-opus-5-5"
+    assert len(busy) == 1
+
+
+def test_a_turn_bedrock_answers_never_touches_the_direct_api(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    direct: list[httpx2.Request] = []
+    busy: list[str] = []
+
+    def answered(sent: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers=_STREAM, content=stream_reply("On Bedrock."))
+
+    both_routes(monkeypatch, settings, answered, direct.append)  # type: ignore[arg-type]
+
+    reply = AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=busy.append))
+
+    assert reply.turn.says == "On Bedrock."
+    assert not direct and not busy

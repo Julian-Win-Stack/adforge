@@ -108,6 +108,13 @@ class Session(models.Model):
         "Producer's instructions or tools): the thinking of tool calls with this id or a "
         "lower one is no longer sent. 0 when it never refused.",
     )
+    claude_on_direct = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Bedrock was too busy for one of this chat's Claude calls, so its calls go to "
+        "the direct Anthropic API until its work is done (the Producer idle, no scene step "
+        "running); then they try Bedrock again.",
+    )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,
         db_default=0,
