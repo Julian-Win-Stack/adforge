@@ -27,7 +27,7 @@ from gateway.types import Image
 from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from . import one_agent_changes, one_agent_scenes, product_shots
+from . import one_agent_changes, one_agent_scenes, product_shots, show_pictures
 from .loop import Refused, ToolResult, on_hold
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
@@ -499,6 +499,7 @@ def _changed_meanwhile(scene: Scene, fixed: Fixed) -> str:
 def _keep(scene: Scene, fixed: Fixed) -> str:
     """Keep the redrawn pictures as the scene's newest ones; what the Producer is told."""
     start = _new_version(fixed.old, fixed.start, made_from=fixed.old.made_from)
+    end: ProducedItem | None = None
     told = KEPT.format(scene=scene.number, picture=start.pk, ruling=json.dumps(start.ruling))
     if fixed.end is not None:
         if fixed.end_fixed is not None and fixed.end_fixed.file != fixed.end.file:
@@ -506,7 +507,11 @@ def _keep(scene: Scene, fixed: Fixed) -> str:
             told += " " + END_KEPT.format(picture=end.pk, ruling=json.dumps(end.ruling))
         else:
             told += f" {END_AGAIN}"
-    return f"{told} {OUT_OF_DATE}"
+    # Kept, never posted: the Producer posts them if it wants the owner to see them (#1761).
+    unseen = [
+        show_pictures.not_in_chat(show_pictures.name_of(each)) for each in (start, end) if each
+    ]
+    return f"{told} {OUT_OF_DATE} {' '.join(unseen)}"
 
 
 def _new_version(

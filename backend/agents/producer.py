@@ -229,6 +229,7 @@ from .product_shots import DrawProductShots
 from .resume_tool import Resume
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .see import OneAgentSee
+from .show_pictures import ShowPictures
 
 PRODUCTION_AMOUNTS_RULE = (
     "Discuss the ad, including the price of the product. Keep amounts for making or changing "
@@ -327,6 +328,7 @@ PRODUCER = Agent(
         EditScenePicture,
         MakeSceneEndPicture,
         ShowSceneCloseFrame,
+        ShowPictures,
         FilmScene,
         KeepSceneClip,
         ReuseSceneClip,

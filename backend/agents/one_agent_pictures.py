@@ -29,6 +29,7 @@ from . import (
     product_shots,
     reusable_media,
     shop_photo_detail,
+    show_pictures,
     step_signals,
 )
 from .loop import Refused, ToolResult
@@ -209,14 +210,16 @@ class UseShopPhoto(AdTool, PhotoFit):
             step.status = SceneStep.Status.FINISHED
             step.finished_at = timezone.now()
             step.save(update_fields=["status", "finished_at"])
+            shown = one_agent_scenes.shown(step, made)
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
-                carrying=one_agent_scenes.shown(step, made),
+                carrying=shown,
                 step=step_signals.signal(step, Message.StepState.MADE),
             )
             picture = result(made)
-            answer = ToolResult(picture.text + suffix, picture.pictures)
+            unseen = "" if shown else " " + show_pictures.not_in_chat(show_pictures.name_of(made))
+            answer = ToolResult(picture.text + suffix + unseen, picture.pictures)
             call.result, call.answer = answer.text, "made"
             call.pictures = [{"label": p.label, "key": p.key} for p in answer.pictures]
             call.save(update_fields=["result", "answer", "pictures"])
