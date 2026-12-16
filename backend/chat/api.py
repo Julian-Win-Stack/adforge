@@ -69,6 +69,7 @@ from . import (
     waiting_messages,
 )
 from . import sent as sent_lists
+from .ad_links import newest_ad_files
 from .models import (
     Attachment,
     Folder,
@@ -483,6 +484,10 @@ def sessions(request: Request) -> Response:
         for row, session in zip(rows, visible, strict=True):
             note = getattr(session, "staff_note", None)
             row["fix_status"] = note.status if note and note.status else None
+        # How many ads staff can copy share links of from the row (#1755).
+        files = newest_ad_files(visible)
+        for row, session in zip(rows, visible, strict=True):
+            row["copyable_ads"] = len(files.get(session.pk, []))
     return Response(rows)
 
 

@@ -696,10 +696,25 @@ def inline_size(image: LoadedImage) -> int:
     return len(_as_jpeg(image))
 
 
+def jpeg_sent(image: LoadedImage) -> bytes:
+    """The picture as JPEG at the same size: a JPEG as it is, anything else at quality 90,
+    transparency on white."""
+    if image.media_type == "image/jpeg":
+        return image.data
+    with PIL.Image.open(io.BytesIO(image.data)) as opened:
+        opened.seek(0)
+        picture = opened.convert("RGBA")
+    flat = PIL.Image.new("RGB", picture.size, (255, 255, 255))
+    flat.paste(picture, mask=picture.getchannel("A"))
+    out = io.BytesIO()
+    flat.save(out, format="JPEG", quality=90)
+    return out.getvalue()
+
+
 def _as_jpeg(image: LoadedImage) -> str:
-    """The picture as base64 JPEG at the same size: a JPEG as it is, anything else at quality
-    90, transparency on white. The same picture gives the same bytes on every turn, so
-    Claude's cache holds; kept per process, since a chat shows them on every turn."""
+    """The picture as base64 JPEG (`jpeg_sent`). The same picture gives the same bytes on
+    every turn, so Claude's cache holds; kept per process, since a chat shows them on every
+    turn. A turn's pictures come already as JPEG (`gateway.load_for_claude`)."""
     if image.media_type == "image/jpeg":
         return base64.b64encode(image.data).decode()
     marker = hashlib.sha256(image.data).digest()
@@ -708,14 +723,7 @@ def _as_jpeg(image: LoadedImage) -> str:
         if kept is not None:
             _inlined_lately.move_to_end(marker)
             return kept
-    with PIL.Image.open(io.BytesIO(image.data)) as opened:
-        opened.seek(0)
-        picture = opened.convert("RGBA")
-    flat = PIL.Image.new("RGB", picture.size, (255, 255, 255))
-    flat.paste(picture, mask=picture.getchannel("A"))
-    out = io.BytesIO()
-    flat.save(out, format="JPEG", quality=90)
-    encoded = base64.b64encode(out.getvalue()).decode()
+    encoded = base64.b64encode(jpeg_sent(image)).decode()
     with _inline_lock:
         _inlined_lately[marker] = encoded
         held = sum(len(data) for data in _inlined_lately.values())

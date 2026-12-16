@@ -320,6 +320,9 @@ REASONING_DROPPED = _developer("reasoning_dropped")
 CLAUDE_SERVICE_DOWN = _developer("claude_service_down")
 CLAUDE_REPLY_UNUSABLE = _developer("claude_reply_unusable")
 CLAUDE_REQUEST_FAILED = _developer("claude_request_failed")
+# A drawing's copy as Bedrock requests carry it couldn't be made when it was saved: the first
+# Claude turn that shows it makes it instead.
+SENT_COPY_NOT_MADE = _developer("sent_copy_not_made")
 CLAUDE_FILE_REJECTED = _developer("claude_file_rejected")
 # Bedrock was too busy (overloaded) for a Claude call, so it went to the direct API, and the
 # chat stays there until its work is done.

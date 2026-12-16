@@ -268,6 +268,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "jobs.tasks.delete_old_clip_snapshots",
         "schedule": crontab(hour=11, minute=17),
     },
+    # Pictures' copies as Bedrock requests carry them, not used for 7 days, at 3:27 AM Pacific.
+    "delete-old-sent-pictures": {
+        "task": "jobs.tasks.delete_old_sent_pictures",
+        "schedule": crontab(hour=11, minute=27),
+    },
 }
 
 
