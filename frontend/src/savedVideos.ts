@@ -72,9 +72,13 @@ export function isSavedVideo(url: string): boolean {
   return key !== null && store() !== null && key in readList().videos;
 }
 
-/** The saved copy of `url`'s video, or null when it has none. Opening one counts as
- * watching it, so it stays longer. A copy the store lost leaves the list. */
-export async function openSavedVideo(url: string): Promise<Blob | null> {
+/** The saved copy of `url`'s video, or null when it has none. A player opening one counts
+ * it as watched, so it stays longer; a first-frame picture passes `touch: false`. A copy the
+ * store lost leaves the list. */
+export async function openSavedVideo(
+  url: string,
+  { touch = true }: { touch?: boolean } = {},
+): Promise<Blob | null> {
   const key = savedKey(url);
   const caches = store();
   if (key === null || caches === null || !(key in readList().videos)) return null;
@@ -83,7 +87,7 @@ export async function openSavedVideo(url: string): Promise<Blob | null> {
     if (copy) {
       const blob = await copy.blob();
       const list = readList();
-      if (key in list.videos) {
+      if (touch && key in list.videos) {
         list.videos[key].opened = Date.now();
         writeList(list);
       }
@@ -199,10 +203,12 @@ export async function forgetSavedVideos(): Promise<void> {
   }
 }
 
-/** Marks the saved videos as `email`'s; a different person's are deleted first. */
+/** Marks the saved videos as `email`'s. Any saved under someone else, or under nobody (a tab
+ * that kept saving after another tab signed out), are deleted first. */
 export async function keepSavedVideosFor(email: string): Promise<void> {
-  const owner = readList().owner;
-  if (owner !== undefined && owner !== email) await forgetSavedVideos();
+  const before = readList();
+  if (before.owner !== email && (before.owner !== undefined || Object.keys(before.videos).length))
+    await forgetSavedVideos();
   const list = readList();
   if (list.owner === email) return;
   list.owner = email;

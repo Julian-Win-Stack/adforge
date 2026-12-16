@@ -81,6 +81,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await savedVideosSettled();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -137,7 +138,6 @@ describe("savedVideos", () => {
     vi.setSystemTime(Date.now() + 1000);
     saveWatchedVideo("/media/k.mp4");
     await savedVideosSettled();
-    vi.useRealTimers();
 
     expect(isSavedVideo("/media/a.mp4")).toBe(true);
     expect(isSavedVideo("/media/b.mp4")).toBe(false);
@@ -186,6 +186,38 @@ describe("savedVideos", () => {
     await keepSavedVideosFor("two@example.com");
     expect(isSavedVideo("/media/ad.mp4")).toBe(false);
     expect(savedCount()).toBe(0);
+  });
+
+  it("forgets videos saved under nobody, after another tab signed out", async () => {
+    served["/media/ad.mp4"] = { bytes: MB };
+    await keepSavedVideosFor("one@example.com");
+    await forgetSavedVideos();
+    saveWatchedVideo("/media/ad.mp4");
+    await savedVideosSettled();
+
+    await keepSavedVideosFor("two@example.com");
+    expect(isSavedVideo("/media/ad.mp4")).toBe(false);
+  });
+
+  it("does not count a first-frame picture as watching", async () => {
+    // Room for 500 MB: half the site's quota.
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      storage: { estimate: async () => ({ quota: 1000 * MB, usage: 0 }) },
+    });
+    for (const name of ["b", "c", "e"]) served[`/media/${name}.mp4`] = { bytes: 200 * MB };
+    for (const name of ["b", "c"]) {
+      saveWatchedVideo(`/media/${name}.mp4`);
+      await savedVideosSettled();
+      vi.setSystemTime(Date.now() + 1000);
+    }
+    expect(await openSavedVideo("/media/b.mp4", { touch: false })).not.toBeNull();
+    vi.setSystemTime(Date.now() + 1000);
+    saveWatchedVideo("/media/e.mp4");
+    await savedVideosSettled();
+
+    expect(isSavedVideo("/media/b.mp4")).toBe(false);
+    expect(isSavedVideo("/media/c.mp4")).toBe(true);
   });
 
   it("opens a video the store lost as not saved", async () => {

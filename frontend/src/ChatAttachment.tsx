@@ -123,9 +123,14 @@ export function AttachmentView({
   // A clip with its starting picture shows that and loads only when played; one without
   // loads its first frame once it comes near the screen (spec #1404).
   const nearPreload = usePreloadWhenNear(player);
-  const src = useSavedVideo(player, attachment.kind === "video" ? attachment.url : "", {
-    save: true,
-  });
+  // A finished ad shows as a card with its own first frame, not this player.
+  const src = useSavedVideo(
+    player,
+    attachment.kind === "video" && !finished ? attachment.url : "",
+    {
+      save: true,
+    },
+  );
   const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";

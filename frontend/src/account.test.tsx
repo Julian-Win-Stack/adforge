@@ -715,6 +715,14 @@ test("someone else signing in after the session ended starts on a new chat", asy
   backend.account("hilla@shop.example", "gold-hoops-99");
   backend.session("Pearl studs", "aryi@shop.example");
   backend.signIn("aryi@shop.example");
+  // Aryi's watched videos, as this browser kept them (spec #1754).
+  localStorage.setItem(
+    "adforge-watched-videos",
+    JSON.stringify({
+      owner: "aryi@shop.example",
+      videos: { "http://localhost:3000/media/ad.mp4": { bytes: 1, opened: 1 } },
+    }),
+  );
   const user = setup();
   render(<App />);
 
@@ -726,6 +734,11 @@ test("someone else signing in after the session ended starts on a new chat", asy
   expect(await (await shownSidebar()).findByText("hilla@shop.example")).toBeTruthy();
   expect(sidebar().queryByRole("button", { name: "Pearl studs" })).toBeNull();
   expect(chatTitle()).toBe("New chat");
+  // Hilla never gets Aryi's watched videos.
+  expect(JSON.parse(localStorage.getItem("adforge-watched-videos")!)).toEqual({
+    owner: "hilla@shop.example",
+    videos: {},
+  });
 });
 
 test("too many sign-in tries says to wait", async () => {

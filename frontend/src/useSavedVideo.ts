@@ -26,29 +26,31 @@ export function useSavedVideo(
   const plain = cut < 0 ? src : src.slice(0, cut);
   const part = cut < 0 ? "" : src.slice(cut);
   const saved = useMemo(() => isSavedVideo(plain), [plain]);
-  const [copy, setCopy] = useState<{ of: string; src: string } | null>(null);
+  // The copy opened for `of`; `lost` when the list had it but the store no longer does.
+  const [copy, setCopy] = useState<{ of: string; src: string; lost: boolean } | null>(null);
+  const lost = copy?.of === plain && copy.lost;
 
   useEffect(() => {
     if (!saved) return;
     let gone = false;
     let made: string | null = null;
-    void openSavedVideo(plain).then((blob) => {
+    void openSavedVideo(plain, { touch: save }).then((blob) => {
       if (gone) return;
       made = blob ? URL.createObjectURL(blob) : null;
-      setCopy({ of: plain, src: made ?? plain });
+      setCopy({ of: plain, src: made ?? plain, lost: !blob });
     });
     return () => {
       gone = true;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [plain, saved]);
+  }, [plain, saved, save]);
 
   // Runs after every render: the video element may come later, or be a new one.
   const watching = useRef<{ element: HTMLVideoElement; plain: string; stop: () => void } | null>(
     null,
   );
   useEffect(() => {
-    const element = save && !saved ? video.current : null;
+    const element = save && (!saved || lost) ? video.current : null;
     if (watching.current?.element === element && watching.current?.plain === plain) return;
     watching.current?.stop();
     watching.current = null;
