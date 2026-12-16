@@ -694,19 +694,44 @@ def folders_of(user: User) -> models.QuerySet[Folder]:
     return Folder.objects.filter(own)
 
 
+# The longest name a staff status may have.
+MOST_STATUS_CHARACTERS = 40
+
+
+class StaffStatus(models.Model):
+    """One status staff can put on a chat, as Fixing or Ready to send. Staff add, rename,
+    recolour and remove them in the app; the app starts with four (migration 0056)."""
+
+    class Tone(models.TextChoices):
+        AMBER = "amber"
+        GREEN = "green"
+        BLUE = "blue"
+        VIOLET = "violet"
+        PINK = "pink"
+        TEAL = "teal"
+        GREY = "grey"
+
+    name = models.CharField(max_length=MOST_STATUS_CHARACTERS)
+    tone = models.CharField(max_length=6, choices=Tone.choices)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "pk"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class StaffNote(models.Model):
     """A staff account's private text on one session, for faults to fix later (#1749), and a
-    fix status set by hand. Shop owners and the Producer never see either: it is not a
+    status set by hand. Shop owners and the Producer never see either: it is not a
     message, and only staff answers carry it. A blank text means no note."""
-
-    class Status(models.TextChoices):
-        NONE = "", "No status"
-        FIXING = "fixing", "Fixing"
-        FIXED = "fixed", "Fixed"
 
     session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="staff_note")
     text = models.TextField(blank=True)
-    status = models.CharField(max_length=6, choices=Status.choices, blank=True, default="")
+    status = models.ForeignKey(
+        StaffStatus, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

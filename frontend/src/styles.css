@@ -5121,17 +5121,47 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--surface-3);
 }
 
-.chat-fix-status[data-status="fixing"],
-.session-fix-status[data-status="fixing"] {
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-weight: 600;
+/* Staff's statuses (#1749): each takes one of seven colours, staff's pick. Amber and green
+   are the app's warn and ok colours. */
+[data-tone="amber"] {
+  --tone: var(--warn);
+  --tone-soft: var(--warn-soft);
 }
 
-.chat-fix-status[data-status="fixed"],
-.session-fix-status[data-status="fixed"] {
-  background: var(--ok-soft);
-  color: var(--ok);
+[data-tone="green"] {
+  --tone: var(--ok);
+  --tone-soft: var(--ok-soft);
+}
+
+[data-tone="blue"] {
+  --tone: #7cb6ff;
+  --tone-soft: rgba(124, 182, 255, 0.14);
+}
+
+[data-tone="violet"] {
+  --tone: #b9a0ff;
+  --tone-soft: rgba(185, 160, 255, 0.14);
+}
+
+[data-tone="pink"] {
+  --tone: #ff8fcf;
+  --tone-soft: rgba(255, 143, 207, 0.13);
+}
+
+[data-tone="teal"] {
+  --tone: #4fd6c6;
+  --tone-soft: rgba(79, 214, 198, 0.13);
+}
+
+[data-tone="grey"] {
+  --tone: var(--text-2);
+  --tone-soft: rgba(184, 174, 163, 0.14);
+}
+
+.chat-fix-status[data-tone],
+.session-fix-status[data-tone] {
+  background: var(--tone-soft);
+  color: var(--tone);
   font-weight: 600;
 }
 
@@ -5139,16 +5169,83 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-left: 0;
 }
 
-.menu-item.warn {
-  color: var(--warn);
+.menu-item[data-tone] {
+  color: var(--tone);
 }
 
-.menu-item.ok {
-  color: var(--ok);
+/* The "Edit statuses" box: one row per status, then a box to add one. */
+.status-editor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
 }
 
-.menu-item.quiet {
-  color: var(--text-2);
+.status-editor-row,
+.status-editor-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-editor-row input,
+.status-editor-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-14);
+}
+
+.status-editor-swatch {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid var(--tone-soft);
+  border-radius: 50%;
+  background: var(--tone);
+  cursor: pointer;
+}
+
+.status-editor-button {
+  flex: none;
+  padding: 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.status-editor-button:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.status-editor-button:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.status-editor-problem {
+  margin: 8px 0 0;
+  color: var(--danger);
+  font-size: var(--font-size-13);
+}
+
+.status-editor-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
 /* Staff's quiet notes icon (#1749): grey, no words, just left of "Your ads". */
@@ -7677,6 +7774,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
   .scene-bar {
     --tap-room-x: 2px;
+  }
+
+  /* A status's colour dot and Remove sit 8px from its name box, and the rows 6px apart. */
+  .status-editor-row {
+    --tap-room-x: 4px;
+    --tap-room-y: 3px;
   }
 
   .mark-fix-controls {

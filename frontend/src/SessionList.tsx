@@ -21,6 +21,7 @@ import {
   type Account,
   type Folder,
   type Session,
+  type StaffStatus,
 } from "./api";
 import {
   ChevronIcon,
@@ -33,7 +34,7 @@ import {
 } from "./icons";
 import { Menu, type MenuChoice } from "./Menu";
 import { CopyAdLinksButton } from "./CopyAdLinks";
-import { FixStatusChip } from "./StaffNotes";
+import { StatusChip } from "./StaffNotes";
 
 /** Where the open folders are remembered between visits, in this browser only. */
 const OPEN_FOLDERS_KEY = "adforge.open-folders";
@@ -55,6 +56,7 @@ export function SessionList({
   onPeople,
   onOffer,
   sessions,
+  staffStatuses = [],
   copiedAfter = {},
   folders,
   openId,
@@ -78,6 +80,8 @@ export function SessionList({
   /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
   onOffer?: () => void;
   sessions: Session[];
+  /** Staff only: every status a chat can have, for the chips on the rows. */
+  staffStatuses?: StaffStatus[];
   /** Copies made from the list stay below their source, including in its day group. */
   copiedAfter?: Record<string, string>;
   folders: Folder[];
@@ -340,6 +344,7 @@ export function SessionList({
     const confirming = removing?.kind === "session" && removing.id === session.id;
     const menuOpen = menu?.for === session.id;
     const theirs = Boolean(session.owner_email);
+    const staffStatus = staffStatuses.find((one) => one.id === session.staff_status);
     return (
       <li
         key={session.id}
@@ -381,10 +386,10 @@ export function SessionList({
               }}
             >
               <span className="session-name">{sessionTitle(session)}</span>
-              {session.fix_status && (
+              {staffStatus && (
                 <>
                   {" "}
-                  <FixStatusChip status={session.fix_status} />
+                  <StatusChip status={staffStatus} />
                 </>
               )}
               {/* The space keeps the words apart in the row's name; flex layout hides it. */}

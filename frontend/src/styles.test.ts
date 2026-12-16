@@ -48,6 +48,7 @@ function inTouchTextBoxRule(parent: Container | undefined): boolean {
 const cornerToken = /^var\(--radius-(?:6|8|12|18|pill)\)$/;
 
 const circles = new Set([
+  ".status-editor-swatch", // a staff status's colour in the Edit statuses box
   ".plan-card-tick", // a round tick on a one-choice row (an idea's tick is a rounded square)
   ".plan-card-step", // back and next on the Ideas card
   ".working-ring", // activity ring

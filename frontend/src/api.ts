@@ -349,15 +349,20 @@ export type Session = {
   /** The longest video the app watches and the safety stop on a video's bytes, the same for
    * every chat; older servers send none. */
   video_limits?: { most_seconds: number; most_bytes: number };
-  /** Staff's fix status on the chat (#1749), set by hand; only staff lists carry it. */
-  fix_status?: FixStatus | null;
+  /** The id of staff's status on the chat (#1749), set by hand; only staff lists carry it. */
+  staff_status?: number | null;
   /** For staff, how many of the chat's ads have a finished video to copy a share link of
    * (#1755); only staff lists carry it. */
   copyable_ads?: number;
 };
 
-/** Where staff stand on fixing a chat's faults (#1749). */
-export type FixStatus = "fixing" | "fixed";
+/** The colours a staff status can take. */
+export const STATUS_TONES = ["amber", "green", "blue", "violet", "pink", "teal", "grey"] as const;
+export type StatusTone = (typeof STATUS_TONES)[number];
+
+/** One status staff can put on a chat, as Fixing or Ready to send (#1749). Staff make, rename,
+ * recolour and remove them; only staff can read them. */
+export type StaffStatus = { id: number; name: string; tone: StatusTone };
 
 /** What a limited account may still start, in any of its chats (spec #1535). */
 export type FreeAdsLimit = {
@@ -1686,17 +1691,18 @@ export async function getIdeasWait(sessionId: string): Promise<IdeasWait | null>
 
 /** A staff account's private note on one chat (#1749): blank, with no time, when it has none.
  * Only staff may read or write it; the shop owner and the agent never see it. */
-export type StaffNote = { text: string; status: FixStatus | ""; updated_at: string | null };
+export type StaffNote = { text: string; status: number | null; updated_at: string | null };
 
 export async function getStaffNote(sessionId: string): Promise<StaffNote> {
   return readJson<StaffNote>(await apiFetch(`/api/sessions/${sessionId}/notes/`));
 }
 
-/** Saves the note's text, its fix status or both; what is left out stays as it was.
+/** Saves the note's text, its status (by id; null clears it) or both; what is left out stays
+ * as it was.
  * `keepalive` lets the save finish while the page closes. */
 export async function saveStaffNote(
   sessionId: string,
-  changes: { text?: string; status?: FixStatus | "" },
+  changes: { text?: string; status?: number | null },
   { keepalive = false } = {},
 ): Promise<StaffNote> {
   return readJson<StaffNote>(
@@ -1705,4 +1711,31 @@ export async function saveStaffNote(
       keepalive,
     }),
   );
+}
+
+/** Every status staff can put on a chat, in order. */
+export async function listStaffStatuses(): Promise<StaffStatus[]> {
+  return readJson<StaffStatus[]>(await apiFetch("/api/staff-statuses/"));
+}
+
+/** Adds a status at the end; the server picks a colour no other status has. */
+export async function addStaffStatus(name: string): Promise<StaffStatus> {
+  return readJson<StaffStatus>(
+    await apiFetch("/api/staff-statuses/", jsonRequest("POST", { name })),
+  );
+}
+
+export async function changeStaffStatus(
+  id: number,
+  changes: { name?: string; tone?: StatusTone },
+): Promise<StaffStatus> {
+  return readJson<StaffStatus>(
+    await apiFetch(`/api/staff-statuses/${id}/`, jsonRequest("PATCH", changes)),
+  );
+}
+
+/** Removes a status; the chats that had it have none. */
+export async function removeStaffStatus(id: number): Promise<void> {
+  const response = await apiFetch(`/api/staff-statuses/${id}/`, { method: "DELETE" });
+  if (!response.ok) await refused(response);
 }

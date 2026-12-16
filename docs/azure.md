@@ -21,7 +21,7 @@ From a laptop or a cloud coding container, read a test machine over the app's ow
 
 - **A whole chat:** `BENCH_ALLOWED=1 uv run python manage.py bench_fetch https://<SITE_ADDRESS> <chat id> <new folder> [--no-clips] [--while-working]` downloads it as a set (`GET /api/sessions/<id>/bench-set/`, staff only; a machine with `AD_LIMIT_FROM` set, one serving shop owners, answers 404) that `bench_load` loads. A chat still working is refused with the reason unless `--while-working`.
 - **Pictures and clips:** `https://<SITE_ADDRESS>/media/<key>` with the same header.
-- **Staff notes:** `GET /api/notes/` with the machine key lists every chat with a staff note or a fix status (chat id, name, owner email, text, status `fixing`/`fixed`/blank, time), newest first. A chat with only a status is listed too.
+- **Staff notes:** `GET /api/notes/` with the machine key lists every chat with a staff note or a status (chat id, name, owner email, text, status by its name, as `Fixing` or `Ready to send`, or blank, time), newest first. A chat with only a status is listed too.
 - **Test chats:** `watch.py`, `status.py`, `answer.py` and `ad_warnings.py` in `scripts/ad-runs/` with `ADFORGE_API=https://<SITE_ADDRESS>/api` and `ADFORGE_MACHINE_KEY` set. `run.py` and `start_chat.py` run on the machine.
 - **Run commands** only for what the API can't do: deploys, logs, the branch a machine follows, and reading the machine key once. Never pull data through their output, and never poll with them: one every minute or so jammed the test machine on Dec 11 2026 until it was restarted.
 

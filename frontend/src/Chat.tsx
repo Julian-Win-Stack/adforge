@@ -28,7 +28,7 @@ import {
   type StepLine,
   type AdsWait,
   type ShopOffer,
-  type FixStatus,
+  type StaffStatus,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -57,6 +57,7 @@ import { initialPictureActivity, updatePictureActivity } from "./pictureProgress
 import { RepliesProvider } from "./Passages";
 import {
   FixStatusPill,
+  type StatusesChange,
   NotesButton,
   NotesPanel,
   notesOpenAtFirst,
@@ -92,7 +93,9 @@ export function Chat({
   onLimitChanged,
   staff = false,
   fixStatus = null,
+  staffStatuses = [],
   onFixStatusChanged,
+  onStaffStatusesChanged,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -123,9 +126,12 @@ export function Chat({
   onLimitChanged?: (limit: FreeAdsLimit) => void;
   /** A staff account: it sees the chat's private notes button and panel (#1749). */
   staff?: boolean;
-  /** Staff's fix status on this chat, as the chat list holds it (#1749). */
-  fixStatus?: FixStatus | null;
-  onFixStatusChanged?: (sessionId: string, status: FixStatus | null) => void;
+  /** The id of staff's status on this chat, as the chat list holds it (#1749). */
+  fixStatus?: number | null;
+  /** Every status staff can put on a chat. */
+  staffStatuses?: StaffStatus[];
+  onFixStatusChanged?: (sessionId: string, status: number | null) => void;
+  onStaffStatusesChanged?: (change: StatusesChange) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -960,7 +966,9 @@ export function Chat({
           <FixStatusPill
             sessionId={sessionId}
             status={fixStatus}
+            statuses={staffStatuses}
             onChange={(status) => onFixStatusChanged?.(sessionId, status)}
+            onStatusesChanged={(change) => onStaffStatusesChanged?.(change)}
           />
         )}
         {notesShown && (

@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { StatusTone } from "./api";
 
 /** One choice in a menu. A `checked` one is a pick among several, as the folder a chat is
  * in; a `submenu` shows its own choices in the same menu, with a way back; the rest are
@@ -19,8 +20,8 @@ export type MenuChoice =
       checked: boolean;
       onPick: () => void;
       icon?: ReactNode;
-      /** A coloured choice, as staff's fix statuses. */
-      tone?: "warn" | "ok" | "quiet";
+      /** A coloured choice, as staff's statuses. */
+      tone?: StatusTone;
     }
   | { kind: "submenu"; label: string; choices: MenuChoice[] }
   | { kind: "separator" }
@@ -186,7 +187,8 @@ export function Menu({
             key={i}
             type="button"
             tabIndex={-1}
-            className={`menu-item${choice.kind === "item" && choice.danger ? " danger" : ""}${choice.kind === "radio" && choice.tone ? ` ${choice.tone}` : ""}`}
+            className={`menu-item${choice.kind === "item" && choice.danger ? " danger" : ""}`}
+            data-tone={choice.kind === "radio" ? choice.tone : undefined}
             {...(choice.kind === "radio"
               ? { role: "menuitemradio", "aria-checked": choice.checked }
               : { role: "menuitem", "aria-disabled": disabled || undefined })}
