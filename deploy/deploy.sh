@@ -14,6 +14,8 @@
 # the wait or another deploy is running, and 76 when the backend couldn't say what runs.
 # Each deploy saves the database to ~/deploy-backups/before-deploy-<UTC time>.sql.gz and
 # keeps the last 5 (the deploying user can't write /srv; nightly saves are in backup.sh).
+# Once the new app runs, it removes the old app copies and trims Docker's build files to
+# 10 GB, so deploys don't fill the disk (Dec 15 2026: 22 GB of them broke a deploy).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose -f deploy/compose.yml)
@@ -84,6 +86,21 @@ check_migrations() {
   fi
 }
 
+clean_up() {
+  # After the restart, so a failure here never fails a deploy that already went live: the
+  # next deploy tries again. Each build leaves the previous app copy nameless ("dangling");
+  # images a container still uses are never removed.
+  if ! docker image prune -f; then
+    echo "Couldn't remove old app copies; the deploy itself went fine." >&2
+  fi
+  # A size cap, not an age filter: one evening of deploys made 21 GB, all under 48 hours old.
+  # Oldest build files go first. Docker before 28 calls the cap --keep-storage.
+  if ! docker builder prune -f --max-used-space 10GB \
+    && ! docker builder prune -f --keep-storage 10GB; then
+    echo "Couldn't trim the build files; the deploy itself went fine." >&2
+  fi
+}
+
 # One deploy at a time, whoever starts it (deploy/follow.sh or a person, as any user): the
 # lock is on the repo's .git folder, which every deploying user can open.
 exec 9< "$(git rev-parse --git-dir)"
@@ -111,4 +128,5 @@ fi
 
 "${compose[@]}" up -d --remove-orphans
 "${compose[@]}" ps
+clean_up
 echo "Running $(git rev-parse --short HEAD) $(git status --short | grep -q . && echo '(with local changes)')"
