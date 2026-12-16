@@ -1198,9 +1198,10 @@ def _picture_made(
 ) -> str:
     """A picture `make` made, kept in the file store, its key handed back. It is drawn on
     OpenAI's own servers until OpenAI refuses one of the session's pictures for money; that
-    picture, and every later one of the session, is drawn on our Azure copy of the same
-    picture model at Azure's pace, and the shop owner is told once (Julian 2026-10-29). Any
-    other refusal, such as the safety filter's, a timeout or an outage, never moves them."""
+    picture, and every later one of the session, is drawn on our Azure copy of the picture
+    model (catalog.AZURE_PICTURE_MODEL, older than OpenAI's) at Azure's pace, and the shop
+    owner is told once (Julian 2026-10-29). Any other refusal, such as the safety filter's, a
+    timeout or an outage, never moves them."""
     provider = _pictures()
     tool_call = _running_tool.get()
     session = tool_call.session if tool_call is not None else job.session if job else None
@@ -1225,16 +1226,18 @@ def _picture_made(
 
     # One picture at a time across every worker, each after Azure's pace allows: pictures
     # made at once would otherwise all see the same last call and go together. The wait is
-    # outside the call's record, so its time isn't counted as the call's.
+    # outside the call's record, so its time isn't counted as the call's. Azure draws on its
+    # own copy of the picture model, so the call is recorded and priced under that one.
+    azure_model = catalog.AZURE_PICTURE_MODEL
     with _one_azure_picture_at_a_time():
         _wait_for_azures_pace()
         return _recorded(
             job,
             purpose,
-            model,
+            azure_model,
             AZURE_PICTURES,
             handoff,
-            lambda: _kept(purpose, model, make(provider, True)),
+            lambda: _kept(purpose, azure_model, make(provider, True)),
             session=session,
             save_intent=_save_picture_intent.get(),
             paid_work=True,

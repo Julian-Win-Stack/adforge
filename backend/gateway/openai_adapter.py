@@ -340,15 +340,19 @@ class OpenAIProvider:
         )
 
     def _picture_client(self, model: str, on_azure: bool) -> tuple[openai.OpenAI, str]:
-        """The client to draw with, and the name `model` goes by there: on Azure, its
-        deployment's."""
+        """The client to draw with, and the model's name there. Azure only has a copy of
+        catalog.AZURE_PICTURE_MODEL, so it is always asked for that, by its deployment's name
+        when one is set, whatever `model` OpenAI would draw on."""
         if on_azure:
             if self._azure_pictures_client is None:
                 raise NotSetUp(
                     "Pictures are drawn on Azure once OpenAI refuses for money, and "
                     "AZUREE_OPENAI_KEY or AZUREE_OPENAI_BASE_URL is not set"
                 )
-            return self._azure_pictures_client, settings.AZURE_PICTURES_DEPLOYMENT or model
+            return (
+                self._azure_pictures_client,
+                settings.AZURE_PICTURES_DEPLOYMENT or catalog.AZURE_PICTURE_MODEL,
+            )
         if self._pictures_client is None:
             raise NotSetUp("Pictures are drawn on OpenAI's own API, and OPENAI_API_KEY is not set")
         return self._pictures_client, model

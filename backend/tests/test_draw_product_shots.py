@@ -659,7 +659,7 @@ def test_the_catalog_has_the_add_call_and_no_wide_picture_purpose() -> None:
         catalog.MODEL_FOR_PURPOSE[product_shots.ADD_PURPOSE]
         == (catalog.MODEL_FOR_PURPOSE[product_shots.SHOT_PURPOSE])
     )
-    assert catalog.MODEL_FOR_PURPOSE[product_shots.SHOT_PURPOSE] == "gpt-image-2.5-sunburst"
+    assert catalog.MODEL_FOR_PURPOSE[product_shots.SHOT_PURPOSE] == "gpt-image-2.6-sunburst"
     assert "draw_product_shots" not in catalog.MODEL_FOR_PURPOSE
 
 
