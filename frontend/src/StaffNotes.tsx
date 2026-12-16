@@ -383,12 +383,15 @@ function StatusEditor({
 }) {
   const [adding, setAdding] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  async function run(work: () => Promise<StatusesChange>) {
+  /** Saves one change; false when the server refused it, whose reason then shows. */
+  async function run(work: () => Promise<StatusesChange>): Promise<boolean> {
     setProblem(null);
     try {
       onChanged(await work());
+      return true;
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : "Couldn't save. Try again.");
+      return false;
     }
   }
 
@@ -434,7 +437,7 @@ function StatusEditor({
               key={one.id}
               status={one}
               onRename={(name) =>
-                void run(async () => replaced(await changeStaffStatus(one.id, { name })))
+                run(async () => replaced(await changeStaffStatus(one.id, { name })))
               }
               onRecolour={() =>
                 void run(async () =>
@@ -505,12 +508,13 @@ function StatusRow({
   onRemove,
 }: {
   status: StaffStatus;
-  onRename: (name: string) => void;
+  /** Resolves false when the rename was refused. */
+  onRename: (name: string) => Promise<boolean>;
   onRecolour: () => void;
   onRemove: () => void;
 }) {
   const [name, setName] = useState(status.name);
-  // A refused or outside rename shows the saved name again.
+  // A rename made elsewhere shows the new name.
   const [savedName, setSavedName] = useState(status.name);
   if (savedName !== status.name) {
     setSavedName(status.name);
@@ -520,14 +524,19 @@ function StatusRow({
   function save() {
     const typed = name.trim();
     if (!typed) setName(status.name);
-    else if (typed !== status.name) onRename(typed);
+    else if (typed !== status.name) {
+      // A refused name goes back to the saved one, so leaving the box doesn't send it again.
+      void onRename(typed).then((saved) => {
+        if (!saved) setName(status.name);
+      });
+    }
   }
 
   return (
     <li className="status-editor-row">
       <button
         type="button"
-        className="status-editor-swatch"
+        className="status-editor-swatch tap-area"
         data-tone={status.tone}
         aria-label={`Colour of ${status.name}`}
         title="Change colour"
@@ -548,7 +557,7 @@ function StatusRow({
       />
       <button
         type="button"
-        className="icon-button"
+        className="icon-button tap-area"
         aria-label={`Remove ${status.name}`}
         title="Remove"
         onClick={onRemove}

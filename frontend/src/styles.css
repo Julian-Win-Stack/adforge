@@ -7776,6 +7776,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     --tap-room-x: 2px;
   }
 
+  /* A status's colour dot and Remove sit 8px from its name box, and the rows 6px apart. */
+  .status-editor-row {
+    --tap-room-x: 4px;
+    --tap-room-y: 3px;
+  }
+
   .mark-fix-controls {
     --tap-room-x: 4px;
   }

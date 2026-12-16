@@ -1,5 +1,6 @@
 """Staff notes (#1749): one private text per chat, read and written by staff only."""
 
+import importlib
 from datetime import timedelta
 
 import pytest
@@ -17,6 +18,25 @@ from jobs.models import Job, ProducedItem, Product
 from .conftest import shop_owner, signed_in_client
 
 pytestmark = pytest.mark.django_db
+
+starting = importlib.import_module("chat.migrations.0056_staff_status").STARTING
+
+
+@pytest.fixture(autouse=True)
+def starting_statuses() -> None:
+    """The four statuses migration 0056 makes. A test that commits to the database empties
+    every table after it, so a test run after one on the same worker makes them again."""
+    for position, (_, name, tone) in enumerate(starting):
+        StaffStatus.objects.get_or_create(name=name, defaults={"tone": tone, "position": position})
+
+
+def test_a_new_status_is_grey_once_every_colour_is_taken() -> None:
+    for name, tone in [("A", "pink"), ("B", "teal"), ("C", "grey")]:
+        StaffStatus.objects.create(name=name, tone=tone, position=9)
+
+    made = signed_in_client(staff()).post("/api/staff-statuses/", {"name": "D"}, format="json")
+
+    assert made.json()["tone"] == "grey"
 
 
 def staff() -> User:

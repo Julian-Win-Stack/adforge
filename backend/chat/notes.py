@@ -18,7 +18,7 @@ from rest_framework.validators import ProhibitSurrogateCharactersValidator
 from accounts.auth import signed_in
 
 from .api import _session_for_view
-from .models import StaffNote, StaffStatus, sessions_visible_to
+from .models import MOST_STATUS_CHARACTERS, StaffNote, StaffStatus, sessions_visible_to
 
 # Far more than a list of faults needs; keeps one runaway paste from filling a row.
 MOST_NOTE_CHARACTERS = 100_000
@@ -100,7 +100,7 @@ class StatusSerializer(serializers.ModelSerializer[StaffStatus]):
     """A status's name is trimmed and may not be blank or another status's name in any
     letters. A new one left without a colour takes the first colour no status has."""
 
-    name = serializers.CharField(max_length=40)
+    name = serializers.CharField(max_length=MOST_STATUS_CHARACTERS)
 
     class Meta:
         model = StaffStatus

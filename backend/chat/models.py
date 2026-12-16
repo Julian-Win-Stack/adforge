@@ -694,6 +694,10 @@ def folders_of(user: User) -> models.QuerySet[Folder]:
     return Folder.objects.filter(own)
 
 
+# The longest name a staff status may have.
+MOST_STATUS_CHARACTERS = 40
+
+
 class StaffStatus(models.Model):
     """One status staff can put on a chat, as Fixing or Ready to send. Staff add, rename,
     recolour and remove them in the app; the app starts with four (migration 0056)."""
@@ -707,7 +711,7 @@ class StaffStatus(models.Model):
         TEAL = "teal"
         GREY = "grey"
 
-    name = models.CharField(max_length=40)
+    name = models.CharField(max_length=MOST_STATUS_CHARACTERS)
     tone = models.CharField(max_length=6, choices=Tone.choices)
     position = models.PositiveIntegerField(default=0)
 

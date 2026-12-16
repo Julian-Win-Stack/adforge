@@ -71,6 +71,10 @@ function serve({
         statuses.splice(at, 1);
         return new Response(null, { status: 204 });
       }
+      const taken = statuses.some(
+        (other, i) => i !== at && other.name.toLowerCase() === body.name?.toLowerCase(),
+      );
+      if (taken) return Response.json({ name: ["Another status has this name."] }, { status: 400 });
       Object.assign(statuses[at], body);
       return Response.json(statuses[at]);
     }
@@ -249,4 +253,21 @@ test("removing a status takes it off the chats that had it", async () => {
   expect((await pill()).textContent).toBe("Set status");
   expect(within(box).queryByDisplayValue("Fixed")).toBeNull();
   expect(calls).toEqual([{ method: "DELETE", url: "/api/staff-statuses/2/", body: undefined }]);
+});
+
+test("a rename the server refuses goes back to the saved name and isn't sent again", async () => {
+  const calls = serve({});
+  render(<App />);
+
+  const box = await editor();
+  const name = within(box).getByDisplayValue("Fixed");
+  await userEvent.clear(name);
+  await userEvent.type(name, "Fixing{Enter}");
+
+  expect(await within(box).findByText("Another status has this name.")).toBeTruthy();
+  await waitFor(() => expect((name as HTMLInputElement).value).toBe("Fixed"));
+  await userEvent.click(within(box).getByLabelText("New status"));
+  expect(calls).toEqual([
+    { method: "PATCH", url: "/api/staff-statuses/2/", body: { name: "Fixing" } },
+  ]);
 });
