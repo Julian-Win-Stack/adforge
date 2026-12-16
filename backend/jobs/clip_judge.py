@@ -684,8 +684,9 @@ def kept_frames(clip: ProducedItem) -> list[dict[str, Any]] | None:
 
 
 def still_kept(pictures: list[dict[str, Any]]) -> bool:
-    """Whether the file of each of `pictures`, each with its "key", is still in the store."""
-    return all(file_store.exists(each["key"]) for each in pictures)
+    """Whether the file of each of `pictures`, each with its "key", is still in the store,
+    each marked as used now so the nightly clean-up doesn't take it while it is shown."""
+    return all([file_store.used(each["key"]) for each in pictures])
 
 
 def _asked_against_sent(
@@ -1115,7 +1116,8 @@ def piece_frames(piece: str, most: int = PIECE_FRAMES_SHOWN) -> list[dict[str, A
     """The frames of the video piece at `piece`, FRAMES_PER_SECOND a second thinned evenly to
     at most `most`, kept in the file store, each with its time in the piece. Cut once: the
     same piece gives the same frames under the same keys every time it is asked for, so a
-    turn showing them again is the same turn (a paid answer replayed, a refused frame known)."""
+    turn showing them again is the same turn (a paid answer replayed, a refused frame known),
+    until a frame is deleted as an old snapshot: then they are cut again under new keys."""
     name = f"piece_frames_{hashlib.sha256(f'{piece}|{most}'.encode()).hexdigest()[:32]}.json"
     kept = file_store.save_once(name, lambda: _cut_piece(piece, most), whole=_a_frame_list)
     frames: list[dict[str, Any]] = json.loads(file_store.read(kept))

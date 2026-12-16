@@ -73,6 +73,16 @@ def exists(key: str) -> bool:
     return bool(default_storage.exists(key))
 
 
+def used(key: str) -> bool:
+    """Whether the file at `key` is still kept, marking it changed now when it is, so a
+    clean-up by age (`delete_old`) counts from its last use, not from when it was written."""
+    try:
+        os.utime(default_storage.path(key))
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def delete(key: str) -> None:
     """Remove a file the shop owner withdrew before it was used."""
     default_storage.delete(key)

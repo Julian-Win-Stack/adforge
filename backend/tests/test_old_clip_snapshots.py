@@ -42,7 +42,7 @@ def test_the_nightly_clean_up_deletes_only_clip_snapshots_older_than_7_days() ->
         _stored("clip.mp4", days_old=30),
         _stored("my_clip_frame.jpg", days_old=30),
     ]
-    tasks.delete_old_clip_snapshots()
+    assert tasks.delete_old_clip_snapshots() == (3, 3000)
     assert [path.exists() for path in old] == [False] * len(old)
     assert [path.exists() for path in kept] == [True] * len(kept)
     # Run again, or after a stop halfway: nothing left to delete, nothing fails.
@@ -57,7 +57,7 @@ def test_the_clean_up_runs_once_a_night(settings: Settings) -> None:
     ]
     assert isinstance(entry["schedule"], crontab)
     schedule: Any = entry["schedule"]
-    assert len(schedule.hour) == len(schedule.minute) == 1
+    assert (schedule.hour, schedule.minute) == ({11}, {17})  # 3:17 AM Pacific
 
 
 def _frame(name: str, at: float) -> dict[str, Any]:
@@ -146,3 +146,11 @@ def test_a_video_piece_whose_kept_frames_were_deleted_is_cut_again(
     again = clip_judge.piece_frames("piece.mp4")
     assert len(cuts) == 2
     assert file_store.exists(again[0]["key"])
+
+
+def test_a_snapshot_still_shown_counts_its_age_from_then() -> None:
+    old = _stored("clip_frame.jpg", days_old=8)
+    clip = _clip([{"times": [0.0], "key": old.name}])
+    assert clip_judge.kept_frames(clip)
+    assert tasks.delete_old_clip_snapshots() == (0, 0)
+    assert old.exists()

@@ -29,7 +29,7 @@ from gateway import gateway
 from gateway.anthropic_adapter import request_bytes, sends_pictures_inline
 from gateway.models import ModelCall
 from gateway.types import Happened, Image, Said, Shown, StepFinished, Summary, ToolUse
-from jobs import notices
+from jobs import clip_judge, notices
 from jobs.models import ProducedItem, SceneStep
 
 from . import picture_budget
@@ -222,7 +222,16 @@ def _missing_leave(
 ) -> bool:
     """The pictures of `rendered` whose file is no longer kept leave it; says whether any did."""
     keys = list(dict.fromkeys(picture.key for item in rendered for picture in item.pictures))
-    gone = [key for key in keys if not file_store.exists(key)]
+    # A snapshot still shown is marked used, so the nightly clean-up doesn't take it mid-turn.
+    gone = [
+        key
+        for key in keys
+        if not (
+            file_store.used(key)
+            if clip_judge.SNAPSHOT_NAMES.fullmatch(key)
+            else file_store.exists(key)
+        )
+    ]
     if not gone:
         return False
     _save(session, history, rendered, gone)
