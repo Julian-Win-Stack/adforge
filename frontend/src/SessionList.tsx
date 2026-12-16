@@ -32,6 +32,7 @@ import {
   SparkIcon,
 } from "./icons";
 import { Menu, type MenuChoice } from "./Menu";
+import { CopyAdLinksButton } from "./CopyAdLinks";
 import { FixStatusChip } from "./StaffNotes";
 
 /** Where the open folders are remembered between visits, in this browser only. */
@@ -397,6 +398,7 @@ export function SessionList({
             {duplicating.has(session.id) && (
               <span className="spinner session-spinner" role="img" aria-label="Duplicating" />
             )}
+            {(session.copyable_ads ?? 0) > 0 && <CopyAdLinksButton sessionId={session.id} />}
             <button
               className={`icon-button tap-area${menuOpen ? " pressed" : ""}`}
               aria-label="Chat options"

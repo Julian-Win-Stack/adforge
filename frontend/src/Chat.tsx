@@ -84,6 +84,7 @@ export function Chat({
   onMultipleAds,
   onWaitingChanged,
   onAdsReady,
+  onFinishedAdShown,
   copiedFrom = null,
   someoneElses = false,
   backFromCard = false,
@@ -106,6 +107,8 @@ export function Chat({
   /** The ads whose finished videos a poll brought while the browser tab was hidden, so the
    * tab can call the owner back. Never the ads a chat already had when it was opened. */
   onAdsReady?: (sessionId: string, ads: number[]) => void;
+  /** A finished ad is in the chat, shown on opening or just arrived. */
+  onFinishedAdShown?: (sessionId: string) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
   /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
@@ -242,6 +245,7 @@ export function Chat({
         .filter((attachment) => isFinishedAd(message, attachment))
         .map((attachment) => attachmentAd(message, attachment)),
     );
+    if (finished.length > 0 && sessionId !== null) onFinishedAdShown?.(sessionId);
     // On opening, only a question the owner hasn't answered yet: nothing they sent after it.
     const answeredUpTo = opening
       ? (fresh.filter((message) => message.role === "user").at(-1)?.seq ?? 0)
