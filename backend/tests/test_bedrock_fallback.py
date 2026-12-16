@@ -1,0 +1,148 @@
+"""A user's chat whose Claude call Bedrock was too busy for moves to the direct API, and stays
+there until its work is done (issue #1756). The route itself is in test_anthropic_provider.py;
+the switch back as the Producer works is checked in test_producer_order.py."""
+
+import pytest
+from django.contrib.auth.models import User
+from pytest_django import Settings
+
+from agents.loop import back_to_bedrock_when_done
+from agents.models import ToolCall
+from chat.models import Session
+from gateway import gateway
+from gateway.types import Said, Turn, TurnReply, TurnRequest
+from jobs import notices
+from jobs.models import Job, PageVideoWatch, Product, Scene, SceneStep
+
+pytestmark = [pytest.mark.django_db]
+
+
+@pytest.fixture(autouse=True)
+def both_keys(settings: Settings) -> None:
+    settings.CLAUDE_BEDROCK_API_KEY = "bedrock-key"
+    settings.CLAUDE_API_KEY = "direct-key"
+    settings.CLAUDE_FALLBACK_TO_DIRECT = True
+
+
+class Claude:
+    """Answers each turn; Bedrock is too busy for the first, which the direct API answers."""
+
+    name = "anthropic"
+
+    def __init__(self) -> None:
+        self.asked: list[TurnRequest] = []
+
+    def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
+        self.asked.append(request)
+        if len(self.asked) == 1 and request.on_bedrock_busy is not None:
+            request.on_bedrock_busy("Overloaded")
+        return TurnReply(Turn(says="On it.", calls=()), input_tokens=10, output_tokens=5)
+
+
+def ask(session: Session, text: str) -> None:
+    gateway.take_turn(
+        session=session,
+        purpose="produce",
+        instructions="Make the ad.",
+        conversation=[Said(by="user", text=text)],
+        tools=[],
+    )
+
+
+def a_users_chat(**fields: object) -> Session:
+    user = User.objects.create(username=f"shop{User.objects.count()}")
+    return Session.objects.create(owner=user, **fields)
+
+
+def test_once_bedrock_was_too_busy_the_chats_next_turns_go_direct() -> None:
+    session = a_users_chat()
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(session, "Make my ad.")
+        ask(session, "Carry on.")
+
+    assert [request.direct for request in claude.asked] == [False, True]
+    session.refresh_from_db()
+    assert session.claude_on_direct
+    kinds = [warning["kind"] for warning in notices.warnings_for(session)]
+    assert kinds == [notices.CLAUDE_BEDROCK_BUSY.name]
+
+
+@pytest.mark.parametrize("owner", ["staff", "none"])
+def test_a_staff_chat_keeps_to_bedrock(owner: str) -> None:
+    staff = User.objects.create(username="julian", is_staff=True) if owner == "staff" else None
+    session = Session.objects.create(owner=staff, claude_on_direct=True)
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(session, "Make my ad.")
+
+    [asked] = claude.asked
+    assert not asked.direct
+    assert asked.on_bedrock_busy is None
+
+
+def test_with_the_fallback_off_a_users_chat_keeps_to_bedrock(settings: Settings) -> None:
+    settings.CLAUDE_FALLBACK_TO_DIRECT = False
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(a_users_chat(claude_on_direct=True), "Make my ad.")
+
+    [asked] = claude.asked
+    assert not asked.direct
+    assert asked.on_bedrock_busy is None
+
+
+def test_a_summary_bedrock_was_too_busy_for_does_not_move_the_chat() -> None:
+    session = a_users_chat()
+    told = gateway._may_go_direct(session, moves_chat=False)
+    assert told is not None
+
+    told("Overloaded")
+
+    session.refresh_from_db()
+    assert not session.claude_on_direct
+    kinds = [warning["kind"] for warning in notices.warnings_for(session)]
+    assert kinds == [notices.CLAUDE_BEDROCK_BUSY.name]
+
+
+def running_step(session: Session) -> None:
+    job = Job.objects.create(session=session, product=Product.objects.create(session=session))
+    scene = Scene.objects.create(job=job, number=1)
+    call = ToolCall.objects.create(
+        session=session, agent="producer", tool="film_scene", call_id="c1", arguments={}
+    )
+    SceneStep.objects.create(
+        scene=scene, kind=SceneStep.Kind.CLIP, tool_call=call, status=SceneStep.Status.RUNNING
+    )
+
+
+def page_video_watched(session: Session) -> None:
+    product = Product.objects.create(session=session, page_html_key="page.html")
+    job = Job.objects.create(session=session, product=product)
+    PageVideoWatch.objects.create(
+        product=product,
+        job=job,
+        page_url="https://shop.example/p",
+        page_key="page.html",
+        status=PageVideoWatch.Status.RUNNING,
+    )
+
+
+@pytest.mark.parametrize("working", ["nothing", "a scene step", "a page video watch"])
+def test_a_direct_chat_goes_back_to_bedrock_only_once_its_work_is_done(working: str) -> None:
+    session = Session.objects.create(claude_on_direct=True)
+    elsewhere = Session.objects.create(claude_on_direct=True)
+    if working == "a scene step":
+        running_step(session)
+    elif working == "a page video watch":
+        page_video_watched(session)
+
+    back_to_bedrock_when_done(session)
+
+    session.refresh_from_db()
+    elsewhere.refresh_from_db()
+    assert session.claude_on_direct is (working != "nothing")
+    assert elsewhere.claude_on_direct

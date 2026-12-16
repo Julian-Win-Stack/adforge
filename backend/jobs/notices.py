@@ -324,6 +324,9 @@ CLAUDE_REQUEST_FAILED = _developer("claude_request_failed")
 # Claude turn that shows it makes it instead.
 SENT_COPY_NOT_MADE = _developer("sent_copy_not_made")
 CLAUDE_FILE_REJECTED = _developer("claude_file_rejected")
+# Bedrock was too busy (overloaded) for a Claude call, so it went to the direct API, and the
+# chat stays there until its work is done.
+CLAUDE_BEDROCK_BUSY = _developer("claude_bedrock_busy", failure=False)
 CLAUDE_CACHE_MISS = _developer("claude_cache_miss")
 CLAUDE_SUMMARY_FAILED = _developer("claude_summary_failed")
 # Old pictures left the Producer's conversation to keep its request under the size limit

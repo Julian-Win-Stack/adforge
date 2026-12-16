@@ -373,6 +373,13 @@ class TurnRequest:
     on_tool_input: Callable[[ToolInputSoFar], None] | None = field(
         default=None, repr=False, compare=False
     )
+    # Claude only: the chat moved to the direct API when Bedrock was too busy, and stays
+    # there until its work is done.
+    direct: bool = False
+    # Claude only: told, with Bedrock's error, once a call Bedrock was too busy for was
+    # answered on the direct API.
+    # None keeps the call on Bedrock however busy it is, as for staff chats.
+    on_bedrock_busy: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

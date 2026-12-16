@@ -285,8 +285,11 @@ def test_a_chat_from_before_the_order_rule_opens_and_takes_a_turn_with_every_ans
 def test_a_message_sent_after_the_producer_was_killed_mid_turn_carries_no_line(
     fake_model: FakeModel, session_id: str, say: Callable[..., None]
 ) -> None:
+    # A chat moved to the direct API (Bedrock was busy) tries Bedrock again once nothing runs.
+    Session.objects.filter(pk=session_id).update(claude_on_direct=True)
     fake_model.respond("produce", turn(says="What would you like an ad for?"))
     say("Hi")
+    assert not Session.objects.get(pk=session_id).claude_on_direct
     # A later turn's worker was killed as it worked: it gathered, beat a last time and never
     # said it went idle.
     a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)

@@ -10,6 +10,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from time import sleep
 from typing import Any, cast
 
@@ -64,6 +65,8 @@ logger = logging.getLogger(__name__)
 
 # Claude through the Anthropic API, or through Amazon Bedrock when a Bedrock key is set.
 type _Client = anthropic.Anthropic | anthropic.AnthropicBedrockMantle
+# Kept apart from the module's name, which tests replace with a factory.
+_BEDROCK_CLIENT = anthropic.AnthropicBedrockMantle
 
 # Marks the first tool call even on a turn where Claude wrote no thinking.
 _TURN_MARK = {"type": "claude_turn"}
@@ -95,6 +98,7 @@ class AnthropicProvider:
 
     def __init__(self) -> None:
         self._client: _Client | None = None
+        self._direct: anthropic.Anthropic | None = None
 
     def _sdk(self) -> _Client:
         if self._client is None and settings.CLAUDE_BEDROCK_API_KEY:
@@ -107,6 +111,11 @@ class AnthropicProvider:
             )
             self._client._custom_headers = {}
         if self._client is None:
+            self._client = self._direct_sdk()
+        return self._client
+
+    def _direct_sdk(self) -> anthropic.Anthropic:
+        if self._direct is None:
             if not settings.CLAUDE_API_KEY:
                 raise ModelRequestFailed("Set CLAUDE_API_KEY to enable Claude Producer turns.")
             client = anthropic.Anthropic(
@@ -118,12 +127,40 @@ class AnthropicProvider:
             # The SDK merges ANTHROPIC_CUSTOM_HEADERS even with explicit credentials.
             # It has no opt-out, so clear that layer before the client can send requests.
             client._custom_headers = {}
-            self._client = client
-        return self._client
+            self._direct = client
+        return self._direct
+
+    def _routed[Reply](self, request: TurnRequest, call: Callable[[_Client], Reply]) -> Reply:
+        """`call` on Bedrock, or on the direct API when the chat was moved there
+        (`request.direct`) or Bedrock is too busy for it now, unless the chat keeps to Bedrock
+        (no `request.on_bedrock_busy`). The request is the same on both routes, its pictures
+        inside it; only the client and the model's name differ."""
+        if not (_on_bedrock() and settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY):
+            return call(self._sdk())
+        if request.direct:
+            return call(self._direct_sdk())
+        if request.on_bedrock_busy is None:
+            return call(self._sdk())
+        try:
+            return call(self._sdk())
+        except Exception as busy:
+            if not _overloaded(busy):
+                raise
+            logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
+            try:
+                reply = call(self._direct_sdk())
+            except Exception:
+                # The chat stays on Bedrock, as if there were no direct route.
+                logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
+                raise busy from None
+            request.on_bedrock_busy(str(busy))
+            return reply
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         try:
-            reply, mismatches, cache_end = _take_with_recovery(self._sdk(), request)
+            reply, mismatches, cache_end = self._routed(
+                request, lambda client: _take_with_recovery(client, request)
+            )
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
@@ -135,20 +172,16 @@ class AnthropicProvider:
         return _read_turn(request, reply, mismatches, cache_end)
 
     def summarize(self, request: TurnRequest, instructions: str) -> SummaryReply:
-        # One compaction per trigger. A transient error is retried after a later run.
-        client = self._sdk().with_options(max_retries=0)
-        # The SDK constructor also reloads environment headers when copying a client.
-        client._custom_headers = {}
         thinking: BetaThinkingConfigAdaptiveParam = {"type": "adaptive"}
         output_config: BetaOutputConfigParam = {"effort": "medium"}
         compaction: BetaCompactionConfigParam = {"type": "summarize", "instructions": instructions}
         betas: list[AnthropicBetaParam] = [_THINKING_BETA, _COMPACTION_BETA]
 
-        def ask(messages: list[dict[str, Any]]) -> BetaMessage:
+        def ask(client: _Client, messages: list[dict[str, Any]]) -> BetaMessage:
             # Streamed: Claude reads the whole chat before it writes, and a silent request
             # that long is cut by the gateway in front of the API (a 504 after about 80 s).
             with client.beta.messages.stream(
-                model=_model_id(request.model),
+                model=_model_id(request.model, client),
                 max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
                 system=_marked_instructions(request.instructions),
                 messages=cast(list[BetaMessageParam], messages),
@@ -160,14 +193,22 @@ class AnthropicProvider:
             ) as stream:
                 return stream.get_final_message()
 
-        try:
+        def summarize_on(client: _Client) -> BetaMessage:
+            # One compaction per trigger. A transient error is retried after a later run.
+            once = client.with_options(max_retries=0)
+            # The SDK constructor also reloads environment headers when copying a client.
+            once._custom_headers = {}
             reply, _ = _with_recovery(
-                client,
+                once,
                 request,
-                ask,
+                partial(ask, once),
                 retrying="Claude refused replayed thinking in a summary request; "
                 "asking for the summary again without it.",
             )
+            return reply
+
+        try:
+            reply = self._routed(request, summarize_on)
         except (httpx2.TransportError, *_TRANSIENT_API_ERRORS) as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
@@ -334,7 +375,7 @@ def _ask_once(
     messages: list[dict[str, Any]],
 ) -> tuple[Message, int]:
     with client.messages.stream(
-        model=_model_id(request.model),
+        model=_model_id(request.model, client),
         max_tokens=CLAUDE_MAX_OUTPUT_TOKENS,
         system=_marked_instructions(request.instructions),
         messages=cast(list[MessageParam], messages),
@@ -574,9 +615,24 @@ def _on_bedrock() -> bool:
     return bool(settings.CLAUDE_BEDROCK_API_KEY)
 
 
-def _model_id(model: str) -> str:
+def _model_id(model: str, client: _Client) -> str:
     """Bedrock names Anthropic's models with an `anthropic.` prefix."""
-    return f"anthropic.{model}" if _on_bedrock() else model
+    return f"anthropic.{model}" if isinstance(client, _BEDROCK_CLIENT) else model
+
+
+def _overloaded(error: BaseException) -> bool:
+    """Whether Claude's route answered `error`, or what caused it, as overloaded: an HTTP 529,
+    or an overloaded error inside the stream."""
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == 529:
+            return True
+        if isinstance(seen, anthropic.APIError) and _error_body(seen).get("type") == (
+            "overloaded_error"
+        ):
+            return True
+        seen = seen.__cause__
+    return False
 
 
 def _picture_sources(request: TurnRequest, file_ids: Mapping[str, str]) -> dict[str, Any]:
