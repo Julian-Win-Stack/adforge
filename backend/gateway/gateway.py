@@ -366,6 +366,7 @@ def take_turn(
         on_tool_input=on_tool_input,
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
+        on_overload_wait=_waits_out_overload(session) if uses_file_ids else None,
     )
     images = _shown(shown)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
@@ -520,6 +521,37 @@ def _may_go_direct(session: Session, *, moves_chat: bool = True) -> Callable[[st
     if not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
         return None
     return partial(_bedrock_busy, session, moves_chat=moves_chat)
+
+
+def _waits_out_overload(session: Session) -> Callable[[float, bool], None] | None:
+    """What a Producer turn of the chat tells once it waited out an overloaded Bedrock; None
+    for a user's chat, which gives up after the quick tries, then falls back to the direct
+    API where it can (Julian, Dec 16: only staff chats wait, users' chats as before). A chat
+    made before accounts counts as staff, as in `_may_go_direct`."""
+    from chat.models import Session
+
+    if not settings.CLAUDE_BEDROCK_API_KEY:
+        return None
+    if Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
+        return None
+    return partial(_overload_waited, session)
+
+
+def _overload_waited(session: Session, seconds: float, answered: bool) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    if answered:
+        text = f"Bedrock was overloaded; after waiting {seconds:.0f} s, it answered."
+    else:
+        text = f"Bedrock was overloaded; after waiting {seconds:.0f} s, it was still overloaded."
+    logger.warning("Chat %s: %s", session.pk, text)
+    notices.record(
+        session,
+        notices.CLAUDE_BEDROCK_WAITED,
+        text,
+        Message.Level.INFO if answered else Message.Level.PROBLEM,
+    )
 
 
 def _bedrock_busy(session: Session, detail: str, *, moves_chat: bool) -> None:

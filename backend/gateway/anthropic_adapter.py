@@ -5,13 +5,14 @@ import hashlib
 import io
 import json
 import logging
+import random
 import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
-from time import sleep
+from time import monotonic, sleep
 from typing import Any, cast
 
 import anthropic
@@ -76,6 +77,12 @@ _COMPACTION_BETA = "compact-2026-09-04"
 _SUMMARY_MAX_OUTPUT_TOKENS = 32_000
 _CACHE_CONTROL: CacheControlEphemeralParam = {"type": "ephemeral"}
 _STREAM_RETRY_DELAYS = (1, 2)
+# Waits between asking an overloaded Bedrock again, in a chat that waits it out; the last
+# repeats until CLAUDE_OVERLOAD_WAIT_SECONDS have passed.
+_OVERLOAD_WAITS = (10.0, 20.0, 40.0, 60.0)
+# Kept apart from `sleep` and `monotonic` so tests can put the wait on a clock of their own.
+_overload_clock = monotonic
+_overload_sleep = sleep
 _TRANSIENT_API_ERRORS = (
     anthropic.APIConnectionError,
     anthropic.RateLimitError,
@@ -135,12 +142,14 @@ class AnthropicProvider:
         (`request.direct`) or Bedrock is too busy for it now, unless the chat keeps to Bedrock
         (no `request.on_bedrock_busy`). The request is the same on both routes, its pictures
         inside it; only the client and the model's name differ."""
-        if not (_on_bedrock() and settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY):
+        if not _on_bedrock():
             return call(self._sdk())
+        if not (settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY):
+            return _waiting_out_overload(request, lambda: call(self._sdk()))
         if request.direct:
             return call(self._direct_sdk())
         if request.on_bedrock_busy is None:
-            return call(self._sdk())
+            return _waiting_out_overload(request, lambda: call(self._sdk()))
         try:
             return call(self._sdk())
         except Exception as busy:
@@ -208,7 +217,8 @@ class AnthropicProvider:
             return reply
 
         try:
-            reply = self._routed(request, summarize_on)
+            # One try by design: a summary is retried after a later run, never waited for.
+            reply = self._routed(replace(request, on_overload_wait=None), summarize_on)
         except (httpx2.TransportError, *_TRANSIENT_API_ERRORS) as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
@@ -633,6 +643,61 @@ def _overloaded(error: BaseException) -> bool:
             return True
         seen = seen.__cause__
     return False
+
+
+def _waiting_out_overload[Reply](request: TurnRequest, call: Callable[[], Reply]) -> Reply:
+    """`call`, and when Bedrock is still overloaded after its quick tries and the chat waits
+    it out (`request.on_overload_wait`), `call` again after growing waits, each with jitter,
+    or as long as Bedrock said to wait, until CLAUDE_OVERLOAD_WAIT_SECONDS have passed. Any
+    other error goes up at once; an overload that outlasts the wait goes up as it came."""
+    told = request.on_overload_wait
+    budget = settings.CLAUDE_OVERLOAD_WAIT_SECONDS
+    try:
+        return call()
+    except Exception as error:
+        if told is None or budget <= 0 or not _overloaded(error):
+            raise
+        busy = error
+    started = _overload_clock()
+    tries = 0
+    while (left := budget - (_overload_clock() - started)) > 0:
+        delay = _OVERLOAD_WAITS[min(tries, len(_OVERLOAD_WAITS) - 1)]
+        delay *= 1 + random.uniform(0, settings.RETRY_JITTER_SHARE)
+        said = _said_wait(busy)
+        if said is not None:
+            delay = max(delay, min(said, settings.LONGEST_RETRY_WAIT_SECONDS))
+        tries += 1
+        logger.warning(
+            "Bedrock is overloaded for Claude; asking again in %.0f s (try %d): %s",
+            min(delay, left),
+            tries,
+            busy,
+        )
+        _overload_sleep(min(delay, left))
+        try:
+            reply = call()
+        except Exception as error:
+            if not _overloaded(error):
+                told(_overload_clock() - started, False)
+                raise
+            busy = error
+            continue
+        told(_overload_clock() - started, True)
+        return reply
+    told(_overload_clock() - started, False)
+    raise busy
+
+
+def _said_wait(error: BaseException) -> float | None:
+    """How long Claude's route said to wait (Retry-After), on `error` or what caused it."""
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, OutsideServiceDown) and seen.retry_after is not None:
+            return seen.retry_after
+        if isinstance(seen, anthropic.APIStatusError):
+            return retry_after(seen.response.headers)
+        seen = seen.__cause__
+    return None
 
 
 def _picture_sources(request: TurnRequest, file_ids: Mapping[str, str]) -> dict[str, Any]:

@@ -146,3 +146,34 @@ def test_a_direct_chat_goes_back_to_bedrock_only_once_its_work_is_done(working: 
     elsewhere.refresh_from_db()
     assert session.claude_on_direct is (working != "nothing")
     assert elsewhere.claude_on_direct
+
+
+@pytest.mark.parametrize("owner", ["staff", "none"])
+def test_a_staff_chat_waits_out_an_overload_and_the_wait_is_recorded(owner: str) -> None:
+    staff = User.objects.create(username="julian", is_staff=True) if owner == "staff" else None
+    session = Session.objects.create(owner=staff)
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(session, "Make my ad.")
+
+    [asked] = claude.asked
+    assert asked.on_overload_wait is not None
+    asked.on_overload_wait(95.0, True)
+    asked.on_overload_wait(480.0, False)
+    [answered, gave_up] = notices.warnings_for(session)
+    assert answered["kind"] == gave_up["kind"] == notices.CLAUDE_BEDROCK_WAITED.name
+    assert "95 s" in answered["text"] and "answered" in answered["text"]
+    assert "480 s" in gave_up["text"] and "still overloaded" in gave_up["text"]
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_a_users_chat_never_waits_out_an_overload(settings: Settings, fallback: bool) -> None:
+    settings.CLAUDE_FALLBACK_TO_DIRECT = fallback
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(a_users_chat(), "Make my ad.")
+
+    [asked] = claude.asked
+    assert asked.on_overload_wait is None
