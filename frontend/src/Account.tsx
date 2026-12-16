@@ -32,9 +32,9 @@ function said(error: unknown): string {
 
 /** The page around the sign-in and invite forms: the logo and a card on the chat's warm
  * light, nothing else of the app. */
-function Gate({ children }: { children: ReactNode }) {
+function Gate({ children, area }: { children: ReactNode; area?: string }) {
   return (
-    <main className="gate">
+    <main className="gate" data-area={area}>
       <div className="gate-card">
         <span className="brand-mark gate-mark" aria-hidden>
           <SparkIcon size={18} />
@@ -190,14 +190,14 @@ export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => v
 
   if (forgot) {
     return (
-      <Gate>
+      <Gate area="Sign-in page">
         <ForgotPassword typed={email.trim()} onBack={() => setForgot(false)} />
       </Gate>
     );
   }
 
   return (
-    <Gate>
+    <Gate area="Sign-in page">
       <h1 className="gate-title">AdForge</h1>
       <p className="gate-lead">Turn your product page into a video ad.</p>
       <form className="gate-form" onSubmit={submit}>

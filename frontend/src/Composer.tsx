@@ -243,6 +243,7 @@ export function Composer({
     <form
       className={`composer${dragging ? " drop-target" : ""}`}
       aria-label="Message box"
+      data-area="Message box"
       onSubmit={submit}
       onDragEnter={(event) => {
         if (!dragsFiles(event)) return;

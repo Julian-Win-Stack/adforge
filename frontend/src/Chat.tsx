@@ -951,7 +951,7 @@ export function Chat({
   };
 
   const chat = (
-    <section className="chat">
+    <section className="chat" data-area="Chat">
       <header className="chat-top">
         {!sidebarOpen && (
           <button className="icon-button tap-area" onClick={onShowSidebar} aria-label="Show chats">

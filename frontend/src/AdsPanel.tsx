@@ -90,6 +90,7 @@ export function AdsPanel({
       id={id}
       className={`results-panel${drag ? " dragging" : ""}`}
       aria-label="Your ads"
+      data-area="Your ads panel"
       style={drag ? ({ "--results-panel-drag": `${drag.by}px` } as CSSProperties) : undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && isNarrow()) onClose();
@@ -413,7 +414,11 @@ function AdView({
         </div>
       )}
       {card ? (
-        <div className="panel-scene" key={`${work.ad}:${work.revision}:${card.scene}`}>
+        <div
+          className="panel-scene"
+          data-area="Scene panel"
+          key={`${work.ad}:${work.revision}:${card.scene}`}
+        >
           {showing && <SceneHead work={work} scene={card.scene} time={openedTime} noted={noted} />}
           <SceneCardView
             card={card}

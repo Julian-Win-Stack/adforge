@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { openSharedLink } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
+import { startSharedRecording } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
 
@@ -24,6 +25,9 @@ export function WatchPage({ code }: { code: string }) {
   const [video, setVideo] = useState<string | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
 
+  // Plays and downloads of a shared link are recorded for the link's owner (spec #1766).
+  useEffect(() => startSharedRecording(code), [code]);
+
   useEffect(() => {
     document.title = "Shared video";
     let stale = false;
@@ -40,7 +44,7 @@ export function WatchPage({ code }: { code: string }) {
   }, [code]);
 
   return (
-    <main className="gate watch-page">
+    <main className="gate watch-page" data-area="Shared video page">
       {failed ? (
         <p className="watch-said" role="alert">
           Couldn't open the video. Reload the page to try again.

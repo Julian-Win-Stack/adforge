@@ -1,0 +1,570 @@
+/** The page's own record of what a shop owner does (spec #1766, "What the page records"):
+ * each visit, every click and tap, the first keystroke in a text box, calls that failed,
+ * video plays and how far, downloads, and the founding offer coming on screen. Page-wide
+ * listeners do it all, so the app's pieces only name their regions (`data-area`).
+ *
+ * It runs only for an account the server says to record (`records_activity`), and on a
+ * shared video's page for its plays and downloads. Nothing typed is ever read: a text box
+ * gives only its label. Any failure in here is swallowed, so the app works as before.
+ *
+ * The address holds none of the words privacy blockers match (see the spec's Write API). */
+
+import { onCallFailed } from "./api";
+
+type Row = Record<string, unknown> & { kind: string };
+type Queued = { row: Row; at: number };
+
+/** Most rows one call carries (the server takes no more), and most kept after failed sends. */
+const PER_CALL = 200;
+const KEPT = 500;
+const FLUSH_MS = 5_000;
+const PING_MS = 30_000;
+const TYPING_QUIET_MS = 60_000;
+const NAME_LIMIT = 80;
+const SAID_LIMIT = 200;
+
+const CONTROLS = [
+  "button",
+  "a[href]",
+  "input",
+  "select",
+  "textarea",
+  "label",
+  "summary",
+  ...["button", "link", "menuitem", "tab", "checkbox", "radio", "switch", "option"].map(
+    (role) => `[role="${role}"]`,
+  ),
+].join(",");
+
+/** Input types that take typed words: a press or a keystroke in one gives only its label. */
+const TYPED = new Set([
+  "",
+  "text",
+  "search",
+  "email",
+  "url",
+  "tel",
+  "password",
+  "number",
+  "date",
+  "time",
+  "datetime-local",
+  "month",
+  "week",
+]);
+
+/** One recording: the app's (with visits and clicks), or a shared video page's. */
+type Recording = {
+  address: string;
+  /** The app's recording pings and sends visits; a shared page sends only plays and downloads. */
+  app: boolean;
+  page: string;
+  queue: Queued[];
+  timer: ReturnType<typeof setTimeout> | null;
+  sending: boolean;
+  /** A call with `visible: false` went out and the tab has not come back since. */
+  away: boolean;
+  stops: (() => void)[];
+};
+
+let recording: Recording | null = null;
+/** The open chat, kept even while nothing records so a recording starts knowing it. */
+let openChat: string | null = null;
+let replay: string | null = null;
+/** Offer boxes already reported this page load: `where` and chat. */
+const offersSeen = new Set<string>();
+
+function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      work(...args);
+    } catch {
+      // Recording never breaks the app.
+    }
+  };
+}
+
+function cut(words: string | null | undefined, limit: number): string {
+  return (words ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function pageId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+function visible(): boolean {
+  return document.visibilityState !== "hidden";
+}
+
+function csrfToken(): string | null {
+  for (const part of document.cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === "csrftoken") return decodeURIComponent(value.join("="));
+  }
+  return null;
+}
+
+/** Puts a row in the queue, sent within 5 s. A play's later report takes the place of its
+ * earlier one still waiting. */
+function queue(row: Row, at = Date.now()) {
+  const now = recording;
+  if (!now) return;
+  const fields = { ...row, session: row.session ?? openChat };
+  if (row.kind === "play") {
+    const earlier = now.queue.findIndex(
+      (one) => one.row.kind === "play" && one.row.play === row.play,
+    );
+    if (earlier >= 0) now.queue.splice(earlier, 1);
+  }
+  // A row known late (a failed call's words) goes in at its own time.
+  let place = now.queue.length;
+  while (place > 0 && now.queue[place - 1].at > at) place -= 1;
+  now.queue.splice(place, 0, { row: fields, at });
+  if (now.queue.length > KEPT) now.queue.splice(0, now.queue.length - KEPT);
+  now.timer ??= setTimeout(
+    swallow(() => {
+      if (recording !== now) return;
+      now.timer = null;
+      if (visible()) void send(now, true);
+    }),
+    FLUSH_MS,
+  );
+}
+
+/** One call: a ping that the page is open (or, with `shown` false, that it was hidden), with
+ * the waiting rows. Rows of a call that fails wait for the next. */
+async function send(now: Recording, shown: boolean, keepalive = false) {
+  if (now.sending && !keepalive) return;
+  if (!now.app && now.queue.length === 0) return;
+  const taken = now.queue.splice(0, PER_CALL);
+  const sentAt = Date.now();
+  const body: Record<string, unknown> = {
+    page: now.page,
+    visible: shown,
+    width: window.innerWidth,
+    session: openChat,
+    rows: taken.map(({ row, at }) => ({ ...row, ago_ms: Math.max(0, sentAt - at) })),
+  };
+  if (replay !== null) body.replay = replay;
+  const token = csrfToken();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token !== null) headers["X-CSRFToken"] = token;
+  now.sending = true;
+  let ok = false;
+  try {
+    const response = await fetch(now.address, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      keepalive,
+    });
+    ok = response.ok;
+  } catch {
+    // Not sent: its rows wait for the next call.
+  } finally {
+    now.sending = false;
+  }
+  if (!ok) {
+    now.queue.unshift(...taken);
+    if (now.queue.length > KEPT) now.queue.splice(0, now.queue.length - KEPT);
+  } else if (now.queue.length > 0 && recording === now && visible()) {
+    void send(now, true);
+  }
+}
+
+// --- What a press landed on -------------------------------------------------------------
+
+function typedBox(element: Element): boolean {
+  if (element instanceof HTMLTextAreaElement) return true;
+  if (element instanceof HTMLInputElement) return TYPED.has(element.type);
+  return element instanceof HTMLElement && element.isContentEditable;
+}
+
+/** A text box's label: never what is in it. */
+function boxLabel(element: Element): string {
+  const aria = element.getAttribute("aria-label");
+  if (aria) return aria;
+  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+    const label = element.labels?.[0];
+    if (label) return labelWords(label);
+    if (element.placeholder) return element.placeholder;
+  }
+  if (element instanceof HTMLSelectElement) {
+    const label = element.labels?.[0];
+    if (label) return labelWords(label);
+  }
+  return element.getAttribute("title") ?? "";
+}
+
+/** A label's own words, leaving out any box inside it. */
+function labelWords(label: HTMLLabelElement): string {
+  const copy = label.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("input, textarea, select").forEach((box) => box.remove());
+  return copy.textContent ?? "";
+}
+
+function controlName(control: Element): string {
+  if (typedBox(control) || control instanceof HTMLSelectElement) return boxLabel(control);
+  if (control instanceof HTMLInputElement) {
+    if (control.type === "file") return boxLabel(control);
+    if (["button", "submit", "reset"].includes(control.type)) {
+      return control.getAttribute("aria-label") || control.value;
+    }
+    return boxLabel(control);
+  }
+  if (control instanceof HTMLLabelElement) {
+    return control.getAttribute("aria-label") || labelWords(control);
+  }
+  return (
+    control.getAttribute("aria-label") ||
+    cut(control.textContent, NAME_LIMIT) ||
+    control.getAttribute("title") ||
+    ""
+  );
+}
+
+function controlRole(control: Element): string {
+  const role = control.getAttribute("role");
+  if (role) return role;
+  if (control instanceof HTMLInputElement) {
+    if (["button", "submit", "reset", "image"].includes(control.type)) return "button";
+    if (["checkbox", "radio", "file", "range", "color"].includes(control.type)) {
+      return control.type;
+    }
+    return "textbox";
+  }
+  if (control instanceof HTMLTextAreaElement) return "textbox";
+  if (control instanceof HTMLSelectElement) return "select";
+  if (control instanceof HTMLAnchorElement) return "link";
+  return control.tagName.toLowerCase();
+}
+
+/** The region a press landed in: its `data-area`, or a dialog's title. */
+function areaOf(element: Element): string {
+  const region = element.closest(
+    '[data-area], dialog, [role="dialog"], [role="alertdialog"], [role="menu"]',
+  );
+  if (!region) return "";
+  const named = region.getAttribute("data-area");
+  if (named) return named;
+  const label = region.getAttribute("aria-label");
+  if (label) return label;
+  const by = region.getAttribute("aria-labelledby");
+  const title = by ? document.getElementById(by) : region.querySelector("h1, h2, h3");
+  return title?.textContent ?? "";
+}
+
+/** The words of the pressed element itself: its own text, or all of it when that is short,
+ * so a press on a wide region doesn't name everything in it. */
+function ownWords(element: Element): string {
+  const own = [...element.childNodes]
+    .filter((node) => node.nodeType === Node.TEXT_NODE)
+    .map((node) => node.textContent)
+    .join(" ");
+  if (own.trim()) return own;
+  const all = cut(element.textContent, NAME_LIMIT + 1);
+  return all.length <= NAME_LIMIT ? all : "";
+}
+
+const onClick = swallow((event: MouseEvent) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const area = cut(areaOf(target), NAME_LIMIT);
+  if (target instanceof HTMLVideoElement) {
+    queue({ kind: "click", name: "video", role: "video", area, control: false });
+    return;
+  }
+  const control = target.closest(CONTROLS);
+  if (!control) {
+    const own = typedBox(target) ? "" : ownWords(target);
+    queue({ kind: "click", name: cut(own, NAME_LIMIT), role: "", area, control: false });
+    return;
+  }
+  const row: Row = {
+    kind: "click",
+    name: cut(controlName(control), NAME_LIMIT),
+    role: controlRole(control),
+    area,
+    control: true,
+  };
+  if (control instanceof HTMLAnchorElement && control.hasAttribute("download")) {
+    row.download = control.getAttribute("href") ?? "";
+  }
+  queue(row);
+});
+
+// --- Typing --------------------------------------------------------------------------------
+
+const lastKey = new WeakMap<Element, number>();
+
+const onInput = swallow((event: Event) => {
+  const box = event.target;
+  if (!(box instanceof Element) || !typedBox(box)) return;
+  const now = Date.now();
+  const before = lastKey.get(box);
+  lastKey.set(box, now);
+  if (before !== undefined && now - before < TYPING_QUIET_MS) return;
+  queue({
+    kind: "typing",
+    name: cut(boxLabel(box), NAME_LIMIT),
+    area: cut(areaOf(box), NAME_LIMIT),
+  });
+});
+
+// --- Plays ---------------------------------------------------------------------------------
+
+type Play = { id: string; video: string; furthest: number };
+const plays = new Map<HTMLVideoElement, Play>();
+
+/** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). */
+function ownVideo(video: HTMLVideoElement): string | null {
+  const raw = video.currentSrc || video.getAttribute("src") || video.querySelector("source")?.src;
+  if (!raw) return null;
+  let path = raw;
+  try {
+    const url = new URL(raw, window.location.href);
+    if (url.origin === window.location.origin) path = url.pathname;
+  } catch {
+    // Kept as written.
+  }
+  return path.startsWith("/media/") || path.startsWith("/shared/") ? path : null;
+}
+
+function seconds(value: number): number | null {
+  return Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
+}
+
+function reportPlay(video: HTMLVideoElement, play: Play, ended: boolean) {
+  play.furthest = Math.max(play.furthest, video.currentTime || 0);
+  queue({
+    kind: "play",
+    play: play.id,
+    video: play.video,
+    furthest: seconds(ended && Number.isFinite(video.duration) ? video.duration : play.furthest),
+    length: seconds(video.duration),
+    ended,
+  });
+}
+
+const onMedia = swallow((event: Event) => {
+  const video = event.target;
+  if (!(video instanceof HTMLVideoElement)) return;
+  let play = plays.get(video);
+  if (event.type === "timeupdate") {
+    if (play) play.furthest = Math.max(play.furthest, video.currentTime || 0);
+    return;
+  }
+  if (event.type === "play") {
+    if (play) return;
+    const address = ownVideo(video);
+    if (address === null) return;
+    play = { id: pageId(), video: address, furthest: video.currentTime || 0 };
+    plays.set(video, play);
+    reportPlay(video, play, false);
+    return;
+  }
+  if (!play) return;
+  reportPlay(video, play, event.type === "ended");
+  if (event.type === "ended") plays.delete(video);
+});
+
+/** Reports how far each play still going has reached, before the tab goes. */
+function reportPlaysGoing() {
+  plays.forEach((play, video) => reportPlay(video, play, false));
+}
+
+// --- Failed calls ----------------------------------------------------------------------------
+
+function reportFailedCall(method: string, url: string, response: Response | null) {
+  const path = url.split(/[?#]/)[0];
+  const status = response?.status ?? 0;
+  if (status === 401 && path === "/api/auth/me/") return;
+  const at = Date.now();
+  const row: Row = { kind: "failed_call", method: method.toUpperCase(), path, status, said: "" };
+  const now = recording;
+  const put = () => {
+    if (recording === now) queue(row, at);
+  };
+  if (!response) {
+    put();
+    return;
+  }
+  response
+    .clone()
+    .json()
+    .then(
+      (answer: { detail?: unknown }) => {
+        if (typeof answer?.detail === "string") row.said = cut(answer.detail, SAID_LIMIT);
+      },
+      () => undefined,
+    )
+    .finally(swallow(put));
+}
+
+// --- Starting and stopping -------------------------------------------------------------------
+
+function listen<K extends keyof DocumentEventMap>(
+  now: Recording,
+  kind: K,
+  handler: (event: DocumentEventMap[K]) => void,
+  capture = true,
+) {
+  document.addEventListener(kind, handler, capture);
+  now.stops.push(() => document.removeEventListener(kind, handler, capture));
+}
+
+function begin(address: string, app: boolean): Recording {
+  stopRecording();
+  const now: Recording = {
+    address,
+    app,
+    page: pageId(),
+    queue: [],
+    timer: null,
+    sending: false,
+    away: false,
+    stops: [],
+  };
+  recording = now;
+  for (const kind of ["play", "pause", "ended", "timeupdate"] as const) {
+    listen(now, kind, onMedia);
+  }
+  const hidden = swallow(() => {
+    if (now.away) return;
+    now.away = true;
+    reportPlaysGoing();
+    if (now.timer !== null) clearTimeout(now.timer);
+    now.timer = null;
+    void send(now, false, true);
+  });
+  listen(
+    now,
+    "visibilitychange",
+    swallow(() => {
+      if (visible()) {
+        now.away = false;
+        void send(now, true);
+      } else {
+        hidden();
+      }
+    }),
+    false,
+  );
+  window.addEventListener("pagehide", hidden);
+  now.stops.push(() => window.removeEventListener("pagehide", hidden));
+  return now;
+}
+
+/** Starts recording the app for an account the server says to record. Returns a way to stop. */
+export function startRecording(): () => void {
+  try {
+    const now = begin("/api/seen/", true);
+    listen(now, "click", onClick);
+    listen(now, "input", onInput);
+    now.stops.push(onCallFailed(swallow(reportFailedCall)));
+    const ping = setInterval(
+      swallow(() => {
+        if (recording === now && visible()) void send(now, true);
+      }),
+      PING_MS,
+    );
+    now.stops.push(() => clearInterval(ping));
+    if (openChat !== null) queue({ kind: "chat_shown", session: openChat });
+    if (visible()) void send(now, true);
+    else now.away = true;
+    return () => stopIf(now);
+  } catch {
+    return () => undefined;
+  }
+}
+
+/** Starts recording plays and downloads on a shared video's page. Returns a way to stop. */
+export function startSharedRecording(token: string): () => void {
+  try {
+    const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, false);
+    listen(
+      now,
+      "click",
+      swallow((event: MouseEvent) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const link = target.closest("a[download]");
+        if (!link) return;
+        queue({
+          kind: "click",
+          name: cut(controlName(link), NAME_LIMIT),
+          role: "link",
+          area: cut(areaOf(link), NAME_LIMIT),
+          control: true,
+          download: link.getAttribute("href") ?? "",
+        });
+      }),
+    );
+    return () => stopIf(now);
+  } catch {
+    return () => undefined;
+  }
+}
+
+function stopIf(now: Recording) {
+  if (recording === now) stopRecording();
+}
+
+function stopRecording() {
+  const now = recording;
+  if (!now) return;
+  recording = null;
+  if (now.timer !== null) clearTimeout(now.timer);
+  now.stops.forEach((stop) => {
+    try {
+      stop();
+    } catch {
+      // Recording never breaks the app.
+    }
+  });
+  plays.clear();
+}
+
+/** The chat now open (null for none). A change, and the open chat when recording starts,
+ * makes a `chat_shown` row. */
+export function showChat(sessionId: string | null) {
+  try {
+    if (sessionId === openChat) return;
+    openChat = sessionId;
+    if (sessionId !== null) queue({ kind: "chat_shown", session: sessionId });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
+/** The address of this visit's screen replay (ticket #1772), sent as `replay` in every call
+ * from now on; null leaves it out again. */
+export function setReplay(address: string | null) {
+  replay = address;
+}
+
+/** The founding offer's box was at least half on screen, in the out-of-ads stop or in the
+ * usage meter's popup: once per page load per place per chat. */
+export function offerSeen(where: "stop" | "meter") {
+  try {
+    if (!recording?.app) return;
+    const key = `${where}:${openChat ?? ""}`;
+    if (offersSeen.has(key)) return;
+    offersSeen.add(key);
+    queue({ kind: "offer_seen", where });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
+/** Forgets everything this page load knew, for tests. */
+export function forgetForTests() {
+  stopRecording();
+  openChat = null;
+  replay = null;
+  offersSeen.clear();
+}

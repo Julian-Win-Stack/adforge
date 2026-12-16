@@ -64,6 +64,7 @@ export function LimitStop({ limit, children }: { limit: FreeAdsLimit; children?:
           termsUrl={offer.terms_url}
           onPress={openOfferPage ? () => void openOfferNow(offer.kind) : undefined}
           busy={asking}
+          seenAs="stop"
         />
         {children}
         {problem && <p className="limit-stop-problem">{problem}</p>}

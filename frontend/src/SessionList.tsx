@@ -547,6 +547,7 @@ export function SessionList({
     <nav
       id="session-sidebar"
       aria-label="Chats"
+      data-area="Chat list"
       className="sidebar"
       // A drag over no place to drop it (dragover fires all the time a drag goes on)
       // takes the highlight off; so does one leaving the sidebar.

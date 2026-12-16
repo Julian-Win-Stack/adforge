@@ -232,7 +232,12 @@ export function PagePanel({
   }
 
   return (
-    <section className="page-panel" aria-label="Paste your product page" onPaste={onPaste}>
+    <section
+      className="page-panel"
+      aria-label="Paste your product page"
+      data-area="Page panel"
+      onPaste={onPaste}
+    >
       <header className="page-panel-head">
         <div>
           <p className="page-panel-title">Paste your product page</p>

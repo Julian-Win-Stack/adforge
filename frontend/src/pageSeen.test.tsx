@@ -1,0 +1,581 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { apiFetch } from "./api";
+import { App } from "./App";
+import { DownloadVideo } from "./DownloadVideo";
+import { OfferBox } from "./OfferBox";
+import {
+  forgetForTests,
+  setReplay,
+  showChat,
+  startRecording,
+  startSharedRecording,
+} from "./pageSeen";
+
+// The page's own record of what a shop owner does (spec #1766, ticket #1769).
+
+type Sent = { url: string; body: SeenBody; keepalive?: boolean };
+type SeenBody = {
+  page: string;
+  visible: boolean;
+  width: number;
+  session: string | null;
+  replay?: string;
+  rows: Record<string, unknown>[];
+};
+
+let stop: (() => void) | null = null;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  stop?.();
+  stop = null;
+  forgetForTests();
+  cleanup();
+  setVisibility("visible");
+  window.history.replaceState(null, "", "/");
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** A server that answers every call; it keeps the recording calls it got. */
+function serve({ fail = () => false }: { fail?: () => boolean } = {}) {
+  const sent: Sent[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/seen/")) {
+      if (fail()) return new Response("", { status: 502 });
+      sent.push({
+        url,
+        body: JSON.parse(init!.body as string) as SeenBody,
+        keepalive: init?.keepalive,
+      });
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({});
+  });
+  return sent;
+}
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+}
+
+const rows = (sent: Sent[]) => sent.flatMap((call) => call.body.rows);
+
+/** Lets the queued rows go out: the 5 s flush, and the fake server's answer. */
+async function flush() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+}
+
+test("a click on a button sends its name, role and area", async () => {
+  const sent = serve();
+  render(
+    <section data-area="Your ads panel">
+      <button type="button" aria-label="Close panel">
+        x
+      </button>
+    </section>,
+  );
+  stop = startRecording();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({
+      kind: "click",
+      name: "Close panel",
+      role: "button",
+      area: "Your ads panel",
+      control: true,
+    }),
+  ]);
+  expect(sent[0].url).toBe("/api/seen/");
+});
+
+test("a press on plain words sends them with control false", async () => {
+  const sent = serve();
+  render(
+    <section data-area="Chat">
+      <p>Sisters with matching knot rings</p>
+    </section>,
+  );
+  stop = startRecording();
+
+  fireEvent.click(screen.getByText("Sisters with matching knot rings"));
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({
+      kind: "click",
+      name: "Sisters with matching knot rings",
+      role: "",
+      area: "Chat",
+      control: false,
+    }),
+  ]);
+});
+
+test("a press inside a dialog names the dialog by its title", async () => {
+  const sent = serve();
+  render(
+    <div role="dialog" aria-labelledby="pricing-title">
+      <h2 id="pricing-title">Pricing</h2>
+      <button type="button">Save my card</button>
+    </div>,
+  );
+  stop = startRecording();
+
+  fireEvent.click(screen.getByText("Save my card"));
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({ name: "Save my card", role: "button", area: "Pricing" }),
+  ]);
+});
+
+test("typing sends one row with the box's label, and never a typed character", async () => {
+  const sent = serve();
+  render(
+    <form data-area="Message box">
+      <textarea aria-label="Message" />
+      <label>
+        Password
+        <input type="password" />
+      </label>
+    </form>,
+  );
+  stop = startRecording();
+  const message = screen.getByRole("textbox", { name: "Message" });
+  const password = screen.getByLabelText("Password");
+
+  for (const text of ["Q", "Qz", "Qzx"]) fireEvent.input(message, { target: { value: text } });
+  fireEvent.click(message);
+  for (const text of ["W", "Wj"]) fireEvent.input(password, { target: { value: text } });
+  fireEvent.click(password);
+  await flush();
+
+  const typed = rows(sent).filter((row) => row.kind === "typing");
+  expect(typed).toEqual([
+    expect.objectContaining({ name: "Message", area: "Message box" }),
+    expect.objectContaining({ name: "Password", area: "Message box" }),
+  ]);
+  const everything = JSON.stringify(sent.map((call) => call.body));
+  expect(everything).not.toMatch(/Qz|Wj|"Q"|"W"/);
+  expect(rows(sent).filter((row) => row.kind === "click")).toEqual([
+    expect.objectContaining({ name: "Message", role: "textbox" }),
+    expect.objectContaining({ name: "Password", role: "textbox" }),
+  ]);
+});
+
+test("typing again in the same box after a minute's quiet sends another row", async () => {
+  const sent = serve();
+  render(<input aria-label="Product link" />);
+  stop = startRecording();
+  const box = screen.getByRole("textbox");
+
+  fireEvent.input(box, { target: { value: "h" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(59_000);
+  });
+  fireEvent.input(box, { target: { value: "ht" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  fireEvent.input(box, { target: { value: "htt" } });
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "typing")).toHaveLength(2);
+});
+
+test("a failed apiFetch call sends a failed_call with the server's words", async () => {
+  const sent: Sent[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/seen/") {
+      sent.push({ url, body: JSON.parse(init!.body as string) as SeenBody });
+      return new Response(null, { status: 204 });
+    }
+    if (url.startsWith("/api/sessions/chat-1/messages/")) {
+      return Response.json({ detail: "The agent is still working." }, { status: 409 });
+    }
+    throw new TypeError("Failed to fetch");
+  });
+  stop = startRecording();
+
+  await apiFetch("/api/sessions/chat-1/messages/?after=3", { method: "POST", body: "{}" });
+  vi.advanceTimersByTime(10);
+  await expect(apiFetch("/api/sessions/")).rejects.toThrow();
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({
+      kind: "failed_call",
+      method: "POST",
+      path: "/api/sessions/chat-1/messages/",
+      status: 409,
+      said: "The agent is still working.",
+    }),
+    expect.objectContaining({
+      kind: "failed_call",
+      method: "GET",
+      path: "/api/sessions/",
+      status: 0,
+    }),
+  ]);
+});
+
+/** A video whose time and length the test sets, as jsdom plays nothing. */
+function fakeVideo(video: HTMLVideoElement, length: number) {
+  let time = 0;
+  Object.defineProperty(video, "duration", { configurable: true, get: () => length });
+  Object.defineProperty(video, "currentTime", {
+    configurable: true,
+    get: () => time,
+    set: (value: number) => (time = value),
+  });
+  return (at: number, event?: string) => {
+    time = at;
+    fireEvent(video, new Event(event ?? "timeupdate"));
+  };
+}
+
+test("play, pause and ended send one play id with the furthest second", async () => {
+  const sent = serve();
+  render(<video aria-label="Ad" src="/media/sessions/s1/ad.mp4" />);
+  stop = startRecording();
+  const at = fakeVideo(screen.getByLabelText("Ad"), 19);
+
+  at(0, "play");
+  await flush();
+  at(8.2);
+  at(3, "pause");
+  await flush();
+  at(3, "play");
+  at(19, "ended");
+  await flush();
+
+  const played = rows(sent).filter((row) => row.kind === "play");
+  expect(new Set(played.map((row) => row.play)).size).toBe(1);
+  expect(played[0]).toMatchObject({
+    video: "/media/sessions/s1/ad.mp4",
+    furthest: 0,
+    length: 19,
+    ended: false,
+  });
+  expect(played.at(-1)).toMatchObject({ furthest: 19, ended: true });
+  expect(played.some((row) => row.furthest === 8.2 && row.ended === false)).toBe(true);
+});
+
+test("a video from anywhere else, or one that never plays, makes no play row", async () => {
+  const sent = serve();
+  render(
+    <>
+      <video aria-label="Elsewhere" src="https://example.com/clip.mp4" />
+      <video aria-label="Thumbnail" src="/media/sessions/s1/ad.mp4" muted />
+    </>,
+  );
+  stop = startRecording();
+
+  fireEvent(screen.getByLabelText("Elsewhere"), new Event("play"));
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "play")).toEqual([]);
+});
+
+test("the download link's click carries its address", async () => {
+  const sent = serve();
+  render(
+    <section data-area="Your ads panel">
+      <DownloadVideo url="/media/sessions/s1/ad.mp4" early={false} />
+    </section>,
+  );
+  stop = startRecording();
+
+  const link = screen.getByText("Download");
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({
+      kind: "click",
+      name: "Download",
+      role: "link",
+      area: "Your ads panel",
+      download: "/media/sessions/s1/ad.mp4",
+    }),
+  ]);
+});
+
+/** An IntersectionObserver the test drives: `show(ratio)` tells every watcher. */
+function fakeScreen() {
+  const watchers: { report: IntersectionObserverCallback; elements: Element[] }[] = [];
+  class Watcher {
+    elements: Element[] = [];
+    constructor(readonly report: IntersectionObserverCallback) {
+      watchers.push(this);
+    }
+    observe(element: Element) {
+      this.elements.push(element);
+    }
+    disconnect() {
+      this.elements = [];
+    }
+  }
+  vi.stubGlobal("IntersectionObserver", Watcher);
+  return (ratio: number) =>
+    act(() => {
+      for (const watcher of watchers) {
+        watcher.report(
+          watcher.elements.map(
+            (target) => ({ target, isIntersecting: ratio > 0, intersectionRatio: ratio }) as never,
+          ),
+          watcher as never,
+        );
+      }
+    });
+}
+
+const offer = {
+  lines: ["Founding offer", "Ten ads|a month"],
+  button: "Save my card",
+  smallPrint: "",
+  termsUrl: "/terms",
+};
+
+test("the offer box half on screen sends offer_seen once per place and chat", async () => {
+  const sent = serve();
+  const show = fakeScreen();
+  render(<OfferBox {...offer} seenAs="stop" />);
+  showChat("chat-1");
+  stop = startRecording();
+
+  show(0.2);
+  show(0.6);
+  show(1);
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "offer_seen")).toEqual([
+    expect.objectContaining({ where: "stop", session: "chat-1" }),
+  ]);
+});
+
+test("the Offer page's preview of the offer sends no offer_seen", async () => {
+  const sent = serve();
+  const show = fakeScreen();
+  render(<OfferBox {...offer} />);
+  stop = startRecording();
+
+  show(1);
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "offer_seen")).toEqual([]);
+});
+
+test("a chat shown at load and each change of chat send chat_shown", async () => {
+  const sent = serve();
+  showChat("chat-1");
+  stop = startRecording();
+  showChat("chat-1");
+  showChat("chat-2");
+  showChat(null);
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "chat_shown")).toEqual([
+    expect.objectContaining({ session: "chat-1" }),
+    expect.objectContaining({ session: "chat-2" }),
+  ]);
+  expect(sent[0].body).toMatchObject({ visible: true, session: "chat-1" });
+});
+
+test("the page pings every 30 s while visible, and ago_ms says how long ago a row was", async () => {
+  const sent = serve();
+  render(<button type="button">Pause</button>);
+  stop = startRecording();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(sent).toHaveLength(1);
+
+  fireEvent.click(screen.getByText("Pause"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(sent).toHaveLength(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4000);
+  });
+  expect(sent).toHaveLength(2);
+  expect(sent[1].body.rows[0].ago_ms).toBe(5000);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(sent.length).toBe(3);
+  expect(sent[2].body).toMatchObject({ visible: true, rows: [] });
+});
+
+test("hiding the tab sends visible false at once, and nothing after until it comes back", async () => {
+  const sent = serve();
+  render(<button type="button">Pause</button>);
+  stop = startRecording();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(screen.getByText("Pause"));
+
+  setVisibility("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  fireEvent(window, new Event("pagehide"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(sent).toHaveLength(2);
+  expect(sent[1].body.visible).toBe(false);
+  expect(sent[1].keepalive).toBe(true);
+  expect(sent[1].body.rows).toEqual([expect.objectContaining({ name: "Pause" })]);
+
+  fireEvent.click(screen.getByText("Pause"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(120_000);
+  });
+  expect(sent).toHaveLength(2);
+
+  setVisibility("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(sent).toHaveLength(3);
+  expect(sent[2].body).toMatchObject({
+    visible: true,
+    rows: [expect.objectContaining({ name: "Pause" })],
+  });
+});
+
+test("a play still going is reported with how far it got when the tab is hidden", async () => {
+  const sent = serve();
+  render(<video aria-label="Ad" src="/media/sessions/s1/ad.mp4" />);
+  stop = startRecording();
+  const at = fakeVideo(screen.getByLabelText("Ad"), 19);
+  at(0, "play");
+  at(6.5);
+
+  setVisibility("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  expect(sent.at(-1)!.body.rows).toEqual([
+    expect.objectContaining({ kind: "play", furthest: 6.5, ended: false }),
+  ]);
+});
+
+test("a failed send keeps its rows for the next", async () => {
+  let failing = true;
+  const sent = serve({ fail: () => failing });
+  render(<button type="button">Pause</button>);
+  stop = startRecording();
+  fireEvent.click(screen.getByText("Pause"));
+  await flush();
+  expect(sent).toEqual([]);
+
+  failing = false;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(rows(sent)).toEqual([expect.objectContaining({ name: "Pause" })]);
+});
+
+test("the replay address, once set, rides on every call", async () => {
+  const sent = serve();
+  stop = startRecording();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  setReplay("https://us.posthog.com/replay/abc");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+
+  expect(sent[0].body).not.toHaveProperty("replay");
+  expect(sent[1].body.replay).toBe("https://us.posthog.com/replay/abc");
+});
+
+test("a shared video's page sends only its plays and downloads, to the link's address", async () => {
+  const sent = serve();
+  render(
+    <main data-area="Shared video page">
+      <video aria-label="Shared video" src="/shared/code-1/video.mp4" />
+      <a href="/shared/code-1/video.mp4" download="video.mp4">
+        Download
+      </a>
+      <button type="button">Play</button>
+    </main>,
+  );
+  stop = startSharedRecording("code-1");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(sent).toEqual([]);
+
+  const link = screen.getByText("Download");
+  link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(screen.getByText("Play"));
+  fireEvent.input(document.body);
+  fakeVideo(screen.getByLabelText("Shared video"), 19)(0, "play");
+  fireEvent.click(link);
+  await flush();
+
+  expect(sent.map((call) => call.url)).toEqual(["/api/shared/code-1/seen/"]);
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({ kind: "play", video: "/shared/code-1/video.mp4" }),
+    expect.objectContaining({ kind: "click", download: "/shared/code-1/video.mp4" }),
+  ]);
+});
+
+/** The app opened with the server saying who is signed in. */
+function openApp(account: Record<string, unknown>) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    if (url === "/api/auth/me/") return Response.json(account);
+    if (url === "/api/auth/offer/" || url.startsWith("/api/sessions/?")) return Response.json({});
+    return Response.json([]);
+  });
+  render(<App />);
+  return asked;
+}
+
+test.each([
+  ["a shop the server says not to record", { is_staff: false, records_activity: false }],
+  ["staff", { is_staff: true, records_activity: true }],
+  ["an older server that doesn't say", { is_staff: false }],
+])("nothing is sent for %s", async (_who, account) => {
+  const asked = openApp({ email: "shop@example.com", ...account });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  fireEvent.click(document.body);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+
+  expect(asked).toContain("/api/auth/me/");
+  expect(asked.filter((url) => url.includes("/seen/"))).toEqual([]);
+});
+
+test("a shop the server says to record is recorded from the app's first load", async () => {
+  const asked = openApp({ email: "shop@example.com", is_staff: false, records_activity: true });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+
+  expect(asked).toContain("/api/seen/");
+});
