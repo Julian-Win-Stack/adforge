@@ -154,7 +154,7 @@ test("leaving the box saves at once", async () => {
 
 test("a failed save says so, and the next blur tries again", async () => {
   const calls = serve("", { failPuts: true });
-  render(<Harness />);
+  render(<Harness sessionId="chat-fail" />);
   const box = await screen.findByRole("textbox", { name: "My notes" });
   await act(async () => {});
 
@@ -195,4 +195,96 @@ test("a late load never rewrites what is being typed", async () => {
   });
 
   expect((box as HTMLTextAreaElement).value).toBe("typed first");
+});
+
+test("leaving the chat sends what is unsaved with keepalive", async () => {
+  const calls = serve();
+  const shown = render(<Harness />);
+  const box = await screen.findByRole("textbox", { name: "My notes" });
+  await act(async () => {});
+
+  fireEvent.change(box, { target: { value: "Typed then left" } });
+  shown.unmount();
+
+  await waitFor(() => expect(puts(calls)).toHaveLength(1));
+  expect(puts(calls)[0]).toMatchObject({ body: { text: "Typed then left" }, keepalive: true });
+});
+
+test("coming back before the last save is answered keeps the newer text", async () => {
+  const gets: string[] = [];
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      sent.push(JSON.parse(String(init.body)));
+      // The way-out save never answers; the one on coming back does.
+      return init.keepalive
+        ? new Promise<Response>(() => {})
+        : Promise.resolve(Response.json({ text: "", status: "", updated_at: null }));
+    }
+    gets.push(url);
+    return Promise.resolve(Response.json({ text: "older", status: "", updated_at: null }));
+  });
+  const first = render(<Harness sessionId="chat-race" />);
+  await act(async () => {});
+  fireEvent.change(screen.getByRole("textbox", { name: "My notes" }), {
+    target: { value: "newer" },
+  });
+  first.unmount();
+
+  render(<Harness sessionId="chat-race" />);
+  await act(async () => {});
+
+  expect((screen.getByRole("textbox", { name: "My notes" }) as HTMLTextAreaElement).value).toBe(
+    "newer",
+  );
+  expect(gets).toHaveLength(1);
+  await waitFor(() => expect(sent).toEqual([{ text: "newer" }, { text: "newer" }]));
+});
+
+/** A chat with a finished ad, so the Your ads pill shows, on a narrow screen. */
+function narrowChatWithAnAd() {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width") }));
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/notes/")) return Response.json({ text: "", status: "", updated_at: null });
+    if (url.includes("/messages/") && !/after=[1-9]/.test(url)) {
+      return Response.json([
+        {
+          seq: 1,
+          role: "agent",
+          level: "",
+          text: "Ad 1 is ready.",
+          created_at: "2026-12-15T10:00:00Z",
+          attachments: [
+            {
+              position: 1,
+              kind: "video",
+              url: "/media/ad-1.mp4",
+              scene: null,
+              ad: 1,
+              finished_ad: true,
+            },
+          ],
+          step: null,
+          suggested_note: null,
+        },
+      ]);
+    }
+    return Response.json([]);
+  });
+  chat(true);
+}
+
+test("on a narrow screen, opening the notes shuts the ads panel and the other way round", async () => {
+  narrowChatWithAnAd();
+  const ads = await screen.findByRole("button", { name: /Your ads/ });
+  fireEvent.click(ads);
+  expect(screen.getByRole("region", { name: "Your ads" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "My notes" }));
+  expect(screen.getByRole("region", { name: "My notes" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /Your ads/ }));
+  expect(screen.getByRole("region", { name: "Your ads" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "My notes" })).toBeNull();
 });

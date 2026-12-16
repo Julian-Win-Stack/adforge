@@ -5100,7 +5100,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   text-align: center;
 }
 
-/* The top bar's way back to the panel: "Your ads · 3". */
 /* Staff's fix status (#1749): meant to be seen, unlike the notes icon beside it. */
 .chat-fix-status {
   display: inline-flex;
@@ -5179,6 +5178,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--accent);
 }
 
+/* The top bar's way back to the panel: "Your ads · 3". */
 .results-panel-pill {
   margin-left: auto;
   flex-shrink: 0;
@@ -7668,6 +7668,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
      today, but narrow ones (many ads, many short scenes) stop at their neighbours too. */
   .results-panel-tabs {
     --tap-room-x: 1px;
+  }
+
+  /* The fix status, the notes icon and Your ads sit 8px apart. */
+  .chat-top {
+    --tap-room-x: 4px;
   }
 
   .scene-bar {

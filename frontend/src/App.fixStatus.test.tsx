@@ -121,3 +121,16 @@ test("a shop owner sees neither the pill nor the chips", async () => {
   expect(document.querySelector(".chat-fix-status")).toBeNull();
   expect(document.querySelector(".session-fix-status")).toBeNull();
 });
+
+test("No status clears it on the pill and the row", async () => {
+  const puts = serve({ cuff: "fixing" });
+  render(<App />);
+
+  await waitFor(() => row("Copper cuff"));
+  await userEvent.click(await pill());
+  await userEvent.click(screen.getByRole("menuitemradio", { name: "No status" }));
+
+  expect((await pill()).textContent).toBe("Set status");
+  expect(row("Copper cuff").querySelector(".session-fix-status")).toBeNull();
+  await waitFor(() => expect(puts).toEqual([{ status: "" }]));
+});

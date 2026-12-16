@@ -70,7 +70,7 @@ def test_a_hidden_chat_has_no_notes() -> None:
     assert signed_in_client(staff()).get(f"/api/sessions/{one.pk}/notes/").status_code == 404
 
 
-def test_a_note_needs_its_text_field() -> None:
+def test_a_save_with_neither_text_nor_status_is_refused() -> None:
     one = chat()
 
     answer = signed_in_client(staff()).put(f"/api/sessions/{one.pk}/notes/", {}, format="json")
@@ -204,3 +204,14 @@ def test_the_notes_list_carries_a_chat_with_only_a_status() -> None:
     assert [(row["name"], row["text"], row["status"]) for row in listed] == [
         ("Only status", "", "fixed")
     ]
+
+
+def test_a_blank_status_clears_it() -> None:
+    one = chat()
+    StaffNote.objects.create(session=one, text="clasp", status=StaffNote.Status.FIXED)
+    client = signed_in_client(staff())
+
+    answer = client.put(f"/api/sessions/{one.pk}/notes/", {"status": ""}, format="json").json()
+
+    assert (answer["text"], answer["status"]) == ("clasp", "")
+    assert client.get("/api/sessions/").json()[0]["fix_status"] is None

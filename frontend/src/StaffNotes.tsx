@@ -36,22 +36,36 @@ export type StaffNoteBox = {
   saveNow: () => void;
 };
 
+/** Text sent on the way out of a chat whose save hasn't been answered yet, by chat. Coming
+ * back to that chat before the answer starts from this text rather than the server's older
+ * one, and saves it again, so the older text can't win. */
+const unconfirmed = new Map<string, string>();
+
+/** The longest note the server keeps (chat/notes.py MOST_NOTE_CHARACTERS). */
+const MOST_NOTE_CHARACTERS = 100_000;
+
 /** One chat's staff note (#1749): loaded once when the chat opens, then saved about
  * `SAVE_AFTER_MS` after the last keystroke, at once on `saveNow`, and on the way out (the chat
  * closing or the page going away, with keepalive). Nothing the server answers ever rewrites
  * the box after the first load, and the first load never rewrites what was typed before it
  * came. Saves go one at a time, so an older text can't land after a newer one. */
 export function useStaffNote(sessionId: string | null): StaffNoteBox {
-  const [text, setText] = useState("");
+  // Text this chat was left with whose save hasn't been answered yet: it wins over the load.
+  const [left] = useState(() => (sessionId === null ? undefined : unconfirmed.get(sessionId)));
+  const [text, setText] = useState(left ?? "");
   const [state, setState] = useState<SaveState>("idle");
-  const latest = useRef("");
+  const latest = useRef(left ?? "");
   const saved = useRef("");
-  const typed = useRef(false);
+  const typed = useRef(left !== undefined);
   const timer = useRef<number | null>(null);
   const saving = useRef(false);
 
   useEffect(() => {
     if (sessionId === null) return;
+    if (left !== undefined) {
+      saveLeftText();
+      return;
+    }
     let live = true;
     getStaffNote(sessionId).then(
       (note) => {
@@ -65,7 +79,7 @@ export function useStaffNote(sessionId: string | null): StaffNoteBox {
     return () => {
       live = false;
     };
-  }, [sessionId]);
+  }, [sessionId, left]);
 
   function stopTimer() {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -81,6 +95,7 @@ export function useStaffNote(sessionId: string | null): StaffNoteBox {
     try {
       await saveStaffNote(sessionId, { text: sending });
       saved.current = sending;
+      if (unconfirmed.get(sessionId) === sending) unconfirmed.delete(sessionId);
       setState("saved");
     } catch {
       setState("failed");
@@ -92,13 +107,19 @@ export function useStaffNote(sessionId: string | null): StaffNoteBox {
     if (latest.current !== saved.current) await save();
   }
 
+  const saveLeftText = useEffectEvent(() => void save());
+
   /** On the way out: no waiting for an answer, so keepalive carries it. */
   const sendUnsaved = useEffectEvent(() => {
     stopTimer();
     if (sessionId === null || latest.current === saved.current) return;
     const sending = latest.current;
+    unconfirmed.set(sessionId, sending);
     saveStaffNote(sessionId, { text: sending }, { keepalive: true }).then(
-      () => (saved.current = sending),
+      () => {
+        saved.current = sending;
+        if (unconfirmed.get(sessionId) === sending) unconfirmed.delete(sessionId);
+      },
       () => {},
     );
   });
@@ -202,6 +223,7 @@ export function NotesPanel({
         className="notes-panel-box"
         aria-label="My notes"
         value={note.text}
+        maxLength={MOST_NOTE_CHARACTERS}
         onChange={(event) => note.change(event.target.value)}
         onBlur={note.saveNow}
       />
@@ -237,17 +259,31 @@ export function FixStatusPill({
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [failed, setFailed] = useState(false);
+  // The newest pick, and what the server last saved: a failed save puts back the saved status,
+  // and only when no newer pick came after it.
+  const picks = useRef(0);
+  const inFlight = useRef(0);
+  const savedStatus = useRef(status);
+  // The list can bring the chat's status after the pill shows: that is what the server holds.
+  useEffect(() => {
+    if (inFlight.current === 0) savedStatus.current = status;
+  }, [status]);
 
   async function pick(next: FixStatus | null) {
     if (next === status) return;
-    const was = status;
+    const mine = ++picks.current;
     setFailed(false);
     onChange(next);
+    inFlight.current += 1;
     try {
       await saveStaffNote(sessionId, { status: next ?? "" });
+      savedStatus.current = next;
     } catch {
-      onChange(was);
+      if (mine !== picks.current) return;
+      onChange(savedStatus.current);
       setFailed(true);
+    } finally {
+      inFlight.current -= 1;
     }
   }
 
