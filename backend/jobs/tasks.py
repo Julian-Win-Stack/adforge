@@ -1,8 +1,9 @@
 """Optional work that runs after it is committed: the Product's page branding, and the smaller
-copy of a video the shop owner sent."""
+copy of a video the shop owner sent. Also the nightly clean-up of old clip snapshots."""
 
 import asyncio
 import io
+import logging
 from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
@@ -20,9 +21,11 @@ from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Message, Session
 
-from . import branding_browser, notices, owner_video_shrink, page, page_branding
+from . import branding_browser, clip_judge, notices, owner_video_shrink, page, page_branding
 from .models import Job, Product
 from .page_source import SavedPageMissing, current_source
+
+logger = logging.getLogger(__name__)
 
 _LOGO_SIDE = 640
 _STALE_BRANDING = timedelta(minutes=10)
@@ -232,3 +235,15 @@ def _logo_picture(content: bytes) -> tuple[bytes, list[str]]:
         if all(max(abs(a - b) for a, b in zip(rgb, other, strict=True)) >= 24 for other in colours):
             colours.append(rgb)
     return output.getvalue(), [f"#{r:02x}{g:02x}{b:02x}" for r, g, b in colours]
+
+
+@shared_task
+def delete_old_clip_snapshots() -> tuple[int, int]:
+    """Delete the clip snapshots (`clip_judge.SNAPSHOT_NAMES`) last changed more than
+    `clip_judge.SNAPSHOT_DAYS` ago, and nothing else; how many files and bytes went. Their
+    readers cut them again from the clip. Run every night by beat."""
+    count, size = file_store.delete_old(
+        clip_judge.SNAPSHOT_NAMES, timezone.now() - timedelta(days=clip_judge.SNAPSHOT_DAYS)
+    )
+    logger.info("Deleted %d old clip snapshots, %.1f MB.", count, size / 1_000_000)
+    return count, size

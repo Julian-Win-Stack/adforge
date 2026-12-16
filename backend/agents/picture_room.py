@@ -9,7 +9,11 @@ same between steps. A last net then weighs the whole request: over `PRODUCER_REQ
 more leave, the pictures the Producer is about to read last. A picture leaves the places it
 had then (`PictureLeft`), each saying so in one line with the free call that shows it again;
 shown again later, it is shown at its new place. The shop's photos never leave. Where
-pictures go by uploaded file, nothing leaves."""
+pictures go by uploaded file, nothing leaves for room.
+
+A picture whose file was deleted (old clip snapshots go every night, #1751) leaves the same
+way before any turn, by file or inside the request: it can't be sent, and the call that
+showed it shows it again, cut anew."""
 
 import json
 import re
@@ -18,6 +22,7 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
+from adforge import file_store
 from chat import messages
 from chat.models import Message, Session
 from gateway import gateway
@@ -159,12 +164,19 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
     """Before a Producer turn: when `rendered`, the request about to be sent from `history`,
     carries too many picture bytes, pictures leave it for good. Says whether any left: the
     caller renders the request again. Claude's thinking written before the step is left out
-    from then on, since the conversation it was written after has changed."""
-    if not sends_pictures_inline():
-        return False
+    from then on, since the conversation it was written after has changed. First, by file
+    too, pictures whose file was deleted leave."""
     from .loop import _leave_thinking_through
     from .producer import PRODUCER
     from .producer_summary import with_summaries
+
+    made = _missing_leave(session, history, rendered)
+    if made:
+        rendered = with_summaries(session, history)
+    if not sends_pictures_inline():
+        if made:
+            _leave_thinking_through(session, history)
+        return made
 
     # The pictures the Producer is about to read: those its previous turn wasn't shown.
     previous = (
@@ -178,7 +190,6 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
     seen = {picture["key"] for picture in previous or ()}
     owner_photos = {photo.file for photo in messages.owner_photos(session).values()}
     scene_of = scenes_of_steps(session)
-    made = False
     if previous is not None:
         kinds = Kinds.of(history, rendered, seen=seen, owner_photos=owner_photos, scene_of=scene_of)
         if (step := choose_step(rendered, kinds, weigh=weigh)) is not None:
@@ -204,6 +215,25 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
     if made:
         _leave_thinking_through(session, history)
     return made
+
+
+def _missing_leave(
+    session: Session, history: Sequence[Happened], rendered: Sequence[Happened]
+) -> bool:
+    """The pictures of `rendered` whose file is no longer kept leave it; says whether any did."""
+    keys = list(dict.fromkeys(picture.key for item in rendered for picture in item.pictures))
+    gone = [key for key in keys if not file_store.exists(key)]
+    if not gone:
+        return False
+    _save(session, history, rendered, gone)
+    notices.record(
+        session,
+        notices.PICTURE_FILE_MISSING,
+        f"{len(gone)} pictures left the Producer's conversation because their files were "
+        f"deleted: {', '.join(gone)}.",
+        Message.Level.INFO,
+    )
+    return True
 
 
 def choose_step(

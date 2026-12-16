@@ -38,3 +38,8 @@ Claude's cache again and is not reported as an unexpected miss. Summaries are ma
 same conversation with the same pictures gone.
 
 Where pictures go by uploaded file (the Anthropic API), nothing leaves.
+
+A picture whose file was deleted (clip snapshots older than 7 days go every night, #1751)
+leaves the same way, before any turn and by file too: one `PictureLeft` row per place, its
+label kept with the free call that shows it again, which cuts the frames anew. It is recorded
+as the developer notice `picture_file_missing`.

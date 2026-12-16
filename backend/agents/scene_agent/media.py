@@ -394,7 +394,7 @@ def _product_faults(ruling: dict[str, Any]) -> list[str]:
 def _frames(clip: ProducedItem, label: str) -> list[Shown]:
     """The clip's frames as the judge saw them for movement, FRAMES_PER_SECOND a second,
     joined 4 to a picture so a turn stays under MOST_PICTURES."""
-    kept = ((clip.ruling or {}).get("pictures") or {}).get("frames")
+    kept = clip_judge.kept_frames(clip)
     if not kept:
         kept = clip_judge.cut_pictures(clip.file, beside=0, sets=("frames",))["frames"]
     return _four_to_a_picture(kept, label)
@@ -407,8 +407,9 @@ NEW_CLIP_FRAMES_PER_SECOND = 1
 
 def new_clip_frames(clip: ProducedItem, label: str) -> list[Shown]:
     """The frame nearest each whole second of a new clip, from its first frame, joined 4 to
-    a picture: taken from the judge's kept frames when each is one frame, else cut now."""
-    kept = ((clip.ruling or {}).get("pictures") or {}).get("frames")
+    a picture: taken from the judge's kept frames when each is one frame and still kept,
+    else cut now."""
+    kept = clip_judge.kept_frames(clip)
     if kept and all(len(each["times"]) == 1 for each in kept):
         chosen = _each_second(kept)
     else:

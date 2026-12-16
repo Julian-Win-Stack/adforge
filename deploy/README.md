@@ -11,6 +11,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
   for scripts run there. Every call still needs an account (see Accounts): scripts send the
   machine key.
 - Media, the database and Redis live in Docker volumes on the machine's disk.
+- Every night (11:17 UTC) beat deletes clip snapshots older than 7 days: the `clip_frame*.jpg` / `clip_frames*.jpg` stills cut from filmed clips for the clip judge and the Producer (`jobs.tasks.delete_old_clip_snapshots`, #1751). Whoever needs one again cuts it anew from its clip. No other ad file (drawn pictures, clips, finished ads, shop photos and pages) is ever deleted.
 
 ## Files
 

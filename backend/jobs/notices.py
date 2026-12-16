@@ -329,6 +329,9 @@ PICTURES_LEFT_FOR_ROOM = _developer("pictures_left_for_room", failure=False)
 # The whole request would still pass the model's size limit after that step: more pictures,
 # even ones the Producer was about to read, left at the last net (spec #1745).
 PICTURES_LEFT_AT_THE_NET = _developer("pictures_left_at_the_net")
+# A picture in the Producer's conversation whose file was deleted (old clip snapshots go
+# every night, #1751) left it, saying how to see it again.
+PICTURE_FILE_MISSING = _developer("picture_file_missing", failure=False)
 JUDGE_FIRST_QUESTION = _developer("judge_first_question")
 CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")

@@ -2,8 +2,11 @@
 object storage means changing the STORAGES setting, not the code that calls this."""
 
 import io
+import os
+import re
 import shutil
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import PIL.Image
@@ -73,6 +76,28 @@ def exists(key: str) -> bool:
 def delete(key: str) -> None:
     """Remove a file the shop owner withdrew before it was used."""
     default_storage.delete(key)
+
+
+def delete_old(named: re.Pattern[str], before: datetime) -> tuple[int, int]:
+    """Delete each file at the store's top level whose whole name matches `named` and that
+    was last changed before `before`; how many files and bytes went. The folder is read as
+    it is walked, never listed whole, and a file already gone is passed over, so a second
+    run, or one after a stop halfway, deletes only what is left."""
+    count = size = 0
+    with os.scandir(default_storage.path("")) as entries:
+        for entry in entries:
+            if not named.fullmatch(entry.name):
+                continue
+            try:
+                kept = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not entry.is_file(follow_symlinks=False) or kept.st_mtime >= before.timestamp():
+                continue
+            default_storage.delete(entry.name)
+            count += 1
+            size += kept.st_size
+    return count, size
 
 
 def whole_picture(data: bytes) -> bool:
