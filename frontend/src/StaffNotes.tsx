@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { getStaffNote, saveStaffNote } from "./api";
-import { CloseIcon, NoteIcon } from "./icons";
+import { getStaffNote, saveStaffNote, type FixStatus } from "./api";
+import { ChevronIcon, CloseIcon, NoteIcon } from "./icons";
+import { Menu } from "./Menu";
 
 /** How long after the last keystroke the note saves itself. */
 const SAVE_AFTER_MS = 600;
@@ -78,7 +79,7 @@ export function useStaffNote(sessionId: string | null): StaffNoteBox {
     const sending = latest.current;
     setState("saving");
     try {
-      await saveStaffNote(sessionId, sending);
+      await saveStaffNote(sessionId, { text: sending });
       saved.current = sending;
       setState("saved");
     } catch {
@@ -96,7 +97,7 @@ export function useStaffNote(sessionId: string | null): StaffNoteBox {
     stopTimer();
     if (sessionId === null || latest.current === saved.current) return;
     const sending = latest.current;
-    saveStaffNote(sessionId, sending, { keepalive: true }).then(
+    saveStaffNote(sessionId, { text: sending }, { keepalive: true }).then(
       () => (saved.current = sending),
       () => {},
     );
@@ -208,5 +209,94 @@ export function NotesPanel({
         {SAID[note.state]}
       </p>
     </section>
+  );
+}
+
+const STATUS_WORDS: Record<FixStatus, string> = { fixing: "Fixing", fixed: "✓ Fixed" };
+
+/** The chip a chat's row in the list shows for its fix status. */
+export function FixStatusChip({ status }: { status: FixStatus }) {
+  return (
+    <span className="session-fix-status" data-status={status}>
+      {STATUS_WORDS[status]}
+    </span>
+  );
+}
+
+/** Staff's visible fix status pill in the chat's top bar (#1749): a menu sets Fixing, Fixed
+ * or no status, saved at once. The page shows the pick at once (here and on the chat's row,
+ * through `onChange`); a save that fails puts back what was there and says so on the pill. */
+export function FixStatusPill({
+  sessionId,
+  status,
+  onChange,
+}: {
+  sessionId: string;
+  status: FixStatus | null;
+  onChange: (status: FixStatus | null) => void;
+}) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  async function pick(next: FixStatus | null) {
+    if (next === status) return;
+    const was = status;
+    setFailed(false);
+    onChange(next);
+    try {
+      await saveStaffNote(sessionId, { status: next ?? "" });
+    } catch {
+      onChange(was);
+      setFailed(true);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="chat-fix-status tap-area"
+        data-status={status ?? "none"}
+        aria-haspopup="menu"
+        aria-expanded={anchor !== null}
+        title={failed ? "Couldn't save the status" : "Status (only admins see this)"}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
+      >
+        {status ? STATUS_WORDS[status] : "Set status"}
+        <ChevronIcon size={14} />
+      </button>
+      {anchor && (
+        <Menu
+          anchor={anchor}
+          label="Status"
+          onClose={() => setAnchor(null)}
+          choices={[
+            { kind: "heading", label: "Status (only admins see this)" },
+            {
+              kind: "radio",
+              label: "Fixing",
+              tone: "warn",
+              checked: status === "fixing",
+              onPick: () => void pick("fixing"),
+            },
+            {
+              kind: "radio",
+              label: "Fixed",
+              tone: "ok",
+              checked: status === "fixed",
+              onPick: () => void pick("fixed"),
+            },
+            { kind: "separator" },
+            {
+              kind: "radio",
+              label: "No status",
+              tone: "quiet",
+              checked: status === null,
+              onPick: () => void pick(null),
+            },
+          ]}
+        />
+      )}
+    </>
   );
 }

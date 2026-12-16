@@ -469,6 +469,14 @@ function Workspace({
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
         staff={account.is_staff}
+        fixStatus={open?.fix_status ?? null}
+        onFixStatusChanged={(id, status) => {
+          setSessions((all) =>
+            all.map((session) =>
+              session.id === id ? { ...session, fix_status: status } : session,
+            ),
+          );
+        }}
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
         onLimitChanged={setLimit}

@@ -28,6 +28,7 @@ import {
   type StepLine,
   type AdsWait,
   type ShopOffer,
+  type FixStatus,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -55,6 +56,7 @@ import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
 import {
+  FixStatusPill,
   NotesButton,
   NotesPanel,
   notesOpenAtFirst,
@@ -88,6 +90,8 @@ export function Chat({
   onCardChecked,
   onLimitChanged,
   staff = false,
+  fixStatus = null,
+  onFixStatusChanged,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -116,6 +120,9 @@ export function Chat({
   onLimitChanged?: (limit: FreeAdsLimit) => void;
   /** A staff account: it sees the chat's private notes button and panel (#1749). */
   staff?: boolean;
+  /** Staff's fix status on this chat, as the chat list holds it (#1749). */
+  fixStatus?: FixStatus | null;
+  onFixStatusChanged?: (sessionId: string, status: FixStatus | null) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -945,6 +952,13 @@ export function Chat({
           {title ?? (sessionId ? "Untitled" : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
+        {notesShown && (
+          <FixStatusPill
+            sessionId={sessionId}
+            status={fixStatus}
+            onChange={(status) => onFixStatusChanged?.(sessionId, status)}
+          />
+        )}
         {notesShown && (
           <NotesButton
             open={notesOpen}

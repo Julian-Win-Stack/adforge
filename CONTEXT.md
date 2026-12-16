@@ -13,7 +13,7 @@ A person's sign-in: their email and a password they chose from an invite. A shop
 An account that sees and can act in every session, and makes invites. Scripts on the machine act as the staff account `machine`.
 
 **Staff note**:
-A staff account's private text on one session, for faults to fix later. Shop owners and the Producer never see it.
+A staff account's private text on one session, for faults to fix later. Shop owners and the Producer never see it. It can carry a fix status, Fixing or Fixed, set by hand and shown in the chat list.
 
 **Invite**:
 A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.

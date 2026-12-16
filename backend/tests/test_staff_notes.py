@@ -4,6 +4,8 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -31,7 +33,7 @@ def test_staff_save_a_note_and_read_it_back() -> None:
 
     empty = client.get(f"/api/sessions/{one.pk}/notes/")
     assert empty.status_code == 200
-    assert empty.json() == {"text": "", "updated_at": None}
+    assert empty.json() == {"text": "", "status": "", "updated_at": None}
 
     saved = client.put(
         f"/api/sessions/{one.pk}/notes/", {"text": "Ad 2: clasp wrong."}, format="json"
@@ -102,6 +104,7 @@ def test_the_list_skips_blank_notes_and_puts_the_newest_first() -> None:
         "name": "Newer",
         "owner_email": "owner@shop.test",
         "text": "new fault",
+        "status": "",
         "updated_at": listed[0]["updated_at"],
     }
     assert listed[1]["owner_email"] is None
@@ -132,3 +135,72 @@ def test_a_chat_never_carries_its_note() -> None:
 
     assert "private" not in str(SessionSerializer(one).data)
     assert not {"note", "notes", "staff_note"} & set(SessionSerializer(one).data)
+
+
+def test_staff_see_each_chats_fix_status_in_the_list_and_an_owner_sees_no_key() -> None:
+    owner = shop_owner()
+    fixing, plain, fixed = chat("Fixing", owner), chat("Plain", owner), chat("Fixed", owner)
+    StaffNote.objects.create(session=fixing, text="clasp", status=StaffNote.Status.FIXING)
+    StaffNote.objects.create(session=fixed, status=StaffNote.Status.FIXED)
+
+    listed = signed_in_client(staff()).get("/api/sessions/").json()
+
+    assert {row["name"]: row["fix_status"] for row in listed} == {
+        "Fixing": "fixing",
+        "Plain": None,
+        "Fixed": "fixed",
+    }
+    assert "clasp" not in str(listed)
+    for row in signed_in_client(owner).get("/api/sessions/").json():
+        assert "fix_status" not in row
+    assert StaffNote.objects.filter(session=plain).count() == 0
+
+
+def test_the_list_asks_for_notes_in_the_same_query() -> None:
+    owner = shop_owner()
+    julian = signed_in_client(staff())
+    for number in range(3):
+        StaffNote.objects.create(session=chat(f"Chat {number}", owner), status="fixing")
+    with CaptureQueriesContext(connection) as three:
+        julian.get("/api/sessions/")
+    for number in range(3):
+        StaffNote.objects.create(session=chat(f"More {number}", owner), status="fixed")
+    with CaptureQueriesContext(connection) as six:
+        julian.get("/api/sessions/")
+
+    assert len(six) == len(three)
+
+
+def test_a_status_alone_keeps_the_text_and_text_alone_keeps_the_status() -> None:
+    one = chat()
+    client = signed_in_client(staff())
+    url = f"/api/sessions/{one.pk}/notes/"
+    client.put(url, {"text": "clasp wrong"}, format="json")
+
+    answer = client.put(url, {"status": "fixing"}, format="json").json()
+    assert (answer["text"], answer["status"]) == ("clasp wrong", "fixing")
+
+    answer = client.put(url, {"text": "clasp fixed"}, format="json").json()
+    assert (answer["text"], answer["status"]) == ("clasp fixed", "fixing")
+    assert client.get(url).json()["status"] == "fixing"
+
+
+def test_a_status_that_is_not_one_of_the_three_is_refused() -> None:
+    one = chat()
+
+    answer = signed_in_client(staff()).put(
+        f"/api/sessions/{one.pk}/notes/", {"status": "done"}, format="json"
+    )
+
+    assert answer.status_code == 400
+    assert not StaffNote.objects.exists()
+
+
+def test_the_notes_list_carries_a_chat_with_only_a_status() -> None:
+    StaffNote.objects.create(session=chat("Only status"), status=StaffNote.Status.FIXED)
+
+    listed = signed_in_client(staff()).get("/api/notes/").json()
+
+    assert [(row["name"], row["text"], row["status"]) for row in listed] == [
+        ("Only status", "", "fixed")
+    ]

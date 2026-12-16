@@ -688,12 +688,18 @@ def folders_of(user: User) -> models.QuerySet[Folder]:
 
 
 class StaffNote(models.Model):
-    """A staff account's private text on one session, for faults to fix later (#1749). Shop
-    owners and the Producer never see it: it is not a message and no chat answer carries it.
-    A blank text means no note."""
+    """A staff account's private text on one session, for faults to fix later (#1749), and a
+    fix status set by hand. Shop owners and the Producer never see either: it is not a
+    message, and only staff answers carry it. A blank text means no note."""
+
+    class Status(models.TextChoices):
+        NONE = "", "No status"
+        FIXING = "fixing", "Fixing"
+        FIXED = "fixed", "Fixed"
 
     session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="staff_note")
     text = models.TextField(blank=True)
+    status = models.CharField(max_length=6, choices=Status.choices, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

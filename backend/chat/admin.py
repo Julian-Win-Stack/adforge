@@ -43,10 +43,11 @@ class MessageAdmin(admin.ModelAdmin[Message]):
 class StaffNoteAdmin(admin.ModelAdmin[StaffNote]):
     """Read-only: staff write notes in the app."""
 
-    list_display = ["session", "updated_at", "updated_by"]
+    list_display = ["session", "status", "updated_at", "updated_by"]
+    list_filter = ["status"]
     list_select_related = ["session", "updated_by"]
     search_fields = ["text"]
-    readonly_fields = ["session", "text", "updated_at", "updated_by"]
+    readonly_fields = ["session", "text", "status", "updated_at", "updated_by"]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

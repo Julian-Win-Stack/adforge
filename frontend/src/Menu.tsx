@@ -13,7 +13,15 @@ export type MenuChoice =
       danger?: boolean;
       disabled?: boolean;
     }
-  | { kind: "radio"; label: string; checked: boolean; onPick: () => void; icon?: ReactNode }
+  | {
+      kind: "radio";
+      label: string;
+      checked: boolean;
+      onPick: () => void;
+      icon?: ReactNode;
+      /** A coloured choice, as staff's fix statuses. */
+      tone?: "warn" | "ok" | "quiet";
+    }
   | { kind: "submenu"; label: string; choices: MenuChoice[] }
   | { kind: "separator" }
   | { kind: "heading"; label: string };
@@ -178,7 +186,7 @@ export function Menu({
             key={i}
             type="button"
             tabIndex={-1}
-            className={`menu-item${choice.kind === "item" && choice.danger ? " danger" : ""}`}
+            className={`menu-item${choice.kind === "item" && choice.danger ? " danger" : ""}${choice.kind === "radio" && choice.tone ? ` ${choice.tone}` : ""}`}
             {...(choice.kind === "radio"
               ? { role: "menuitemradio", "aria-checked": choice.checked }
               : { role: "menuitem", "aria-disabled": disabled || undefined })}

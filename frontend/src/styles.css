@@ -89,6 +89,7 @@
   --ok: #5ee08a;
   --warn: #f5bd4f;
   --warn-soft: rgba(245, 189, 79, 0.12);
+  --ok-soft: rgba(94, 224, 138, 0.12);
 
   /* 6: small marks, the logo, small pictures. 8: rows, menu items, small buttons.
      12: cards, pictures, inputs, menus, popups, panels. 18: chat bubbles, the message box,
@@ -416,6 +417,15 @@ button:disabled {
   flex: none;
   margin-inline-start: 8px;
   color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+/* Staff's fix status on a chat's row (#1749): the name shortens before it does. */
+.session-fix-status {
+  flex: none;
+  margin-inline-start: 8px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
   font-size: var(--font-size-12);
 }
 
@@ -4346,7 +4356,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .notes-panel-box:focus {
   outline: none;
-  border-color: var(--border-strong);
+  border-color: var(--border-focus);
 }
 
 .notes-panel-state {
@@ -5091,6 +5101,57 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 /* The top bar's way back to the panel: "Your ads · 3". */
+/* Staff's fix status (#1749): meant to be seen, unlike the notes icon beside it. */
+.chat-fix-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 4px 8px 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.chat-fix-status:hover,
+.chat-fix-status[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+.chat-fix-status[data-status="fixing"],
+.session-fix-status[data-status="fixing"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.chat-fix-status[data-status="fixed"],
+.session-fix-status[data-status="fixed"] {
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.chat-fix-status + .chat-notes-button {
+  margin-left: 0;
+}
+
+.menu-item.warn {
+  color: var(--warn);
+}
+
+.menu-item.ok {
+  color: var(--ok);
+}
+
+.menu-item.quiet {
+  color: var(--text-2);
+}
+
 /* Staff's quiet notes icon (#1749): grey, no words, just left of "Your ads". */
 .chat-notes-button {
   position: relative;
