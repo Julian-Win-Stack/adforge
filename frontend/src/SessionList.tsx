@@ -32,6 +32,7 @@ import {
   SparkIcon,
 } from "./icons";
 import { Menu, type MenuChoice } from "./Menu";
+import { FixStatusChip } from "./StaffNotes";
 
 /** Where the open folders are remembered between visits, in this browser only. */
 const OPEN_FOLDERS_KEY = "adforge.open-folders";
@@ -379,6 +380,12 @@ export function SessionList({
               }}
             >
               <span className="session-name">{sessionTitle(session)}</span>
+              {session.fix_status && (
+                <>
+                  {" "}
+                  <FixStatusChip status={session.fix_status} />
+                </>
+              )}
               {/* The space keeps the words apart in the row's name; flex layout hides it. */}
               {session.waiting && (
                 <>

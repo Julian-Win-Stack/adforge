@@ -349,7 +349,12 @@ export type Session = {
   /** The longest video the app watches and the safety stop on a video's bytes, the same for
    * every chat; older servers send none. */
   video_limits?: { most_seconds: number; most_bytes: number };
+  /** Staff's fix status on the chat (#1749), set by hand; only staff lists carry it. */
+  fix_status?: FixStatus | null;
 };
+
+/** Where staff stand on fixing a chat's faults (#1749). */
+export type FixStatus = "fixing" | "fixed";
 
 /** What a limited account may still start, in any of its chats (spec #1535). */
 export type FreeAdsLimit = {
@@ -1667,4 +1672,27 @@ export async function getIdeasWait(sessionId: string): Promise<IdeasWait | null>
   const wait = ideasWaitOf(await readJson<unknown>(response));
   if (wait === null) throw new ApiError("The ideas wait answered in another shape.");
   return wait;
+}
+
+/** A staff account's private note on one chat (#1749): blank, with no time, when it has none.
+ * Only staff may read or write it; the shop owner and the agent never see it. */
+export type StaffNote = { text: string; status: FixStatus | ""; updated_at: string | null };
+
+export async function getStaffNote(sessionId: string): Promise<StaffNote> {
+  return readJson<StaffNote>(await apiFetch(`/api/sessions/${sessionId}/notes/`));
+}
+
+/** Saves the note's text, its fix status or both; what is left out stays as it was.
+ * `keepalive` lets the save finish while the page closes. */
+export async function saveStaffNote(
+  sessionId: string,
+  changes: { text?: string; status?: FixStatus | "" },
+  { keepalive = false } = {},
+): Promise<StaffNote> {
+  return readJson<StaffNote>(
+    await apiFetch(`/api/sessions/${sessionId}/notes/`, {
+      ...jsonRequest("PUT", changes),
+      keepalive,
+    }),
+  );
 }

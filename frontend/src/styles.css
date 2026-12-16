@@ -89,6 +89,7 @@
   --ok: #5ee08a;
   --warn: #f5bd4f;
   --warn-soft: rgba(245, 189, 79, 0.12);
+  --ok-soft: rgba(94, 224, 138, 0.12);
 
   /* 6: small marks, the logo, small pictures. 8: rows, menu items, small buttons.
      12: cards, pictures, inputs, menus, popups, panels. 18: chat bubbles, the message box,
@@ -416,6 +417,15 @@ button:disabled {
   flex: none;
   margin-inline-start: 8px;
   color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+/* Staff's fix status on a chat's row (#1749): the name shortens before it does. */
+.session-fix-status {
+  flex: none;
+  margin-inline-start: 8px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
   font-size: var(--font-size-12);
 }
 
@@ -4311,6 +4321,51 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-left: auto;
 }
 
+/* Staff's private notes on the chat (#1749), built like the ads panel and to its right. */
+.notes-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 300px;
+  min-height: 0;
+  padding-bottom: 12px;
+  background: var(--bg-sidebar);
+}
+
+.notes-panel-who {
+  margin: 0 16px 12px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  line-height: 1.5;
+}
+
+.notes-panel-box {
+  flex: 1;
+  min-height: 0;
+  margin: 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  resize: none;
+}
+
+.notes-panel-box:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.notes-panel-state {
+  min-height: 18px;
+  margin: 8px 16px 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
 /* One tab per ad, the chosen one a lighter shade. */
 .results-panel-tabs {
   display: flex;
@@ -5045,6 +5100,84 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   text-align: center;
 }
 
+/* Staff's fix status (#1749): meant to be seen, unlike the notes icon beside it. */
+.chat-fix-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 4px 8px 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.chat-fix-status:hover,
+.chat-fix-status[aria-expanded="true"] {
+  background: var(--surface-3);
+}
+
+.chat-fix-status[data-status="fixing"],
+.session-fix-status[data-status="fixing"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.chat-fix-status[data-status="fixed"],
+.session-fix-status[data-status="fixed"] {
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.chat-fix-status + .chat-notes-button {
+  margin-left: 0;
+}
+
+.menu-item.warn {
+  color: var(--warn);
+}
+
+.menu-item.ok {
+  color: var(--ok);
+}
+
+.menu-item.quiet {
+  color: var(--text-2);
+}
+
+/* Staff's quiet notes icon (#1749): grey, no words, just left of "Your ads". */
+.chat-notes-button {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.chat-notes-button[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.chat-notes-button + .results-panel-pill {
+  margin-left: 0;
+}
+
+/* The chat has a note. */
+.chat-notes-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* The top bar's way back to the panel: "Your ads · 3". */
 .results-panel-pill {
   margin-left: auto;
@@ -5680,6 +5813,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 /* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
    from the right, and follows a swipe back to the right. */
 @media (max-width: 1099.98px) {
+  .notes-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    width: auto;
+    animation: results-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
   .results-panel {
     position: fixed;
     inset: 0;
@@ -5707,7 +5848,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .results-panel {
+  .results-panel,
+  .notes-panel {
     animation: none;
   }
 }
@@ -7526,6 +7668,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
      today, but narrow ones (many ads, many short scenes) stop at their neighbours too. */
   .results-panel-tabs {
     --tap-room-x: 1px;
+  }
+
+  /* The fix status, the notes icon and Your ads sit 8px apart. */
+  .chat-top {
+    --tap-room-x: 4px;
   }
 
   .scene-bar {

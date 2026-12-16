@@ -28,6 +28,7 @@ import {
   type StepLine,
   type AdsWait,
   type ShopOffer,
+  type FixStatus,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -54,6 +55,14 @@ import { goTo } from "./goTo";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
+import {
+  FixStatusPill,
+  NotesButton,
+  NotesPanel,
+  notesOpenAtFirst,
+  rememberNotesOpen,
+  useStaffNote,
+} from "./StaffNotes";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon } from "./icons";
 
 const POLL_EVERY_MS = 2000;
@@ -80,6 +89,9 @@ export function Chat({
   backFromCard = false,
   onCardChecked,
   onLimitChanged,
+  staff = false,
+  fixStatus = null,
+  onFixStatusChanged,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -106,6 +118,11 @@ export function Chat({
   /** The account's limit as this chat last heard it, for the chat list's free-ads meter.
    * Never told the limit of a chat that isn't the signed-in person's own. */
   onLimitChanged?: (limit: FreeAdsLimit) => void;
+  /** A staff account: it sees the chat's private notes button and panel (#1749). */
+  staff?: boolean;
+  /** Staff's fix status on this chat, as the chat list holds it (#1749). */
+  fixStatus?: FixStatus | null;
+  onFixStatusChanged?: (sessionId: string, status: FixStatus | null) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -120,6 +137,10 @@ export function Chat({
     source: MarkFixSource;
     trigger: HTMLButtonElement;
   } | null>(null);
+  // Staff's private notes on this chat (#1749): open or shut carries from chat to chat.
+  const notesShown = staff && sessionId !== null;
+  const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst());
+  const note = useStaffNote(notesShown ? sessionId : null);
   // Closed by the owner: a later finished ad doesn't open it again.
   const adsClosed = useRef(false);
   const requests = useRef(0);
@@ -195,7 +216,16 @@ export function Chat({
   function openAds(ad: number, scene: number | null = null, clip: number | null = null) {
     setChosenAd(ad);
     setAdsOpen(true);
+    if (isNarrow()) showNotes(false);
     if (scene !== null) setSceneAsk({ ad, scene, clip, request: ++requests.current });
+  }
+
+  /** On a narrow screen only one right panel shows: opening one shuts the other. */
+  function showNotes(open: boolean) {
+    if (!open) note.saveNow();
+    else if (isNarrow()) setAdsOpen(false);
+    setNotesOpen(open);
+    rememberNotesOpen(open);
   }
 
   function openMarkFix(source: MarkFixSource, trigger: HTMLButtonElement) {
@@ -749,6 +779,7 @@ export function Chat({
     panelAds.find(({ ad }) => ad === lastFinished) ??
     panelAds.at(-1);
   const panelId = `results-panel-${sessionId ?? "new"}`;
+  const notesPanelId = `notes-panel-${sessionId ?? "new"}`;
   /** A small picture of an ad: its first scene as it is in the ad. */
   const adPicture = (ad: number) => {
     const adWork = work.byAd.get(ad);
@@ -921,6 +952,21 @@ export function Chat({
           {title ?? (sessionId ? "Untitled" : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
+        {notesShown && (
+          <FixStatusPill
+            sessionId={sessionId}
+            status={fixStatus}
+            onChange={(status) => onFixStatusChanged?.(sessionId, status)}
+          />
+        )}
+        {notesShown && (
+          <NotesButton
+            open={notesOpen}
+            noted={note.text.trim() !== ""}
+            panelId={notesPanelId}
+            onToggle={() => showNotes(!notesOpen)}
+          />
+        )}
         {panelAds.length > 0 && (
           <button
             type="button"
@@ -929,6 +975,7 @@ export function Chat({
             aria-controls={adsOpen ? panelId : undefined}
             onClick={() => {
               if (adsOpen) adsClosed.current = true;
+              else if (isNarrow()) showNotes(false);
               setAdsOpen(!adsOpen);
             }}
           >
@@ -1114,6 +1161,9 @@ export function Chat({
             earlier={earlierAsk}
             onMarkFix={openMarkFix}
           />
+        )}
+        {notesShown && notesOpen && (
+          <NotesPanel id={notesPanelId} note={note} onClose={() => showNotes(false)} />
         )}
       </div>
     </section>

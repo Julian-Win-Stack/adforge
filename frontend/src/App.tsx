@@ -279,11 +279,19 @@ function Workspace({
       .catch(() => setError("Couldn't load your folders."));
   }, []);
 
-  /** Keeps the sidebar in step: a renamed session stays where it is, a new one goes on top. */
+  /** Keeps the sidebar in step: a renamed session stays where it is, a new one goes on top.
+   * Only the chat list carries staff's fix status, so a row keeps it when an answer that
+   * doesn't carry it replaces the row. */
   function remember(session: Session) {
     setSessions((all) =>
       all.some((one) => one.id === session.id)
-        ? all.map((one) => (one.id === session.id ? session : one))
+        ? all.map((one) =>
+            one.id !== session.id
+              ? one
+              : "fix_status" in session
+                ? session
+                : { ...session, fix_status: one.fix_status },
+          )
         : [session, ...all],
     );
   }
@@ -468,6 +476,15 @@ function Workspace({
         key={openId ?? "new"}
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
+        staff={account.is_staff}
+        fixStatus={open?.fix_status ?? null}
+        onFixStatusChanged={(id, status) => {
+          setSessions((all) =>
+            all.map((session) =>
+              session.id === id ? { ...session, fix_status: status } : session,
+            ),
+          );
+        }}
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
         onLimitChanged={setLimit}

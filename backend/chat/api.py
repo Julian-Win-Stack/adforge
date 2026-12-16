@@ -467,13 +467,23 @@ def sessions(request: Request) -> Response:
             SessionSerializer(session, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
-    visible = list(sessions_visible_to(signed_in(request)).select_related("owner"))
+    user = signed_in(request)
+    listed = sessions_visible_to(user).select_related("owner")
+    if user.is_staff:
+        listed = listed.select_related("staff_note")
+    visible = list(listed)
     context = {
         "request": request,
         "waiting": owner_waiting.listed_waiting(visible),
         "ad_limits": {},
     }
-    return Response(SessionSerializer(visible, many=True, context=context).data)
+    rows = SessionSerializer(visible, many=True, context=context).data
+    if user.is_staff:
+        # Staff's fix status (#1749): never sent to an account that is not staff.
+        for row, session in zip(rows, visible, strict=True):
+            note = getattr(session, "staff_note", None)
+            row["fix_status"] = note.status if note and note.status else None
+    return Response(rows)
 
 
 def _paused_refusal(request: Request, session: Session) -> Response | None:
