@@ -17,6 +17,7 @@ import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { cancelPreparing, usePlayThrough } from "./usePlayThrough";
+import { useSavedVideo } from "./useSavedVideo";
 import { enterActs } from "./enterKey";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
@@ -244,7 +245,8 @@ function AdView({
   const newest = videos.at(-1) ?? null;
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
-  const look = usePlayThrough(video, showing?.attachment.url ?? "");
+  const src = useSavedVideo(video, showing?.attachment.url ?? "", { save: true });
+  const look = usePlayThrough(video, src ?? "");
   const picture = pictureLook(look);
   const isNewest = showing === newest;
   const newestShare = useShare({
@@ -305,7 +307,7 @@ function AdView({
               controls={look.controls}
               playsInline
               preload="auto"
-              src={showing.attachment.url}
+              src={src}
               autoPlay={!isNewest}
               aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
               onPlay={() => setPlaying(true)}

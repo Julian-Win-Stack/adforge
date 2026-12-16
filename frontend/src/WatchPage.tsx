@@ -3,6 +3,7 @@ import { openSharedLink } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
+import { useSavedVideo } from "./useSavedVideo";
 
 /** The code in a shared video's address, `/watch/<code>`, or null on any other page. */
 export function watchCode(): string | null {
@@ -67,7 +68,8 @@ export function WatchPage({ code }: { code: string }) {
  * only when it can play through without stopping (spec #1413). */
 function SharedVideo({ url }: { url: string }) {
   const player = useRef<HTMLVideoElement>(null);
-  const look = usePlayThrough(player, url);
+  const src = useSavedVideo(player, url, { save: true });
+  const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
   return (
     <div className="watch-player play-through-frame">
@@ -75,7 +77,7 @@ function SharedVideo({ url }: { url: string }) {
         ref={player}
         className={`watch-video ${picture.className}`}
         style={picture.style}
-        src={url}
+        src={src}
         controls={look.controls}
         playsInline
         preload="auto"

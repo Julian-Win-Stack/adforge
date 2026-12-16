@@ -1,4 +1,5 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { forgetSavedVideos } from "./savedVideos";
 import { whileSending } from "./newVersion";
 import { heardVideoLimits } from "./videoLimits";
 import { type OwnerWait, ownerWaitOf } from "./ownerWait";
@@ -618,9 +619,12 @@ export async function resetPassword(uid: string, token: string, password: string
   return accountOf(response);
 }
 
+/** Signs out, and deletes the videos this browser kept for the person (spec #1754), so
+ * they never stay for the next person. */
 export async function signOut(): Promise<void> {
   const response = await apiFetch("/api/auth/sign-out/", jsonRequest("POST", {}));
   if (!response.ok && response.status !== 401) await refused(response);
+  await forgetSavedVideos();
 }
 
 /** What an invite link opens: an emailed link for one person, the shared sign-up link

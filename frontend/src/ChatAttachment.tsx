@@ -15,6 +15,7 @@ import { FullscreenFrame } from "./FullscreenFrame";
 import { usePreloadWhenNear } from "./nearScreen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
+import { useSavedVideo } from "./useSavedVideo";
 
 /** What a picture or clip is shown as: its scene and what it is ("Scene 3 picture", "Scene 3
  * clip"), never its version label, which can hold the instruction it was made from; or, for the old and new version a failed fix check shows side by side, which is which. The
@@ -122,7 +123,10 @@ export function AttachmentView({
   // A clip with its starting picture shows that and loads only when played; one without
   // loads its first frame once it comes near the screen (spec #1404).
   const nearPreload = usePreloadWhenNear(player);
-  const look = usePlayThrough(player, attachment.url);
+  const src = useSavedVideo(player, attachment.kind === "video" ? attachment.url : "", {
+    save: true,
+  });
+  const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const footage =
@@ -185,7 +189,7 @@ export function AttachmentView({
         playsInline
         preload={cover ? "none" : nearPreload}
         poster={cover}
-        src={attachment.url}
+        src={src}
         aria-label="Video the agent made"
       />
       <PlayThroughButton look={look} />
