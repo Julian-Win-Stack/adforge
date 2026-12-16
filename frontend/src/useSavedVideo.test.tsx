@@ -78,8 +78,11 @@ it("saves a video whose copy turned out lost, once it loads to its end again", a
   player("/media/saved.mp4");
   const video = screen.getByLabelText("Scene 1's clip") as HTMLVideoElement;
   await waitFor(() => expect(video.getAttribute("src")).toBe("/media/saved.mp4#t=0.1"));
-  loadToEnd(video);
-  expect(saved.saveWatchedVideo).toHaveBeenCalledWith("/media/saved.mp4");
+  // The watcher starts after the render that found the copy lost.
+  await waitFor(() => {
+    loadToEnd(video);
+    expect(saved.saveWatchedVideo).toHaveBeenCalledWith("/media/saved.mp4");
+  });
 });
 
 it("a finished ad's first-frame picture uses a saved copy without counting it, and never saves", async () => {
