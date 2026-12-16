@@ -54,6 +54,7 @@ export function SessionList({
   onSignOut,
   onInvite,
   onPeople,
+  onActivity,
   onOffer,
   sessions,
   staffStatuses = [],
@@ -77,6 +78,8 @@ export function SessionList({
   onInvite?: () => void;
   /** Staff only: opens People, every account with its ads and asks. */
   onPeople?: () => void;
+  /** Staff only: opens Activity, what each account did and when. */
+  onActivity?: () => void;
   /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
   onOffer?: () => void;
   sessions: Session[];
@@ -456,6 +459,7 @@ export function SessionList({
       return [
         ...(onInvite ? [{ kind: "item" as const, label: "Invite someone", onPick: onInvite }] : []),
         ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
+        ...(onActivity ? [{ kind: "item" as const, label: "Activity", onPick: onActivity }] : []),
         ...(onOffer ? [{ kind: "item" as const, label: "Offer", onPick: onOffer }] : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
