@@ -45,7 +45,7 @@ class StaffNoteAdmin(admin.ModelAdmin[StaffNote]):
 
     list_display = ["session", "status", "updated_at", "updated_by"]
     list_filter = ["status"]
-    list_select_related = ["session", "updated_by"]
+    list_select_related = ["session", "status", "updated_by"]
     search_fields = ["text"]
     readonly_fields = ["session", "text", "status", "updated_at", "updated_by"]
 

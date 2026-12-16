@@ -1,12 +1,15 @@
-"""Staff notes (#1749): one private text per chat that only staff read and write, for
-faults to fix later. Nothing else the app answers carries them, and they are not messages,
-so the shop owner and the Producer never see them."""
+"""Staff notes (#1749): one private text and one status per chat that only staff read and
+write, for faults to fix later and where each chat stands. Nothing else the app answers
+carries them, and they are not messages, so the shop owner and the Producer never see them.
+Staff make the statuses themselves (`statuses`, `staff_status`)."""
 
 from typing import Any
 
 from django.core.validators import ProhibitNullCharactersValidator
-from django.db.models import Q
-from rest_framework import permissions, serializers
+from django.db.models import Max, Q
+from django.db.models.functions import Lower
+from django.shortcuts import get_object_or_404
+from rest_framework import permissions, serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -15,7 +18,7 @@ from rest_framework.validators import ProhibitSurrogateCharactersValidator
 from accounts.auth import signed_in
 
 from .api import _session_for_view
-from .models import StaffNote, sessions_visible_to
+from .models import StaffNote, StaffStatus, sessions_visible_to
 
 # Far more than a list of faults needs; keeps one runaway paste from filling a row.
 MOST_NOTE_CHARACTERS = 100_000
@@ -31,8 +34,8 @@ class NoteSerializer(serializers.Serializer[None]):
         max_length=MOST_NOTE_CHARACTERS,
         validators=[ProhibitNullCharactersValidator(), ProhibitSurrogateCharactersValidator()],
     )
-    status = serializers.ChoiceField(
-        choices=StaffNote.Status.choices, required=False, allow_blank=True
+    status = serializers.PrimaryKeyRelatedField(
+        queryset=StaffStatus.objects.all(), required=False, allow_null=True
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -43,15 +46,19 @@ class NoteSerializer(serializers.Serializer[None]):
 
 def _shown(note: StaffNote | None) -> dict[str, Any]:
     if note is None:
-        return {"text": "", "status": "", "updated_at": None}
-    return {"text": note.text, "status": note.status, "updated_at": note.updated_at.isoformat()}
+        return {"text": "", "status": None, "updated_at": None}
+    return {
+        "text": note.text,
+        "status": note.status_id,
+        "updated_at": note.updated_at.isoformat(),
+    }
 
 
 @api_view(["GET", "PUT"])
 @permission_classes([permissions.IsAdminUser])
 def session_note(request: Request, session_id: str) -> Response:
-    """GET: this chat's note and fix status, blank when it has none. PUT {"text", "status"}:
-    saves what was sent."""
+    """GET: this chat's note and status (a StaffStatus id), blank when it has none.
+    PUT {"text", "status"}: saves what was sent; a null status clears it."""
     session = _session_for_view(request, session_id)
     if request.method == "GET":
         return Response(_shown(StaffNote.objects.filter(session=session).first()))
@@ -66,12 +73,12 @@ def session_note(request: Request, session_id: str) -> Response:
 @api_view(["GET"])
 @permission_classes([permissions.IsAdminUser])
 def notes(request: Request) -> Response:
-    """Every visible chat whose note has text or a fix status, newest first, for an agent
-    holding the machine key to read and fix."""
+    """Every visible chat whose note has text or a status, newest first, for an agent
+    holding the machine key to read and fix. The status is given by its name."""
     written = (
         StaffNote.objects.filter(session__in=sessions_visible_to(signed_in(request)))
-        .exclude(Q(text__regex=r"^\s*$") & Q(status=""))
-        .select_related("session__owner")
+        .exclude(Q(text__regex=r"^\s*$") & Q(status__isnull=True))
+        .select_related("session__owner", "status")
         .order_by("-updated_at")
     )
     return Response(
@@ -81,9 +88,66 @@ def notes(request: Request) -> Response:
                 "name": note.session.name,
                 "owner_email": note.session.owner.email if note.session.owner else None,
                 "text": note.text,
-                "status": note.status,
+                "status": note.status.name if note.status else "",
                 "updated_at": note.updated_at.isoformat(),
             }
             for note in written
         ]
     )
+
+
+class StatusSerializer(serializers.ModelSerializer[StaffStatus]):
+    """A status's name is trimmed and may not be blank or another status's name in any
+    letters. A new one left without a colour takes the first colour no status has."""
+
+    name = serializers.CharField(max_length=40)
+
+    class Meta:
+        model = StaffStatus
+        fields = ["id", "name", "tone"]
+        extra_kwargs = {"tone": {"required": False}}
+
+    def validate_name(self, name: str) -> str:
+        others = StaffStatus.objects.annotate(lower=Lower("name")).filter(lower=name.lower())
+        if self.instance is not None:
+            others = others.exclude(pk=self.instance.pk)
+        if others.exists():
+            raise serializers.ValidationError("Another status has this name.")
+        return name
+
+    def create(self, validated_data: dict[str, Any]) -> StaffStatus:
+        if "tone" not in validated_data:
+            taken = set(StaffStatus.objects.values_list("tone", flat=True))
+            free = [tone for tone in StaffStatus.Tone.values if tone not in taken]
+            validated_data["tone"] = free[0] if free else StaffStatus.Tone.GREY
+        last = StaffStatus.objects.aggregate(last=Max("position"))["last"]
+        validated_data["position"] = 0 if last is None else last + 1
+        return super().create(validated_data)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([permissions.IsAdminUser])
+def statuses(request: Request) -> Response:
+    """GET: every status staff can put on a chat, in order. POST {"name", "tone"?}: adds one
+    at the end."""
+    if request.method == "GET":
+        return Response(StatusSerializer(StaffStatus.objects.all(), many=True).data)
+    given = StatusSerializer(data=request.data)
+    given.is_valid(raise_exception=True)
+    given.save()
+    return Response(given.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([permissions.IsAdminUser])
+def staff_status(request: Request, status_id: int) -> Response:
+    """PATCH {"name"?, "tone"?}: renames or recolours a status. DELETE: removes it; the chats
+    that had it keep their note and have no status."""
+    found = get_object_or_404(StaffStatus, pk=status_id)
+    if request.method == "DELETE":
+        found.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    given = StatusSerializer(found, data=request.data, partial=True)
+    given.is_valid(raise_exception=True)
+    given.save()
+    return Response(given.data)

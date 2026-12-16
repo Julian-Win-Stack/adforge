@@ -480,10 +480,11 @@ def sessions(request: Request) -> Response:
     }
     rows = SessionSerializer(visible, many=True, context=context).data
     if user.is_staff:
-        # Staff's fix status (#1749): never sent to an account that is not staff.
+        # Staff's status on the chat (#1749), by its StaffStatus id: never sent to an account
+        # that is not staff.
         for row, session in zip(rows, visible, strict=True):
             note = getattr(session, "staff_note", None)
-            row["fix_status"] = note.status if note and note.status else None
+            row["staff_status"] = note.status_id if note else None
         # How many ads staff can copy share links of from the row (#1755).
         files = newest_ad_files(visible)
         for row, session in zip(rows, visible, strict=True):

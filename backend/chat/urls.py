@@ -18,6 +18,8 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/pause/", api.pause_session),
     path("sessions/<uuid:session_id>/notes/", notes.session_note),
     path("notes/", notes.notes),
+    path("staff-statuses/", notes.statuses),
+    path("staff-statuses/<int:status_id>/", notes.staff_status),
     path("sessions/<uuid:session_id>/copy/", api.copy_session),
     path("sessions/<uuid:session_id>/scenes/", api.scenes),
     path("sessions/<uuid:session_id>/scenes/<int:scene>/use/", api.use_version),

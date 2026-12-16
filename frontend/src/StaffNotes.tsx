@@ -1,7 +1,18 @@
+import { createPortal } from "react-dom";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { getStaffNote, saveStaffNote, type FixStatus } from "./api";
+import {
+  addStaffStatus,
+  ApiError,
+  changeStaffStatus,
+  getStaffNote,
+  removeStaffStatus,
+  saveStaffNote,
+  STATUS_TONES,
+  type StaffStatus,
+  type StatusTone,
+} from "./api";
 import { ChevronIcon, CloseIcon, NoteIcon } from "./icons";
-import { Menu } from "./Menu";
+import { Menu, type MenuChoice } from "./Menu";
 
 /** How long after the last keystroke the note saves itself. */
 const SAVE_AFTER_MS = 600;
@@ -234,31 +245,37 @@ export function NotesPanel({
   );
 }
 
-const STATUS_WORDS: Record<FixStatus, string> = { fixing: "Fixing", fixed: "✓ Fixed" };
-
-/** The chip a chat's row in the list shows for its fix status. */
-export function FixStatusChip({ status }: { status: FixStatus }) {
+/** The chip a chat's row in the list shows for its status. */
+export function StatusChip({ status }: { status: StaffStatus }) {
   return (
-    <span className="session-fix-status" data-status={status}>
-      {STATUS_WORDS[status]}
+    <span className="session-fix-status" data-tone={status.tone}>
+      {status.name}
     </span>
   );
 }
 
-/** Staff's visible fix status pill in the chat's top bar (#1749): a menu sets Fixing, Fixed
- * or no status, saved at once. The page shows the pick at once (here and on the chat's row,
- * through `onChange`); a save that fails puts back what was there and says so on the pill. */
+/** Staff's visible status pill in the chat's top bar (#1749): a menu sets one of the statuses
+ * staff made, or none, saved at once, and opens the box that edits the statuses. The page
+ * shows the pick at once (here and on the chat's row, through `onChange`); a save that fails
+ * puts back what was there and says so on the pill. */
 export function FixStatusPill({
   sessionId,
   status,
+  statuses,
   onChange,
+  onStatusesChanged,
 }: {
   sessionId: string;
-  status: FixStatus | null;
-  onChange: (status: FixStatus | null) => void;
+  /** The id of the chat's status, or null. */
+  status: number | null;
+  statuses: StaffStatus[];
+  onChange: (status: number | null) => void;
+  onStatusesChanged: (change: StatusesChange) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [editing, setEditing] = useState(false);
   const [failed, setFailed] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   // The newest pick, and what the server last saved: a failed save puts back the saved status,
   // and only when no newer pick came after it.
   const picks = useRef(0);
@@ -269,14 +286,14 @@ export function FixStatusPill({
     if (inFlight.current === 0) savedStatus.current = status;
   }, [status]);
 
-  async function pick(next: FixStatus | null) {
+  async function pick(next: number | null) {
     if (next === status) return;
     const mine = ++picks.current;
     setFailed(false);
     onChange(next);
     inFlight.current += 1;
     try {
-      await saveStaffNote(sessionId, { status: next ?? "" });
+      await saveStaffNote(sessionId, { status: next });
       savedStatus.current = next;
     } catch {
       if (mine !== picks.current) return;
@@ -287,18 +304,20 @@ export function FixStatusPill({
     }
   }
 
+  const shown = statuses.find((one) => one.id === status) ?? null;
   return (
     <>
       <button
+        ref={button}
         type="button"
         className="chat-fix-status tap-area"
-        data-status={status ?? "none"}
+        data-tone={shown?.tone}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         title={failed ? "Couldn't save the status" : "Status (only admins see this)"}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
       >
-        {status ? STATUS_WORDS[status] : "Set status"}
+        {shown ? shown.name : "Set status"}
         <ChevronIcon size={14} />
       </button>
       {anchor && (
@@ -308,31 +327,234 @@ export function FixStatusPill({
           onClose={() => setAnchor(null)}
           choices={[
             { kind: "heading", label: "Status (only admins see this)" },
-            {
+            ...statuses.map((one): MenuChoice => ({
               kind: "radio",
-              label: "Fixing",
-              tone: "warn",
-              checked: status === "fixing",
-              onPick: () => void pick("fixing"),
-            },
-            {
-              kind: "radio",
-              label: "Fixed",
-              tone: "ok",
-              checked: status === "fixed",
-              onPick: () => void pick("fixed"),
-            },
+              label: one.name,
+              tone: one.tone,
+              checked: status === one.id,
+              onPick: () => void pick(one.id),
+            })),
             { kind: "separator" },
             {
               kind: "radio",
               label: "No status",
-              tone: "quiet",
-              checked: status === null,
+              tone: "grey",
+              checked: shown === null,
               onPick: () => void pick(null),
             },
+            { kind: "item", label: "Edit statuses…", onPick: () => setEditing(true) },
           ]}
         />
       )}
+      {/* On the page's body, so the top bar's layout stays as it was behind the box. */}
+      {editing &&
+        createPortal(
+          <StatusEditor
+            statuses={statuses}
+            onChanged={onStatusesChanged}
+            onClose={() => {
+              setEditing(false);
+              button.current?.focus();
+            }}
+          />,
+          document.body,
+        )}
     </>
+  );
+}
+
+/** What changed in the statuses: how the list changes, and the id of one removed, whose chats
+ * then have none. */
+export type StatusesChange = {
+  update: (statuses: StaffStatus[]) => StaffStatus[];
+  removed?: number;
+};
+
+/** The "Edit statuses" box: rename a status, change its colour (each click moves to the next
+ * one), remove it, or add one at the end. Each change saves at once. */
+function StatusEditor({
+  statuses,
+  onChanged,
+  onClose,
+}: {
+  statuses: StaffStatus[];
+  onChanged: (change: StatusesChange) => void;
+  onClose: () => void;
+}) {
+  const [adding, setAdding] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  async function run(work: () => Promise<StatusesChange>) {
+    setProblem(null);
+    try {
+      onChanged(await work());
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : "Couldn't save. Try again.");
+    }
+  }
+
+  function replaced(changed: StaffStatus): StatusesChange {
+    return { update: (all) => all.map((one) => (one.id === changed.id ? changed : one)) };
+  }
+
+  async function add() {
+    const name = adding.trim();
+    if (!name) return;
+    await run(async () => {
+      const made = await addStaffStatus(name);
+      setAdding("");
+      return { update: (all) => [...all, made] };
+    });
+  }
+
+  return (
+    <div className="dialog-backdrop" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Edit statuses"
+        className="invite-dialog status-editor"
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <div className="invite-dialog-head">
+          <h2>Edit statuses</h2>
+          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+            <CloseIcon size={14} />
+          </button>
+        </div>
+        <p className="invite-dialog-text">Only admins see these. Click a colour to change it.</p>
+        <ul className="status-editor-list">
+          {statuses.map((one) => (
+            <StatusRow
+              key={one.id}
+              status={one}
+              onRename={(name) =>
+                void run(async () => replaced(await changeStaffStatus(one.id, { name })))
+              }
+              onRecolour={() =>
+                void run(async () =>
+                  replaced(await changeStaffStatus(one.id, { tone: nextTone(one.tone) })),
+                )
+              }
+              onRemove={() => {
+                if (!window.confirm(`Remove "${one.name}"? Chats with it will have no status.`)) {
+                  return;
+                }
+                void run(async () => {
+                  await removeStaffStatus(one.id);
+                  return {
+                    update: (all) => all.filter((other) => other.id !== one.id),
+                    removed: one.id,
+                  };
+                });
+              }}
+            />
+          ))}
+        </ul>
+        <form
+          className="status-editor-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void add();
+          }}
+        >
+          <input
+            aria-label="New status"
+            placeholder="New status"
+            maxLength={MOST_STATUS_CHARACTERS}
+            value={adding}
+            onChange={(event) => setAdding(event.target.value)}
+          />
+          <button type="submit" className="status-editor-button" disabled={!adding.trim()}>
+            Add
+          </button>
+        </form>
+        {problem && (
+          <p className="status-editor-problem" role="alert">
+            {problem}
+          </p>
+        )}
+        <div className="status-editor-foot">
+          <button type="button" className="status-editor-button" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The server's longest status name. */
+const MOST_STATUS_CHARACTERS = 40;
+
+function nextTone(tone: StatusTone): StatusTone {
+  return STATUS_TONES[(STATUS_TONES.indexOf(tone) + 1) % STATUS_TONES.length];
+}
+
+/** One status in the box. Its name saves on Enter or on leaving the box, when it changed; a
+ * blank name goes back to the saved one. */
+function StatusRow({
+  status,
+  onRename,
+  onRecolour,
+  onRemove,
+}: {
+  status: StaffStatus;
+  onRename: (name: string) => void;
+  onRecolour: () => void;
+  onRemove: () => void;
+}) {
+  const [name, setName] = useState(status.name);
+  // A refused or outside rename shows the saved name again.
+  const [savedName, setSavedName] = useState(status.name);
+  if (savedName !== status.name) {
+    setSavedName(status.name);
+    setName(status.name);
+  }
+
+  function save() {
+    const typed = name.trim();
+    if (!typed) setName(status.name);
+    else if (typed !== status.name) onRename(typed);
+  }
+
+  return (
+    <li className="status-editor-row">
+      <button
+        type="button"
+        className="status-editor-swatch"
+        data-tone={status.tone}
+        aria-label={`Colour of ${status.name}`}
+        title="Change colour"
+        onClick={onRecolour}
+      />
+      <input
+        aria-label={`Name of ${status.name}`}
+        value={name}
+        maxLength={MOST_STATUS_CHARACTERS}
+        onChange={(event) => setName(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            save();
+          }
+        }}
+      />
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={`Remove ${status.name}`}
+        title="Remove"
+        onClick={onRemove}
+      >
+        <CloseIcon size={12} />
+      </button>
+    </li>
   );
 }

@@ -11,6 +11,7 @@ import { WatchPage, watchCode } from "./WatchPage";
 import {
   listFolders,
   listSessions,
+  listStaffStatuses,
   me,
   onSignedOut,
   signOut,
@@ -21,7 +22,9 @@ import {
   type FreeAdsLimit,
   type Session,
   type ShopOffer,
+  type StaffStatus,
 } from "./api";
+import type { StatusesChange } from "./StaffNotes";
 import { goTo } from "./goTo";
 
 const SIDEBAR_MIN = 200;
@@ -240,6 +243,7 @@ function Workspace({
   signOutError: string | null;
 }) {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [staffStatuses, setStaffStatuses] = useState<StaffStatus[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
@@ -279,8 +283,26 @@ function Workspace({
       .catch(() => setError("Couldn't load your folders."));
   }, []);
 
+  // Staff's statuses for the chips and the top bar's pill (#1749).
+  const staff = account.is_staff;
+  useEffect(() => {
+    if (!staff) return;
+    listStaffStatuses()
+      .then(setStaffStatuses)
+      .catch(() => setError("Couldn't load the statuses."));
+  }, [staff]);
+
+  /** The statuses after an edit: a removed one leaves the chats that had it. */
+  function statusesChanged({ update, removed }: StatusesChange) {
+    setStaffStatuses(update);
+    if (removed === undefined) return;
+    setSessions((all) =>
+      all.map((one) => (one.staff_status === removed ? { ...one, staff_status: null } : one)),
+    );
+  }
+
   /** Keeps the sidebar in step: a renamed session stays where it is, a new one goes on top.
-   * Only the chat list carries staff's fix status and copyable ads, so a row keeps them when
+   * Only the chat list carries staff's status and copyable ads, so a row keeps them when
    * an answer that doesn't carry them replaces the row. */
   function remember(session: Session) {
     setSessions((all) =>
@@ -290,7 +312,7 @@ function Workspace({
               ? one
               : {
                   ...session,
-                  fix_status: "fix_status" in session ? session.fix_status : one.fix_status,
+                  staff_status: "staff_status" in session ? session.staff_status : one.staff_status,
                   copyable_ads: "copyable_ads" in session ? session.copyable_ads : one.copyable_ads,
                 },
           )
@@ -411,6 +433,7 @@ function Workspace({
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
         meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing(true)} />}
         sessions={sessions}
+        staffStatuses={staffStatuses}
         copiedAfter={copiedAfter}
         folders={folders}
         openId={openId}
@@ -479,14 +502,16 @@ function Workspace({
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
         staff={account.is_staff}
-        fixStatus={open?.fix_status ?? null}
+        fixStatus={open?.staff_status ?? null}
+        staffStatuses={staffStatuses}
         onFixStatusChanged={(id, status) => {
           setSessions((all) =>
             all.map((session) =>
-              session.id === id ? { ...session, fix_status: status } : session,
+              session.id === id ? { ...session, staff_status: status } : session,
             ),
           );
         }}
+        onStaffStatusesChanged={statusesChanged}
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
         onLimitChanged={setLimit}
