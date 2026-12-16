@@ -5,6 +5,7 @@ import io
 import os
 import re
 import shutil
+import tempfile
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +42,35 @@ def save_once(name: str, make: Callable[[], bytes], *, whole: Callable[[bytes], 
             return name
         default_storage.delete(name)
     return save(name, make())
+
+
+def keep_as(name: str, data: bytes) -> None:
+    """Store `data` as exactly `name`, replacing what is there: for a file whose name says
+    what is in it, so any process asking for it finds it. Written whole or not at all, so a
+    reader never sees half a file, even with another process writing the same name."""
+    path = path_of(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".writing-", delete=False) as out:
+        writing = Path(out.name)
+    try:
+        with writing.open("wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        writing.chmod(0o644)
+        os.replace(writing, path)
+    finally:
+        writing.unlink(missing_ok=True)
+
+
+def read_if_kept(key: str) -> bytes | None:
+    """The file at `key`, marked used now (as `used`), or None when nothing is kept there."""
+    if not used(key):
+        return None
+    try:
+        return read(key)
+    except FileNotFoundError:
+        return None
 
 
 def read(key: str) -> bytes:
