@@ -514,13 +514,18 @@ def _may_go_direct(session: Session, *, moves_chat: bool = True) -> Callable[[st
     API answered; None for a staff chat or one made before accounts, which keeps trying
     Bedrock (Julian, Dec 16: only users' chats fall back). A call that doesn't `moves_chat`
     (a summary, taken while the chat is idle) only records it."""
-    from chat.models import Session
 
-    if not _falls_back():
-        return None
-    if not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
+    if not _falls_back() or _keeps_to_bedrock(session):
         return None
     return partial(_bedrock_busy, session, moves_chat=moves_chat)
+
+
+def _keeps_to_bedrock(session: Session) -> bool:
+    """Whether the chat is a staff chat or one made before accounts, which never moves off
+    Bedrock (Julian, Dec 16)."""
+    from chat.models import Session
+
+    return not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists()
 
 
 def _waits_out_overload(session: Session) -> Callable[[float, bool], None] | None:
@@ -528,11 +533,7 @@ def _waits_out_overload(session: Session) -> Callable[[float, bool], None] | Non
     for a user's chat, which gives up after the quick tries, then falls back to the direct
     API where it can (Julian, Dec 16: only staff chats wait, users' chats as before). A chat
     made before accounts counts as staff, as in `_may_go_direct`."""
-    from chat.models import Session
-
-    if not settings.CLAUDE_BEDROCK_API_KEY:
-        return None
-    if Session.objects.filter(pk=session.pk, owner__is_staff=False).exists():
+    if not settings.CLAUDE_BEDROCK_API_KEY or not _keeps_to_bedrock(session):
         return None
     return partial(_overload_waited, session)
 

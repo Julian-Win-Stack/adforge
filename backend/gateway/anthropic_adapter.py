@@ -678,14 +678,22 @@ def _waiting_out_overload[Reply](request: TurnRequest, call: Callable[[], Reply]
             reply = call()
         except Exception as error:
             if not _overloaded(error):
-                told(_overload_clock() - started, False)
+                _tell_wait(told, _overload_clock() - started, answered=False)
                 raise
             busy = error
             continue
-        told(_overload_clock() - started, True)
+        _tell_wait(told, _overload_clock() - started, answered=True)
         return reply
-    told(_overload_clock() - started, False)
+    _tell_wait(told, _overload_clock() - started, answered=False)
     raise busy
+
+
+def _tell_wait(told: Callable[[float, bool], None], seconds: float, *, answered: bool) -> None:
+    """Tell how the wait went; a failure to record it never costs the turn Bedrock answered."""
+    try:
+        told(seconds, answered)
+    except Exception:
+        logger.exception("Couldn't record waiting %.0f s for an overloaded Bedrock", seconds)
 
 
 def _said_wait(error: BaseException) -> float | None:
