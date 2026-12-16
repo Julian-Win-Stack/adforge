@@ -8,11 +8,13 @@ import pytest
 from django.utils import timezone
 
 from adforge import tracing
-from agents import show_pictures, tasks
+from agents import loop, show_pictures, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
+from agents.producer import PRODUCER, ReadPage
 from chat import messages
 from chat.models import Attachment, Message, Session
+from jobs import work
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 
 pytestmark = pytest.mark.django_db
@@ -70,11 +72,13 @@ def a_picture(
 
 
 def a_clip(scene: Scene, picture: ProducedItem) -> ProducedItem:
+    session = scene.job.session
+    assert session is not None
     return ProducedItem.objects.create(
         job=scene.job,
         scene=scene,
         kind=ProducedItem.Kind.CLIP,
-        step=picture.step,
+        step=a_step(scene, session),
         picture=picture,
         version=1,
         file="clip.mp4",
@@ -121,12 +125,18 @@ def test_it_posts_one_message_with_the_pictures_in_the_order_given_and_names_the
     # A starting picture is labelled as the chat labels one, by its scene and version; an
     # end picture carries no scene, so the scene card never takes it for a starting picture.
     assert [each.scene for each in files] == [2, None, 1]
-    assert files[0].version and files[2].version
-    assert answer == (
-        f"Posted in the chat, so the shop owner sees them: starting picture {start_2.pk} "
-        f"(chat picture 2), end picture {end_1.pk} (chat picture 3) and starting picture "
-        f"{start_1.pk} (chat picture 4)."
-    )
+    assert [files[0].version, files[2].version] == [
+        work.version_label(start_2),
+        work.version_label(start_1),
+    ]
+    # The Producer is told each picture's chat picture number, in its order.
+    numbers = messages.chat_picture_numbers(message)
+    assert [numbers[each.pk] for each in files] == [2, 3, 4]
+    said = [
+        answer.index(f"{picture.pk}{messages.as_chat_pictures([number])}")
+        for picture, number in ((start_2, 2), (end_1, 3), (start_1, 4))
+    ]
+    assert said == sorted(said)
 
 
 def test_an_older_starting_picture_is_posted_without_its_scene_so_the_card_keeps_the_newest(
@@ -156,7 +166,7 @@ def test_each_picture_carries_its_own_ad(session: Session) -> None:
 
 
 def test_an_empty_list_is_refused_and_nothing_is_posted(session: Session) -> None:
-    with pytest.raises(Refused, match="pictures is empty"):
+    with pytest.raises(Refused, match=show_pictures.EMPTY):
         show(session)
     assert not posted(session)
 
@@ -176,8 +186,16 @@ def test_a_number_that_isnt_a_picture_of_this_chat_is_refused_and_nothing_is_pos
     assert not posted(session)
 
 
-def test_it_runs_while_paused_or_on_hold_since_it_starts_no_work() -> None:
-    assert show_pictures.ShowPictures.runs_while_paused
+@pytest.mark.parametrize("field", ["paused_at", "on_hold_since"])
+def test_the_pause_and_the_hold_let_it_run_since_it_starts_no_work(
+    session: Session, field: str
+) -> None:
+    Session.objects.filter(pk=session.pk).update(**{field: timezone.now()})
+    call = ToolCall.objects.create(
+        session=session, agent="producer", tool="show_pictures", arguments={}, call_id="c"
+    )
+    assert not loop._held_by_the_pause(PRODUCER, call, show_pictures.ShowPictures)
+    assert loop._held_by_the_pause(PRODUCER, call, ReadPage)
 
 
 # --- Told when a new picture isn't in the chat -------------------------------------------------
@@ -251,3 +269,20 @@ def test_a_new_end_picture_says_it_isnt_in_the_chat(session: Session) -> None:
     tasks._finish(step, work, made, session, tracing.Traced())
     step.refresh_from_db()
     assert step.result.endswith(show_pictures.not_in_chat(f"End picture {made.pk}"))
+
+
+@pytest.mark.usefixtures("no_wake")
+def test_resume_says_a_held_picture_the_chat_didnt_post_isnt_in_the_chat(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Session.objects.filter(pk=session.pk).update(on_hold_since=timezone.now())
+    scene = a_scene(an_ad(session))
+    step = a_step(scene, session, SceneStep.Status.RUNNING)
+    made = a_picture(scene, step=step)
+    finish(step, made, filmed=True)
+    # Still the scene's newest and its plan unchanged: what resume would show.
+    monkeypatch.setattr(tasks, "_why_not_shown", lambda _step, _made: None)
+    held = tasks.show_held_results(session)
+    assert held.shown == []
+    assert held.not_in_chat == [show_pictures.not_in_chat(f"Starting picture {made.pk}")]
+    assert not posted(session)

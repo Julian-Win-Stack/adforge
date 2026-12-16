@@ -129,4 +129,4 @@ def _finished(held: HeldResults) -> list[str]:
     ]:
         if names:
             said.append(f"{opens} {'; '.join(names)}.")
-    return said
+    return [*said, *held.not_in_chat]

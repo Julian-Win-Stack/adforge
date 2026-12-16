@@ -508,10 +508,10 @@ def _keep(scene: Scene, fixed: Fixed) -> str:
         else:
             told += f" {END_AGAIN}"
     # Kept, never posted: the Producer posts them if it wants the owner to see them (#1761).
-    unseen = [f"Starting picture {start.pk}"]
-    if end is not None:
-        unseen.append(f"End picture {end.pk}")
-    return f"{told} {OUT_OF_DATE} " + " ".join(show_pictures.not_in_chat(name) for name in unseen)
+    unseen = [
+        show_pictures.not_in_chat(show_pictures.name_of(each)) for each in (start, end) if each
+    ]
+    return f"{told} {OUT_OF_DATE} {' '.join(unseen)}"
 
 
 def _new_version(

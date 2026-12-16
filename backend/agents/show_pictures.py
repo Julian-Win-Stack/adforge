@@ -4,8 +4,6 @@ only while its scene has no clip (`one_agent_scenes.shown`), and an end picture 
 picture the Producer wants the owner to see or OK is often not in the chat: the answer that
 hands it such a picture says so (`not_in_chat`)."""
 
-from collections.abc import Sequence
-
 from pydantic import Field, StrictInt
 
 from chat import messages
@@ -15,12 +13,26 @@ from jobs.models import ProducedItem
 
 from .loop import Refused, Tool
 from .models import ToolCall
+from .producer_common import _listed
 
 PICTURE_KINDS = (ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE)
 _NAMES: dict[str, str] = {
-    ProducedItem.Kind.STARTING_PICTURE: "starting picture",
-    ProducedItem.Kind.END_PICTURE: "end picture",
+    ProducedItem.Kind.STARTING_PICTURE: "Starting picture",
+    ProducedItem.Kind.END_PICTURE: "End picture",
 }
+
+
+def name_of(item: ProducedItem | None) -> str:
+    """How the Producer is given a starting or end picture with a file, such as "Starting
+    picture 12"; blank for anything else."""
+    if item is None or not item.file or item.kind not in _NAMES:
+        return ""
+    return f"{_NAMES[item.kind]} {item.pk}"
+
+
+# How show_pictures' answer opens, before each picture with its chat picture number.
+POSTED = "Posted in the chat, so the shop owner sees them:"
+EMPTY = "pictures is empty. Name the starting or end pictures to post."
 
 
 def not_in_chat(name: str) -> str:
@@ -52,7 +64,7 @@ class ShowPictures(Tool):
 
     def run(self, call: ToolCall) -> str:
         if not self.pictures:
-            raise Refused("pictures is empty. Name the starting or end pictures to post.")
+            raise Refused(EMPTY)
         found = {
             item.pk: item
             for item in ProducedItem.objects.filter(
@@ -81,10 +93,10 @@ class ShowPictures(Tool):
         numbers = messages.chat_picture_numbers(message)
         attached = message.attachments.order_by("position")
         named = [
-            f"{_NAMES[item.kind]} {item.pk}{messages.as_chat_pictures([numbers[file.pk]])}"
+            name_of(item).lower() + messages.as_chat_pictures([numbers[file.pk]])
             for item, file in zip(chosen, attached, strict=True)
         ]
-        return f"Posted in the chat, so the shop owner sees them: {_listed(named)}."
+        return f"{POSTED} {_listed(named)}."
 
 
 def _attached(item: ProducedItem) -> messages.AttachedFile:
@@ -104,7 +116,3 @@ def _attached(item: ProducedItem) -> messages.AttachedFile:
             ad=item.job.number,
         )
     return messages.AttachedFile(Attachment.Kind.PICTURE, item.file, ad=item.job.number)
-
-
-def _listed(said: Sequence[str]) -> str:
-    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
