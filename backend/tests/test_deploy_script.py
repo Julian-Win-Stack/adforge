@@ -28,6 +28,11 @@ elif [[ "$args" == *" run --rm --no-deps -T backend "* ]]; then
 elif [[ "$args" == *" exec -T db pg_dump "* ]]; then
   [[ "${DUMP_FAILS:-0}" == 1 ]] && { echo "pg_dump: connection refused" >&2; exit 1; }
   echo "-- a dump"
+elif [[ "$args" == " image prune "* || "$args" == " builder prune "* ]]; then
+  [[ "${PRUNE_FAILS:-0}" == 1 ]] && { echo "Error: no space left on device" >&2; exit 1; }
+  [[ "${OLD_DOCKER:-0}" == 1 && "$args" == *" --max-used-space "* ]] && {
+    echo "unknown flag: --max-used-space" >&2; exit 125; }
+  echo "Total reclaimed space: 6GB"
 fi
 exit 0
 """
@@ -88,6 +93,9 @@ def _step(call: str) -> str:
     if call.startswith("sleep"):
         return "sleep"
     for words, name in [
+        (" image prune -f", "drop old app copies"),
+        (" builder prune -f --max-used-space 10GB", "cap build files"),
+        (" builder prune -f --keep-storage 10GB", "cap build files (old docker)"),
         (" build", "build"),
         (" run --rm --no-deps -T backend ", "migrations"),
         (" exec -T backend ", "check"),
@@ -116,6 +124,8 @@ def test_it_builds_then_waits_for_running_ads_then_saves_the_database_then_resta
         "check",
         "dump",
         "up",
+        "drop old app copies",
+        "cap build files",
     ]
     assert "2 producers and 0 steps are working" in result.stdout
     [dump] = backups.glob("before-deploy-*.sql.gz")
@@ -138,7 +148,14 @@ def test_force_skips_the_wait_but_still_saves_the_database(tmp_path: Path) -> No
     result, steps, _ = _deploy(tmp_path, busy=[3], FORCE="1")
 
     assert result.returncode == 0, result.stderr
-    assert steps == ["build", "migrations", "dump", "up"]
+    assert steps == [
+        "build",
+        "migrations",
+        "dump",
+        "up",
+        "drop old app copies",
+        "cap build files",
+    ]
 
 
 def test_a_failed_dump_stops_the_deploy_before_the_restart(tmp_path: Path) -> None:
@@ -191,3 +208,29 @@ def test_a_second_deploy_while_one_runs_leaves_at_once(tmp_path: Path) -> None:
     assert result.returncode == 75
     assert steps == []
     assert "another deploy is running" in result.stderr
+
+
+def test_a_failed_clean_up_still_counts_as_a_deploy(tmp_path: Path) -> None:
+    """The new app already runs by then; the next deploy cleans up instead."""
+    result, steps, _ = _deploy(tmp_path, busy=[0], PRUNE_FAILS="1")
+
+    assert result.returncode == 0, result.stderr
+    assert steps[-3:] == [
+        "drop old app copies",
+        "cap build files",
+        "cap build files (old docker)",
+    ]
+    assert "Couldn't remove old app copies" in result.stderr
+    assert "Couldn't trim the build files" in result.stderr
+
+
+def test_an_older_docker_caps_the_build_files_with_its_own_flag(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(tmp_path, busy=[0], OLD_DOCKER="1")
+
+    assert result.returncode == 0, result.stderr
+    assert steps[-3:] == [
+        "drop old app copies",
+        "cap build files",
+        "cap build files (old docker)",
+    ]
+    assert "Couldn't trim" not in result.stderr
