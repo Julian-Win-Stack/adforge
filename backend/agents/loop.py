@@ -408,18 +408,22 @@ def _work(
 
 
 def back_to_bedrock_when_done(session: Session) -> None:
-    """A chat moved to the direct API when Bedrock was too busy tries Bedrock again once its
-    work is done: no scene step running and no page video being watched, as its Producer
-    stops or starts. Until then it stays direct, so the ads it is making keep one route and
-    cache."""
+    """A chat moved to the direct API or to a later Bedrock door when Bedrock's first door
+    was too busy tries that first door again once its work is done: no scene step running
+    and no page video being watched, as its Producer stops or starts. Until then it stays
+    where it moved, so the ads it is making keep one route and cache."""
     moved = (
-        Session.objects.filter(pk=session.pk, claude_on_direct=True)
+        Session.objects.filter(pk=session.pk)
+        .filter(Q(claude_on_direct=True) | ~Q(claude_bedrock_door=""))
         .exclude(Exists(running_steps(OuterRef("pk"))))
         .exclude(Exists(watching_page_videos(OuterRef("pk"), queued=True)))
-        .update(claude_on_direct=False)
+        .update(claude_on_direct=False, claude_bedrock_door="")
     )
     if moved:
-        logger.info("Claude route for chat %s: direct -> Bedrock (its work is done)", session.pk)
+        logger.info(
+            "Claude route for chat %s: back to Bedrock's first door (its work is done)",
+            session.pk,
+        )
 
 
 def _in_a_turn(sessions: QuerySet[Session]) -> QuerySet[Session]:

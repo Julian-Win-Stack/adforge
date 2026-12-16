@@ -367,6 +367,8 @@ def take_turn(
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
         on_overload_wait=_waits_out_overload(session) if uses_file_ids else None,
+        bedrock_door=_bedrock_door(session) if uses_file_ids else "",
+        on_bedrock_door=_may_change_door(session) if uses_file_ids else None,
     )
     images = _shown(shown)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
@@ -575,6 +577,44 @@ def _bedrock_busy(session: Session, detail: str, *, moves_chat: bool) -> None:
     )
 
 
+def _bedrock_door(session: Session) -> str:
+    """The Bedrock door the chat's Claude calls start at, read afresh: another call of the
+    chat may have moved it since `session` was loaded."""
+    from chat.models import Session
+
+    door = Session.objects.filter(pk=session.pk).values_list("claude_bedrock_door", flat=True)
+    return door.first() or ""
+
+
+def _may_change_door(session: Session, *, moves_chat: bool = True) -> Callable[[str, str], None]:
+    """What a Claude call of the chat tells once a later Bedrock door answered it, the first
+    being too busy. Every chat, staff too: it is still Bedrock (Julian, Dec 16). A call that
+    doesn't `moves_chat` (a summary, taken while the chat is idle) only records it."""
+    return partial(_bedrock_door_changed, session, moves_chat=moves_chat)
+
+
+def _bedrock_door_changed(session: Session, door: str, detail: str, *, moves_chat: bool) -> None:
+    """With `moves_chat`, the chat's calls start at `door` until its work is done (agents.loop
+    moves it back): the doors don't share the prompt cache, so hopping costs a full read."""
+    from chat.models import Message, Session
+    from jobs import notices
+
+    if moves_chat:
+        Session.objects.filter(pk=session.pk).update(claude_bedrock_door=door)
+        logger.warning(
+            "Claude route for chat %s: Bedrock -> Bedrock %s door (busy: %s)",
+            session.pk,
+            door,
+            detail,
+        )
+    notices.record(
+        session,
+        notices.CLAUDE_BEDROCK_OTHER_DOOR,
+        f"Bedrock's first door was too busy, so Claude was asked on its {door} door: {detail}",
+        Message.Level.PROBLEM,
+    )
+
+
 def _file_rejected(session: Session) -> None:
     from chat.models import Message
     from jobs import notices
@@ -612,6 +652,8 @@ def summarize_producer(
         load_image=load_for_claude,
         direct=_on_direct(session),
         on_bedrock_busy=_may_go_direct(session, moves_chat=False),
+        bedrock_door=_bedrock_door(session),
+        on_bedrock_door=_may_change_door(session, moves_chat=False),
     )
     provider = _anthropic()
 

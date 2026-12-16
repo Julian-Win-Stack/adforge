@@ -68,6 +68,9 @@ logger = logging.getLogger(__name__)
 type _Client = anthropic.Anthropic | anthropic.AnthropicBedrockMantle
 # Kept apart from the module's name, which tests replace with a factory.
 _BEDROCK_CLIENT = anthropic.AnthropicBedrockMantle
+# Bedrock's global door is bedrock-runtime in the region, reached as a plain Anthropic client.
+_GLOBAL_HOST_PREFIX = "bedrock-runtime."
+_BEDROCK_DOORS = ("regional", "global")
 
 # Marks the first tool call even on a turn where Claude wrote no thinking.
 _TURN_MARK = {"type": "claude_turn"}
@@ -106,6 +109,7 @@ class AnthropicProvider:
     def __init__(self) -> None:
         self._client: _Client | None = None
         self._direct: anthropic.Anthropic | None = None
+        self._global: anthropic.Anthropic | None = None
 
     def _sdk(self) -> _Client:
         if self._client is None and settings.CLAUDE_BEDROCK_API_KEY:
@@ -137,33 +141,79 @@ class AnthropicProvider:
             self._direct = client
         return self._direct
 
+    def _global_sdk(self) -> anthropic.Anthropic:
+        """Bedrock's global door: the Anthropic Messages API on bedrock-runtime, on the same
+        Bedrock key, where the global profile lets Amazon pick a region with room."""
+        if self._global is None:
+            client = anthropic.Anthropic(
+                api_key=settings.CLAUDE_BEDROCK_API_KEY,
+                base_url=f"https://{_GLOBAL_HOST_PREFIX}{settings.CLAUDE_BEDROCK_REGION}"
+                ".amazonaws.com/anthropic",
+                max_retries=2,
+                timeout=900,
+            )
+            client._custom_headers = {}
+            self._global = client
+        return self._global
+
+    def _door(self, name: str) -> _Client:
+        return self._global_sdk() if name == "global" else self._sdk()
+
     def _routed[Reply](self, request: TurnRequest, call: Callable[[_Client], Reply]) -> Reply:
-        """`call` on Bedrock, or on the direct API when the chat was moved there
-        (`request.direct`) or Bedrock is too busy for it now, unless the chat keeps to Bedrock
-        (no `request.on_bedrock_busy`). The request is the same on both routes, its pictures
-        inside it; only the client and the model's name differ."""
+        """`call` on Bedrock's doors in order (CLAUDE_BEDROCK_DOORS), from the one the chat is
+        on (`request.bedrock_door`), each next one asked when one is too busy; then on the
+        direct API when the chat was moved there (`request.direct`) or every door is too busy
+        for it now, unless the chat keeps to Bedrock (no `request.on_bedrock_busy`). A chat
+        that keeps to Bedrock and waits out an overload (`request.on_overload_wait`) asks
+        every door again after growing waits. The request is the same on every route, its
+        pictures inside it; only the client and the model's name differ."""
         if not _on_bedrock():
             return call(self._sdk())
-        if not (settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY):
-            return _waiting_out_overload(request, lambda: call(self._sdk()))
-        if request.direct:
+        falls_back = bool(settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY)
+        if falls_back and request.direct:
             return call(self._direct_sdk())
-        if request.on_bedrock_busy is None:
-            return _waiting_out_overload(request, lambda: call(self._sdk()))
         try:
-            return call(self._sdk())
-        except Exception as busy:
-            if not _overloaded(busy):
-                raise
-            logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
+            return self._on_doors(request, call)
+        except _EveryDoorBusy as every:
+            busy = every.busy
+        if not falls_back or request.on_bedrock_busy is None:
+            return _waiting_out_overload(request, busy, lambda: self._on_doors(request, call))
+        logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
+        try:
+            reply = call(self._direct_sdk())
+        except Exception:
+            # The chat stays on Bedrock, as if there were no direct route.
+            logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
+            raise busy from None
+        request.on_bedrock_busy(str(busy))
+        return reply
+
+    def _on_doors[Reply](self, request: TurnRequest, call: Callable[[_Client], Reply]) -> Reply:
+        """`call` on Bedrock's doors in order, the next one asked when one is too busy;
+        _EveryDoorBusy, with the first door's error, when none could answer."""
+        doors = _bedrock_doors(request.bedrock_door)
+        busy: Exception | None = None
+        for door in doors:
             try:
-                reply = call(self._direct_sdk())
-            except Exception:
-                # The chat stays on Bedrock, as if there were no direct route.
-                logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
-                raise busy from None
-            request.on_bedrock_busy(str(busy))
+                reply = call(self._door(door))
+            except Exception as error:
+                # Only a busy first door sends the call on. A later door that fails in any
+                # way (busy, or refusing the call: a profile not enabled) is passed over,
+                # and the first door's overload stands, as if that door weren't there.
+                if busy is None and not _door_busy(error, door):
+                    raise
+                if busy is not None and not isinstance(
+                    error, (anthropic.APIError, OutsideServiceDown)
+                ):
+                    raise
+                logger.warning("Bedrock's %s door couldn't answer Claude: %s", door, error)
+                busy = busy or error
+                continue
+            if busy is not None and request.on_bedrock_door is not None:
+                request.on_bedrock_door(door, str(busy))
             return reply
+        assert busy is not None
+        raise _EveryDoorBusy(busy)
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         try:
@@ -626,17 +676,53 @@ def _on_bedrock() -> bool:
 
 
 def _model_id(model: str, client: _Client) -> str:
-    """Bedrock names Anthropic's models with an `anthropic.` prefix."""
+    """Bedrock names Anthropic's models with an `anthropic.` prefix, and the global profile
+    on its global door with a further `global.` prefix. The door is the client's address."""
+    if str(client.base_url.host).startswith(_GLOBAL_HOST_PREFIX):
+        return f"global.anthropic.{model}"
     return f"anthropic.{model}" if isinstance(client, _BEDROCK_CLIENT) else model
+
+
+def _bedrock_doors(chat_door: str) -> tuple[str, ...]:
+    """The Bedrock doors a call tries in order: CLAUDE_BEDROCK_DOORS, turned round to start
+    at the chat's door when it is among them, so a chat on a later door still tries the
+    first one when its own is busy."""
+    named = [each.strip() for each in settings.CLAUDE_BEDROCK_DOORS.split(",") if each.strip()]
+    if unknown := [each for each in named if each not in _BEDROCK_DOORS]:
+        logger.warning("CLAUDE_BEDROCK_DOORS names unknown doors, left out: %s", unknown)
+    doors = tuple(dict.fromkeys(each for each in named if each in _BEDROCK_DOORS))
+    doors = doors or ("regional",)
+    if chat_door not in doors:
+        return doors
+    start = doors.index(chat_door)
+    return doors[start:] + doors[:start]
+
+
+def _door_busy(error: BaseException, door: str) -> bool:
+    """Whether a Bedrock door answered `error` as too busy: overloaded, or on the global door
+    also a 503, which Amazon gives there for no capacity (today's door keeps its old reading
+    of a 503, so with the global door off nothing changes)."""
+    if door == "global" and _caused_by(error, 503):
+        return True
+    return _overloaded(error)
+
+
+def _caused_by(error: BaseException, status: int) -> bool:
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == status:
+            return True
+        seen = seen.__cause__
+    return False
 
 
 def _overloaded(error: BaseException) -> bool:
     """Whether Claude's route answered `error`, or what caused it, as overloaded: an HTTP 529,
     or an overloaded error inside the stream."""
+    if _caused_by(error, 529):
+        return True
     seen: BaseException | None = error
     while seen is not None:
-        if isinstance(seen, anthropic.APIStatusError) and seen.status_code == 529:
-            return True
         if isinstance(seen, anthropic.APIError) and _error_body(seen).get("type") == (
             "overloaded_error"
         ):
@@ -645,19 +731,18 @@ def _overloaded(error: BaseException) -> bool:
     return False
 
 
-def _waiting_out_overload[Reply](request: TurnRequest, call: Callable[[], Reply]) -> Reply:
-    """`call`, and when Bedrock is still overloaded after its quick tries and the chat waits
-    it out (`request.on_overload_wait`), `call` again after growing waits, each with jitter,
-    or as long as Bedrock said to wait, until CLAUDE_OVERLOAD_WAIT_SECONDS have passed. Any
-    other error goes up at once; an overload that outlasts the wait goes up as it came."""
+def _waiting_out_overload[Reply](
+    request: TurnRequest, busy: Exception, every_door: Callable[[], Reply]
+) -> Reply:
+    """After every Bedrock door was too busy (`busy`, the first door's error): when the chat
+    waits it out (`request.on_overload_wait`), ask `every_door` again after growing waits,
+    each with jitter, or as long as Bedrock said to wait, until CLAUDE_OVERLOAD_WAIT_SECONDS
+    have passed. Any other error goes up at once; an overload that outlasts the wait, or a
+    chat that doesn't wait, raises `busy` as it came."""
     told = request.on_overload_wait
     budget = settings.CLAUDE_OVERLOAD_WAIT_SECONDS
-    try:
-        return call()
-    except Exception as error:
-        if told is None or budget <= 0 or not _overloaded(error):
-            raise
-        busy = error
+    if told is None or budget <= 0:
+        raise busy
     started = _overload_clock()
     tries = 0
     while (left := budget - (_overload_clock() - started)) > 0:
@@ -675,17 +760,25 @@ def _waiting_out_overload[Reply](request: TurnRequest, call: Callable[[], Reply]
         )
         _overload_sleep(min(delay, left))
         try:
-            reply = call()
-        except Exception as error:
-            if not _overloaded(error):
-                _tell_wait(told, _overload_clock() - started, answered=False)
-                raise
-            busy = error
+            reply = every_door()
+        except _EveryDoorBusy as again:
+            busy = again.busy
             continue
+        except Exception:
+            _tell_wait(told, _overload_clock() - started, answered=False)
+            raise
         _tell_wait(told, _overload_clock() - started, answered=True)
         return reply
     _tell_wait(told, _overload_clock() - started, answered=False)
     raise busy
+
+
+class _EveryDoorBusy(Exception):
+    """Every Bedrock door was too busy for a call; `busy` is the first door's error."""
+
+    def __init__(self, busy: Exception) -> None:
+        super().__init__(str(busy))
+        self.busy = busy
 
 
 def _tell_wait(told: Callable[[float, bool], None], seconds: float, *, answered: bool) -> None:
