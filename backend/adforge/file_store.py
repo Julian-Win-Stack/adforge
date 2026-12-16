@@ -51,9 +51,16 @@ def keep_as(name: str, data: bytes) -> None:
     path = path_of(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".writing-", delete=False) as out:
-        out.write(data)
-    os.chmod(out.name, 0o644)
-    os.replace(out.name, path)
+        writing = Path(out.name)
+    try:
+        with writing.open("wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        writing.chmod(0o644)
+        os.replace(writing, path)
+    finally:
+        writing.unlink(missing_ok=True)
 
 
 def read_if_kept(key: str) -> bytes | None:

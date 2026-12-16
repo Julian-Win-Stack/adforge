@@ -973,7 +973,9 @@ def draw_picture(
             model=model, prompt=handoff.prompt, quality=quality or "high", on_azure=on_azure
         )
 
-    return _picture_made(job, purpose, model, handoff, draw)
+    key = _picture_made(job, purpose, model, handoff, draw)
+    _sent_copy_ahead(job, key)
+    return key
 
 
 def edit_picture(
@@ -1019,7 +1021,9 @@ def edit_picture(
         finally:
             EDITING_FOR.reset(editing)
 
-    return _picture_made(job, purpose, model, handoff, edit)
+    key = _picture_made(job, purpose, model, handoff, edit)
+    _sent_copy_ahead(job, key)
+    return key
 
 
 def _upright(content: bytes) -> bytes:
@@ -1193,11 +1197,6 @@ def _say_out_of_money(
 def _kept(purpose: str, model: str, picture: Picture) -> _Made[str]:
     """A picture a model made, kept in the file store, with what it was billed for."""
     key = file_store.save(f"{purpose}.{_picture_extension(picture.data)}", picture.data)
-    from .anthropic_adapter import sends_pictures_inline
-
-    if sends_pictures_inline():
-        # Made now, so the Producer's first turn that shows it waits for nothing.
-        _sent_copy(Image(label=purpose, key=key))
     return _Made(
         result=key,
         output={"file": key},
@@ -2033,31 +2032,58 @@ def load_for_claude(image: Image) -> LoadedImage:
     return _sent_copy(image) if sends_pictures_inline() else _load(image)
 
 
-# A picture's sent copy is kept as `sent-<hash of its stored key>.jpg` at the file store's
+# A picture's sent copy is kept as `sent-<hash of its stored bytes>.jpg` at the file store's
 # top level, where the nightly clean-up (`jobs.tasks.delete_old_sent_pictures`) finds it.
-SENT_COPY_NAMES = re.compile(r"sent-[0-9a-f]{40}\.jpg")
+_SENT_COPY_PREFIX = "sent-"
+_SENT_COPY_HASH_LENGTH = 40
+SENT_COPY_NAMES = re.compile(rf"{_SENT_COPY_PREFIX}[0-9a-f]{{{_SENT_COPY_HASH_LENGTH}}}\.jpg")
 SENT_COPY_DAYS = 7
-
-
-def _sent_copy_name(key: str) -> str:
-    return f"sent-{hashlib.sha256(key.encode()).hexdigest()[:40]}.jpg"
 
 
 def _sent_copy(image: Image) -> LoadedImage:
     """`image` shrunk and as JPEG, exactly as a Bedrock request carries it, made once and
     kept beside the media, so every worker process reads it instead of making it again before
     every turn: a chat shows the same pictures on every turn, and remaking them took ~0.3 s
-    a picture, 14 s a turn (Dec 16 2026). A stored key never changes its bytes, so its copy
-    never goes stale, and reading it back gives the same bytes on every turn, as Claude's
-    cache needs. A copy the clean-up deleted is made again, the same way."""
-    name = _sent_copy_name(image.key)
+    a picture, 14 s a turn (Dec 16 2026). It is named by the stored bytes, not the key: a
+    key freed by a clean-up can be taken by a new picture. The same bytes give the same copy
+    on every turn, as Claude's cache needs; a copy the clean-up deleted is made again."""
+    content = file_store.read(image.key)
+    digest = hashlib.sha256(content).hexdigest()[:_SENT_COPY_HASH_LENGTH]
+    name = f"{_SENT_COPY_PREFIX}{digest}.jpg"
     data = file_store.read_if_kept(name)
     if data is None:
         from .anthropic_adapter import jpeg_sent
 
-        data = jpeg_sent(_load(image))
+        data = jpeg_sent(shrunk_image(image, content))
         file_store.keep_as(name, data)
     return LoadedImage(label=image.label, key=image.key, media_type="image/jpeg", data=data)
+
+
+def _sent_copy_ahead(job: Job | None, key: str) -> None:
+    """On Bedrock, make a new drawing's sent copy now, so the first Claude turn that shows it
+    waits for nothing. The drawing is already paid for and kept: a copy that fails is
+    recorded and made later, when a turn first shows it."""
+    from .anthropic_adapter import sends_pictures_inline
+
+    if not sends_pictures_inline():
+        return
+    try:
+        _sent_copy(Image(label=key, key=key))
+    except Exception as error:
+        logger.warning("The sent copy of %s wasn't made: %s", key, error)
+        tool_call = _running_tool.get()
+        session = tool_call.session if tool_call is not None else job.session if job else None
+        if job is not None or session is not None:
+            from chat.models import Message
+            from jobs import notices
+
+            told = job if job is not None else notices.product_for(session)  # type: ignore[arg-type]
+            notices.post_notice(
+                told,
+                notices.SENT_COPY_NOT_MADE,
+                f"The copy of {key} that Claude is sent wasn't made when it was drawn: {error}",
+                Message.Level.PROBLEM,
+            )
 
 
 # Each picture's size inside a request, by its key: a stored key never changes its bytes.

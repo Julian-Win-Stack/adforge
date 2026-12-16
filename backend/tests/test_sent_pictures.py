@@ -11,27 +11,50 @@ from pathlib import Path
 from typing import Any
 
 import PIL.Image
+import PIL.ImageOps
 import pytest
 from celery.schedules import crontab
 from pytest_django import Settings
 
 from adforge import file_store
 from gateway import anthropic_adapter, gateway
-from gateway.types import Image, Picture
+from gateway.fake import FakeModel
+from gateway.types import Image, LoadedImage
 from jobs import tasks
 
 _DAY = 24 * 60 * 60
 
 
-def _stored_picture(name: str, *, format: str = "PNG", size: tuple[int, int] = (300, 200)) -> Image:
+def _stored_picture(
+    name: str,
+    *,
+    format: str = "PNG",
+    size: tuple[int, int] = (300, 200),
+    colour: tuple[int, int, int] = (200, 40, 10),
+) -> Image:
     file = io.BytesIO()
-    PIL.Image.new("RGB", size, (200, 40, 10)).save(file, format=format)
+    PIL.Image.new("RGB", size, colour).save(file, format=format)
     return Image(label="Photo 1", key=file_store.save(name, file.getvalue()))
 
 
 def _as_sent_before(image: Image) -> bytes:
-    """What the request carried before sent copies were kept: the shrunk picture as JPEG."""
-    return base64.b64decode(anthropic_adapter._as_jpeg(gateway._load(image)))
+    """What the request carried before sent copies were kept, made here without the code
+    under test: the picture shrunk to fit 2048 px and saved again in its own format, then a
+    JPEG as it is, anything else as JPEG at quality 90 on white."""
+    with PIL.Image.open(io.BytesIO(file_store.read(image.key))) as opened:
+        file_format = opened.format
+        opened.thumbnail((2048, 2048))
+        shrunk = io.BytesIO()
+        PIL.ImageOps.exif_transpose(opened).save(shrunk, format=file_format)
+    if file_format == "JPEG":
+        return shrunk.getvalue()
+    with PIL.Image.open(shrunk) as again:
+        picture = again.convert("RGBA")
+    flat = PIL.Image.new("RGB", picture.size, (255, 255, 255))
+    flat.paste(picture, mask=picture.getchannel("A"))
+    out = io.BytesIO()
+    flat.save(out, format="JPEG", quality=90)
+    return out.getvalue()
 
 
 def _a_new_worker_process(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,7 +87,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 def test_the_sent_copy_holds_the_same_bytes_the_request_carried_before(
     on_bedrock: None, format: str
 ) -> None:
-    image = _stored_picture(f"drawing.{format.lower()}", format=format, size=(1152, 2048))
+    image = _stored_picture(f"drawing.{format.lower()}", format=format, size=(2304, 4096))
 
     sent = gateway.load_for_claude(image)
 
@@ -122,20 +145,50 @@ def test_a_sent_copy_is_kept_only_on_bedrock(opened: list[int]) -> None:
     assert list(Path(file_store.path_of("")).glob("sent-*.jpg")) == []
 
 
-def test_on_bedrock_a_drawing_gets_its_sent_copy_the_moment_it_is_kept(
-    on_bedrock: None, monkeypatch: pytest.MonkeyPatch, opened: list[int]
+def test_on_bedrock_a_drawing_gets_its_sent_copy_the_moment_it_is_drawn(
+    db: None, on_bedrock: None, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    file = io.BytesIO()
-    PIL.Image.new("RGB", (1152, 2048), (90, 90, 20)).save(file, format="PNG")
-
-    key = gateway._kept(
-        "draw_scene_picture", "gpt-image-2.5-sunburst", Picture(file.getvalue(), 0, 0)
-    ).result
+    key = gateway.draw_picture(job=None, purpose="draw_person", prompt="A potter.")
     _a_new_worker_process(monkeypatch)
-    opened.clear()
+    converted: list[int] = []
+    monkeypatch.setattr(anthropic_adapter, "jpeg_sent", lambda image: converted.append(1))
 
-    gateway.load_for_claude(Image(label="Scene 1 picture", key=key))
-    assert opened == []
+    gateway.load_for_claude(Image(label="Person 1", key=key))
+
+    assert converted == []
+
+
+def test_a_drawing_whose_sent_copy_fails_is_still_handed_back_and_copied_later(
+    db: None, on_bedrock: None, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = anthropic_adapter.jpeg_sent
+    disk_full = [True]
+
+    def broken(image: LoadedImage) -> bytes:
+        if disk_full[0]:
+            raise OSError("disk full")
+        return real(image)
+
+    monkeypatch.setattr(anthropic_adapter, "jpeg_sent", broken)
+    key = gateway.draw_picture(job=None, purpose="draw_person", prompt="A potter.")
+    disk_full[0] = False
+    drawing = Image(label="Person 1", key=key)
+
+    assert gateway.load_for_claude(drawing).data == _as_sent_before(drawing)
+
+
+def test_a_key_freed_and_taken_by_a_new_picture_gets_the_new_pictures_copy(
+    on_bedrock: None,
+) -> None:
+    old = _stored_picture("clip_frame.png")
+    gateway.load_for_claude(old)
+    file_store.delete(old.key)
+    file = io.BytesIO()
+    PIL.Image.new("RGB", (300, 200), (10, 40, 200)).save(file, format="PNG")
+    new = Image(label="Photo 1", key=file_store.save("clip_frame.png", file.getvalue()))
+    assert new.key == old.key
+
+    assert gateway.load_for_claude(new).data == _as_sent_before(new)
 
 
 def _aged(path: Path, *, days_old: float) -> Path:
@@ -146,7 +199,7 @@ def _aged(path: Path, *, days_old: float) -> Path:
 
 def test_the_nightly_clean_up_deletes_only_sent_copies_unused_for_7_days(on_bedrock: None) -> None:
     old = _stored_picture("drawing.png")
-    used = _stored_picture("drawing.png")
+    used = _stored_picture("drawing.png", colour=(10, 40, 200))
     gateway.load_for_claude(old)
     gateway.load_for_claude(used)
     copies = sorted(Path(file_store.path_of("")).glob("sent-*.jpg"))
@@ -171,3 +224,5 @@ def test_the_sent_copies_clean_up_runs_once_a_night(settings: Settings) -> None:
         if each["task"] == "jobs.tasks.delete_old_sent_pictures"
     ]
     assert isinstance(entry["schedule"], crontab)
+    schedule: Any = entry["schedule"]
+    assert (schedule.hour, schedule.minute) == ({11}, {27})  # 3:27 AM Pacific
