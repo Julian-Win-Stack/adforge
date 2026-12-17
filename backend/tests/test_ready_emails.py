@@ -1,0 +1,370 @@
+"""The email to a shop owner when the ads they picked are ready (spec #1787, ticket #1789).
+Direct calls of the minute task with rows made in the database and Django's test mailbox."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from django.contrib.auth.models import User
+from django.core import mail
+from django.core.cache import cache
+from django.utils import timezone
+from pytest_django import Settings
+
+from accounts import emails
+from accounts.auth import MACHINE_USERNAME
+from activity import tasks
+from activity.models import Mailed, Visit
+from chat.ads_wait import ads_wait
+from chat.models import Session
+from jobs import notices
+from jobs.models import Job, ProducedItem, Product
+
+pytestmark = pytest.mark.django_db
+
+START = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+IDEA = {"idea": {"title": "The first sip"}}
+
+
+@pytest.fixture(autouse=True)
+def ready_emails(settings: Settings) -> None:
+    settings.PUBLIC_APP_URL = "https://app.example.com/"
+    settings.READY_EMAILS = True
+    settings.ACTIVITY_RECORDING = True
+
+
+def at(minutes: float) -> datetime:
+    return START + timedelta(minutes=minutes)
+
+
+def run(minutes: float) -> list[mail.EmailMessage]:
+    """Runs the task at `minutes`; the emails it sent."""
+    before = len(mail.outbox)
+    tasks.mail_owners_ads_ready(now=at(minutes))
+    return list(mail.outbox[before:])
+
+
+def shipped() -> None:
+    """The first run, before any of the test's rounds."""
+    assert run(-1000) == []
+
+
+def owner(email: str = "shop@example.com", **more: Any) -> User:
+    return User.objects.create_user(username=email, email=email, **more)
+
+
+def chat(user: User | None, name: str = "Mug") -> Session:
+    session = Session.objects.create(owner=user, name="Mug")
+    Product.objects.create(
+        session=session, product_url="https://shop.example.com/mug", product_name=name
+    )
+    return session
+
+
+def picked(session: Session, minutes: float, *, count: int = 1) -> list[Job]:
+    """`count` ads picked at `minutes`."""
+    product = Product.objects.get(session=session)
+    first = Job.objects.filter(session=session).count() + 1
+    return [
+        Job.objects.create(
+            session=session,
+            number=number,
+            product=product,
+            chosen_plan=IDEA,
+            picked_at=at(minutes),
+        )
+        for number in range(first, first + count)
+    ]
+
+
+def finished(job: Job, minutes: float) -> None:
+    version = ProducedItem.objects.filter(job=job, kind=ProducedItem.Kind.FINISHED_AD).count() + 1
+    made = ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.FINISHED_AD, version=version)
+    ProducedItem.objects.filter(pk=made.pk).update(created_at=at(minutes))
+
+
+def on_the_app(user: User, since: float, seen: float) -> Visit:
+    return Visit.objects.create(
+        user=user,
+        page=f"page-{since}",
+        started_at=at(since),
+        last_seen_at=at(seen),
+        device="computer",
+        browser="Chrome",
+    )
+
+
+def test_one_ad_sends_one_email_with_its_words_and_link() -> None:
+    shipped()
+    session = chat(owner())
+    [ad] = picked(session, 0)
+
+    assert run(10) == []
+    finished(ad, 12)
+    [sent] = run(12.5)
+
+    assert sent.to == ["shop@example.com"]
+    assert sent.subject == "Your video ad is ready"
+    link = f"https://app.example.com/chats/{session.pk}"
+    assert sent.body == (
+        "Your video ad for Mug is ready.\n\n"
+        f"Watch your ad: {link}\n\n"
+        "Want something changed? Tell the agent in the chat.\n"
+    )
+    [(html, kind)] = sent.alternatives  # type: ignore[attr-defined]
+    assert kind == "text/html"
+    assert f'href="{link}"' in html
+    assert ">Watch your ad</a>" in html
+    assert "Want something changed? Tell the agent in the chat." in html
+    assert run(13) == []
+
+
+def test_three_ads_send_once_only_when_the_last_is_finished() -> None:
+    shipped()
+    session = chat(owner())
+    first, second, third = picked(session, 0, count=3)
+    finished(first, 20)
+    finished(second, 21)
+
+    assert run(22) == []
+    finished(third, 23)
+    [sent] = run(23.5)
+
+    assert sent.subject == "Your 3 video ads are ready"
+    assert sent.body.startswith("Your 3 video ads for Mug are ready.\n\nWatch your ads: ")
+    assert run(24) == []
+
+
+def test_a_second_round_sends_its_own_and_a_remade_ad_sends_nothing() -> None:
+    shipped()
+    session = chat(owner())
+    [first] = picked(session, 0)
+    finished(first, 10)
+    assert len(run(10.5)) == 1
+
+    finished(first, 30)  # The ad made again after a fix.
+    assert run(30.5) == []
+
+    second, third = picked(session, 40, count=2)
+    finished(second, 60)
+    finished(third, 61)
+    [sent] = run(61.5)
+    assert sent.subject == "Your 2 video ads are ready"
+
+
+@pytest.mark.parametrize(
+    "who",
+    [
+        None,
+        {"is_staff": True},
+        {"is_active": False},
+        {"email": ""},
+    ],
+)
+def test_no_email_for_no_owner_staff_inactive_or_no_address(who: dict[str, Any] | None) -> None:
+    shipped()
+    user = None
+    if who is not None:
+        email = str(who.get("email", "shop@example.com"))
+        user = User.objects.create_user(
+            username="shop", email=email, **{k: v for k, v in who.items() if k != "email"}
+        )
+    [ad] = picked(chat(user), 0)
+    finished(ad, 10)
+
+    assert run(11) == []
+    assert Mailed.objects.filter(kind="ads_ready", sent=False).count() == 1
+
+
+def test_no_email_for_the_machine_key() -> None:
+    shipped()
+    [ad] = picked(chat(owner(MACHINE_USERNAME)), 0)
+    finished(ad, 10)
+
+    assert run(11) == []
+
+
+def test_an_owner_on_the_app_gets_no_email_now_or_later() -> None:
+    shipped()
+    user = owner()
+    [ad] = picked(chat(user), 0)
+    visit = on_the_app(user, 9, 10.5)
+    finished(ad, 10)
+
+    assert run(11) == []
+    Visit.objects.filter(pk=visit.pk).update(ended_at=at(11.5), last_seen_at=at(11.5))
+    assert run(12) == []
+
+
+def test_a_visit_not_seen_for_90_seconds_is_not_on_the_app() -> None:
+    shipped()
+    user = owner()
+    [ad] = picked(chat(user), 0)
+    on_the_app(user, 1, 5)  # The tab was closed without saying so.
+    finished(ad, 10)
+
+    assert len(run(11)) == 1
+
+
+def test_with_recording_off_the_email_goes(settings: Settings) -> None:
+    shipped()
+    settings.ACTIVITY_RECORDING = False
+    user = owner()
+    [ad] = picked(chat(user), 0)
+    on_the_app(user, 9, 10.5)
+    finished(ad, 10)
+
+    assert len(run(11)) == 1
+
+
+def test_the_first_run_and_a_late_find_mark_and_never_mail() -> None:
+    session = chat(owner())
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+    assert run(11) == []  # The first run after the deploy.
+    assert run(12) == []
+
+    later = chat(owner("other@example.com"))
+    [late] = picked(later, 0)
+    finished(late, 20)
+    assert run(80.5) == []  # The worker was down for an hour.
+    assert run(81) == []
+    assert Mailed.objects.filter(kind="ads_ready", sent=True).count() == 0
+
+
+def test_the_product_name_is_left_out_when_unknown_or_mixed() -> None:
+    shipped()
+    session = chat(owner(), name="")
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+    [sent] = run(11)
+    assert sent.body.startswith("Your video ad is ready.\n")
+
+    mixed = chat(owner("other@example.com"))
+    first, second = picked(mixed, 20, count=2)
+    other = Product.objects.create(product_url="https://shop.example.com/cup", product_name="Cup")
+    Job.objects.filter(pk=second.pk).update(product=other)
+    finished(first, 30)
+    finished(second, 31)
+    [sent] = run(32)
+    assert sent.body.startswith("Your 2 video ads are ready.\n")
+
+
+@pytest.mark.parametrize("off", [{"READY_EMAILS": False}, {"PUBLIC_APP_URL": ""}])
+def test_switched_off_sends_nothing_and_leaves_nothing_for_later(
+    settings: Settings, off: dict[str, object]
+) -> None:
+    shipped()
+    for name, value in off.items():
+        setattr(settings, name, value)
+    [ad] = picked(chat(owner()), 0)
+    finished(ad, 10)
+
+    assert run(11) == []
+    settings.READY_EMAILS = True
+    settings.PUBLIC_APP_URL = "https://app.example.com"
+    assert run(12) == []
+
+
+def test_a_failed_send_is_recorded_and_not_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    shipped()
+    session = chat(owner())
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("mail server down")
+
+    monkeypatch.setattr("accounts.emails.send_mail", refuse)
+    assert run(11) == []
+    assert [warning["kind"] for warning in notices.warnings_for(session)] == ["ready_email_failed"]
+    monkeypatch.undo()
+    assert run(12) == []
+
+
+def test_the_wait_names_the_address_while_an_email_will_go(settings: Settings) -> None:
+    user = owner()
+    session = chat(user)
+    [ad] = picked(session, 0)
+    on_the_app(user, 0, 0)  # Watching now changes nothing: it is only read at the end.
+
+    wait = ads_wait(session)
+    assert wait is not None
+    assert wait["email"] == "shop@example.com"
+
+    finished(ad, 10)
+    assert ads_wait(session) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"is_staff": True},
+        {"is_active": False},
+        {"email": ""},
+        {"username": MACHINE_USERNAME},
+        {"READY_EMAILS": False},
+        {"PUBLIC_APP_URL": ""},
+    ],
+)
+def test_the_wait_names_no_address_when_no_email_will_go(
+    settings: Settings, change: dict[str, object]
+) -> None:
+    user = owner()
+    for name, value in change.items():
+        if name.isupper():
+            setattr(settings, name, value)
+        else:
+            setattr(user, name, value)
+    user.save()
+    session = chat(user)
+    picked(session, 0)
+
+    wait = ads_wait(session)
+    assert wait is not None
+    assert "email" not in wait
+
+
+def test_a_chat_with_no_owner_names_no_address() -> None:
+    session = chat(None)
+    picked(session, 0)
+
+    wait = ads_wait(session)
+    assert wait is not None
+    assert "email" not in wait
+
+
+def test_an_old_unfinished_ad_keeps_the_round_open_and_the_wait_names_no_address() -> None:
+    shipped()
+    session = chat(owner())
+    picked(session, 0)  # Never finished: nobody went on with it.
+    [newer] = picked(session, 30)
+
+    wait = ads_wait(session)
+    assert wait is not None
+    assert wait["ads"] == 2
+    assert "email" not in wait
+    finished(newer, 40)
+    assert run(41) == []
+
+
+def test_a_finished_video_older_than_a_day_or_not_yet_made_is_not_looked_at() -> None:
+    shipped()
+    session = chat(owner())
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+
+    assert run(9) == []  # Made after the task's moment.
+    assert run(10 + 24 * 60 + 1) == []  # Past the day the task looks back.
+    assert not Mailed.objects.filter(kind="ads_ready").exists()
+
+
+def test_the_email_counts_against_the_day_and_skips_the_per_address_limit() -> None:
+    cache.clear()
+    day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
+    for _ in range(emails.DAILY_LIMIT_PER_ADDRESS + 1):
+        emails.send_ads_ready("shop@example.com", subject="s", text="t", html="h")
+
+    assert len(mail.outbox) == emails.DAILY_LIMIT_PER_ADDRESS + 1
+    assert cache.get(day) == emails.DAILY_LIMIT_PER_ADDRESS + 1
+    assert cache.get(f"{day}:shop@example.com") is None

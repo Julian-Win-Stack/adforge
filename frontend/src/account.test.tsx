@@ -1031,6 +1031,32 @@ test("the chat link in an ask email opens that chat", async () => {
   await waitFor(() => expect(chatTitle()).toBe("Aryi's pearls"));
 });
 
+test("the link in an ads-ready email opens the owner's own chat", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "password1", false);
+  backend.session("Pearl studs", "aryi@shop.example");
+  backend.session("Pearl hoops", "aryi@shop.example");
+  backend.signIn("aryi@shop.example");
+  window.history.replaceState(null, "", "/chats/session-2");
+  render(<App />);
+
+  await waitFor(() => expect(chatTitle()).toBe("Pearl hoops"));
+});
+
+test("signed out, the link in an ads-ready email opens the chat after signing in", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Pearl studs", "aryi@shop.example");
+  backend.session("Pearl hoops", "aryi@shop.example");
+  window.history.replaceState(null, "", "/chats/session-2");
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+
+  await waitFor(() => expect(chatTitle()).toBe("Pearl hoops"));
+});
+
 test("a shop owner has no People in the menu", async () => {
   const backend = fakeBackend();
   backend.account("aryi@shop.example", "password1", false);
