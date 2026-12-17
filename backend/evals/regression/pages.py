@@ -106,9 +106,21 @@ class SavedPageSource:
         self._link(link)
         return self._answer("product")
 
+    def _saved_playlist(self, src: str) -> bool:
+        """Whether `src` was saved as a download that is a stream's playlist (HLS)."""
+        from jobs import product_videos
+
+        entry = self.manifest["downloads"].get(src) or {}
+        content_type = str(entry.get("content_type") or "")
+        return bool(entry.get("file")) and product_videos.is_hls_playlist(src, content_type)
+
     def player_file(self, src: str, page_url: str, folder: Path) -> Path | None:
         self._link(page_url)
         entry = self.manifest.get("players", {}).get(src)
+        if entry is None and self._saved_playlist(src):
+            # Saved before a video player's stream playlist was downloaded as a player: it
+            # stays a link, as it did then.
+            raise page.PageUnreadable(f"No stream was saved for the playlist {src}")
         if entry is None:
             raise SavedPageMissing(f"No frozen player video for {src}")
         if not entry.get("file"):
@@ -273,7 +285,6 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
             content_type = str(downloads[src].get("content_type") or "")
             if (
                 downloads[src].get("file")
-                and not content_type.startswith("video/")
                 and product_videos.is_hls_playlist(src, content_type)
                 and src not in players
             ):

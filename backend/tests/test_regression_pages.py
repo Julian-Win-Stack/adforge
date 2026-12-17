@@ -1,5 +1,6 @@
 """The fixed scenario inputs, saved once and replayed through the real chat."""
 
+import json
 import os
 import subprocess
 import sys
@@ -21,9 +22,10 @@ from evals.regression.scenarios import Scenario, load_scenarios
 from evals.regression.store import Store
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
+from jobs import page
 from jobs.models import Job
 from jobs.notices import warnings_for_ad
-from jobs.page_source import use_page_source
+from jobs.page_source import SavedPageMissing, use_page_source
 
 from .conftest import (
     PUBLIC_ADDRESS,
@@ -146,7 +148,7 @@ def test_save_pages_then_a_link_only_chat_reads_the_same_text_and_photos_offline
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("kind", ["video", "iframe"])
+@pytest.mark.parametrize("kind", ["video", "iframe", "stream"])
 def test_page_video_and_poster_are_replayed_from_saved_files(
     kind: str,
     tmp_path: Path,
@@ -157,29 +159,37 @@ def test_page_video_and_poster_are_replayed_from_saved_files(
     httpserver: HTTPServer,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import json
-
     from jobs import firecrawl as page_firecrawl
 
     content = a_video(72, 128, sound=True)
-    src = httpserver.url_for("/gallery.mp4")
+    # A video player whose link is a stream's playlist (HLS) is saved as a player is.
+    path = "/stream.m3u8" if kind == "stream" else "/gallery.mp4"
+    src = httpserver.url_for(path)
     poster = httpserver.url_for("/poster.jpg")
-    httpserver.expect_request("/gallery.mp4").respond_with_data(content, content_type="video/mp4")
+    if kind == "stream":
+        httpserver.expect_request(path).respond_with_data(
+            "#EXTM3U\n", content_type="application/vnd.apple.mpegurl"
+        )
+    else:
+        httpserver.expect_request(path).respond_with_data(content, content_type="video/mp4")
     httpserver.expect_request("/poster.jpg").respond_with_data(
         SHAMPOO_PHOTO, content_type="image/jpeg"
     )
     marks = page_firecrawl.marks_in(firecrawl.marked["data"])
-    marks["vids"] = [{"n": 1, "src": src, "poster": poster, "kind": kind, "shown": True, "box": 1}]
+    player = "iframe" if kind == "iframe" else "video"
+    marks["vids"] = [
+        {"n": 1, "src": src, "poster": poster, "kind": player, "shown": True, "box": 1}
+    ]
     firecrawl.marked["data"]["actions"]["javascriptReturns"] = [{"value": json.dumps(marks)}]
     fake_model.answer_unscripted("pick_photos", lambda _: shampoo_picked({"gallery_videos": [1]}))
     store = Store(tmp_path / "store")
     scenario = a_scenario(shampoo_page_url)
     downloader = FakeYtDlp({src: content})
-    if kind == "iframe":
+    if kind != "video":
         monkeypatch.setattr(yt_dlp, "YoutubeDL", downloader)
     assert save_page(store, scenario)
     assert ModelCall.objects.count() == 0
-    assert len(downloader.asked) == int(kind == "iframe")
+    assert len(downloader.asked) == int(kind != "video")
 
     monkeypatch.setattr(httpx, "stream", no_network)
     monkeypatch.setattr(httpx, "post", no_network)
@@ -192,6 +202,30 @@ def test_page_video_and_poster_are_replayed_from_saved_files(
     assert file_store.read(kept.file) == content
     assert kept.duration == 1
     assert kept.first_frame
+
+
+def test_a_playlist_saved_before_streams_were_downloaded_stays_a_link(tmp_path: Path) -> None:
+    # Saved as a download, with no player: replayed as the link it was kept as then.
+    page_url = "https://shop.example/products/x"
+    src = "https://shop.example/cdn/stream.m3u8"
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "page_links": [page_url],
+                "downloads": {
+                    src: {"file": "s/list.m3u8", "content_type": "application/vnd.apple.mpegurl"}
+                },
+                "players": {},
+            }
+        )
+    )
+    saved = SavedPageSource(tmp_path)
+
+    with pytest.raises(page.PageUnreadable):
+        saved.player_file(src, page_url, tmp_path)
+    # Any other player with no saved video still says the save is incomplete.
+    with pytest.raises(SavedPageMissing):
+        saved.player_file("https://player.example/v/1", page_url, tmp_path)
 
 
 @pytest.mark.django_db(transaction=True)

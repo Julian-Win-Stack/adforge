@@ -340,8 +340,10 @@ class _YtDlpLog:
 
 
 def is_hls_playlist(src: str, content_type: str) -> bool:
-    """Whether a link fetched as `content_type` is a stream's playlist (HLS): its path ends
-    `.m3u8`, or it is served as one."""
+    """Whether a link fetched as `content_type` is a stream's playlist (HLS) rather than a
+    video file: not served as a video, and its path ends `.m3u8` or it is served as one."""
+    if content_type.lower().startswith("video/"):
+        return False
     return urlsplit(src).path.lower().endswith(".m3u8") or content_type.lower() in _HLS_TYPES
 
 

@@ -118,6 +118,19 @@ def is_jpeg_picture(key: str) -> bool:
         return shown.width > 0
 
 
+def hls_stream(folder: Path, seconds: int) -> list[Path]:
+    """Make a real stream of one-second pieces (HLS) in `folder`, `stream.m3u8` and its
+    pieces, and give back the pieces in order."""
+    subprocess.run(
+        [settings.FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=25"]
+        + ["-t", str(seconds), "-c:v", "libx264", "-g", "25", "-f", "hls", "-hls_time", "1"]
+        + ["-hls_playlist_type", "vod", "-hls_segment_filename", str(folder / "piece%d.ts")]
+        + [str(folder / "stream.m3u8")],
+        check=True,
+    )
+    return sorted(folder.glob("piece*.ts"))
+
+
 def test_a_picked_gallery_video_is_kept_with_its_first_frame_four_frames_and_length(
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -862,14 +875,7 @@ def test_a_player_whose_stream_misses_a_piece_is_kept_as_its_link_and_told(
     tmp_path: Path,
 ) -> None:
     # Real yt-dlp, reading a stream of pieces (HLS) one of whose pieces is gone.
-    subprocess.run(
-        [settings.FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=25"]
-        + ["-t", "6", "-c:v", "libx264", "-g", "25", "-f", "hls", "-hls_time", "1"]
-        + ["-hls_playlist_type", "vod", "-hls_segment_filename", str(tmp_path / "piece%d.ts")]
-        + [str(tmp_path / "stream.m3u8")],
-        check=True,
-    )
-    pieces = sorted(tmp_path.glob("piece*.ts"))
+    pieces = hls_stream(tmp_path, 6)
     assert len(pieces) >= 4
     httpserver.expect_request("/player/stream.m3u8").respond_with_data(
         (tmp_path / "stream.m3u8").read_text(), content_type="application/vnd.apple.mpegurl"
@@ -893,19 +899,6 @@ def test_a_player_whose_stream_misses_a_piece_is_kept_as_its_link_and_told(
         f"Your page's video 1 ({src}) couldn't be downloaded from its player, so it is kept as "
         "its link: "
     )
-
-
-def hls_stream(folder: Path, seconds: int) -> list[Path]:
-    """Make a real stream of one-second pieces (HLS) in `folder`, `stream.m3u8` and its
-    pieces, and give back the pieces in order."""
-    subprocess.run(
-        [settings.FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=25"]
-        + ["-t", str(seconds), "-c:v", "libx264", "-g", "25", "-f", "hls", "-hls_time", "1"]
-        + ["-hls_playlist_type", "vod", "-hls_segment_filename", str(folder / "piece%d.ts")]
-        + [str(folder / "stream.m3u8")],
-        check=True,
-    )
-    return sorted(folder.glob("piece*.ts"))
 
 
 @pytest.fixture
@@ -939,13 +932,17 @@ def test_a_video_players_whole_stream_is_downloaded_with_its_length_and_frames(
 
 
 class PlayerFiles:
-    """`_player_file` stood in for: keeps each link it was handed, and fetches nothing."""
+    """`_player_file` stood in for: keeps each link it was handed, and gives back the file
+    `FETCHED` without fetching anything."""
+
+    FETCHED = Path("player-video.mp4")
 
     def __init__(self) -> None:
         self.asked: list[str] = []
 
-    def __call__(self, job: Job, position: int, src: str, page_url: str, folder: Path) -> None:
+    def __call__(self, job: Job, position: int, src: str, page_url: str, folder: Path) -> Path:
         self.asked.append(src)
+        return self.FETCHED
 
 
 @pytest.mark.parametrize(
@@ -976,7 +973,7 @@ def test_a_video_players_stream_playlist_is_downloaded_as_a_players(
 
     found = product_videos._fetched(job, 1, ProductVideo.Kind.VIDEO, src, "", tmp_path)
 
-    assert found is None
+    assert found == (PlayerFiles.FETCHED if as_stream else None)
     assert players.asked == ([src] if as_stream else [])
 
 
@@ -1015,14 +1012,7 @@ def test_a_player_whose_stream_piece_fails_once_is_downloaded_whole(
 ) -> None:
     # Real yt-dlp, reading a stream of pieces (HLS) one of whose pieces fails once, as a
     # busy site's can, then comes.
-    subprocess.run(
-        [settings.FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=25"]
-        + ["-t", "6", "-c:v", "libx264", "-g", "25", "-f", "hls", "-hls_time", "1"]
-        + ["-hls_playlist_type", "vod", "-hls_segment_filename", str(tmp_path / "piece%d.ts")]
-        + [str(tmp_path / "stream.m3u8")],
-        check=True,
-    )
-    pieces = sorted(tmp_path.glob("piece*.ts"))
+    pieces = hls_stream(tmp_path, 6)
     httpserver.expect_request("/player/stream.m3u8").respond_with_data(
         (tmp_path / "stream.m3u8").read_text(), content_type="application/vnd.apple.mpegurl"
     )
