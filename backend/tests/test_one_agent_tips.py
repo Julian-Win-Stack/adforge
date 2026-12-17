@@ -8,7 +8,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import playbooks, producer_tips
-from agents.loop import settle
+from agents.loop import SHOWN_EARLIER, first_pictures, settle
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.plan_card import face_kind
@@ -20,6 +20,7 @@ from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.models import Job, ProducedItem, Scene
+from jobs.picture_rules import BEFORE_IDEAS
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import ScriptedProducer, results_of, shop_owner
@@ -27,6 +28,7 @@ from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card
+from .test_producer_append_only_chat import as_sent
 from .test_write_plan import write_through_chat
 
 pytestmark = [
@@ -67,6 +69,12 @@ def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
     assert answer.endswith("\n\n".join(playbooks.read(book) for book in books))
 
 
+def assert_page_advice(answer: str) -> None:
+    advice, before_ideas = answer.rsplit("\n\n", 1)
+    assert_ends_with_books(advice, *PAGE)
+    assert before_ideas == BEFORE_IDEAS
+
+
 def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_actions(
     producer: ScriptedProducer, product_page_url: str
 ) -> None:
@@ -79,6 +87,19 @@ def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_action
         if isinstance(item, ToolUse) and item.call_id == page_call.call_id
     ]
     page = given_page.result
+    [sent_page] = [
+        block
+        for _, block in as_sent(producer.fake_model.turns_taken[-1].handoff.conversation)
+        if block.get("tool_use_id") == page_call.call_id
+    ]
+    assert given_page.pictures
+    assert sent_page["content"][-2]["type"] == "image"
+    assert sent_page["content"][-1] == {"type": "text", "text": BEFORE_IDEAS}
+    [seen_page] = first_pictures(
+        [given_page], seen={picture.key for picture in given_page.pictures}
+    )
+    assert isinstance(seen_page, ToolUse)
+    assert seen_page.result.endswith(f"{SHOWN_EARLIER}\n\n{BEFORE_IDEAS}")
     for removed in (
         "passing a product between hands can add a third hand",
         "a moving hand can blur the detail",
@@ -101,7 +122,7 @@ def test_the_product_shot_tips_on_the_page_give_no_clasp_as_a_hand_action_to_fil
     assert playbooks.read("product-shot") in page
     [hand_row] = [line for line in page.splitlines() if "Hands doing one small thing" in line]
     assert "clasp" not in hand_row
-    assert "The model invents any side or part no photo shows (a back, an inside, a clasp" in page
+    assert_page_advice(page)
 
 
 def test_the_scene_and_people_tips_on_the_page_give_small_acting_examples(
@@ -161,7 +182,7 @@ def test_the_page_delivers_scene_tips_and_the_ideas_card_delivers_sound_before_t
     page_call = ToolCall.objects.get(tool="read_page")
     card_call = ToolCall.objects.get(tool="show_plan_card")
     assert page_call.tip_files == list(PAGE)
-    assert_ends_with_books(page_call.result, *PAGE)
+    assert_page_advice(page_call.result)
     assert card_call.result.startswith("The Ideas card is shown.")
     assert card_call.tip_files == ["sound"]
     assert_ends_with_books(card_call.result, "sound")
@@ -215,7 +236,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     first = free_plan(free_scene())
     write_through_chat(producer, fake_model, product_page_url, first)
     page = ToolCall.objects.get(tool="read_page")
-    assert_ends_with_books(page.result, *PAGE)
+    assert_page_advice(page.result)
     [plan] = results_of("write_plan")
     assert_ends_with_books(plan, *PRODUCT)
     assert plan.index("Key moment:") < plan.index(playbooks.read("checking"))
@@ -270,6 +291,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     repeated = ToolCall.objects.filter(tool="read_page").last()
     assert repeated is not None and repeated.answer == "made"
     assert not books_in(repeated.result)
+    assert BEFORE_IDEAS not in repeated.result
     known, unknown = results_of("read_tips")
     assert known == playbooks.read("edit")
     assert "Refused" in unknown and "talking-scene" in unknown and "sound" in unknown
@@ -311,7 +333,7 @@ def test_the_last_scene_delivers_edit_tips(
             if isinstance(each, ToolUse) and each.call_id == page.call_id
         ]
         assert early.result == page.result
-        assert_ends_with_books(early.result, *PAGE)
+        assert_page_advice(early.result)
         assert PAGE_HEADING in early.result
         producer.steps.run_held()
 
@@ -421,7 +443,7 @@ def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
     agent = PRODUCER
     settle(agent, call, restarted=True, counted=False)
     call.refresh_from_db()
-    assert_ends_with_books(call.result, *PAGE)
+    assert_page_advice(call.result)
     settle(agent, stale_call, restarted=True, counted=False)
     stale_call.refresh_from_db()
     assert stale_call.result == call.result

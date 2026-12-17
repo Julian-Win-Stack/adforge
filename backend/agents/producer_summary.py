@@ -460,7 +460,7 @@ def _add_recovery_note(
     from . import playbooks, producer_tips, snapshot
 
     pictures = _photos_after_summary(attempt.session, summarized, kept)
-    tip_files, retained_note_tips = producer_tips.for_summary(attempt.session, kept)
+    tip_files, retained_note_tips, final_guidance = producer_tips.for_summary(attempt.session, kept)
     photos_line = RECOVERY_WITH_PHOTOS if pictures else RECOVERY_WITHOUT_PHOTOS
     text = (
         "The earlier part of the conversation was summarized above. The following turns "
@@ -481,6 +481,8 @@ def _add_recovery_note(
         attempt.session, read_up_to, summarized=_summarized_calls(attempt.session, summarized, kept)
     ):
         text += f"\n\n{ads}"
+    if final_guidance:
+        text += f"\n\n{final_guidance}"
     attempt.recovery_note = SystemNote.objects.create(
         session=attempt.session,
         kind=SystemNote.Kind.SUMMARY_RECOVERY,

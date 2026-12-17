@@ -40,6 +40,7 @@ from django.conf import settings
 from openai.lib._pydantic import to_strict_json_schema
 
 from adforge.retry import OutsideServiceDown, retry_after
+from jobs.picture_rules import split_picture_answer
 
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .claude_files import file_ids_for
@@ -655,8 +656,15 @@ def _tool(spec: ToolSpec) -> ToolParam:
 
 
 def _with_pictures(
-    text: str, pictures: Sequence[Shown], sources: Mapping[str, dict[str, Any]]
+    text: str,
+    pictures: Sequence[Shown],
+    sources: Mapping[str, dict[str, Any]],
+    *,
+    guidance_last: bool = False,
 ) -> list[dict[str, Any]]:
+    closing = ""
+    if guidance_last and pictures:
+        text, closing = split_picture_answer(text)
     blocks: list[dict[str, Any]] = [{"type": "text", "text": text or "(empty)"}]
     for picture in pictures:
         blocks.extend(
@@ -668,6 +676,8 @@ def _with_pictures(
                 },
             ]
         )
+    if closing:
+        blocks.append({"type": "text", "text": closing})
     return blocks
 
 
@@ -980,7 +990,9 @@ def _messages(
             continue
         if isinstance(each, StepFinished):
             flush_results()
-            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, sources)
+            blocks = _with_pictures(
+                f"[System note] {each.text}", each.pictures, sources, guidance_last=True
+            )
             add("user", blocks)
             item_ends.append((each.source_id, blocks[-1]))
             continue
@@ -1001,7 +1013,7 @@ def _messages(
         result = {
             "type": "tool_result",
             "tool_use_id": each.call_id,
-            "content": _with_pictures(each.result, each.pictures, sources),
+            "content": _with_pictures(each.result, each.pictures, sources, guidance_last=True),
         }
         pending_results.append(result)
         item_ends.append((each.source_id, result))

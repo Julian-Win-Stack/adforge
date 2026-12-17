@@ -11,6 +11,7 @@ from chat.models import Attachment, Message, Session
 from gateway.types import Happened, StepFinished, ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
+from jobs.picture_rules import BEFORE_IDEAS, split_picture_answer
 
 from . import one_agent_note, plan_card, playbooks
 from .loop import NO_WHY
@@ -86,15 +87,20 @@ def _at_this_step(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
     return EDITING if call.tool in SCENE_END_TOOLS and ready else ()
 
 
-def append_to(call: ToolCall) -> None:
+def append_to(call: ToolCall) -> str:
     """Add the as-yet unseen advice to this answer before its finished row is committed.
 
     The caller holds the session row lock, so two completions cannot hand out the same file.
+    Return any final guidance that goes after all other text on the answer.
     """
     wanted = _at_this_step(call)
     if not wanted:
-        return
+        return ""
     already = _in_view(call.session)
+    first_page = wanted == PAGE and not _gave_page_advice(call.session)
+    if first_page:
+        # Old summaries could restore planning tips before the first full page was given.
+        already.discard("planning")
     fresh = [name for name in wanted if name not in already]
     if (
         "edit" in wanted
@@ -115,6 +121,15 @@ def append_to(call: ToolCall) -> None:
     if fresh:
         call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh
+    return BEFORE_IDEAS if first_page else ""
+
+
+def _gave_page_advice(session: Session) -> bool:
+    return (
+        session.tool_calls.filter(tool__in=PAGE_TOOLS, finished_at__isnull=False)
+        .exclude(tip_files=[])
+        .exists()
+    )
 
 
 def has_early_scene_advice(call: ToolCall) -> bool:
@@ -127,7 +142,8 @@ def has_restorable_advice(call: ToolCall) -> bool:
 
 def _saved_advice(call: ToolCall, names: frozenset[playbooks.Playbook]) -> str:
     """Keep only the original files that the current ad work needs in a folded answer."""
-    _, separator, appendix = call.result.removesuffix(f"\n{NO_WHY}").rpartition(_ADVICE_HEADING)
+    result, _ = split_picture_answer(call.result)
+    _, separator, appendix = result.removesuffix(f"\n{NO_WHY}").rpartition(_ADVICE_HEADING)
     if not separator:
         return ""
     books = [piece.strip() for piece in re.split(r"(?m)(?=^# )", appendix) if piece.strip()]
@@ -175,8 +191,8 @@ def pages_after_summary(step: TipStep) -> list[playbooks.Playbook]:
 
 def for_summary(
     session: Session, kept: Sequence[Happened]
-) -> tuple[list[playbooks.Playbook], list[playbooks.Playbook]]:
-    """Pick pages to add and remember any pages in older notes that stay in view."""
+) -> tuple[list[playbooks.Playbook], list[playbooks.Playbook], str]:
+    """Pick missing advice, remembering the pages in older notes that stay in view."""
     retained_notes = {
         int(item.source_id.removeprefix("note:")): item.text
         for item in kept
@@ -193,13 +209,22 @@ def for_summary(
         for page in playbooks.names()
         if any(playbooks.read(page) in text for text in recovery_texts)
     ]
-    wanted = pages_after_summary(current_step(session))
+    step = current_step(session)
+    wanted = pages_after_summary(step)
+    restoring_page = step.planning and _gave_page_advice(session)
+    if step.planning and not restoring_page:
+        wanted = [page for page in wanted if page not in PAGE]
     if not wanted:
-        return [], recovery_pages
-    already = _pages_in((item.result for item in kept if isinstance(item, ToolUse)), wanted)
-    return [
-        page for page in wanted if page not in already and page not in recovery_pages
-    ], recovery_pages
+        return [], recovery_pages, ""
+    tool_texts = [item.result for item in kept if isinstance(item, ToolUse)]
+    already = _pages_in(tool_texts, wanted)
+    pages = [page for page in wanted if page not in already and page not in recovery_pages]
+    final_guidance = ""
+    if restoring_page and not any(
+        BEFORE_IDEAS in words for words in (*tool_texts, *recovery_texts)
+    ):
+        final_guidance = BEFORE_IDEAS
+    return pages, recovery_pages, final_guidance
 
 
 def _in_view(session: Session) -> set[str]:

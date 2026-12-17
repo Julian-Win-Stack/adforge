@@ -21,13 +21,14 @@ from agents.loop import SHOWN_EARLIER, SYSTEM_NOTE
 from agents.models import ProducerSummary, ToolCall
 from chat import messages, session_copy
 from chat.models import Attachment, Message, Session
-from gateway import catalog, gateway
+from gateway import anthropic_adapter, catalog, gateway
 from gateway.anthropic_adapter import AnthropicProvider
 from gateway.fake import FakeModel, Outcome, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import Said, StepFinished, Summary, ToolUse, Turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.picture_rules import BEFORE_IDEAS
 
 from .conftest import photo, recorded, without_fact_notes
 from .test_anthropic_provider import answer, status_error
@@ -358,7 +359,15 @@ def test_a_new_answer_can_show_a_picture_only_the_summary_replaced(
 
 
 @pytest.mark.parametrize(
-    "state", ["making", "making with retained page", "delivered", "delivered with recovered page"]
+    "state",
+    [
+        "planning",
+        "planning before first full page",
+        "making",
+        "making with retained page",
+        "delivered",
+        "delivered with recovered page",
+    ],
 )
 def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     session_id: str,
@@ -382,15 +391,16 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
             role=Message.Role.AGENT,
             carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
         )
-    else:
+    elif not state.startswith("planning"):
         job.scenes.create(number=1, line="Here is the product.")
 
     see_page = ("see_page", {"from_library_number": 1})
+    first_page_after_summary = state == "planning before first full page"
     page_retained = state == "making with retained page"
     fake_model.INPUT_TOKENS = 300_000
     _work(
         fake_model,
-        _see("library", number=1) if page_retained else see_page,
+        _see("library", number=1) if page_retained or first_page_after_summary else see_page,
         _READ,
         see_page if page_retained else _READ,
         _READ,
@@ -439,6 +449,19 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
         expected = set()
     elif page_retained:
         expected = {"checking", "edit", "sound"}
+    elif state == "planning":
+        expected = {*producer_tips.PAGE, "sound"}
+        assert note.text.endswith(f"\n\n{BEFORE_IDEAS}")
+        sources = {
+            picture.key: {"type": "file", "file_id": picture.key} for picture in note.pictures
+        }
+        sent, _ = anthropic_adapter._messages([note], sources)
+        blocks = sent[-1]["content"]
+        assert blocks[-2]["type"] == "image"
+        assert blocks[-1]["text"] == BEFORE_IDEAS
+    elif first_page_after_summary:
+        expected = {"sound"}
+        assert BEFORE_IDEAS not in note.text
     assert {page for page in playbooks.names() if playbooks.read(page) in note.text} == expected
 
     repeated = next(
@@ -452,6 +475,8 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     assert renewed == (
         set() if page_retained or recover_page else set(producer_tips.PAGE) - expected
     )
+    if first_page_after_summary:
+        assert repeated.result.endswith(f"\n\n{BEFORE_IDEAS}")
     if recover_page:
         recovered = next(
             item

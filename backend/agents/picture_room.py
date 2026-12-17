@@ -31,6 +31,7 @@ from gateway.models import ModelCall
 from gateway.types import Happened, Image, Said, Shown, StepFinished, Summary, ToolUse
 from jobs import clip_judge, notices
 from jobs.models import ProducedItem, SceneStep
+from jobs.picture_rules import with_picture_answer_detail
 
 from . import picture_budget
 from .models import PictureLeft
@@ -400,8 +401,15 @@ def _with_line(
 ) -> Happened:
     line = left_line(gone, " ".join(again))
     if isinstance(item, ToolUse):
-        return item.model_copy(update={"pictures": stay, "result": f"{item.result}\n{line}"})
-    return item.model_copy(update={"pictures": stay, "text": f"{item.text}\n{line}"})
+        return item.model_copy(
+            update={"pictures": stay, "result": with_picture_answer_detail(item.result, line)}
+        )
+    text = (
+        with_picture_answer_detail(item.text, line)
+        if isinstance(item, StepFinished)
+        else f"{item.text}\n{line}"
+    )
+    return item.model_copy(update={"pictures": stay, "text": text})
 
 
 def left_line(labels: Sequence[str], again: str) -> str:
