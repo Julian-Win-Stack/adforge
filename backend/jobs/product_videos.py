@@ -3,7 +3,8 @@ gallery, as the photo picker picks them off the page. Each is kept with the job 
 with its first frame, frames spread over it and its length; or, when no file can be had, as
 its link with the page's poster or the player's thumbnail as its first frame. A video in an
 embedded player (Vimeo, Wistia, Vidyard...) is downloaded from it with yt-dlp, except a
-YouTube one: YouTube refuses cloud machines (docs/limitations.md). A page's videos are
+YouTube one: YouTube refuses cloud machines (docs/limitations.md). So is a video player's
+stream of pieces (an HLS playlist, `.m3u8`), which is no file itself. A page's videos are
 fetched all at once. The watcher (jobs.watcher) watches each file."""
 
 import contextvars
@@ -20,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yt_dlp
 from django.conf import settings
@@ -63,6 +65,8 @@ _PLAYER_FORMAT = "bv*[height<=?720]+ba/b[height<=?720]/bv*[height<=?720]"
 # player's link, to find what it holds, is never tried again.
 _PLAYER_SOCKET_SECONDS = 20
 _PLAYER_TRIES_AGAIN = 1
+# The content types a stream's playlist (HLS) is served as, lower case.
+_HLS_TYPES = frozenset({"application/vnd.apple.mpegurl", "application/x-mpegurl"})
 
 
 def save_videos(
@@ -193,14 +197,24 @@ def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
 def _fetched(
     job: Job, position: int, kind: ProductVideo.Kind, src: str, page_url: str, folder: Path
 ) -> Path | None:
-    """The video's file, fetched into `folder`: a video player's from its link, an embedded
-    player's with yt-dlp. None when there is none to keep."""
+    """The video's file, fetched into `folder`: a video player's from its link, or with
+    yt-dlp when its link is a stream's playlist; an embedded player's with yt-dlp. None when
+    there is none to keep."""
     if kind == ProductVideo.Kind.VIDEO:
         given = folder / "video"
         content_type = _video_file(job, position, src, given)
         if content_type is None:
             return None
-        return given.rename(given.with_suffix(mimetypes.guess_extension(content_type) or ".mp4"))
+        if content_type.startswith("video/"):
+            return given.rename(
+                given.with_suffix(mimetypes.guess_extension(content_type) or ".mp4")
+            )
+        # A stream's playlist is no video itself: its pieces are fetched and joined the way
+        # an embedded player's are, within the same limits and told the same way.
+        if is_hls_playlist(src, content_type):
+            given.unlink(missing_ok=True)
+            return _player_file(job, position, src, page_url, folder)
+        return None
     if YOUTUBE_ID.search(src):
         post_notice(
             job,
@@ -325,11 +339,20 @@ class _YtDlpLog:
         logger.info("yt-dlp: %s", line)
 
 
+def is_hls_playlist(src: str, content_type: str) -> bool:
+    """Whether a link fetched as `content_type` is a stream's playlist (HLS) rather than a
+    video file: not served as a video, and its path ends `.m3u8` or it is served as one."""
+    if content_type.lower().startswith("video/"):
+        return False
+    return urlsplit(src).path.lower().endswith(".m3u8") or content_type.lower() in _HLS_TYPES
+
+
 def _video_file(job: Job, position: int, src: str, file: Path) -> str | None:
-    """Fetch the video file at `src` into `file` and give back its type, or None when there
-    is none to keep: a link that isn't a web link (blob:), won't download, or isn't a video
-    file (a stream's playlist, a web page). One that never ends (NEVER_ENDING_BYTES,
-    NEVER_ENDING_SECONDS) is left out, and the owner is told which."""
+    """Fetch what is at `src` into `file` and give back its content type, a video file's
+    starting `video/`, or None when nothing was fetched: a link that isn't a web link
+    (blob:) or won't download. What isn't a video file (a stream's playlist, a web page) is
+    told apart by `_fetched`. One that never ends (NEVER_ENDING_BYTES, NEVER_ENDING_SECONDS)
+    is left out, and the owner is told which."""
     try:
         fetched = page.download_to(
             src,
@@ -350,7 +373,7 @@ def _video_file(job: Job, position: int, src: str, file: Path) -> str | None:
         return None
     except page.PageUnreadable, OutsideServiceDown:
         return None
-    return fetched.content_type if fetched.content_type.startswith("video/") else None
+    return fetched.content_type
 
 
 @dataclass(frozen=True)
