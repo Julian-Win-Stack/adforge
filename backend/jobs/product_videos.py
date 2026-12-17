@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yt_dlp
 from django.conf import settings
@@ -199,6 +200,10 @@ def _fetched(
         given = folder / "video"
         content_type = _video_file(job, position, src, given)
         if content_type is None:
+            # A stream's playlist (HLS .m3u8) is no video file itself: its pieces are
+            # fetched and joined the way an embedded player's are.
+            if urlsplit(src).path.lower().endswith(".m3u8"):
+                return _player_file(job, position, src, page_url, folder)
             return None
         return given.rename(given.with_suffix(mimetypes.guess_extension(content_type) or ".mp4"))
     if YOUTUBE_ID.search(src):
