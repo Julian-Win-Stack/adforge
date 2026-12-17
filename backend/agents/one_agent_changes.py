@@ -281,6 +281,19 @@ def run_for_work(
     return run, filing
 
 
+def is_owner_change(
+    call: ToolCall, scene: Scene, run: SceneAgentRun | None, filing: AskedChangeFiling | None
+) -> bool:
+    """Whether this work follows a filing or revises an ad already shown to the owner."""
+    from .producer_versions import _last_shown_file
+
+    return (
+        filing is not None
+        or (run is not None and run.asked_filing_id is not None)
+        or _last_shown_file(call.session, scene.job) is not None
+    )
+
+
 def attach_filing(run: SceneAgentRun, filing: AskedChangeFiling) -> None:
     from .scene_agent.keep_clip import kept_before
 

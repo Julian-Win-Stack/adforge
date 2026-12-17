@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import Any, Literal
 
 import pytest
+from django.db.models.signals import post_save
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -11,12 +12,14 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
+from agents.models import AskedChangeFiling, ToolCall
 from agents.one_agent_filming import (
     FILM_END_PICTURE_HELP,
     FILM_FIRST_LOOK_RULE,
     FILM_PICTURE_HELP,
     FILM_SECONDS_HELP,
     REUSE_CLIP_RULE,
+    SAME_PICTURE_REASON_BLANK,
     SHINY_DARK_FACT,
     FilmScene,
 )
@@ -47,6 +50,8 @@ from .library_photos import label, page_photo
 from .test_free_scene_plan import free_from_checked, free_plan, free_scene
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
+from .test_producer_restarts import WorkerStopped as ProducerStopped
+from .test_producer_restarts import the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
 from .test_write_plan import MIXED_SCENES, plan
 from .test_write_plan import write_through_chat as write_on_the_plan_form
@@ -220,6 +225,54 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
         for message in messages
         for attachment in message["attachments"]
     )
+
+    ask = "Could you keep the mug still in the second scene?"
+    saved_before_filming = the_worker_stops(
+        post_save,
+        ToolCall,
+        when=lambda call: call.tool == FilmScene.name and call.started_at is None,
+        after_commit=True,
+    )
+    with saved_before_filming, pytest.raises(ProducerStopped):
+        producer.told(
+            ask,
+            (
+                "file_scene_change",
+                {
+                    "scene": 2,
+                    "instruction": ask,
+                    "quotes": [ask],
+                    "new_asked_change": ask,
+                    "product_looks_wrong": False,
+                },
+            ),
+            turn(calls=[film(2)]),
+        )
+    saved = ToolCall.objects.filter(tool=FilmScene.name).latest("pk")
+    assert saved.started_at is None and "same_picture_reason" not in saved.arguments
+    tasks.carry_on_after_the_worker_starts()
+    saved.refresh_from_db()
+    assert SAME_PICTURE_REASON_BLANK.format(scene=2) in saved.result
+    assert saved.form_version == FilmScene.form_version
+    assert not producer.steps.held
+    assert len(handoffs("make_broll_clip")) == 2
+
+    producer.told(
+        "Use that frame if you can keep the mug still.",
+        film(
+            2,
+            description="Live-action close-up of the mug on the table.",
+            actions="The mug and camera stay still as light moves across the handle.",
+            same_picture_reason="The frame is right. Keeping the mug still resolves the motion.",
+        ),
+        "I'm filming the still version.",
+    )
+    assert results_of("film")[-1].startswith("Started filming scene 2")
+    assert len(producer.steps.held) == 1
+    assert len(handoffs("make_broll_clip")) == 2
+    producer.steps.run_next()
+    assert AskedChangeFiling.objects.get().runs.get().clips == 1
+    assert len(handoffs("make_broll_clip")) == 3
 
 
 def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks(

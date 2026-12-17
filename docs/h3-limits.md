@@ -331,6 +331,7 @@ limits.
 ## How to fix a failed clip (Julian, R11)
 
 - The Producer reads the check's findings and can try a simpler action or a different picture. A changed scene still serves the same purpose (`agents/one_agent_filming.py:finished`).
+- For an owner's change, `film` asks why the result will differ if a finished take of the same scene used that starting picture. The Producer can use a new picture or fill `same_picture_reason` and film again. Asking uses no try. (#1785.)
 - The picture and film results report the current run's budgets (`agents/scene_agent/lifecycle.py:tries_used`). An owner note opens a new run with fresh tries.
 - **End picture cases:** use an edited picture for an exact ending the idea calls for, such as a page-backed result where the product touched. To hold the product still or land on a readable label, use a previewed crop for a pinned move. For drift during action, try a bigger product, a shorter clip or a still product with a moving camera.
 - After each failed clip, the agent gets that try's starting picture back with its frames.

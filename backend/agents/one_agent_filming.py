@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from pydantic import (
     BaseModel,
     Field,
@@ -53,7 +53,7 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
-from jobs.picture_rules import SIDE_RULE
+from jobs.picture_rules import PICTURE_FIX_FACTS, SIDE_RULE
 from jobs.plan_form import ShotPermission, owner_shot_quote_help, restoring_archived_plan
 from jobs.recolour import recolour
 
@@ -129,6 +129,17 @@ FILM_PICTURE_HELP = (
     "the picture was made, does not make it out of date. Reuse only a picture that shows "
     "this scene's saved cast."
 )
+SAME_PICTURE_REASON_HELP = (
+    "Only when you film for an owner's change from a starting picture this scene was already "
+    "filmed from: why will the same picture give a different result? Any reason is taken as "
+    "written. Blank otherwise."
+)
+SAME_PICTURE_REASON_BLANK = (
+    f"Scene {{scene}} was already filmed from this same starting picture. {PICTURE_FIX_FACTS} "
+    "To film from this same picture anyway, fill same_picture_reason: why will the same "
+    "picture give a different result? Nothing was filmed and no try was used."
+)
+SAME_PICTURE_REASON_FORM_VERSION = 1
 FILM_SECONDS_HELP = (
     "The video model stretches the action to fill its time. Ask a little more than the "
     "action takes at real speed so you can trim the spare time. Null asks a little more than "
@@ -319,6 +330,7 @@ class FilmScene(AdTool):
     )
 
     name = "film"
+    form_version = SAME_PICTURE_REASON_FORM_VERSION
     scene: int
     description: str = Field(
         description="Describe the opening frame. Start with 'Live-action' and the shot size, "
@@ -350,6 +362,7 @@ class FilmScene(AdTool):
         default=None,
         description=FILM_PICTURE_HELP,
     )
+    same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     examples: list[int] = Field(
         default_factory=list,
         description="Library picture numbers for example-based filming. Use up to 9, "
@@ -378,17 +391,22 @@ class FilmScene(AdTool):
     product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
+    _saved_before_same_picture_reason: bool = PrivateAttr(default=False)
 
     @model_validator(mode="wrap")
     @classmethod
-    def _saved_without_the_words_shot(
+    def _saved_without_the_boxes(
         cls, data: Any, handler: ModelWrapValidatorHandler[FilmScene], info: ValidationInfo
     ) -> FilmScene:
-        """A call saved before the box existed lacks it. Run again after a restart, it still
-        films; a new call is refused the blank box in `_film`."""
+        """A call saved before a box existed can still film when run again after a restart."""
         tool = handler(data)
-        if (info.context or {}).get("restarted") and isinstance(data, dict):
+        context = info.context or {}
+        if context.get("restarted") and isinstance(data, dict):
             tool._saved_before_words_shot = "product_words_shot" not in data
+            tool._saved_before_same_picture_reason = (
+                context.get("form_version", 0) < SAME_PICTURE_REASON_FORM_VERSION
+                and "same_picture_reason" not in data
+            )
         return tool
 
     def run(self, call: ToolCall) -> str:
@@ -466,6 +484,24 @@ class FilmScene(AdTool):
                 page_video_left_out = holds_page_video(scene)
                 examples = self.example_items(scene, changes)
                 picture = None if examples else self.starting_picture(scene)
+                if (
+                    picture is not None
+                    and not self.same_picture_reason.strip()
+                    and not self._saved_before_same_picture_reason
+                    and not restoring_archived_plan()
+                    and not key_moment.replaying_archived_clip()
+                    and one_agent_changes.is_owner_change(call, scene, run, filing)
+                    and scene.steps.filter(
+                        Q(picture__file=picture.file)
+                        | Q(
+                            made_from__kind=ProducedItem.Kind.STARTING_PICTURE,
+                            made_from__file=picture.file,
+                        ),
+                        kind=SceneStep.Kind.FILM_SCENE,
+                        status=SceneStep.Status.FINISHED,
+                    ).exists()
+                ):
+                    raise Refused(SAME_PICTURE_REASON_BLANK.format(scene=scene.number))
                 if (
                     picture is not None
                     and self.product_words_shot is None

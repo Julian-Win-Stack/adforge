@@ -143,7 +143,12 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     producer.told(
         change,
         file_change(change, instruction="Show the action from a different angle."),
-        film(2, owner_asked=True, description="The camera slides across the opposite side."),
+        film(
+            2,
+            owner_asked=True,
+            description="The camera slides across the opposite side.",
+            same_picture_reason="The opening is right. The slide reveals the action from the side.",
+        ),
     )
     producer.steps.run_held()
     producer.told("Keep that angle.", keep(2, key_moment_seconds=[2, 3]))

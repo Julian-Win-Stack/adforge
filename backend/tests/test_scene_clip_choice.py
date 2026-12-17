@@ -449,7 +449,12 @@ def test_giving_up_a_replacement_film_keeps_the_owners_previous_clip(
     fake_model.respond("check_clip_product", failing(finding))
     if owner_asked:
         ask = "Show the mug closer in the second scene."
-        producer.told(ask, file_change(ask), film(2, owner_asked=True), turn())
+        producer.told(
+            ask,
+            file_change(ask),
+            film(2, owner_asked=True, same_picture_reason="A push in brings the mug closer."),
+            turn(),
+        )
         assert "Asked change #1" in results_of("file_scene_change")[-1]
     else:
         queue_direct_clip(producer, fake_model, description="The camera backs away from the table.")
