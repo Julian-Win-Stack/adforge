@@ -20,6 +20,7 @@ from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
 from adforge import file_store
+from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs import product_videos, work
 from jobs.library import PictureLabel, ProductOnly, add_to_library, library_of
@@ -36,6 +37,7 @@ from .conftest import (
     paid_for,
     picture,
     results_of,
+    shop_owner,
 )
 
 pytestmark = [
@@ -246,10 +248,16 @@ def test_videos_with_no_file_to_keep_are_kept_as_links_with_a_first_frame_when_o
     assert [video.first_frame for video in videos[2:]] == ["", "", ""]
     # The photos were kept as ever.
     assert "Kept 1 product photo." in results_of("read_page")[0]
-    # The YouTube player and the one left out for never ending are told; a dead link or a
-    # playlist isn't a video.
+    # The YouTube player, the one left out for never ending and the empty playlist, tried
+    # as a stream and failing, are told; a dead link or a blob: link isn't a video.
     told = [text for text in warnings() if "video" in text]
-    # Downloads finish concurrently, so either notice can arrive first.
+    stream = f"{shop}/cdn/videos/stream.m3u8"
+    (playlist,) = [text for text in told if text.startswith(f"Your page's video 4 ({stream})")]
+    assert playlist.startswith(
+        f"Your page's video 4 ({stream}) couldn't be downloaded from its player, so it is kept "
+        "as its link: "
+    )
+    # Downloads finish concurrently, so any notice can arrive first.
     assert sorted(told) == sorted(
         [
             f"Your page's video 1 ({youtube}) is a YouTube player, which isn't downloaded, so it "
@@ -257,6 +265,7 @@ def test_videos_with_no_file_to_keep_are_kept_as_links_with_a_first_frame_when_o
             f"Your page's video 2 ({shop}/cdn/videos/big.mp4) couldn't be fetched whole, so it is "
             f"left out of the ad: {shop}/cdn/videos/big.mp4 is too big to be a product video, at "
             f"over {len(tiny_mp4) - 1:,} bytes.",
+            playlist,
         ]
     )
 
@@ -884,6 +893,114 @@ def test_a_player_whose_stream_misses_a_piece_is_kept_as_its_link_and_told(
         f"Your page's video 1 ({src}) couldn't be downloaded from its player, so it is kept as "
         "its link: "
     )
+
+
+def hls_stream(folder: Path, seconds: int) -> list[Path]:
+    """Make a real stream of one-second pieces (HLS) in `folder`, `stream.m3u8` and its
+    pieces, and give back the pieces in order."""
+    subprocess.run(
+        [settings.FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x96:rate=25"]
+        + ["-t", str(seconds), "-c:v", "libx264", "-g", "25", "-f", "hls", "-hls_time", "1"]
+        + ["-hls_playlist_type", "vod", "-hls_segment_filename", str(folder / "piece%d.ts")]
+        + [str(folder / "stream.m3u8")],
+        check=True,
+    )
+    return sorted(folder.glob("piece*.ts"))
+
+
+@pytest.fixture
+def job(db: None) -> Job:
+    return Job.start(Session.objects.create(owner=shop_owner()))
+
+
+@pytest.mark.real_ffmpeg
+def test_a_video_players_whole_stream_is_downloaded_with_its_length_and_frames(
+    httpserver: HTTPServer, job: Job, tmp_path: Path
+) -> None:
+    # Real yt-dlp, reading a <video> player's stream of pieces (HLS) rather than a file.
+    pieces = hls_stream(tmp_path, 4)
+    httpserver.expect_request("/cdn/videos/stream.m3u8").respond_with_data(
+        (tmp_path / "stream.m3u8").read_text(), content_type="application/vnd.apple.mpegurl"
+    )
+    for piece in pieces:
+        httpserver.expect_request(f"/cdn/videos/{piece.name}").respond_with_data(
+            piece.read_bytes(), content_type="video/mp2t"
+        )
+    src = httpserver.url_for("/cdn/videos/stream.m3u8")
+
+    video = product_videos.keep_video(job, 1, player(1, src), httpserver.url_for("/products/x"))
+
+    assert (video.source_url, video.kind) == (src, "video")
+    assert file_store.read(video.file)[4:8] == b"ftyp"
+    assert video.duration == pytest.approx(4.0, abs=0.3)
+    assert is_jpeg_picture(video.first_frame)
+    assert len(video.frames) == product_videos.FRAMES
+    assert warnings() == []
+
+
+class PlayerFiles:
+    """`_player_file` stood in for: keeps each link it was handed, and fetches nothing."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def __call__(self, job: Job, position: int, src: str, page_url: str, folder: Path) -> None:
+        self.asked.append(src)
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type", "as_stream"),
+    [
+        # Known by its content type alone, either of the two HLS names.
+        ("/media/abc", "application/vnd.apple.mpegurl", True),
+        ("/media/abc", "application/x-mpegURL", True),
+        # Known by its path, whatever the case and with a query, served as plain text.
+        ("/media/Stream.M3U8", "text/plain", True),
+        # A web page is no video and no stream.
+        ("/media/abc", "text/html", False),
+    ],
+)
+def test_a_video_players_stream_playlist_is_downloaded_as_a_players(
+    httpserver: HTTPServer,
+    job: Job,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    content_type: str,
+    as_stream: bool,
+) -> None:
+    httpserver.expect_request(path).respond_with_data("#EXTM3U\n", content_type=content_type)
+    src = httpserver.url_for(path) + "?token=1"
+    players = PlayerFiles()
+    monkeypatch.setattr(product_videos, "_player_file", players)
+
+    found = product_videos._fetched(job, 1, ProductVideo.Kind.VIDEO, src, "", tmp_path)
+
+    assert found is None
+    assert players.asked == ([src] if as_stream else [])
+
+
+def test_a_video_players_file_or_dead_link_is_never_downloaded_as_a_stream(
+    httpserver: HTTPServer, job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    httpserver.expect_request("/cdn/videos/clip.mp4").respond_with_data(
+        b"mp4 bytes", content_type="video/mp4"
+    )
+    httpserver.expect_request("/cdn/videos/gone.m3u8").respond_with_data("Not found", status=404)
+    players = PlayerFiles()
+    monkeypatch.setattr(product_videos, "_player_file", players)
+
+    file = product_videos._fetched(
+        job, 1, ProductVideo.Kind.VIDEO, httpserver.url_for("/cdn/videos/clip.mp4"), "", tmp_path
+    )
+    dead = product_videos._fetched(
+        job, 2, ProductVideo.Kind.VIDEO, httpserver.url_for("/cdn/videos/gone.m3u8"), "", tmp_path
+    )
+
+    assert file is not None and file.read_bytes() == b"mp4 bytes"
+    assert dead is None
+    assert players.asked == []
+    assert warnings() == []
 
 
 @pytest.mark.real_ffmpeg

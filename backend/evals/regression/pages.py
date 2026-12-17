@@ -218,23 +218,27 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
             except (page.PageUnreadable, OutsideServiceDown) as error:
                 downloads[url] = _failed_download(error)
         players: dict[str, dict[str, Any]] = {}
+
+        def freeze_player(src: str) -> None:
+            with tempfile.TemporaryDirectory(dir=staging) as player_folder:
+                try:
+                    file = product_videos.download_player(
+                        src, download.final_url, Path(player_folder)
+                    )
+                except Exception as error:
+                    # As in the live reader: known-unavailable players stay as links.
+                    players[src] = {"file": None, "error": str(error)}
+                else:
+                    name = f"player-{sha256(src.encode()).hexdigest()}{file.suffix}"
+                    shutil.copyfile(file, staging / name)
+                    players[src] = {"file": f"{version}/{name}"}
+
         for video in videos:
             if video.get("kind") == "iframe":
                 src = str(video.get("src") or "")
                 if not src or src in players or product_videos.YOUTUBE_ID.search(src):
                     continue
-                with tempfile.TemporaryDirectory(dir=staging) as player_folder:
-                    try:
-                        file = product_videos.download_player(
-                            src, download.final_url, Path(player_folder)
-                        )
-                    except Exception as error:
-                        # As in the live reader: known-unavailable players stay as links.
-                        players[src] = {"file": None, "error": str(error)}
-                    else:
-                        name = f"player-{sha256(src.encode()).hexdigest()}{file.suffix}"
-                        shutil.copyfile(file, staging / name)
-                        players[src] = {"file": f"{version}/{name}"}
+                freeze_player(src)
                 continue
             src = str(video.get("src") or "")
             if src in downloads:
@@ -265,6 +269,15 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
                 downloads[src] = _failed_download(error)
             finally:
                 fetched_file.unlink(missing_ok=True)
+            # A video player's stream playlist is downloaded as a player is, live.
+            content_type = str(downloads[src].get("content_type") or "")
+            if (
+                downloads[src].get("file")
+                and not content_type.startswith("video/")
+                and product_videos.is_hls_playlist(src, content_type)
+                and src not in players
+            ):
+                freeze_player(src)
         manifest = {
             "link": scenario.link,
             "saved_at": datetime.now(UTC).isoformat(),
