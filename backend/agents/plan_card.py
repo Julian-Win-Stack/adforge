@@ -1561,6 +1561,8 @@ def answer(
         )
         if ideas and owner_idea and started.answer and "ads" in started.answer:
             picked["ads"] = started.answer["ads"]
+        if job is not None:
+            picked[BEFORE_PLAN_KEY] = before_plan(job)
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2225,7 +2227,9 @@ def for_producer(card: PlanCard) -> str:
             f"Ad {number}: {_detail(card, chosen(card, idea_index=index)['idea'])}"
             for number, index in zip(numbers, indices, strict=True)
         )
-        return f"[The shop owner gave their go for these ads.{also}\n{ads}]"
+        return f"[The shop owner gave their go for these ads.{also}\n{ads}]" + _saved_before_plan(
+            card
+        )
     target = f" for ad {numbers[0]}" if numbers else ""
     if (idea := kept["idea"]) is None:
         return (
@@ -2238,11 +2242,36 @@ def for_producer(card: PlanCard) -> str:
         return (
             f"[The shop owner gave their go{target}: {_detail(card, idea)}{also} "
             "Plan the ad from this idea.]"
-        )
+        ) + _saved_before_plan(card)
     return (
         f"[The shop owner gave their go for {_detail(card, idea)}{also} "
         "Plan the ad from this idea.]"
+    ) + _saved_before_plan(card)
+
+
+BEFORE_PLAN_KEY = "before_plan"
+
+
+def before_plan(job: Job) -> str:
+    """Prototype part B (3b): the unseen-state fact before the plan, with the product
+    description's sides sentence when it is written. Never waits for the description."""
+    from jobs.picture_rules import BEFORE_PLAN
+    from jobs.product_look import saved_parts
+
+    product = job.product
+    parts = saved_parts(product) if product is not None else None
+    sides = (
+        f' The product description says: "Sides the photos show: {parts.sides.strip()}"'
+        if parts is not None and parts.sides.strip()
+        else ""
     )
+    return BEFORE_PLAN.format(sides=sides)
+
+
+def _saved_before_plan(card: PlanCard) -> str:
+    """The block saved when the owner answered; a card answered before has none."""
+    saved = (card.answer or {}).get(BEFORE_PLAN_KEY)
+    return f"\n\n{saved}" if saved else ""
 
 
 def _others(card: PlanCard) -> str:
@@ -2559,6 +2588,8 @@ class TakeOwnersIdea(AdTool):
                 )
                 if left_out:
                     result += "\n" + free_ads.not_started(session, left_out)
+                # Prototype part B (3b): the fact before the plan, last.
+                result += f"\n\n{before_plan(ads[0])}"
             changed.extend(
                 f"idea {number} was named twice, so it is made once" for number in repeats
             )

@@ -24,3 +24,36 @@ HOW_TO_METHOD_ONLY = (
     "Follow their method: what goes in, the steps and their order. Never copy their pose, "
     "hands or framing, and never their printed words."
 )
+
+
+# Product-fault fix (prototype part B): the fact handed at the three moments the Producer
+# writes (ideas, plan, film request), as the last lines of what it receives there.
+UNSEEN_STATE_FACT = (
+    "The picture model and the video model know this product only from the pictures they "
+    "are given. A part or state of the product that none of those pictures shows is invented "
+    "by the model, and describing it in words does not make it right. Two invented examples: "
+    "a jar shown with its lid off when no photo shows the jar open, and a watch turned over "
+    "when no photo shows its back. The product as the photos show it can go into any new "
+    "situation, such as in a hand, on a table or worn."
+)
+BEFORE_IDEAS = (
+    f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
+    "library above and any the owner sends. So build each idea on shots those photos can show."
+)
+BEFORE_PLAN = (
+    "Before you write the plan. " + UNSEEN_STATE_FACT + "{sides}\nSo change any shot of the "
+    "chosen idea that shows the product in a part or state no picture shows, and keep the ad "
+    "one story. Put what the owner asked for beyond the Ideas card into the plan. When what "
+    "they asked for needs a part or state no picture shows, plan the closest shot the "
+    "pictures do show, and write in this step's note for later which shot that is and which "
+    "photo would make the owner's shot real. Do not wait for that photo: make the ad now, and "
+    "tell the owner in one line with the finished ad which photo would add their shot."
+)
+BEFORE_FILM = (
+    "Before you write this scene's film request. The video model knows the product only from "
+    "this starting picture, and from the end picture when you make one. Anything the product "
+    "does or shows that the picture does not show, such as a part opened or another side "
+    "turned to the camera, is invented by the video model, and describing it in words does "
+    "not make it right. So write actions this picture can carry. For anything else, first "
+    "make a starting picture that shows it, from a photo that shows it."
+)

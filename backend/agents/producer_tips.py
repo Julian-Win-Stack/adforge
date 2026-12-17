@@ -11,6 +11,7 @@ from chat.models import Attachment, Message, Session
 from gateway.types import Happened, StepFinished, ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
+from jobs.picture_rules import BEFORE_IDEAS
 
 from . import one_agent_note, plan_card, playbooks
 from .loop import NO_WHY
@@ -115,6 +116,9 @@ def append_to(call: ToolCall) -> None:
     if fresh:
         call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh
+        if wanted == PAGE:
+            # Prototype part B (3a): the unseen-state fact, last, before the ideas.
+            call.result += f"\n\n{BEFORE_IDEAS}"
 
 
 def has_early_scene_advice(call: ToolCall) -> bool:

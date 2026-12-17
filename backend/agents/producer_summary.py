@@ -474,6 +474,11 @@ def _add_recovery_note(
         text += "\n\nAdvice for the current step\n\n" + "\n\n".join(
             playbooks.read(page) for page in tip_files
         )
+        if "planning" in tip_files:
+            from jobs.picture_rules import BEFORE_IDEAS
+
+            # Prototype part B (3a): the fact comes back with the restored pages, last.
+            text += f"\n\n{BEFORE_IDEAS}"
     read_up_to = Session.objects.values_list("producer_read_up_to", flat=True).get(
         pk=attempt.session_id
     )
