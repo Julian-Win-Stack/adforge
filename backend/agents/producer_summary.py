@@ -89,6 +89,8 @@ def before_turn(
     last = _last_turn(str(session.pk))
     input_tokens = (last.input_tokens or 0) if last is not None else 0
     max_pictures = settings.PRODUCER_SUMMARY_SAFETY_PICTURES
+    if catalog.astra_test_session(str(session.pk)):
+        return PreparedTurn(rendered, made_room=made_room)  # TEST ONLY: no Claude summary
     if sum(len(item.pictures) for item in rendered) <= max_pictures and (
         last is None
         or input_tokens < settings.PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS
@@ -225,7 +227,9 @@ def report_remaining_input(session: Session, gathered_at: datetime) -> None:
 
 def schedule_after_delivery(session: Session) -> None:
     """Queue the check when a Producer run has ended, tying it to that run's final turn."""
-    if not catalog.PRODUCER_MODEL.startswith("claude-"):
+    if not catalog.PRODUCER_MODEL.startswith("claude-") or catalog.astra_test_session(
+        str(session.pk)
+    ):
         return  # TEST ONLY: a Claude summary can't be replayed to GPT.
     last = _last_turn(str(session.pk))
     if last is None:

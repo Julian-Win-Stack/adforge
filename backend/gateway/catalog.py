@@ -11,6 +11,20 @@ DRAW_SIZE = "720x1280"
 # TEST ONLY (Astra vs Opus ad test, never merged): pick the Producer's model by env.
 PRODUCER_MODEL = os.environ.get("TEST_PRODUCER_MODEL") or "claude-opus-5-5"
 CLAUDE_MAX_OUTPUT_TOKENS = 64_000
+
+# TEST ONLY (Astra vs Opus ad test, never merged): chats whose id is listed in
+# MEDIA_ROOT/astra-sessions.txt take their Producer turns on this model.
+ASTRA_TEST_MODEL = "gpt-6.3-astra"
+
+
+def astra_test_session(session_id: str) -> bool:
+    try:
+        listed = (settings.MEDIA_ROOT / "astra-sessions.txt").read_text().split()
+    except OSError:
+        return False
+    return session_id in listed
+
+
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
 
