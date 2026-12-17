@@ -99,12 +99,12 @@ def names_unseen(named: str | None) -> bool:
 
 
 FILM_PAUSE = (
-    'Not filmed, this once: for scene {scene} you named "{named}" in not_in_picture. The '
-    "starting picture doesn't show it, so nobody in the chain knows how that looks: the "
-    "video model will invent it. To change it: film an action that keeps to what the "
-    "starting picture shows, draw a new starting picture that shows it from a photo, change the shot in the "
-    "plan with edit_scene, or hide that part. Sending a film call for this scene again films "
-    "it as it is. Nothing was paid and no try was used."
+    'Not filmed, this once: for scene {scene} you named "{named}" in not_in_picture. '
+    "The starting picture doesn't show it, so nobody in the chain knows how that looks: "
+    "the video model will invent it. To change it: film an action that keeps to what the "
+    "starting picture shows, draw a new starting picture that shows it from a photo, "
+    "change the shot in the plan with edit_scene, or hide that part. Sending a film call "
+    "for this scene again films it as it is. Nothing was paid and no try was used."
 )
 
 
