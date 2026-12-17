@@ -12,6 +12,7 @@ from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
     as_the_product,
+    draw_around,
     library,
     library_items,
     notices,
@@ -20,6 +21,7 @@ from jobs import (
     scene_references,
     step_lines,
 )
+from jobs import cast as ad_cast
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PACKAGING_FACT
 
@@ -44,22 +46,36 @@ from .scene_agent.silent import PhotoFit, PhotoFitRefused
 from .scene_prompts import PictureEdit
 
 DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
+AROUND_BLANK = (
+    "Write in around what the picture becomes when widened: the rest of the person or thing "
+    "it cuts off and the place around it."
+)
+CUSTOMER_FACE_PERSON = (
+    "Library picture {number} is a customer's and shows their face, which the ad can't use. "
+    "Name in person the cast member whose face it gets: draw_around redraws it as them."
+)
+CUSTOMER_FACE = (
+    "Library picture {number} is a customer's and shows their face, so it can't be kept as it "
+    "is. draw_around with person redraws the face as a cast member."
+)
 END = SceneStep.Kind.END_SCENE_PICTURE
 
 
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
-        "Start the scene from an original shop photo. "
+        "Start the scene from a real picture. "
         f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT} A plain photo whose product "
         "reaches its top or bottom edge is cut to the tall frame instead. Any other photo is "
         "cropped around a focus or its background extended to fit the tall frame: choose which "
         "in method. A photo needs 400 real pixels across the frame, counted before any "
-        "sharpening. A photo below that line can still be a reference for a drawn picture."
+        "sharpening. A photo below that line can still be a reference for a drawn picture. "
+        "With draw_around in method, the whole picture is laid in the frame and the scene is "
+        "drawn around it."
     )
 
     name = "use_shop_photo"
     scene: int
-    library_item: int = Field(description="The number of an original shop photo in this ad.")
+    library_item: int = Field(description="The number of a real picture in this ad.")
     owner_photo_quote: str | None = Field(
         default=None,
         description=(
@@ -112,6 +128,10 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = library_photo = self.photo(scene)
+        if self.method == "draw_around":
+            return self._run_draw_around(call, scene, original)
+        if self.method in ("crop", "extend") and self.faces(scene.job, original) == "swap":
+            return Refused(CUSTOMER_FACE.format(number=self.library_item))
         asked = self.real_product_in_scene
         if asked:
             # A worn or held photo is used as a cut around the product.
@@ -164,6 +184,75 @@ class UseShopPhoto(AdTool, PhotoFit):
             refusal.record()
             return refusal
 
+    def _run_draw_around(
+        self, call: ToolCall, scene: Scene, original: library.LibraryEntry
+    ) -> str | ToolResult | Refused:
+        """use_shop_photo with draw_around: the boxes it needs, the detail line, then the paid
+        drawing in the background."""
+        if not (self.around or "").strip():
+            return Refused(AROUND_BLANK)
+        faces = self.faces(scene.job, original)
+        person = (self.person or "").strip()
+        if faces == "swap" and not person:
+            return Refused(CUSTOMER_FACE_PERSON.format(number=self.library_item))
+        changes = [self.draw_around_ignored()]
+        if person:
+            names = [member.name for member in ad_cast.members(scene.job)]
+            if person not in names:
+                return Refused(
+                    f"{person} is not in this ad's cast. Name one of: "
+                    f"{', '.join(names) or 'no cast yet, so leave person blank'}."
+                )
+            if ad_cast.portrait(scene.job, person) is None:
+                return Refused(f"{person} has no portrait yet. Make the cast portrait first.")
+            if faces == "keep":
+                changes.append(
+                    f"Code ignored person: library photo {self.library_item} is the shop's own "
+                    "picture, so its person stays as photographed."
+                )
+        if self.photo_width is not None and (
+            draw_around.width_share(self.photo_width) != self.photo_width
+        ):
+            changes.append(
+                f"Code laid the picture at {draw_around.width_share(self.photo_width)} percent "
+                f"of the frame's width ({draw_around.LEAST_WIDTH} to {draw_around.MOST_WIDTH})."
+            )
+        one_agent_scenes.require_idle_scene(scene)
+        override = None
+        measurement = photo_quality.measure_file(scene.job, original.file)
+        floor = shop_photo_detail.MIN_REAL_PIXELS
+        if measurement is not None:
+            detail = new_place_photo.own_detail(measurement)
+            if detail < floor:
+                if shop_photo_detail.owner_asked_for_shot(
+                    call, scene, self.library_item, self.owner_photo_quote
+                ):
+                    override = detail
+                else:
+                    reason = (
+                        f"Library photo {self.library_item} has {int(detail)} real pixels "
+                        f"across. A picture laid for draw_around needs {floor}. This photo can "
+                        "still be a reference for a drawn picture."
+                    )
+                    notices.post_notice(
+                        scene.job,
+                        notices.SHOP_PHOTO_TOO_LITTLE_DETAIL,
+                        f"Scene {scene.number}, library photo {self.library_item}. {reason}",
+                        Message.Level.PROBLEM,
+                        scene=scene.number,
+                    )
+                    return Refused(reason)
+        if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
+            return Refused(not_on_screen)
+        try:
+            with transaction.atomic():
+                return self._start_fit(
+                    call, scene, original, override, " ".join(filter(None, changes)), None
+                )
+        except PhotoFitRefused as refusal:
+            refusal.record()
+            return refusal
+
     def _start_fit(
         self,
         call: ToolCall,
@@ -180,7 +269,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         # Sharpening can take a minute, so a fit that sharpens runs in the background, as does
         # a new place, which is a paid picture.
         free = (
-            not settings.QUALITY_CHECKS
+            self.method != "draw_around"
+            and not settings.QUALITY_CHECKS
             and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))
             and not self.sharpens(scene.job, original)
