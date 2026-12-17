@@ -49,6 +49,7 @@ ap.add_argument("--ad-hold", type=float, default=25.0, help="dollars: pause one 
 ap.add_argument("--only"); ap.add_argument("--stagger", type=int, default=20)
 ap.add_argument("--plan", type=int, choices=[1, 2, 3], help="answer each plan card with this plan, not the agent's picks")
 ap.add_argument("--card-wait", type=float, default=15.0, help="minutes: stop an ad with no plan card by then")
+ap.add_argument("--astra", action="store_true", help="TEST ONLY: these chats' Producer runs on GPT 6.3 Astra")
 ap.add_argument("--style", choices=["person_talking", "product_shots"], help="pin the ad style in the first message")
 a = ap.parse_args()
 R = a.run_dir
@@ -288,6 +289,12 @@ while True:
         if todo:
             l = todo[0]
             sid = req("POST", "/sessions/", {})["id"]
+            if a.astra:  # TEST ONLY: listed before the first message, so every turn is Astra's
+                shell("from django.conf import settings\n"
+                      "with open(settings.MEDIA_ROOT / 'astra-sessions.txt', 'a') as f: "
+                      f"f.write('{sid}\\n')")
+                assert sid in shell("from django.conf import settings\n"
+                                    "print((settings.MEDIA_ROOT / 'astra-sessions.txt').read_text())")
             path = "one_agent"
             first = l.get("message")
             if first is None:
