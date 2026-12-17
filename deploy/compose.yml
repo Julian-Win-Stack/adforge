@@ -18,6 +18,8 @@ x-backend: &backend
     DATABASE_URL: postgres://adforge:adforge@db:5432/adforge
     CELERY_BROKER_URL: redis://redis:6379/0
     MEDIA_ROOT: /app/media
+    # Prototype box only (throwaway branch): filming on whatever the box's .env says.
+    STOP_BEFORE_FILMING: "0"
   volumes:
     - media:/app/media
   depends_on:
@@ -74,7 +76,7 @@ services:
       - seccomp=${PWD}/backend/chromium-seccomp.json
     command: >-
       celery -A adforge worker --loglevel=info
-      --concurrency ${WORKER_CONCURRENCY:-48}
+      --concurrency 80
       --max-memory-per-child ${WORKER_MAX_MEMORY_KB:-1500000}
     # Celery finishes what it's doing before it stops, up to this long.
     stop_grace_period: 10m
