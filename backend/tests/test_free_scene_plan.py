@@ -20,6 +20,7 @@ from .test_planner_reads_video import video
 from .test_write_plan import (
     PRODUCT_SHOT,
     people_shot_defaults,
+    photo_this_way_defaults,
     plan,
     with_plan_detail,
     write_through_chat,
@@ -48,6 +49,7 @@ def free_scene(**changes: Any) -> dict[str, Any]:
         "saved_person_in_shot": False,
         "text_only": False,
         **product,
+        **photo_this_way_defaults(changes),
         "product_motion": None if changes.get("text_only") else "still",
         **changes,
     }

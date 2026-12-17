@@ -414,6 +414,7 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
                         "text_only": False,
                         "product_setting": "On a table in side light, with a shelf behind.",
                         "photo_showing_shot": "none",
+                        "photo_this_way": "none",
                         "distance": "close",
                         "product_motion": "moved",
                     },

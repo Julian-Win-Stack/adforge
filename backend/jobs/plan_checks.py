@@ -5,7 +5,9 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import colours, product_options
+from chat.models import Message
+
+from . import colours, library_items, notices, product_options
 from .assembly import FRAME_RATE
 from .cast import plan_findings
 from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
@@ -32,6 +34,16 @@ from .plan_form import (
     photo_showing_shot_text,
 )
 from .scene_paths import ScenePath, free_scene_path
+
+PHOTO_THIS_WAY_BLANK = (
+    "Scene {number}: the photo_this_way box is blank. Give the library number of the photo "
+    "that shows the product the way this shot does (used, worn, held, open, next to a person "
+    'or thing), or "none".'
+)
+PHOTO_THIS_WAY_OUTSIDE_LIBRARY = (
+    "Scene {number}: library photo {photo} is not among this ad's originals, "
+    'so photo_this_way is "none".'
+)
 
 
 @dataclass(frozen=True)
@@ -73,8 +85,9 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
         fields.pop("purpose", None)
     if "distance" in fields:
         fields["distance"] = fields["distance"] or ""
-    if "photo_showing_shot" in fields:
-        fields["photo_showing_shot"] = photo_showing_shot_text(fields["photo_showing_shot"])
+    for box in ("photo_showing_shot", "photo_this_way"):
+        if box in fields:
+            fields[box] = photo_showing_shot_text(fields[box])
     return {
         **fields,
         "line": scene.line or "",
@@ -122,6 +135,37 @@ def _new_product_only_shot(
     ):
         return None
     return scene
+
+
+def photo_this_way_problem(scene: ScenePlan, number: int) -> str:
+    """Only a shot of the product needs a choice, and only a blank is refused."""
+    if (
+        isinstance(scene, SceneWithPurpose)
+        and scene.on_screen != "text"
+        and scene.product_motion != "not shown"
+        and scene.owner_video is None
+        and scene.photo_this_way is None
+    ):
+        return PHOTO_THIS_WAY_BLANK.format(number=number)
+    return ""
+
+
+def normalize_photo_this_way[Plan: ScenePlan](
+    job: Job, scene: Plan, number: int, originals: Collection[int] | None = None
+) -> tuple[Plan, str]:
+    """An unrecognized choice is harmless. Save it as none and say what changed."""
+    if not isinstance(scene, SceneWithPurpose):
+        return scene, ""
+    photo = scene.photo_this_way
+    if not isinstance(photo, int):
+        return scene, ""
+    if originals is None:
+        originals = {item.number for item in library_items.originals(job)}
+    if photo in originals:
+        return scene, ""
+    note = PHOTO_THIS_WAY_OUTSIDE_LIBRARY.format(number=number, photo=photo)
+    notices.post_notice(job, notices.PLAN_PHOTO_THIS_WAY_UNAVAILABLE, note, Message.Level.INFO)
+    return scene.model_copy(update={"photo_this_way": "none"}), note
 
 
 def _new_shot_with_people(

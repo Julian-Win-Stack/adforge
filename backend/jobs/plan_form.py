@@ -11,7 +11,9 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     StringConstraints,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -193,6 +195,20 @@ REAL_PRODUCT_FACT = (
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
+PHOTO_THIS_WAY_BOX = (
+    "For a shot that shows the product: the library number of the photo that shows the "
+    "product THIS way: used, worn, held, open, or next to a person or thing at its real size, "
+    "the way this shot shows it. A shop photo, or a picture the owner sent in this chat. "
+    "Another colour of the product is fine. It is not a photo of this exact shot: a photo "
+    "that shows how the product sits on a hand, a body or a thing in use counts even when "
+    "its person, room, angle and colour differ. Code starts this shot's picture FROM that "
+    "photo (keeping how the product is used, where it sits and how big it is) and repaints "
+    "the person, room, light and the product's colour. A picture drawn from product-alone "
+    "photos and words makes the picture model guess how the product is used, how big it is "
+    'next to a person and its thin parts. "none" when no photo shows it this way. Null for '
+    "a shot that does not show the product."
+)
+
 
 def photo_showing_shot_text(shown_by: PhotoShowingShot | None) -> str:
     """The box's answer as the scene column keeps it."""
@@ -232,6 +248,7 @@ class ProductShotChoices(BaseModel):
         "keeps the real product exactly where the photo has it and draws the place and light of "
         "product_setting around it. The product can only appear in the view the photo has.",
     )
+    photo_this_way: PhotoShowingShot | None = Field(default=None, description=PHOTO_THIS_WAY_BOX)
     draw_reason: str = Field(
         default="",
         description="For a product shot: only when photo_showing_shot names a photo and "
@@ -307,6 +324,21 @@ class FreeScenePlan(ProductShotChoices):
         "when worn on a body that moves. Null for a words-page scene with no clip. "
         + PRODUCT_MOTION_FACT,
     )
+    _saved_without_photo_this_way: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="after")
+    def _remember_box_missing_at_restart(self, info: ValidationInfo) -> FreeScenePlan:
+        context = info.context or {}
+        self._saved_without_photo_this_way = bool(
+            context.get("restarted")
+            and context.get("form_version") == 0
+            and "photo_this_way" not in self.model_fields_set
+        )
+        return self
+
+    def saved_without_photo_this_way(self) -> bool:
+        """A restarted call predating the box can still commit its plan."""
+        return self._saved_without_photo_this_way
 
     @field_validator("purpose")
     @classmethod
@@ -353,6 +385,7 @@ class FreeScenePlan(ProductShotChoices):
             product_setting=self.product_setting,
             distance=self.distance,
             photo_showing_shot=self.photo_showing_shot,
+            photo_this_way=self.photo_this_way,
             draw_reason=self.draw_reason,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,

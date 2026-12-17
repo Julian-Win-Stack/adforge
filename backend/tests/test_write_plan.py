@@ -98,6 +98,18 @@ def people_shot_defaults(scene: Mapping[str, Any]) -> dict[str, Any]:
     return PEOPLE_SHOT
 
 
+def photo_this_way_defaults(scene: Mapping[str, Any]) -> dict[str, Any]:
+    """Supply the answer for fixture shots unless they are exempt or give their own."""
+    if (
+        scene.get("text_only")
+        or scene.get("same_as")
+        or scene.get("product_motion") == "not shown"
+        or scene.get("owner_video") is not None
+    ):
+        return {}
+    return {"photo_this_way": "none"}
+
+
 def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
     """Give old fixture shots their equivalent free-scene choices."""
     if "on_screen" not in scene:
@@ -110,7 +122,7 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
             if scene.get("people") or scene.get("saved_person_in_shot")
             else {}
         )
-        return defaults | dict(scene)
+        return defaults | photo_this_way_defaults(scene) | dict(scene)
     text_only = scene["on_screen"] == "text"
     line = scene.get("line")
     choices = {
@@ -130,7 +142,12 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
         choices.update(PRODUCT_SHOT)
     elif scene.get("saved_person_in_shot"):
         choices.update(people_shot_defaults(choices | {"same_as": scene.get("same_as")}))
-    return choices
+    photo_choice = (
+        {"photo_this_way": scene["photo_this_way"]}
+        if "photo_this_way" in scene
+        else photo_this_way_defaults(choices)
+    )
+    return choices | photo_choice
 
 
 def free_plan_from(arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -167,7 +184,9 @@ def with_plan_detail(arguments: Mapping[str, Any]) -> dict[str, Any]:
         "riskiest_shot": "none",
         "product_container": "no",
     } | dict(arguments)
-    supplied["scenes"] = [scene_detail | scene for scene in supplied["scenes"]]
+    supplied["scenes"] = [
+        scene_detail | photo_this_way_defaults(scene) | scene for scene in supplied["scenes"]
+    ]
     return supplied
 
 
@@ -192,7 +211,8 @@ def write_through_chat(
 def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, plan())
+    mixed = [MIXED_SCENES[0] | {"photo_this_way": 2}, *MIXED_SCENES[1:]]
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=mixed))
 
     assert results_of("write_plan")[-1].startswith(
         "Saved 3 scenes with a total scene length of 14.5 seconds."
@@ -207,6 +227,9 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert job.product_colour == "green"
     assert job.product_photos == [1, 2]
     assert job.end_card == {}
+    saved_call = ToolCall.objects.get(tool="write_plan")
+    assert saved_call.form_version == 1
+    assert saved_call.arguments["scenes"][0]["photo_this_way"] == 2
 
     scenes = list(job.scenes.order_by("number"))
     assert [scene.kind for scene in scenes] == [
@@ -224,6 +247,7 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert [scene.shows for scene in scenes] == [each["shows"] for each in MIXED_SCENES]
     assert [scene.people for scene in scenes] == [["presenter"], [], []]
     assert [scene.speaker for scene in scenes] == ["presenter", "presenter", ""]
+    assert [scene.photo_this_way for scene in scenes] == ["2", "none", "none"]
     assert all(scene.purpose for scene in scenes)
     assert [scene.line for scene in scenes] == [
         MIXED_SCENES[0]["line"],
