@@ -333,6 +333,9 @@ CLAUDE_BEDROCK_WAITED = _developer("claude_bedrock_waited", failure=False)
 # Bedrock's first door was too busy for a Claude call, which another Bedrock door answered.
 CLAUDE_BEDROCK_OTHER_DOOR = _developer("claude_bedrock_other_door", failure=False)
 CLAUDE_CACHE_MISS = _developer("claude_cache_miss")
+# A new starting picture asked for a scene whose ad was already shown to the owner, with no
+# filed owner's change on the scene's work (spec #1776 Part 6): counted, nothing else.
+UNFILED_REDRAW = _developer("unfiled_redraw", failure=False)
 CLAUDE_SUMMARY_FAILED = _developer("claude_summary_failed")
 # Old pictures left the Producer's conversation to keep its request under the size limit
 # (spec #1745): how many, and the picture megabytes before and after.

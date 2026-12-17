@@ -206,6 +206,8 @@ class SystemNote(models.Model):
         # "Ad N: I'll make…" lines after the owner taps their Ideas card picks: Claude refuses
         # a request that does not end with a user message (#1473, agents/loop.py).
         CARRY_ON = "carry_on"
+        # The picture-fix facts after an owner's fix from a right-panel box (spec #1776 4a).
+        PICTURE_FIX = "picture_fix"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"

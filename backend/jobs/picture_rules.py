@@ -25,7 +25,9 @@ HOW_TO_METHOD_ONLY = (
     "hands or framing, and never their printed words."
 )
 
-# Product-fault fix spec #1776 part 4: the picture-fix facts.
+# Spec #1776 Part 4: the picture-fix facts, after an owner's fix from a right-panel box, at
+# the end of a file_scene_change answer, and in the same-picture question. The first sentence
+# stays true when the owner's ask is about music, words on screen or speech.
 PICTURE_FIX_FACTS = (
     "A fault in how the product or a shot looks is mostly in the starting picture. The same "
     "picture mostly gives the same result, and new words alone mostly don't fix it. Three ways "

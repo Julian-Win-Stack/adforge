@@ -487,9 +487,9 @@ def _turns(
                     if agent.pausable:
                         _note_the_hold(locked)
                     if agent.name == "producer":
-                        from . import proto_fault
+                        from . import picture_fixes
 
-                        proto_fault.note_fix_due(locked)
+                        picture_fixes.note_after_box_messages(locked)
                 conversation, read_up_to, steps, notes = _conversation(
                     agent, session, freeze_legacy_folds=locked is not None
                 )

@@ -59,15 +59,8 @@ def test_free_run(fake_model: FakeModel, say: Callable[..., None], steps: HeldSt
     assert "same_picture_reason" not in results_of("draw_product_shots")[-1]
     assert "starting from library photo 3" in results_of("draw_product_shots")[-1]
 
-    # change 3 video box: blank refused, yes paused once, then films
+    # merged spec build: the film box is gone, a first film goes straight through
     fake_model.respond("produce", turn(calls=[film(1)]))
     say("Film it.")
-    print("FILM blank:", results_of("film")[-1])
-    fake_model.respond("produce", turn(calls=[film(1, not_in_picture="the lid lifted off")]))
-    say("Film it.")
-    print("FILM yes 1:", results_of("film")[-1])
-    fake_model.respond("produce", turn(calls=[film(1, not_in_picture="the lid lifted off")]))
-    say("Film it.")
-    print("FILM yes 2:", results_of("film")[-1])
+    print("FILM:", results_of("film")[-1])
     steps.run_held()
-    print("UNSEEN", Job.objects.get().chosen_plan.get(proto_fault.UNSEEN_KEY))
