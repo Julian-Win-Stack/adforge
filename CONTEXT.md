@@ -15,6 +15,12 @@ An account that sees and can act in every session, and makes invites. Scripts on
 **Staff note**:
 A staff account's private text on one session, for faults to fix later. Shop owners and the Producer never see it. It can carry a status set by hand and shown in the chat list. Staff make the statuses themselves (name and colour); the app starts with Fixing, Fixed, Ready to send and Already sent.
 
+**Activity**:
+Everything one account did in the app, as rows with a time: what the app already saves (messages, ads, cards) and, from spec #1766 on, visits, clicks, plays, downloads, offer views, sign-ins and link opens. Staff and `machine` are never recorded. Only staff read it.
+
+**Visit**:
+One unbroken stretch of the app's page being on the person's screen (tab visible). Hiding the tab, closing it or locking the phone ends it; coming back starts a new one.
+
 **Invite**:
 A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
 

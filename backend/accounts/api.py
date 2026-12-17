@@ -25,6 +25,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
+from activity import recording
+from activity.models import Row
 from chat.models import Session
 
 from . import ad_limit, emails, founding_offer, payments
@@ -44,6 +46,8 @@ def _account(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
         "email": getattr(user, "email", ""),
         "is_staff": getattr(user, "is_staff", False),
         "ad_limit": None if limit is None else limit.as_json(),
+        # Whether the page reports what this account does (spec #1766).
+        "records_activity": recording.records(user),
     }
 
 
@@ -245,6 +249,13 @@ class InviteByToken(ThrottlePostsOnly, APIView):
 
     def get(self, request: Request, token: str) -> Response:
         invite = _open_invite(token)
+        # The invite or sign-up page's first call: the link was opened.
+        if not recording.viewer_is_staff(request._request):
+            recording.record(
+                Row.Kind.LINK_OPENED,
+                sign_up_link=invite,
+                user_agent=request.headers.get("User-Agent", ""),
+            )
         return Response({"email": invite.email if isinstance(invite, Invite) else None})
 
     def post(self, request: Request, token: str) -> Response:

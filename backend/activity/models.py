@@ -1,0 +1,117 @@
+"""What a person did in the app, recorded from the day spec #1766 shipped: their visits, and
+one row for each thing they did at one time. Written only through `activity.recording`."""
+
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
+
+class Visit(models.Model):
+    """One unbroken stretch of the app's page on the person's screen (tab visible). Hiding
+    the tab, closing it or locking the phone ends it; coming back starts a new one. No IP
+    address is kept."""
+
+    class Device(models.TextChoices):
+        PHONE = "phone"
+        TABLET = "tablet"
+        COMPUTER = "computer"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    page = models.CharField(
+        max_length=64, help_text="The random id the browser made once for this page load."
+    )
+    started_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(
+        default=timezone.now, help_text="The last time the page said it was on screen."
+    )
+    ended_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the page said it was hidden. Blank while open; a visit with no call "
+        "for 90 s is read as ended at its last_seen_at.",
+    )
+    replay = models.URLField(
+        max_length=500, blank=True, help_text="The address of this visit's screen replay."
+    )
+    device = models.CharField(max_length=10, choices=Device.choices)
+    browser = models.CharField(max_length=10)
+    width = models.PositiveIntegerField(null=True, blank=True, help_text="Screen width in CSS px.")
+
+    class Meta:
+        constraints = [
+            # One open visit per page load. Nulls count as equal, so the page's ping can
+            # start or extend its visit in one insert (activity/recording.py).
+            models.UniqueConstraint(
+                fields=["user", "page", "ended_at"],
+                nulls_distinct=False,
+                name="one_open_visit_per_page",
+            )
+        ]
+        indexes = [models.Index(fields=["user", "started_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} {self.started_at:%Y-%m-%d %H:%M:%S}"
+
+
+class Row(models.Model):
+    """One thing that happened at one time: a click, a play, a sign-in, a shared link
+    opened. `details` holds what the kind needs (a control's name, how far a video played)."""
+
+    class Kind(models.TextChoices):
+        SIGNED_IN = "signed_in"
+        SIGNED_OUT = "signed_out"
+        CHAT_SHOWN = "chat_shown"
+        CLICK = "click"
+        TYPING = "typing"
+        FAILED_CALL = "failed_call"
+        PLAY = "play"
+        DOWNLOAD = "download"
+        OFFER_SEEN = "offer_seen"
+        SHARED_OPENED = "shared_opened"
+        SHARED_PLAY = "shared_play"
+        SHARED_DOWNLOAD = "shared_download"
+        LINK_OPENED = "link_opened"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Blank for someone with no account: a shared link's viewer, a sign-up "
+        "link opened.",
+    )
+    session = models.ForeignKey(
+        "chat.Session",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The chat it happened in. Null when none was open.",
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    at = models.DateTimeField(db_index=True)
+    page = models.CharField(max_length=64, blank=True, help_text="The page load it came from.")
+    play = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        unique=True,
+        help_text="A play's own random id, so later reports of the same play update this row.",
+    )
+    details = models.JSONField(default=dict, blank=True)
+    shared_video = models.ForeignKey(
+        "chat.SharedVideo", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    sign_up_link = models.ForeignKey(
+        "accounts.SignUpLink", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    invite = models.ForeignKey(
+        "accounts.Invite", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "at"])]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.at:%Y-%m-%d %H:%M:%S}"
