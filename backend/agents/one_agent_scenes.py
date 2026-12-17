@@ -258,6 +258,9 @@ def start_making_step(
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
     require_idle_scene(scene)
+    from .picture_fixes import count_unfiled_redraw
+
+    count_unfiled_redraw(call, scene, kind, run, filing)
     step = _start_step(
         call,
         scene,

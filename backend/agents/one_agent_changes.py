@@ -131,6 +131,9 @@ class FileSceneChange(AdTool):
                 filing.save(update_fields=["product_looks_wrong"])
                 told, pictures = hand_over(scene, shown)
                 answer += "\n\n" + told
+            from .picture_fixes import filing_tail
+
+            answer += filing_tail(filing, scene)
             return _checkpoint(call, answer, pictures)
 
 
