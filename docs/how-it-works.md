@@ -349,6 +349,10 @@ count, even if it moves to a different position in the ad.
   keeps the previous clip. A technical breakdown with no clip leaves the try available in the
   same message. Filming another try after a counted run needs another owner request.
   [Counting and opening an asked-change run](../backend/agents/one_agent_changes.py)
+- **Starting pictures without a filing.** Once the owner has been shown the ad, a starting
+  picture requested for a scene without a filed change records `picture_redraw_without_filing`
+  on the ad with the scene number and tool. The request proceeds and the notice is only kept
+  in the developer record. [Starting a scene step](../backend/agents/one_agent_scenes.py)
 - **Before a repeat films.** The first repeat filing with tries left goes through and returns
   earlier instructions and results once per scene and owner message. The Producer can film from
   that filing. A clearly different action works best. If a try failed and tries remain, the

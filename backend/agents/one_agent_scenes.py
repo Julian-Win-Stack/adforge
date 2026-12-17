@@ -17,13 +17,14 @@ from pydantic import (
 )
 
 from chat import messages
-from chat.models import Attachment
+from chat.models import Attachment, Message
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
     cut_and_send,
     library_items,
+    notices,
     owner_parts,
     scene_pictures,
     scene_references,
@@ -255,6 +256,7 @@ def start_making_step(
     made_from: ProducedItem | None = None,
     enqueue: bool = True,
     filing: AskedChangeFiling | None = None,
+    picture_tool: str | None = None,
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
     require_idle_scene(scene)
@@ -285,7 +287,24 @@ def start_making_step(
     call.agent_fix = run.agent_fix
     call.scene_run = run
     call.save(update_fields=["agent_fix", "scene_run"])
+    if picture_tool is not None and filing is None and run.asked_filing_id is None:
+        _record_unfiled_redraw(call, scene, picture_tool)
     return step
+
+
+def _record_unfiled_redraw(call: ToolCall, scene: Scene, tool: str) -> None:
+    from .producer_versions import _last_shown_file
+
+    ad = scene.job
+    if _last_shown_file(call.session, ad) is not None:
+        notices.post_notice(
+            ad,
+            notices.PICTURE_REDRAW_WITHOUT_FILING,
+            f"Ad {ad.number} scene {scene.number}: {tool} requested a starting picture "
+            "without filing.",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
 
 
 class LibraryPick(BaseModel):
@@ -544,6 +563,7 @@ class DrawScenePicture(AdTool):
                     run=run,
                     note=self.description,
                     filing=filing,
+                    picture_tool=self.name,
                 )
             else:
                 numbers = [

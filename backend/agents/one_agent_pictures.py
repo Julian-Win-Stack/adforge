@@ -192,6 +192,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             note=f"Fit library photo {self.library_item}.",
             enqueue=not free,
             filing=filing,
+            picture_tool=self.name,
         )
         if override is not None:
             notices.post_notice(
@@ -374,7 +375,14 @@ class EditScenePicture(ChangeScenePicture):
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 one_agent_scenes.start_making_step(
-                    call, scene, DRAW, run=run, note=self.change, picture=picture, filing=filing
+                    call,
+                    scene,
+                    DRAW,
+                    run=run,
+                    note=self.change,
+                    picture=picture,
+                    filing=filing,
+                    picture_tool=self.name,
                 )
         return f"Started editing scene {self.scene}'s starting picture. You'll see the edit."
 
