@@ -145,16 +145,21 @@ class SetOwnerPart(AdTool):
         return f"Saved {self.part.what} for the chosen scenes."
 
 
+def finished_starting_pictures(scene: Scene) -> QuerySet[ProducedItem]:
+    """Starting pictures kept by finished steps, newest first."""
+    return (
+        scene.produced.filter(
+            kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
+        )
+        .exclude(file="")
+        .order_by("-created_at", "-pk")
+    )
+
+
 def starting_picture(scene: Scene, number: int | None) -> ProducedItem:
     """Use a finished starting picture from this scene whose saved inputs still match."""
-    pictures = scene.produced.filter(
-        kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
-    ).exclude(file="")
-    picture = (
-        pictures.filter(pk=number).first()
-        if number is not None
-        else pictures.order_by("-created_at", "-pk").first()
-    )
+    pictures = finished_starting_pictures(scene)
+    picture = pictures.filter(pk=number).first() if number is not None else pictures.first()
     if picture is None:
         if number is not None:
             raise Refused("Name a finished starting picture from this scene.")

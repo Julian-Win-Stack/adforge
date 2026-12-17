@@ -12,12 +12,12 @@ drift from shot to shot, so every later shot of a call also sends the first shot
 to match those only, waiting for it while it is drawn (spec #1688 part 16.7)."""
 
 from time import monotonic, sleep
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from chat import picture_progress
 from chat.models import Message
@@ -38,6 +38,7 @@ from jobs import (
 )
 from jobs.library import LibraryEntry
 from jobs.models import ProducedItem, Scene, SceneStep
+from jobs.picture_rules import PICTURE_FIX_FACTS
 from jobs.scene_look import with_ad_look
 
 from . import hard_list, one_agent_changes, one_agent_scenes
@@ -102,6 +103,17 @@ START_PHOTO_BOX = (
     "replaces it: the photo that shows the product the way this shot does (used, worn, held, "
     "open, next to a person or thing), which this shot's picture is then drawn starting from."
 )
+SAME_PICTURE_REASON_HELP = (
+    "Only when you draw for an owner's change starting from the same photo this scene's "
+    "picture was already drawn from: why will the same picture give a different result? "
+    "Any reason is taken as written. Blank otherwise."
+)
+SAME_PICTURE_REASON_BLANK = (
+    f"Scene {{scene}} was already drawn starting from library photo {{photo}}. {PICTURE_FIX_FACTS} "
+    "To draw from the same photo anyway, fill same_picture_reason: why will the same picture "
+    "give a different result? Nothing was drawn and no try was used."
+)
+SAME_PICTURE_REASON_FORM_VERSION = 1
 START_PHOTO_LINE = (
     "Image 1: the shop's own photo of this product being used. This is the moment to draw: "
     "start from this photo. Keep how the product is used in it: the hand or body pose, where "
@@ -210,6 +222,7 @@ class Shot(BaseModel):
         "real photo of the piece this shot shows.",
     )
     photo_this_way: int | None = Field(default=None, description=START_PHOTO_BOX)
+    same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
 
 
@@ -219,6 +232,7 @@ class Redo(BaseModel):
     scene: int
     change: str = Field(description="What to change in this shot.")
     photo_this_way: int | None = Field(default=None, description=START_PHOTO_BOX)
+    same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
 
 
@@ -226,6 +240,7 @@ class DrawProductShots(AdTool):
     __doc__ = TOLD
 
     name = "draw_product_shots"
+    form_version = SAME_PICTURE_REASON_FORM_VERSION
     people_place_light: str = Field(
         default="",
         description="The people, the place and the light, written once for all the shots. "
@@ -245,6 +260,13 @@ class DrawProductShots(AdTool):
         description="Shots drawn earlier with this tool to draw again, each with what to "
         "change. Leave shots empty.",
     )
+
+    _restarted: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="after")
+    def _remember_restart(self, info: ValidationInfo) -> Self:
+        self._restarted = bool((info.context or {}).get("restarted"))
+        return self
 
     def run(self, call: ToolCall) -> str:
         if bool(self.shots) == bool(self.redo):
@@ -295,6 +317,17 @@ class DrawProductShots(AdTool):
                         changes.append(_record_left_out(locked, number, why))
                     else:
                         start_photos[each.scene] = number
+            # Older saved calls can replay with the reason box absent. A checkpoint
+            # from a form that offered the box still requires a reason on reuse.
+            older_form = self._restarted and call.form_version < SAME_PICTURE_REASON_FORM_VERSION
+            for each in named:
+                photo = start_photos.get(each.scene)
+                if (
+                    photo is not None
+                    and not each.same_picture_reason.strip()
+                    and not (older_form and "same_picture_reason" not in each.model_fields_set)
+                ):
+                    _refuse_reused_photo(call, locked_scenes[each.scene], photo)
             for group, wanted in groups:
                 for index, each in enumerate(group["shots"]):
                     if each["scene"] in wanted:
@@ -332,7 +365,9 @@ class DrawProductShots(AdTool):
         real = {item.number for item in as_the_product.real_photos(job)}
         shots = []
         for each in self.shots:
-            dumped = each.model_dump(exclude_none=True, exclude={"photo_this_way"})
+            dumped = each.model_dump(
+                exclude_none=True, exclude={"photo_this_way", "same_picture_reason"}
+            )
             if each.product_photo is not None and each.product_photo not in real:
                 dumped.pop("product_photo")
                 changes.append(
@@ -374,6 +409,20 @@ class DrawProductShots(AdTool):
         if group is None:
             raise Refused(NO_WIDE.format(scenes=named))
         return [(group, wanted)]
+
+
+def _refuse_reused_photo(call: ToolCall, scene: Scene, photo: int) -> None:
+    newest_source = (
+        one_agent_scenes.finished_starting_pictures(scene)
+        .values_list("sent__form__start_from", flat=True)
+        .first()
+    )
+    if newest_source != photo:
+        return
+    one_agent_scenes.require_idle_scene(scene)
+    run, filing = one_agent_scenes.run_for_making(call, scene)
+    if one_agent_changes.is_owner_change(call, scene, run, filing):
+        raise Refused(SAME_PICTURE_REASON_BLANK.format(scene=scene.number, photo=photo))
 
 
 class ShotPicture(one_agent_scenes.DrawScenePicture):
