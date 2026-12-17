@@ -17,8 +17,8 @@ from django.conf import settings
 from django.contrib import auth
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import AnonymousUser, User
-from django.db import transaction
-from django.db.models import IntegerField, Value
+from django.db import connection, transaction
+from django.db.models import F, IntegerField, Value
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -28,7 +28,7 @@ from adforge import monitoring
 from chat.models import Attachment, Session, SharedVideo
 from jobs.models import ProducedItem
 
-from . import devices
+from . import devices, timeline
 from .models import Row, Visit
 
 MOST_ROWS = 200
@@ -108,7 +108,7 @@ def record(
 def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_agent: str) -> None:
     """What the app's page reports in one call to POST /api/seen/: a ping that starts,
     extends or ends the visit of its page load, and the rows it queued. At most three
-    queries and one insert."""
+    queries and one insert of rows."""
     if not records(user) or not isinstance(report, Mapping):
         return
     assert isinstance(user, User)
@@ -186,17 +186,18 @@ def _chat_id(value: object) -> uuid.UUID | None:
 
 def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now: datetime) -> None:
     """Start or extend the page load's open visit when it says it is on screen, else end it.
-    One query either way: an open visit is unique per page load, so starting one that is
-    already open extends it instead."""
+    An open visit is unique per page load, so starting one that is already open extends it
+    instead; one with no call for timeline.LIVE ended when it was last seen (its hide call
+    was lost: a phone locked, a laptop slept), so the page starts a new one."""
+    open_visit = Visit.objects.filter(user=user, page=page, ended_at__isnull=True)
     if report.get("visible") is not True:
-        Visit.objects.filter(user=user, page=page, ended_at__isnull=True).update(
-            ended_at=now, last_seen_at=now
-        )
+        open_visit.update(ended_at=now, last_seen_at=now)
         return
+    open_visit.filter(last_seen_at__lt=now - timeline.LIVE).update(ended_at=F("last_seen_at"))
     width = _number(report.get("width"))
     width_px = int(width) if width is not None and 0 < width < 100_000 else None
     replay = _text(report.get("replay"), ADDRESS_LIMIT)
-    replay = replay if settings.REPLAY_SITE and replay.startswith(settings.REPLAY_SITE) else ""
+    replay = replay if _on_replay_site(replay) else ""
     visit = Visit(
         user=user,
         page=page,
@@ -332,63 +333,73 @@ def _file_key(address: str) -> str:
     return path.removeprefix(settings.MEDIA_URL) if path.startswith(settings.MEDIA_URL) else ""
 
 
-def _seen_plays(rows: list[Row]) -> dict[str, Row]:
-    """The rows already kept for the plays these rows report again. One query, only when
-    there are plays."""
-    plays = [row.play for row in rows if row.play]
-    if not plays:
-        return {}
-    kept = Row.objects.filter(play__in=plays).only(
-        "play", "details", "user", "shared_video", "kind", "at"
-    )
-    return {row.play: row for row in kept if row.play}
-
-
 def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
     """Keep the rows in one insert. A play reported again updates its row instead, keeping
-    the furthest second reached and that it ended; one whose id another account or link
-    already holds is dropped. A row naming a chat that isn't the account's keeps no chat."""
-    seen = _seen_plays(rows)
+    the furthest second reached and that it ended, merged in the database so two calls at
+    once never take it backwards; one whose id another account or link already holds is
+    left alone. A row naming a chat that isn't the account's keeps no chat."""
     plays: dict[str, Row] = {}
-    fresh: list[Row] = []
+    kept: list[Row] = []
     for row in rows:
         if row.play is None:
-            fresh.append(row)
+            kept.append(row)
             continue
-        earlier = plays.get(row.play) or seen.get(row.play)
+        earlier = plays.get(row.play)
         if earlier is None:
             plays[row.play] = row
-            fresh.append(row)
+            kept.append(row)
             continue
-        if (earlier.user_id, earlier.shared_video_id) != (row.user_id, row.shared_video_id):
-            continue
-        earlier.details = earlier.details | {
-            "furthest": max(earlier.details.get("furthest") or 0.0, row.details["furthest"]),
-            "ended": bool(earlier.details.get("ended")) or row.details["ended"],
+        earlier.details |= {
+            "furthest": max(earlier.details["furthest"], row.details["furthest"]),
+            "ended": earlier.details["ended"] or row.details["ended"],
             "length": row.details.get("length") or earlier.details.get("length"),
         }
-        plays[row.play] = earlier
     if videos is not None:
-        videos.look_up(fresh)
-    for row in fresh:
+        videos.look_up(kept)
+    for row in kept:
         _place(row, videos)
-    # New objects, so the one insert holds no row with a primary key (Django would split it).
-    again = [
-        Row(
-            user_id=row.user_id,
-            shared_video_id=row.shared_video_id,
-            kind=row.kind,
-            at=row.at,
-            play=play,
-            details=row.details,
-        )
-        for play, row in plays.items()
-        if play in seen
+    if kept:
+        _insert(kept)
+
+
+_FIELDS = [field for field in Row._meta.concrete_fields if not field.primary_key]
+# A play's row already kept takes only how far and whether it ended from a later report,
+# and only from the account or link that played it.
+_PLAY_AGAIN = """
+ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || jsonb_build_object(
+    'furthest', GREATEST(
+        COALESCE(("activity_row"."details"->>'furthest')::float, 0),
+        COALESCE((EXCLUDED."details"->>'furthest')::float, 0)
+    ),
+    'ended', COALESCE(("activity_row"."details"->>'ended')::boolean, false)
+        OR COALESCE((EXCLUDED."details"->>'ended')::boolean, false),
+    'length', COALESCE(
+        NULLIF(EXCLUDED."details"->'length', 'null'::jsonb), "activity_row"."details"->'length'
+    )
+)
+WHERE "activity_row"."user_id" IS NOT DISTINCT FROM EXCLUDED."user_id"
+    AND "activity_row"."shared_video_id" IS NOT DISTINCT FROM EXCLUDED."shared_video_id"
+"""
+
+
+def _insert(rows: list[Row]) -> None:
+    columns = ", ".join(f'"{field.column}"' for field in _FIELDS)
+    one = "(" + ", ".join(["%s"] * len(_FIELDS)) + ")"
+    values = [
+        field.get_db_prep_save(field.pre_save(row, add=True), connection)
+        for row in rows
+        for field in _FIELDS
     ]
-    if fresh or again:
-        Row.objects.bulk_create(
-            fresh + again, update_conflicts=True, unique_fields=["play"], update_fields=["details"]
-        )
+    sql = f'INSERT INTO "activity_row" ({columns}) VALUES {", ".join([one] * len(rows))}'
+    with connection.cursor() as cursor:
+        cursor.execute(sql + _PLAY_AGAIN, values)
+
+
+def _on_replay_site(address: str) -> bool:
+    """Whether a replay address is on REPLAY_SITE itself, not a host that only starts the
+    same (https://us.posthog.com.evil.test)."""
+    site = settings.REPLAY_SITE.rstrip("/")
+    return bool(site) and (address == site or address.startswith(site + "/"))
 
 
 def _place(row: Row, videos: _OwnVideos | None) -> None:

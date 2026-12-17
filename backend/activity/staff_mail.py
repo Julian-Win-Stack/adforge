@@ -117,7 +117,8 @@ def _mailed(kind: str) -> QuerySet[Mailed, Any]:
 
 def _came_back(now: datetime) -> list[_Due]:
     """Visits started in the last day at least timeline.AWAY after the account's previous
-    visit or own action ended (or after it signed up): one a day per account, in UTC."""
+    visit or own action ended (or after it signed up): one a day per account, in UTC. A
+    sign-in or sign-out is no action: signing in is how a shop comes back."""
     before = OuterRef("started_at")
     visit_end = (
         Visit.objects.filter(user=OuterRef("user"), started_at__lt=before)
@@ -125,7 +126,12 @@ def _came_back(now: datetime) -> list[_Due]:
         .order_by("-end")
         .values("end")[:1]
     )
-    row = Row.objects.filter(user=OuterRef("user"), at__lt=before).order_by("-at").values("at")
+    row = (
+        Row.objects.filter(user=OuterRef("user"), at__lt=before)
+        .exclude(kind__in=timeline.NOT_ACTIONS)
+        .order_by("-at")
+        .values("at")
+    )
     said = (
         Message.objects.filter(
             session__owner=OuterRef("user"), role=Message.Role.USER, created_at__lt=before

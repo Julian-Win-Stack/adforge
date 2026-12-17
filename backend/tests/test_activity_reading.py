@@ -327,6 +327,18 @@ def test_came_back_from_messages_alone_needs_30_minutes_after_the_ad_and_the_las
     assert steps_of(owner)["came_back"].at == at(-500)
 
 
+def test_signing_in_to_come_back_is_still_a_return() -> None:
+    owner = shop()
+    ring = chat(owner, 2)
+    finished(ring, 20)
+    visit(owner, 2, 25)
+    row(owner, Row.Kind.SIGNED_OUT, 25)
+    row(owner, Row.Kind.SIGNED_IN, 99.9)
+    visit(owner, 100, 110)
+
+    assert steps_of(owner)["came_back"].at == at(100)
+
+
 def test_a_message_during_a_visit_is_not_a_return() -> None:
     owner = shop()
     ring = chat(owner, 2)
@@ -661,6 +673,7 @@ def test_recorded_rows_read_as_plain_sentences() -> None:
         },
     )
     played_ad(owner, 8)
+    played_ad(owner, 8.5, what="own_video", ad=None, furthest=3.0, length=10.0)
     row(owner, Row.Kind.DOWNLOAD, 9, details={"what": "finished_ad", "ad": 1, "name": "Download"})
     row(owner, Row.Kind.OFFER_SEEN, 10, details={"where": "stop"})
 
@@ -682,7 +695,10 @@ def test_recorded_rows_read_as_plain_sentences() -> None:
     assert labels["failed_call"] == [
         "The app answered 409 to sending a message: “Wait for the ad.”"
     ]
-    assert labels["play"] == ["Played finished ad 1 to 0:12 of 0:19"]
+    assert labels["play"] == [
+        "Played finished ad 1 to 0:12 of 0:19",
+        "Played their own video to 0:03 of 0:10",
+    ]
     assert labels["download"] == ["Downloaded finished ad 1"]
     assert labels["offer_seen"] == ["Saw the founding offer in the out-of-ads stop"]
 

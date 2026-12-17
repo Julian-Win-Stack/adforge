@@ -10,7 +10,7 @@ from django.core import mail
 from pytest_django import Settings
 
 from activity import tasks
-from activity.models import Visit
+from activity.models import Row, Visit
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs.models import Job, ProducedItem, Product
@@ -149,6 +149,19 @@ def test_came_back_goes_only_after_30_minutes_away_and_once_a_day() -> None:
 
     visit(ring, 24 * 60, 24 * 60 + 5)  # The next day.
     assert subjects(run(24 * 60 + 6)) == ["shop@example.com came back"]
+
+
+def test_came_back_goes_when_the_shop_returns_by_signing_in() -> None:
+    shipped()
+    ring = shop()
+    visit(ring, 1, 10)
+    Row.objects.create(user=ring, kind=Row.Kind.SIGNED_OUT, at=at(10))
+    run(11)
+
+    Row.objects.create(user=ring, kind=Row.Kind.SIGNED_IN, at=at(79.9))
+    visit(ring, 80, 85)
+
+    assert subjects(run(86)) == ["shop@example.com came back"]
 
 
 def test_the_first_run_mails_nothing_for_what_is_already_past() -> None:

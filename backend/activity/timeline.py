@@ -43,6 +43,8 @@ from .models import PostAnswer, Row, Visit
 LIVE = timedelta(seconds=90)
 # A return: starting this long after the first finished ad and after the last visit or action.
 AWAY = timedelta(minutes=30)
+# Rows that are no own action for came_back: signing in is how a shop comes back.
+NOT_ACTIONS = (Row.Kind.SIGNED_IN, Row.Kind.SIGNED_OUT)
 DEFAULT_LIMIT = 500
 MOST_LIMIT = 2000
 TEXT_LIMIT = 300
@@ -204,7 +206,8 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
         "user_id", "kind", "at", "details__what"
     ):
         mine = facts[user]
-        mine.acts.append((when, when))
+        if kind not in NOT_ACTIONS:
+            mine.acts.append((when, when))
         mine.seen.append((when, when))
         if kind == Row.Kind.PLAY and what == ProducedItem.Kind.FINISHED_AD:
             mine.saw("watched", when)

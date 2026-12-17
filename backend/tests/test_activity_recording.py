@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from accounts.api import _account
 from accounts.auth import machine_user
 from accounts.models import Invite, SignUpLink
+from activity import recording
 from activity.models import Row, Visit
 from adforge import monitoring
 from chat import messages
@@ -65,6 +66,20 @@ def test_a_call_starts_a_visit_a_later_one_extends_it_and_hidden_ends_it() -> No
     assert Visit.objects.count() == 2
 
 
+def test_a_ping_hours_after_the_last_one_starts_a_new_visit() -> None:
+    # The hide call was lost (phone locked, laptop slept): the open visit went stale.
+    owner = signed_in_client()
+    ping(owner)
+    hours_ago = timezone.now() - timedelta(hours=3)
+    Visit.objects.update(started_at=hours_ago, last_seen_at=hours_ago)
+
+    ping(owner)
+
+    old, new = Visit.objects.order_by("started_at")
+    assert (old.started_at, old.last_seen_at, old.ended_at) == (hours_ago, hours_ago, hours_ago)
+    assert new.ended_at is None and new.started_at > hours_ago + timedelta(hours=2)
+
+
 def stored(**given: Any) -> Row:
     """The one row a shop owner's call with the given rows stored."""
     ping(signed_in_client(), **given)
@@ -107,6 +122,39 @@ def test_a_play_reported_again_keeps_one_row_with_the_furthest_second() -> None:
     assert (row.details["furthest"], row.details["ended"]) == (12.4, True)
 
 
+def test_a_play_stored_by_another_call_meanwhile_never_goes_backwards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A keepalive hide call carrying the play's end lands while a slower ping that carries
+    # an earlier second of the same play is still being stored.
+    owner = signed_in_client()
+    ping(owner, rows=[played(0)])
+    looking_up = recording._OwnVideos.look_up
+
+    def meanwhile(videos: recording._OwnVideos, rows: list[Row]) -> None:
+        Row.objects.filter(play="play-1").update(
+            details={"furthest": 19.0, "ended": True, "length": 19.0, "what": "video"}
+        )
+        looking_up(videos, rows)
+
+    monkeypatch.setattr(recording._OwnVideos, "look_up", meanwhile)
+
+    ping(owner, rows=[played(5.0)])
+
+    row = Row.objects.get()
+    assert (row.details["furthest"], row.details["ended"]) == (19.0, True)
+
+
+def test_another_accounts_play_id_is_left_alone() -> None:
+    ping(signed_in_client(), rows=[played(12.4, ended=True)])
+    other = User.objects.create(username="other@shop.test")
+
+    ping(signed_in_client(other), rows=[played(1.0)])
+
+    row = Row.objects.get()
+    assert (row.user, row.details["furthest"], row.details["ended"]) == (shop_owner(), 12.4, True)
+
+
 def test_a_click_carrying_a_download_is_stored_as_a_download() -> None:
     click = {"kind": "click", "ago_ms": 0, "name": "Download", "role": "link"}
 
@@ -134,6 +182,21 @@ def test_a_videos_address_resolves_to_finished_ad_n_of_its_chat() -> None:
 
     assert row.session == second
     assert (row.details["what"], row.details["ad"]) == ("finished_ad", 2)
+
+
+def test_a_video_the_owner_sent_is_their_own_video_in_its_chat() -> None:
+    chat = Session.objects.create(owner=shop_owner())
+    messages.add(
+        chat,
+        role=Message.Role.USER,
+        text="Use this one",
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, "uploads/mine.mp4")],
+    )
+
+    row = stored(rows=[{**played(3.0), "video": "/media/uploads/mine.mp4", "session": None}])
+
+    assert row.session == chat
+    assert row.details["what"] == "own_video"
 
 
 def test_staff_and_the_machine_account_store_nothing() -> None:
@@ -193,6 +256,8 @@ def test_a_replay_address_is_kept_only_on_the_replay_site(settings: Settings) ->
 
     ping(owner, replay="https://elsewhere.test/replay/1")
     assert Visit.objects.get().replay == ""
+    ping(owner, replay="https://replays.test.evil.test/replay/1")
+    assert Visit.objects.get().replay == ""
     ping(owner, replay="https://replays.test/replay/1")
     ping(owner)
     assert Visit.objects.get().replay == "https://replays.test/replay/1"
@@ -204,7 +269,7 @@ def test_a_failing_write_still_answers_204_and_is_reported(
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("the database is gone")
 
-    monkeypatch.setattr(Row.objects, "bulk_create", broken)
+    monkeypatch.setattr(Visit.objects, "bulk_create", broken)
 
     assert ping(signed_in_client(), rows=[{"kind": "chat_shown", "ago_ms": 0}]) == 204
 
