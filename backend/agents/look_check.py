@@ -431,9 +431,11 @@ class CheckProductLook(AdTool):
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
-                    how = "from its saved shot, with the product bare first"
+                    how = "from its saved shot"
+                    if root.arguments.get("photo_this_way") is None:
+                        how += ", with the product bare first"
                     earlier = str(root.arguments.get("change") or "").strip()
-                    _shot(call, self.ad, scene, root, " ".join(filter(None, [earlier, change])))
+                    _shot(call, self.ad, root, " ".join(filter(None, [earlier, change])))
                 else:
                     how = "from its saved request"
                     _draw(call, scene, root, change)
@@ -570,11 +572,13 @@ def drawn_from(picture: ProducedItem) -> tuple[ToolCall, list[str]] | None:
     return None
 
 
-def _shot(call: ToolCall, ad: int | None, scene: Scene, root: ToolCall, change: str) -> None:
+def _shot(call: ToolCall, ad: int | None, root: ToolCall, change: str) -> None:
     """Redo a product shot from its saved group and index with the change, as
     draw_product_shots' redo does."""
-    group: dict[str, Any] = root.arguments["wide"]
-    product_shots._start_shot(call, ad, group, int(root.arguments["index"]), change)
+    shot = product_shots.ShotPicture.model_validate(root.arguments)
+    product_shots._start_shot(
+        call, ad, shot.wide, shot.index, change, photo_this_way=shot.photo_this_way
+    )
 
 
 def _draw(call: ToolCall, scene: Scene, root: ToolCall, change: str) -> None:
