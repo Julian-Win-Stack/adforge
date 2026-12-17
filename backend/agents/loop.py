@@ -62,6 +62,7 @@ from gateway.types import (
 from jobs import notices, page, product_card
 from jobs.models import Job, Product, Scene, SceneStep
 from jobs.notices import left_out_by_the_filter, post_notice
+from jobs.picture_rules import with_picture_answer_detail
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
@@ -942,10 +943,18 @@ def _leaving_out(
 def _pictures_left(each: Happened, pictures: list[Shown], explanation: str) -> Happened:
     if isinstance(each, ToolUse):
         return each.model_copy(
-            update={"pictures": pictures, "result": f"{each.result}\n{explanation}"}
+            update={
+                "pictures": pictures,
+                "result": with_picture_answer_detail(each.result, explanation),
+            }
         )
     assert not isinstance(each, Summary)
-    return each.model_copy(update={"pictures": pictures, "text": f"{each.text}\n{explanation}"})
+    text = (
+        with_picture_answer_detail(each.text, explanation)
+        if isinstance(each, StepFinished)
+        else f"{each.text}\n{explanation}"
+    )
+    return each.model_copy(update={"pictures": pictures, "text": text})
 
 
 def not_shown(labels: Sequence[str]) -> str:
@@ -1054,6 +1063,7 @@ def settle(
         fields = ["result", "answer", "pictures", "asked_about", "finished_at"]
         owns_tip_checkpoint = agent.name == "producer" and call.tool in producer_tips.TIP_TOOLS
         with transaction.atomic() if owns_tip_checkpoint else nullcontext():
+            final_guidance = ""
             if owns_tip_checkpoint:
                 Session.objects.select_for_update().get(pk=call.session_id)
                 checkpoint = (
@@ -1062,12 +1072,13 @@ def settle(
                 if checkpoint.finished_at is not None:
                     return True
                 if call.answer == "made":
-                    producer_tips.append_to(call)
+                    final_guidance = producer_tips.append_to(call)
             if call.tip_files:
                 fields.append("tip_files")
             if ran_without_why:
-                answer = replace(answer, text=f"{call.result}\n{NO_WHY}")
-                call.result = answer.text
+                call.result += f"\n{NO_WHY}"
+            if final_guidance:
+                call.result += f"\n\n{final_guidance}"
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
     if blocked is not None:
@@ -1962,7 +1973,7 @@ def _as_given(
         text = prefix + producer_history.step_answer(happened.result)
         if happened.pictures_hidden:
             hint = picture_budget.step_recovery_hint(happened.pk)
-            text += f"\nIts pictures are no longer shown. {hint}"
+            text = with_picture_answer_detail(text, f"Its pictures are no longer shown. {hint}")
         return StepFinished(
             text=text,
             source_id=f"step:{happened.pk}",
@@ -1973,9 +1984,8 @@ def _as_given(
         text = f"{SYSTEM_NOTE} {producer_history.system_note(happened)}"
         if happened.pictures_hidden:
             note_id = f"{picture_budget.SYSTEM_NOTE_PICTURES}{happened.pk}"
-            text += (
-                f"\nIts pictures are no longer shown. {picture_budget.saved_pictures_hint(note_id)}"
-            )
+            hint = picture_budget.saved_pictures_hint(note_id)
+            text = with_picture_answer_detail(text, f"Its pictures are no longer shown. {hint}")
         return StepFinished(
             text=text,
             source_id=f"note:{happened.pk}",
@@ -2006,7 +2016,7 @@ def _as_given(
         )
         if happened.pictures_hidden:
             hint = picture_budget.saved_pictures_hint(happened.call_id)
-            result += f"\nIts pictures are no longer shown. {hint}"
+            result = with_picture_answer_detail(result, f"Its pictures are no longer shown. {hint}")
         # Replay both fields, which were saved apart from the tool's own arguments.
         if happened.why:
             arguments = {**arguments, "why": happened.why}

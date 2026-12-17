@@ -28,6 +28,7 @@ from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.types import ToolRequest, ToolUse, Turn
 from jobs.models import Job
 from jobs.notices import TOOL_WITHOUT_A_WHY, warnings_for_ad
+from jobs.picture_rules import BEFORE_IDEAS
 
 from .conftest import (
     READABLE,
@@ -143,7 +144,7 @@ def test_a_call_without_a_why_reads_the_page_on_its_first_call(
     call = ToolCall.objects.get()
     assert (call.answer, call.why) == ("made", "")
     assert call.job is not None and "Kept 2 product photos" in call.result
-    assert call.result.endswith("\n" + WHY_REMINDER)
+    assert call.result.endswith(f"\n{WHY_REMINDER}\n\n{BEFORE_IDEAS}")
     assert call.pictures
     said = (
         "The producer made its read_page call without saying why, "
@@ -409,7 +410,7 @@ def test_a_call_with_no_why_run_again_after_a_restart_is_said_in_red(
 
     call = ToolCall.objects.get()
     assert call.answer == "made"
-    assert call.result.endswith("\n" + WHY_REMINDER)
+    assert call.result.endswith(f"\n{WHY_REMINDER}\n\n{BEFORE_IDEAS}")
     said = "The producer made its read_page call without saying why"
     assert not [text for _, text in chat(api, session_id) if said in text]
     assert [level for level, text in recorded(api, session_id) if said in text] == ["problem"]

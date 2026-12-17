@@ -55,6 +55,19 @@ def test_both_scene_tools_tell_the_side_fact() -> None:
         assert "Never show a side or part no photo shows" not in description
 
 
+def test_the_unseen_state_fact_matches_the_approved_words() -> None:
+    from jobs.picture_rules import UNSEEN_STATE_FACT
+
+    assert UNSEEN_STATE_FACT == (
+        "The picture model and the video model know this product only from the pictures they are "
+        "given. A part or state of the product that none of those pictures shows is invented by "
+        "the model, and describing it in words does not make it right. Two invented examples: a "
+        "jar shown with its lid off when no photo shows the jar open, and a watch turned over when "
+        "no photo shows its back. The product as the photos show it can go into any new situation, "
+        "such as in a hand, on a table or worn."
+    )
+
+
 def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:
     from jobs.scenes import SCENE_NEW_PLACE_PROMPT, SCENE_PLACE_EDIT_PROMPT
 

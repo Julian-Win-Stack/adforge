@@ -1,5 +1,18 @@
 """Product reference requirements shared by the picture and video forms."""
 
+UNSEEN_STATE_FACT = (
+    "The picture model and the video model know this product only from the pictures they are "
+    "given. A part or state of the product that none of those pictures shows is invented by "
+    "the model, and describing it in words does not make it right. Two invented examples: a "
+    "jar shown with its lid off when no photo shows the jar open, and a watch turned over when "
+    "no photo shows its back. The product as the photos show it can go into any new situation, "
+    "such as in a hand, on a table or worn."
+)
+BEFORE_IDEAS = (
+    f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
+    "library above and any the owner sends. So build each idea on shots those photos can show."
+)
+
 # Round 11 clip 4250: a sealed stick pack was "poured" without being opened.
 OPEN_RULE = (
     "The product is shown ready for its action (a pack torn, a cap off) only when a page "
@@ -24,3 +37,20 @@ HOW_TO_METHOD_ONLY = (
     "Follow their method: what goes in, the steps and their order. Never copy their pose, "
     "hands or framing, and never their printed words."
 )
+
+
+def split_picture_answer(answer: str) -> tuple[str, str]:
+    """Keep closing guidance after the pictures when replaying a saved answer."""
+    body, separator, closing = answer.rpartition("\n\n")
+    # Keep recognizing previously shipped wording if a closing line changes, so answers
+    # already given present their text and pictures in the same order on replay.
+    if separator and closing == BEFORE_IDEAS:
+        return body, closing
+    return answer, ""
+
+
+def with_picture_answer_detail(answer: str, detail: str) -> str:
+    """Explain a missing picture before the guidance that closes the answer."""
+    body, closing = split_picture_answer(answer)
+    result = f"{body}\n{detail}"
+    return f"{result}\n\n{closing}" if closing else result

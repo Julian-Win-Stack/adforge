@@ -320,8 +320,13 @@ appears in its tool description or the answer that starts that step.
 
 The Producer gets each file once per chat at the end of the tool reply. A saved plan gives
 its findings and key moment before any new tips. When the Producer needs a file again,
-it calls `read_tips` with the name. The note's NOW section names the current work and
-keeps its short reminders.
+it calls `read_tips` with the name.
+
+The first full page reply ends with the unseen-state fact, after all eight tip files and
+before the Producer writes ideas. The picture and video models invent any product state
+their pictures do not show. The Producer can build ideas around the shop's library and
+photos from the owner. If a summary cuts away that advice during planning, the fact goes
+at the end of the recovery note, after the restored tips.
 
 | Moment | Tool | Tip files |
 | --- | --- | --- |
