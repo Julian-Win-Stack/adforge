@@ -190,7 +190,7 @@ class AnthropicProvider:
             return self._direct_instead(call, error, request.on_bedrock_failed, "failed")
         if not falls_back or request.on_bedrock_busy is None:
             return _waiting_out_overload(request, busy, lambda: self._on_doors(request, call))
-        return self._direct_instead(call, busy, request.on_bedrock_busy, "too busy")
+        return self._direct_instead(call, busy, request.on_bedrock_busy, "is too busy")
 
     def _direct_instead[Reply](
         self,
