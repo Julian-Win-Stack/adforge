@@ -1084,7 +1084,7 @@ def settle(
             if call.tip_files:
                 fields.append("tip_files")
             if ran_without_why:
-                call.result += f"\n{NO_WHY}"
+                call.result = with_picture_answer_detail(call.result, NO_WHY)
             if final_guidance:
                 call.result += f"\n\n{final_guidance}"
             call.save(update_fields=fields)

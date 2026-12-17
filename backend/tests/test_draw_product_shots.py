@@ -36,6 +36,7 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
+from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import (
     LOOK_WRITTEN,
@@ -445,6 +446,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert product_shots.STARTED_FROM_PHOTO.format(number=2) in seen[0].text
     assert all("Starting picture" in event.text and event.pictures for event in seen)
     assert all(SIZE in event.text for event in seen)
+    assert all(event.text.endswith(BEFORE_FILM_FACT) for event in seen)
     [answer] = results_of("film")
     assert answer.startswith("Started"), answer
     [call] = results_of("draw_product_shots")
@@ -597,6 +599,7 @@ def test_an_add_call_the_safety_filter_refuses_refuses_the_shot_and_is_asked_onc
     [step] = SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL)
     refused = product_shots.ADD_REFUSED.format(scene=1)
     assert refused in step.result
+    assert BEFORE_FILM_FACT not in step.result
     assert not starting_pictures()
     assert (
         "problem",

@@ -40,7 +40,7 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
-from jobs.picture_rules import OPEN_RULE, PACKAGING_FACT, SIDE_RULE
+from jobs.picture_rules import BEFORE_FILM_FACT, OPEN_RULE, PACKAGING_FACT, SIDE_RULE
 from jobs.plan_form import PHOTO_DETAIL_FACT, REAL_PRODUCT_FACT, CastName
 from jobs.scene_paths import can_redraw_shop_model
 
@@ -779,10 +779,22 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     reminder += plan_words.room_check(step.scene.job, step.scene.number)
     from .look_check import after_redrawn
 
-    return (
+    answer = (
         f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
         + after_redrawn(step, made)
     )
+    return with_before_film_fact(step.scene, answer)
+
+
+def with_before_film_fact(scene: Scene, answer: str) -> str:
+    """End the answer for a new product picture with what the video model can see."""
+    if (
+        scene.kind == Scene.Kind.TEXT
+        or scene.product_motion == "not shown"
+        or scene.owner_video is not None
+    ):
+        return answer
+    return f"{answer}\n\n{BEFORE_FILM_FACT}"
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

@@ -40,6 +40,7 @@ from jobs import (
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import ProducedItem, SceneStep
+from jobs.picture_rules import BEFORE_FILM_FACT
 from jobs.true_size import beside_person, cannot_line, resized_line
 
 from .conftest import ScriptedProducer, recorded, results_of
@@ -393,8 +394,10 @@ def test_flow_2_a_stretched_copy_is_pasted_at_its_best_fit_with_the_leftover_cov
     start = picture_of()
     form = (start.sent or {})["form"]
     assert form["found"].startswith("best same-shape fit, after: line-up error ")
-    # Told, after which product it holds: what was off and covered, then the light.
-    told = told_lines(answer)
+    # Which product it holds, what was covered, and the light come before the film fact.
+    findings, _, closing = answer.rpartition("\n\n")
+    assert closing == BEFORE_FILM_FACT
+    told = told_lines(findings)
     assert told[0].startswith(WHICH_PRODUCT)
     assert len(told) == 3 and told[2] == f"In this picture {paste_relight.RELIT}."
     assert (start.ruling or {})[REAL_PRODUCT] is True

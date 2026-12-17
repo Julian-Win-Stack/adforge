@@ -12,12 +12,14 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents import look_check, show_pictures
+from agents.loop import NO_WHY
 from agents.models import AskedChangeFiling, ToolCall
 from agents.scene_agent import product_redraw
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Product
+from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import (
     DRAWN_PRODUCT_FOUND,
@@ -40,6 +42,7 @@ from .test_owner_says_product_looks_wrong import (
     told,
 )
 from .test_product_redraw import DRAWN_BOX, REDRAWN_BLUE, drawing, pixels, same_size  # noqa: F401
+from .test_tool_answers import without_a_why
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -121,7 +124,8 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     filed_for_scene_2(fake_model, say, steps)
-    told(fake_model, say, "Fix it.", checked("right", CHANGE, fix=ONLY))
+    fake_model.respond("produce", without_a_why(*checked("right", CHANGE, fix=ONLY)))
+    say("Fix it.")
 
     [request] = redraws()
     assert product_redraw.WORDS_LINE.format(words=CHANGE) in request["prompt"]
@@ -147,6 +151,7 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     assert look_check.OUT_OF_DATE in answer
     # Kept, not posted: the Producer is told the owner can't see it yet (#1761).
     assert show_pictures.not_in_chat(f"Starting picture {new.pk}") in answer
+    assert answer.endswith(f"\n{NO_WHY}\n\n{BEFORE_FILM_FACT}")
     shown = [each["key"] for each in answer_call().pictures]
     assert shown == [record["patch"], record["tries"][record["kept_try"]], new.file]
     # The Producer is shown them on its next turn.

@@ -20,6 +20,7 @@ from gateway.fake import FakeModel, turn
 from jobs import new_place, notices
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Product, SceneStep
+from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import HeldSteps, ScriptedProducer, handoffs, recorded, results_of
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
@@ -157,14 +158,14 @@ def test_the_look_checks_redraw_of_a_picture_saved_without_the_box_is_not_refuse
 
 
 @pytest.mark.usefixtures("saved_plan")
-def test_a_drawn_picture_failed_on_the_product_ends_with_the_fact(
+def test_a_drawn_picture_failed_on_the_product_includes_the_bare_first_fact(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     fake_model.answer_unscripted("check_scene_picture", lambda _: PRODUCT_FAILS)
     fake_model.respond("produce", turn(calls=[draw()]))
     answer = answer_after(fake_model, say, steps)
 
-    assert answer.endswith(DRAW_NEXT_FACT)
+    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
 
 
 @pytest.mark.usefixtures("saved_plan")
@@ -213,7 +214,7 @@ def test_a_product_shot_and_its_edit_failed_on_the_product_have_no_fact(
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_pasted_picture_failed_on_physics_ends_with_the_fact(
+def test_a_pasted_picture_failed_on_physics_includes_the_bare_first_fact(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     in_chat(producer, fake_model, product_page_url, plain_photo())
@@ -221,7 +222,7 @@ def test_a_pasted_picture_failed_on_physics_ends_with_the_fact(
 
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
-    assert answer.endswith(DRAW_NEXT_FACT)
+    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
@@ -237,7 +238,7 @@ def test_a_pasted_picture_that_passed_has_no_fact(
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_stand_in_failed_on_the_product_ends_with_the_fact(
+def test_a_stand_in_failed_on_the_product_includes_the_bare_first_fact(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     in_chat(producer, fake_model, product_page_url, plain_photo())
@@ -255,7 +256,7 @@ def test_a_stand_in_failed_on_the_product_ends_with_the_fact(
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
     assert "the picture model's copy of library photo 2" in answer
-    assert answer.endswith(DRAW_NEXT_FACT)
+    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
 
 
 # --- check_product_look: "I draw it myself" ---------------------------------------------------

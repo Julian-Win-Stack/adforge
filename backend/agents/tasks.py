@@ -43,6 +43,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.notices import post_notice
+from jobs.picture_rules import with_picture_answer_detail
 from jobs.reference_photos import ReferencePhotoUnusable
 
 from . import (
@@ -998,7 +999,9 @@ def _finish(
         step.pictures = messages.with_chat_picture_numbers(session, step.pictures)
         if not silent and posted is None and (unseen := show_pictures.name_of(made)):
             # The owner can't see it: the Producer posts it if it wants them to (#1761).
-            step.result = f"{step.result} {show_pictures.not_in_chat(unseen)}"
+            step.result = with_picture_answer_detail(
+                step.result, show_pictures.not_in_chat(unseen), separator=" "
+            )
         if held:
             step.result = f"{FINISHED_ON_HOLD} {step.result}"
             # Looked at when the producer resumes the work (show_held_results).
