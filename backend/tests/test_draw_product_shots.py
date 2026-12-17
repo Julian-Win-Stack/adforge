@@ -509,6 +509,48 @@ def test_a_redo_draws_only_that_shot_again_bare_with_the_change_then_adds_again(
     assert form(starting_pictures()[2])["start_from"] == 2
     assert Scene.objects.get(number=2).photo_this_way == "2"
 
+    ask = "Keep the mug upright and move it to the middle."
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "file_scene_change",
+                    {
+                        "scene": 2,
+                        "instruction": ask,
+                        "quotes": [ask],
+                        "new_asked_change": ask,
+                        "product_looks_wrong": False,
+                    },
+                ),
+                redo((2, ask)),
+                (
+                    "draw_product_shots",
+                    {
+                        "redo": [
+                            {"scene": 2, "change": ask, "same_picture_reason": "The pose fits."}
+                        ]
+                    },
+                ),
+            ]
+        ),
+    )
+    say(ask)
+
+    refused, started = results_of("draw_product_shots")[-2:]
+    assert product_shots.SAME_PICTURE_REASON_BLANK.format(scene=2, photo=2) in refused
+    refused_call = ToolCall.objects.filter(
+        tool="draw_product_shots", result__startswith="Refused"
+    ).get()
+    assert refused_call.form_version == product_shots.SAME_PICTURE_REASON_FORM_VERSION
+    assert refused_call.arguments["redo"] == [{"scene": 2, "change": ask}]
+    assert started.startswith("Started scenes 2")
+    assert len(steps.held) == 1
+    steps.run_held()
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 6
+    assert form(starting_pictures()[2])["start_from"] == 2
+
 
 @pytest.mark.usefixtures("six_scenes")
 def test_the_bench_can_redo_a_saved_product_shot(

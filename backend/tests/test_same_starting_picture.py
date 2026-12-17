@@ -1,4 +1,4 @@
-"""Reasons for using a scene's starting picture again for an owner's change."""
+"""Reasons for reusing a starting picture or its source photo for an owner's change."""
 
 import re
 from typing import Any
@@ -10,6 +10,8 @@ from agents.loop import Refused
 from agents.models import AskedChangeFiling, ToolCall
 from agents.one_agent_changes import FileSceneChange
 from agents.one_agent_filming import SAME_PICTURE_REASON_BLANK, SAME_PICTURE_REASON_HELP, FilmScene
+from agents.product_shots import SAME_PICTURE_REASON_HELP as DRAW_REASON_HELP
+from agents.product_shots import DrawProductShots, Redo, Shot
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -17,6 +19,7 @@ from jobs.picture_rules import PICTURE_FIX_FACTS
 
 from .conftest import HeldSteps
 from .library_photos import label, page_photo
+from .test_draw_product_shots import PEOPLE, shot
 
 pytestmark = pytest.mark.django_db
 
@@ -39,7 +42,9 @@ def _call(scene: Scene, tool: str, arguments: dict[str, Any]) -> ToolCall:
     )
 
 
-def _starting_picture(scene: Scene, *, version: int = 1) -> ProducedItem:
+def _starting_picture(
+    scene: Scene, *, version: int = 1, start_from: int | None = None
+) -> ProducedItem:
     step = scene.steps.create(
         kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
         status=SceneStep.Status.FINISHED,
@@ -51,6 +56,7 @@ def _starting_picture(scene: Scene, *, version: int = 1) -> ProducedItem:
         step=step,
         version=version,
         file=f"picture-{version}.png",
+        sent={"form": {"start_from": start_from}} if start_from is not None else None,
     )
 
 
@@ -88,6 +94,10 @@ def _film(scene: Scene, **extra: Any) -> ToolCall:
         FilmScene.name,
         {"scene": scene.number, "description": "A still camera", "sounds": "Quiet room", **extra},
     )
+
+
+def _draw(scene: Scene, *named: dict[str, Any]) -> ToolCall:
+    return _call(scene, DrawProductShots.name, {"people_place_light": PEOPLE, "shots": list(named)})
 
 
 def test_the_film_box_explains_when_to_give_a_reason() -> None:
@@ -215,3 +225,134 @@ def test_showing_the_ad_also_makes_reuse_an_owner_change(scene: Scene, steps: He
 
     with pytest.raises(Refused, match=re.escape(SAME_PICTURE_REASON_BLANK.format(scene=1))):
         FilmScene.model_validate(call.arguments).run(call)
+
+
+def test_one_reused_photo_leaves_the_entire_draw_and_filing_unstarted(
+    scene: Scene, steps: HeldSteps
+) -> None:
+    original = page_photo(scene.job, label("side", "front", "blue", "Blue mug from the front"))
+    other = page_photo(scene.job, label("side", "back", "blue", "Blue mug from the back"))
+    scene.photo_this_way = str(original)
+    scene.save(update_fields=["photo_this_way"])
+    initial = _draw(scene, shot(scene.number))
+    DrawProductShots.model_validate(initial.arguments).run(initial)
+    previous = scene.steps.get()
+    previous.status = SceneStep.Status.FINISHED
+    previous.save(update_fields=["status"])
+    run = previous.tool_call.scene_run
+    assert run is not None
+    run.starting_pictures = 1
+    run.save(update_fields=["starting_pictures"])
+    _starting_picture(scene, start_from=original)
+    filing = _file_change(scene)
+    earlier = scene.job.scenes.create(
+        number=2, kind=Scene.Kind.SILENT, photo_this_way=str(original)
+    )
+    call = _draw(
+        scene, shot(earlier.number, photo_this_way=other), shot(scene.number, photo_this_way=999)
+    )
+
+    with pytest.raises(Refused) as caught:
+        DrawProductShots.model_validate(call.arguments).run(call)
+
+    assert str(caught.value) == (
+        f"Scene 1 was already drawn starting from library photo {original}. {PICTURE_FIX_FACTS} "
+        "To draw from the same photo anyway, fill same_picture_reason: why will the same picture "
+        "give a different result? Nothing was drawn and no try was used."
+    )
+    earlier.refresh_from_db()
+    assert earlier.photo_this_way == str(original)
+    assert not earlier.steps.exists()
+    assert not filing.runs.exists()
+    assert not ToolCall.objects.filter(session=call.session, call_id__startswith=f"{call.call_id}~")
+    assert not steps.held
+    run.refresh_from_db()
+    assert run.finished_at is None and run.starting_pictures == 1
+
+    retried = _draw(scene, shot(scene.number, same_picture_reason="Use it again."))
+    DrawProductShots.model_validate(retried.arguments).run(retried)
+    assert filing.runs.get().agent_fix.step.tool_call.arguments["photo_this_way"] == original
+
+
+@pytest.mark.parametrize("case", ["first make", "another photo", "none", "old photo"])
+def test_drawing_only_asks_about_the_source_of_the_latest_picture(
+    scene: Scene, steps: HeldSteps, case: str
+) -> None:
+    original = page_photo(scene.job, label("side", "front", "blue", "Blue mug from the front"))
+    other = page_photo(scene.job, label("side", "back", "blue", "Blue mug from the back"))
+    scene.photo_this_way = "none" if case == "none" else str(original)
+    scene.save(update_fields=["photo_this_way"])
+    _starting_picture(scene, start_from=original)
+    if case == "old photo":
+        _starting_picture(scene, version=2, start_from=other)
+    if case != "first make":
+        _file_change(scene)
+    args = {"photo_this_way": other} if case == "another photo" else {}
+    call = _draw(scene, shot(scene.number, **args))
+
+    assert DrawProductShots.model_validate(call.arguments).run(call).startswith("Started scenes 1")
+    child = ToolCall.objects.get(session=call.session, call_id=f"{call.call_id}~1")
+    expected = {"another photo": other, "none": None}.get(case, original)
+    assert child.arguments.get("photo_this_way") == expected
+
+
+def test_worker_restart_keeps_an_older_argument_form_drawing(
+    scene: Scene, steps: HeldSteps
+) -> None:
+    original = page_photo(scene.job, label("side", "front", "blue", "Blue mug from the front"))
+    _starting_picture(scene, start_from=original)
+    _file_change(scene)
+    same = {"photo_this_way": original}
+    old = _draw(scene, shot(scene.number, **same))
+    new = _draw(scene, shot(scene.number, **same, same_picture_reason="  "))
+    omitted = _draw(scene, shot(scene.number, **same))
+    omitted.form_version = DrawProductShots.form_version
+    omitted.save(update_fields=["form_version"])
+    omitted.refresh_from_db()
+    context = {"restarted": True}
+
+    with pytest.raises(Refused, match="already drawn starting from library photo"):
+        DrawProductShots.model_validate(new.arguments, context=context).run(new)
+    with pytest.raises(Refused, match="already drawn starting from library photo"):
+        DrawProductShots.model_validate(omitted.arguments, context=context).run(omitted)
+
+    assert (
+        DrawProductShots.model_validate(old.arguments, context=context)
+        .run(old)
+        .startswith("Started scenes 1")
+    )
+
+
+@pytest.mark.parametrize("same_as_finished", [True, False])
+def test_unusable_picture_rows_do_not_decide_whether_a_draw_needs_a_reason(
+    scene: Scene, steps: HeldSteps, same_as_finished: bool
+) -> None:
+    original = page_photo(scene.job, label("side", "front", "blue", "Blue mug from the front"))
+    other = page_photo(scene.job, label("side", "back", "blue", "Blue mug from the back"))
+    _starting_picture(scene, start_from=original)
+    partial = _starting_picture(scene, version=2, start_from=other)
+    assert partial.step is not None
+    partial.step.status = SceneStep.Status.FAILED
+    partial.step.save(update_fields=["status"])
+    missing = _starting_picture(scene, version=3, start_from=other)
+    missing.file = ""
+    missing.save(update_fields=["file"])
+    _file_change(scene)
+    call = _draw(scene, shot(scene.number, photo_this_way=original if same_as_finished else other))
+    drawing = DrawProductShots.model_validate(call.arguments)
+
+    if same_as_finished:
+        with pytest.raises(Refused, match="already drawn starting from library photo"):
+            drawing.run(call)
+    else:
+        assert drawing.run(call).startswith("Started scenes 1")
+
+
+def test_the_draw_boxes_explain_when_to_give_a_reason() -> None:
+    for model in (Shot, Redo):
+        assert model.model_fields["same_picture_reason"].description == DRAW_REASON_HELP
+    assert DRAW_REASON_HELP == (
+        "Only when you draw for an owner's change starting from the same photo this scene's "
+        "picture was already drawn from: why will the same picture give a different result? "
+        "Any reason is taken as written. Blank otherwise."
+    )
