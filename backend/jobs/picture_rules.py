@@ -31,6 +31,13 @@ PACKAGING_FACT = (
     "without shop names, logos or printing unless it is drawn from a library photo of the "
     "shop's own packaging."
 )
+PICTURE_FIX_FACTS = (
+    "A fault in how the product or a shot looks is mostly in the starting picture. "
+    "The same picture mostly gives the same result, and new words alone mostly don't fix it. "
+    "Three ways to change the pictures: a new starting picture (from another photo or with "
+    "another description), new start and end pictures, or change the shot itself in the plan "
+    "with edit_scene. You choose which."
+)
 # Ticket #477: what a page's how-to photo (a guide, steps, a recipe card) is followed for, by
 # the planner and the scene agent alike.
 HOW_TO_METHOD_ONLY = (

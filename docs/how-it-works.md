@@ -348,6 +348,13 @@ pages the current step needs. A later tool can give a page again when that page 
 summarized part and is needed for a new step.
 The [tip table](../backend/agents/producer_tips.py) sets these rules.
 
+Once the chat has a starting picture, the Producer reads picture-fix guidance with a
+scene note, a Whole ad note, or marked video fixes. The note names the starting picture
+for each scene the owner names, with its source library photo when known. For a fix
+typed in the chat, the same guidance comes back when the Producer files the change for
+a scene that has a starting picture.
+[Picture-fix guidance](../backend/agents/picture_fixes.py)
+
 ## Asked changes
 
 An **asked change** is one result the shop owner wants. The producer files a scene note with the

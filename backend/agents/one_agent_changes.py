@@ -1,6 +1,5 @@
 """File the owner's request before the Producer makes their changed scene."""
 
-import re
 from typing import Any
 
 from django.db import transaction
@@ -11,8 +10,9 @@ from chat.models import Message
 from gateway.types import Image
 from jobs import card_versions, product_look
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.picture_rules import PICTURE_FIX_FACTS
 
-from . import asked_changes, owner_quotes
+from . import asked_changes, owner_quotes, picture_fixes
 from .loop import Refused, ToolResult
 from .models import AskedChangeFiling, ToolCall
 from .producer_common import AdTool, _a_planned_scene
@@ -35,7 +35,6 @@ WAITS_FOR_LOOK_CHECK = (
     "{scene} first: it fixes the look line or says it is right, and code then redoes this "
     "scene's pictures."
 )
-SCENE_NOTE = re.compile(r"^(?:Ad ([1-9]\d*), )?Scene ([1-9]\d*):", re.MULTILINE | re.IGNORECASE)
 
 
 class FileSceneChange(AdTool):
@@ -131,6 +130,10 @@ class FileSceneChange(AdTool):
                 filing.save(update_fields=["product_looks_wrong"])
                 told, pictures = hand_over(scene, shown)
                 answer += "\n\n" + told
+            if not picture_fixes.is_box_message(filing.owner_message) and (
+                line := picture_fixes.scene_line(scene)
+            ):
+                answer += f"\n\n{line}\n\n{PICTURE_FIX_FACTS}"
             return _checkpoint(call, answer, pictures)
 
 
@@ -187,10 +190,7 @@ def require_open(filing: AskedChangeFiling) -> None:
 def _scene_note(message: Message, scene: Scene) -> bool:
     if message.attachments.filter(note_for=scene).exists():
         return True
-    return any(
-        int(number) == scene.number and int(ad or message.step_ad or 1) == scene.job.number
-        for ad, number in SCENE_NOTE.findall(message.text)
-    )
+    return (scene.job.number, scene.number) in picture_fixes.scene_note_numbers(message)
 
 
 def pending_filing(
