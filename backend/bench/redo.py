@@ -294,7 +294,11 @@ def _redo_once(copy: Session, saved: ProducedItem, what: What) -> ProducedItem:
     call = _call_again(
         template, _film_arguments_in_the_copy(saved.step.tool_call, copy) if filming else None
     )
-    tool = next(tool for tool in PRODUCER.tools if tool.name == call.tool)
+    from agents import product_shots
+
+    tool = next(
+        (tool for tool in PRODUCER.tools if tool.name == call.tool), product_shots.ShotPicture
+    )
     answer = loop._run(PRODUCER, call, tool, restarted=filming)
     ToolCall.objects.filter(pk=call.pk).update(
         result=answer.text, answer=answer.kind, finished_at=timezone.now()
