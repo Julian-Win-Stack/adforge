@@ -955,10 +955,6 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
         or bool(ruling.get("detail_not_shown"))
     )
     notes = retry_notes(step, row, finding=has_finding)
-    from . import proto_fault
-
-    if ruling.get("verdict") == "fail" and clip.created_at >= proto_fault.PROTO_START:
-        notes += proto_fault.CHECK_FAILED_TELL
     filed = one_agent_changes.result(run, step)
     now = scene_now_line(step.scene, finishing=step)
     return ToolResult(

@@ -750,20 +750,26 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     if words := listed_words(step.tool_call.arguments.get("product_words")):
         reminder += PRODUCT_WORDS_REMINDER.format(words=words)
     reminder += plan_words.room_check(step.scene.job, step.scene.number)
-    from . import proto_fault
     from .look_check import after_redrawn
 
-    tell = (
-        proto_fault.CHECK_FAILED_TELL
-        if (made.ruling or {}).get("status") == "failed"
-        and made.created_at >= proto_fault.PROTO_START
-        else ""
-    )
     return (
         f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
         + after_redrawn(step, made)
-        + tell
+        + before_film(step.scene)
     )
+
+
+def before_film(scene: Scene) -> str:
+    """Prototype part B (3c): the fact before the film request, last in every answer that
+    hands back a new starting picture of a scene that shows the product."""
+    from jobs.picture_rules import BEFORE_FILM
+
+    shows = (
+        scene.kind != Scene.Kind.TEXT
+        and scene.product_motion != "not shown"
+        and scene.owner_video is None
+    )
+    return f"\n\n{BEFORE_FILM}" if shows else ""
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

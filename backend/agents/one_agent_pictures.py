@@ -219,7 +219,10 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
             picture = result(made)
             unseen = "" if shown else " " + show_pictures.not_in_chat(show_pictures.name_of(made))
-            answer = ToolResult(picture.text + suffix + unseen, picture.pictures)
+            answer = ToolResult(
+                picture.text + suffix + unseen + one_agent_scenes.before_film(scene),
+                picture.pictures,
+            )
             call.result, call.answer = answer.text, "made"
             call.pictures = [{"label": p.label, "key": p.key} for p in answer.pictures]
             call.save(update_fields=["result", "answer", "pictures"])
