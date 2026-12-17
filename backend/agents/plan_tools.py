@@ -926,13 +926,18 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     f"Scene {number}: earlier scene {scene.same_as} can't be kept as it "
                     "was, so give its seconds."
                 )
+            else:
+                # PROTOTYPE change 1: a number not in the library is saved as "none".
+                scene, slip = proto_fault.unknown_photo(job, number, scene)
+                if slip:
+                    changed.append(slip)
             scenes.append(scene.for_replan())
-        # PROTOTYPE product-fault fix, changes 1 and 3: a new product shot's boxes are filled.
+        # PROTOTYPE product-fault fix, change 1: a new product shot's photo box is filled.
         blank = [
             problem
             for number, scene in enumerate(self.scenes, 1)
             if scene.same_as is None or earlier.get(scene.same_as) is None
-            for problem in proto_fault.blank_boxes(number, scene)
+            for problem in proto_fault.blank_boxes(number, scene, call)
         ]
         if blank:
             raise Refused(" ".join(blank))
@@ -958,7 +963,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             normalized._words_advice = plan_words.room_for_words(
                 [scene["words_on_screen"] for scene in detail["scenes"]]
             )
-        answer = normalized.save_plan(
+        return normalized.save_plan(
             call,
             job,
             idea=self.idea,
@@ -968,18 +973,6 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
         )
-        if call.answer == "made":
-            flagged = [
-                (number, scene)
-                for number, scene in enumerate(self.scenes, 1)
-                if (scene.same_as is None or earlier.get(scene.same_as) is None)
-                and proto_fault.names_unseen(scene.not_in_any_photo)
-            ]
-            if told := proto_fault.unseen_answer(job, flagged):
-                answer += told
-                call.result = answer
-                call.save(update_fields=["result"])
-        return answer
 
 
 def _stopped(call: ToolCall, session: Session) -> str:
@@ -1095,9 +1088,6 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "draw_reason": previous.draw_reason,
             "photo_this_way": photo_showing_shot_saved(previous.photo_this_way),
-            "not_in_any_photo": (previous.unseen_reason or "nothing")
-            if previous.shows_unseen
-            else None,
             "owner_video": previous.owner_video,
         }
     return choices

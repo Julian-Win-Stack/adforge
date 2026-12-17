@@ -24,3 +24,12 @@ HOW_TO_METHOD_ONLY = (
     "Follow their method: what goes in, the steps and their order. Never copy their pose, "
     "hands or framing, and never their printed words."
 )
+
+# Product-fault fix spec #1776 part 4: the picture-fix facts.
+PICTURE_FIX_FACTS = (
+    "A fault in how the product or a shot looks is mostly in the starting picture. The same "
+    "picture mostly gives the same result, and new words alone mostly don't fix it. Three ways "
+    "to change the pictures: a new starting picture (from another photo or with another "
+    "description), new start and end pictures, or change the shot itself in the plan with "
+    "edit_scene. You choose which."
+)

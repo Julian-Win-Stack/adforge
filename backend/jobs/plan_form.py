@@ -191,7 +191,7 @@ REAL_PRODUCT_FACT = (
     f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}"
 )
 
-# PROTOTYPE product-fault fix (never merged), changes 1 and 3.
+# PROTOTYPE product-fault fix (never merged), change 1.
 PHOTO_THIS_WAY_HELP = (
     "For a shot that shows the product: the library number of the photo that shows the "
     "product THIS way: used, worn, held, open, or next to a person or thing at its real size, "
@@ -205,14 +205,7 @@ PHOTO_THIS_WAY_HELP = (
     'next to a person and its thin parts. "none" when no photo shows it this way. Null for a '
     "shot that does not show the product."
 )
-NOT_IN_ANY_PHOTO_HELP = (
-    "For a shot that shows the product: which part or state of the product in this shot does "
-    "no photo show? Opened, lifted out or taken apart, the inside, the back or underside, its "
-    'packaging. Name it in a few words, or write "nothing" if every part in view is in a '
-    'photo. The product description\'s "Sides the photos show" sentence says which sides '
-    "the photos show and which they don't. A new camera angle on a side the photos show is "
-    '"nothing". Null for a shot that does not show the product.'
-)
+
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
@@ -267,11 +260,6 @@ class ProductShotChoices(BaseModel):
     photo_this_way: PhotoShowingShot | None = Field(
         default=None,
         description=PHOTO_THIS_WAY_HELP,
-    )
-    # PROTOTYPE product-fault fix, change 3: the plan's naming box.
-    not_in_any_photo: str | None = Field(
-        default=None,
-        description=NOT_IN_ANY_PHOTO_HELP,
     )
 
     @model_validator(mode="before")
@@ -389,7 +377,6 @@ class FreeScenePlan(ProductShotChoices):
             photo_showing_shot=self.photo_showing_shot,
             draw_reason=self.draw_reason,
             photo_this_way=self.photo_this_way,
-            not_in_any_photo=self.not_in_any_photo,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
             owner_video=None if self.text_only else self.owner_video,

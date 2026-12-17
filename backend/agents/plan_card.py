@@ -206,8 +206,8 @@ class _ReasonFirst(BaseModel):
     )
     special_shot: str = Field(
         description="The shot in which the viewer sees, reads or hears what is special about "
-        "this item, and how. Example: a keepsake tin opens to reveal a map etched under its lid; "
-        "a tee's printed joke is readable; a name necklace's name is seen."
+        "this item, and how. Example: a tee's printed joke is readable; a name necklace's name "
+        "is seen."
     )
 
 
@@ -251,7 +251,7 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a "
         "hug, tears, a hand to the chest, a big smile), is where the video model looks most "
         "fake. So an ad shows emotion as little as its story needs, usually here, kept small. "
-        "In the other shots people do something with the product: hold it, give it, open it, "
+        "In the other shots people do something with the product: hold it, give it, "
         "wear it. When the owner asks for more feeling or for a gesture, their words decide."
     )
     face_on_screen: Annotated[FaceOnScreen, BeforeValidator(_face_in_view_from_old_word)] = Field(

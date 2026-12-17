@@ -117,25 +117,44 @@ def shows_product(plan: Any) -> bool:
     )
 
 
-def blank_boxes(number: int, plan: Any) -> list[str]:
-    """Change 1 and 3 boxes left blank on a scene that shows the product. Only a blank is
-    refused; what is written is never judged."""
-    if not REQUIRE_BOXES or not shows_product(plan):
+# Plan and draw calls saved before the photo_this_way and same_picture_reason boxes existed
+# (before this prototype build) are not refused a blank one when run again after a restart.
+BOXES_SINCE = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+
+
+def saved_before_boxes(call: Any) -> bool:
+    created = getattr(call, "created_at", None)
+    return created is not None and created < BOXES_SINCE
+
+
+def blank_boxes(number: int, plan: Any, call: Any = None) -> list[str]:
+    """The photo_this_way box left blank on a new scene that shows the product. Only a blank
+    is refused; what is written is never judged."""
+    if not REQUIRE_BOXES or not shows_product(plan) or saved_before_boxes(call):
         return []
-    problems = []
     if plan.photo_this_way is None:
-        problems.append(
+        return [
             f"Scene {number}: the photo_this_way box is blank. Give the library number of "
             "the photo that shows the product the way this shot does (used, worn, held, open, "
             'next to a person or thing), or "none".'
-        )
-    if not (plan.not_in_any_photo or "").strip():
-        problems.append(
-            f"Scene {number}: the not_in_any_photo box is blank. Name the part or state of the "
-            "product in this shot that no photo shows (opened, lifted out or taken apart, the "
-            'inside, the back or underside, its packaging), or write "nothing".'
-        )
-    return problems
+        ]
+    return []
+
+
+def unknown_photo(job: Any, number: int, plan: Any) -> tuple[Any, str]:
+    """A photo_this_way number that is not among the ad's library originals is saved as
+    "none"; the line says so for the answer's "Code changed:" part."""
+    from jobs import library_items
+
+    chosen = getattr(plan, "photo_this_way", None)
+    if not isinstance(chosen, int):
+        return plan, ""
+    if chosen in {item.number for item in library_items.originals(job)}:
+        return plan, ""
+    return plan.model_copy(update={"photo_this_way": "none"}), (
+        f"Scene {number}: photo_this_way {chosen} is not in the ad's library, so it was "
+        'saved as "none".'
+    )
 
 
 def sides_sentence(job: Any) -> str:

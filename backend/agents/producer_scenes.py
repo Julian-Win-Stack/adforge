@@ -238,10 +238,11 @@ class OneAgentEditScene(_FreeSceneChanges):
             return "No scene_plan or overlay was given, so nothing changed."
         from . import proto_fault
 
-        if self.scene_plan is not None and (
-            blank := proto_fault.blank_boxes(self.scene, self.scene_plan)
-        ):
-            raise Refused(" ".join(blank))
+        plan, slip = self.scene_plan, ""
+        if plan is not None:
+            if blank := proto_fault.blank_boxes(self.scene, plan, call):
+                raise Refused(" ".join(blank))
+            plan, slip = proto_fault.unknown_photo(scene.job, self.scene, plan)
         if self.scene_plan is not None and (
             unknown := unknown_owner_videos(call, {self.scene: self.scene_plan.owner_video})
         ):
@@ -254,7 +255,7 @@ class OneAgentEditScene(_FreeSceneChanges):
             current = job.scenes.filter(number=self.scene).first()
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
-            proposed = self.scene_plan
+            proposed = plan
             record = one_agent_changes.edit_record(call, current, owner_asked=self.owner_asked)
             before = one_agent_scenes.run_inputs(current) if record is not None else {}
             edited = plan_edits.edit_form_scene(
@@ -277,14 +278,12 @@ class OneAgentEditScene(_FreeSceneChanges):
                 one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
-        return _proto_unseen(
+        return _proto_slip(
             call,
-            scene.job,
-            self.scene,
-            self.scene_plan,
             _run_form_edit(
                 call, scene.job, edit, owner_asked=self.owner_asked, overlay=self.overlay
             ),
+            slip,
         )
 
 
@@ -344,20 +343,18 @@ class OneAgentAddScene(_FreeSceneChanges):
             raise Refused(" ".join(unknown))
         from . import proto_fault
 
-        if blank := proto_fault.blank_boxes(self.at, self.scene_plan):
+        if blank := proto_fault.blank_boxes(self.at, self.scene_plan, call):
             raise Refused(" ".join(blank))
-        return _proto_unseen(
+        plan, slip = proto_fault.unknown_photo(job, self.at, self.scene_plan)
+        return _proto_slip(
             call,
-            job,
-            self.at,
-            self.scene_plan,
             _run_form_edit(
                 call,
                 job,
                 lambda: plan_edits.add_form_scene(
                     job,
                     self.at,
-                    self.scene_plan.for_storage(),
+                    plan.for_storage(),
                     self.overlay,
                     person=self.person,
                     voice=self.voice,
@@ -366,21 +363,16 @@ class OneAgentAddScene(_FreeSceneChanges):
                 owner_asked=self.owner_asked,
                 overlay=self.overlay,
             ),
+            slip,
         )
 
 
-def _proto_unseen(call: ToolCall, job: Job, number: int, plan: Any, answer: str) -> str:
-    """PROTOTYPE product-fault fix, change 3: a saved scene whose shows_unseen is yes gets
-    the fact in the answer."""
-    from . import proto_fault
-
-    if (
-        call.answer != "made"
-        or plan is None
-        or not proto_fault.names_unseen(getattr(plan, "not_in_any_photo", None))
-    ):
+def _proto_slip(call: ToolCall, answer: str, slip: str) -> str:
+    """PROTOTYPE product-fault fix, change 1: say in the answer that an unknown photo_this_way
+    number was saved as "none"."""
+    if not slip or call.answer != "made":
         return answer
-    answer += proto_fault.unseen_answer(job, [(number, plan)])
+    answer += "\nCode changed: " + slip
     call.result = answer
     call.save(update_fields=["result"])
     return answer

@@ -35,6 +35,7 @@ from jobs import (
     step_lines,
 )
 from jobs.models import ProducedItem, Scene, SceneStep
+from jobs.picture_rules import PICTURE_FIX_FACTS
 from jobs.scene_look import with_ad_look
 
 from . import one_agent_changes, one_agent_scenes, proto_fault
@@ -161,6 +162,21 @@ PHOTO_THIS_WAY_SHOT = (
     "replaces it: the photo that shows the product the way this shot does (used, worn, held, "
     "open, next to a person or thing), which this shot's picture is then drawn starting from."
 )
+SAME_PICTURE_REASON_DRAW = (
+    "Only when you draw for an owner's change starting from the same photo this scene's "
+    "newest picture was drawn starting from: why will the same picture give a different "
+    "result? Any reason is taken as written. Blank otherwise."
+)
+DRAW_SAME_PHOTO = (
+    "Scene {scene} was already drawn starting from library photo {photo}. "
+    + PICTURE_FIX_FACTS
+    + " To draw from the same photo anyway, fill same_picture_reason: why will the same "
+    "picture give a different result? Nothing was drawn and no try was used."
+)
+STARTS_FROM = "Scene {scene}'s picture is drawn starting from library photo {photo}."
+UNKNOWN_START = (
+    "Code ignored photo_this_way {photo} for scene {scene}: it is not in the ad's library."
+)
 
 
 class Shot(BaseModel):
@@ -181,7 +197,7 @@ class Shot(BaseModel):
     )
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
     photo_this_way: int | None = Field(default=None, description=PHOTO_THIS_WAY_SHOT)
-    same_picture_reason: str = Field(default="", description=proto_fault.SAME_PICTURE_REASON_HELP)
+    same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_DRAW)
 
 
 class Redo(BaseModel):
@@ -191,7 +207,7 @@ class Redo(BaseModel):
     change: str = Field(description="What to change in this shot.")
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
     photo_this_way: int | None = Field(default=None, description=PHOTO_THIS_WAY_SHOT)
-    same_picture_reason: str = Field(default="", description=proto_fault.SAME_PICTURE_REASON_HELP)
+    same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_DRAW)
 
 
 class DrawProductShots(AdTool):
@@ -239,7 +255,12 @@ class DrawProductShots(AdTool):
                 )
                 one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
-                starts[each.scene] = _start_photo(locked, each)
+                starts[each.scene] = _start_photo(call, locked, each, changes)
+            changes.extend(
+                STARTS_FROM.format(scene=scene, photo=photo)
+                for scene, photo in starts.items()
+                if photo is not None
+            )
             if self.shots:
                 groups = self._groups(call, changes)
             else:
@@ -342,18 +363,23 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     start_from: int | None = None
 
 
-def _start_photo(scene: Scene, each: Shot | Redo) -> int | None:
-    """PROTOTYPE change 2 and 4: the photo this shot starts from (the box here, else the
-    plan's photo_this_way), saved on the scene; refused with the same-picture question when
-    the scene's newest picture was drawn from the same photo and no reason is given."""
+def _start_photo(call: ToolCall, scene: Scene, each: Shot | Redo, changes: list[str]) -> int | None:
+    """PROTOTYPE change 2 and 4c: the photo this shot starts from (the box here, else the
+    plan's photo_this_way), saved on the scene. For an owner's change, refused with the
+    same-picture question when the scene's newest picture was drawn starting from the same
+    photo and no reason is given."""
     every = {item.number for item in library_items.originals(scene.job)}
-    if each.photo_this_way is not None and each.photo_this_way in every:
-        if scene.photo_this_way != str(each.photo_this_way):
+    if each.photo_this_way is not None:
+        if each.photo_this_way not in every:
+            changes.append(UNKNOWN_START.format(photo=each.photo_this_way, scene=scene.number))
+        elif scene.photo_this_way != str(each.photo_this_way):
             Scene.objects.filter(pk=scene.pk).update(photo_this_way=str(each.photo_this_way))
             scene.photo_this_way = str(each.photo_this_way)
     photo = int(scene.photo_this_way) if scene.photo_this_way.isdigit() else None
     if photo is None or photo not in every:
         return None
+    if each.same_picture_reason.strip() or proto_fault.saved_before_boxes(call):
+        return photo
     newest = (
         scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
         .exclude(file="")
@@ -361,9 +387,27 @@ def _start_photo(scene: Scene, each: Shot | Redo) -> int | None:
         .first()
     )
     drawn_from = ((newest.sent or {}).get("form") or {}).get("start_from") if newest else None
-    if drawn_from == photo and not each.same_picture_reason.strip():
-        raise Refused(proto_fault.DRAW_ASK.format(scene=scene.number, photo=photo))
+    if drawn_from == photo and _for_owners_change(call, scene):
+        raise Refused(DRAW_SAME_PHOTO.format(scene=scene.number, photo=photo))
     return photo
+
+
+def _for_owners_change(call: ToolCall, scene: Scene) -> bool:
+    """A try for an owner's change: the ad was already shown to the owner, or the scene's
+    work carries a filed change. While an ad is first being made, this is False."""
+    from . import asked_changes
+    from .producer_versions import _last_shown_file
+
+    if _last_shown_file(call.session, scene.job) is not None:
+        return True
+    run = one_agent_scenes.open_run(scene)
+    if run is not None and run.asked_filing_id is not None:
+        return True
+    try:
+        filing = one_agent_changes.pending_filing(scene, run, asked_changes.owner_message_for(call))
+    except Refused:
+        return False
+    return filing is not None
 
 
 def _start_shot(
@@ -648,6 +692,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     # A shot drawn next to a person is brought to the product's true size (spec #1640 part 5.8).
     sized = drawn_size.size_drawn(scene.job, redrawn.file) if start is None else None
     told = [redrawn.line] if redrawn.line else []
+    if start is not None:
+        told.insert(0, f"This shot was drawn starting from library photo {start.library_number}.")
     if sized is not None and sized.line:
         told.append(sized.line)
     return keep_picture(

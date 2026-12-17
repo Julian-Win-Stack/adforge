@@ -52,11 +52,12 @@ def test_free_run(fake_model: FakeModel, say: Callable[..., None], steps: HeldSt
     print("FORM 1", pictures[1].sent["form"])
     assert pictures[1].sent["form"]["start_from"] == 3
 
-    # change 4: same photo again without a reason is asked, with one it draws
+    # change 4c: while the ad is first being made, the same photo again is not asked
     fake_model.respond("produce", turn(calls=[redo((1, "closer"))]))
     say("Redo shot 1.")
     print("REDO 1:", results_of("draw_product_shots")[-1])
-    assert "same_picture_reason" in results_of("draw_product_shots")[-1]
+    assert "same_picture_reason" not in results_of("draw_product_shots")[-1]
+    assert "starting from library photo 3" in results_of("draw_product_shots")[-1]
 
     # change 3 video box: blank refused, yes paused once, then films
     fake_model.respond("produce", turn(calls=[film(1)]))
