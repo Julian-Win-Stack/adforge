@@ -205,12 +205,13 @@ PHOTO_THIS_WAY_HELP = (
     'next to a person and its thin parts. "none" when no photo shows it this way. Null for a '
     "shot that does not show the product."
 )
-SHOWS_UNSEEN_HELP = (
-    "For a shot that shows the product: does this shot show the product in a way no photo "
-    "or video shows? Open, the inside, the back, its packaging, something taken out of it. "
-    "A new camera angle on something the photos do show does not count. The product "
-    'description\'s "Sides the photos show" sentence says what the photos show. "yes" or '
-    '"no". Null for a shot that does not show the product.'
+NOT_IN_ANY_PHOTO_HELP = (
+    "For a shot that shows the product: which part or state of the product in this shot does "
+    "no photo show? Opened, lifted out or taken apart, the inside, the back or underside, its "
+    'packaging. Name it in a few words, or write "nothing" if every part in view is in a '
+    'photo. The product description\'s "Sides the photos show" sentence says which sides '
+    "the photos show and which they don't. A new camera angle on a side the photos show is "
+    '"nothing". Null for a shot that does not show the product.'
 )
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
@@ -267,15 +268,10 @@ class ProductShotChoices(BaseModel):
         default=None,
         description=PHOTO_THIS_WAY_HELP,
     )
-    # PROTOTYPE product-fault fix, change 3: the plan's think point.
-    shows_unseen: Literal["yes", "no"] | None = Field(
+    # PROTOTYPE product-fault fix, change 3: the plan's naming box.
+    not_in_any_photo: str | None = Field(
         default=None,
-        description=SHOWS_UNSEEN_HELP,
-    )
-    unseen_reason: str = Field(
-        default="",
-        description='Only when shows_unseen is "yes" and you keep the shot as it is: why. '
-        "Blank otherwise.",
+        description=NOT_IN_ANY_PHOTO_HELP,
     )
 
     @model_validator(mode="before")
@@ -393,8 +389,7 @@ class FreeScenePlan(ProductShotChoices):
             photo_showing_shot=self.photo_showing_shot,
             draw_reason=self.draw_reason,
             photo_this_way=self.photo_this_way,
-            shows_unseen=self.shows_unseen,
-            unseen_reason=self.unseen_reason,
+            not_in_any_photo=self.not_in_any_photo,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
             owner_video=None if self.text_only else self.owner_video,

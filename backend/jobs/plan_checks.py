@@ -77,8 +77,16 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
         fields["photo_showing_shot"] = photo_showing_shot_text(fields["photo_showing_shot"])
     if "photo_this_way" in fields:
         fields["photo_this_way"] = photo_showing_shot_text(fields["photo_this_way"])
-    if "shows_unseen" in fields:
-        fields["shows_unseen"] = fields["shows_unseen"] or ""
+    if "not_in_any_photo" in fields:
+        named = fields.pop("not_in_any_photo")
+        fields["unseen_reason"] = (named or "").strip()
+        fields["shows_unseen"] = (
+            ""
+            if named is None
+            else "no"
+            if (named or "").strip().strip(".!").lower() in {"nothing", "none", "no", "n/a", ""}
+            else "yes"
+        )
     return {
         **fields,
         "line": scene.line or "",

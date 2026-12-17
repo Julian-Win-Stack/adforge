@@ -383,8 +383,9 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "photo_showing_shot": photo_showing_shot_saved(scene.photo_showing_shot),
                 "draw_reason": scene.draw_reason,
                 "photo_this_way": photo_showing_shot_saved(scene.photo_this_way),
-                "shows_unseen": scene.shows_unseen or None,
-                "unseen_reason": scene.unseen_reason,
+                "not_in_any_photo": (scene.unseen_reason or "nothing")
+                if scene.shows_unseen
+                else None,
                 "owner_shot_quote": scene.owner_shot_quote,
                 "owner_shot_permissions": scene.owner_shot_permissions,
                 "owner_video": scene.owner_video,

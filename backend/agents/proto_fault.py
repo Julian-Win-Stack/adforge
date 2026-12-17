@@ -80,16 +80,29 @@ UNSEEN_FACT = (
     "Nobody in the chain knows how that looks: no photo or video shows it, so the picture "
     "model and the video model will invent it."
 )
-ASKS_UNSEEN_HELP = (
-    "Does this video ask for anything of the product that is not in its starting picture? "
-    "Opening it, turning it to another side, taking something out, something coming out of "
-    'it. "yes" or "no".'
+NOT_IN_PICTURE_HELP = (
+    "What does the product do or show in this video that its starting picture does not show? "
+    "Opened, lifted out, turned to another side, something taken out of it or coming out of "
+    'it. Name it in a few words, or write "nothing" if the video keeps to what the starting '
+    "picture shows."
 )
+
+
+def says_nothing(named: str | None) -> bool:
+    """A naming box answered "nothing" (or the like). Code never judges the words beyond this."""
+    return (named or "").strip().strip(".!").lower() in {"nothing", "none", "no", "n/a", ""}
+
+
+def names_unseen(named: str | None) -> bool:
+    """A naming box that names something no photo or starting picture shows."""
+    return named is not None and not says_nothing(named)
+
+
 FILM_PAUSE = (
-    "Not filmed, this once: you answered asks_unseen yes for scene {scene}. The starting "
-    "picture doesn't show it, so nobody in the chain knows how that looks: the video model "
-    "will invent it. To change it: film an action that keeps to what the starting picture "
-    "shows, draw a new starting picture that shows it from a photo, change the shot in the "
+    'Not filmed, this once: for scene {scene} you named "{named}" in not_in_picture. The '
+    "starting picture doesn't show it, so nobody in the chain knows how that looks: the "
+    "video model will invent it. To change it: film an action that keeps to what the "
+    "starting picture shows, draw a new starting picture that shows it from a photo, change the shot in the "
     "plan with edit_scene, or hide that part. Sending a film call for this scene again films "
     "it as it is. Nothing was paid and no try was used."
 )
@@ -116,10 +129,11 @@ def blank_boxes(number: int, plan: Any) -> list[str]:
             "the photo that shows the product the way this shot does (used, worn, held, open, "
             'next to a person or thing), or "none".'
         )
-    if plan.shows_unseen is None:
+    if not (plan.not_in_any_photo or "").strip():
         problems.append(
-            f'Scene {number}: the shows_unseen box is blank. Answer "yes" or "no": does this '
-            "shot show the product in a way no photo or video shows?"
+            f"Scene {number}: the not_in_any_photo box is blank. Name the part or state of the "
+            "product in this shot that no photo shows (opened, lifted out or taken apart, the "
+            'inside, the back or underside, its packaging), or write "nothing".'
         )
     return problems
 
@@ -148,7 +162,7 @@ def unseen_answer(job: Any, flagged: list[tuple[int, Any]]) -> str:
                 "kind": "plan",
                 "scene": number,
                 "shows": plan.shows,
-                "reason": plan.unseen_reason.strip(),
+                "reason": (plan.not_in_any_photo or "").strip(),
             }
             for number, plan in flagged
         ],
@@ -156,24 +170,20 @@ def unseen_answer(job: Any, flagged: list[tuple[int, Any]]) -> str:
     sides = sides_sentence(job)
     lines = []
     for number, plan in flagged:
-        kept = (
-            f' You kept it because: "{plan.unseen_reason.strip()}".'
-            if plan.unseen_reason.strip()
-            else " If you keep it as it is, write why in its unseen_reason box."
-        )
+        named = (plan.not_in_any_photo or "").strip()
         lines.append(
-            f"\n\nScene {number} shows the product in a way no photo or video shows (your "
-            f"shows_unseen box). {UNSEEN_FACT} Nothing is made yet, so changing it now is "
-            "free: change the shot or what happens in it with edit_scene, or hide that part."
-            f"{kept}"
+            f'\n\nScene {number}: you named "{named}" as shown in no photo (its '
+            f"not_in_any_photo box). {UNSEEN_FACT} Nothing is made yet, so changing it now is "
+            "free: change the shot or what happens in it with edit_scene, or hide that part. "
+            "You may also keep it as it is."
         )
     if sides:
         lines.append(f"\n{sides}")
     return "".join(lines)
 
 
-def record_film_pause(job: Any, scene: int, description: str) -> None:
-    _record(job, [{"kind": "video", "scene": scene, "shows": description, "reason": ""}])
+def record_film_pause(job: Any, scene: int, description: str, named: str) -> None:
+    _record(job, [{"kind": "video", "scene": scene, "shows": description, "reason": named}])
 
 
 def _record(job: Any, entries: list[dict[str, Any]]) -> None:
@@ -206,7 +216,7 @@ def delivery_note(job: Any) -> str:
             if now is not None and now.shows == each["shows"]
             else "it was changed or left out since"
         )
-        why = f'; your reason: "{each["reason"]}"' if each.get("reason") else ""
+        why = f'; what no photo shows: "{each["reason"]}"' if each.get("reason") else ""
         what = "the plan" if each["kind"] == "plan" else "a video request"
         lines.append(f'- Scene {each["scene"]} in {what}: "{each["shows"]}" ({still}{why}).')
     plan = dict(fresh.chosen_plan or {})
@@ -229,13 +239,22 @@ def note_fix_due(locked: Any) -> None:
     """Give the fix note after owner messages the Producer is about to read for the first
     time, once the chat has a picture made: code doesn't decide whether a message asks for a
     fix, so the note says "if"."""
+    from django.db.models import Q
+
     from agents.loop import owner_messages_since
     from agents.models import SystemNote
     from jobs.models import ProducedItem
 
+    # Only a message that carries marked fixes (the app writes them as "Fixes on ..." /
+    # "Fixes for ..."). The app's own failed check is told at the step's answer instead.
     if not (
         owner_messages_since(locked, PROTO_START)
         .filter(seq__gt=locked.producer_read_up_to)
+        .filter(
+            Q(marked_video__isnull=False)
+            | Q(text__startswith="Fixes on ")
+            | Q(text__startswith="Fixes for ")
+        )
         .exists()
     ):
         return

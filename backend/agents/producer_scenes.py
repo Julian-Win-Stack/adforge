@@ -374,7 +374,11 @@ def _proto_unseen(call: ToolCall, job: Job, number: int, plan: Any, answer: str)
     the fact in the answer."""
     from . import proto_fault
 
-    if call.answer != "made" or plan is None or plan.shows_unseen != "yes":
+    if (
+        call.answer != "made"
+        or plan is None
+        or not proto_fault.names_unseen(getattr(plan, "not_in_any_photo", None))
+    ):
         return answer
     answer += proto_fault.unseen_answer(job, [(number, plan)])
     call.result = answer

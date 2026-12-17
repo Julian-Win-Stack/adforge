@@ -378,9 +378,7 @@ class FilmScene(AdTool):
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
     product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
     # PROTOTYPE product-fault fix: change 3's video box and change 4's same-picture box.
-    asks_unseen: Literal["yes", "no"] | None = Field(
-        default=None, description=proto_fault.ASKS_UNSEEN_HELP
-    )
+    not_in_picture: str | None = Field(default=None, description=proto_fault.NOT_IN_PICTURE_HELP)
     same_picture_reason: str = Field(default="", description=proto_fault.SAME_PICTURE_REASON_HELP)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
@@ -430,10 +428,10 @@ class FilmScene(AdTool):
         filmed from this same starting picture. Read before anything is filmed or paid."""
         if call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).exists():
             return None
-        if self.asks_unseen is None and proto_fault.REQUIRE_BOXES:
+        if not (self.not_in_picture or "").strip() and proto_fault.REQUIRE_BOXES:
             raise Refused(
-                'asks_unseen is blank. Answer "yes" or "no": does this video ask for anything '
-                "of the product that is not in its starting picture?"
+                "not_in_picture is blank. Name what the product does or shows in this video "
+                'that its starting picture does not show, or write "nothing".'
             )
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
@@ -449,7 +447,7 @@ class FilmScene(AdTool):
                 ).exists()
             ):
                 raise Refused(proto_fault.FILM_ASK.format(scene=self.scene))
-            if self.asks_unseen != "yes":
+            if not proto_fault.names_unseen(self.not_in_picture):
                 return None
             paused_before = any(
                 (earlier.arguments or {}).get("ad") == self.ad
@@ -462,8 +460,9 @@ class FilmScene(AdTool):
             )
             if paused_before:
                 return None
-            proto_fault.record_film_pause(scene.job, self.scene, self.description)
-            answer = proto_fault.FILM_PAUSE.format(scene=self.scene)
+            named = (self.not_in_picture or "").strip()
+            proto_fault.record_film_pause(scene.job, self.scene, self.description, named)
+            answer = proto_fault.FILM_PAUSE.format(scene=self.scene, named=named)
             call.result = answer
             call.save(update_fields=["result"])
             return answer

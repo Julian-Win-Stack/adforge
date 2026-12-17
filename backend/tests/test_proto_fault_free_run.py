@@ -7,9 +7,9 @@ import pytest
 
 from adforge import file_store
 from agents import proto_fault
+from gateway.fake import FakeModel, turn
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import Job, ProducedItem, Scene
-from gateway.fake import FakeModel, turn
 
 from .conftest import MUG_SIDE, HeldSteps, handoffs, results_of
 from .test_draw_product_shots import drawn, redo, shots, six_scenes  # noqa: F401
@@ -26,8 +26,13 @@ def test_free_run(fake_model: FakeModel, say: Callable[..., None], steps: HeldSt
     add_to_library(
         job,
         file,
-        PictureLabel(kind="side", side="side", alone="no", colour="green",
-                     label="in-use: a hand holds the mug by its handle."),
+        PictureLabel(
+            kind="side",
+            side="side",
+            alone="no",
+            colour="green",
+            label="in-use: a hand holds the mug by its handle.",
+        ),
         PagePhoto(photo=3),
     )
     Scene.objects.filter(job=job, number=1).update(photo_this_way="3")
@@ -37,7 +42,10 @@ def test_free_run(fake_model: FakeModel, say: Callable[..., None], steps: HeldSt
         print("\n=== REQUEST\n", call["prompt"], "\nPICTURES:", call.get("pictures"))
     one = next(c for c in calls if "This shot: Shot 1" in c["prompt"])
     two = next(c for c in calls if "This shot: Shot 2" in c["prompt"])
-    assert one["prompt"].startswith(proto_fault.START_LINE[:40]) or proto_fault.START_LINE in one["prompt"]
+    assert (
+        one["prompt"].startswith(proto_fault.START_LINE[:40])
+        or proto_fault.START_LINE in one["prompt"]
+    )
     assert "bare and whole" not in one["prompt"]
     assert "bare and whole" in two["prompt"]
     pictures = {p.scene.number: p for p in ProducedItem.objects.filter(kind="starting_picture")}
@@ -54,10 +62,10 @@ def test_free_run(fake_model: FakeModel, say: Callable[..., None], steps: HeldSt
     fake_model.respond("produce", turn(calls=[film(1)]))
     say("Film it.")
     print("FILM blank:", results_of("film")[-1])
-    fake_model.respond("produce", turn(calls=[film(1, asks_unseen="yes")]))
+    fake_model.respond("produce", turn(calls=[film(1, not_in_picture="the lid lifted off")]))
     say("Film it.")
     print("FILM yes 1:", results_of("film")[-1])
-    fake_model.respond("produce", turn(calls=[film(1, asks_unseen="yes")]))
+    fake_model.respond("produce", turn(calls=[film(1, not_in_picture="the lid lifted off")]))
     say("Film it.")
     print("FILM yes 2:", results_of("film")[-1])
     steps.run_held()

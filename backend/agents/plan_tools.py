@@ -973,7 +973,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                 (number, scene)
                 for number, scene in enumerate(self.scenes, 1)
                 if (scene.same_as is None or earlier.get(scene.same_as) is None)
-                and scene.shows_unseen == "yes"
+                and proto_fault.names_unseen(scene.not_in_any_photo)
             ]
             if told := proto_fault.unseen_answer(job, flagged):
                 answer += told
@@ -1095,8 +1095,9 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "draw_reason": previous.draw_reason,
             "photo_this_way": photo_showing_shot_saved(previous.photo_this_way),
-            "shows_unseen": previous.shows_unseen or None,
-            "unseen_reason": previous.unseen_reason,
+            "not_in_any_photo": (previous.unseen_reason or "nothing")
+            if previous.shows_unseen
+            else None,
             "owner_video": previous.owner_video,
         }
     return choices
