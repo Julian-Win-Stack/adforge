@@ -29,6 +29,7 @@ from gateway.types import StepFinished
 from jobs import library_items, notices, on_screen_check, plan_form, product_look
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import (
     MUG_FRONT,
@@ -259,6 +260,7 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
             f" {plan_form.CLOSE_VIEW_FACT} {offered_photos} "
             "(use_shop_photo, or the end of a pinned push-in with show_close_frame):\n"
             f"{photo_lines}\nPrevious {previous.label.lower()} {SHOWN_EARLIER}"
+            f"\n\n{BEFORE_FILM_FACT}"
         )
         shown = latest.pictures[-1]
         cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
@@ -289,6 +291,7 @@ def test_the_second_failure_says_when_every_shop_photo_is_claimed(
     assert finished.text.endswith(
         "Every shop photo is already some scene's start."
         f"\nPrevious {previous.label.lower()} {SHOWN_EARLIER}"
+        f"\n\n{BEFORE_FILM_FACT}"
     )
     assert "Starting pictures of scenes" not in finished.text
     assert "Shop photos no scene" not in finished.text
@@ -788,6 +791,7 @@ def test_the_product_words_reach_the_picture_model_and_come_back_with_the_pictur
     assert PRODUCT_WORDS_REMINDER.format(words="- the mug: \u201cGOOD MORNING, SUNSHINE\u201d") in (
         finished.text
     )
+    assert finished.text.endswith(BEFORE_FILM_FACT)
 
 
 def test_every_listed_item_reaches_the_picture_model(

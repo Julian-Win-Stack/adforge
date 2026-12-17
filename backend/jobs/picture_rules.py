@@ -26,6 +26,14 @@ SIDE_RULE = (
     "inside, a clasp, an open state), so keep a photographed side to the camera. The product "
     "as photographed can be shown in a new situation, such as in a hand or on a table."
 )
+BEFORE_FILM_FACT = (
+    "Before you write this scene's film request. The video model knows the product only from "
+    "this starting picture, and from the end picture when you make one. Anything the product "
+    "does or shows that the picture does not show, such as a part opened or another side turned "
+    "to the camera, is invented by the video model, and describing it in words does not make it "
+    "right. So write actions this picture can carry. For anything else, first make a starting "
+    "picture that shows it, from a photo that shows it."
+)
 PACKAGING_FACT = (
     "The picture model makes up names, logos and printing on packaging, so draw packaging "
     "without shop names, logos or printing unless it is drawn from a library photo of the "
@@ -44,13 +52,13 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     body, separator, closing = answer.rpartition("\n\n")
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
-    if separator and closing == BEFORE_IDEAS:
+    if separator and closing in (BEFORE_IDEAS, BEFORE_FILM_FACT):
         return body, closing
     return answer, ""
 
 
-def with_picture_answer_detail(answer: str, detail: str) -> str:
+def with_picture_answer_detail(answer: str, detail: str, *, separator: str = "\n") -> str:
     """Explain a missing picture before the guidance that closes the answer."""
     body, closing = split_picture_answer(answer)
-    result = f"{body}\n{detail}"
+    result = f"{body}{separator}{detail}"
     return f"{result}\n\n{closing}" if closing else result

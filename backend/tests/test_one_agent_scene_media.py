@@ -8,7 +8,8 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
-from agents.loop import SHOWN_EARLIER
+from agents.loop import SHOWN_EARLIER, ToolResult
+from agents.models import ToolCall
 from agents.one_agent_pictures import ShowSceneCloseFrame, UseShopPhoto
 from agents.scene_prompts import (
     PINNED_CAMERA_PACE,
@@ -22,6 +23,7 @@ from gateway.models import ModelCall
 from gateway.types import ToolUse
 from jobs import library, notices, photo_quality
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
+from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import (
     ScriptedProducer,
@@ -72,7 +74,9 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     assert "Code fitted plain library photo" not in results_of("use_shop_photo")[-1]
     assert len(producer.steps.held) == 1
     producer.steps.run_next()
-    [start] = recent_results(fake_model)[-1].pictures
+    finished = recent_results(fake_model)[-1]
+    [start] = finished.pictures
+    assert finished.text.endswith(BEFORE_FILM_FACT)
     assert len(handoffs("extend_real_photo")) == 1
     progress = PictureProgress.objects.get(tool_call__tool="use_shop_photo")
     fitted = ProducedItem.objects.get(file=start.key)
@@ -295,7 +299,13 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
         if isinstance(item, ToolUse) and item.tool == "use_shop_photo"
     ]
     assert len(answer.pictures) == 1
+    assert answer.result.endswith(BEFORE_FILM_FACT)
     assert not recent_results(fake_model)
+
+    call = ToolCall.objects.get(tool="use_shop_photo")
+    retry = UseShopPhoto.model_validate(crop).run(call)
+    assert isinstance(retry, ToolResult)
+    assert retry.text == call.result
 
 
 def test_out_of_range_crops_are_fitted_and_previewed(
@@ -543,7 +553,9 @@ def test_an_unreadable_shop_photo_keeps_both_failure_notices(
         "The photo can't be opened.",
     )
 
-    assert "photo file could not be opened" in results_of("use_shop_photo")[-1]
+    answer = results_of("use_shop_photo")[-1]
+    assert "photo file could not be opened" in answer
+    assert BEFORE_FILM_FACT not in answer
     assert recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)
     assert recorded(api, producer.session_id, kind=notices.REAL_PHOTO_NOT_FITTED.name)
     assert not recorded(api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name)

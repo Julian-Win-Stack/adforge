@@ -104,7 +104,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
-                return result(existing.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE))
+                picture = result(existing.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE))
+                return ToolResult(call.result or picture.text, picture.pictures)
             return (
                 f"Started fitting scene {self.scene}'s shop photo. You'll see the fitted picture."
             )
@@ -220,7 +221,10 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
             picture = result(made)
             unseen = "" if shown else " " + show_pictures.not_in_chat(show_pictures.name_of(made))
-            answer = ToolResult(picture.text + suffix + unseen, picture.pictures)
+            answer = ToolResult(
+                one_agent_scenes.with_before_film_fact(scene, picture.text + suffix + unseen),
+                picture.pictures,
+            )
             call.result, call.answer = answer.text, "made"
             call.pictures = [{"label": p.label, "key": p.key} for p in answer.pictures]
             call.save(update_fields=["result", "answer", "pictures"])

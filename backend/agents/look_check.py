@@ -324,6 +324,8 @@ class CheckProductLook(AdTool):
                 # The Producer draws the scene itself, with the tool it chooses: told last.
                 lines.append(SELF_TOLD.format(scene=scene.number))
             call.result = "\n".join(lines)
+            if fixed is not None:
+                call.result = one_agent_scenes.with_before_film_fact(scene, call.result)
             call.answer = "made"
             shown = fixed.shown if fixed else []
             call.pictures = [{"label": each.label, "key": each.key} for each in shown]

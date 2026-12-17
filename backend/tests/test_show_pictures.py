@@ -8,14 +8,19 @@ import pytest
 from django.utils import timezone
 
 from adforge import tracing
-from agents import loop, show_pictures, tasks
+from agents import loop, one_agent_scenes, show_pictures, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
+from agents.picture_budget import SCENE_STEP_REFERENCE
 from agents.producer import PRODUCER, ReadPage
+from agents.producer_common import ReadEarlierCall
+from agents.producer_scenes import ReadAd
+from agents.see import See
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
+from jobs.picture_rules import BEFORE_FILM_FACT, BEFORE_IDEAS
 
 pytestmark = pytest.mark.django_db
 
@@ -204,15 +209,9 @@ def test_the_pause_and_the_hold_let_it_run_since_it_starts_no_work(
 def finish(step: SceneStep, made: ProducedItem, *, filmed: bool) -> str:
     session = step.scene.job.session
     assert session is not None
-    work = tasks.STEP_WORK[step.kind]
-    shown_work = tasks.StepWork(
-        make=work.make,
-        finished=lambda _step, _made: "Scene 1's starting picture is ready.",
-        shown=work.shown,
-    )
     if filmed:
         a_clip(step.scene, made)
-    tasks._finish(step, shown_work, made, session, tracing.Traced())
+    tasks._finish(step, tasks.STEP_WORK[step.kind], made, session, tracing.Traced())
     step.refresh_from_db()
     return step.result
 
@@ -230,8 +229,86 @@ def test_a_new_starting_picture_of_a_filmed_scene_says_it_isnt_in_the_chat(
     step = a_step(scene, session, SceneStep.Status.RUNNING)
     made = a_picture(scene, step=step)
     result = finish(step, made, filmed=True)
-    assert result.endswith(show_pictures.not_in_chat(f"Starting picture {made.pk}"))
+    assert result.endswith(
+        show_pictures.not_in_chat(f"Starting picture {made.pk}") + f"\n\n{BEFORE_FILM_FACT}"
+    )
     assert not posted(session)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("kind", Scene.Kind.TEXT), ("product_motion", "not shown"), ("owner_video", 1)],
+    ids=["text-only", "product-not-shown", "owner-footage"],
+)
+def test_a_scene_without_a_new_product_shot_gets_no_before_filming_fact(
+    session: Session, field: str, value: str | int
+) -> None:
+    scene = a_scene(an_ad(session))
+    setattr(scene, field, value)
+    step = a_step(scene, session)
+    made = a_picture(scene, step=step)
+
+    assert BEFORE_FILM_FACT not in one_agent_scenes.finished(step, made)
+
+
+@pytest.mark.usefixtures("no_wake")
+def test_reading_a_scene_or_seeing_its_saved_picture_does_not_repeat_the_fact(
+    session: Session,
+) -> None:
+    scene = a_scene(an_ad(session))
+    step = a_step(scene, session, SceneStep.Status.RUNNING)
+    made = a_picture(scene, step=step)
+    assert finish(step, made, filmed=False).endswith(BEFORE_FILM_FACT)
+
+    see = See(what="starting_picture", scene=scene.number, number=made.version)
+    read = ReadAd(scene=scene.number)
+    seen = see.run(ToolCall(session=session, job=scene.job, tool=see.name))
+    read_ad = read.run(ToolCall(session=session, job=scene.job, tool=read.name))
+    assert [picture.key for picture in seen.pictures] == [made.file]
+    assert f"Picture {made.pk}" in read_ad
+    assert BEFORE_FILM_FACT not in seen.text and BEFORE_FILM_FACT not in read_ad
+
+
+@pytest.mark.usefixtures("no_wake")
+def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(session: Session) -> None:
+    scene = a_scene(an_ad(session))
+    step = a_step(scene, session, SceneStep.Status.RUNNING)
+    made = a_picture(scene, step=step)
+    assert finish(step, made, filmed=False).endswith(BEFORE_FILM_FACT)
+    caller = ToolCall(session=session, agent="producer")
+
+    background = ReadEarlierCall(call_id=f"{SCENE_STEP_REFERENCE}{step.pk}").run(caller)
+    assert background.pictures[0].key == made.file
+    assert BEFORE_FILM_FACT not in background.text
+    step.refresh_from_db()
+    assert step.result.endswith(BEFORE_FILM_FACT)
+
+    inline = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="use_shop_photo",
+        call_id="fitted",
+        arguments={},
+        result=f"Fitted.\n\n{BEFORE_FILM_FACT}",
+        finished_at=timezone.now(),
+        pictures=step.pictures,
+    )
+    reread = ReadEarlierCall(call_id=inline.call_id).run(caller)
+    assert reread.pictures[0].key == made.file
+    assert reread.text.endswith("Fitted.")
+    inline.refresh_from_db()
+    assert inline.result.endswith(BEFORE_FILM_FACT)
+
+    page = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="read_page",
+        call_id="page",
+        arguments={},
+        result=f"Read the page.\n\n{BEFORE_IDEAS}",
+        finished_at=timezone.now(),
+    )
+    assert ReadEarlierCall(call_id=page.call_id).run(caller).text.endswith(BEFORE_IDEAS)
 
 
 @pytest.mark.usefixtures("no_wake")

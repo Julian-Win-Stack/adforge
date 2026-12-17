@@ -48,6 +48,7 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs import notices
+from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import chat, picture, recorded, shop_owner
 from .traced import Traces
@@ -418,6 +419,36 @@ def test_pictures_and_parallel_results_go_in_their_protocol_order_with_nothing_a
     [last] = messages[-1]["content"]
     assert last["tool_use_id"] == "use_3"
     assert last["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.django_db
+def test_the_starting_picture_and_its_label_reach_claude_before_the_film_fact(
+    anthropic_client: MagicMock,
+) -> None:
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.return_value = answer("Seen.")
+    anthropic_client.files.upload.return_value.id = "file_start"
+    photo = Shown(label="Starting picture 1", key="start.png")
+    history: list[Happened] = [
+        ToolUse(
+            tool="use_shop_photo",
+            call_id="use_1",
+            arguments={},
+            result=f"Photo fitted.\n\n{BEFORE_FILM_FACT}",
+            pictures=[photo],
+        ),
+        StepFinished(text=f"Drawing ready.\n\n{BEFORE_FILM_FACT}", pictures=[photo]),
+    ]
+    image = LoadedImage(label=photo.label, key=photo.key, media_type="image/png", data=b"pic")
+
+    AnthropicProvider().take_turn(replace(request(history), images=(image,)))
+
+    messages = anthropic_client.messages.stream.call_args.kwargs["messages"]
+    fitted, *drawn = messages[-1]["content"]
+    for blocks in (fitted["content"], drawn):
+        assert [block["type"] for block in blocks] == ["text", "text", "image", "text"]
+        assert blocks[1]["text"] == photo.label
+        assert blocks[-1]["text"] == BEFORE_FILM_FACT
 
 
 def status_error(
