@@ -351,7 +351,7 @@ def take_turn(
             on_reasoning_dropped()
 
     model = catalog.MODEL_FOR_PURPOSE[purpose]
-    if purpose == "produce" and catalog.astra_test_session(str(session.pk)):
+    if purpose == "produce" and catalog.astra_test_session(session):
         model = catalog.ASTRA_TEST_MODEL  # TEST ONLY
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"

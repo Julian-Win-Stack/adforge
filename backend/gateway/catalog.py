@@ -17,12 +17,15 @@ CLAUDE_MAX_OUTPUT_TOKENS = 64_000
 ASTRA_TEST_MODEL = "gpt-6.3-astra"
 
 
-def astra_test_session(session_id: str) -> bool:
+def astra_test_session(session: object) -> bool:
+    """A chat named "Astra..." (a typed name the app never overwrites) or listed by id."""
+    if str(getattr(session, "name", "")).startswith("Astra"):
+        return True
     try:
         listed = (settings.MEDIA_ROOT / "astra-sessions.txt").read_text().split()
     except OSError:
         return False
-    return session_id in listed
+    return str(getattr(session, "pk", "")) in listed
 
 
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
