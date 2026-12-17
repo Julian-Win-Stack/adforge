@@ -944,6 +944,10 @@ class Scene(models.Model):
         db_default="",
         help_text="Why a product-only shot a shop photo shows is drawn anyway.",
     )
+    # PROTOTYPE product-fault fix (never merged): change 1 and change 3 plan boxes.
+    photo_this_way = models.CharField(max_length=8, blank=True, default="", db_default="")
+    shows_unseen = models.CharField(max_length=3, blank=True, default="", db_default="")
+    unseen_reason = models.TextField(blank=True, default="", db_default="")
     owner_shot_quote = models.TextField(
         blank=True, help_text="Verified owner request for this shot."
     )

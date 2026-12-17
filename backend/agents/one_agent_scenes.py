@@ -750,11 +750,19 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     if words := listed_words(step.tool_call.arguments.get("product_words")):
         reminder += PRODUCT_WORDS_REMINDER.format(words=words)
     reminder += plan_words.room_check(step.scene.job, step.scene.number)
+    from . import proto_fault
     from .look_check import after_redrawn
 
+    tell = (
+        proto_fault.CHECK_FAILED_TELL
+        if (made.ruling or {}).get("status") == "failed"
+        and made.created_at >= proto_fault.PROTO_START
+        else ""
+    )
     return (
         f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
         + after_redrawn(step, made)
+        + tell
     )
 
 

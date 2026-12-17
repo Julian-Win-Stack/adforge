@@ -62,7 +62,7 @@ from jobs.work import (
     versions,
 )
 
-from . import one_agent_scenes
+from . import one_agent_scenes, proto_fault
 from .ad_approvals import VERSION_RESTORED, ReadsOldApprovalCalls
 from .loop import Failed, Refused
 from .models import PLAN_DETAIL, ToolCall
@@ -256,7 +256,11 @@ class AssembleAd(AdTool):
             return (
                 f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
-                f"so nothing was made again. {levels}{beat_report}" + adjustments + review + closing
+                f"so nothing was made again. {levels}{beat_report}"
+                + adjustments
+                + review
+                + closing
+                + proto_fault.delivery_note(job)
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -295,6 +299,7 @@ class AssembleAd(AdTool):
             + adjustments
             + review
             + closing
+            + proto_fault.delivery_note(job)
         )
 
 

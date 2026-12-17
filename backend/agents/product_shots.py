@@ -12,6 +12,7 @@ Without a wide picture, what the words leave open (the table, loose props, the l
 drift from shot to shot, so every later shot of a call also sends the first shot's final picture
 to match those only, waiting for it while it is drawn (spec #1688 part 16.7)."""
 
+import re
 from time import monotonic, sleep
 from typing import Any, Literal
 
@@ -36,7 +37,7 @@ from jobs import (
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import one_agent_changes, one_agent_scenes
+from . import one_agent_changes, one_agent_scenes, proto_fault
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
@@ -154,6 +155,14 @@ STARTED = (
 )
 
 
+# PROTOTYPE product-fault fix, change 2.
+PHOTO_THIS_WAY_SHOT = (
+    "Leave null to keep the plan's photo_this_way for this scene. A library number here "
+    "replaces it: the photo that shows the product the way this shot does (used, worn, held, "
+    "open, next to a person or thing), which this shot's picture is then drawn starting from."
+)
+
+
 class Shot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -171,6 +180,8 @@ class Shot(BaseModel):
         "real photo of the piece this shot shows.",
     )
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
+    photo_this_way: int | None = Field(default=None, description=PHOTO_THIS_WAY_SHOT)
+    same_picture_reason: str = Field(default="", description=proto_fault.SAME_PICTURE_REASON_HELP)
 
 
 class Redo(BaseModel):
@@ -179,6 +190,8 @@ class Redo(BaseModel):
     scene: int
     change: str = Field(description="What to change in this shot.")
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
+    photo_this_way: int | None = Field(default=None, description=PHOTO_THIS_WAY_SHOT)
+    same_picture_reason: str = Field(default="", description=proto_fault.SAME_PICTURE_REASON_HELP)
 
 
 class DrawProductShots(AdTool):
@@ -219,12 +232,14 @@ class DrawProductShots(AdTool):
                 session=call.session, call_id__startswith=f"{call.call_id}~"
             ).exists():
                 return call.result
+            starts: dict[int, int | None] = {}
             for each in named:
                 locked = one_agent_scenes.locked_scene(
                     call, each.scene, ad=self.ad, needs_clip=False
                 )
                 one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
+                starts[each.scene] = _start_photo(locked, each)
             if self.shots:
                 groups = self._groups(call, changes)
             else:
@@ -232,7 +247,14 @@ class DrawProductShots(AdTool):
             for group, wanted in groups:
                 for index, each in enumerate(group["shots"]):
                     if each["scene"] in wanted:
-                        _start_shot(call, self.ad, group, index, wanted[each["scene"]])
+                        _start_shot(
+                            call,
+                            self.ad,
+                            group,
+                            index,
+                            wanted[each["scene"]],
+                            start_from=starts.get(each["scene"]),
+                        )
             started = ", ".join(map(str, scenes))
             call.result = " ".join(
                 [
@@ -316,10 +338,42 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     wide: dict[str, Any]
     index: int
     change: str = ""
+    # PROTOTYPE change 2: the library photo this shot's picture is drawn starting from.
+    start_from: int | None = None
+
+
+def _start_photo(scene: Scene, each: Shot | Redo) -> int | None:
+    """PROTOTYPE change 2 and 4: the photo this shot starts from (the box here, else the
+    plan's photo_this_way), saved on the scene; refused with the same-picture question when
+    the scene's newest picture was drawn from the same photo and no reason is given."""
+    every = {item.number for item in library_items.originals(scene.job)}
+    if each.photo_this_way is not None and each.photo_this_way in every:
+        if scene.photo_this_way != str(each.photo_this_way):
+            Scene.objects.filter(pk=scene.pk).update(photo_this_way=str(each.photo_this_way))
+            scene.photo_this_way = str(each.photo_this_way)
+    photo = int(scene.photo_this_way) if scene.photo_this_way.isdigit() else None
+    if photo is None or photo not in every:
+        return None
+    newest = (
+        scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
+        .exclude(file="")
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    drawn_from = ((newest.sent or {}).get("form") or {}).get("start_from") if newest else None
+    if drawn_from == photo and not each.same_picture_reason.strip():
+        raise Refused(proto_fault.DRAW_ASK.format(scene=scene.number, photo=photo))
+    return photo
 
 
 def _start_shot(
-    call: ToolCall, ad: int | None, group: dict[str, Any], index: int, change: str
+    call: ToolCall,
+    ad: int | None,
+    group: dict[str, Any],
+    index: int,
+    change: str,
+    *,
+    start_from: int | None = None,
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -333,6 +387,7 @@ def _start_shot(
         "index": index,
         **({"product_photo": each["product_photo"]} if each.get("product_photo") else {}),
         **({"change": change} if change else {}),
+        **({"start_from": start_from} if start_from is not None else {}),
     }
     tool = ShotPicture.model_validate(arguments)
     child = ToolCall.objects.create(
@@ -479,8 +534,14 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         .order_by("created_at", "pk")
         .first()
     )
-    others = _scene_photos(scene, tool, len(photos) + 1)
-    first_cast = len(photos) + len(others) + 1
+    # PROTOTYPE change 2: a shot that names a photo showing the product this way is drawn
+    # starting from it: image 1, the product photos after it for the colour; one step.
+    start = _start_picture(scene, tool)
+    if start is not None:
+        photos = [_shifted(photo) for photo in photos]
+    lead = 1 if start is not None else 0
+    others = _scene_photos(scene, tool, len(photos) + 1 + lead)
+    first_cast = len(photos) + len(others) + 1 + lead
     if first_cast - 1 + len(_cast(scene, tool, 0)) > page_views.MOST_PICTURES:
         raise Refused(
             f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
@@ -498,8 +559,9 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         # The look line first: writing it also reads the product's size, which decides below
         # whether the product is tiny (on main the wide picture wrote it before any shot).
         look = product_look.drawing_line(scene.job)
-        files = [photo.file for photo in [*photos, *others, *cast]]
-        lines = [photo.line for photo in [*photos, *others, *cast]]
+        sent_first = [start] if start is not None else []
+        files = [photo.file for photo in [*sent_first, *photos, *others, *cast]]
+        lines = [photo.line for photo in [*sent_first, *photos, *others, *cast]]
         # A tiny product's enlarged real main part goes last, for its shape (#1625).
         guides = product_guides.for_drawing(
             scene.job, (photo.library_number for photo in photos), len(files)
@@ -523,7 +585,16 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                     "Draw this one shot as one complete, sharp vertical phone photo.",
                     f"People, place and light: {group['people_place_light']}",
                     f"This shot: {description}",
-                    BARE_LINE,
+                    *(
+                        [
+                            proto_fault.START_KEEP_ONLY,
+                            proto_fault.ON_PRODUCT_LINE.format(on_product=on_product)
+                            if adds_on_product(on_product)
+                            else "",
+                        ]
+                        if start is not None
+                        else [BARE_LINE]
+                    ),
                     *rest,
                     f"Product setting: {scene.product_setting}" if scene.product_setting else "",
                     f"Shot distance: {scene.distance}." if scene.distance else "",
@@ -555,7 +626,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                 )
                 raise Refused(SHOT_REFUSED) from None
     key = bare_key
-    if adds_on_product(on_product):
+    if start is None and adds_on_product(on_product):
         key, added = _add_on_product(step, scene, group, photos, bare_key, on_product)
         prompt = f"{prompt}\n\n{THEN_EDITED}\n{added}"
 
@@ -575,7 +646,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
     )
     # A shot drawn next to a person is brought to the product's true size (spec #1640 part 5.8).
-    sized = drawn_size.size_drawn(scene.job, redrawn.file)
+    sized = drawn_size.size_drawn(scene.job, redrawn.file) if start is None else None
     told = [redrawn.line] if redrawn.line else []
     if sized is not None and sized.line:
         told.append(sized.line)
@@ -588,9 +659,10 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         # The bare picture and the tiny-product guides are never among the sent photos: a
         # sent picture with no library number reads as a drawn place, and filming would then
         # call the starting picture out of date (jobs.scene_pictures.matches).
-        photos=[*photos, *others, *cast],
+        photos=[*([start] if start is not None else []), *photos, *others, *cast],
         colour=colour,
         form={
+            **({"start_from": start.library_number} if start is not None else {}),
             "description": tool.description,
             "wide": {
                 "group": group["group"],
@@ -605,6 +677,27 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         code_changes=(*changes, *told),
         product_redraw=redrawn.record,
     )
+
+
+def _start_picture(scene: Scene, tool: ShotPicture) -> SelectedPhoto | None:
+    """PROTOTYPE change 2: the library photo the shot starts from, as image 1."""
+    if tool.start_from is None:
+        return None
+    item = {each.number: each for each in library_items.originals(scene.job)}.get(tool.start_from)
+    if item is None:
+        return None
+    return SelectedPhoto(
+        file=item.file,
+        line=proto_fault.START_LINE,
+        library_number=item.number,
+        original_file=item.file,
+    )
+
+
+def _shifted(photo: SelectedPhoto) -> SelectedPhoto:
+    """The photo's line with its image number one later, after the start photo."""
+    line = re.sub(r"^Image (\d+):", lambda found: f"Image {int(found[1]) + 1}:", photo.line)
+    return photo.model_copy(update={"line": line})
 
 
 def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:

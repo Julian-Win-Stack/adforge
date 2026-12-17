@@ -41,7 +41,7 @@ from jobs.plan_form import (
     restoring_archived_plan,
 )
 
-from . import free_ads, page_video_watch, plan_words
+from . import free_ads, page_video_watch, plan_words, proto_fault
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
@@ -927,6 +927,15 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     "was, so give its seconds."
                 )
             scenes.append(scene.for_replan())
+        # PROTOTYPE product-fault fix, changes 1 and 3: a new product shot's boxes are filled.
+        blank = [
+            problem
+            for number, scene in enumerate(self.scenes, 1)
+            if scene.same_as is None or earlier.get(scene.same_as) is None
+            for problem in proto_fault.blank_boxes(number, scene)
+        ]
+        if blank:
+            raise Refused(" ".join(blank))
         normalized = _SavedPlan.model_validate(
             self.model_dump(
                 exclude={
@@ -949,7 +958,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             normalized._words_advice = plan_words.room_for_words(
                 [scene["words_on_screen"] for scene in detail["scenes"]]
             )
-        return normalized.save_plan(
+        answer = normalized.save_plan(
             call,
             job,
             idea=self.idea,
@@ -959,6 +968,18 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
         )
+        if call.answer == "made":
+            flagged = [
+                (number, scene)
+                for number, scene in enumerate(self.scenes, 1)
+                if (scene.same_as is None or earlier.get(scene.same_as) is None)
+                and scene.shows_unseen == "yes"
+            ]
+            if told := proto_fault.unseen_answer(job, flagged):
+                answer += told
+                call.result = answer
+                call.save(update_fields=["result"])
+        return answer
 
 
 def _stopped(call: ToolCall, session: Session) -> str:
@@ -1073,6 +1094,9 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "distance": previous.distance or None,
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "draw_reason": previous.draw_reason,
+            "photo_this_way": photo_showing_shot_saved(previous.photo_this_way),
+            "shows_unseen": previous.shows_unseen or None,
+            "unseen_reason": previous.unseen_reason,
             "owner_video": previous.owner_video,
         }
     return choices

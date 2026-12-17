@@ -236,6 +236,12 @@ class OneAgentEditScene(_FreeSceneChanges):
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if self.scene_plan is None and self.overlay is None:
             return "No scene_plan or overlay was given, so nothing changed."
+        from . import proto_fault
+
+        if self.scene_plan is not None and (
+            blank := proto_fault.blank_boxes(self.scene, self.scene_plan)
+        ):
+            raise Refused(" ".join(blank))
         if self.scene_plan is not None and (
             unknown := unknown_owner_videos(call, {self.scene: self.scene_plan.owner_video})
         ):
@@ -271,8 +277,14 @@ class OneAgentEditScene(_FreeSceneChanges):
                 one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
-        return _run_form_edit(
-            call, scene.job, edit, owner_asked=self.owner_asked, overlay=self.overlay
+        return _proto_unseen(
+            call,
+            scene.job,
+            self.scene,
+            self.scene_plan,
+            _run_form_edit(
+                call, scene.job, edit, owner_asked=self.owner_asked, overlay=self.overlay
+            ),
         )
 
 
@@ -330,21 +342,44 @@ class OneAgentAddScene(_FreeSceneChanges):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
         if unknown := unknown_owner_videos(call, {self.at: self.scene_plan.owner_video}):
             raise Refused(" ".join(unknown))
-        return _run_form_edit(
+        from . import proto_fault
+
+        if blank := proto_fault.blank_boxes(self.at, self.scene_plan):
+            raise Refused(" ".join(blank))
+        return _proto_unseen(
             call,
             job,
-            lambda: plan_edits.add_form_scene(
+            self.at,
+            self.scene_plan,
+            _run_form_edit(
+                call,
                 job,
-                self.at,
-                self.scene_plan.for_storage(),
-                self.overlay,
-                person=self.person,
-                voice=self.voice,
-                through=call.read_up_to,
+                lambda: plan_edits.add_form_scene(
+                    job,
+                    self.at,
+                    self.scene_plan.for_storage(),
+                    self.overlay,
+                    person=self.person,
+                    voice=self.voice,
+                    through=call.read_up_to,
+                ),
+                owner_asked=self.owner_asked,
+                overlay=self.overlay,
             ),
-            owner_asked=self.owner_asked,
-            overlay=self.overlay,
         )
+
+
+def _proto_unseen(call: ToolCall, job: Job, number: int, plan: Any, answer: str) -> str:
+    """PROTOTYPE product-fault fix, change 3: a saved scene whose shows_unseen is yes gets
+    the fact in the answer."""
+    from . import proto_fault
+
+    if call.answer != "made" or plan is None or plan.shows_unseen != "yes":
+        return answer
+    answer += proto_fault.unseen_answer(job, [(number, plan)])
+    call.result = answer
+    call.save(update_fields=["result"])
+    return answer
 
 
 class RemoveScene(_OwnerChange):

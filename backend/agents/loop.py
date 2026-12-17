@@ -486,6 +486,10 @@ def _turns(
                     _decide_which_arrived_mid_work(locked)
                     if agent.pausable:
                         _note_the_hold(locked)
+                    if agent.name == "producer":
+                        from . import proto_fault
+
+                        proto_fault.note_fix_due(locked)
                 conversation, read_up_to, steps, notes = _conversation(
                     agent, session, freeze_legacy_folds=locked is not None
                 )

@@ -191,6 +191,28 @@ REAL_PRODUCT_FACT = (
     f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}"
 )
 
+# PROTOTYPE product-fault fix (never merged), changes 1 and 3.
+PHOTO_THIS_WAY_HELP = (
+    "For a shot that shows the product: the library number of the photo that shows the "
+    "product THIS way: used, worn, held, open, or next to a person or thing at its real size, "
+    "the way this shot shows it. A shop photo, or a picture the owner sent in this chat. "
+    "Another colour of the product is fine. It is not a photo of this exact shot: a photo "
+    "that shows how the product sits on a hand, a body or a thing in use counts even when "
+    "its person, room, angle and colour differ. Code starts this shot's picture FROM that "
+    "photo (keeping how the product is used, where it sits and how big it is) and repaints "
+    "the person, room, light and the product's colour. A picture drawn from product-alone "
+    "photos and words makes the picture model guess how the product is used, how big it is "
+    'next to a person and its thin parts. "none" when no photo shows it this way. Null for a '
+    "shot that does not show the product."
+)
+SHOWS_UNSEEN_HELP = (
+    "For a shot that shows the product: does this shot show the product in a way no photo "
+    "or video shows? Open, the inside, the back, its packaging, something taken out of it. "
+    "A new camera angle on something the photos do show does not count. The product "
+    'description\'s "Sides the photos show" sentence says what the photos show. "yes" or '
+    '"no". Null for a shot that does not show the product.'
+)
+
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
 
@@ -238,6 +260,22 @@ class ProductShotChoices(BaseModel):
         "start_photo is null, why this shot is drawn anyway. For a shot with people: when "
         'photo_showing_shot is "none", why it is drawn rather than holding the real product. '
         f"{PHOTO_DETAIL_FACT}",
+    )
+
+    # PROTOTYPE product-fault fix, change 1: the photo that shows the product THIS way.
+    photo_this_way: PhotoShowingShot | None = Field(
+        default=None,
+        description=PHOTO_THIS_WAY_HELP,
+    )
+    # PROTOTYPE product-fault fix, change 3: the plan's think point.
+    shows_unseen: Literal["yes", "no"] | None = Field(
+        default=None,
+        description=SHOWS_UNSEEN_HELP,
+    )
+    unseen_reason: str = Field(
+        default="",
+        description='Only when shows_unseen is "yes" and you keep the shot as it is: why. '
+        "Blank otherwise.",
     )
 
     @model_validator(mode="before")
@@ -354,6 +392,9 @@ class FreeScenePlan(ProductShotChoices):
             distance=self.distance,
             photo_showing_shot=self.photo_showing_shot,
             draw_reason=self.draw_reason,
+            photo_this_way=self.photo_this_way,
+            shows_unseen=self.shows_unseen,
+            unseen_reason=self.unseen_reason,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
             owner_video=None if self.text_only else self.owner_video,

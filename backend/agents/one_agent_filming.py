@@ -65,6 +65,7 @@ from . import (
     one_agent_pictures,
     one_agent_scenes,
     product_shot_request,
+    proto_fault,
     reusable_media,
     scene_agent,
     step_signals,
@@ -376,6 +377,11 @@ class FilmScene(AdTool):
     )
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
     product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
+    # PROTOTYPE product-fault fix: change 3's video box and change 4's same-picture box.
+    asks_unseen: Literal["yes", "no"] | None = Field(
+        default=None, description=proto_fault.ASKS_UNSEEN_HELP
+    )
+    same_picture_reason: str = Field(default="", description=proto_fault.SAME_PICTURE_REASON_HELP)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
 
@@ -392,6 +398,8 @@ class FilmScene(AdTool):
         return tool
 
     def run(self, call: ToolCall) -> str:
+        if (held := self._proto_boxes(call)) is not None:
+            return held
         if settings.STOP_BEFORE_FILMING:
             return STOPPED_BEFORE_FILMING
         try:
@@ -415,6 +423,50 @@ class FilmScene(AdTool):
                 scene=self.scene,
             )
             raise
+
+    def _proto_boxes(self, call: ToolCall) -> str | None:
+        """PROTOTYPE product-fault fix. Change 3: the video box, and its one-time pause per
+        scene on a yes. Change 4: the same-picture question when this scene was already
+        filmed from this same starting picture. Read before anything is filmed or paid."""
+        if call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).exists():
+            return None
+        if self.asks_unseen is None and proto_fault.REQUIRE_BOXES:
+            raise Refused(
+                'asks_unseen is blank. Answer "yes" or "no": does this video ask for anything '
+                "of the product that is not in its starting picture?"
+            )
+        with transaction.atomic():
+            scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
+            picture = None if self.examples else self.starting_picture(scene)
+            if (
+                picture is not None
+                and not self.same_picture_reason.strip()
+                and SceneStep.objects.filter(
+                    scene=scene,
+                    kind=SceneStep.Kind.FILM_SCENE,
+                    status=SceneStep.Status.FINISHED,
+                    picture=picture,
+                ).exists()
+            ):
+                raise Refused(proto_fault.FILM_ASK.format(scene=self.scene))
+            if self.asks_unseen != "yes":
+                return None
+            paused_before = any(
+                (earlier.arguments or {}).get("ad") == self.ad
+                for earlier in ToolCall.objects.filter(
+                    session=call.session,
+                    tool=self.name,
+                    arguments__scene=self.scene,
+                    result__startswith=proto_fault.FILM_PAUSE[:20],
+                ).exclude(pk=call.pk)
+            )
+            if paused_before:
+                return None
+            proto_fault.record_film_pause(scene.job, self.scene, self.description)
+            answer = proto_fault.FILM_PAUSE.format(scene=self.scene)
+            call.result = answer
+            call.save(update_fields=["result"])
+            return answer
 
     def _film(self, call: ToolCall) -> str:
         quote_left_out = False
@@ -904,6 +956,10 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
         or bool(ruling.get("detail_not_shown"))
     )
     notes = retry_notes(step, row, finding=has_finding)
+    from . import proto_fault
+
+    if ruling.get("verdict") == "fail" and clip.created_at >= proto_fault.PROTO_START:
+        notes += proto_fault.CHECK_FAILED_TELL
     filed = one_agent_changes.result(run, step)
     now = scene_now_line(step.scene, finishing=step)
     return ToolResult(

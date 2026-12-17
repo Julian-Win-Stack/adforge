@@ -75,6 +75,10 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
         fields["distance"] = fields["distance"] or ""
     if "photo_showing_shot" in fields:
         fields["photo_showing_shot"] = photo_showing_shot_text(fields["photo_showing_shot"])
+    if "photo_this_way" in fields:
+        fields["photo_this_way"] = photo_showing_shot_text(fields["photo_this_way"])
+    if "shows_unseen" in fields:
+        fields["shows_unseen"] = fields["shows_unseen"] or ""
     return {
         **fields,
         "line": scene.line or "",
