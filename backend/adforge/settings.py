@@ -109,6 +109,10 @@ REST_FRAMEWORK = {
 # when it is on REPLAY_SITE, the PostHog app replays are watched at.
 ACTIVITY_RECORDING = os.environ.get("ACTIVITY_RECORDING", "1") != "0"
 REPLAY_SITE = os.environ.get("REPLAY_SITE", "https://us.posthog.com")
+# Screen replay through PostHog (ticket #1772): its public project key. Unset, replay is off
+# and the page loads none of PostHog's code. The page's calls go to /relay on the app's own
+# address, which deploy/Caddyfile passes on to PostHog (US region).
+POSTHOG_KEY = os.environ.get("POSTHOG_KEY", "")
 SESSION_COOKIE_AGE = 30 * 24 * 60 * 60
 # A forgot-password link works for a day (accounts/emails.py).
 PASSWORD_RESET_TIMEOUT = 24 * 60 * 60

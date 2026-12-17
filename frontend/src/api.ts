@@ -557,6 +557,10 @@ export type Account = {
   ad_limit?: FreeAdsLimit | null;
   /** The page records what this account does (spec #1766): never for staff. */
   records_activity?: boolean;
+  /** Screen replay through PostHog (ticket #1772): only for a recorded shop on a machine with
+   * a PostHog key. `host` is where the library's calls go, `ui` where replays are watched,
+   * `id` the account's id. */
+  replay?: { key: string; host: string; ui: string; id: string };
 };
 
 /** The account as the server sent it, its limit read as a chat's is. */
