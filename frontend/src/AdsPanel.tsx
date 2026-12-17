@@ -18,6 +18,8 @@ import { ShareBox, ShareButton, useShare } from "./ShareVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { cancelPreparing, usePlayThrough } from "./usePlayThrough";
 import { enterActs } from "./enterKey";
+import type { PostQuestion } from "./postQuestion";
+import { PostQuestionBox } from "./PostQuestionBox";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -59,6 +61,7 @@ export function AdsPanel({
   onMarkFix,
   ask,
   earlier,
+  postQuestion = null,
 }: {
   id: string;
   /** The chat the videos are in, for sharing them; null before the chat is made. */
@@ -70,6 +73,8 @@ export function AdsPanel({
   onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
+  /** “Would you post this ad?” under the shown ad's video, for the chat's own shop owner. */
+  postQuestion?: PostQuestion | null;
 }) {
   const [drag, setDrag] = useState<{ pointer: number; x: number; y: number; by: number } | null>(
     null,
@@ -165,6 +170,7 @@ export function AdsPanel({
           onMarkFix={onMarkFix}
           ask={ask?.ad === shown.ad ? ask : null}
           earlier={earlier?.ad === shown.ad ? earlier : null}
+          postQuestion={postQuestion}
         />
       </div>
     </section>
@@ -225,11 +231,13 @@ function AdView({
   ask,
   earlier,
   onMarkFix,
+  postQuestion,
 }: {
   sessionId: string | null;
   entry: PanelAd;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
+  postQuestion: PostQuestion | null;
   onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
 }) {
   const { work, videos, label } = entry;
@@ -243,6 +251,7 @@ function AdView({
   const showList = (open: boolean) => setList({ open, request: earlier?.request });
 
   const newest = videos.at(-1) ?? null;
+  const postBox = postQuestion?.box(entry.ad) ?? null;
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
   const look = usePlayThrough(video, showing?.attachment.url ?? "");
@@ -365,6 +374,7 @@ function AdView({
             )}
           </div>
           {sessionId !== null && <ShareBox share={newestShare} />}
+          {postQuestion && postBox && <PostQuestionBox box={postBox} question={postQuestion} />}
           {listOpen && older.length > 0 && (
             <ol className="results-panel-earlier" aria-label="Earlier versions">
               {older

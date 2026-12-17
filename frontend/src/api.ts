@@ -1783,3 +1783,26 @@ export async function removeStaffStatus(id: number): Promise<void> {
   const response = await apiFetch(`/api/staff-statuses/${id}/`, { method: "DELETE" });
   if (!response.ok) await refused(response);
 }
+
+/** An ad of the chat still to be asked “Would you post this ad?” (ticket #1774), and whether
+ * a recorded play of its finished video already reached half. */
+export type PostQuestionAd = { ad: number; watched: boolean };
+export type PostAnswerPick = "yes" | "not_yet";
+
+/** The chat's ads still to be asked about for its signed-in owner; none for anyone else. */
+export async function readPostQuestion(sessionId: string): Promise<PostQuestionAd[]> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/post-question/`);
+  const said = await readJson<{ ads?: PostQuestionAd[] }>(response);
+  return Array.isArray(said?.ads) ? said.ads : [];
+}
+
+/** Saves a pick (no `why`), a Send (`why`, blank allowed) or a close. Only staff read it. */
+export async function answerPostQuestion(
+  sessionId: string,
+  ad: number,
+  answer: PostAnswerPick | "closed",
+  why?: string,
+): Promise<void> {
+  const body = why === undefined ? { ad, answer } : { ad, answer, why };
+  await apiFetch(`/api/sessions/${sessionId}/post-question/`, jsonRequest("POST", body));
+}

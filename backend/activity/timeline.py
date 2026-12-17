@@ -37,7 +37,7 @@ from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 
-from .models import Row, Visit
+from .models import PostAnswer, Row, Visit
 
 # A visit with no call for this long is read as ended at its last call.
 LIVE = timedelta(seconds=90)
@@ -552,6 +552,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
                     job.session_id,
                 )
             )
+    lines += _post_answer_lines(user)
     for link in SharedVideo.objects.filter(attachment__message__session__owner=user).select_related(
         "attachment__message"
     ):
@@ -626,6 +627,41 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
                     ask.answered_at, "ads_added", "staff", "Staff added ads", None, ask.session_id
                 )
             )
+    return lines
+
+
+def _post_answer_lines(user: User) -> list[_Line]:
+    """The owner's answers to the Post question under their first ads (ticket #1774)."""
+    lines = []
+    for answer in PostAnswer.objects.filter(user=user).select_related("job"):
+        question = "“Would you post this ad?”"
+        details = {"ad": answer.job.number}
+        if answer.answer == PostAnswer.Answer.CLOSED:
+            label = f"Closed {question} for ad {answer.job.number} without answering"
+            lines.append(
+                _Line(
+                    answer.answered_at,
+                    "post_question_closed",
+                    "owner",
+                    label,
+                    None,
+                    answer.session_id,
+                    details,
+                )
+            )
+            continue
+        picked = PostAnswer.Answer(answer.answer).label
+        lines.append(
+            _Line(
+                answer.answered_at,
+                "post_answer",
+                "owner",
+                f"Answered {question} for ad {answer.job.number}: {picked}",
+                answer.why or None,
+                answer.session_id,
+                details | {"answer": answer.answer},
+            )
+        )
     return lines
 
 

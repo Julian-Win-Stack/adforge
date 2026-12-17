@@ -98,6 +98,7 @@ const brandMarks = new Set([
   ".session-item.active .session-open::before",
   ".new-session svg",
   '.plan-card-row[data-picked="true"]',
+  '.post-question-choice[aria-pressed="true"]', // a picked answer under “Would you post this ad?”
   '.plan-card-row[data-picked="true"] .plan-card-tick',
   ".plan-card-pick",
   ".latest-versions-new", // the New mark on a changed ad in the Latest versions box

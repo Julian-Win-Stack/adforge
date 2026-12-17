@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.db import models
 from django.http import HttpRequest
 
-from .models import Row, Visit
+from .models import PostAnswer, Row, Visit
 
 
 class _ReadOnly[M: models.Model](admin.ModelAdmin[M]):
@@ -31,3 +31,11 @@ class RowAdmin(_ReadOnly[Row]):
     list_filter = ["kind"]
     search_fields = ["user__email", "user__username"]
     raw_id_fields = ["user", "session", "shared_video", "sign_up_link", "invite"]
+
+
+@admin.register(PostAnswer)
+class PostAnswerAdmin(_ReadOnly[PostAnswer]):
+    list_display = ["user", "job", "answer", "answered_at", "why_sent_at"]
+    list_filter = ["answer"]
+    search_fields = ["user__email", "user__username"]
+    raw_id_fields = ["user", "job", "session"]

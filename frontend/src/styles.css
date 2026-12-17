@@ -5093,6 +5093,113 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-top: -6px;
 }
 
+/* “Would you post this ad?” under a shop's first ads' videos (ticket #1774). */
+.post-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+}
+
+.post-question-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.post-question-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+.post-question-close {
+  flex: none;
+  margin: -4px -6px -4px 0;
+}
+
+.post-question-choices {
+  display: flex;
+  gap: 8px;
+  --tap-room-x: 4px;
+}
+
+.post-question-choice {
+  padding: 6px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+}
+
+.post-question-choice:hover {
+  background: var(--surface-3);
+}
+
+/* The chosen answer's ground and edge (docs/app-style.md, rule 5). */
+.post-question-choice[aria-pressed="true"] {
+  background: var(--accent-tint);
+  border-color: var(--accent-tint-edge);
+}
+
+.post-question-why {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.post-question-quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.post-question-thanks {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.post-question-text {
+  width: 100%;
+  min-height: 52px;
+  max-height: 200px;
+  padding: 7px 9px;
+  resize: vertical;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  line-height: 1.4;
+}
+
+.post-question-text:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.post-question-send {
+  align-self: flex-end;
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.post-question-send:hover {
+  background: var(--main-button-hover);
+}
+
 .results-panel-hint {
   margin: 0;
   color: var(--text-3);

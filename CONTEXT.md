@@ -21,6 +21,9 @@ Everything one account did in the app, as rows with a time: what the app already
 **Visit**:
 One unbroken stretch of the app's page being on the person's screen (tab visible). Hiding the tab, closing it or locking the phone ends it; coming back starts a new one.
 
+**Post question**:
+The one question a shop owner is asked under each of their first three finished ads, once they have watched it: would you post this ad? Only staff see the answer.
+
 **Invite**:
 A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
 

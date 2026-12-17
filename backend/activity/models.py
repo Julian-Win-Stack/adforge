@@ -115,3 +115,35 @@ class Row(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.at:%Y-%m-%d %H:%M:%S}"
+
+
+class PostAnswer(models.Model):
+    """A shop owner's answer to "Would you post this ad?", asked under each of their first
+    three finished ads once they have watched it (the Post question, ticket #1774). Only
+    staff read it: it is no chat message and the Producer never sees it. One per account and
+    ad, so an ad is asked about once, also after a new version of it is made."""
+
+    class Answer(models.TextChoices):
+        YES = "yes"
+        NOT_YET = "not_yet", "Not yet"
+        CLOSED = "closed", "Closed without answering"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="+")
+    session = models.ForeignKey("chat.Session", on_delete=models.CASCADE, related_name="+")
+    answer = models.CharField(max_length=10, choices=Answer.choices)
+    why = models.TextField(blank=True, help_text="What the owner wrote under their pick.")
+    answered_at = models.DateTimeField(
+        default=timezone.now, help_text="When the answer was first given."
+    )
+    why_sent_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the owner pressed Send. Blank until then."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "job"], name="one_post_answer_per_ad")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} ad {self.job_id}: {self.answer}"

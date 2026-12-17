@@ -13,9 +13,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from chat.models import SharedVideo
+from chat.models import Session, SharedVideo
 
-from . import recording, timeline
+from . import post_question, recording, timeline
+from .models import PostAnswer
 
 
 def _user_agent(request: Request) -> str:
@@ -91,3 +92,32 @@ class Links(APIView):
 
     def get(self, request: Request) -> Response:
         return Response(timeline.links(settings.PUBLIC_APP_URL or request.build_absolute_uri("/")))
+
+
+class PostQuestion(APIView):
+    """GET and POST /api/sessions/<id>/post-question/: the chat's ads still to be asked
+    "Would you post this ad?" about, and the owner's answer (ticket #1774). Staff and other
+    accounts are asked about nothing; an ad not asked about is not found, and one whose box
+    was closed or whose answer was sent is a conflict."""
+
+    def get(self, request: Request, session_id: str) -> Response:
+        session = get_object_or_404(Session, pk=session_id)
+        return Response({"ads": post_question.offered(request.user, session)})
+
+    def post(self, request: Request, session_id: str) -> Response:
+        session = get_object_or_404(Session, pk=session_id)
+        said = request.data if isinstance(request.data, dict) else {}
+        ad, answer, why = (said.get(key) for key in ("ad", "answer", "why"))
+        if not isinstance(ad, int) or isinstance(ad, bool):
+            raise ValidationError({"ad": "Give the ad's number."})
+        if answer not in PostAnswer.Answer.values:
+            raise ValidationError({"answer": "Give yes, not_yet or closed."})
+        if why is not None and not isinstance(why, str):
+            raise ValidationError({"why": "Give words."})
+        try:
+            post_question.save(request.user, session, ad, answer, why)
+        except post_question.NotAsked:
+            return Response({"detail": "This ad is not asked about."}, status=404)
+        except post_question.AlreadyAnswered:
+            return Response({"detail": "This ad was already answered."}, status=409)
+        return Response(status=status.HTTP_204_NO_CONTENT)
