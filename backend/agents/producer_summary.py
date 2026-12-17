@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from chat import messages
 from chat.models import Message, Session
+from gateway import catalog
 from gateway.anthropic_adapter import summary_cut
 from gateway.gateway import summarize_producer
 from gateway.models import ModelCall
@@ -224,6 +225,8 @@ def report_remaining_input(session: Session, gathered_at: datetime) -> None:
 
 def schedule_after_delivery(session: Session) -> None:
     """Queue the check when a Producer run has ended, tying it to that run's final turn."""
+    if not catalog.PRODUCER_MODEL.startswith("claude-"):
+        return  # TEST ONLY: a Claude summary can't be replayed to GPT.
     last = _last_turn(str(session.pk))
     if last is None:
         return

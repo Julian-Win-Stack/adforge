@@ -237,6 +237,10 @@ class OpenAIProvider:
         usage = answer.get("usage") or {}
         input_tokens = int(usage.get("input_tokens") or 0)
         output_tokens = int(usage.get("output_tokens") or 0)
+        # TEST ONLY: keep cache reads and writes so the Astra test's cost is real.
+        turn_details = usage.get("input_tokens_details") or {}
+        turn_cached = int(turn_details.get("cached_tokens") or 0)
+        turn_written = int(turn_details.get("cache_write_tokens") or 0)
         _raise_if_filtered(answer, request.model, request.purpose, input_tokens, output_tokens)
 
         def unusable(why: str) -> UnusableReply:
@@ -291,6 +295,8 @@ class OpenAIProvider:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning="\n\n".join(reasoning),
+            cached_tokens=turn_cached,
+            cache_write_tokens=turn_written,
         )
 
     def draw(
