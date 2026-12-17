@@ -29,9 +29,14 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_look, product_options
-from jobs.models import Job, PlanCard, ProducedItem, Product, Scene
-from jobs.picture_rules import UNSEEN_STATE_FACT
+from jobs import notices, pace, product_look, product_options, real_pictures
+from jobs.models import Job, PlanCard, ProducedItem, Scene
+from jobs.picture_rules import (
+    LAST_RESORT_FACT,
+    REAL_PICTURE_FACTS,
+    REAL_PICTURE_ORDER,
+    UNSEEN_STATE_FACT,
+)
 
 from . import free_ads
 from .loop import Refused, Tool
@@ -1575,7 +1580,7 @@ def answer(
             picked["ads"] = started.answer["ads"]
         if not option and not owner_idea and first_pick.get("idea") is not None:
             # This text is part of the owner's message from now on (ADR 0026).
-            picked[_PLAN_GUIDANCE] = _plan_guidance(job.product if job is not None else None)
+            picked[_PLAN_GUIDANCE] = _plan_guidance(job)
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2208,14 +2213,28 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return visible
 
 
-def _plan_guidance(product: Product | None) -> str:
+def _plan_guidance(job: Job | None) -> str:
+    """Spec #1806 moment 2: the facts, the real-picture list and the order, before the plan."""
     first = BEFORE_PLAN
+    product = job.product if job is not None else None
     parts = product_look.saved_parts(product) if product is not None else None
     if parts is not None and (sides := parts.sides.strip()):
         first += " " + PRODUCT_PHOTO_SIDES.format(
             label=product_look.PART_LABELS["sides"], sides=sides
         )
-    return f"{first}\n{CLOSEST_PHOTO_SHOT}"
+    listed = real_pictures.list_for(job) if job is not None else ""
+    return "\n".join(
+        part
+        for part in (
+            first,
+            listed,
+            REAL_PICTURE_ORDER,
+            REAL_PICTURE_FACTS,
+            LAST_RESORT_FACT,
+            CLOSEST_PHOTO_SHOT,
+        )
+        if part
+    )
 
 
 def for_producer(card: PlanCard) -> str:
@@ -2781,7 +2800,7 @@ def _taken(
         lines.append(line)
     if left_out:
         lines.append(free_ads.not_started(session, left_out))
-    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0].product)
+    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0])
 
 
 def _owner_idea(selection: dict[str, Any]) -> str:

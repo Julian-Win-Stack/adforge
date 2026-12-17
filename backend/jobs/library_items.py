@@ -307,6 +307,12 @@ def is_original_shop_photo(item: LibraryEntry) -> bool:
     )
 
 
+def from_customer(item: LibraryEntry) -> bool:
+    """Whether `item` is a frame of a customer's video on the shop's page (spec #1806 seam).
+    Stand-in until piece 3 reads the video's place: always False."""
+    return False
+
+
 def needs_product_only(item: LibraryEntry) -> bool:
     """Whether `item` gets a product-only version, decided from its fields: a look photo
     (kind side or state) that isn't the product alone, or any line-up. Only photos do: a page

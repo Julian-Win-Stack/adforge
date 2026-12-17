@@ -1081,6 +1081,11 @@ def settle(
                     return True
                 if call.answer == "made":
                     final_guidance = producer_tips.append_to(call)
+                    # Spec #1806 moment 3 (prototype): the per-shot lines a plan tool wrote.
+                    if before := call.before_pictures:
+                        final_guidance = "\n\n".join(
+                            part for part in (final_guidance, before) if part
+                        )
             if call.tip_files:
                 fields.append("tip_files")
             if ran_without_why:

@@ -26,6 +26,10 @@ class ToolCall(models.Model):
     produced. It is written before the tool runs and marked finished after, so a restart
     knows which tools finished and runs any that didn't again."""
 
+    # Not stored (spec #1806 prototype): the per-shot lines a plan tool wrote, which the loop
+    # puts after everything else in the answer.
+    before_pictures: str = ""
+
     session = models.ForeignKey("chat.Session", on_delete=models.CASCADE, related_name="tool_calls")
     job = models.ForeignKey(
         "jobs.Job",

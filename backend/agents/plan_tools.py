@@ -9,7 +9,16 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_valid
 from accounts import ad_limit
 from chat.models import Session
 from jobs import cast as ad_cast
-from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
+from jobs import (
+    colours,
+    library_items,
+    pace,
+    plan_edits,
+    product_options,
+    real_pictures,
+    stale,
+    work,
+)
 from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -711,6 +720,10 @@ class _SavedPlan(_PlanTarget, PlanForm):
         result += self._words_advice
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
+        # Spec #1806 moment 3: the loop puts this after everything else in the answer.
+        call.before_pictures = real_pictures.before_pictures(
+            job, job.scenes.filter(number__in=new_numbers)
+        )
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         call.result = result
