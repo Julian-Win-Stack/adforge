@@ -767,6 +767,12 @@ class LibraryItem(models.Model):
     on_screen_note = models.TextField(
         blank=True, default="", help_text="The on-screen check's one-sentence reason."
     )
+    words = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For a video frame: the burned-in words found on it (jobs.frame_words, "
+        "jobs.library.FrameWords). Null when not looked for.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

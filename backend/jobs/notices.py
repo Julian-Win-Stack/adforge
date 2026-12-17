@@ -278,6 +278,9 @@ PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
 PAGE_VIDEO = _developer("page_video", product_wide=True)
 # A scene still held a page video's moment at filming; it was left out of the clip.
 PAGE_VIDEO_LEFT_OUT = _developer("page_video_left_out")
+# Burned-in words on a page video's frame: found, a clean frame chosen instead, erased, or still
+# there (jobs.frame_words; spec #1806 Piece 4, for the round's count).
+FRAME_WORDS = _developer("frame_words", product_wide=True)
 PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)
 REFERENCE_AD_TRANSCRIPT_FAILED = _developer("reference_ad_transcript_failed", product_wide=True)
 REFERENCE_AD_FAILED = _owner("reference_ad_failed", product_wide=True)

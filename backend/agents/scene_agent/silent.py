@@ -17,6 +17,7 @@ from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     cut_and_send,
+    frame_words,
     library,
     notices,
     photo_quality,
@@ -250,9 +251,19 @@ class PhotoFit(BaseModel):
             scene_step=step,
             detail=call.why,
         ):
+            # A video frame's burned-in words are erased from the part the fit keeps
+            # (spec #1806 Piece 4); a frame whose words can't be taken off isn't fitted.
+            try:
+                photo = frame_words.ready_file(
+                    scene.job, original, real_photo.used_share(original.file, method, x, y)
+                )
+            except frame_words.WordsRemain as error:
+                raise PhotoFitRefused(
+                    scene, f"Library item {number} can't start the scene because {error}."
+                ) from error
             if self.sharpens(scene.job, original):
                 try:
-                    photo, sharpened = sharpen.doubled(original.file), True
+                    photo, sharpened = sharpen.doubled(photo), True
                 except sharpen.SharpeningFailed as error:
                     notices.post_notice(
                         scene.job,

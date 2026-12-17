@@ -26,6 +26,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from itertools import batched, groupby
 from pathlib import Path
 from typing import Annotated, Any, Self
@@ -48,7 +49,16 @@ from gateway.gateway import (
     transcription_from,
 )
 from gateway.types import BlockedBySafetyFilter, Handoff, Image, Transcription, UnusableReply, Word
-from jobs import clip_judge, colours, frame_sheets, notices, page, photo_quality, step_lines
+from jobs import (
+    clip_judge,
+    colours,
+    frame_sheets,
+    frame_words,
+    notices,
+    page,
+    photo_quality,
+    step_lines,
+)
 from jobs.frame_sheets import FrameSheet
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
@@ -894,23 +904,43 @@ def _keep(
     else:
         pulled_at = [frame.second for frame in answer.look_frames]
         pictures = watched.look_pictures
+    # Burned-in caption words (spec #1806 Piece 4): a frame with words is swapped for a clean
+    # one of the same moment when there is one, else kept with its word boxes. Only the
+    # seconds the watcher was shown when the safety filter refused part of the video.
+    clean = frame_words.keep_clean(
+        job,
+        video.position,
+        list(zip(pulled_at, pictures, strict=True)),
+        None if watched.look_pictures is not None else partial(_candidates, video, seconds),
+    )
+    pulled_at = [frame.second for frame in clean]
+    pictures = [frame.picture for frame in clean]
     pulled = []
     look_frames = []
-    for number, (frame, second, picture) in enumerate(
-        zip(answer.look_frames, pulled_at, pictures, strict=True), 1
+    for number, (frame, second, picture, kept) in enumerate(
+        zip(answer.look_frames, pulled_at, pictures, clean, strict=True), 1
     ):
         key = file_store.save(f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture)
         label = PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
         pixel_note = photo_quality.pixel_note(job, key, picture)
-        look_frames.append((key, label, LookFrame(video=video.position, second=second), pixel_note))
+        look_frames.append(
+            (key, label, LookFrame(video=video.position, second=second), pixel_note, kept.words)
+        )
         pulled.append(
             {"key": key, "second": second, "shows": frame.label, "pixel_note": pixel_note}
         )
     # Face notes may call a provider. Prepare them before locking photo and library positions.
     photos = prepare_video_pictures(job, video, pulled, pulled)
     with transaction.atomic():
-        for key, label, source, pixel_note in look_frames:
-            add_to_library(job, key, label, source, pixel_note=pixel_note)
+        for key, label, source, pixel_note, words in look_frames:
+            add_to_library(
+                job,
+                key,
+                label,
+                source,
+                pixel_note=pixel_note,
+                words=words if words.found else None,
+            )
         for photo in photos:
             save_prepared_photo(photo)
         video.transcript = transcript.text.strip() if transcript is not None else ""
@@ -933,6 +963,24 @@ def _keep(
             ),
         )
     return []
+
+
+def _candidates(video: ProductVideo, seconds: float, second: float) -> list[tuple[float, bytes]]:
+    """Frames of the same moment as `second`, for a clean one without burned-in words:
+    every frame_words.CANDIDATE_STEP seconds up to CANDIDATE_SECONDS either side, nearest
+    first, inside the video."""
+    steps = round(frame_words.CANDIDATE_SECONDS / frame_words.CANDIDATE_STEP)
+    at = sorted(
+        {
+            frame_second(video, second + sign * step * frame_words.CANDIDATE_STEP)
+            for step in range(1, steps + 1)
+            for sign in (-1, 1)
+            if 0 <= second + sign * step * frame_words.CANDIDATE_STEP <= seconds
+        }
+        - {second},
+        key=lambda candidate: abs(candidate - second),
+    )
+    return list(zip(at, frames_of(video, at), strict=True)) if at else []
 
 
 def _owner_attachment(video: ProductVideo) -> Attachment | None:
