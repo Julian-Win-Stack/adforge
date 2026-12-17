@@ -1,7 +1,8 @@
 """Emails to staff about shops (spec #1766, "Emails to staff"): when a shop signs up, when
-its first ad is finished, and when it comes back, so the app owner can write to it while it
-is fresh. `send_due` runs every minute from Celery beat (activity/tasks.py), finds what is
-due and not yet mailed, and `mail_once` keeps each email to one send.
+its first ad is finished, when it comes back, and its answer to the Post question (ticket
+#1774), so the app owner can write to it while it is fresh. `send_due` runs every minute
+from Celery beat (activity/tasks.py), finds what is due and not yet mailed, and `mail_once`
+keeps each email to one send.
 
 No hook in the code that makes ads: everything is read from what the app already saved."""
 
@@ -20,12 +21,14 @@ from django.utils import timezone
 from accounts.emails import send_to_staff
 from chat.models import Message
 
-from . import timeline
-from .models import Mailed, Row, Visit
+from . import post_question, timeline
+from .models import Mailed, PostAnswer, Row, Visit
 
 SIGNED_UP = "signed_up"
 FIRST_AD = "first_ad"
 CAME_BACK = "came_back"
+# The owner's answer to the Post question under one ad (ticket #1774); keyed by the ad.
+POST_ANSWER = "post_answer"
 # The row that says the first run is done: before it, everything already true was marked
 # as mailed without sending.
 _FIRST_RUN = "first_run"
@@ -72,6 +75,7 @@ class _About:
     chat: uuid.UUID | None = None
     away: timedelta = timedelta()
     device: str = ""
+    answer: PostAnswer | None = None
 
 
 _Due = tuple[User, str, str, _About]
@@ -87,6 +91,23 @@ def _due(now: datetime) -> list[_Due]:
         if shown <= now:
             found.append((waiting[owner], FIRST_AD, "", _About(shown, chat=chat)))
     found += _came_back(now)
+    found += _post_answers(now)
+    return found
+
+
+def _post_answers(now: datetime) -> list[_Due]:
+    """Answers to the Post question: one email per ad, when the why is sent, or
+    post_question.SEND_WAIT after a pick that never got a Send."""
+    done = set(Mailed.objects.filter(kind=POST_ANSWER).values_list("user_id", "key"))
+    found: list[_Due] = []
+    for answer in post_question.due_to_mail(now):
+        key = str(answer.job_id)
+        if (answer.user_id, key) in done:
+            continue
+        when = answer.why_sent_at or answer.answered_at
+        found.append(
+            (answer.user, POST_ANSWER, key, _About(when, chat=answer.session_id, answer=answer))
+        )
     return found
 
 
@@ -144,6 +165,8 @@ def _came_back(now: datetime) -> list[_Due]:
 def _email(user: User, kind: str, about: _About, now: datetime) -> tuple[str, list[str]]:
     email = user.email or user.username
     when = _time(about.at)
+    if about.answer is not None:
+        return _post_answer_email(user, email, about)
     if kind == SIGNED_UP:
         subject, what = f"New shop signed up: {email}", f"{email} signed up at {when}."
     elif kind == FIRST_AD:
@@ -162,6 +185,27 @@ def _email(user: User, kind: str, about: _About, now: datetime) -> tuple[str, li
     if about.chat is not None:
         lines.append(f"The chat: {base}/chats/{about.chat}")
     return subject, lines
+
+
+def _post_answer_email(user: User, email: str, about: _About) -> tuple[str, list[str]]:
+    answer = about.answer
+    assert answer is not None
+    picked = PostAnswer.Answer(answer.answer).label
+    number = answer.job.number
+    if answer.why_sent_at is None:
+        said = f"{email} answered at {_time(answer.answered_at)} and never pressed Send."
+    else:
+        said = f"{email} answered at {_time(answer.answered_at)} and sent at {_time(about.at)}."
+    why = f"Why: {answer.why}" if answer.why else "They wrote nothing about why."
+    base = settings.PUBLIC_APP_URL.rstrip("/")
+    subject = f"{email} would post ad {number}: {picked}"
+    return subject, [
+        f"“Would you post this ad?” for ad {number}: {picked}",
+        said,
+        why,
+        f"Their activity: {base}/activity/{user.pk}",
+        f"The chat: {base}/chats/{answer.session_id}",
+    ]
 
 
 def _step(step: timeline.Step) -> str:

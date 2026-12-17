@@ -6,9 +6,11 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import User
+from django.core import mail
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from activity import post_question, timeline
+from activity import post_question, tasks, timeline
 from activity.models import PostAnswer, Row
 from chat.models import Message, Session
 from jobs.models import Job
@@ -252,3 +254,79 @@ def test_mail_is_due_for_a_sent_why_or_a_pick_ten_minutes_old() -> None:
     assert [one.job.number for one in post_question.due_to_mail(now)] == [1]
     later = now + timedelta(minutes=10)
     assert [one.job.number for one in post_question.due_to_mail(later)] == [1, 2]
+
+
+@pytest.fixture
+def staff_inbox(settings: Settings) -> None:
+    settings.PUBLIC_APP_URL = "https://app.example.com"
+    settings.ACTIVITY_ALERTS = True
+    User.objects.create_user(
+        username="founder@example.com", email="founder@example.com", is_staff=True
+    )
+
+
+def mailed(minutes: float) -> list[mail.EmailMessage]:
+    """Runs the minute task at `minutes`; the Post question emails it sent."""
+    before = len(mail.outbox)
+    tasks.mail_staff_about_shops(now=at(minutes))
+    return [one for one in mail.outbox[before:] if "would post" in one.subject]
+
+
+def answered(
+    owner: User, session: Session, ad: int, answer: str, minutes: float, why: str | None = None
+) -> None:
+    post_question.save(owner, session, ad, answer, why)
+    PostAnswer.objects.filter(job__session=session, job__number=ad).update(
+        answered_at=at(minutes), why_sent_at=at(minutes) if why is not None else None
+    )
+
+
+@pytest.mark.usefixtures("staff_inbox")
+def test_staff_get_one_email_per_ad_when_the_why_is_sent() -> None:
+    mailed(0)  # The first run, before anything was answered.
+    owner = shop()
+    session = chat(owner, 2)
+    finished(session, 20, number=1, picked=10)
+    finished(session, 21, number=2, picked=11)
+    answered(owner, session, 1, "not_yet", 40, why="The music is too loud.")
+    answered(owner, session, 2, "yes", 41, why="")
+
+    sent = mailed(42)
+
+    assert [one.subject for one in sent] == [
+        "shop@example.com would post ad 1: Not yet",
+        "shop@example.com would post ad 2: Yes",
+    ]
+    assert "The music is too loud." in sent[0].body
+    assert "Dec 10, 12:40:00 UTC" in sent[0].body
+    assert f"https://app.example.com/activity/{owner.pk}" in sent[0].body
+    assert f"https://app.example.com/chats/{session.pk}" in sent[0].body
+    assert "They wrote nothing" in sent[1].body
+    assert mailed(43) == []
+
+
+@pytest.mark.usefixtures("staff_inbox")
+def test_a_pick_with_no_send_is_mailed_ten_minutes_later_and_a_close_never() -> None:
+    mailed(0)
+    owner = shop()
+    session = chat(owner, 2)
+    finished(session, 20, number=1, picked=10)
+    finished(session, 21, number=2, picked=11)
+    answered(owner, session, 1, "yes", 40)
+    answered(owner, session, 2, "closed", 40)
+
+    assert mailed(49) == []
+    sent = mailed(50)
+    assert [one.subject for one in sent] == ["shop@example.com would post ad 1: Yes"]
+    assert mailed(60) == []
+
+
+@pytest.mark.usefixtures("staff_inbox")
+def test_answers_already_past_on_the_first_run_are_not_mailed() -> None:
+    owner = shop()
+    session = chat(owner, 2)
+    finished(session, 20, number=1, picked=10)
+    answered(owner, session, 1, "yes", 40, why="Good.")
+
+    assert mailed(41) == []
+    assert mailed(42) == []
