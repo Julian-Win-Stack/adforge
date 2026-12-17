@@ -216,6 +216,9 @@ STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 # refused before anything is paid (#1630, ADR 0033). On unless TINY_FILM_BLOCK=0; the size fact
 # in the starting picture's answer is told either way.
 TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
+# Real photos cut out of the page's graphics (jobs.graphic_cuts, spec #1806 Piece 5). On
+# unless GRAPHIC_CUTS=0.
+GRAPHIC_CUTS = os.environ.get("GRAPHIC_CUTS", "1").strip() != "0"
 
 # A real product pasted into a drawn picture is relit once to the picture's light by a picture
 # model at fal (jobs/paste_relight.py, spec #1640 part 6). On unless RELIGHT=0; with it off, or

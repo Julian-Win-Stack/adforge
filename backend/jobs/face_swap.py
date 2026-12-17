@@ -34,6 +34,7 @@ from .checked_pictures import made_and_checked, tried_before
 from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
+    GraphicCut,
     LibraryEntry,
     OwnerPhoto,
     PagePhoto,
@@ -230,7 +231,7 @@ def _photo_with_a_face(job: Job, item: LibraryEntry) -> str | None:
     """What kind of photo `item` is (PAGE_PHOTO or OWNER_PHOTO) when it is a photo whose
     product photo shows a stranger's face, or a true crop of one; None for any other item."""
     match item.source:
-        case TrueCrop(of=of):
+        case TrueCrop(of=of) | GraphicCut(of=of):
             row = job.product.library.filter(number=of).first()
             return None if row is None else _photo_with_a_face(job, entry(row))
         case PagePhoto(photo=position):

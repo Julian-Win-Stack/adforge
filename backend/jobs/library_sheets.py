@@ -26,6 +26,7 @@ from . import notices, picker_grids, product_options
 from .clip_judge import MOST_PICTURES
 from .library import (
     FaceSwapped,
+    GraphicCut,
     LibraryEntry,
     LookFrame,
     OwnerPhoto,
@@ -375,7 +376,13 @@ def photo_positions(job: Job) -> dict[int, int]:
                     ),
                     None,
                 )
-            case ProductOnly(of=of) | TrueCrop(of=of) | Recoloured(of=of) | FaceSwapped(of=of):
+            case (
+                ProductOnly(of=of)
+                | TrueCrop(of=of)
+                | Recoloured(of=of)
+                | FaceSwapped(of=of)
+                | GraphicCut(of=of)
+            ):
                 position = by_number.get(of)
         if position is not None:
             by_number[item.number] = position
