@@ -428,6 +428,14 @@ ASKED_CHANGE_TRY_LIMIT = int(os.environ.get("ASKED_CHANGE_TRY_LIMIT", "3"))
 # A page video longer than this many seconds is not watched, and the owner is told which
 # (requirement 23, Julian Oct 27 2026 04:28: "ok. 3 min"). Length is the only cut: no byte cap.
 WATCH_VIDEO_MOST_SECONDS = 180
+# A video on the product's page is watched whole up to this many seconds, past
+# WATCH_VIDEO_MOST_SECONDS at LONG_VIDEO_STILLS_PER_SECOND; a longer one is left out (spec
+# #1806 Piece 2, Julian Dec 17 2026: 20 minutes). An owner's video keeps the 3-minute rule.
+WATCH_PAGE_VIDEO_MOST_SECONDS = 1_200
+LONG_VIDEO_STILLS_PER_SECOND = 1
+# The outside download service for a page's YouTube video (jobs.video_fallback); empty turns
+# it off, and a YouTube video is kept as its link.
+APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
 WATCH_VIDEO_CONCURRENCY = 2
 # The planner sees the library on sheets of this many pictures across and down, each numbered
 # and labelled under it (#210 point 9): 2 puts 4 on a sheet, so its 50 pictures hold 200.
