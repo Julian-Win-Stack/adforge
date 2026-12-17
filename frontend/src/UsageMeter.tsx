@@ -57,7 +57,7 @@ export function pricingCountLine(limit: FreeAdsLimit): string {
 export function UsageMeter({ limit, onPricing }: { limit: FreeAdsLimit; onPricing: () => void }) {
   const meter = meterOf(limit);
   return (
-    <div className="usage-meter">
+    <div className="usage-meter" data-area="Usage meter">
       <div className="usage-meter-head">
         <span className="usage-meter-count" role="status">
           {meter.text}
@@ -149,6 +149,7 @@ export function PricingWindow({
             termsUrl={offer.terms_url}
             onPress={() => void press(offer.kind)}
             busy={busy}
+            seenAs="meter"
           />
         )}
         {problem && <p className="limit-stop-problem pricing-window-problem">{problem}</p>}

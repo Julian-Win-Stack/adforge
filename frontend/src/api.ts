@@ -436,6 +436,29 @@ export function onSignedOut(listener: () => void): () => void {
   return () => signedOutListeners.delete(listener);
 }
 
+const failedCallListeners = new Set<
+  (method: string, url: string, response: Response | null) => void
+>();
+
+/** Calls `listener` for each call that answers 400 or more (with the answer), or that gets
+ * no answer at all (null). Returns a way to stop listening. */
+export function onCallFailed(
+  listener: (method: string, url: string, response: Response | null) => void,
+): () => void {
+  failedCallListeners.add(listener);
+  return () => failedCallListeners.delete(listener);
+}
+
+function callFailed(method: string, url: string, response: Response | null) {
+  failedCallListeners.forEach((listener) => {
+    try {
+      listener(method, url, response);
+    } catch {
+      // A listener never breaks the call.
+    }
+  });
+}
+
 /** The CSRF token Django put in the `csrftoken` cookie, or null before it has. */
 function csrfToken(): string | null {
   for (const part of document.cookie.split(";")) {
@@ -448,13 +471,21 @@ function csrfToken(): string | null {
 /** Every call to the server goes through here: a call that changes something carries the
  * CSRF token, and a 401 tells the page the person is signed out. */
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
-  const token = UNSAFE.has((init?.method ?? "GET").toUpperCase()) ? csrfToken() : null;
+  const method = (init?.method ?? "GET").toUpperCase();
+  const token = UNSAFE.has(method) ? csrfToken() : null;
   const send = () =>
     token === null
       ? fetch(url, init)
       : fetch(url, { ...init, headers: withHeader(init?.headers, "X-CSRFToken", token) });
-  // A send or an upload holds off the reload after a deploy until it is done (newVersion.ts).
-  const response = init?.body != null ? await whileSending(send) : await send();
+  let response: Response;
+  try {
+    // A send or an upload holds off the reload after a deploy until it is done (newVersion.ts).
+    response = init?.body != null ? await whileSending(send) : await send();
+  } catch (error) {
+    callFailed(method, url, null);
+    throw error;
+  }
+  if (response.status >= 400) callFailed(method, url, response);
   if (response.status === 401) signedOutListeners.forEach((listener) => listener());
   return response;
 }
@@ -496,7 +527,14 @@ async function uploadForm(
       request.onerror = request.onabort = request.ontimeout = () => reject(new UploadStopped());
       request.send(form);
     });
-  const response = await whileSending(send);
+  let response: Response;
+  try {
+    response = await whileSending(send);
+  } catch (error) {
+    callFailed("POST", url, null);
+    throw error;
+  }
+  if (response.status >= 400) callFailed("POST", url, response);
   if (response.status === 401) signedOutListeners.forEach((listener) => listener());
   return response;
 }
@@ -513,7 +551,17 @@ function withHeader(headers: HeadersInit | undefined, name: string, value: strin
 
 /** Who is signed in, and what the account may still start under the free ad limit (null,
  * or absent from older servers, when it isn't limited). */
-export type Account = { email: string; is_staff: boolean; ad_limit?: FreeAdsLimit | null };
+export type Account = {
+  email: string;
+  is_staff: boolean;
+  ad_limit?: FreeAdsLimit | null;
+  /** The page records what this account does (spec #1766): never for staff. */
+  records_activity?: boolean;
+  /** Screen replay through PostHog (ticket #1772): only for a recorded shop on a machine with
+   * a PostHog key. `host` is where the library's calls go, `ui` where replays are watched,
+   * `id` the account's id. */
+  replay?: { key: string; host: string; ui: string; id: string };
+};
 
 /** The account as the server sent it, its limit read as a chat's is. */
 async function accountOf(response: Response): Promise<Account> {
@@ -1738,4 +1786,27 @@ export async function changeStaffStatus(
 export async function removeStaffStatus(id: number): Promise<void> {
   const response = await apiFetch(`/api/staff-statuses/${id}/`, { method: "DELETE" });
   if (!response.ok) await refused(response);
+}
+
+/** An ad of the chat still to be asked “Would you post this ad?” (ticket #1774), and whether
+ * a recorded play of its finished video already reached half. */
+export type PostQuestionAd = { ad: number; watched: boolean };
+export type PostAnswerPick = "yes" | "not_yet";
+
+/** The chat's ads still to be asked about for its signed-in owner; none for anyone else. */
+export async function readPostQuestion(sessionId: string): Promise<PostQuestionAd[]> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/post-question/`);
+  const said = await readJson<{ ads?: PostQuestionAd[] }>(response);
+  return Array.isArray(said?.ads) ? said.ads : [];
+}
+
+/** Saves a pick (no `why`), a Send (`why`, blank allowed) or a close. Only staff read it. */
+export async function answerPostQuestion(
+  sessionId: string,
+  ad: number,
+  answer: PostAnswerPick | "closed",
+  why?: string,
+): Promise<void> {
+  const body = why === undefined ? { ad, answer } : { ad, answer, why };
+  await apiFetch(`/api/sessions/${sessionId}/post-question/`, jsonRequest("POST", body));
 }

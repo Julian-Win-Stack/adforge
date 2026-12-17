@@ -16,6 +16,8 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from accounts.auth import signed_in
+from activity import recording
+from activity.models import Row
 from adforge import file_store
 
 from .models import Attachment, Message, SharedVideo, sessions_visible_to
@@ -66,7 +68,7 @@ def share(request: Request, session_id: str, seq: int, position: int) -> Respons
 def _working(token: str) -> SharedVideo:
     """The link's record while it works: not stopped, and its chat not hidden."""
     return get_object_or_404(
-        SharedVideo.objects.select_related("attachment"),
+        SharedVideo.objects.select_related("attachment__message"),
         token=token,
         stopped_at__isnull=True,
         attachment__message__session__deleted_at__isnull=True,
@@ -77,8 +79,15 @@ def _working(token: str) -> SharedVideo:
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def shared(request: Request, token: str) -> Response:
-    """What the watch page needs, with no sign-in: where the video is, and nothing else."""
-    _working(token)
+    """What the watch page needs, with no sign-in: where the video is, and nothing else.
+    It is the page's one call, so it is also where an open of the link is recorded."""
+    link = _working(token)
+    if not recording.viewer_is_staff(request._request):
+        recording.record(
+            Row.Kind.SHARED_OPENED,
+            shared_video=link,
+            user_agent=request.headers.get("User-Agent", ""),
+        )
     return Response({"video": video_address(token)})
 
 

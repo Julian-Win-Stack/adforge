@@ -1,6 +1,7 @@
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { CheckIcon } from "./icons";
 import { offerRow } from "./offerText";
+import { offerSeen } from "./pageSeen";
 
 /** The founding offer as a shop sees it (spec #1544): the first line as its headline, each
  * other line as a ticked row (a bold lead over a quieter detail, split at "|"), the quiet
@@ -16,6 +17,7 @@ export function OfferBox({
   termsUrl,
   onPress,
   busy = false,
+  seenAs,
 }: {
   lines: string[];
   note?: string;
@@ -26,11 +28,29 @@ export function OfferBox({
   /** What the button does; the Offer page's preview leaves it out. */
   onPress?: () => void;
   busy?: boolean;
+  /** Where a shop sees this box, reported once it is half on screen (spec #1766); the Offer
+   * page's preview leaves it out. */
+  seenAs?: "stop" | "meter";
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = box.current;
+    if (!seenAs || !element || typeof IntersectionObserver === "undefined") return;
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
+          offerSeen(seenAs);
+        }
+      },
+      { threshold: 0.5 },
+    );
+    watcher.observe(element);
+    return () => watcher.disconnect();
+  }, [seenAs]);
   const [headline, ...rest] = lines;
   const pieces = smallPrint.split("{terms}");
   return (
-    <div className="offer-box">
+    <div ref={box} className="offer-box" data-area="Offer box">
       {headline && <h3 className="offer-box-headline">{headline}</h3>}
       {rest.length > 0 && (
         <ul className="offer-box-rows">

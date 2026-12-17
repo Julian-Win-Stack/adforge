@@ -618,7 +618,7 @@ export function PlanCardView({
   }
 
   return (
-    <div className="plan-card" data-plan-card={card.id}>
+    <div className="plan-card" data-plan-card={card.id} data-area="Ideas card">
       {card.opening && <AgentProse text={card.opening} />}
       {folded && (
         <p

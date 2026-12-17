@@ -136,6 +136,7 @@ export function Menu({
       ref={menu}
       role="menu"
       aria-label={submenu ? submenu.label : label}
+      data-area="Menu"
       className="menu"
       style={place ? { top: place.top, left: place.left } : { visibility: "hidden" }}
       onKeyDown={keys}

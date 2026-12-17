@@ -1,0 +1,12 @@
+from django.urls import path
+
+from . import api
+
+urlpatterns = [
+    path("seen/", api.Seen.as_view()),
+    path("shared/<str:token>/seen/", api.SharedSeen.as_view()),
+    path("sessions/<uuid:session_id>/post-question/", api.PostQuestion.as_view()),
+    path("activity/", api.Everyone.as_view()),
+    path("activity/links/", api.Links.as_view()),
+    path("activity/<int:user_id>/", api.PersonTimeline.as_view()),
+]

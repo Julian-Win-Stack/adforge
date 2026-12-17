@@ -273,6 +273,7 @@ export function MarkFixPanel({
     <dialog
       ref={dialog}
       className="mark-fix-dialog"
+      data-area="Mark a fix panel"
       aria-labelledby={labelId}
       aria-modal="true"
       onCancel={(event) => {

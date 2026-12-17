@@ -1,0 +1,111 @@
+// Staff's Activity page (spec #1766, "Read API"): who did what in the app, and when.
+import { ApiError, apiFetch } from "./api";
+
+/** One of the twelve main steps, in the order the server gives them. */
+export type ActivityStep = {
+  key: string;
+  label: string;
+  at: string | null;
+  took_seconds: number | null;
+  /** False when the step has no time and may have happened before recording began. */
+  known: boolean;
+};
+
+export type ActivityPerson = {
+  id: number;
+  email: string;
+  joined_at: string;
+  joined_by: string | null;
+  last_seen_at: string | null;
+  on_now: boolean;
+  device: string | null;
+  visits: number;
+  days: number;
+  chats: number;
+  ads_finished: number;
+  steps: ActivityStep[];
+  stopped_at: string | null;
+};
+
+export type ActivityList = {
+  recorded_from: string;
+  people: ActivityPerson[];
+  not_confirmed: { email: string; at: string }[];
+};
+
+export type ActivityRow = {
+  at: string;
+  kind: string;
+  by: "owner" | "app" | "staff" | "visitor";
+  label: string;
+  text: string | null;
+  session: { id: string; name: string; hidden: boolean } | null;
+  details: Record<string, unknown>;
+  gap: { seconds: number; on_page_seconds: number | null } | null;
+};
+
+export type PersonActivity = {
+  person: ActivityPerson;
+  more: boolean;
+  rows: ActivityRow[];
+};
+
+export type SignUpLinkActivity = {
+  kind: string;
+  email: string | null;
+  made_at: string;
+  working: boolean;
+  opens: number;
+  last_opened_at: string | null;
+  accounts_made: number;
+  opened: { at: string; device: string; browser: string }[];
+};
+
+export type SharedVideoActivity = {
+  session: { id: string; name: string };
+  owner_email: string;
+  made_by_email: string;
+  video: string;
+  made_at: string;
+  stopped_at: string | null;
+  link: string;
+  opens: number;
+  plays: number;
+  furthest: number | null;
+  length: number | null;
+  downloads: number;
+  last_opened_at: string | null;
+  seen: { at: string; kind: string; device: string; browser: string }[];
+};
+
+export type ActivityLinks = {
+  sign_up_links: SignUpLinkActivity[];
+  shared_videos: SharedVideoActivity[];
+};
+
+async function answer<T>(response: Response): Promise<T> {
+  if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
+  return (await response.json()) as T;
+}
+
+/** Every account that is not staff, with its steps. */
+export async function listActivity(): Promise<ActivityList> {
+  return answer<ActivityList>(await apiFetch("/api/activity/"));
+}
+
+/** One person's rows, oldest first: the newest `limit` older than `before` (default now). */
+export async function personActivity(
+  id: number,
+  page: { before?: string; limit?: number } = {},
+): Promise<PersonActivity> {
+  const query = new URLSearchParams();
+  if (page.before) query.set("before", page.before);
+  if (page.limit) query.set("limit", String(page.limit));
+  const asked = query.size > 0 ? `?${query.toString()}` : "";
+  return answer<PersonActivity>(await apiFetch(`/api/activity/${id}/${asked}`));
+}
+
+/** Sign-up links and shared videos, with their opens. */
+export async function activityLinks(): Promise<ActivityLinks> {
+  return answer<ActivityLinks>(await apiFetch("/api/activity/links/"));
+}

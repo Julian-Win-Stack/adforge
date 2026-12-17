@@ -5093,6 +5093,113 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-top: -6px;
 }
 
+/* “Would you post this ad?” under a shop's first ads' videos (ticket #1774). */
+.post-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+}
+
+.post-question-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.post-question-head h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+.post-question-close {
+  flex: none;
+  margin: -4px -6px -4px 0;
+}
+
+.post-question-choices {
+  display: flex;
+  gap: 8px;
+  --tap-room-x: 4px;
+}
+
+.post-question-choice {
+  padding: 6px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+}
+
+.post-question-choice:hover {
+  background: var(--surface-3);
+}
+
+/* The chosen answer's ground and edge (docs/app-style.md, rule 5). */
+.post-question-choice[aria-pressed="true"] {
+  background: var(--accent-tint);
+  border-color: var(--accent-tint-edge);
+}
+
+.post-question-why {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.post-question-quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.post-question-thanks {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.post-question-text {
+  width: 100%;
+  min-height: 52px;
+  max-height: 200px;
+  padding: 7px 9px;
+  resize: vertical;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  line-height: 1.4;
+}
+
+.post-question-text:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.post-question-send {
+  align-self: flex-end;
+  padding: 6px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.post-question-send:hover {
+  background: var(--main-button-hover);
+}
+
 .results-panel-hint {
   margin: 0;
   color: var(--text-3);
@@ -7243,6 +7350,386 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   flex-shrink: 0;
 }
 
+/* Staff's Activity page (spec #1766): the people with their steps, one person's timeline
+   beside them, and the links. On a narrow screen the picked person takes the list's place. */
+.activity-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1180px, 100%);
+  height: min(88vh, 900px);
+}
+
+.activity-tabs,
+.activity-filter {
+  display: flex;
+  gap: 4px;
+}
+
+.activity-tabs {
+  margin-bottom: 10px;
+}
+
+.activity-tab,
+.activity-filter-choice {
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 550;
+}
+
+.activity-tab:hover,
+.activity-filter-choice:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.activity-tab[aria-selected="true"],
+.activity-filter-choice[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.activity-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+}
+
+.activity-body[data-picked="true"] {
+  grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
+}
+
+.activity-people,
+.activity-rows,
+.activity-links {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.activity-quiet {
+  margin: 0 0 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.activity-error {
+  margin: 8px 0 0;
+  color: var(--warn);
+  font-size: var(--font-size-13);
+}
+
+.activity-people-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-person {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 8px;
+  border-top: 1px solid var(--border);
+  border-radius: var(--radius-8);
+  text-align: left;
+}
+
+.activity-person:hover,
+.activity-person[aria-current="true"] {
+  background: var(--surface-2);
+}
+
+.activity-person-line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.activity-email {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-on-now {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 5px;
+  align-items: center;
+  color: var(--ok);
+  font-size: var(--font-size-12);
+}
+
+.activity-on-now-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.activity-person-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.activity-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-step {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-6);
+  font-size: var(--font-size-12);
+  line-height: 1.2;
+}
+
+.activity-step[data-state="reached"] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.activity-step[data-state="unreached"],
+.activity-step[data-state="unknown"] {
+  color: var(--text-3);
+}
+
+.activity-step-took {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Where the person stopped: the last step they reached. */
+.activity-step[data-stopped="true"] {
+  border-color: var(--accent-tint-edge);
+}
+
+.activity-waiting h3,
+.activity-links h3,
+.activity-timeline-email {
+  margin: 16px 0 6px;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+.activity-timeline-email {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-waiting ul,
+.activity-unfolded ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.activity-waiting li {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.activity-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+}
+
+.activity-timeline-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.activity-back {
+  display: none;
+  align-self: flex-start;
+}
+
+.activity-earlier {
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.activity-row-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-day h4 {
+  margin: 14px 0 4px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.activity-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 5px 0;
+  color: var(--text);
+  font-size: var(--font-size-13);
+}
+
+.activity-row[data-by="app"],
+.activity-row[data-by="staff"] {
+  color: var(--text-2);
+}
+
+.activity-row[data-warn="true"] {
+  color: var(--warn);
+}
+
+.activity-row-time,
+.activity-row-gap {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.activity-row-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-row-text {
+  color: var(--text-2);
+}
+
+.activity-row-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--font-size-12);
+}
+
+.activity-row-links a,
+.activity-table a {
+  color: var(--accent-text);
+}
+
+.activity-gap {
+  margin: 4px 0 4px 94px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.activity-table-scroll {
+  overflow-x: auto;
+}
+
+.activity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-13);
+}
+
+.activity-table th {
+  padding: 6px 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.activity-table td {
+  padding: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.activity-table-row {
+  cursor: pointer;
+}
+
+.activity-table-row:hover td {
+  background: var(--surface-2);
+}
+
+.activity-unfold {
+  min-height: 28px;
+  color: var(--text);
+  font-weight: 550;
+  text-align: left;
+}
+
+.activity-unfolded td {
+  padding: 4px 8px 12px 24px;
+  border-top: 0;
+  white-space: normal;
+}
+
+@media (max-width: 720px) {
+  .activity-dialog {
+    height: 100%;
+  }
+
+  .activity-body[data-picked="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .activity-body[data-picked="true"] .activity-people {
+    display: none;
+  }
+
+  .activity-timeline {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .activity-back {
+    display: inline-block;
+  }
+
+  .activity-row {
+    grid-template-columns: 76px minmax(0, 1fr) auto;
+  }
+
+  .activity-gap {
+    margin-left: 86px;
+  }
+}
+
 /* ---------- Founding offer (spec #1544) ---------- */
 
 /* The offer as a shop sees it: a headline, its lines, the main button and one quiet line
@@ -7765,6 +8252,16 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
      today, but narrow ones (many ads, many short scenes) stop at their neighbours too. */
   .results-panel-tabs {
     --tap-room-x: 1px;
+  }
+
+  /* Activity's tabs and filter choices sit 4px apart, a row's links 12px. */
+  .activity-tabs,
+  .activity-filter {
+    --tap-room-x: 2px;
+  }
+
+  .activity-row-links {
+    --tap-room-x: 6px;
   }
 
   /* The fix status, the notes icon and Your ads sit 8px apart. */

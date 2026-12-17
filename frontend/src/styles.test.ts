@@ -57,6 +57,7 @@ const circles = new Set([
   ".ideas-wait-tick", // a finished step
   ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".offer-box-tick", // a row of the founding offer
+  ".activity-on-now-dot", // someone on the app now, on staff's Activity page
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes
@@ -97,6 +98,7 @@ const brandMarks = new Set([
   ".session-item.active .session-open::before",
   ".new-session svg",
   '.plan-card-row[data-picked="true"]',
+  '.post-question-choice[aria-pressed="true"]', // a picked answer under “Would you post this ad?”
   '.plan-card-row[data-picked="true"] .plan-card-tick',
   ".plan-card-pick",
   ".latest-versions-new", // the New mark on a changed ad in the Latest versions box
@@ -136,6 +138,9 @@ const brandMarks = new Set([
   ".marked-fix-time", // the scene and time on a sent fix
   ".usage-meter-link", // See pricing on the free-ads meter
   ".usage-meter-fill", // the free-ads meter's bar
+  '.activity-step[data-stopped="true"]', // where a person stopped, on staff's Activity page
+  ".activity-row-links a", // links on staff's Activity page
+  ".activity-table a",
   ".plan-card-shots-toggle.plan-card-make-too", // the words of Make this idea too on an answered Ideas card
   ".plan-card-summary-more", // the count of ideas still to make on a folded Ideas card
 ]);

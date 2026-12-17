@@ -43,6 +43,7 @@ import { IdeasWaitSteps } from "./IdeasWaitSteps";
 import { PlanCardWriting } from "./PlanCardWriting";
 import { useIdeasWait } from "./ideasWait";
 import type { OwnerWait } from "./ownerWait";
+import { usePostQuestion } from "./postQuestion";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { QUESTION_SHOWN, cardArrivalTop, nextFollowing, questionTop } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
@@ -788,6 +789,14 @@ export function Chat({
     panelAds.find(({ ad }) => ad === chosenAd) ??
     panelAds.find(({ ad }) => ad === lastFinished) ??
     panelAds.at(-1);
+  const postQuestion = usePostQuestion({
+    sessionId,
+    asks: !staff && !someoneElses,
+    videos: new Map(
+      [...videos].map(([ad, made]) => [ad, made.map((one) => one.attachment.url)] as const),
+    ),
+    shown: adsOpen && shownAd ? shownAd.ad : null,
+  });
   const panelId = `results-panel-${sessionId ?? "new"}`;
   const notesPanelId = `notes-panel-${sessionId ?? "new"}`;
   /** A small picture of an ad: its first scene as it is in the ad. */
@@ -951,7 +960,7 @@ export function Chat({
   };
 
   const chat = (
-    <section className="chat">
+    <section className="chat" data-area="Chat">
       <header className="chat-top">
         {!sidebarOpen && (
           <button className="icon-button tap-area" onClick={onShowSidebar} aria-label="Show chats">
@@ -1172,6 +1181,7 @@ export function Chat({
             ask={sceneAsk}
             earlier={earlierAsk}
             onMarkFix={openMarkFix}
+            postQuestion={postQuestion}
           />
         )}
         {notesShown && notesOpen && (

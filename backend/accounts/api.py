@@ -25,6 +25,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
+from activity import recording
+from activity.models import Row
 from chat.models import Session
 
 from . import ad_limit, emails, founding_offer, payments
@@ -40,11 +42,25 @@ EMAIL_TAKEN = "That email already has an account. Sign in instead."
 def _account(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
     """Who is signed in, and the account's free ad limit (null when it has none)."""
     limit = ad_limit.for_account(user) if isinstance(user, User) else None
-    return {
+    records = recording.records(user)
+    account: dict[str, object] = {
         "email": getattr(user, "email", ""),
         "is_staff": getattr(user, "is_staff", False),
         "ad_limit": None if limit is None else limit.as_json(),
+        # Whether the page reports what this account does (spec #1766).
+        "records_activity": records,
     }
+    # Screen replay (ticket #1772): only for an account that is recorded, on a machine with a
+    # PostHog key. The page sends PostHog's calls to /relay, which Caddy passes on, and builds
+    # replay addresses on REPLAY_SITE; the person is known to PostHog by account id.
+    if records and settings.POSTHOG_KEY:
+        account["replay"] = {
+            "key": settings.POSTHOG_KEY,
+            "host": "/relay",
+            "ui": settings.REPLAY_SITE,
+            "id": str(user.pk),
+        }
+    return account
 
 
 def _check_csrf(request: Request) -> None:
@@ -245,6 +261,13 @@ class InviteByToken(ThrottlePostsOnly, APIView):
 
     def get(self, request: Request, token: str) -> Response:
         invite = _open_invite(token)
+        # The invite or sign-up page's first call: the link was opened.
+        if not recording.viewer_is_staff(request._request):
+            recording.record(
+                Row.Kind.LINK_OPENED,
+                sign_up_link=invite,
+                user_agent=request.headers.get("User-Agent", ""),
+            )
         return Response({"email": invite.email if isinstance(invite, Invite) else None})
 
     def post(self, request: Request, token: str) -> Response:
