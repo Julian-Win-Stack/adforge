@@ -12,7 +12,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import ad_limit
-from agents import free_ads
+from agents import free_ads, plan_card
 from chat.models import Session
 from gateway.fake import turn
 from jobs.models import Job
@@ -84,7 +84,9 @@ def test_an_owners_typed_idea_uses_their_last_ad(
     producer.told("Also make one of a gift for my sister.", _take(idea=OWNER_IDEA), "On it.")
 
     [taken] = results_of("take_owners_idea")
-    assert taken.endswith("from it now.")
+    direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
+    assert direction.endswith("from it now.\n\n")
+    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     assert _limit(api, session_id) == {**LIMIT_3, "left": 0, "free_left": 0}
     assert _counted() == 3
 
@@ -131,9 +133,11 @@ def test_typed_words_choosing_more_ideas_than_are_left_start_what_is_left_in_ord
 
     [taken] = results_of("take_owners_idea")
     assert taken.count(": I kept") == 2
-    last = taken.splitlines()[-1]
+    direction, _, guidance = taken.partition("\n\n" + plan_card.BEFORE_PLAN)
+    last = direction.splitlines()[-1]
     assert last.startswith("Idea 3 ")
     assert free_ads.NONE_LEFT in last
+    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     assert Job.with_dropped.filter(session_id=session_id).count() == 3
     assert _counted() == 3
     assert len(_stop_notices(api, session_id)) == 1
