@@ -341,6 +341,15 @@ def _finished_ads_shown(owners: Q) -> list[_Shown]:
     return [_Shown(*one) for one in found]
 
 
+def first_ads_shown(owners: Iterable[int]) -> dict[int, tuple[uuid.UUID, datetime]]:
+    """Each owner's first finished ad shown in a chat: the chat and when. One query."""
+    first: dict[int, tuple[uuid.UUID, datetime]] = {}
+    for shown in _finished_ads_shown(Q(message__session__owner__in=list(owners))):
+        if shown.owner not in first or shown.at < first[shown.owner][1]:
+            first[shown.owner] = (shown.session, shown.at)
+    return first
+
+
 def everyone(*, now: datetime | None = None) -> dict[str, Any]:
     """GET /api/activity/: every shop with its steps, live ones first, then newest seen;
     and the sign-ups whose email is not confirmed yet."""
