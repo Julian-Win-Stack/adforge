@@ -1455,22 +1455,184 @@ def test_when_the_direct_api_fails_too_the_bedrock_overload_stops_the_turn(
     assert not busy
 
 
-def test_another_bedrock_error_does_not_go_to_the_direct_api(
+def bedrock_refuses(status: int, message: str) -> Callable[[httpx2.Request], httpx2.Response]:
+    def send(sent: httpx2.Request) -> httpx2.Response:
+        kind = "request_too_large" if status == 413 else "invalid_request_error"
+        return httpx2.Response(
+            status, json={"type": "error", "error": {"type": kind, "message": message}}
+        )
+
+    return send
+
+
+def test_a_chat_that_keeps_to_bedrock_does_not_take_another_bedrock_error_direct(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    direct: list[httpx2.Request] = []
+    both_routes(monkeypatch, settings, bedrock_refuses(400, "No"), direct.append)  # type: ignore[arg-type]
+
+    # A staff chat is told only of overload, and never given on_bedrock_failed.
+    with pytest.raises(ModelRequestFailed, match="No"):
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=print))
+
+    assert not direct
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (400, "Access to Anthropic models is not allowed for this account."),
+        (413, "Request size exceeds the limit"),
+    ],
+)
+def test_a_users_turn_bedrock_fails_goes_to_the_direct_api_the_same(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, status: int, message: str
+) -> None:
+    on_bedrock: list[httpx2.Request] = []
+    direct: list[httpx2.Request] = []
+    failed: list[str] = []
+    busy: list[str] = []
+
+    def to_bedrock(sent: httpx2.Request) -> httpx2.Response:
+        on_bedrock.append(sent)
+        return bedrock_refuses(status, message)(sent)
+
+    both_routes(monkeypatch, settings, to_bedrock, answered("Direct.", direct))
+
+    reply = AnthropicProvider().take_turn(
+        replace(request([]), on_bedrock_busy=busy.append, on_bedrock_failed=failed.append)
+    )
+
+    assert reply.turn.says == "Direct."
+    assert len(on_bedrock) == 1 and len(direct) == 1 and not busy
+    assert len(failed) == 1 and message in failed[0]
+    assert (
+        json.loads(direct[0].content)["messages"] == json.loads(on_bedrock[0].content)["messages"]
+    )
+
+
+def test_a_users_turn_bedrock_fails_skips_the_other_bedrock_doors(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    global_door: list[httpx2.Request] = []
+    direct: list[httpx2.Request] = []
+    failed: list[str] = []
+    every_route(
+        monkeypatch,
+        settings,
+        bedrock_refuses(400, "Access to Anthropic models is not allowed"),
+        answered("Global.", global_door),
+        answered("Direct.", direct),
+    )
+
+    reply = AnthropicProvider().take_turn(
+        replace(request([]), on_bedrock_busy=print, on_bedrock_failed=failed.append)
+    )
+
+    assert reply.turn.says == "Direct."
+    assert not global_door and len(direct) == 1 and len(failed) == 1
+
+
+def test_when_the_direct_api_fails_too_the_bedrock_failure_stops_the_turn(
     monkeypatch: pytest.MonkeyPatch, settings: Settings
 ) -> None:
     direct: list[httpx2.Request] = []
 
     def refused(sent: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            400, json={"type": "error", "error": {"type": "invalid_request_error", "message": "No"}}
-        )
+        direct.append(sent)
+        return bedrock_refuses(400, "Cap")(sent)
 
-    both_routes(monkeypatch, settings, refused, direct.append)  # type: ignore[arg-type]
+    both_routes(monkeypatch, settings, bedrock_refuses(400, "Access not allowed"), refused)
+    failed: list[str] = []
+
+    with pytest.raises(ModelRequestFailed, match="Access not allowed"):
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_failed=failed.append))
+
+    # Not moved: its retries try Bedrock again, as if there were no direct route.
+    assert direct and not failed
+
+
+@pytest.mark.parametrize("why", ["no direct key", "switched off"])
+def test_without_the_direct_route_a_bedrock_failure_stops_the_turn_as_before(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, why: str
+) -> None:
+    direct: list[httpx2.Request] = []
+    failed: list[str] = []
+    both_routes(monkeypatch, settings, bedrock_refuses(400, "No"), direct.append)  # type: ignore[arg-type]
+    if why == "no direct key":
+        settings.CLAUDE_API_KEY = ""
+    else:
+        settings.CLAUDE_FALLBACK_TO_DIRECT = False
 
     with pytest.raises(ModelRequestFailed, match="No"):
-        AnthropicProvider().take_turn(replace(request([]), on_bedrock_busy=print))
+        AnthropicProvider().take_turn(replace(request([]), on_bedrock_failed=failed.append))
 
-    assert not direct
+    assert not direct and not failed
+
+
+def routed_where(
+    settings: Settings, bedrock_raises: Exception
+) -> tuple[AnthropicProvider, list[str], Callable[[Any], str]]:
+    """A provider on Bedrock and the direct API, and a call that `bedrock_raises` on Bedrock
+    and answers "direct" on the direct API, noting each route it was asked on."""
+    settings.CLAUDE_BEDROCK_API_KEY = "bedrock-key"
+    settings.CLAUDE_API_KEY = "direct-key"
+    settings.CLAUDE_FALLBACK_TO_DIRECT = True
+    settings.CLAUDE_BEDROCK_DOORS = "regional"
+    asked: list[str] = []
+
+    def call(client: Any) -> str:
+        if isinstance(client, anthropic.AnthropicBedrockMantle):
+            asked.append("bedrock")
+            raise bedrock_raises
+        asked.append("direct")
+        return "direct"
+
+    return AnthropicProvider(), asked, call
+
+
+def a_bedrock_failure(kind: str) -> Exception:
+    sent = httpx2.Request("POST", "https://bedrock-mantle.us-east-1.api.aws/v1/messages")
+    if kind == "connection":
+        return anthropic.APIConnectionError(request=sent)
+    if kind == "timeout":
+        return anthropic.APITimeoutError(request=sent)
+    if kind == "transport":
+        return httpx2.ReadError("reset", request=sent)
+    if kind == "broken stream":
+        return OutsideServiceDown("The stream broke")
+    status = 500 if kind == "500" else 403
+    return anthropic.APIStatusError(kind, response=httpx2.Response(status, request=sent), body=None)
+
+
+@pytest.mark.parametrize(
+    "kind", ["connection", "timeout", "transport", "broken stream", "500", "403"]
+)
+def test_any_bedrock_api_failure_sends_a_users_call_direct(settings: Settings, kind: str) -> None:
+    provider, asked, call = routed_where(settings, a_bedrock_failure(kind))
+    failed: list[str] = []
+
+    reply = provider._routed(replace(request([]), on_bedrock_failed=failed.append), call)
+
+    assert reply == "direct"
+    assert asked == ["bedrock", "direct"] and len(failed) == 1
+
+
+def test_a_failure_of_claudes_own_answer_or_our_code_never_goes_direct(settings: Settings) -> None:
+    from gateway.anthropic_adapter import _UnreadableToolInput
+
+    for ours in (
+        _UnreadableToolInput("Unreadable", input_tokens=1, output_tokens=1),
+        UnusableReply("No summary", input_tokens=1, output_tokens=1),
+        ValueError("our own bug"),
+    ):
+        provider, asked, call = routed_where(settings, ours)
+        failed: list[str] = []
+
+        with pytest.raises(type(ours)):
+            provider._routed(replace(request([]), on_bedrock_failed=failed.append), call)
+
+        assert asked == ["bedrock"] and not failed
 
 
 def test_a_summary_bedrock_is_too_busy_for_goes_to_the_direct_api(

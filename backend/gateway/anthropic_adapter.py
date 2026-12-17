@@ -92,6 +92,9 @@ _TRANSIENT_API_ERRORS = (
     anthropic.RateLimitError,
     anthropic.InternalServerError,
 )
+# Failures of Bedrock itself, after the SDK's own retries: any API error, a broken stream,
+# or the connection under it. Not Claude's own answer (UnusableReply) and not our code.
+_BEDROCK_FAILURES = (anthropic.APIError, OutsideServiceDown, httpx2.TransportError)
 _TRANSIENT_ERROR_TYPES = ("overloaded_error", "api_error", "rate_limit_error")
 
 
@@ -164,10 +167,12 @@ class AnthropicProvider:
         """`call` on Bedrock's doors in order (CLAUDE_BEDROCK_DOORS), from the one the chat is
         on (`request.bedrock_door`), each next one asked when one is too busy; then on the
         direct API when the chat was moved there (`request.direct`) or every door is too busy
-        for it now, unless the chat keeps to Bedrock (no `request.on_bedrock_busy`). A chat
-        that keeps to Bedrock and waits out an overload (`request.on_overload_wait`) asks
-        every door again after growing waits. The request is the same on every route, its
-        pictures inside it; only the client and the model's name differ."""
+        for it now, unless the chat keeps to Bedrock (no `request.on_bedrock_busy`); or straight
+        there when the first door failed in any other way, for a chat that may go
+        (`request.on_bedrock_failed`). A chat that keeps to Bedrock and waits out an overload
+        (`request.on_overload_wait`) asks every door again after growing waits. The request is
+        the same on every route, its pictures inside it; only the client and the model's name
+        differ."""
         if not _on_bedrock():
             return call(self._sdk())
         falls_back = bool(settings.CLAUDE_FALLBACK_TO_DIRECT and settings.CLAUDE_API_KEY)
@@ -177,16 +182,33 @@ class AnthropicProvider:
             return self._on_doors(request, call)
         except _EveryDoorBusy as every:
             busy = every.busy
+        except _BEDROCK_FAILURES as error:
+            # Any other failure of Bedrock itself, on the first door: a user's chat goes
+            # straight to the direct API (Julian, Dec 17), the other doors not tried.
+            if not falls_back or request.on_bedrock_failed is None:
+                raise
+            return self._direct_instead(call, error, request.on_bedrock_failed, "failed")
         if not falls_back or request.on_bedrock_busy is None:
             return _waiting_out_overload(request, busy, lambda: self._on_doors(request, call))
-        logger.warning("Bedrock is too busy for Claude; asking the direct API: %s", busy)
+        return self._direct_instead(call, busy, request.on_bedrock_busy, "too busy")
+
+    def _direct_instead[Reply](
+        self,
+        call: Callable[[_Client], Reply],
+        bedrock_error: Exception,
+        tell: Callable[[str], None],
+        how: str,
+    ) -> Reply:
+        """`call` on the direct API after Bedrock was `how` (`bedrock_error`); told once it
+        answered. When it fails too, `bedrock_error` goes up and the chat stays on Bedrock, as
+        if there were no direct route."""
+        logger.warning("Bedrock %s for Claude; asking the direct API: %s", how, bedrock_error)
         try:
             reply = call(self._direct_sdk())
         except Exception:
-            # The chat stays on Bedrock, as if there were no direct route.
-            logger.warning("The direct API failed too after Bedrock was busy", exc_info=True)
-            raise busy from None
-        request.on_bedrock_busy(str(busy))
+            logger.warning("The direct API failed too after Bedrock %s", how, exc_info=True)
+            raise bedrock_error from None
+        tell(str(bedrock_error))
         return reply
 
     def _on_doors[Reply](self, request: TurnRequest, call: Callable[[_Client], Reply]) -> Reply:

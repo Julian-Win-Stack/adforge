@@ -380,6 +380,10 @@ class TurnRequest:
     # answered on the direct API.
     # None keeps the call on Bedrock however busy it is, as for staff chats.
     on_bedrock_busy: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+    # Claude only: told, with Bedrock's error, once a call Bedrock failed in any other way
+    # (refused, unreachable, broken; not Claude's own answer) was answered on the direct API.
+    # None keeps the call on Bedrock, as for staff chats (Julian, Dec 17).
+    on_bedrock_failed: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
     # Claude only, for a chat that keeps to Bedrock (staff): an overloaded Bedrock is waited
     # out, asked again with growing waits up to CLAUDE_OVERLOAD_WAIT_SECONDS. Told the seconds
     # waited and whether Bedrock answered. None gives up after the usual quick tries.
