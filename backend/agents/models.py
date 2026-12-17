@@ -64,6 +64,11 @@ class ToolCall(models.Model):
     arguments = models.JSONField(
         help_text="The tool's own arguments, without the agent's `why` or note for later."
     )
+    form_version = models.PositiveSmallIntegerField(
+        default=0,
+        db_default=0,
+        help_text="The form the agent saw, for reading older arguments on restart.",
+    )
     started_at = models.DateTimeField(
         null=True,
         blank=True,

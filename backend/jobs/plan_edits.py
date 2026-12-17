@@ -40,6 +40,8 @@ from .plan_checks import (
     CheckedPlan,
     check_plan,
     new_scene,
+    normalize_photo_this_way,
+    photo_this_way_problem,
     product_motion_warning,
     product_shot_problems,
     real_photo_first_problems,
@@ -53,6 +55,7 @@ from .plan_form import (
     ScenePlan,
     SceneWithPurpose,
     photo_showing_shot_saved,
+    restoring_archived_plan,
 )
 from .work import _estimated_scene_seconds, person_shown_for
 
@@ -122,6 +125,7 @@ def edit_form_scene(
     person: SavedPerson | None,
     voice: str | None,
     through: int | None = None,
+    saved_without_photo_this_way: bool = False,
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
@@ -131,6 +135,7 @@ def edit_form_scene(
         scene = scenes[index]
         fields: dict[str, Any] = {}
         warnings: list[str] = []
+        code_changes: list[str] = []
         old_plan = scene_plan(scene)
         changed_view = replacement is not None and _changed_product_view(old_plan, replacement)
         if replacement is not None or person is not None or voice is not None:
@@ -160,6 +165,29 @@ def edit_form_scene(
                         "draw_reason": old_plan.draw_reason,
                     }
                 )
+            keeps_photo_this_way = False
+            if (
+                isinstance(replacement, SceneWithPurpose)
+                and isinstance(old_plan, SceneWithPurpose)
+                and not changed_view
+                and old_plan.product_motion != "not shown"
+                and old_plan.owner_video is None
+                and replacement.photo_this_way is None
+            ):
+                keeps_photo_this_way = True
+                if old_plan.photo_this_way is not None:
+                    replacement = replacement.model_copy(
+                        update={"photo_this_way": old_plan.photo_this_way}
+                    )
+            if replacement is not None and not keeps_photo_this_way:
+                replacement, note = _scene_photo_this_way(
+                    job,
+                    replacement,
+                    number,
+                    require_choice=not saved_without_photo_this_way,
+                )
+                if note:
+                    code_changes.append(note)
             candidate = [
                 replacement if each == scene and replacement is not None else scene_plan(each)
                 for each in scenes
@@ -195,6 +223,7 @@ def edit_form_scene(
         changed = [name for name in fields if getattr(scene, name) != fields[name]]
         metadata = {
             "photo_showing_shot",
+            "photo_this_way",
             "draw_reason",
             "owner_shot_quote",
             "owner_shot_permissions",
@@ -247,7 +276,11 @@ def edit_form_scene(
             tell_line_change(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )
-        edited = Edited(changed={number: changed} if changed else {}, warnings=warnings)
+        edited = Edited(
+            changed={number: changed} if changed else {},
+            warnings=warnings,
+            code_changes=code_changes,
+        )
         if set(changed) - {"purpose", *metadata} and not text_only:
             _told(edited, scene)
         if words_changed and "overlay" not in changed:
@@ -265,6 +298,7 @@ def add_form_scene(
     person: SavedPerson | None,
     voice: str | None,
     through: int | None = None,
+    saved_without_photo_this_way: bool = False,
 ) -> Edited:
     """Insert a checked scene without replacing or rechecking its neighbours."""
     with transaction.atomic():
@@ -275,6 +309,11 @@ def add_form_scene(
         if position != at:
             notes.append(f"scene number {at} is outside the plan, so it is {position}.")
         at = position
+        new, note = _scene_photo_this_way(
+            job, new, at, require_choice=not saved_without_photo_this_way
+        )
+        if note:
+            notes.append(note)
         candidate = [scene_plan(scene) for scene in scenes]
         candidate.insert(at - 1, new)
         reused = tuple(
@@ -310,6 +349,15 @@ def add_form_scene(
             warnings=checked.warnings,
             code_changes=notes,
         )
+
+
+def _scene_photo_this_way(
+    job: Job, scene: ScenePlan, number: int, *, require_choice: bool
+) -> tuple[ScenePlan, str]:
+    if require_choice and not restoring_archived_plan():
+        if problem := photo_this_way_problem(scene, number):
+            raise CantEdit(problem)
+    return normalize_photo_this_way(job, scene, number)
 
 
 def _scene_index(scenes: Sequence[Scene], number: int) -> int:
@@ -378,6 +426,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "product_setting": scene.product_setting,
                 "distance": scene.distance or None,
                 "photo_showing_shot": photo_showing_shot_saved(scene.photo_showing_shot),
+                "photo_this_way": photo_showing_shot_saved(scene.photo_this_way),
                 "draw_reason": scene.draw_reason,
                 "owner_shot_quote": scene.owner_shot_quote,
                 "owner_shot_permissions": scene.owner_shot_permissions,

@@ -19,6 +19,8 @@ from jobs.plan_checks import (
     advice,
     check_plan,
     new_scene,
+    normalize_photo_this_way,
+    photo_this_way_problem,
     product_shot_problems,
     real_photo_first_problems,
 )
@@ -171,6 +173,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
     _words_advice: str = PrivateAttr(default="")
     # What code changed in the call before saving, one short line each, for the answer.
     _changed: list[str] = PrivateAttr(default_factory=list)
+    _saved_without_photo_this_way: set[int] = PrivateAttr(default_factory=set)
+    _inherited_photo_this_way: set[int] = PrivateAttr(default_factory=set)
 
     def save_plan(
         self,
@@ -239,11 +243,12 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 target_seconds=target,
                 cast=cast,
             )
+            cast_references = library_items.originals_in(
+                job, library, option=checked.product_option
+            )
+            originals = {photo.number for photo in cast_references}
             if cast is not None:
                 earlier = {person.name: person for person in ad_cast.members(job)}
-                cast_references = library_items.originals_in(
-                    job, library, option=checked.product_option
-                )
                 for member in cast:
                     saved = earlier.get(member.name)
                     if member.worn_photo is not None and (
@@ -269,7 +274,16 @@ class _SavedPlan(_PlanTarget, PlanForm):
                         checked.problems.append(
                             f'Use remake_person to change the saved cast member "{member.name}".'
                         )
-            kept = self._scenes_to_keep(job, old, checked, by_number, cast=cast)
+            planned_scenes = []
+            for number, scene in enumerate(self.scenes, 1):
+                # An omitted answer keeps a retained scene's historical choice. An explicit
+                # answer is checked before comparison so a slip cannot retire a kept clip.
+                if number not in self._inherited_photo_this_way:
+                    scene, note = normalize_photo_this_way(job, scene, number, originals)
+                    if note:
+                        self._changed.append(note)
+                planned_scenes.append(scene)
+            kept = self._scenes_to_keep(job, old, checked, by_number, planned_scenes, cast=cast)
             new = set(range(1, len(self.scenes) + 1)) - kept.keys()
             reused_views = {
                 number
@@ -284,7 +298,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if not (restoring_archived_plan() or replaying_archived_clip()):
                 planned = [
                     plan_edits.scene_plan(kept[number]) if number in kept else scene
-                    for number, scene in enumerate(self.scenes, 1)
+                    for number, scene in enumerate(planned_scenes, 1)
                 ]
                 checked.warnings.extend(
                     product_shot_problems(planned, library, checking=new, reused=reused_views)
@@ -301,6 +315,11 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 }
                 checked.problems.extend(
                     real_photo_first_problems(planned, checking=photo_asked, reused=reused_views)
+                )
+                checked.problems.extend(
+                    problem
+                    for number in sorted(new - self._saved_without_photo_this_way)
+                    if (problem := photo_this_way_problem(planned[number - 1], number))
                 )
             checked.problems.extend(
                 unknown_owner_videos(
@@ -333,6 +352,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     old,
                     kept,
                     target,
+                    planned_scenes=planned_scenes,
+                    originals=originals,
                     idea=idea,
                     cast=cast,
                     key_moment=key_moment,
@@ -427,6 +448,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         old: dict[int, Scene],
         checked: CheckedPlan,
         library: dict[int, LibraryEntry],
+        planned_scenes: Sequence[ReplannedScene],
         *,
         cast: list[CastMember] | None,
     ) -> dict[int, Scene]:
@@ -441,7 +463,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         proposed_voice = work.voice_description(
             self.voice or "", self.person.gender if self.person else ""
         )
-        for number, requested in enumerate(self.scenes, 1):
+        for number, requested in enumerate(planned_scenes, 1):
             same_as = requested.same_as
             if same_as is None:
                 continue
@@ -480,6 +502,10 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     changed.append("the product setting")
                 if requested.distance and requested.distance != previous.distance:
                     changed.append("the shot distance")
+                if requested.photo_this_way is not None and (
+                    requested.photo_this_way != photo_showing_shot_saved(previous.photo_this_way)
+                ):
+                    changed.append("the photo showing the product this way")
             if cast is not None and isinstance(requested, _StoredReplannedScene):
                 if requested.people != ad_cast.visible(previous):
                     changed.append("the people on screen")
@@ -534,6 +560,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         kept: dict[int, Scene],
         target: int | None,
         *,
+        planned_scenes: Sequence[ReplannedScene],
+        originals: set[int],
         idea: str | None,
         cast: list[CastMember] | None,
         key_moment: int | None,
@@ -546,15 +574,17 @@ class _SavedPlan(_PlanTarget, PlanForm):
         # together into their new order.
         offset = max([len(self.scenes), *old]) if old else 0
         new_numbers = [number for number in range(1, len(self.scenes) + 1) if number not in kept]
+        to_save = []
         for number in new_numbers:
-            planned = self.scenes[number - 1]
+            planned = planned_scenes[number - 1]
             if isinstance(planned, _StoredReplannedScene) and not planned.purpose and planned.shows:
                 self._changed.append(f"Scene {number} had no purpose, so its shows words are used.")
-        new = Scene.objects.bulk_create(
-            new_scene(job, offset + number, scene, path)
-            for number, (scene, path) in enumerate(zip(self.scenes, checked.paths, strict=True), 1)
-            if number not in kept
-        )
+            if number in self._inherited_photo_this_way:
+                planned, note = normalize_photo_this_way(job, planned, number, originals)
+                if note:
+                    self._changed.append(note)
+            to_save.append(new_scene(job, offset + number, planned, checked.paths[number - 1]))
+        new = Scene.objects.bulk_create(to_save)
         by_position = kept | dict(zip(new_numbers, new, strict=True))
         if old:
             plan_edits.renumber(
@@ -765,6 +795,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     A replan waits until no scene is being made."""
 
     name = "write_plan"
+    form_version = 1
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
         description="The ad's idea in one sentence, in your own words. Name who is on screen "
@@ -915,10 +946,13 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     ) -> str:
         changed: list[str] = []
         scenes: list[_StoredReplannedScene] = []
+        inherited_photo_this_way = set()
         for number, scene in enumerate(self.scenes, 1):
             saved = earlier.get(scene.same_as) if scene.same_as is not None else None
             if saved is not None:
                 # A kept scene retains its owner quote and permissions on the original row.
+                if scene.photo_this_way is None and saved.get("photo_this_way") is not None:
+                    inherited_photo_this_way.add(number)
                 scene = scene.kept_from(saved)
             elif scene.same_as is not None and scene.seconds is None:
                 # Nothing readable to keep, so the scene needs its length like a new scene.
@@ -943,6 +977,12 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             | {"scenes": scenes, "look": look}
         )
         normalized._changed = changed
+        normalized._inherited_photo_this_way = inherited_photo_this_way
+        normalized._saved_without_photo_this_way = {
+            number
+            for number, scene in enumerate(self.scenes, 1)
+            if scene.saved_without_photo_this_way()
+        }
         normalized._story = self.story.strip()
         normalized._container_advice = self.product_container == "yes"
         if detail is not None:
@@ -1072,6 +1112,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "product_setting": previous.product_setting,
             "distance": previous.distance or None,
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
+            "photo_this_way": photo_showing_shot_saved(previous.photo_this_way),
             "draw_reason": previous.draw_reason,
             "owner_video": previous.owner_video,
         }

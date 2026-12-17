@@ -219,6 +219,7 @@ class OneAgentEditScene(_FreeSceneChanges):
     What is filmed can't change while the scene is being made; the overlay and purpose can."""
 
     name = "edit_scene"
+    form_version = 1
     runs_on_hold = True
     scene: int = Field(description="The number of the scene.")
     scene_plan: FreeScenePlan | None = Field(
@@ -265,6 +266,9 @@ class OneAgentEditScene(_FreeSceneChanges):
                 person=self.person,
                 voice=self.voice,
                 through=call.read_up_to,
+                saved_without_photo_this_way=(
+                    proposed is not None and proposed.saved_without_photo_this_way()
+                ),
             )
             if record is not None and edited.changed:
                 current.refresh_from_db()
@@ -316,6 +320,7 @@ class OneAgentAddScene(_FreeSceneChanges):
     """Add a scene at the given number. Give the new scene and its purpose in scene_plan."""
 
     name = "add_scene"
+    form_version = 1
     runs_on_hold = True
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
     scene_plan: NewFreeScenePlan = Field(description="The whole new scene, with its purpose.")
@@ -341,6 +346,7 @@ class OneAgentAddScene(_FreeSceneChanges):
                 person=self.person,
                 voice=self.voice,
                 through=call.read_up_to,
+                saved_without_photo_this_way=self.scene_plan.saved_without_photo_this_way(),
             ),
             owner_asked=self.owner_asked,
             overlay=self.overlay,

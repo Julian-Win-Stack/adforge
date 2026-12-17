@@ -467,6 +467,7 @@ def test_a_replan_keeps_the_original_talking_clip_when_earlier_choices_match(
         "line": broll.line,
         "shows": broll.shows,
         "seconds": 6,
+        "photo_this_way": "none",  # The unreadable legacy plan falls back to a new shot.
         "same_as": 2,
     }
     producer.told(

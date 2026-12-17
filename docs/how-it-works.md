@@ -52,8 +52,14 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    every shot that shows it with the container already in the starting picture
    (`plan_tools.py:CONTAINER_ADVICE`).
    Each scene says what the hands do, which words appear on screen and what carries its part of
-   the message. A shared place is added to the look for drawings. The Producer can give each shot
-   its own setting and keep the same light and colours across shots. The plan tool returns its
+   the message. For a new shot showing the product, `photo_this_way` names a library photo
+   showing it in the same use or at the right scale, or `"none"`. The plan tools ask the Producer
+   to fill a blank box and report a number replaced with `"none"` under "Code changed" when it
+   falls outside the ad's originals. A kept scene retains its choice. Words-only shots, shots
+   with the product out of view, and the owner's own footage need no choice. The tool call's
+   saved form version lets calls recorded before the box existed resume with no value. A
+   shared place is added to the look for drawings. The Producer can give each shot its own
+   setting and keep the same light and colours across shots. The plan tool returns its
    warnings and any tips the chat has yet to receive. The Ideas card's go covers the first plan.
    The Producer tells the owner the plan and starts making it, and code removes a go
    ask from that reply ([Second go](../backend/agents/second_go.py)). A replan the owner asked for

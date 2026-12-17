@@ -848,6 +848,9 @@ NOT_THE_SCENES_PLAN = {
     "fact_checked",
     "fact_check_input",
     "fact_problems",
+    # This choice is metadata until it is used to draw a new picture. Older paused
+    # steps have a fingerprint calculated before the column existed.
+    "photo_this_way",
 }
 
 
@@ -937,6 +940,14 @@ class Scene(models.Model):
         db_default="",
         help_text="For a product-only shot: the library number of the shop photo that already "
         'shows it, "none" when none does, or blank when not asked.',
+    )
+    photo_this_way = models.CharField(
+        max_length=8,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Library number of an original photo showing the product as used in this shot, "
+        '"none" when no photo does, or blank when not asked.',
     )
     draw_reason = models.TextField(
         blank=True,

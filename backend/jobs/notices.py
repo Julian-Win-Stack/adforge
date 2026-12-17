@@ -134,6 +134,7 @@ PAGE_VIEWS_EVERY_ALONE = _developer("page_views_every_alone")
 # A scene's planned product photos held no real photo, so the ad's real photos went as the
 # product instead (jobs.as_the_product, #1556).
 UNPLANNED_REAL_PHOTOS = _developer("unplanned_real_photos")
+PLAN_PHOTO_THIS_WAY_UNAVAILABLE = _developer("plan_photo_this_way_unavailable", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
 # could be made (jobs.as_the_product, #1556).
 REAL_PHOTO_WITH_A_FACE_WHOLE = _developer("real_photo_with_a_face_whole")

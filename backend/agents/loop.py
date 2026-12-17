@@ -186,6 +186,8 @@ class Tool(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: ClassVar[str]
+    # A tool may advance this when a required box changes for an older saved call.
+    form_version: ClassVar[int] = 0
     # Whether the agent's turn ends once the tool has done what it was asked:
     # the turn's other calls still run, and then the agent takes
     # no further turn until something new comes (spec #247 point 5).
@@ -453,6 +455,7 @@ def _turns(
     before_turn: Callable[[Session], ToolCall | None] | None = None,
     before_reply: Callable[[], None] | None = None,
 ) -> WorkEnd:
+    form_versions = {tool.name: tool.form_version for tool in agent.tools if tool.form_version}
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
@@ -627,6 +630,7 @@ def _turns(
                         read_up_to=read_up_to,
                         turn_stamp=stamp,
                         tool=asked.tool,
+                        form_version=form_versions.get(asked.tool, 0),
                         call_id=asked.call_id,
                         # The turn's reasoning goes with its first call.
                         reasoning_items=list(turn.reasoning_items) if number == 0 else [],
@@ -1161,7 +1165,9 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bo
                 )
             raise KeyError(call.tool)
         try:
-            given = tool.model_validate(call.arguments, context={"restarted": restarted})
+            given = tool.model_validate(
+                call.arguments, context={"restarted": restarted, "form_version": call.form_version}
+            )
         except ValidationError as invalid:
             raise Refused(
                 f"it was called with arguments it can't use ({_what_is_wrong(invalid)})."

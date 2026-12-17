@@ -479,6 +479,9 @@ _Avoid_: Tagger, classifier
 An item's number in the library, fixed for the ad, counting from 1 in the order items enter. The Producer names library pictures by that number.
 _Avoid_: Index, photo number (a product photo's position is another number)
 
+**Photo showing the product this way**:
+The plan's `photo_this_way` box. It names an original library photo showing the product used, worn, held, open or beside something at its real size, or says `"none"`. The separate `photo_showing_shot` box names a photo whose real product pixels can go into the shot.
+
 **Library sheet**:
 A picture the Producer sees with several library pictures, each with its number and label.
 _Avoid_: Grid (the picker's), contact sheet
