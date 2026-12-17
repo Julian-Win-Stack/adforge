@@ -361,6 +361,7 @@ def _start_shot(
         run=run,
         note=change or tool.description,
         filing=filing,
+        picture_tool=call.tool if call.tool == DrawProductShots.name else None,
     )
     child.result = f"Started scene {scene.number}'s product shot."
     child.answer = "made"
