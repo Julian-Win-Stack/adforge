@@ -57,15 +57,21 @@ def send_due(*, now: datetime | None = None) -> None:
     On the first run only marks them, so nothing already past goes later."""
     now = now or timezone.now()
     first_run = _mark(None, _FIRST_RUN, "", sent=False)
-    done = set(Mailed.objects.filter(kind=ADS_READY).values_list("key", flat=True))
     recent = ProducedItem.objects.filter(
         kind=FINISHED, created_at__gt=now - _LOOK_BACK, created_at__lte=now
     ).values("job__session")
+    ready: list[tuple[Session, Round, datetime, str]] = []
     for session in Session.objects.filter(pk__in=recent).select_related("owner"):
         found = latest_round(session)
         if found is None or (finished := found.finished) is None or finished > now:
             continue
-        key = _key(session, found)
+        ready.append((session, found, finished, _key(session, found)))
+    done = set(
+        Mailed.objects.filter(kind=ADS_READY, key__in=[key for *_, key in ready]).values_list(
+            "key", flat=True
+        )
+    )
+    for session, found, finished, key in ready:
         if key in done:
             continue
         owner = session.owner
@@ -111,7 +117,7 @@ def _send(session: Session, found: Round, to: str) -> None:
         notices.record(
             session,
             notices.READY_EMAIL_FAILED,
-            f"Couldn't send {to} the email that their {len(found.ads)} ads are ready; "
+            f"Couldn't send the owner the email that their {len(found.ads)} ads are ready; "
             "it is not tried again.",
             Message.Level.PROBLEM,
         )

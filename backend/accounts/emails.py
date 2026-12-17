@@ -136,7 +136,7 @@ def send_ads_ready(to: str, *, subject: str, text: str, html: str) -> None:
     try:
         send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
     except Exception as failed:
-        logger.exception("Couldn't send %s the email %r", to, subject)
+        logger.exception("Couldn't send an owner the email %r", subject)
         raise CouldNotSend from failed
     day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
     cache.add(day, 0, _A_DAY_AND_MORE)

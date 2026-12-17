@@ -7,8 +7,11 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.cache import cache
+from django.utils import timezone
 from pytest_django import Settings
 
+from accounts import emails
 from accounts.auth import MACHINE_USERNAME
 from activity import tasks
 from activity.models import Mailed, Visit
@@ -329,3 +332,39 @@ def test_a_chat_with_no_owner_names_no_address() -> None:
     wait = ads_wait(session)
     assert wait is not None
     assert "email" not in wait
+
+
+def test_an_old_unfinished_ad_keeps_the_round_open_and_the_wait_names_no_address() -> None:
+    shipped()
+    session = chat(owner())
+    picked(session, 0)  # Never finished: nobody went on with it.
+    [newer] = picked(session, 30)
+
+    wait = ads_wait(session)
+    assert wait is not None
+    assert wait["ads"] == 2
+    assert "email" not in wait
+    finished(newer, 40)
+    assert run(41) == []
+
+
+def test_a_finished_video_older_than_a_day_or_not_yet_made_is_not_looked_at() -> None:
+    shipped()
+    session = chat(owner())
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+
+    assert run(9) == []  # Made after the task's moment.
+    assert run(10 + 24 * 60 + 1) == []  # Past the day the task looks back.
+    assert not Mailed.objects.filter(kind="ads_ready").exists()
+
+
+def test_the_email_counts_against_the_day_and_skips_the_per_address_limit() -> None:
+    cache.clear()
+    day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
+    for _ in range(emails.DAILY_LIMIT_PER_ADDRESS + 1):
+        emails.send_ads_ready("shop@example.com", subject="s", text="t", html="h")
+
+    assert len(mail.outbox) == emails.DAILY_LIMIT_PER_ADDRESS + 1
+    assert cache.get(day) == emails.DAILY_LIMIT_PER_ADDRESS + 1
+    assert cache.get(f"{day}:shop@example.com") is None

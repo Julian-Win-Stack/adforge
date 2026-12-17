@@ -73,7 +73,8 @@ def latest_round(session: Session) -> Round | None:
         return None
     # The round: the picked ads that had no finished video when the newest pick was made.
     since = max(ad.at for ad in picked)
-    return Round(since, [ad for ad in picked if ad.finished is None or ad.finished > since])
+    round_ = [ad for ad in picked if ad.finished is None or ad.finished > since]
+    return Round(since, round_) if round_ else None
 
 
 def ads_wait(session: Session) -> dict[str, object] | None:
@@ -117,7 +118,10 @@ def ads_wait(session: Session) -> dict[str, object] | None:
     filmed_scenes = [scene for scene in scenes if scene["kind"] != Scene.Kind.TEXT]
     written = {scene["job_id"] for scene in scenes}
     wait: dict[str, object] = {"for": "ads", "since": since.isoformat(), "ads": len(round_)}
-    if (to := ready_email_to(session.owner)) is not None:
+    # An ad picked before the newest pick and never finished (one nobody went on with) keeps
+    # the round from finishing, so no email may come: the box then promises none.
+    older = any(ad.at < since and ad.finished is None for ad in round_)
+    if not older and (to := ready_email_to(session.owner)) is not None:
         wait["email"] = to
     stage: Stage
     if not started["pictures"] and not started["clips"]:
