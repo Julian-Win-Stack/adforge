@@ -488,6 +488,10 @@ def _turns(
             if app_call is None:
                 if locked is not None:
                     _decide_which_arrived_mid_work(locked)
+                    if agent.name == "producer":
+                        from . import picture_fixes
+
+                        picture_fixes.note_waiting(locked)
                     if agent.pausable:
                         _note_the_hold(locked)
                 conversation, read_up_to, steps, notes = _conversation(
@@ -1810,6 +1814,7 @@ _PASSIVE_NOTES = (
     SystemNote.Kind.PAGE_WORDS,
     SystemNote.Kind.CHANGING_FACT,
     SystemNote.Kind.CARRY_ON,
+    SystemNote.Kind.PICTURE_FIX,
 )
 
 

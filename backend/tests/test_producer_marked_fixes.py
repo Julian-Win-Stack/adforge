@@ -18,8 +18,9 @@ from chat import marked_fix_pictures
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import Happened, Said, ToolUse
+from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs.models import Job, ProducedItem, Scene
+from jobs.picture_rules import PICTURE_FIX_FACTS
 
 from .conftest import MUG_FRONT, recorded
 from .test_marked_fixes import BOX, FIX, OTHER_FIX, attached_video, cut
@@ -107,11 +108,33 @@ def test_the_producer_sees_both_marked_moments_and_the_close_up_in_one_turn(
     filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
     fake_model: FakeModel,
 ) -> None:
-    _, _, video = filmed_ad
+    job, _, video = filmed_ad
+    clip = job.produced.get(kind=ProducedItem.Kind.CLIP, scene__number=2)
+    picture = job.produced.create(
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        scene=clip.scene,
+        file=file_store.save("scene-two.png", MUG_FRONT),
+        sent={"form": {"start_from": 7}},
+    )
+    clip.picture = picture
+    clip.save(update_fields=["picture"])
     path = f"/api/sessions/{session_id}/messages/"
     message = _send(api, path, video, {**OTHER_FIX, "at": 9.2}, FIX)
 
     heard = _given(fake_model, message)
+    conversation = fake_model.turns_taken[-1].handoff.conversation
+    [note] = [
+        item
+        for item in conversation
+        if isinstance(item, StepFinished) and item.text.endswith(PICTURE_FIX_FACTS)
+    ]
+    assert note.passive
+    assert conversation.index(note) > conversation.index(heard)
+    assert note.text.splitlines()[0].endswith(
+        f"Scene 2's current clip was filmed from starting picture {picture.pk}, "
+        "which was drawn starting from library photo 7."
+    )
+    assert "Scene 3's current" not in note.text
     assert heard.text == (
         "The owner marked 2 fixes on Ad 2 (the finished video, 0:16 long). "
         "Times are in this video.\n"
