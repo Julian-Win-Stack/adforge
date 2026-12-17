@@ -329,6 +329,9 @@ CLAUDE_FILE_REJECTED = _developer("claude_file_rejected")
 # Bedrock was too busy (overloaded) for a Claude call, so it went to the direct API, and the
 # chat stays there until its work is done.
 CLAUDE_BEDROCK_BUSY = _developer("claude_bedrock_busy", failure=False)
+# Bedrock failed a user's Claude call in another way (refused it, unreachable, a broken
+# stream), so it went to the direct API, and the chat stays there until its work is done.
+CLAUDE_BEDROCK_FAILED = _developer("claude_bedrock_failed")
 # A staff chat's Claude turn waited out an overloaded Bedrock: how long, and whether Bedrock
 # answered. When it didn't, the turn stops as before and that stop is the failure.
 CLAUDE_BEDROCK_WAITED = _developer("claude_bedrock_waited", failure=False)

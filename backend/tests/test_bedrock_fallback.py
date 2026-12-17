@@ -108,6 +108,58 @@ def test_a_summary_bedrock_was_too_busy_for_does_not_move_the_chat() -> None:
     assert kinds == [notices.CLAUDE_BEDROCK_BUSY.name]
 
 
+def test_once_bedrock_failed_for_a_users_turn_the_chat_goes_direct() -> None:
+    session = a_users_chat()
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(session, "Make my ad.")
+
+    [asked] = claude.asked
+    assert asked.on_bedrock_failed is not None
+    asked.on_bedrock_failed("Access to Anthropic models is not allowed for this account.")
+    session.refresh_from_db()
+    assert session.claude_on_direct
+    [failed] = [
+        warning
+        for warning in notices.warnings_for(session)
+        if warning["kind"] == notices.CLAUDE_BEDROCK_FAILED.name
+    ]
+    assert "Access to Anthropic models is not allowed" in failed["text"]
+    assert notices.CLAUDE_BEDROCK_FAILED.failure and not notices.CLAUDE_BEDROCK_BUSY.failure
+
+
+@pytest.mark.parametrize("owner", ["staff", "none"])
+def test_a_staff_chat_is_never_sent_direct_when_bedrock_fails(owner: str) -> None:
+    staff = User.objects.create(username="julian", is_staff=True) if owner == "staff" else None
+    claude = Claude()
+
+    with gateway.use_model(claude):
+        ask(Session.objects.create(owner=staff), "Make my ad.")
+
+    [asked] = claude.asked
+    assert asked.on_bedrock_failed is None
+
+
+def test_with_the_fallback_off_a_failed_bedrock_is_not_sent_direct(settings: Settings) -> None:
+    settings.CLAUDE_FALLBACK_TO_DIRECT = False
+
+    assert gateway._may_go_direct(a_users_chat(), failed=True) is None
+
+
+def test_a_summary_bedrock_failed_for_does_not_move_the_chat() -> None:
+    session = a_users_chat()
+    told = gateway._may_go_direct(session, moves_chat=False, failed=True)
+    assert told is not None
+
+    told("Access to Anthropic models is not allowed for this account.")
+
+    session.refresh_from_db()
+    assert not session.claude_on_direct
+    kinds = [warning["kind"] for warning in notices.warnings_for(session)]
+    assert kinds == [notices.CLAUDE_BEDROCK_FAILED.name]
+
+
 def running_step(session: Session) -> None:
     job = Job.objects.create(session=session, product=Product.objects.create(session=session))
     scene = Scene.objects.create(job=job, number=1)

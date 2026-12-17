@@ -366,6 +366,7 @@ def take_turn(
         on_tool_input=on_tool_input,
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
+        on_bedrock_failed=_may_go_direct(session, failed=True) if uses_file_ids else None,
         on_overload_wait=_waits_out_overload(session) if uses_file_ids else None,
         bedrock_door=_bedrock_door(session) if uses_file_ids else "",
         on_bedrock_door=_may_change_door(session) if uses_file_ids else None,
@@ -511,15 +512,18 @@ def _on_direct(session: Session) -> bool:
     )
 
 
-def _may_go_direct(session: Session, *, moves_chat: bool = True) -> Callable[[str], None] | None:
-    """What a Claude call of the chat tells once Bedrock was too busy for it and the direct
-    API answered; None for a staff chat or one made before accounts, which keeps trying
-    Bedrock (Julian, Dec 16: only users' chats fall back). A call that doesn't `moves_chat`
-    (a summary, taken while the chat is idle) only records it."""
+def _may_go_direct(
+    session: Session, *, moves_chat: bool = True, failed: bool = False
+) -> Callable[[str], None] | None:
+    """What a Claude call of the chat tells once Bedrock was too busy for it, or with `failed`
+    failed it in another way, and the direct API answered; None for a staff chat or one made
+    before accounts, which keeps to Bedrock (Julian, Dec 16-17: only users' chats fall back).
+    A call that doesn't `moves_chat` (a summary, taken while the chat is idle) only records
+    it."""
 
     if not _falls_back() or _keeps_to_bedrock(session):
         return None
-    return partial(_bedrock_busy, session, moves_chat=moves_chat)
+    return partial(_went_direct, session, moves_chat=moves_chat, failed=failed)
 
 
 def _keeps_to_bedrock(session: Session) -> bool:
@@ -557,22 +561,24 @@ def _overload_waited(session: Session, seconds: float, answered: bool) -> None:
     )
 
 
-def _bedrock_busy(session: Session, detail: str, *, moves_chat: bool) -> None:
-    """Bedrock was too busy for one of the chat's Claude calls, which the direct API answered:
-    with `moves_chat`, the chat's calls stay direct until its work is done (agents.loop moves
-    it back)."""
+def _went_direct(session: Session, detail: str, *, moves_chat: bool, failed: bool) -> None:
+    """Bedrock was too busy for one of the chat's Claude calls, or with `failed` failed it in
+    another way, and the direct API answered: with `moves_chat`, the chat's calls stay direct
+    until its work is done (agents.loop moves it back)."""
     from chat.models import Message, Session
     from jobs import notices
 
+    why = "failed" if failed else "busy"
     if moves_chat:
         Session.objects.filter(pk=session.pk).update(claude_on_direct=True)
         logger.warning(
-            "Claude route for chat %s: Bedrock -> direct (Bedrock busy: %s)", session.pk, detail
+            "Claude route for chat %s: Bedrock -> direct (Bedrock %s: %s)", session.pk, why, detail
         )
     notices.record(
         session,
-        notices.CLAUDE_BEDROCK_BUSY,
-        f"Bedrock was too busy, so Claude was asked on the direct API: {detail}",
+        notices.CLAUDE_BEDROCK_FAILED if failed else notices.CLAUDE_BEDROCK_BUSY,
+        f"Bedrock {'failed' if failed else 'was too busy'}, so Claude was asked on the direct "
+        f"API: {detail}",
         Message.Level.PROBLEM,
     )
 
@@ -652,6 +658,7 @@ def summarize_producer(
         load_image=load_for_claude,
         direct=_on_direct(session),
         on_bedrock_busy=_may_go_direct(session, moves_chat=False),
+        on_bedrock_failed=_may_go_direct(session, moves_chat=False, failed=True),
         bedrock_door=_bedrock_door(session),
         on_bedrock_door=_may_change_door(session, moves_chat=False),
     )
