@@ -10,7 +10,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import ad_limit
-from agents import free_ads
+from agents import free_ads, plan_card
 from agents.changing_facts import ADS_LEFT, REPLACES
 from agents.loop import SYSTEM_NOTE
 from agents.models import SystemNote
@@ -102,7 +102,9 @@ def test_after_the_note_an_ad_asked_in_words_starts(
 
     assert _count_notes(_last_given(producer)) == [_now(ad_limit.ADDED_AT_ONCE)]
     [taken] = results_of("take_owners_idea")
-    assert taken.endswith("from it now.")
+    direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
+    assert direction.endswith("from it now.\n\n")
+    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     assert _stop_notices(api, session_id) == []
 
 

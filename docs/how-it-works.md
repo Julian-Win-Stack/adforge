@@ -334,6 +334,12 @@ their pictures do not show. The Producer can build ideas around the shop's libra
 photos from the owner. If a summary cuts away that advice during planning, the fact goes
 at the end of the recovery note, after the restored tips.
 
+The owner's approval ends with the unseen-state fact again, followed by any sides the
+saved product description says the photos show and how to plan the closest shot when a
+requested view is missing. The Producer keeps the owner's other directions, makes the ad
+without waiting, and tells the owner which photo would add their shot. The Ideas card saves
+this text with the owner's answer. `take_owners_idea` includes it in the saved tool answer.
+
 | Moment | Tool | Tip files |
 | --- | --- | --- |
 | The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person, product shots, setting the scene, people, and talking scenes |

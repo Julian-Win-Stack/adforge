@@ -30,7 +30,8 @@ from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import notices, pace, product_look, product_options
-from jobs.models import Job, PlanCard, ProducedItem, Scene
+from jobs.models import Job, PlanCard, ProducedItem, Product, Scene
+from jobs.picture_rules import UNSEEN_STATE_FACT
 
 from . import free_ads
 from .loop import Refused, Tool
@@ -53,6 +54,17 @@ WHOLE_AD = "whole_ad"
 # A card answered before the Producer took from it keeps the owner's own answer here, so the
 # message that carried it reads the same on every later turn (ADR 0026).
 FIRST_ANSWER = "first_answer"
+_PLAN_GUIDANCE = "producer_plan_guidance"
+BEFORE_PLAN = f"Before you write the plan. {UNSEEN_STATE_FACT}"
+CLOSEST_PHOTO_SHOT = (
+    "So change any shot of the chosen idea that shows the product in a part or state no picture "
+    "shows, and keep the ad one story. Put what the owner asked for beyond the Ideas card into "
+    "the plan. When what they asked for needs a part or state no picture shows, plan the closest "
+    "shot the pictures do show, and write in this step's note for later which shot that is and "
+    "which photo would make the owner's shot real. Do not wait for that photo: make the ad now, "
+    "and tell the owner in one line with the finished ad which photo would add their shot."
+)
+PRODUCT_PHOTO_SIDES = 'The product description says: "{label}: {sides}"'
 # Chosen ideas the owner's words changed when the Producer took them, by their index on the
 # card.
 CHANGED_IDEAS = "changed_ideas"
@@ -1561,6 +1573,9 @@ def answer(
         )
         if ideas and owner_idea and started.answer and "ads" in started.answer:
             picked["ads"] = started.answer["ads"]
+        if not option and not owner_idea and first_pick.get("idea") is not None:
+            # This text is part of the owner's message from now on (ADR 0026).
+            picked[_PLAN_GUIDANCE] = _plan_guidance(job.product if job is not None else None)
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2185,9 +2200,22 @@ def owner_answer(card: PlanCard) -> dict[str, Any] | None:
 def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     """The owner's own answer, with the title of each ad started from the card."""
     answer = owner_answer(card)
-    if answer is None or card.answer is None or AD_TITLES not in card.answer:
+    if answer is None or card.answer is None:
         return answer
-    return {**answer, AD_TITLES: card.answer[AD_TITLES]}
+    visible = {key: value for key, value in answer.items() if key != _PLAN_GUIDANCE}
+    if AD_TITLES in card.answer:
+        visible[AD_TITLES] = card.answer[AD_TITLES]
+    return visible
+
+
+def _plan_guidance(product: Product | None) -> str:
+    first = BEFORE_PLAN
+    parts = product_look.saved_parts(product) if product is not None else None
+    if parts is not None and (sides := parts.sides.strip()):
+        first += " " + PRODUCT_PHOTO_SIDES.format(
+            label=product_look.PART_LABELS["sides"], sides=sides
+        )
+    return f"{first}\n{CLOSEST_PHOTO_SHOT}"
 
 
 def for_producer(card: PlanCard) -> str:
@@ -2220,12 +2248,13 @@ def for_producer(card: PlanCard) -> str:
         )
     also = _others(card) + _typed_note(card)
     numbers = card.answer.get("ads")
+    guidance = f"\n\n{saved}" if (saved := card.answer.get(_PLAN_GUIDANCE)) else ""
     if isinstance(indices := card.answer["plan"], list) and len(indices) > 1:
         ads = "\n".join(
             f"Ad {number}: {_detail(card, chosen(card, idea_index=index)['idea'])}"
             for number, index in zip(numbers, indices, strict=True)
         )
-        return f"[The shop owner gave their go for these ads.{also}\n{ads}]"
+        return f"[The shop owner gave their go for these ads.{also}\n{ads}]{guidance}"
     target = f" for ad {numbers[0]}" if numbers else ""
     if (idea := kept["idea"]) is None:
         return (
@@ -2237,11 +2266,11 @@ def for_producer(card: PlanCard) -> str:
     if target:
         return (
             f"[The shop owner gave their go{target}: {_detail(card, idea)}{also} "
-            "Plan the ad from this idea.]"
+            f"Plan the ad from this idea.]{guidance}"
         )
     return (
         f"[The shop owner gave their go for {_detail(card, idea)}{also} "
-        "Plan the ad from this idea.]"
+        f"Plan the ad from this idea.]{guidance}"
     )
 
 
@@ -2553,12 +2582,11 @@ class TakeOwnersIdea(AdTool):
                     session,
                     card,
                     ads,
+                    left_out=left_out,
                     acknowledge=card is not None
                     or LENGTH_TARGET in selected
                     and selected.get("idea") is None,
                 )
-                if left_out:
-                    result += "\n" + free_ads.not_started(session, left_out)
             changed.extend(
                 f"idea {number} was named twice, so it is made once" for number in repeats
             )
@@ -2728,7 +2756,14 @@ def _with_tapped_answers(
     return merged, has_option
 
 
-def _taken(session: Session, card: PlanCard | None, ads: list[Job], *, acknowledge: bool) -> str:
+def _taken(
+    session: Session,
+    card: PlanCard | None,
+    ads: list[Job],
+    *,
+    left_out: Sequence[int],
+    acknowledge: bool,
+) -> str:
     """Acknowledge the ad lengths and give the Producer the saved direction for each ad."""
     numbered = len(ads) > 1 or session.jobs.exclude(pk=ads[0].pk).exists()
     lines = []
@@ -2744,7 +2779,9 @@ def _taken(session: Session, card: PlanCard | None, ads: list[Job], *, acknowled
         if answers := saved.get("answers"):
             line += " " + " ".join(answers)
         lines.append(line)
-    return "\n".join(lines)
+    if left_out:
+        lines.append(free_ads.not_started(session, left_out))
+    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0].product)
 
 
 def _owner_idea(selection: dict[str, Any]) -> str:

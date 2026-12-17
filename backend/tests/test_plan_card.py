@@ -14,8 +14,8 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
-from jobs import product_options
-from jobs.models import Job, PlanCard, ProducedItem
+from jobs import product_look, product_options
+from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
@@ -476,6 +476,8 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     given = str(given_to_the_producer(3))
     for number, idea in enumerate(ideas, start=1):
         assert f"Ad {number}: “{idea['title']}”" in given
+    told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
+    assert told.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     # A card takes one answer: a second one changes nothing.
     assert _answer(api, session_id, card_id, ideas=[0, 1, 2]).status_code == 409
     assert _answer(api, session_id, card_id, choices={"plan": 1}).status_code == 409
@@ -685,6 +687,8 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     assert shown["state"] == "answered"
     # The producer reads the whole chosen plan with the owner's answer.
     told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
+    assert plan_card.BEFORE_PLAN in told
+    assert told.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     assert f"built on: What makes {title} different." in told
     for idea in card["ideas"]:
         assert (idea["story"] in told) == (idea["title"] == title)
@@ -741,6 +745,8 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert job.chosen_plan["length_by_owner"] is (planned != 18)
     idea = IDEAS[idea_number - 1]
     [go] = results_of("take_owners_idea")
+    assert plan_card.BEFORE_PLAN in go
+    assert go.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     assert CARD["special"] in go
     assert f"{idea['special_shot']} Keep that shot in the plan." in go
     for shot in idea["shots"]:
@@ -749,6 +755,66 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert CARD["buyers"] not in go and CARD["buy_reasons"] not in go
     assert all(each["reason_seen"] not in go for each in IDEAS)
     assert all(each["special_shot"] not in go for each in IDEAS if each is not idea)
+
+
+@pytest.mark.django_db()
+@pytest.mark.parametrize("sides", ["", "A front view and the outside of the handle."])
+def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides: str) -> None:
+    session = Session.objects.create()
+    product = Product.objects.create(
+        session=session,
+        page_html_key="page.html",
+        product_look_parts=(
+            product_look.NO_PARTS.model_copy(update={"sides": sides}).model_dump() if sides else {}
+        ),
+    )
+    product.photos.create(position=1, file="front.png")
+    plan_question = {
+        "key": "plan",
+        "asks": "Which idea?",
+        "choices": [an_idea("The commute"), an_idea("The first sip")],
+        "pick": 0,
+    }
+    card = PlanCard.objects.create(session=session, card={**CARD, "questions": [plan_question]})
+
+    plan_card.answer(card, {"plan": 0})
+
+    card.refresh_from_db()
+    first = plan_card.for_producer(card)
+    leading, _, guidance = first.partition("\n\n")
+    expected = plan_card.BEFORE_PLAN
+    if sides:
+        expected += " " + plan_card.PRODUCT_PHOTO_SIDES.format(
+            label="Sides the photos show", sides=sides
+        )
+    assert guidance == f"{expected}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    assert plan_card.answer_shown(card) == {"plan": 0}
+
+    new_sides = "A view from the back."
+    product.product_look_parts = product_look.NO_PARTS.model_copy(
+        update={"sides": new_sides}
+    ).model_dump()
+    product.save(update_fields=["product_look_parts"])
+    assert plan_card.for_producer(card) == first
+    assert plan_card.for_producer(PlanCard(card=card.card, answer={"plan": 0})) == leading
+
+    tool = plan_card.TakeOwnersIdea(idea=None, idea_number=2, option_named="")
+    latest = session.messages.last()
+    assert latest is not None
+    call = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool=tool.name,
+        call_id="keep-second-idea",
+        arguments=tool.model_dump(),
+        read_up_to=latest.seq,
+    )
+    result = tool.run(call)
+
+    assert new_sides in result
+    assert result.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    card.refresh_from_db()
+    assert plan_card.for_producer(card) == first
 
 
 @pytest.mark.parametrize(
