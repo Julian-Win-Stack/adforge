@@ -448,6 +448,9 @@ PLAN_NOT_KEPT = _developer("plan_not_kept")
 
 # A run with nobody watching (an eval or an ad-run script) got no plan card to answer (#782).
 NO_PLAN_CARD = _developer("no_plan_card")
+# The email telling the shop owner their picked ads are ready couldn't be sent
+# (activity/ready_mail.py, spec #1787). It is not tried again for that round.
+READY_EMAIL_FAILED = _developer("ready_email_failed")
 
 KINDS = tuple(kind for kind in globals().values() if isinstance(kind, Kind))
 

@@ -1091,7 +1091,8 @@ export type StepLine = { place: string; action: string };
 export type AdsStage = "writing" | "pictures" | "filming" | "joining";
 
 /** What the owner waits for while the ads they picked are made for the first time: how many
- * ads, since the pick, the stage and, past writing, how far it is. */
+ * ads, since the pick, the stage and, past writing, how far it is; and the address the ready
+ * email will go to, or null when the server sends none (spec #1787). */
 export type AdsWait = {
   for: "ads";
   since: string;
@@ -1099,6 +1100,7 @@ export type AdsWait = {
   stage: AdsStage;
   done: number | null;
   of: number | null;
+  email: string | null;
 };
 
 const ADS_STAGES: readonly string[] = ["writing", "pictures", "filming", "joining"];
@@ -1136,6 +1138,7 @@ export function adsWaitOf(header: string | null): AdsWait | null {
     stage: sent.stage as AdsStage,
     done: count(sent.done),
     of: count(sent.of),
+    email: typeof sent.email === "string" && sent.email.trim() !== "" ? sent.email : null,
   };
 }
 

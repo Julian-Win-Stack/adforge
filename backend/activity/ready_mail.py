@@ -1,0 +1,148 @@
+"""The email to a shop owner when the ads they picked are ready (spec #1787, ticket #1789).
+`send_due` runs every minute from Celery beat (activity/tasks.py): it finds each chat's newest
+round of picked ads (chat/ads_wait.py:latest_round) whose last finished video exists, and
+emails the chat's owner once, with a link to the chat. No hook in the code that makes ads:
+everything is read from what the app already saved.
+
+No email goes for a chat with no owner or one the app's own people run (staff, the machine
+key), for an owner on the app at that moment, for a round found more than LATE after it
+finished, or for rounds already finished when this first runs. Each of those is marked, so
+nothing goes for it later. `Mailed` keeps each round to one send."""
+
+from datetime import datetime, timedelta
+from html import escape
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from accounts.auth import MACHINE_USERNAME
+from accounts.emails import CouldNotSend, send_ads_ready
+from chat.ads_wait import FINISHED, Round, latest_round
+from chat.models import Message, Session
+from jobs import notices
+from jobs.models import ProducedItem, Product
+
+from .models import Mailed, Visit
+from .timeline import LIVE
+
+ADS_READY = "ads_ready"
+# The row that says the first run is done: before it, rounds already finished were marked.
+_FIRST_RUN = "ads_ready_first_run"
+# A round found this long after it finished (the worker was down) is marked, not mailed.
+LATE = timedelta(minutes=60)
+# How far back the task looks for finished videos. Older rounds are never mailed.
+_LOOK_BACK = timedelta(days=1)
+
+CHANGE_LINE = "Want something changed? Tell the agent in the chat."
+
+
+def ready_email_to(owner: User | None) -> str | None:
+    """The address a ready email to `owner` would go to, or None when none would: no owner,
+    an inactive one, staff or the machine key, no address, the switch off, or no
+    PUBLIC_APP_URL to link to. Whether the owner is on the app is left out: that is only
+    known when the ads are ready."""
+    if not settings.READY_EMAILS or not settings.PUBLIC_APP_URL:
+        return None
+    if owner is None or not owner.is_active or owner.is_staff:
+        return None
+    if owner.username == MACHINE_USERNAME or not owner.email:
+        return None
+    return str(owner.email)
+
+
+def send_due(*, now: datetime | None = None) -> None:
+    """Emails every owner whose round of picked ads finished and was not mailed or marked yet.
+    On the first run only marks them, so nothing already past goes later."""
+    now = now or timezone.now()
+    first_run = _mark(None, _FIRST_RUN, "", sent=False)
+    done = set(Mailed.objects.filter(kind=ADS_READY).values_list("key", flat=True))
+    recent = ProducedItem.objects.filter(
+        kind=FINISHED, created_at__gt=now - _LOOK_BACK, created_at__lte=now
+    ).values("job__session")
+    for session in Session.objects.filter(pk__in=recent).select_related("owner"):
+        found = latest_round(session)
+        if found is None or (finished := found.finished) is None or finished > now:
+            continue
+        key = _key(session, found)
+        if key in done:
+            continue
+        owner = session.owner
+        to = ready_email_to(owner)
+        if first_run or to is None or now - finished > LATE or _on_the_app(owner, now):
+            _mark(owner, ADS_READY, key, sent=False)
+            continue
+        assert owner is not None
+        if not _mark(owner, ADS_READY, key, sent=True):
+            continue
+        _send(session, found, to)
+
+
+def _key(session: Session, found: Round) -> str:
+    """The round's key: its chat and the newest pick's time (at most 80 characters)."""
+    return f"{session.pk}:{found.since.timestamp():.6f}"
+
+
+def _mark(user: User | None, kind: str, key: str, *, sent: bool) -> bool:
+    """Records the email as mailed; False when it was already."""
+    try:
+        with transaction.atomic():
+            Mailed.objects.create(user=user, kind=kind, key=key, sent=sent)
+    except IntegrityError:
+        return False
+    return True
+
+
+def _on_the_app(owner: User | None, now: datetime) -> bool:
+    """Whether `owner` has the app on screen: an open visit seen in the last LIVE."""
+    if owner is None or not settings.ACTIVITY_RECORDING:
+        return False
+    return Visit.objects.filter(
+        user=owner, ended_at__isnull=True, last_seen_at__gte=now - LIVE
+    ).exists()
+
+
+def _send(session: Session, found: Round, to: str) -> None:
+    subject, text, html = email(session, found)
+    try:
+        send_ads_ready(to, subject=subject, text=text, html=html)
+    except CouldNotSend:
+        notices.record(
+            session,
+            notices.READY_EMAIL_FAILED,
+            f"Couldn't send {to} the email that their {len(found.ads)} ads are ready; "
+            "it is not tried again.",
+            Message.Level.PROBLEM,
+        )
+
+
+def email(session: Session, found: Round) -> tuple[str, str, str]:
+    """The ready email's subject, plain text and HTML."""
+    count = len(found.ads)
+    one = count == 1
+    subject = "Your video ad is ready" if one else f"Your {count} video ads are ready"
+    name = _product_name(found)
+    for_ = f" for {name}" if name else ""
+    first = f"Your video ad{for_} is ready." if one else f"Your {count} video ads{for_} are ready."
+    link = f"{settings.PUBLIC_APP_URL.rstrip('/')}/chats/{session.pk}"
+    watch = "Watch your ad" if one else "Watch your ads"
+    text = f"{first}\n\n{watch}: {link}\n\n{CHANGE_LINE}\n"
+    html = (
+        f"<p>{escape(first)}</p>"
+        f'<p><a href="{escape(link)}" style="display:inline-block;padding:10px 18px;'
+        "border-radius:8px;background:#1f1f1f;color:#ffffff;text-decoration:none;"
+        f'font-weight:600">{escape(watch)}</a></p>'
+        f"<p>{escape(CHANGE_LINE)}</p>"
+    )
+    return subject, text, html
+
+
+def _product_name(found: Round) -> str:
+    """The name of the product the round's ads sell, or "" when it is unknown or they sell
+    different ones."""
+    products = {ad.product for ad in found.ads}
+    if len(products) != 1:
+        return ""
+    name = Product.objects.filter(pk__in=products).values_list("product_name", flat=True).first()
+    return (name or "").strip()

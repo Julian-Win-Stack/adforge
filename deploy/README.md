@@ -42,6 +42,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # DEFAULT_FROM_EMAIL="AdForge <hello@adforge.media>"   its domain must be verified in Resend
 # AD_LIMIT_FROM=2026-12-12T00:00:00Z   turns the free ad limit on from that time (UTC); empty is off. Never on the prototype box
 # STOP_BEFORE_FILMING=1   pictures-only tests: the agent's film tool films nothing and pays nothing. Never on the live machine
+# READY_EMAILS=1   emails a shop owner when the ads they picked are ready (spec #1787); 0 sends none. Needs PUBLIC_APP_URL for the link, else off
 # POSTHOG_KEY=<PostHog project key, phc_...>   screen replay of shops' visits (see Screen replay below); unset, replay is off
 # REPLAY_SITE=https://us.posthog.com   where replays are watched; a visit keeps a replay address only on it
 # POSTHOG_HOST=https://us.i.posthog.com   where the page's PostHog calls go; Caddy has the US hosts written in (see below)

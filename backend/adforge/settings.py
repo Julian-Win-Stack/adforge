@@ -116,6 +116,9 @@ POSTHOG_KEY = os.environ.get("POSTHOG_KEY", "")
 # Emails to staff when a shop signs up, gets its first ad, or comes back (spec #1766,
 # activity/staff_mail.py). Off ("0"), none go.
 ACTIVITY_ALERTS = os.environ.get("ACTIVITY_ALERTS", "1") != "0"
+# The email to a shop owner when the ads they picked are ready (spec #1787). "0" sends none,
+# and the wait box then names no email. Without PUBLIC_APP_URL it is off too: no link to give.
+READY_EMAILS = os.environ.get("READY_EMAILS", "1") != "0"
 SESSION_COOKIE_AGE = 30 * 24 * 60 * 60
 # A forgot-password link works for a day (accounts/emails.py).
 PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
@@ -271,6 +274,11 @@ STEP_FAILED_AFTER_SECONDS = 300.0
 CELERY_BEAT_SCHEDULE = {
     "mail-staff-about-shops": {
         "task": "activity.tasks.mail_staff_about_shops",
+        "schedule": 60.0,
+    },
+    # Within about a minute of the picked ads' last finished video (spec #1787).
+    "mail-owners-ads-ready": {
+        "task": "activity.tasks.mail_owners_ads_ready",
         "schedule": 60.0,
     },
     "restart-dead-producers": {

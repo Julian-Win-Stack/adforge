@@ -2761,6 +2761,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .wait-box-leave {
   color: var(--text-3);
+  /* A long email address breaks inside rather than pushing the box wider on a phone. */
+  overflow-wrap: anywhere;
 }
 
 .wait-box-stages {

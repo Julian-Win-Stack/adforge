@@ -35,6 +35,22 @@ class _Picked(NamedTuple):
     pk: UUID
     at: datetime
     finished: datetime | None
+    product: UUID
+
+
+class Round(NamedTuple):
+    """The picked ads that had no finished video when the newest pick was made, and when that
+    pick was made."""
+
+    since: datetime
+    ads: list[_Picked]
+
+    @property
+    def finished(self) -> datetime | None:
+        """When the last ad of the round got its finished video, or None while one has none."""
+        if any(ad.finished is None for ad in self.ads):
+            return None
+        return max(ad.finished for ad in self.ads if ad.finished is not None)
 
 
 def _picked(plan: Any) -> bool:
@@ -42,25 +58,36 @@ def _picked(plan: Any) -> bool:
     return isinstance(plan, dict) and plan.get("idea") is not None and NO_PHOTO not in plan
 
 
-def ads_wait(session: Session) -> dict[str, object] | None:
-    """The wait for the round of picked ads in `session`, or None when every picked ad has
-    its finished video."""
+def latest_round(session: Session) -> Round | None:
+    """The chat's newest round of picked ads, finished or not, or None with no pick. One
+    query."""
     picked: list[_Picked] = []
     for row in (
         Job.objects.filter(session=session, picked_at__isnull=False)
         .annotate(finished=Min("produced__created_at", filter=Q(produced__kind=FINISHED)))
-        .values("pk", "picked_at", "chosen_plan", "finished")
+        .values("pk", "picked_at", "chosen_plan", "finished", "product_id")
     ):
         if (at := row["picked_at"]) is not None and _picked(row["chosen_plan"]):
-            picked.append(_Picked(row["pk"], at, row["finished"]))
+            picked.append(_Picked(row["pk"], at, row["finished"], row["product_id"]))
     if not picked:
         return None
     # The round: the picked ads that had no finished video when the newest pick was made.
     since = max(ad.at for ad in picked)
-    round_ = [ad for ad in picked if ad.finished is None or ad.finished > since]
-    ads_done = sum(ad.finished is not None for ad in round_)
-    if ads_done == len(round_):
+    return Round(since, [ad for ad in picked if ad.finished is None or ad.finished > since])
+
+
+def ads_wait(session: Session) -> dict[str, object] | None:
+    """The wait for the round of picked ads in `session`, or None when every picked ad has
+    its finished video. It names the address the ready email will go to, when one will go
+    (spec #1787)."""
+    # Imported here: the ready email reads the round from this module.
+    from activity.ready_mail import ready_email_to
+
+    found = latest_round(session)
+    if found is None or found.finished is not None:
         return None
+    since, round_ = found
+    ads_done = sum(ad.finished is not None for ad in round_)
     ids = [ad.pk for ad in round_]
 
     scenes = list(
@@ -90,6 +117,8 @@ def ads_wait(session: Session) -> dict[str, object] | None:
     filmed_scenes = [scene for scene in scenes if scene["kind"] != Scene.Kind.TEXT]
     written = {scene["job_id"] for scene in scenes}
     wait: dict[str, object] = {"for": "ads", "since": since.isoformat(), "ads": len(round_)}
+    if (to := ready_email_to(session.owner)) is not None:
+        wait["email"] = to
     stage: Stage
     if not started["pictures"] and not started["clips"]:
         stage = "writing"
