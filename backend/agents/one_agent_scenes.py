@@ -582,7 +582,7 @@ class DrawScenePicture(AdTool):
         return call.result
 
     def references(
-        self, scene: Scene
+        self, scene: Scene, *, check_limit: bool = True
     ) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...], list[str]]:
         changes: list[str] = []
         originals = {item.number: item for item in library_items.originals(scene.job)}
@@ -667,11 +667,6 @@ class DrawScenePicture(AdTool):
         part = owner_parts.part_picture(scene)
         if part is not None and part.number not in named and part.number not in excluded:
             picks.append(Pick(item=part.number, take="Match this picture of the product's part."))
-        part_slot = int(
-            part is None
-            and scene.owner_part is not None
-            and not execution_boundary.defer_owner_parts(scene.job)
-        )
         portraits = ad_cast.scene_portraits(scene)
         cast = {member.name: member for member in ad_cast.members(scene.job)}
         directions = {pick.person: pick.take.strip() or DEFAULT_TAKE for pick in cast_picks}
@@ -703,12 +698,24 @@ class DrawScenePicture(AdTool):
             identity = f" ({member.identity()})" if member is not None else ""
             label = f"Match the face and appearance of cast member {name}{identity}. {PERSON_ONLY} "
             carried.append((item, label + directions.get(name, "")))
-        if len(picks) + len(carried) + part_slot > page_views.MOST_PICTURES:
+        if (
+            check_limit
+            and len(picks) + len(carried) + pending_part_slot(scene, part_missing=part is None)
+            > page_views.MOST_PICTURES
+        ):
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
                 "including the product photos, cast portraits and place. Remove some of your picks."
             )
         return picks, tuple(carried), changes
+
+
+def pending_part_slot(scene: Scene, *, part_missing: bool) -> int:
+    return int(
+        part_missing
+        and scene.owner_part is not None
+        and not execution_boundary.defer_owner_parts(scene.job)
+    )
 
 
 def draw(step: SceneStep) -> ProducedItem:

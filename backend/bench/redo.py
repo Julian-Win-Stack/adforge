@@ -60,7 +60,7 @@ from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from adforge import file_store
-from agents import loop, one_agent_scenes, producer_versions, tasks
+from agents import loop, one_agent_scenes, producer_versions, product_shots, tasks
 from agents.models import ToolCall
 from agents.producer import PRODUCER
 from agents.scene_agent import make_end_picture
@@ -294,7 +294,9 @@ def _redo_once(copy: Session, saved: ProducedItem, what: What) -> ProducedItem:
     call = _call_again(
         template, _film_arguments_in_the_copy(saved.step.tool_call, copy) if filming else None
     )
-    tool = next(tool for tool in PRODUCER.tools if tool.name == call.tool)
+    tool = next((tool for tool in PRODUCER.tools if tool.name == call.tool), None)
+    if tool is None and call.tool == product_shots.SHOT_TOOL:
+        tool = product_shots.ShotPicture
     answer = loop._run(PRODUCER, call, tool, restarted=filming)
     ToolCall.objects.filter(pk=call.pk).update(
         result=answer.text, answer=answer.kind, finished_at=timezone.now()

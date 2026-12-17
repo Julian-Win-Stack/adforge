@@ -25,7 +25,7 @@ from jobs import as_the_product, cut_and_send, notices, product_guides, product_
 from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, LOOK_WRITTEN, HeldSteps, handoffs, recorded
-from .test_draw_product_shots import drawn, shots, six_scenes, touched  # noqa: F401
+from .test_draw_product_shots import drawn, shot, shots, six_scenes, start_shots  # noqa: F401
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_pause import pause
 from .test_producer_broll import calling, checked, run  # noqa: F401
@@ -333,14 +333,27 @@ def test_a_flagged_end_picture_is_redrawn_and_its_answer_says_so(
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing", "tiny_unguided")
-def test_a_flagged_product_shot_is_redrawn(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+@pytest.mark.parametrize("source", [None, 2])
+def test_a_flagged_tiny_product_shot_is_redrawn_only_without_a_source(
+    fake_model: FakeModel, steps: HeldSteps, source: int | None
 ) -> None:
-    fake_model.respond("check_scene_picture", FLAGGED, PICTURE_PASSES)
-
-    drawn(fake_model, say, steps, touched("A hand holds the mug by its handle."))
+    fake_model.respond("check_scene_picture", FLAGGED)
+    if source is None:
+        fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    start_shots(
+        shots(shots=[shot(1, on_product="A hand holds the mug.", photo_this_way=source)])[1]
+    )
+    steps.run_held()
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    if source is not None:
+        assert not handoffs(product_redraw.PURPOSE)
+        assert not handoffs(product_shots.ADD_PURPOSE)
+        ruling = picture.ruling
+        assert ruling is not None
+        assert ruling["answers"]["product_same"] == FLAGGED["product_same"]
+        assert (picture.sent or {})["form"]["start_from"] == source
+        return
     # The check and the redraw act on the add call's picture, not the bare one.
     [added] = ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE)
     assert isinstance(added.output, dict)
