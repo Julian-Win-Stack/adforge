@@ -109,6 +109,13 @@ REST_FRAMEWORK = {
 # when it is on REPLAY_SITE, the PostHog app replays are watched at.
 ACTIVITY_RECORDING = os.environ.get("ACTIVITY_RECORDING", "1") != "0"
 REPLAY_SITE = os.environ.get("REPLAY_SITE", "https://us.posthog.com")
+# Screen replay through PostHog (ticket #1772): its public project key. Unset, replay is off
+# and the page loads none of PostHog's code. The page's calls go to /relay on the app's own
+# address, which deploy/Caddyfile passes on to PostHog (US region).
+POSTHOG_KEY = os.environ.get("POSTHOG_KEY", "")
+# Emails to staff when a shop signs up, gets its first ad, or comes back (spec #1766,
+# activity/staff_mail.py). Off ("0"), none go.
+ACTIVITY_ALERTS = os.environ.get("ACTIVITY_ALERTS", "1") != "0"
 SESSION_COOKIE_AGE = 30 * 24 * 60 * 60
 # A forgot-password link works for a day (accounts/emails.py).
 PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
@@ -262,6 +269,10 @@ STEP_DEAD_AFTER_SECONDS = 120.0
 # render keeps it seen (Julian 2026-10-22, 5 minutes).
 STEP_FAILED_AFTER_SECONDS = 300.0
 CELERY_BEAT_SCHEDULE = {
+    "mail-staff-about-shops": {
+        "task": "activity.tasks.mail_staff_about_shops",
+        "schedule": 60.0,
+    },
     "restart-dead-producers": {
         "task": "agents.tasks.restart_dead_producers",
         "schedule": 60.0,

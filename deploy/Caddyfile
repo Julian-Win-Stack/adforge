@@ -32,6 +32,49 @@
 		}
 	}
 
+	# Screen replay (ticket #1772): PostHog's library on the page calls /relay on the app's own
+	# address, which privacy blockers leave alone, and Caddy passes it on to PostHog's US
+	# region. As PostHog's Caddy proxy docs give it (posthog.com/docs/advanced/proxy/caddy):
+	# its own files (/static, /array) from the assets host and everything else from the
+	# ingestion host, each with that host's name as the Host header (else PostHog answers
+	# 401), no cookies, and PostHog's CORS header dropped. The gate's password (a Basic
+	# Authorization header the browser adds itself) never leaves: only a PostHog key's Bearer
+	# header passes. The hosts are fixed here for the US region; an EU project needs
+	# eu-assets.i.posthog.com and eu.i.posthog.com instead (and REPLAY_SITE
+	# https://eu.posthog.com). Caddy tries the longer paths first, so the files' routes win.
+	handle /relay/static/* {
+		uri strip_prefix /relay
+		reverse_proxy https://us-assets.i.posthog.com:443 {
+			header_up Host us-assets.i.posthog.com
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Access-Control-Allow-Origin
+		}
+	}
+	handle /relay/array/* {
+		uri strip_prefix /relay
+		reverse_proxy https://us-assets.i.posthog.com:443 {
+			header_up Host us-assets.i.posthog.com
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Access-Control-Allow-Origin
+		}
+	}
+	handle /relay/* {
+		uri strip_prefix /relay
+		@non_bearer {
+			not header Authorization "Bearer phc_*"
+			not header Authorization "Bearer phs_*"
+			not header Authorization "Bearer phx_*"
+		}
+		request_header @non_bearer -Authorization
+		reverse_proxy https://us.i.posthog.com:443 {
+			header_up Host us.i.posthog.com
+			header_up -Cookie
+			header_down -Access-Control-Allow-Origin
+		}
+	}
+
 	# The photos, pictures and clips the app saves, read straight from the media volume,
 	# only for someone signed in (or a script holding the machine key).
 	handle /media/* {

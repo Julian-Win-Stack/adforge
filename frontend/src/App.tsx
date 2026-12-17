@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
 import { showChat, startRecording } from "./pageSeen";
+import { startReplay } from "./screenReplay";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { NewVersionBar } from "./NewVersionBar";
@@ -147,6 +148,9 @@ function AccountApp() {
     showChat(openId);
   }, [openId]);
   useEffect(() => (records ? startRecording() : undefined), [records]);
+  // Screen replay (ticket #1772), when the server gives this shop one.
+  const replayed = records && account.replay ? account : null;
+  useEffect(() => (replayed ? startReplay(replayed) : undefined), [replayed]);
 
   // A link from an email has done its work once the app shows: the address goes back to /.
   useEffect(() => {

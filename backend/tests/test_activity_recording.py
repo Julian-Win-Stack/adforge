@@ -13,6 +13,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from accounts.api import _account
 from accounts.auth import machine_user
 from accounts.models import Invite, SignUpLink
 from activity.models import Row, Visit
@@ -363,3 +364,23 @@ def test_the_page_is_told_to_record_a_shop_but_not_staff_nor_when_off(
     assert told(signed_in_client(staff)) is False
     settings.ACTIVITY_RECORDING = False
     assert told(signed_in_client()) is False
+
+
+def test_me_gives_screen_replay_only_to_a_shop_with_a_posthog_key(settings: Settings) -> None:
+    shop = User.objects.create(username="shop@adforge.test", email="shop@adforge.test")
+    staff = User.objects.create(username="staff@adforge.test", is_staff=True)
+    settings.REPLAY_SITE = "https://replays.test"
+
+    settings.POSTHOG_KEY = ""
+    assert "replay" not in _account(shop)
+
+    settings.POSTHOG_KEY = "phc_test"
+    assert _account(shop)["replay"] == {
+        "key": "phc_test",
+        "host": "/relay",
+        "ui": "https://replays.test",
+        "id": str(shop.pk),
+    }
+    assert "replay" not in _account(staff)
+    settings.ACTIVITY_RECORDING = False
+    assert "replay" not in _account(shop)

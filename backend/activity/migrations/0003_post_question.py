@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("activity", "0001_initial"),
+        ("activity", "0002_staff_mail"),
         ("chat", "0057_session_claude_bedrock_door"),
         ("jobs", "0163_remove_plancard_photo_list"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
