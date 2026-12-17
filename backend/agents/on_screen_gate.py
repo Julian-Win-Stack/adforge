@@ -6,7 +6,7 @@ A failed picture can start a clip only when the shop owner specifically asks for
 from collections.abc import Mapping
 
 from chat.models import Message
-from jobs import library, notices, on_screen_check
+from jobs import library, library_items, notices, on_screen_check
 from jobs.models import Job, Scene
 
 from . import shop_photo_detail
@@ -55,7 +55,7 @@ def shop_photo_refusal(
             if candidate.number != item.number
             and candidate.on_screen == on_screen_check.PASSES
             and candidate.option in ("", item.option)
-            and isinstance(candidate.source, library.PagePhoto | library.OwnerPhoto)
+            and library_items.is_original_shop_photo(candidate)
         ),
         None,
     )

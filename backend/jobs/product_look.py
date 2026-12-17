@@ -32,7 +32,7 @@ from . import (
     product_options,
     tiny_product,
 )
-from .library import LibraryEntry, library_of
+from .library import LibraryEntry, LookFrame, library_of
 from .models import Job, PlanCard, ProducedItem, Product, SceneStep
 from .threads import closing_its_connection
 
@@ -234,16 +234,25 @@ def joined(parts: LookParts) -> str:
 
 
 def real_photos(job: Job) -> list[LibraryEntry]:
-    """The product's real photos of every option, as they came (page photos and owner photos,
-    never a video frame, a face-swapped copy or a drawn picture), how-to photos left out: the
-    product alone first, then side photos, then by library number."""
+    """The product's real pictures of every option, as they came (page photos and owner
+    photos, then frames of page videos; never a face-swapped copy or a drawn picture), how-to
+    photos left out: photos before frames, then the product alone first, then side photos,
+    then by library number."""
     items = [
         item
         # Every option's photos: the look line is one per product, shared by ads of any option.
         for item in library_items.originals_in(job, library_of(job), option="")
         if library_items.is_original_shop_photo(item) and item.kind != "how-to"
     ]
-    return sorted(items, key=lambda item: (item.alone != "yes", item.kind != "side", item.number))
+    return sorted(
+        items,
+        key=lambda item: (
+            isinstance(item.source, LookFrame),
+            item.alone != "yes",
+            item.kind != "side",
+            item.number,
+        ),
+    )
 
 
 def look_of(product: Product) -> str:
