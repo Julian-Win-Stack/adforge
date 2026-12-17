@@ -52,9 +52,18 @@ def filmed_turns(
     started: str = "On it.",
     finished: str = "Here is what happened with your request.",
 ) -> list[Turn]:
-    """Explicit Producer tool calls for an owner-approved batch of scene work."""
+    """Script an owner-approved batch of takes from the existing starting pictures."""
     turns = [
-        turn(calls=[film(scene, owner_asked=True) for scene in scenes]),
+        turn(
+            calls=[
+                film(
+                    scene,
+                    owner_asked=True,
+                    same_picture_reason="The opening frame can stay while the action changes.",
+                )
+                for scene in scenes
+            ]
+        ),
         turn(says=started),
     ]
     for index, scene in enumerate(scenes):
