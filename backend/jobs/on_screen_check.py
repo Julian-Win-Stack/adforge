@@ -1,7 +1,8 @@
 """The on-screen check (CONTEXT.md): would a shop show this library picture, as it is, in a paid
 ad? One vision call per library picture, kept on its library item for every chat that uses the
-product. Code refuses a picture that fails wherever it would be seen as itself (the words page,
-the end cards, a clip's starting picture). It can still be a reference for drawing.
+product. Code refuses a picture that fails on the words page and the end cards. A real picture
+that fails can still start a clip (spec #1806): its reason is a fact on its library line, and a
+notice counts each such start. It can always be a reference for drawing.
 
 - `check_soon(job)`: after library items are added, check every unchecked one in the background.
 - `verdicts_for_files(job, files)`: the answer for each library item stored as one of `files`,

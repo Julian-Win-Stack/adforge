@@ -364,6 +364,8 @@ ON_SCREEN_REFUSED = _developer("on_screen_refused", failure=False)
 ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
 WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
 ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
+# A real picture that failed the on-screen check started a shot (counted in the round).
+ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

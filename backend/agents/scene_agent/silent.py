@@ -244,6 +244,8 @@ class PhotoFit(BaseModel):
         x, y = self.focus()
         method = self.fit_used(original)
         photo, sharpened = original.file, False
+        # A video frame gets a plain sharpen, never the model's (spec #1806).
+        plain = isinstance(original.source, library.LookFrame)
         with step_lines.showing(
             scene.job,
             step_lines.MAKING_STARTING_PICTURE,
@@ -252,7 +254,8 @@ class PhotoFit(BaseModel):
         ):
             if self.sharpens(scene.job, original):
                 try:
-                    photo, sharpened = sharpen.doubled(original.file), True
+                    photo = sharpen.doubled(original.file, plain=plain)
+                    sharpened = True
                 except sharpen.SharpeningFailed as error:
                     notices.post_notice(
                         scene.job,
@@ -358,12 +361,13 @@ class PhotoFit(BaseModel):
                 "focus_y": y,
                 "sharpen": self.sharpen,
                 "sharpened": sharpened,
+                **({"plain_sharpen": True} if plain else {}),
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=(SHARPENED,) if sharpened else (),
+            code_changes=((sharpen.PLAIN_SHARPENED if plain else SHARPENED),) if sharpened else (),
         )
 
     def _in_new_place(

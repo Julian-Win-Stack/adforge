@@ -490,17 +490,17 @@ def test_a_worn_photo_whose_product_is_not_found_is_refused(
     assert nothing_started(producer)
 
 
-def test_a_worn_photo_that_failed_the_on_screen_check_is_still_refused(
+def test_a_worn_photo_that_failed_the_on_screen_check_still_starts_the_scene(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
+    # Spec #1806: a real picture is never refused for how it looks.
     job = in_chat(producer, fake_model, product_page_url, worn_photo(), alone="no")
     the_part_is_boxed(fake_model)
     job.product.library.filter(number=2).update(on_screen="no", on_screen_note="It is blurred.")
 
     answer = used(producer, place_and_light=NECK, **ON)
 
-    assert answer.startswith("Refused: Library photo 2 failed the on-screen check")
-    assert nothing_started(producer)
+    assert not answer.startswith("Refused:")
 
 
 def test_a_failed_find_in_a_worn_photo_is_recorded(

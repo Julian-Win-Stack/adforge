@@ -4601,10 +4601,33 @@ def stale_clip_reason(scene: Scene, clip: ProducedItem) -> str:
     if not clip_voice_is_current(scene, clip):
         changed.append("voice")
     reason = " and ".join(changed) or "scene inputs"
+    if not changed and clip.step is not None:
+        # Spec #1806 fault: name what did change, so the next round shows the cause.
+        others = _changed_step_inputs(clip.step, now)
+        if others:
+            reason = f"scene inputs ({', '.join(others)})"
     return (
         f"Scene {scene.number} needs filming again: its {reason} changed since this clip was sent. "
         "The old clip stays a version; it cannot finish the current scene."
     )
+
+
+def _changed_step_inputs(step: SceneStep, now: dict[str, Any]) -> list[str]:
+    """The step's kept inputs that differ from the scene's now, by field (and by plan choice)."""
+    changed: list[str] = []
+    for name, value in now.items():
+        then = getattr(step, name, None)
+        if then == value:
+            continue
+        if name == "plan_choices" and isinstance(then, dict) and isinstance(value, dict):
+            changed.extend(
+                f"plan_choices.{key}"
+                for key in sorted(set(then) | set(value))
+                if then.get(key) != value.get(key)
+            )
+        else:
+            changed.append(name)
+    return changed
 
 
 def finish_with_clip(scene: Scene, clip: ProducedItem | None) -> bool:

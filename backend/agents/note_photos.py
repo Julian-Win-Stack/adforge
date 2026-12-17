@@ -132,22 +132,30 @@ def _library_photos(job: Job, photo: Attachment) -> list[LibraryEntry]:
 
 
 def _picked_for_draw(scene: Scene, photo: Attachment) -> bool:
-    """An accepted draw for this scene carries the note photo by its library number."""
+    """An accepted picture for this scene started from the note photo, by its library number:
+    a drawing's reference, a photo kept or fitted as the shot (use_shop_photo), or the photo
+    a product shot was drawn from (photo_this_way). Spec #1806: any of these is a use."""
     numbers = {item.number for item in _library_photos(scene.job, photo)}
     if not numbers:
         return False
     draws = scene.steps.filter(
         kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
-        tool_call__tool="draw_scene_picture",
+        tool_call__tool__in=["draw_scene_picture", "use_shop_photo", "draw_product_shots"],
         tool_call__created_at__gte=photo.message.created_at,
         tool_call__answer="made",
         tool_call__finished_at__isnull=False,
     ).exclude(status=SceneStep.Status.CANCELLED)
-    return any(
-        pick.get("library_item") in numbers
-        for arguments in draws.values_list("tool_call__arguments", flat=True)
-        for pick in arguments.get("picks", [])
-    )
+    this_way = int(scene.photo_this_way) if scene.photo_this_way.isdecimal() else None
+    for tool, arguments in draws.values_list("tool_call__tool", "tool_call__arguments"):
+        if tool == "draw_scene_picture" and any(
+            pick.get("library_item") in numbers for pick in arguments.get("picks", [])
+        ):
+            return True
+        if tool == "use_shop_photo" and arguments.get("library_item") in numbers:
+            return True
+        if tool == "draw_product_shots" and this_way in numbers:
+            return True
+    return False
 
 
 def _first_handoff(

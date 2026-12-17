@@ -13,19 +13,18 @@ from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import ModelRequestFailed
 from jobs import ad_words, end_card_example, library, library_items, on_screen_check, words_page
-from jobs.models import Job, LibraryItem, ProducedItem, SceneAgentRun
+from jobs.models import Job, LibraryItem, ProducedItem
 from jobs.notices import (
     ON_SCREEN_CHECK_FAILED,
     ON_SCREEN_FAILED_SHOWN,
-    ON_SCREEN_OWNER_OVERRIDE,
+    ON_SCREEN_FAILED_STARTS_SHOT,
     ON_SCREEN_REFUSED,
 )
 from jobs.work import end_card_photo
 
-from .conftest import ScriptedProducer, handoffs, picture, recorded, results_of
+from .conftest import ScriptedProducer, picture, recorded, results_of
 from .test_ad_words import _ready_ad, _stub_join
 from .test_one_agent_scene_media import write_shop_photo_plan
-from .test_one_agent_scene_pictures import draw
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -158,13 +157,14 @@ def test_when_every_photo_fails_the_producer_may_show_one_or_make_a_clean_pictur
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
+def test_a_failing_shop_photo_starts_a_scene_and_is_counted(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     api: APIClient,
     settings: Settings,
 ) -> None:
+    # Spec #1806: never refused for how it looks; the reason is a fact on its library line.
     settings.QUALITY_CHECKS = False
     write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     job = Job.objects.get()
@@ -174,52 +174,16 @@ def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
     producer.told(
         "Start the scene from the photo.",
         ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "extend"}),
-        "I'll draw it instead.",
-    )
-
-    answer = results_of("use_shop_photo")[-1]
-    assert answer.startswith("Refused:") and BUYER_REASON in answer
-    assert "draw_scene_picture" in answer
-    assert not producer.steps.held
-    assert not Job.objects.get().scenes.get(number=1).steps.exists()
-    assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
-    assert recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
-
-    producer.told(
-        "Go ahead and draw it.",
-        draw(picks=[{"library_item": 2, "take": "Use the shape and finish."}]),
-        "The picture is being drawn.",
-    )
-    producer.steps.run_next()
-    reference = job.product.library.get(number=2).file
-    assert reference in handoffs("draw_scene_picture")[0]["pictures"]
-
-
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_the_owners_own_ask_starts_a_scene_from_a_failing_shop_photo(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    settings: Settings,
-) -> None:
-    settings.QUALITY_CHECKS = False
-    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
-    _answered(Job.objects.get(), 2, "no", BUYER_REASON)
-    use = {"scene": 1, "library_item": 2, "method": "extend"}
-    ask = "Use photo 2 as the starting picture for scene 1."
-
-    producer.told(
-        ask,
-        ("use_shop_photo", use | {"owner_photo_quote": "Use photo 2."}),
-        ("use_shop_photo", use | {"owner_photo_quote": ask}),
         "Fitting it.",
     )
 
-    refused, started = results_of("use_shop_photo")
-    assert refused.startswith("Refused:")
-    assert not started.startswith("Refused:")
-    assert recorded(api, producer.session_id, kind=ON_SCREEN_OWNER_OVERRIDE.name)
+    answer = results_of("use_shop_photo")[-1]
+    print("FAKE RUN use_shop_photo answer:", answer)
+    assert not answer.startswith("Refused:")
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
+    [(_, text)] = recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_STARTS_SHOT.name)
+    print("FAKE RUN notice:", text)
+    assert "library picture 2" in text and BUYER_REASON in text
 
 
 @pytest.mark.real_words_page
