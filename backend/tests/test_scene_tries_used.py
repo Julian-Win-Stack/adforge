@@ -102,7 +102,16 @@ def test_the_current_owner_request_uses_its_own_budget_after_an_in_flight_clip(
     assert used(1, 0, 1) in recent_results(fake_model)[-1].text
     calling(fake_model, say, keep(2))
 
-    calling(fake_model, say, film(2, owner_asked=True, description="Frame its handle."))
+    calling(
+        fake_model,
+        say,
+        film(
+            2,
+            owner_asked=True,
+            description="Frame its handle.",
+            same_picture_reason="The handle is visible in the opening. Hold the camera there.",
+        ),
+    )
     run(fake_model, steps)
 
     assert used(0, 0, 1) in recent_results(fake_model)[-1].text

@@ -256,7 +256,11 @@ def test_first_review_continues_the_owner_run_it_just_kept(
         ("create_music", {}),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,
-        film(2, description="Use a lower angle so the mug stays readable."),
+        film(
+            2,
+            description="Use a lower angle so the mug stays readable.",
+            same_picture_reason="Lower the camera after the first frame to keep the mug readable.",
+        ),
         "I will compare the new angle.",
     )
     assert "Scene 2 has 3 tries left" in results_of("assemble_ad")[-1]

@@ -174,11 +174,17 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
     assert previous is not None
 
     request = "Could I see the mug closer in the second scene?"
-    producer.told(request, file_change(request), film(2, owner_asked=True), "I'm on it.")
+    reason = "The opening frame is usable and a shorter move will keep the mug close."
+    producer.told(
+        request,
+        file_change(request),
+        film(2, owner_asked=True, same_picture_reason=reason),
+        "I'm on it.",
+    )
     fake_model.respond("make_clip", ClipFailed("The camera stopped before making a clip."))
     producer.woken(
         keep(2, **{"try": 0}),
-        film(2, owner_asked=True),
+        film(2, owner_asked=True, same_picture_reason=reason),
         "The camera stopped. I kept the earlier clip and started the shot again.",
     )
     failed = scene.steps.get(kind=SceneStep.Kind.FILM_SCENE, status=SceneStep.Status.FAILED)
@@ -210,7 +216,12 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
         ask = f"Could you try again in scene 2 and {instruction.lower()}?"
         filing = file_change(ask, asked_change=1, instruction=instruction)
         filings = (filing,) if number == 2 else (filing, filing)
-        producer.told(ask, *filings, film(2, owner_asked=True), "I started a new angle.")
+        producer.told(
+            ask,
+            *filings,
+            film(2, owner_asked=True, same_picture_reason=instruction),
+            "I started a new angle.",
+        )
         answers = results_of("file_scene_change")[-len(filings) :]
         assert answers[0].startswith("Filed the owner's change for scene 2.")
         assert "Try history for asked change #1" in answers[0]

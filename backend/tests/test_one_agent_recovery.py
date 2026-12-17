@@ -418,7 +418,12 @@ def test_the_owners_change_opens_four_new_tries_after_the_cap(
             "new_asked_change": request,
         },
     )
-    producer.told(request, filed, film(2, owner_asked=True), turn())
+    producer.told(
+        request,
+        filed,
+        film(2, owner_asked=True, same_picture_reason="The camera can move closer from this view."),
+        turn(),
+    )
     assert results_of("film")[-1].startswith("Started")
     producer.steps.run_held()
     assert len(handoffs("make_broll_clip")) == 5
