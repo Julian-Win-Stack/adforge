@@ -28,6 +28,7 @@ from jobs import (
     library,
     new_place,
     notices,
+    photo_polish,
     photo_quality,
     product_edges,
     real_photo,
@@ -376,9 +377,10 @@ class PhotoFit(BaseModel):
             )
         ]
         colour = cut_and_send.planned_colour(scene)
+        shot = photo_polish.polish(step, fitted.file, original)
         ruling = check(
             scene.job,
-            fitted.file,
+            shot.file,
             photos,
             scene_step=step,
             colour=colour,
@@ -386,13 +388,12 @@ class PhotoFit(BaseModel):
             making="starting picture",
         )
         cut = small_in_frame.cut_edges(product_edges.mark(scene.job, original))
-        # The fitted picture holds the shop's own product: marked and measured for the film
-        # rule (#1646), when the finder finds it.
-        ruling = {
-            **ruling,
-            **small_in_frame.measured_real_product(scene.job, fitted.file, cleaned, scene.number),
-            **cut,
-        }
+        # An unpolished fit still holds the shop's own product for the film rule (#1646).
+        if shot.file == fitted.file:
+            ruling.update(
+                small_in_frame.measured_real_product(scene.job, shot.file, cleaned, scene.number)
+            )
+        ruling.update(cut)
         changes = []
         if cleaned != original.file:
             changes.append(
@@ -402,9 +403,11 @@ class PhotoFit(BaseModel):
             changes.append(words_note)
         if sharpened:
             changes.append(sharpen.PLAIN_SHARPENED if plain else SHARPENED)
+        if shot.note:
+            changes.append(shot.note)
         return keep_picture(
             call,
-            fitted.file,
+            shot.file,
             prompt=fitted.prompt,
             ruling=ruling,
             photos=photos,
@@ -419,6 +422,7 @@ class PhotoFit(BaseModel):
                 **({"plain_sharpen": True} if plain else {}),
                 **({product_edges.CUT_EDGES: cut[product_edges.CUT_EDGES]} if cut else {}),
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
+                **(shot.form or {}),
             },
             previous_picture=current_picture(call),
             window=window,
@@ -684,9 +688,12 @@ class PhotoFit(BaseModel):
                 original_file=original.file,
             )
         ]
+        shot = photo_polish.polish(step, picture, original)
+        if shot.note:
+            changes.append(shot.note)
         ruling = check(
             job,
-            picture,
+            shot.file,
             photos,
             scene_step=step,
             colour=colour,
@@ -695,7 +702,7 @@ class PhotoFit(BaseModel):
         )
         return keep_picture(
             call,
-            picture,
+            shot.file,
             prompt=prompt,
             ruling=ruling,
             photos=photos,
@@ -710,6 +717,7 @@ class PhotoFit(BaseModel):
                 "found_shift": list(placement.shift) if placement else None,
                 **({"by_default": True} if default_changes else {}),
                 **details,
+                **(shot.form or {}),
             },
             previous_picture=current_picture(call),
             window=window,

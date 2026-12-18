@@ -26,8 +26,8 @@ def words_page_failed_note(job: Job, shown: Mapping[str, str]) -> str | None:
     return f"Drawn, though these pictures failed the on-screen check: {named}"
 
 
-def note_failed_start(scene: Scene, item: library.LibraryEntry) -> None:
-    """Count an accepted scene start using a library picture that failed the check."""
+def screened(scene: Scene, item: library.LibraryEntry) -> library.LibraryEntry:
+    """Read or make the library item's on-screen verdict for a scene."""
     status, reason = item.on_screen, item.on_screen_note
     if not status:
         with transaction.atomic():
@@ -37,7 +37,7 @@ def note_failed_start(scene: Scene, item: library.LibraryEntry) -> None:
                 .first()
             )
             if row is None:
-                return
+                return item
             status, reason = row.on_screen, row.on_screen_note
             if not status:
                 try:
@@ -50,11 +50,23 @@ def note_failed_start(scene: Scene, item: library.LibraryEntry) -> None:
                         "The scene started from the picture.",
                         Message.Level.PROBLEM,
                     )
-                    return
+                    return item
                 if verdict is None:
-                    return
+                    return item
                 status = on_screen_check.PASSES if verdict.passes else on_screen_check.FAILS
                 reason = verdict.reason
+    if (status, reason) == (item.on_screen, item.on_screen_note):
+        return item
+    return item.model_copy(update={"on_screen": status, "on_screen_note": reason})
+
+
+def note_failed_start(
+    scene: Scene, item: library.LibraryEntry, *, check_missing: bool = True
+) -> None:
+    """Count an accepted scene start using a library picture that failed the check."""
+    if check_missing:
+        item = screened(scene, item)
+    status, reason = item.on_screen, item.on_screen_note
     if status != on_screen_check.FAILS:
         return
     notices.post_notice(

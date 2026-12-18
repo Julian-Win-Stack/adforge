@@ -18,6 +18,7 @@ from jobs import (
     library,
     library_items,
     notices,
+    photo_polish,
     photo_quality,
     product_edges,
     real_photo,
@@ -39,7 +40,7 @@ from . import (
 )
 from .loop import Refused, ToolResult
 from .models import ToolCall
-from .on_screen_gate import note_failed_start
+from .on_screen_gate import note_failed_start, screened
 from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture, new_place_photo
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
@@ -239,6 +240,18 @@ class UseShopPhoto(AdTool, PhotoFit):
             return override
         if painted and (edge_refusal := self._cut_edge_refusal(scene, original, painted)):
             return edge_refusal
+        kept = self.method == "draw_around" or not new_place_photo.is_new_place(
+            original, scene, self.real_product_in_scene
+        )
+        polish_required = False
+        if kept:
+            original = library_photo = screened(scene, library_photo)
+            pixels = photo_polish.too_few(scene.job, original)
+            if pixels is not None and not shop_photo_detail.owner_asked_for_shot(
+                call, scene, self.library_item, self.owner_photo_quote
+            ):
+                return self._polish_refusal(scene, original, pixels)
+            polish_required = photo_polish.failed(original) and pixels is None
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
@@ -250,12 +263,28 @@ class UseShopPhoto(AdTool, PhotoFit):
                     " ".join(filter(None, changes)),
                     laid,
                     source_crop=source_crop,
+                    polish_required=polish_required,
                 )
-                note_failed_start(scene, library_photo)
+                note_failed_start(scene, library_photo, check_missing=not kept)
                 return answer
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal
+
+    def _polish_refusal(self, scene: Scene, item: library.LibraryEntry, pixels: float) -> Refused:
+        other = ""
+        if measurement := photo_quality.measure_file(scene.job, item.file):
+            x, y = self.focus()
+            other = shop_photo_detail.alternative(scene, item, measurement, None, x, y)
+        text = photo_polish.refusal(item, pixels, other)
+        notices.post_notice(
+            scene.job,
+            notices.POLISH_TOO_FEW_PIXELS_REFUSED,
+            f"Scene {scene.number}: {text}",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
+        return Refused(text)
 
     def _cut_edge_refusal(
         self, scene: Scene, item: library.LibraryEntry, painted: tuple[product_edges.Edge, ...]
@@ -337,6 +366,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         laid: new_place_photo.Laying | None,
         *,
         source_crop: dict[str, str | real_photo.Box] | None = None,
+        polish_required: bool = False,
     ) -> str | ToolResult:
         run, filing = one_agent_scenes.run_for_making(call, scene)
         if run is not None and run.starting_pictures >= run.starting_picture_limit:
@@ -346,6 +376,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         # a new place, which is a paid picture.
         free = (
             self.method != "draw_around"
+            and not polish_required
             and not settings.QUALITY_CHECKS
             and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))

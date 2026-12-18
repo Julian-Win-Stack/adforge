@@ -444,7 +444,9 @@ def _guide_line(count: int, wider: bool) -> str:
     )
 
 
-def find(job: Job, key: str, references: list[str], searching: str) -> product_look.Box | None:
+def find(
+    job: Job, key: str, references: list[str], searching: str, *, try_once: bool = False
+) -> product_look.Box | None:
     """The main part's box in the picture `key`, as shares of it; None when it isn't there."""
     box = call_model(
         job=job,
@@ -453,6 +455,8 @@ def find(job: Job, key: str, references: list[str], searching: str) -> product_l
         handoff=_FindHandoff(picture=key, searching=searching),
         output=product_look.Found,
         pay_once=True,
+        single_attempt=try_once,
+        save_intent=try_once,
         images=[
             *(Image(f"Reference photo {n}", ref) for n, ref in enumerate(references, 1)),
             Image("The picture", key),

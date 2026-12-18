@@ -8,15 +8,25 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import one_agent_scenes
 from agents.models import ToolCall
 from agents.on_screen_gate import note_failed_start
 from agents.producer_words import WORDS_PAGE_RULES
 from agents.shop_photo_detail import owner_asked_for_shot
 from chat.models import Message, Session
-from gateway.fake import FakeModel
+from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequestFailed, RefusedForMoney
-from jobs import ad_words, end_card_example, library, library_items, on_screen_check, words_page
+from jobs import (
+    ad_words,
+    end_card_example,
+    library,
+    library_items,
+    on_screen_check,
+    photo_polish,
+    product_look,
+    words_page,
+)
 from jobs.models import Job, LibraryItem, ProducedItem
 from jobs.notices import (
     ON_SCREEN_CHECK_FAILED,
@@ -171,6 +181,14 @@ def test_a_failing_shop_photo_can_start_a_scene_without_an_owner_override(
     write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     job = Job.objects.get()
     _answered(job, 2, "no", BUYER_REASON)
+    fake_model.respond(
+        product_look.BOX_PURPOSE,
+        {
+            "box": {"left": 0.05, "top": 0.05, "right": 0.95, "bottom": 0.95},
+        },
+    )
+    fake_model.respond(photo_polish.SIDE_PURPOSE, {"numbers": [1]})
+    fake_model.draws(photo_polish.PURPOSE, lambda _pictures: picture(1080, 1920, (190, 140, 110)))
 
     producer.told(
         "Start the scene from the photo.",
@@ -183,6 +201,29 @@ def test_a_failing_shop_photo_can_start_a_scene_without_an_owner_override(
     assert job.scenes.get(number=1).steps.exists()
     ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_STARTS_SHOT.name)
     assert BUYER_REASON in text
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.steps.run_next()
+    scene = job.scenes.get(number=1)
+    made = scene.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert made.sent is not None
+    form = made.sent["form"]
+    assert form["polished_from"] == 2
+    assert form["polish_reason"] == BUYER_REASON.rstrip(".")
+    assert form["unpolished_file"] != made.file
+    assert file_store.read(form["unpolished_file"]) != file_store.read(made.file)
+    assert ModelCall.objects.filter(job=job, purpose=photo_polish.PURPOSE).count() == 1
+    job.refresh_from_db()
+    assert (
+        ModelCall.objects.filter(
+            job=job, purpose=product_look.BOX_PURPOSE, handoff__searching=photo_polish.SEARCHING
+        ).count()
+        == 1
+    ), job.ad_warnings
+    step = scene.steps.get()
+    told = one_agent_scenes.finished(step, made)
+    assert photo_polish.POLISHED.format(number=2, reason=BUYER_REASON.rstrip(".")) in told
+    assert photo_polish.SCENE_POLISHED.format(scene=1, number=2) in told
 
 
 def test_the_owners_exact_ask_for_a_small_photo_can_come_from_an_earlier_message(

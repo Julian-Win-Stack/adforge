@@ -119,7 +119,7 @@ def pixels_across(box: product_look.Box, measured: photo_quality.PhotoMeasure) -
     """Count real pixels on the longest side of the product's bounding box."""
     width = (box.right - box.left) * measured.measured_width
     height = (box.bottom - box.top) * measured.measured_height
-    return max(width, height) / measured.enlargement
+    return round(max(width, height) / measured.enlargement, 6)
 
 
 def product_pixels(job: Job, item: LibraryEntry) -> float | None:
@@ -151,7 +151,9 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
                     each for each in as_the_product.real_photos(job) if each.file != item.file
                 ][:3]
                 references = [as_the_product.sent_as(job, each).file for each in guides]
-                box = product_redraw.find(job, item.file, references or [item.file], SEARCHING)
+                box = product_redraw.find(
+                    job, item.file, references or [item.file], SEARCHING, try_once=True
+                )
     except StoppedByPause:
         raise
     except Exception as error:
@@ -224,6 +226,7 @@ def request(product: str, guides: int, same_side: int | None = None) -> str:
 
 
 class _ShotAndGuides(Handoff):
+    scene_step: int
     shot: str
     numbers: list[int]
 
@@ -232,11 +235,13 @@ class _Sides(BaseModel):
     numbers: list[int]
 
 
-def _guides(job: Job, fitted: str, item: LibraryEntry, scene: int) -> tuple[list[str], int | None]:
+def _guides(step: SceneStep, fitted: str, item: LibraryEntry) -> tuple[list[str], int | None]:
     from agents.pause import StoppedByPause
 
     from . import real_pictures
 
+    scene = step.scene
+    job = scene.job
     ranked = []
     for candidate in real_pictures.real_pictures(job):
         if candidate.file == item.file:
@@ -255,28 +260,39 @@ def _guides(job: Job, fitted: str, item: LibraryEntry, scene: int) -> tuple[list
     if not candidates:
         return [], 0
     try:
-        sides = call_model(
-            job=job,
+        earlier = step.tool_call.model_calls.filter(
             purpose=SIDE_PURPOSE,
-            instructions=SIDE_INSTRUCTIONS,
-            handoff=_ShotAndGuides(shot=fitted, numbers=list(candidates)),
-            output=_Sides,
-            pay_once=True,
-            images=[
-                Image("The shot", fitted),
-                *(Image(f"Photo {number}", file) for number, file in candidates.items()),
-            ],
-        )
+            handoff__scene_step=step.pk,
+        ).last()
+        if earlier is not None:
+            if earlier.outcome != ModelCall.Outcome.SUCCEEDED or not earlier.output:
+                raise ValueError("the earlier side look could not be confirmed")
+            sides = _Sides.model_validate(earlier.output)
+        else:
+            sides = call_model(
+                job=job,
+                purpose=SIDE_PURPOSE,
+                instructions=SIDE_INSTRUCTIONS,
+                handoff=_ShotAndGuides(scene_step=step.pk, shot=fitted, numbers=list(candidates)),
+                output=_Sides,
+                pay_once=True,
+                single_attempt=True,
+                save_intent=True,
+                images=[
+                    Image("The shot", fitted),
+                    *(Image(f"Photo {number}", file) for number, file in candidates.items()),
+                ],
+            )
     except StoppedByPause:
         raise
     except Exception as error:
         notices.post_notice(
             job,
             notices.POLISH_SIDE_NOT_LOOKED,
-            f"Scene {scene}: the polish used the clearest photos because their sides "
+            f"Scene {scene.number}: the polish used the clearest photos because their sides "
             f"couldn't be checked ({error}).",
             Message.Level.PROBLEM,
-            scene=scene,
+            scene=scene.number,
         )
         return list(candidates.values())[:MOST_SENT], None
     same = [number for number in dict.fromkeys(sides.numbers) if number in candidates]
@@ -311,7 +327,7 @@ def polish(step: SceneStep, fitted: str, item: LibraryEntry) -> Shot:
             key = str(earlier.output["file"])
             no_side = earlier.handoff["details"]["no_same_side"]
         else:
-            guides, same = _guides(job, fitted, item, scene.number)
+            guides, same = _guides(step, fitted, item)
             no_side = same == 0
             key = edit_picture(
                 job=job,

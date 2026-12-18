@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -27,6 +27,7 @@ from jobs import (
     library_items,
     notices,
     owner_parts,
+    photo_polish,
     product_edges,
     real_pictures,
     scene_pictures,
@@ -66,6 +67,7 @@ from . import (
 )
 from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
+from .on_screen_gate import screened
 from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
@@ -621,6 +623,10 @@ def draw_around_by_default(
     item, why = around_picture(scene, number, person)
     if item is None:
         return _record_not_laid(step, number, why) if why else ""
+    checked = screened(scene, item)
+    if checked is not item and (why := real_pictures.not_kept_why(scene, checked)):
+        return _record_not_laid(step, number, why)
+    item = checked
     window = call.scene_run
     assert window is not None
     changes = [KEPT_AROUND.format(scene=scene.number, photo=number), FREE_DRAWING_HINT]
@@ -1031,10 +1037,41 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
     if scene.kind == Scene.Kind.TEXT or scene.owner_video is not None:
         return answer
     shows_product = scene.product_motion != "not shown"
+    if shows_product and (polished := polished_not_filmed(scene.job)):
+        answer = f"{answer}\n\n{polished}"
     if one_agent_note.is_people_shot(scene):
         closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
         return f"{answer}\n\n{closing}"
     return f"{answer}\n\n{BEFORE_FILM_FACT}" if shows_product else answer
+
+
+def polished_not_filmed(job: Job) -> str:
+    """Describe each newest polished starting picture still waiting for a clip."""
+    newest = (
+        job.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE, scene__isnull=False)
+        .exclude(file="")
+        .annotate(
+            has_clip=Exists(
+                job.produced.filter(
+                    scene_id=OuterRef("scene_id"),
+                    kind=ProducedItem.Kind.CLIP,
+                    created_at__gte=OuterRef("created_at"),
+                )
+            ),
+        )
+        .order_by("scene__number", "-created_at", "-pk")
+        .distinct("scene__number")
+        .select_related("scene")
+    )
+    lines = []
+    for picture in newest:
+        assert picture.scene is not None
+        number = ((picture.sent or {}).get("form") or {}).get("polished_from")
+        if number is not None and not picture.has_clip:
+            lines.append(
+                photo_polish.SCENE_POLISHED.format(scene=picture.scene.number, number=number)
+            )
+    return "\n".join(lines)
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

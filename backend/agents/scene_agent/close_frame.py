@@ -369,7 +369,11 @@ def _shop_photo(
     scene: Scene, form: dict[str, object], photos: list[SelectedPhoto]
 ) -> _ShopPhoto | None:
     number = form.get("real_photo")
-    if number is None or form.get("how") == draw_around.HOW:
+    if (
+        number is None
+        or form.get("how") == draw_around.HOW
+        or form.get("polished_from") is not None
+    ):
         return None
     how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
     feather = form.get("feather_rows")
