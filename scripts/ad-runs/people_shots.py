@@ -88,8 +88,20 @@ def _box(label: str, value: object) -> str:
 def report(chat: str) -> str:
     manifest, members = _fetch(chat)
     name = next((s["name"] for s in manifest["sessions"] if s["id"] == chat), chat)
-    jobs = {row["id"]: row for row in _rows(members, manifest, "jobs_job")}
-    scenes = [row for row in _rows(members, manifest, "jobs_scene") if row["job_id"] in jobs]
+    jobs = {
+        row["id"]: row
+        for row in _rows(members, manifest, "jobs_job")
+        if row.get("session_id") in (chat, None)
+    }
+    # A rewritten plan can leave the old scene rows beside the new: keep the newest per number.
+    newest: dict[tuple[str, int], dict] = {}
+    for row in _rows(members, manifest, "jobs_scene"):
+        if row["job_id"] in jobs:
+            key = (row["job_id"], int(row["number"]))
+            if key not in newest or int(row["id"]) > int(newest[key]["id"]):
+                newest[key] = row
+    scenes = list(newest.values())
+    by_number = {str(job.get("number")): job_id for job_id, job in jobs.items()}
     calls = sorted(
         (row for row in _rows(members, manifest, "agents_toolcall") if row["session_id"] == chat),
         key=lambda row: int(row["id"]),
@@ -99,13 +111,13 @@ def report(chat: str) -> str:
         kind = (
             "film" if call["tool"] == FILM else "picture" if call["tool"] in PICTURE_TOOLS else ""
         )
-        if not kind or not call["job_id"]:
+        if not kind:
             continue
         arguments = json.loads(call["arguments"] or "{}")
-        if "scene" in arguments:
-            last[(kind, call["job_id"], int(arguments["scene"]))] = arguments | {
-                "_tool": call["tool"]
-            }
+        # A Producer call names its ad by number (none in a one-ad chat), not always by job.
+        job_id = call["job_id"] or by_number.get(str(arguments.get("ad") or 1))
+        if job_id in jobs and "scene" in arguments:
+            last[(kind, job_id, int(arguments["scene"]))] = arguments | {"_tool": call["tool"]}
     out = [f"=== {name} ({chat})"]
     shots = films = 0
     for job_id, job in sorted(jobs.items(), key=lambda item: int(item[1].get("number") or 0)):
