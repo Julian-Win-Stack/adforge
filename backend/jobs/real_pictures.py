@@ -216,8 +216,5 @@ def _not_kept_why(job: Job, item: LibraryEntry | None) -> str:
     if width is not None and width < detail_line():
         return f"under the {detail_line()} pixel detail line"
     if (pixels := photo_polish.too_few(job, item)) is not None:
-        return (
-            f"it failed the on-screen check ({photo_polish.reason(item)}) and its product is "
-            f"only {round(pixels)} real pixels across, too few to polish"
-        )
+        return photo_polish.not_kept_why(item, pixels)
     return ""

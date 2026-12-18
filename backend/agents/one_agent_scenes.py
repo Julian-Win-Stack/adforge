@@ -551,10 +551,7 @@ def around_picture(
     if width is not None and width < real_pictures.detail_line():
         return None, f"under the {real_pictures.detail_line()} pixel detail line"
     if (pixels := photo_polish.too_few(scene.job, item)) is not None:
-        return None, (
-            f"it failed the on-screen check ({photo_polish.reason(item)}) and its product is "
-            f"only {round(pixels)} real pixels across, too few to polish"
-        )
+        return None, photo_polish.not_kept_why(item, pixels)
     if frame_words.not_real(item):
         return None, "it has burned-in words code can't take off"
     mark = product_edges.mark(scene.job, item)

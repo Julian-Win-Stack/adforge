@@ -19,7 +19,7 @@ from .conftest import ScriptedProducer, recorded, results_of
 from .conftest import picture as make_picture
 from .test_close_frame_sharpening import _shop_photo_in_chat
 from .test_one_agent_scene_pictures import recent_results
-from .test_real_product_film_block import CROP, FOUND, filmed
+from .test_real_product_film_block import CROP, FOUND
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -41,8 +41,9 @@ def test_piece_20_fake_run(
     job = Job.objects.get()
     numbers = sorted(item.number for item in library_of(job))
     out.append(f"library numbers: {numbers}")
-    over, under, unmeasured = 2, 3, 4
+    over, under, unmeasured, not_there = 2, 3, 4, 5
     files = {
+        not_there: file_store.save("not-there.png", make_picture(1200, 1600, (2, 2, 2))),
         under: file_store.save("under.png", make_picture(1200, 1600, (1, 2, 3))),
         unmeasured: file_store.save("unmeasured.png", make_picture(1200, 1600, (3, 2, 1))),
     }
@@ -54,7 +55,7 @@ def test_piece_20_fake_run(
         row.save()
     numbers = sorted(item.number for item in library_of(job))
     out.append(f"library numbers after copies: {numbers}")
-    for number in (over, under, unmeasured):
+    for number in (over, under, unmeasured, not_there):
         job.product.library.filter(number=number).update(
             on_screen=on_screen_check.FAILS, on_screen_note=SNAPSHOT
         )
@@ -66,6 +67,8 @@ def test_piece_20_fake_run(
             return {"box": {"left": 0.3, "top": 0.3, "right": 0.7, "bottom": 0.7}}
         if number == under:
             return {"box": {"left": 0.5, "top": 0.5, "right": 0.52, "bottom": 0.51}}
+        if number == not_there:
+            return {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
         if number == unmeasured:
             raise RuntimeError("finder down")
         return FOUND
@@ -77,6 +80,7 @@ def test_piece_20_fake_run(
     open(OUT, "w").write("\n".join(map(str, out)))
     assert photo_polish.KEPT_LINE in listed
     assert "too few to polish" in listed
+    assert photo_polish.TOO_SMALL_LINE in listed
 
     out.append("=== B. per-shot line, photo_this_way = 3 (under the line) ===")
     scene = Scene.objects.get(job=job, number=1)
@@ -90,6 +94,16 @@ def test_piece_20_fake_run(
     refused = results_of("use_shop_photo")[-1]
     out.append(refused)
     assert refused.startswith("Refused") and "too few for the polish" in refused
+
+    out.append("=== C2. use_shop_photo crop on 5 (finder: not there, must refuse) ===")
+    producer.told("Use 5.", ("use_shop_photo", {**CROP, "library_item": not_there}), "Ok.")
+    refused = results_of("use_shop_photo")[-1]
+    out.append(refused)
+    assert refused.startswith("Refused") and "can't be made out in it" in refused
+    Scene.objects.filter(pk=scene.pk).update(photo_this_way=str(not_there))
+    scene.refresh_from_db()
+    out.append(real_pictures.before_pictures(job, [scene]))
+    Scene.objects.filter(pk=scene.pk).update(photo_this_way="")
 
     out.append("=== D. use_shop_photo crop on 2 (over: polished) ===")
     edits_before = len(fake_model.edits_asked)

@@ -226,12 +226,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             # Another photo, never this one with another fit: its detail is not the problem.
             x, y = self.focus()
             other = shop_photo_detail.alternative(scene, original, measurement, None, x, y)
-        line = photo_polish.REFUSED.format(
-            number=original.number,
-            reason=photo_polish.reason(original),
-            pixels=round(pixels),
-            other=other,
-        )
+        line = photo_polish.refusal(original, pixels, other)
         notices.post_notice(
             scene.job,
             notices.POLISH_TOO_FEW_PIXELS_REFUSED,

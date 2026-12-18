@@ -31,6 +31,10 @@ TOO_FEW_LINE = (
     "The product is only {pixels} real pixels across in it, too few to polish: it can start a "
     "drawing, it can't be kept as the shot."
 )
+TOO_SMALL_LINE = (
+    "The product can't be made out in it, too small to polish: it can start a drawing, it "
+    "can't be kept as the shot."
+)
 NOT_MADE = "The polish could not be made, so the photo is as photographed."
 POLISHED = (
     "Code polished this picture with the picture model, because library picture {number} "
@@ -45,6 +49,12 @@ REFUSED = (
     "Nothing was drawn or charged. Library picture {number} failed the on-screen check "
     "({reason}) and its product is only {pixels} real pixels across, too few for the polish "
     "to keep it exact. It can start a drawing (photo_this_way with draw_product_shots).{other}"
+)
+
+REFUSED_TOO_SMALL = (
+    "Nothing was drawn or charged. Library picture {number} failed the on-screen check "
+    "({reason}) and its product can't be made out in it, too small for the polish to keep it "
+    "exact. It can start a drawing (photo_this_way with draw_product_shots).{other}"
 )
 
 REQUEST = (
@@ -106,7 +116,8 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
         logger.warning("Product not measured in library picture %s: %s", item.number, error)
         return None
     if box is None:
-        return None
+        # The finder answered and the product isn't there: it can't be made out (0 pixels).
+        return 0.0
     return pixels_across(box, measured)
 
 
@@ -134,8 +145,26 @@ def list_line(job: Job, item: LibraryEntry) -> str:
         return ""
     pixels = too_few(job, item)
     if pixels is not None:
-        return TOO_FEW_LINE.format(pixels=round(pixels))
+        return TOO_FEW_LINE.format(pixels=round(pixels)) if pixels else TOO_SMALL_LINE
     return KEPT_LINE
+
+
+def not_kept_why(item: LibraryEntry, pixels: float) -> str:
+    """Why a photo under the polish line can't be kept as the shot."""
+    if not pixels:
+        return (
+            f"it failed the on-screen check ({reason(item)}) and its product can't be made out "
+            "in it, too small to polish"
+        )
+    return (
+        f"it failed the on-screen check ({reason(item)}) and its product is only "
+        f"{round(pixels)} real pixels across, too few to polish"
+    )
+
+
+def refusal(item: LibraryEntry, pixels: float, other: str) -> str:
+    words = REFUSED.format if pixels else REFUSED_TOO_SMALL.format
+    return words(number=item.number, reason=reason(item), pixels=round(pixels), other=other)
 
 
 def request(product: str, guides: int) -> str:
