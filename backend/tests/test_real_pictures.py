@@ -166,17 +166,20 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
         REAL_PICTURE_FACTS,
         REAL_PICTURE_ORDER,
     )
-    from jobs.real_pictures import LIST_HEADING
+    from jobs.real_pictures import LIST_HEADING, list_for
 
     _keep(job, 1, file=file_store.save("front.png", MUG_FRONT), label="The front of the mug.")
 
     guidance = plan_card._plan_guidance(job, [{"face_on_screen": face}])
 
-    before_plan, heading, photo, *closing = guidance.splitlines()
+    lines = guidance.splitlines()
+    before_plan, heading, photo = lines[:3]
     assert before_plan == plan_card.BEFORE_PLAN
     assert heading == LIST_HEADING
     assert "The front of the mug." in photo
     expected = [
+        before_plan,
+        *list_for(job).splitlines(),
         REAL_PICTURE_ORDER,
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
@@ -184,4 +187,4 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
     ]
     if face == "face_in_view":
         expected.append(PEOPLE_BEFORE_PLAN)
-    assert closing == expected
+    assert lines == expected
