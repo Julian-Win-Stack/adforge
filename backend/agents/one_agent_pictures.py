@@ -12,6 +12,7 @@ from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
     as_the_product,
+    frame_words,
     library,
     library_items,
     notices,
@@ -186,6 +187,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))
             and not self.sharpens(scene.job, original)
+            # Erasing a frame's burned-in words is a paid picture (spec #1806 Piece 4).
+            and not (
+                original.words is not None
+                and frame_words.needs_erase(
+                    original, real_photo.used_share(original.file, method, *self.focus())
+                )
+            )
         )
         step = one_agent_scenes.start_making_step(
             call,

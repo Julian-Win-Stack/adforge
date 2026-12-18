@@ -28,6 +28,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from itertools import batched, groupby
 from pathlib import Path
 from typing import Annotated, Any, Self
@@ -54,6 +55,7 @@ from jobs import (
     clip_judge,
     colours,
     frame_sheets,
+    frame_words,
     notices,
     page,
     photo_quality,
@@ -908,11 +910,21 @@ def _keep(
     # Every frame is pulled before anything is kept, so a video whose frames can't be pulled
     # keeps nothing, and is watched again on the next read of the page.
     kept_frames = _frames_to_keep(job, video, answer, watched, seconds)
-    pulled_at = [second for second, _, _ in kept_frames]
     customer = getattr(video, "place", "gallery") == "customer"
+    # Burned-in caption words (spec #1806 Piece 4): a frame with words is swapped for a clean,
+    # sharp one of the same moment when there is one, else kept with its word boxes. None
+    # looks for no candidates: the safety filter let through only the watcher's samples.
+    clean = frame_words.keep_clean(
+        job,
+        video.position,
+        [(second, picture) for second, _, picture in kept_frames],
+        None if watched.look_pictures is not None else partial(_candidates, video, seconds),
+    )
+    pulled_at = [kept.second for kept in clean]
     pulled = []
     look_frames = []
-    for number, (second, label, picture) in enumerate(kept_frames, 1):
+    for number, ((_, label, _), kept) in enumerate(zip(kept_frames, clean, strict=True), 1):
+        second, picture = kept.second, kept.picture
         key = file_store.save(f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture)
         pixel_note = photo_quality.pixel_note(job, key, picture)
         look_frames.append(
@@ -921,6 +933,7 @@ def _keep(
                 label,
                 LookFrame(video=video.position, second=second, customer=customer),
                 pixel_note,
+                kept.words,
             )
         )
         pulled.append(
@@ -929,8 +942,15 @@ def _keep(
     # Face notes may call a provider. Prepare them before locking photo and library positions.
     photos = prepare_video_pictures(job, video, pulled, pulled)
     with transaction.atomic():
-        for key, label, source, pixel_note in look_frames:
-            add_to_library(job, key, label, source, pixel_note=pixel_note)
+        for key, label, source, pixel_note, words in look_frames:
+            add_to_library(
+                job,
+                key,
+                label,
+                source,
+                pixel_note=pixel_note,
+                words=words if words.found else None,
+            )
         for photo in photos:
             save_prepared_photo(photo)
         video.transcript = transcript.text.strip() if transcript is not None else ""
@@ -1048,6 +1068,28 @@ def _moment_label(moment: WatchedMoment, colour: str) -> PictureLabel:
         colour=colour,
         label=f"{happens}. {on_screen}.",
     )
+
+
+def _candidates(video: ProductVideo, seconds: float, second: float) -> list[tuple[float, bytes]]:
+    """Frames of the same moment as `second`, for a clean one without burned-in words: the
+    sharpest frame near every frame_words.CANDIDATE_STEP seconds up to CANDIDATE_SECONDS
+    either side (Piece 3's sharp candidates), nearest first, inside the video."""
+    steps = round(frame_words.CANDIDATE_SECONDS / frame_words.CANDIDATE_STEP)
+    half = frame_words.CANDIDATE_STEP / 2
+    at = sorted(
+        {
+            second + sign * step * frame_words.CANDIDATE_STEP
+            for step in range(1, steps + 1)
+            for sign in (-1, 1)
+            if 0 <= second + sign * step * frame_words.CANDIDATE_STEP <= seconds
+        },
+        key=lambda candidate: abs(candidate - second),
+    )
+    windows = [
+        FrameWindow(candidate, max(0.0, candidate - half), min(seconds, candidate + half))
+        for candidate in at
+    ]
+    return sharpest_frames_of(video, windows) if windows else []
 
 
 def _owner_attachment(video: ProductVideo) -> Attachment | None:

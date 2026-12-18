@@ -251,6 +251,37 @@ Source = Annotated[
 Version = ProductOnly | TrueCrop | Recoloured | FaceSwapped
 
 
+class WordBlock(_Shape):
+    """One block of words or a logo burned onto a video frame: its box in percent of the
+    frame's width and height from the top left, and whether it lies on the product."""
+
+    left: float = Field(ge=0, le=100)
+    top: float = Field(ge=0, le=100)
+    right: float = Field(ge=0, le=100)
+    bottom: float = Field(ge=0, le=100)
+    on_product: bool
+    text: str = ""
+
+
+class FrameWords(_Shape):
+    """The burned-in words found on a video frame (jobs.frame_words): their blocks, the
+    file with them erased once a shot asked for it, whether words were still there after
+    the erase or the erase was refused, whether the vision model refused to look at it, and
+    whether it is a split screen (counted only). A frame with words left or not checked is
+    not a real picture."""
+
+    blocks: list[WordBlock] = []
+    erased: str = ""
+    remain: bool = False
+    unchecked: bool = False
+    split_screen: bool = False
+
+    @property
+    def found(self) -> bool:
+        """Whether there is anything to store or say about the frame."""
+        return bool(self.blocks) or self.remain or self.unchecked or self.split_screen
+
+
 class LibraryEntry(PictureLabel):
     """One library item: a picture or look frame the app knows about for one job."""
 
@@ -261,6 +292,7 @@ class LibraryEntry(PictureLabel):
     # The on-screen check's answer and reason (jobs.on_screen_check); blank until checked.
     on_screen: str = ""
     on_screen_note: str = ""
+    words: FrameWords | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def display_label(self) -> str:
@@ -559,7 +591,13 @@ def lock_picture_positions(product_id: UUID) -> Product:
 
 
 def add_to_library(
-    job: Job, file: str, label: PictureLabel, source: Source, *, pixel_note: str = ""
+    job: Job,
+    file: str,
+    label: PictureLabel,
+    source: Source,
+    *,
+    pixel_note: str = "",
+    words: FrameWords | None = None,
 ) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
@@ -572,6 +610,7 @@ def add_to_library(
                 **label.model_dump(),
                 "source": source.model_dump(),
                 "pixel_note": pixel_note,
+                **({"words": words.model_dump()} if words is not None else {}),
             }
         )
         product.library.create(**item.model_dump())
@@ -590,6 +629,7 @@ def entry(row: LibraryItem) -> LibraryEntry:
             "pixel_note": row.pixel_note,
             "on_screen": row.on_screen,
             "on_screen_note": row.on_screen_note,
+            "words": row.words,
         },
         context=_STORED,
     )

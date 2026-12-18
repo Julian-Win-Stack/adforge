@@ -49,7 +49,7 @@ from gateway.types import (
     UnusableReply,
 )
 
-from . import notices, on_screen_check, photo_quality, photos, product_options
+from . import frame_words, notices, on_screen_check, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
@@ -304,6 +304,10 @@ LOOK_KINDS = ("side", "state")
 def is_original_shop_photo(item: LibraryEntry) -> bool:
     """Whether `item` is a real picture: a page photo, a photo the owner sent as it was sent,
     or a look frame (a full-size frame of a page or owner video, spec #1806 Piece 3)."""
+    # A frame whose burned-in words lie on the product, or stayed after an erase, is not a
+    # real picture (spec #1806 Piece 4): it can start a drawing, not be kept as the shot.
+    if frame_words.not_real(item):
+        return False
     return isinstance(item.source, PagePhoto | LookFrame) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )

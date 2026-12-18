@@ -127,6 +127,10 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_scene_picture": "gpt-image-2.6-sunburst",
     # A wide real product photo's background extended above and below it (#772).
     "extend_real_photo": "gpt-image-2.6-sunburst",
+    # Burned-in caption words on a page video's frame: found by the watcher's model, erased by
+    # the picture model inside their boxes only (jobs.frame_words, spec #1806 Piece 4).
+    "find_frame_words": CLIP_JUDGE_MODEL,
+    "erase_frame_words": "gpt-image-2.6-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.6-sunburst",
     # One product shot drawn alone at full size from the real photos, the product bare and
