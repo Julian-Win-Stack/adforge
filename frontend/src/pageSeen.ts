@@ -73,6 +73,10 @@ let openChat: string | null = null;
 let replay: string | null = null;
 /** Offer boxes already reported this page load: `where` and chat. */
 const offersSeen = new Set<string>();
+/** Chats whose out-of-ads stop box was already reported this page load. */
+const stopsSeen = new Set<string>();
+/** Our videos already reported as failing to load this page load. */
+const videosFailed = new Set<string>();
 
 function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
   return (...args) => {
@@ -372,6 +376,23 @@ const onMedia = swallow((event: Event) => {
   if (event.type === "ended") plays.delete(video);
 });
 
+/** One of our videos failed to load (spec #1830): once per address per page load. An error
+ * on a `<source>` is its video's. */
+const onVideoError = swallow((event: Event) => {
+  const target = event.target;
+  const video =
+    target instanceof HTMLVideoElement
+      ? target
+      : target instanceof HTMLSourceElement && target.parentElement instanceof HTMLVideoElement
+        ? target.parentElement
+        : null;
+  if (!video) return;
+  const address = ownVideo(video);
+  if (address === null || videosFailed.has(address)) return;
+  videosFailed.add(address);
+  queue({ kind: "video_failed", video: address, error: video.error?.code ?? null });
+});
+
 /** Reports how far each play still going has reached, before the tab goes. */
 function reportPlaysGoing() {
   plays.forEach((play, video) => reportPlay(video, play, false));
@@ -397,8 +418,9 @@ function reportFailedCall(method: string, url: string, response: Response | null
     .clone()
     .json()
     .then(
-      (answer: { detail?: unknown }) => {
+      (answer: { detail?: unknown; code?: unknown }) => {
         if (typeof answer?.detail === "string") row.said = cut(answer.detail, SAID_LIMIT);
+        if (typeof answer?.code === "string") row.code = cut(answer.code, NAME_LIMIT);
       },
       () => undefined,
     )
@@ -465,6 +487,7 @@ export function startRecording(): () => void {
     const now = begin("/api/seen/", true);
     listen(now, "click", onClick);
     listen(now, "input", onInput);
+    listen(now, "error", onVideoError);
     now.stops.push(onCallFailed(swallow(reportFailedCall)));
     const ping = setInterval(
       swallow(() => {
@@ -561,10 +584,25 @@ export function offerSeen(where: "stop" | "meter") {
   }
 }
 
+/** The out-of-ads stop box came on screen (spec #1830): once per page load per chat. */
+export function outOfAdsSeen() {
+  try {
+    if (!recording?.app) return;
+    const key = openChat ?? "";
+    if (stopsSeen.has(key)) return;
+    stopsSeen.add(key);
+    queue({ kind: "out_of_ads_shown" });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
 /** Forgets everything this page load knew, for tests. */
 export function forgetForTests() {
   stopRecording();
   openChat = null;
   replay = null;
   offersSeen.clear();
+  stopsSeen.clear();
+  videosFailed.clear();
 }

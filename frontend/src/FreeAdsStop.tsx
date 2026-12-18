@@ -1,7 +1,8 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { FreeAdsLimit, ShopOffer } from "./api";
 import { OfferBox } from "./OfferBox";
+import { outOfAdsSeen } from "./pageSeen";
 
 /** Asks staff for more ads from the open chat; the chat provides it. Every stop box shows
  * the Ask button when it is there. */
@@ -37,6 +38,8 @@ export function LimitStop({ limit, children }: { limit: FreeAdsLimit; children?:
   const openOfferPage = useContext(OpenOfferPage);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Staff hear of it even when the shop doesn't press Ask (spec #1830).
+  useEffect(() => outOfAdsSeen(), []);
 
   async function openOfferNow(kind: ShopOffer["kind"]) {
     if (!openOfferPage || asking) return;

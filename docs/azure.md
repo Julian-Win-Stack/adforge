@@ -8,6 +8,22 @@ How the app runs and is set up: `deploy/README.md`. This page is how to use it.
 - The app: `https://<SITE_ADDRESS>` (in `deploy/.env`), behind a password. Ask Julian for the link and password.
 - On the VM itself the API is open without the password at `http://127.0.0.1:8000`.
 
+## Uptime checker for the health page
+
+When the app is down nothing in it can email anyone, so a free outside checker watches `GET /api/health/` (spec #1830 A9, `backend/activity/health.py`). Set it up once:
+
+1. Make a free account at uptimerobot.com with the staff email.
+2. Add an **HTTP(s)** monitor for `https://<app address>/api/health/`, interval **5 minutes**, alert contact the staff email. It emails when the page stops answering 200 and again when it is back.
+
+What a 503 line means, and the first thing to check:
+
+- `database: doesn't answer`: Postgres is down; `docker compose ps` and its logs.
+- `worker: last check-in N minutes ago` (or `no check-in yet`): the Celery worker or beat stopped or is jammed; check both containers and the worker's log. Don't restart the worker while ads are being made (AGENTS.md).
+- `disk: N% free`: the media disk is nearly full; clear old media.
+- `email: the last send failed N minutes ago`: Resend refused or couldn't be reached; check `RESEND_API_KEY` and Resend's dashboard.
+
+No answer at all means the box, Caddy or the backend is down.
+
 ## Getting on the VM
 
 There is no SSH. Two ways in:

@@ -16,6 +16,11 @@ _SAYS_OUT_OF_MONEY = re.compile(
 )
 
 
+def says_out_of_money(text: str) -> bool:
+    """Whether a paid service's refusal says our account there is out of money."""
+    return bool(_SAYS_OUT_OF_MONEY.search(text))
+
+
 def refuse_if_out_of_money(response: httpx.Response, service: str) -> None:
     """Raise RefusedForMoney when `service` turned the request down because our account
     there is out of money: Payment Required, or a refusal that says so. Never retried."""

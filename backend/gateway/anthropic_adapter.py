@@ -51,6 +51,7 @@ from .types import (
     Image,
     LoadedImage,
     ModelRequestFailed,
+    RefusedForMoney,
     Said,
     Shown,
     StepFinished,
@@ -206,8 +207,11 @@ class AnthropicProvider:
         logger.warning("Bedrock %s for Claude; asking the direct API: %s", how, bedrock_error)
         try:
             reply = call(self._direct_sdk())
-        except Exception:
+        except Exception as direct_error:
             logger.warning("The direct API failed too after Bedrock %s", how, exc_info=True)
+            # Our direct account out of money is its own news: every chat stops on it.
+            if isinstance(direct_error, anthropic.APIError) and _out_of_money(direct_error):
+                raise direct_error from None
             raise bedrock_error from None
         tell(str(bedrock_error))
         return reply
@@ -250,6 +254,8 @@ class AnthropicProvider:
             if (too_long := _over_the_input_limit(error)) is not None:
                 tokens, limit = too_long
                 raise ChatTooLong(str(error), tokens=tokens, limit=limit) from error
+            if _out_of_money(error):
+                raise RefusedForMoney(str(error), service="Claude") from error
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches, cache_end)
@@ -299,6 +305,8 @@ class AnthropicProvider:
             # The HTTP status may be 200 when the API reports an error as a stream event.
             if _error_body(error).get("type") in _TRANSIENT_ERROR_TYPES:
                 raise OutsideServiceDown(str(error)) from error
+            if _out_of_money(error):
+                raise RefusedForMoney(str(error), service="Claude") from error
             raise ModelRequestFailed(str(error)) from error
 
         usage = tuple(reply.usage.iterations) if reply.usage.iterations else (reply.usage,)
@@ -550,6 +558,24 @@ def _error_body(error: anthropic.APIError) -> dict[str, Any]:
             return detail
         return body
     return {}
+
+
+# How Claude says our account is out of money (a 400 invalid_request_error): prepaid credits
+# used up, a spend limit set in the Console (an account's or a workspace's), or the
+# organisation's monthly tier limit. Asking again gets the same answer until it is topped up.
+_SAYS_OUT_OF_MONEY = re.compile(
+    r"credit balance is too low|reached your (specified )?(workspace )?API usage limits",
+    re.IGNORECASE,
+)
+
+
+def _out_of_money(error: anthropic.APIError) -> bool:
+    """Whether Claude refused the call because our account is out of money."""
+    body = _error_body(error)
+    details = body.get("details")
+    if isinstance(details, dict) and details.get("error_code") == "enforced_spend_limit_reached":
+        return True
+    return bool(_SAYS_OUT_OF_MONEY.search(str(body.get("message", error.message))))
 
 
 # Claude's 400 for a request over the model's input limit, e.g.

@@ -216,12 +216,17 @@ def spent(user: User) -> Decimal:
     return total or Decimal(0)
 
 
-def ceiling(user: User) -> Decimal:
-    """What the account may cost before it is paused: DOLLARS_PER_AD per ad it is allowed,
-    the ads of every month of the founding offer it has begun included."""
+def allowed(user: User) -> int:
+    """How many ads the account is allowed for the money stop: its free ads, those staff
+    added, and the ads of every month of the founding offer it has begun."""
     from . import founding_offer
 
-    return DOLLARS_PER_AD * (FREE_ADS + _added(user) + founding_offer.ads_begun(user))
+    return FREE_ADS + _added(user) + founding_offer.ads_begun(user)
+
+
+def ceiling(user: User) -> Decimal:
+    """What the account may cost before it is paused: DOLLARS_PER_AD per ad it is allowed."""
+    return DOLLARS_PER_AD * allowed(user)
 
 
 def paused(user: User) -> bool:

@@ -33,10 +33,43 @@ DAILY_LIMIT_PER_ADDRESS = 10
 _A_DAY_AND_MORE = 2 * 24 * 60 * 60
 
 COULD_NOT_SEND = "Couldn't send the email. Try again in a minute."
+# When the app last sent an email, and last failed to, for the health page (activity/health.py).
+LAST_SENT = "accounts:mail-last-sent"
+LAST_FAILED = "accounts:mail-last-failed"
 
 
 class CouldNotSend(Exception):
     """The mail server refused or couldn't be reached; it is logged already."""
+
+
+def _noted(sent: bool) -> None:
+    """Keeps when the app last sent an email, or failed to, for the health page."""
+    try:
+        cache.set(LAST_SENT if sent else LAST_FAILED, timezone.now().isoformat(), None)
+    except Exception:
+        logger.exception("Couldn't keep the time of the last email")
+
+
+def _send_mail(*args: object, **kwargs: object) -> None:
+    """send_mail, noting whether it went."""
+    try:
+        send_mail(*args, **kwargs)  # type: ignore[arg-type]
+    except Exception:
+        _noted(False)
+        raise
+    _noted(True)
+
+
+def _not_sent(which: str, to: str, why: str) -> None:
+    """Tells staff, once a Pacific day, that a sign-up confirm or password reset email
+    couldn't go (spec #1830 A8)."""
+    # Imported here: the stuck alerts send through this module.
+    from activity import stuck_alerts
+
+    try:
+        stuck_alerts.mail_not_sent(which, to, why)
+    except Exception:
+        logger.exception("Couldn't tell staff that a %s email couldn't be sent", which)
 
 
 def confirm_token(pending: PendingSignUp) -> str:
@@ -109,7 +142,7 @@ def send_to_staff(*, subject: str, lines: list[str]) -> None:
     html = "".join(f"<p>{escape(line)}</p>" for line in lines)
     for to in staff:
         try:
-            send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
+            _send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
         except Exception:
             logger.exception("Couldn't send the staff email %r", subject)
 
@@ -120,7 +153,7 @@ def send_to_shop(to: str, *, subject: str, body: str) -> None:
     confirm emails stay under Resend's daily cap. A failure is logged, not raised."""
     html = "".join(f"<p>{escape(line)}</p>" for line in body.split("\n") if line.strip())
     try:
-        send_mail(subject, body + "\n", settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
+        _send_mail(subject, body + "\n", settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
     except Exception:
         logger.exception("Couldn't send %s the email %r", to, subject)
         return
@@ -134,7 +167,7 @@ def send_ads_ready(to: str, *, subject: str, text: str, html: str) -> None:
     back by the limits above, like send_to_shop; counted against DAILY_LIMIT, so the confirm
     emails stay under Resend's daily cap. Raises CouldNotSend when the mail server fails."""
     try:
-        send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
+        _send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
     except Exception as failed:
         logger.exception("Couldn't send an owner the email %r", subject)
         raise CouldNotSend from failed
@@ -161,6 +194,7 @@ def _send(
                 cache.decr(spent)
             cache.delete(minute)
             logger.error("Today's limit of %s emails is spent; refused a %s email", limit, kind)
+            _not_sent(kind, to, f"today's limit of {limit} emails is spent")
             raise CouldNotSend
     ignore = "If this wasn't you, ignore this email."
     text = f"{line}\n\n{link}\n\n{ignore}\n"
@@ -170,12 +204,13 @@ def _send(
         f"<p>{escape(ignore)}</p>"
     )
     try:
-        send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
+        _send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
     except Exception as failed:
         for spent, _ in counted:
             cache.decr(spent)
         cache.delete(minute)
         logger.exception("Couldn't send the %s email", kind)
+        _not_sent(kind, to, f"the mail server failed: {failed}")
         raise CouldNotSend from failed
 
 
@@ -230,9 +265,11 @@ def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person, chat_l
         try:
             message.send()
         except Exception:
+            _noted(False)
             logger.exception("Couldn't send %s the ask for more ads from %s", address, asker)
             failed = True
             continue
+        _noted(True)
         day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
         cache.add(day, 0, _A_DAY_AND_MORE)
         cache.incr(day)

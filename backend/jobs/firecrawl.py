@@ -20,6 +20,7 @@ from django.conf import settings
 
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 from gateway import service_limits
+from gateway.money import says_out_of_money
 
 from . import page
 from .page import Download, PageUnreadable
@@ -119,7 +120,13 @@ def scrape(body: dict[str, Any]) -> dict[str, Any]:
                 retry_after=retry_after(response.headers),
             )
         if response.status_code >= 400:
-            raise FirecrawlFailed(f"Firecrawl answered {response.status_code}: {_error(response)}")
+            failed = f"Firecrawl answered {response.status_code}: {_error(response)}"
+            if response.status_code == 402 or says_out_of_money(response.text):
+                # Imported here: the activity app reads the jobs app.
+                from activity import stuck_alerts
+
+                stuck_alerts.out_of_money("Firecrawl", failed)
+            raise FirecrawlFailed(failed)
         answer = response.json()
         if not answer.get("success") or not isinstance(answer.get("data"), dict):
             raise FirecrawlFailed(f"Firecrawl gave no page: {_error(response)}")
