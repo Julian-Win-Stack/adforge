@@ -353,13 +353,13 @@ class DrawProductShots(AdTool):
             # from a form that offered the box still requires a reason on reuse.
             older_form = self._restarted and call.form_version < SAME_PICTURE_REASON_FORM_VERSION
             for each in named:
-                photo = start_photos.get(each.scene)
+                start_photo = start_photos.get(each.scene)
                 if (
-                    photo is not None
+                    start_photo is not None
                     and not each.same_picture_reason.strip()
                     and not (older_form and "same_picture_reason" not in each.model_fields_set)
                 ):
-                    _refuse_reused_photo(call, locked_scenes[each.scene], photo)
+                    _refuse_reused_photo(call, locked_scenes[each.scene], start_photo)
             for group, wanted in groups:
                 for index, each in enumerate(group["shots"]):
                     if each["scene"] in wanted:
@@ -905,11 +905,8 @@ def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:
             purpose=SHOT_PURPOSE, handoff__details__start_from__isnull=False
         )
     # Narrowed to this ad's calls (an indexed key) before the details are read, every look.
-    of_the_first = {
-        "job": call.job_id,
-        "handoff__details__group": group["group"],
-        "handoff__details__scene": first["scene"],
-    }
+    job_id = call.job_id
+    assert job_id is not None
     deadline = monotonic() + MATCH_WAIT_SECONDS
     while True:
         found = (
@@ -917,14 +914,16 @@ def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:
                 final,
                 outcome=ModelCall.Outcome.SUCCEEDED,
                 output__has_key="file",
-                **of_the_first,
+                job_id=job_id,
+                handoff__details__group=group["group"],
+                handoff__details__scene=first["scene"],
             )
             .order_by("-created_at", "-pk")
             .first()
         )
         kept = (
             ProducedItem.objects.filter(
-                job_id=call.job_id,
+                job_id=job_id,
                 kind=ProducedItem.Kind.STARTING_PICTURE,
                 step__tool_call__tool=SHOT_TOOL,
                 step__tool_call__arguments__wide__group=group["group"],
