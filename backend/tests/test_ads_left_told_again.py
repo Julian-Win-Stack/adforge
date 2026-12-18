@@ -104,7 +104,7 @@ def test_after_the_note_an_ad_asked_in_words_starts(
     [taken] = results_of("take_owners_idea")
     direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
     assert direction.endswith("from it now.\n\n")
-    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert guidance.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{plan_card.PEOPLE_BEFORE_PLAN}")
     assert _stop_notices(api, session_id) == []
 
 

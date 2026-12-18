@@ -6,13 +6,13 @@ before the plan and at a repair; `before_pictures` writes one line per new produ
 the plan's own photo boxes, right after the plan is saved. Facts only: nothing here refuses.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from . import colours, frame_words, library_items, on_screen_check, photo_quality, product_options
 from .cut_and_send import ad_colour
 from .library import LibraryEntry, library_of
 from .models import Job, Scene
-from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT
+from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT, PEOPLE_BEFORE_PICTURES
 
 MOST_LINES = 40  # Claude's number (spec #1806).
 LIST_HEADING = "Real pictures of this product, by library number:"
@@ -101,21 +101,61 @@ def shows_the_product(scene: Scene) -> bool:
     )
 
 
-def before_pictures(job: Job, scenes: Iterable[Scene]) -> str:
+def is_people_shot(scene: Scene, *, hands: str | None = None) -> bool:
+    """Spec #1809: a filmed scene whose plan shows a person or part of one (hands, a body)
+    and that is not a talking scene. A voice-over over a person who does not speak to the
+    camera counts. `hands` is the plan's hands box when the plan being saved has not stored
+    it yet."""
+    from agents.models import PLAN_DETAIL
+    from agents.one_agent_note import shows_person
+
+    if (
+        scene.kind in (Scene.Kind.TALKING, Scene.Kind.TEXT)
+        or scene.on_screen in ("talking", "text")
+        or scene.owner_video is not None
+    ):
+        return False
+    if shows_person(scene):
+        return True
+    if hands is None:
+        detail = (scene.job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+        boxes = detail.get("scenes") if isinstance(detail, dict) else None
+        if not isinstance(boxes, list) or not 0 < scene.number <= len(boxes):
+            return False
+        own = boxes[scene.number - 1]
+        hands = str(own.get("hands") or "") if isinstance(own, dict) else ""
+    words = hands.strip().casefold()
+    return bool(words) and not words.startswith("no people")
+
+
+def before_pictures(
+    job: Job, scenes: Iterable[Scene], *, hands: Mapping[int, str] | None = None
+) -> str:
     """One line per new scene that shows the product, from its plan boxes, then the last
-    resort fact once when any shot has no real picture. "" when no scene needs a line."""
-    shown = [scene for scene in scenes if shows_the_product(scene)]
-    if not shown:
+    resort fact once when any shot has no real picture, then (spec #1809) the people shots'
+    numbers and the people facts once. "" when no scene needs a line."""
+    new = sorted(scenes, key=lambda scene: scene.number)
+    shown = [scene for scene in new if shows_the_product(scene)]
+    people = [
+        scene.number
+        for scene in new
+        if is_people_shot(scene, hands=None if hands is None else hands.get(scene.number))
+    ]
+    if not shown and not people:
         return ""
     by_number = {item.number: item for item in library_of(job)}
     lines = [BEFORE_PICTURES]
     guessed = False
-    for scene in sorted(shown, key=lambda scene: scene.number):
+    for scene in shown:
         line, guess = _shot_line(job, scene, by_number)
         lines.append(line)
         guessed = guessed or guess
     if guessed:
         lines.append(LAST_RESORT_FACT)
+    if people:
+        named = ", ".join(str(number) for number in people)
+        which = f"Scene {named} shows" if len(people) == 1 else f"Scenes {named} show"
+        lines.append(f"{which} a person. {PEOPLE_BEFORE_PICTURES}")
     return "\n".join(lines)
 
 
