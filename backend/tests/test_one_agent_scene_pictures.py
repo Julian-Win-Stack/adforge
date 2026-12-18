@@ -450,6 +450,7 @@ def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_reference
     job.scenes.filter(number=1).update(photo_this_way="2")
     monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
     fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(calls=[draw(picks=[{"library_item": 1, "take": "Angle."}])]))
     say("Draw the first scene.")
 
