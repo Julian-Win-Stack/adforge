@@ -1,5 +1,6 @@
 """What the draw-around request says and how its photo is placed."""
 
+import cv2
 import pytest
 from PIL import Image
 
@@ -128,7 +129,7 @@ def test_feature_matching_treats_an_empty_match_group_as_missing(
             match_was_called = True
             return ((),)
 
-    monkeypatch.setattr(draw_around.cv2, "BFMatcher", EmptyMatcher)
+    monkeypatch.setattr(cv2, "BFMatcher", EmptyMatcher)
     photo = Image.effect_noise((128, 128), 80).convert("RGB")
 
     assert draw_around.locate(photo, (0, 0, 128, 128), photo) is None
