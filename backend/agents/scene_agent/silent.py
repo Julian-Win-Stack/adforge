@@ -432,19 +432,33 @@ class PhotoFit(BaseModel):
             raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
         box = draw_around.laid_box(size, width, self.photo_middle)
         colour = cut_and_send.planned_colour(scene)
-        change = colour_look.change_for(scene, original, colour)
-        portrait = (
-            cast.portrait(job, self.person)
-            if self.person and not as_the_product.has_face(job, original)
-            else None
-        )
-        prompt, references = draw_around.request(
-            original.label,
-            self.around or "",
-            colour=change,
-            portrait=portrait.file if portrait else None,
-        )
         earlier = recover_picture(step, draw_around.PURPOSE)
+        if earlier is not None and earlier.output:
+            drawn_before = str(earlier.output["file"])
+            prompt = str(earlier.handoff["prompt"])
+            details = earlier.handoff.get("details", {})
+            references: list[str] = []
+        else:
+            drawn_before = None
+            change = colour_look.change_for(scene, original, colour)
+            person = (self.person or "").strip()
+            portrait = None
+            if (
+                person
+                and not as_the_product.has_face(job, original)
+                and any(member.name == person for member in cast.members(job))
+            ):
+                portrait = cast.portrait(job, person)
+            prompt, references = draw_around.request(
+                original.label,
+                self.around or "",
+                colour=change,
+                portrait=portrait.file if portrait else None,
+            )
+            details = {
+                "colour_changed_to": change.new if change else None,
+                "person": person if portrait else None,
+            }
         visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
         with step_lines.showing(
             job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
@@ -457,9 +471,8 @@ class PhotoFit(BaseModel):
                     box,
                     references,
                     checkpoint_key=f"draw-around-step-{step.pk}.png",
-                    drawn_before=str(earlier.output["file"])
-                    if earlier and earlier.output
-                    else None,
+                    details=details,
+                    drawn_before=drawn_before,
                     before_drawing=partial(mark_picture_request, step),
                     on_drawing=partial(
                         picture_progress.start, call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=step
@@ -518,8 +531,7 @@ class PhotoFit(BaseModel):
                 "stayed_in_place": placement is not None and placement.stayed_in_place,
                 "found_scale": placement.scale if placement else None,
                 "found_shift": list(placement.shift) if placement else None,
-                "colour_changed_to": change.new if change else None,
-                "person": self.person if portrait else None,
+                **details,
             },
             previous_picture=current_picture(call),
             window=window,

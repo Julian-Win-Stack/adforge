@@ -84,3 +84,16 @@ def test_blank_draw_around_returns_before_an_edit(
     assert "nothing was charged" in answer.lower()
     assert not producer.steps.held
     assert not handoffs(PURPOSE)
+
+
+def test_photo_below_the_detail_line_is_not_laid(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(300))
+
+    answer = used(producer, method="draw_around", around="a wider view of the table")
+
+    assert "400" in answer
+    assert "nothing was charged" in answer.lower()
+    assert not producer.steps.held
+    assert not handoffs(PURPOSE)

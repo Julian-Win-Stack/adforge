@@ -12,6 +12,7 @@ from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
     as_the_product,
+    cast,
     draw_around,
     library,
     library_items,
@@ -72,9 +73,10 @@ class UseShopPhoto(AdTool, PhotoFit):
         "Start the scene from an original shop photo or a frame of a page video. "
         f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT} A plain photo whose product "
         "reaches its top or bottom edge is cut to the tall frame instead. Any other photo is "
-        "cropped around a focus or its background extended to fit the tall frame: choose which "
-        "in method. A photo needs 400 real pixels across the frame, counted before any "
-        "sharpening. A photo below that line can still be a reference for a drawn picture."
+        "cropped around a focus, extended to the tall frame, or widened by drawing around the "
+        "whole photo. Choose in method. A photo needs 400 real pixels across the frame, "
+        "counted before any sharpening. A photo below that line can still be a reference "
+        "for a drawn picture."
     )
 
     name = "use_shop_photo"
@@ -141,7 +143,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                 refusal = PhotoFitRefused(scene, AROUND_BLANK)
                 refusal.record()
                 return refusal
-            changes = self._around_changes()
+            changes = self._around_changes(scene, original)
         else:
             asked = self.real_product_in_scene
             if asked:
@@ -192,7 +194,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             refusal.record()
             return refusal
 
-    def _around_changes(self) -> list[str]:
+    def _around_changes(self, scene: Scene, original: library.LibraryEntry) -> list[str]:
         changes = []
         ignored = [
             name
@@ -201,6 +203,28 @@ class UseShopPhoto(AdTool, PhotoFit):
         ]
         if ignored:
             changes.append(AROUND_IGNORED.format(boxes=", ".join(ignored), scene=self.scene))
+        if person := (self.person or "").strip():
+            job = scene.job
+            if as_the_product.has_face(job, original):
+                changes.append(
+                    f"Code ignored person: library photo {original.number} already shows "
+                    "the shop's person, who stays as photographed."
+                )
+            elif not any(member.name == person for member in cast.members(job)) or not (
+                cast.portrait(job, person)
+            ):
+                reason = (
+                    f"Code ignored person: {person} needs a cast portrait before the picture "
+                    "model can draw their face around the photo."
+                )
+                changes.append(reason)
+                notices.post_notice(
+                    job,
+                    notices.DRAW_AROUND_PORTRAIT_UNAVAILABLE,
+                    reason,
+                    Message.Level.INFO,
+                    scene=scene.number,
+                )
         width = draw_around.width_share(self.photo_width)
         if self.photo_width is not None and width != self.photo_width:
             changes.append(f"Code clamped photo_width from {self.photo_width} to {width} percent.")

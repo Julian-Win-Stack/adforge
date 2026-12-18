@@ -9,7 +9,7 @@ from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import BlockedBySafetyFilter, Handoff, Image, ModelRequestFailed, UnusableReply
 
-from . import library_items, notices, product_options
+from . import library_items, notices
 from .draw_around import ColourChange
 from .library import LibraryEntry
 from .models import Scene
@@ -49,7 +49,7 @@ def change_for(scene: Scene, photo: LibraryEntry, colour: str) -> ColourChange |
     reference = next(
         (
             entry.file
-            for entry in product_options.usable(job, library_items.originals(job))
+            for entry in library_items.originals(job)
             if entry.colour == colour and library_items.is_original_shop_photo(entry)
         ),
         None,

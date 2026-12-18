@@ -131,6 +131,7 @@ def make(
     references: Sequence[str],
     *,
     checkpoint_key: str,
+    details: dict[str, str | None],
     drawn_before: str | None,
     before_drawing: Callable[[str], None],
     on_drawing: Callable[[], None] | None,
@@ -154,6 +155,7 @@ def make(
             prompt=prompt,
             pictures=[canvas_file, *references],
             keep_shape=True,
+            details=details,
         )
     output = real_photo.opened_or_raise(key, PictureUnavailable, "the drawn picture")
     if output.size != canvas.size:
