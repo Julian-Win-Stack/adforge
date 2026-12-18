@@ -7,6 +7,7 @@ fetched all at once. The watcher (jobs.watcher) watches each file."""
 
 import contextvars
 import functools
+import io
 import logging
 import mimetypes
 import re
@@ -21,8 +22,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import numpy as np
 import yt_dlp
 from django.conf import settings
+from PIL import Image
 
 from adforge import file_store
 from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
@@ -492,6 +495,94 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
         file = Path(folder) / f"video{Path(video.file).suffix}"
         file_store.copy_to(video.file, file)
         return [_frame(file, frame_second(video, second)) for second in seconds]
+
+
+@dataclass(frozen=True)
+class FrameWindow:
+    second: float
+    start: float
+    end: float
+
+
+def frame_sharpness(picture: bytes) -> float:
+    """Variance of the Laplacian of the full-size greyscale still."""
+    with Image.open(io.BytesIO(picture)) as opened:
+        grey = np.asarray(opened.convert("L"), dtype=np.float32)
+    if min(grey.shape) < 3:
+        return 0.0
+    centre = grey[1:-1, 1:-1]
+    edges = grey[:-2, 1:-1] + grey[2:, 1:-1] + grey[1:-1, :-2] + grey[1:-1, 2:] - 4 * centre
+    return float(edges.var())
+
+
+def sharpest_frames_of(
+    video: ProductVideo, windows: Sequence[FrameWindow]
+) -> list[tuple[float, bytes]]:
+    """Pull the sharpest frame per window, breaking equal scores by proximity."""
+    if not windows:
+        return []
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / f"video{Path(video.file).suffix}"
+        file_store.copy_to(video.file, source)
+        return [
+            _sharpest_frame(video, source, window, Path(folder) / f"window-{number}")
+            for number, window in enumerate(windows)
+        ]
+
+
+def _sharpest_frame(
+    video: ProductVideo, source: Path, window: FrameWindow, folder: Path
+) -> tuple[float, bytes]:
+    start = max(0.0, window.start)
+    end = min(window.end, float(video.duration or 0))
+    target = frame_second(video, window.second)
+    if start < end:
+        folder.mkdir()
+        # The timestamp belongs to the encoded JPEG. showinfo can log a decoded
+        # frame that the output muxer drops, so its lines cannot be paired with files.
+        subprocess.run(
+            [
+                settings.FFMPEG,
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{start:g}",
+                *VIDEO_FILE_ONLY,
+                "-i",
+                str(source),
+                "-t",
+                f"{end - start:g}",
+                "-an",
+                "-fps_mode",
+                "passthrough",
+                "-enc_time_base",
+                "1:1000000",
+                "-frame_pts",
+                "1",
+                "-threads",
+                "1",
+                "-q:v",
+                "2",
+                str(folder / "%010d.jpg"),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=_TIMEOUT_SECONDS,
+            check=True,
+        )
+        best: tuple[float, float, bytes] | None = None
+        for path in sorted(folder.glob("*.jpg")):
+            at = round(start + int(path.stem) / 1_000_000, 6)
+            if start <= at < end:
+                picture = path.read_bytes()
+                score = frame_sharpness(picture)
+                if best is None or (score, -abs(at - target)) > (best[0], -abs(best[1] - target)):
+                    best = (score, at, picture)
+        if best is not None:
+            return round(best[1], 6), best[2]
+    return target, _frame(source, target)
 
 
 def sound_of(video: ProductVideo) -> str | None:

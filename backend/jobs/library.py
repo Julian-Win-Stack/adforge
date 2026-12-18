@@ -259,6 +259,30 @@ Source = Annotated[
 Version = ProductOnly | TrueCrop | Recoloured | FaceSwapped
 
 
+type ProductSeen = Literal["clear", "small", "blurred_or_hidden", "not_in_frame"]
+
+
+class WordBlock(_Shape):
+    """One overlay box in percentages from the still's upper left corner."""
+
+    left: float = Field(ge=0, le=100)
+    top: float = Field(ge=0, le=100)
+    right: float = Field(ge=0, le=100)
+    bottom: float = Field(ge=0, le=100)
+    on_product: bool
+    text: str = ""
+
+
+class FrameWords(_Shape):
+    """Overlay and product evidence saved from a video still's vision check."""
+
+    blocks: list[WordBlock] = Field(default_factory=list)
+    unchecked: bool = False
+    split_screen: bool = False
+    product_seen: ProductSeen | Literal[""] = ""
+    product_width: float = Field(default=0.0, ge=0, le=100)
+
+
 class LibraryEntry(PictureLabel):
     """One library item: a picture or look frame the app knows about for one job."""
 
@@ -269,6 +293,7 @@ class LibraryEntry(PictureLabel):
     # The on-screen check's answer and reason (jobs.on_screen_check); blank until checked.
     on_screen: str = ""
     on_screen_note: str = ""
+    words: FrameWords | None = None
 
     @property
     def display_label(self) -> str:
@@ -569,7 +594,13 @@ def lock_picture_positions(product_id: UUID) -> Product:
 
 
 def add_to_library(
-    job: Job, file: str, label: PictureLabel, source: Source, *, pixel_note: str = ""
+    job: Job,
+    file: str,
+    label: PictureLabel,
+    source: Source,
+    *,
+    pixel_note: str = "",
+    words: FrameWords | None = None,
 ) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
@@ -582,6 +613,7 @@ def add_to_library(
                 **label.model_dump(),
                 "source": source.model_dump(),
                 "pixel_note": pixel_note,
+                "words": words,
             }
         )
         product.library.create(**item.model_dump())
@@ -600,6 +632,7 @@ def entry(row: LibraryItem) -> LibraryEntry:
             "pixel_note": row.pixel_note,
             "on_screen": row.on_screen,
             "on_screen_note": row.on_screen_note,
+            "words": row.words,
         },
         context=_STORED,
     )

@@ -34,10 +34,10 @@ from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, Turn
-from jobs import library_items, product_look, product_videos, step_lines, watcher, work
+from jobs import library_items, product_look, step_lines, watcher, work
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product, ProductVideo
-from jobs.notices import NO_PRODUCT_PHOTO, warnings_for_ad
+from jobs.notices import FRAME_WORDS, NO_PRODUCT_PHOTO, warnings_for_ad
 from jobs.threads import closing_its_connection
 
 from .conftest import (
@@ -68,7 +68,12 @@ from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan
 def video_warnings(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     """What is recorded about the page's videos, as (level, text): it is the developer's to
     know, so none of it is in the shop owner's chat (spec #272)."""
-    told = [warning for warning in recorded(api, session_id) if "video" in warning[1]]
+    counts = set(recorded(api, session_id, kind=FRAME_WORDS.name))
+    told = [
+        warning
+        for warning in recorded(api, session_id)
+        if "video" in warning[1] and warning not in counts
+    ]
     assert not [notice for notice in notices(api, session_id) if notice in told]
     return told
 
@@ -343,11 +348,10 @@ def test_an_owner_photo_can_be_kept_while_a_video_frames_face_is_noted(
             release.set()
 
     photos = Job.objects.get().product.photos.all()
-    assert [(photo.position, photo.from_video_id is None) for photo in photos] == [
-        (1, True),
-        (2, True),
-        (3, False),
-    ]
+    assert list(photos.filter(from_video=None).values_list("position", flat=True)) == [1, 2]
+    video_positions = list(photos.exclude(from_video=None).values_list("position", flat=True))
+    assert video_positions
+    assert video_positions == list(range(3, 3 + len(video_positions)))
 
 
 def test_a_queued_page_watch_waits_for_pause_and_the_one_ad_limit(
@@ -602,10 +606,14 @@ def test_a_dead_watch_is_reported_and_a_read_again_can_finish_it(
     read(fake_model, say, shampoo_page_url)
     assert queued == [watch_id, watch_id]
     tasks.run_page_video_watch(watch_id)
+    job = Job.objects.get()
+    kept = library_of(job)
     tasks.run_page_video_watch(watch_id)
 
-    assert len(library_of(Job.objects.get())) == 2
-    assert Job.objects.get().product.videos.count() == 1
+    assert isinstance(kept[0].source, PagePhoto)
+    assert any(isinstance(item.source, LookFrame) for item in kept)
+    assert library_of(job) == kept
+    assert job.product.videos.count() == 1
     assert times_paid_for("watch_video") == 1
     assert PageVideoWatch.objects.get().status == PageVideoWatch.Status.FINISHED
     assert producer_turns() == 4
@@ -676,7 +684,25 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
 
     fake_model.answer_unscripted("watch_video", answer)
 
+    def judge(request: ModelRequest[Any]) -> dict[str, Any]:
+        assert all(not isinstance(item.source, LookFrame) for item in library_of(Job.objects.get()))
+        return {
+            "stills": [
+                {
+                    "still": number,
+                    "overlays": [],
+                    "split_screen": False,
+                    "product_seen": "clear" if number == 1 else "small",
+                    "product_width": 70 if number == 1 else 30,
+                }
+                for number in range(1, len(request.images) + 1)
+            ]
+        }
+
+    fake_model.answer_unscripted("find_frame_words", judge)
     read(fake_model, say, shampoo_page_url)
+
+    assert any(request.purpose == "find_frame_words" for request in fake_model.asked)
 
     job = Job.objects.get()
     demo, how_to = job.product.videos.order_by("position")
@@ -730,26 +756,29 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert not library_items.from_customer(library[0])
     assert [item.number for item in frames] == [len(library) - 1, len(library)]
     assert [library_items.from_customer(item) for item in frames] == [False, True]
-    assert "From a customer's video 2 on the shop's page at 2 s." in library_items.library_line(
-        frames[1]
-    )
+    assert "From a customer's video 2 on the shop's page" in library_items.library_line(frames[1])
     assert [
-        (item.source.video, item.source.second, item.kind, item.side, item.alone, item.label)
+        (item.source.video, item.kind, item.side, item.alone, item.label)
         for item in frames
         if isinstance(item.source, LookFrame)
     ] == [
-        (1, 0.5, "state", "front", "yes", "The bottle, lid off, pump showing."),
-        (2, 2.0, "in-use", "none", "no", "The shampoo lathered in wet hair."),
+        (1, "state", "front", "yes", "The bottle, lid off, pump showing."),
+        (2, "in-use", "none", "no", "The shampoo lathered in wet hair."),
     ]
+    assert [item.words.product_width for item in frames if item.words] == [70, 70]
     assert [picture_of(item.file).size for item in frames] == [(64, 96), (96, 64)]
     first, second = (item.pixel_note for item in frames)
     detail_note = r"(?:, real detail of about \d+ px)?"
     assert re.fullmatch(rf"64 x 96 px{detail_note}", first), first
     assert re.fullmatch(rf"96 x 64 px{detail_note}", second), second
-    # The frame at the look frame's own second, not the video's opening.
-    pulled = file_store.read(frames[0].file)
-    assert [pulled] == product_videos.frames_of(demo, [0.5])
-    assert product_videos.frames_of(demo, [0.5]) != product_videos.frames_of(demo, [0.0])
+    # Each saved still comes from the look frame's search window, and the saved watch
+    # points to the chosen frame at its own time rather than the watcher's requested time.
+    first_source, second_source = (item.source for item in frames)
+    assert isinstance(first_source, LookFrame) and isinstance(second_source, LookFrame)
+    assert 0 <= first_source.second < 1
+    assert 1.5 <= second_source.second <= 2.5
+    assert demo_watch.look_frames == [first_source.second]
+    assert how_to_watch.look_frames == [second_source.second]
     # The Producer reads the transcript with the page and can find the look frames in the library.
     transcripts = list(
         job.product.videos.exclude(transcript="").values_list("transcript", flat=True)
@@ -759,8 +788,8 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert "Twist the lid." in page_shown["result"]
     pictures = job.product.photos.exclude(from_video=None).order_by("position")
     assert [(p.from_video_id, p.at_second, p.note) for p in pictures] == [
-        (demo.pk, 0.5, "The bottle, lid off, pump showing."),
-        (how_to.pk, 2.0, "The shampoo lathered in wet hair."),
+        (demo.pk, first_source.second, "The bottle, lid off, pump showing."),
+        (how_to.pk, second_source.second, "The shampoo lathered in wet hair."),
     ]
     assert [file_store.read(p.file) for p in pictures] == [
         file_store.read(item.file) for item in frames
@@ -821,7 +850,7 @@ def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_withou
     see = watch_of(Job.objects.get().product.videos.get())
     assert see is not None
     assert [(m.start, m.end) for m in see.moments] == [(0, 15), (15, 30), (30, 40), (40, 42)]
-    assert see.look_frames == [40.4]
+    assert any(40 <= second < 41 for second in see.look_frames)
     assert see.transcript == "Before. Boundary. After."
     assert [word.start for word in see.transcript_words] == [0.5, 39.8, 40.3]
 
@@ -1181,9 +1210,22 @@ def test_a_page_read_again_reuses_its_videos_transcripts(
     assert paid_for().count("watch_video") == (3 if watch_fails else 2)
     assert paid_for().count("transcribe_product_video") == 1
     job = Job.objects.get()
-    assert job.product.videos.get(position=1).transcript == "Twist the lid."
-    assert job.product.library.count() == 1
-    assert job.product.photos.exclude(from_video=None).count() == 1
+    video = job.product.videos.get(position=1)
+    assert video.transcript == "Twist the lid."
+    saved = watch_of(video)
+    assert saved is not None and saved.look_frames
+    items = library_of(job)
+    seconds = [
+        item.source.second
+        for item in items
+        if isinstance(item.source, LookFrame) and item.source.video == video.position
+    ]
+    assert seconds == saved.look_frames
+    assert len(items) == len(set(seconds))
+    saved_photos = job.product.photos.exclude(from_video=None).order_by("at_second")
+    assert [(photo.at_second, file_store.read(photo.file)) for photo in saved_photos] == [
+        (second, file_store.read(item.file)) for second, item in zip(seconds, items, strict=True)
+    ]
 
 
 def test_replacing_a_page_without_a_photo_leaves_its_video_evidence_behind(
@@ -1248,11 +1290,15 @@ def test_a_look_frame_and_a_moment_at_the_videos_last_second_are_kept_at_its_end
     assert watch is not None
     duration = video.duration or 0
     assert [(m.start, m.end) for m in watch.moments] == [(1.0, duration)]
-    (item,) = [item for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert isinstance(item.source, LookFrame)
-    # Pulled half a second before the end, where the last frames are.
-    assert item.source.second == pytest.approx(duration - 0.5)
-    assert picture_of(item.file).size == (64, 96)
+    (look,) = [
+        item
+        for item in library_of(job)
+        if isinstance(item.source, LookFrame) and item.label == "The result on the skin."
+    ]
+    assert isinstance(look.source, LookFrame)
+    # The sharpest still near the endpoint is a real frame inside the final half-second.
+    assert duration - 0.5 <= look.source.second < duration
+    assert picture_of(look.file).size == (64, 96)
 
 
 def test_a_watched_video_whose_keeping_fails_keeps_nothing_and_is_told_in_red(
