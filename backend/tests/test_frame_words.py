@@ -13,8 +13,8 @@ from pytest_django import Settings
 
 from adforge import file_store
 from gateway.fake import FakeModel
-from gateway.types import BlockedBySafetyFilter, ModelRequest
-from jobs import frame_words, photos, product_videos, watcher
+from gateway.types import BlockedBySafetyFilter, ModelRequest, ModelRequestFailed
+from jobs import frame_words, notices, photos, product_videos, watcher
 from jobs.library import FrameWords, PictureLabel, WatchedMoment, WordBlock, entry
 from jobs.models import Job, LibraryItem, Product, ProductVideo
 
@@ -90,6 +90,20 @@ def test_a_refused_still_is_marked_unchecked(fake_model: FakeModel) -> None:
 
     assert words.unchecked
     assert not watcher.can_start_a_shot(words)
+
+
+@pytest.mark.django_db
+def test_an_unavailable_vision_check_records_a_failure(fake_model: FakeModel) -> None:
+    job = Job.objects.create(product=Product.objects.create())
+    fake_model.respond(frame_words.PURPOSE, ModelRequestFailed("Vision unavailable."))
+
+    [words] = frame_words.find(job, [picture(10, 10, (100, 110, 0))])
+
+    assert words.unchecked
+    job.product.refresh_from_db()
+    assert [warning["kind"] for warning in job.product.warnings] == [
+        notices.FRAME_WORDS_CHECK_FAILED.name
+    ]
 
 
 @pytest.mark.django_db

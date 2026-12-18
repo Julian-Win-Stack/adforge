@@ -153,10 +153,10 @@ def _look(job: Job, keys: Sequence[str]) -> list[FrameWords]:
     return words
 
 
-def _note_unchecked(job: Job, reason: str) -> None:
+def _note_unchecked(job: Job, reason: str, *, refused: bool = False) -> None:
     notices.post_notice(
         job,
-        notices.FRAME_WORDS,
+        notices.FRAME_WORDS if refused else notices.FRAME_WORDS_CHECK_FAILED,
         f"Video stills could not all be checked. {reason}",
         Message.Level.INFO,
     )
@@ -164,7 +164,7 @@ def _note_unchecked(job: Job, reason: str) -> None:
 
 def _unchecked(job: Job, count: int, error: Exception) -> list[FrameWords]:
     logger.info("Job %s: could not look at %s video still(s): %s", job.pk, count, error)
-    _note_unchecked(job, str(error))
+    _note_unchecked(job, str(error), refused=isinstance(error, BlockedBySafetyFilter))
     return [FrameWords(unchecked=True) for _ in range(count)]
 
 
