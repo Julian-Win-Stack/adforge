@@ -105,6 +105,7 @@ def close_frame_images(
     source = None if photo is None else photo.source
     sharpened_from = None
     lowered = ""
+    plain = form.get("plain_sharpen") is True
     if photo is not None:
         asked = closeness
         measurement = photo_quality.measure_file(scene.job, photo.key)
@@ -131,14 +132,14 @@ def close_frame_images(
             )
         own = photo_width(picture.file, x, y, closeness, photo.source)
         if sharpen and own is not None and own < PORTRAIT_CLIP_WIDTH:
-            sharper = _sharpened(scene, photo)
+            sharper = _sharpened(scene, photo, plain=plain)
             if sharper is not None:
                 source, sharpened_from = sharper, own
     cut = crop_with_pixels(
         picture.file, x, y, closeness=closeness, source=source, minimum_width=PORTRAIT_CLIP_WIDTH
     )
     images = [whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
-    return CloseFrame(images, _pixel_advice(cut, sharpened_from) + lowered)
+    return CloseFrame(images, _pixel_advice(cut, sharpened_from, plain=plain) + lowered)
 
 
 def _new_place_close_frame(
@@ -258,7 +259,7 @@ def _closest_keeping_own_pixels(
     return None
 
 
-def _pixel_advice(cut: ClosePixels, sharpened_from: int | None) -> str:
+def _pixel_advice(cut: ClosePixels, sharpened_from: int | None, *, plain: bool = False) -> str:
     """What the crop's pixels mean for the clip. `sharpened_from` is the shop photo's own
     pixels across the crop when code cut it from the photo's sharpened copy instead."""
     own = cut.crop_width if sharpened_from is None else sharpened_from
@@ -269,7 +270,13 @@ def _pixel_advice(cut: ClosePixels, sharpened_from: int | None) -> str:
     if sharpened_from is not None:
         advice += (
             " Code sharpened this shop photo for this close frame, so the crop now holds "
-            f"{cut.crop_width} pixels across. {LOSES_DETAIL}"
+            f"{cut.crop_width} pixels across. "
+            + (
+                "It is a video frame, so it was sharpened plainly, with no sharpening model: "
+                "every detail is the frame's own."
+                if plain
+                else LOSES_DETAIL
+            )
         )
     advice += f" The clip is {PORTRAIT_CLIP_WIDTH} pixels wide."
     main_stretches = cut.crop_width < PORTRAIT_CLIP_WIDTH
@@ -394,12 +401,14 @@ def _shop_photo(
     return None
 
 
-def _sharpened(scene: Scene, photo: _ShopPhoto) -> real_photo.DetailSource | None:
-    """The shop photo's copy enlarged twice by the sharpening model, placed as the photo was;
-    None, with a notice, when it can't be made."""
+def _sharpened(
+    scene: Scene, photo: _ShopPhoto, *, plain: bool = False
+) -> real_photo.DetailSource | None:
+    """The shop photo's copy enlarged twice by the sharpening model (plainly, for a video
+    frame), placed as the photo was; None, with a notice, when it can't be made."""
     try:
         return real_photo.detail_source(
-            sharpen.doubled(photo.key),
+            sharpen.doubled(photo.key, plain=plain),
             photo.how,
             photo.focus_x,
             photo.focus_y,

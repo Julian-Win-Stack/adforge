@@ -189,7 +189,7 @@ def test_before_any_words_page_a_note_names_what_may_be_shown(
     page = ToolCall.objects.filter(tool="read_page").latest("pk").result
     (words,) = results_of("write_words_page")
     label = f"Not for on-screen use: {BUYER_REASON}"
-    assert label in page
+    assert f"The on-screen check said: {BUYER_REASON}" in page
     assert f"{failed}: {label}" in words
     for text in (told, page, words):
         assert "references only" not in text and "reference only" not in text

@@ -526,7 +526,9 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
 
     requested = "Make library photo 1 the first frame for scene 1."
     owner_requested = use_photo[0], use_photo[1] | {"owner_photo_quote": requested}
-    producer.told(requested, owner_requested, "Here is the fitted shot.")
+    # Spec #1806: the ask holds after a later message from the owner.
+    producer.told(requested, "I'll do it next.")
+    producer.told("Carry on.", owner_requested, "Here is the fitted shot.")
     # Under the clip's width, so it is sharpened first, in the background.
     producer.steps.run_next()
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()

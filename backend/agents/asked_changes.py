@@ -47,14 +47,19 @@ def is_closed(total_tries: int) -> bool:
     return total_tries >= try_limit()
 
 
-def owner_message_for(call: ToolCall) -> Message | None:
-    """The last owner message the agent read, even if it quotes earlier words."""
+def owner_messages_for(call: ToolCall) -> QuerySet[Message]:
+    """Every owner message the agent had read when it made `call`, oldest first."""
     messages = call.session.messages.filter(role=Message.Role.USER, pasted_page=False)
     if call.read_up_to is None:
         messages = messages.filter(created_at__lte=call.created_at)
     else:
         messages = messages.filter(seq__lte=call.read_up_to)
-    return messages.order_by("seq").last()
+    return messages.order_by("seq")
+
+
+def owner_message_for(call: ToolCall) -> Message | None:
+    """The last owner message the agent read, even if it quotes earlier words."""
+    return owner_messages_for(call).last()
 
 
 def _owner_runs(scene: Scene, message: Message) -> QuerySet[SceneAgentRun]:
