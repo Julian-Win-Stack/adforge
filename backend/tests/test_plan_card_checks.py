@@ -444,7 +444,12 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(ad: Job) -> No
     for idea in card["ideas"]:
         idea.update(story="x", special_shot="x", reason_seen="x")
         for shot in idea["shots"]:
-            shot.update(product_where="x", differs_from_before="x")
+            shot.update(
+                product_where="x",
+                differs_from_before="x",
+                starts_from_photo="x",
+                no_photo_because="x",
+            )
 
     _shown(ad, card)
 
@@ -453,7 +458,12 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(ad: Job) -> No
     for idea in saved["questions"][0]["choices"]:
         assert idea["story"] == idea["special_shot"] == idea["reason_seen"] == "x"
         assert all(
-            shot["product_where"] == shot["differs_from_before"] == "x" for shot in idea["shots"]
+            shot["product_where"]
+            == shot["differs_from_before"]
+            == shot["starts_from_photo"]
+            == shot["no_photo_because"]
+            == "x"
+            for shot in idea["shots"]
         )
 
 
