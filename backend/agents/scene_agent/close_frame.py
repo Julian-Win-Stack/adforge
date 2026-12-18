@@ -363,7 +363,8 @@ def _shop_photo(
     scene: Scene, form: dict[str, object], photos: list[SelectedPhoto]
 ) -> _ShopPhoto | None:
     number = form.get("real_photo")
-    if number is None:
+    if number is None or form.get("how") == "drawn_around":
+        # A drawn-around picture holds no pasted shop pixels: cut like a drawing.
         return None
     how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
     feather = form.get("feather_rows")

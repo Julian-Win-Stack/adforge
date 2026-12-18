@@ -698,8 +698,8 @@ def test_the_boxes_and_facts_read_as_the_spec_gives_them() -> None:
     assert str(fields["place_and_light"].description).startswith(
         "For a plain photo or real_product_in_scene: the scene drawn around the real product"
     )
-    assert str(fields["photo_middle"].description).startswith(
-        "For a plain photo or real_product_in_scene:"
+    assert str(fields["photo_middle"].description).startswith(  # proto: draw_around added
+        "For a plain photo, real_product_in_scene or draw_around:"
     )
     assert str(fields["match_scenes"].description).startswith(
         "Only with real_product_in_scene: one or two other scenes"
