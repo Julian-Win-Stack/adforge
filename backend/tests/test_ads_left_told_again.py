@@ -17,6 +17,7 @@ from agents.models import SystemNote
 from chat.models import Session
 from gateway.fake import turn
 from gateway.types import Happened, StepFinished, ToolUse
+from jobs.picture_rules import PEOPLE_BEFORE_PLAN
 
 from .conftest import ScriptedProducer, results_of, shop_owner
 from .test_ad_limit_words import (
@@ -104,7 +105,7 @@ def test_after_the_note_an_ad_asked_in_words_starts(
     [taken] = results_of("take_owners_idea")
     direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
     assert direction.endswith("from it now.\n\n")
-    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert guidance.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
     assert _stop_notices(api, session_id) == []
 
 

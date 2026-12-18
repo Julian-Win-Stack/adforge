@@ -20,7 +20,7 @@ from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.models import Job, ProducedItem, Scene
-from jobs.picture_rules import BEFORE_IDEAS
+from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import ScriptedProducer, results_of, shop_owner
@@ -72,7 +72,7 @@ def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
 def assert_page_advice(answer: str) -> None:
     advice, before_ideas = answer.rsplit("\n\n", 1)
     assert_ends_with_books(advice, *PAGE)
-    assert before_ideas == BEFORE_IDEAS
+    assert before_ideas.splitlines() == [PRODUCT_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
 
 
 def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_actions(

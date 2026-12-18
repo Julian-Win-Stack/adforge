@@ -328,17 +328,21 @@ The Producer gets each file once per chat at the end of the tool reply. A saved 
 its findings and key moment before any new tips. When the Producer needs a file again,
 it calls `read_tips` with the name.
 
-The first full page reply ends with the unseen-state fact, after all eight tip files and
-before the Producer writes ideas. The picture and video models invent any product state
+After all eight tip files, the first full page reply gives the unseen-state fact before the
+Producer writes ideas. The picture and video models invent any product state
 their pictures do not show. The Producer can build ideas around the shop's library and
-photos from the owner. If a summary cuts away that advice during planning, the fact goes
-at the end of the recovery note, after the restored tips.
+photos from the owner. The closing ends with how to build ideas around what people are
+already doing (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`). If a summary cuts away that
+advice during planning, the closing goes at the end of the recovery note, after the restored
+tips.
 
-The owner's approval ends with the unseen-state fact again, followed by any sides the
+The owner's approval carries the unseen-state fact again, followed by any sides the
 saved product description says the photos show and how to plan the closest shot when a
 requested view is missing. The Producer keeps the owner's other directions, makes the ad
-without waiting, and tells the owner which photo would add their shot. The Ideas card saves
-this text with the owner's answer. `take_owners_idea` includes it in the saved tool answer.
+without waiting, and tells the owner which photo would add their shot. When any chosen idea
+may show people, the closing ends with how to plan what they are doing and where they look
+(`jobs/picture_rules.py:PEOPLE_BEFORE_PLAN`). The Ideas card saves this text with the owner's
+answer. `take_owners_idea` includes it in the saved tool answer.
 
 | Moment | Tool | Tip files |
 | --- | --- | --- |

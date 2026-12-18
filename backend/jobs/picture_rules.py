@@ -8,9 +8,33 @@ UNSEEN_STATE_FACT = (
     "no photo shows its back. The product as the photos show it can go into any new situation, "
     "such as in a hand, on a table or worn."
 )
-BEFORE_IDEAS = (
+PRODUCT_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. So build each idea on shots those photos can show."
+)
+PEOPLE_BEFORE_IDEAS = (
+    "People in the ideas. The picture and video models make a person who has nothing to do "
+    "face the camera, hold the product up and smile, and viewers read that as AI at once. A "
+    "person busy with something of their own, for a reason, looks at what they are doing. So "
+    "when an idea has people, build it around what they are in the middle of doing (packing "
+    "for a trip, laying a table, coming in from a run), with the product as part of it. An "
+    "idea whose shots need someone to show the product or react to it leaves the models "
+    "nothing to film but a pose. When the shop owner asks for a person talking to the camera "
+    "or showing the product to it, their words decide."
+)
+BEFORE_IDEAS = f"{PRODUCT_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+PEOPLE_BEFORE_PLAN = (
+    "People in the plan. For each shot that shows a person who is not talking to the camera, "
+    "write what they are in the middle of doing and why, and what their eyes are on (their "
+    "hands, the thing they work on, someone else in the scene, something off frame). A person "
+    "given a task looks at the task; a person given only a feeling, or only the product, looks "
+    "at the lens. The camera shows the product, the person does not. Three ways keep the "
+    "product in view without anyone showing it: an action that uses the product the way it is "
+    "used, which puts it in view by itself (fastening it, pouring from it, zipping it shut); "
+    "one planned close shot of the product in use, filmed from close and not looked at by the "
+    "person, so the other shots don't have to show it; a slow camera move toward the product "
+    "while the person carries on. A shot of someone watching, waiting or admiring has no "
+    "movement in it and films as a still pose, so give them something visible to do."
 )
 
 # Round 11 clip 4250: a sealed stick pack was "poured" without being opened.
@@ -59,7 +83,7 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     body, separator, closing = answer.rpartition("\n\n")
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
-    if separator and closing in (BEFORE_IDEAS, BEFORE_FILM_FACT):
+    if separator and closing in (PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS, BEFORE_FILM_FACT):
         return body, closing
     return answer, ""
 
