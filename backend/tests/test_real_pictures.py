@@ -121,7 +121,9 @@ def test_a_multiline_label_keeps_one_line_per_picture(job: Job, fake_model: Fake
     assert second.startswith("2. ")
 
 
-def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(job: Job) -> None:
+def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(
+    job: Job, fake_model: FakeModel
+) -> None:
     from jobs.real_pictures import list_for
 
     file = file_store.save("test.png", MUG_FRONT)
@@ -132,13 +134,16 @@ def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(jo
     failed.save(update_fields=["on_screen", "on_screen_note"])
     _keep(job, 2, file=file)
 
-    _, first, second = list_for(job).splitlines()
-    assert first.endswith(not_for_on_screen_use(failed.on_screen, reason) + ".")
+    _, first, second, _fact = list_for(job).splitlines()
+    assert not_for_on_screen_use(failed.on_screen, reason) + "." in first
     assert "A snapshot in dim light." in first
     assert "A snapshot" not in second
 
 
-def test_draw_around_colour_note_only_describes_a_different_colour(job: Job) -> None:
+def test_draw_around_colour_note_only_describes_a_different_colour(
+    job: Job, fake_model: FakeModel
+) -> None:
+    from jobs.product_edges import LIST_FACT
     from jobs.real_pictures import list_for
 
     job.product_colour = "green"
@@ -150,7 +155,9 @@ def test_draw_around_colour_note_only_describes_a_different_colour(job: Job) -> 
     other_colour.on_screen_note = "A snapshot in dim light"
     other_colour.save(update_fields=["colour", "on_screen", "on_screen_note"])
 
-    _, ad_colour, other = list_for(job).splitlines()
+    _, ad_colour, other, edge_fact = list_for(job).splitlines()
+
+    assert edge_fact == LIST_FACT
 
     assert "draw_around" not in ad_colour
     assert "draw_around" in other
