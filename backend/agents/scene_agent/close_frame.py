@@ -17,7 +17,7 @@ from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
-from jobs import new_place, notices, photo_quality, real_photo, sharpen
+from jobs import draw_around, new_place, notices, photo_quality, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle, new_place_photo, real_product_again
@@ -369,7 +369,7 @@ def _shop_photo(
     scene: Scene, form: dict[str, object], photos: list[SelectedPhoto]
 ) -> _ShopPhoto | None:
     number = form.get("real_photo")
-    if number is None:
+    if number is None or form.get("how") == draw_around.HOW:
         return None
     how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
     feather = form.get("feather_rows")

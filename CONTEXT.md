@@ -299,6 +299,9 @@ _Avoid_: Task, job, render
 The frame a clip must end on: an edit of its starting picture showing where the clip's one action ends. Not a second state.
 _Avoid_: End frame, last frame, ending pic, keyframe.
 
+**Draw around**:
+A wider starting picture made by laying the whole real photo on a grey canvas and asking the picture model to draw the wider scene. Code checks where the photo ended up and tells the Producer. The result is filmed as a drawing.
+
 **Starting picture**:
 The first frame a scene's clip is made from. It can be a new drawing, a fitted shop photo or a picture already made in the chat.
 _Avoid_: Start frame, keyframe, thumbnail

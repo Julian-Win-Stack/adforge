@@ -168,6 +168,8 @@ SCENE_RECOVERED_WITH_WORDS = _developer("scene_recovered_with_words")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 # The picture model's bands couldn't be lined up under the shop's photo along an edge, so a
 # seam may show there (the starting picture's check still looks at it).
+COLOUR_KEPT_UNSURE = _developer("colour_kept_unsure")
+DRAW_AROUND_NOT_IN_PLACE = _developer("draw_around_not_in_place")
 REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
 # The picture model's copy of a plain photo's product, drawn in a new place, couldn't be lined up
 # with the photo, so its drawing was kept and the product in it is the model's copy (#1510).
