@@ -169,7 +169,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                 refusal.record()
                 return refusal
         laid = None
-        frame_crop = None
+        frame_crop: dict[str, str | real_photo.Box] | None = None
         if self.method == "draw_around":
             if not (self.around or "").strip():
                 refusal = PhotoFitRefused(scene, AROUND_BLANK)
