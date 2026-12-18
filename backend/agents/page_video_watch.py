@@ -258,7 +258,10 @@ def _missing_product_photo(job: Job) -> bool:
 
 
 def _after_watch(job: Job) -> None:
-    if Session.objects.filter(pk=job.session_id, paused_at__isnull=False).exists():
+    if (
+        job.session_id is not None
+        and Session.objects.filter(pk=job.session_id, paused_at__isnull=False).exists()
+    ):
         return
     if _missing_product_photo(job):
         notices.post_once(job, notices.NO_PRODUCT_PHOTO, page_for_producer.NO_PRODUCT_PHOTO_OWNER)
