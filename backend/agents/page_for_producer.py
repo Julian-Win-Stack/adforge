@@ -156,8 +156,8 @@ def _video_words(job: Job, *, positions: set[int] | None = None) -> list[str]:
     videos = job.product.videos.exclude(transcript__in=("", MUSIC_ONLY))
     if positions is not None:
         videos = videos.filter(position__in=positions)
-    shop_words = []
-    customer_words = []
+    shop_words: list[str] = []
+    customer_words: list[str] = []
     for position, transcript, place in videos.order_by("position").values_list(
         "position", "transcript", "place"
     ):
