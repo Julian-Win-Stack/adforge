@@ -269,7 +269,8 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a "
         "hug, tears, a hand to the chest, a big smile), is where the video model looks most "
         "fake. So an ad shows emotion as little as its story needs, usually here, kept small. "
-        "In the other shots people do something with the product: hold it, give it, wear it. "
+        "In the other shots people are busy with something of their own that the product is part "
+        "of: getting ready, cooking, packing, wearing it on the way out. "
         "When the owner asks for more feeling or for a gesture, their words decide."
     )
     face_on_screen: Annotated[FaceOnScreen, BeforeValidator(_face_in_view_from_old_word)] = Field(

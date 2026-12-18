@@ -34,11 +34,11 @@ One or two ordinary props that belong in the room can tell the story from a blur
 
 ## Direct one visible action
 
-Write what the body does and give the feeling a small, exact expression. The person can touch or point toward the product so it shares the picture with their reaction.
+Write what the body does and what the eyes go to; the feeling shows through the action, not through a face.
 
 Keep the action beats few and say where the beat that matters happens, early, in the middle or held at the end. The model plays the beats in order and can leave the one that matters too late for the cut. Walking straight toward the camera can look like walking in place.
 
-Examples to try at [real-time speed](../h3-limits.md#6-it-rushes-crams-steps-and-moves-like-ai) include an unhurried hand movement around a stationary product, a small turn of the head, a glance down at the product, a fingertip on it, a small smile, a laugh, a blink, leaning in or a breath let out. Hair, fabric or light in motion can carry a beat, as can a [camera-only move with a clear start and end](../h3-limits.md#19-left-with-nothing-to-move-it-moves-something-by-itself).
+Examples to try at [real-time speed](../h3-limits.md#6-it-rushes-crams-steps-and-moves-like-ai) include an unhurried hand movement around a stationary product, a small turn of the head, a fingertip on it, a laugh at something, a blink, leaning in or a breath let out. Hair, fabric or light in motion can carry a beat, as can a [camera-only move with a clear start and end](../h3-limits.md#19-left-with-nothing-to-move-it-moves-something-by-itself).
 
 A large turn can [hide parts the model will guess at](../h3-limits.md#21-it-invents-any-product-part-the-starting-picture-doesnt-show).
 
