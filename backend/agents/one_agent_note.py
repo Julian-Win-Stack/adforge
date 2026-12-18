@@ -6,7 +6,7 @@ from math import floor, isfinite
 
 from django.db.models import Q
 
-from jobs import auto_fix, cast, library_items, product_card, script_words, work
+from jobs import auto_fix, cast, library_items, product_card, real_pictures, script_words, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.library import OWNER_FOOTAGE
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -397,22 +397,34 @@ def is_people_shot(scene: Scene) -> bool:
     )
 
 
-def with_before_pictures(answer: str, job: Job, new_numbers: Collection[int]) -> str:
-    """Close the plan checkpoint with guidance for the people shots it just made new."""
-    scenes = (
-        Scene.objects.filter(job=job, number__in=new_numbers)
+def with_before_pictures(
+    answer: str,
+    job: Job,
+    new_numbers: Collection[int],
+    *,
+    planned_numbers: Collection[int] = (),
+) -> str:
+    """Save the people and planned-picture guidance with the completed plan answer."""
+    scenes = list(
+        Scene.objects.filter(job=job, number__in=set(new_numbers) | set(planned_numbers))
         .select_related("job")
         .order_by("number")
     )
-    numbers = [str(scene.number) for scene in scenes if is_people_shot(scene)]
-    if not numbers:
-        return answer
-    shows_person_line = (
-        f"Scene {numbers[0]} shows a person."
-        if len(numbers) == 1
-        else f"Scenes {', '.join(numbers)} show a person."
-    )
-    return f"{answer}\n\n{BEFORE_PICTURES_PREFIX}{shows_person_line} {PEOPLE_BEFORE_PICTURES}"
+    people = [
+        str(scene.number)
+        for scene in scenes
+        if scene.number in new_numbers and is_people_shot(scene)
+    ]
+    if people:
+        subject = (
+            f"Scene {people[0]} shows" if len(people) == 1 else f"Scenes {', '.join(people)} show"
+        )
+        answer += f"\n\n{BEFORE_PICTURES_PREFIX}{subject} a person. {PEOPLE_BEFORE_PICTURES}"
+    if guidance := real_pictures.before_pictures(
+        job, (scene for scene in scenes if scene.number in planned_numbers)
+    ):
+        answer += f"\n\n{guidance}"
+    return answer
 
 
 def shows_product_only(scene: Scene) -> bool:

@@ -1,5 +1,7 @@
 """The shop's usable pictures, as the Producer reads them before planning or a fix."""
 
+from collections.abc import Iterable
+
 from . import (
     customer_face,
     cut_and_send,
@@ -8,12 +10,15 @@ from . import (
     photo_quality,
     product_edges,
     product_options,
+    scene_references,
 )
 from .library import LibraryEntry, library_of
-from .models import Job
+from .models import Job, Scene
+from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT
 
 LIST_HEADING = "Real pictures of this product, by library number:"
 MOST_LINES = 40
+PLAN_GUIDANCE_VERSION = 2
 IN_USE = "In use"
 PRODUCT_ALONE = "Product alone"
 REAL_PIXEL_WIDTH = "real pixels across."
@@ -87,3 +92,113 @@ def _line(job: Job, item: LibraryEntry) -> str:
         facts.append(words if words.endswith(".") else f"{words}.")
     facts.append(product_edges.mark(job, item).line())
     return " ".join(facts)
+
+
+def shows_the_product(scene: Scene) -> bool:
+    return (
+        scene.on_screen != "text"
+        and scene.kind != Scene.Kind.TEXT
+        and scene.product_motion != "not shown"
+        and scene.owner_video is None
+    )
+
+
+def photo_number(saved: str) -> int | None:
+    return int(saved) if saved.isdecimal() else None
+
+
+def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
+    """Why the real pixels are unavailable before checking the product's edges and its face."""
+    if item is None:
+        return "it is not a real picture"
+    if frame_words.not_real(item):
+        return frame_words.note(item) or "it has burned-in words code can't take off"
+    if not library_items.is_original_shop_photo(item):
+        return "it is not a real picture"
+    if scene_references.excluded_among(scene, [item.number]):
+        return "the owner excluded it for this scene"
+    width = real_width(scene.job, item)
+    if width is None:
+        return "its real width could not be measured"
+    if width < detail_line():
+        return f"under the {detail_line()} pixel detail line"
+    return ""
+
+
+def whole_pictures(scene: Scene, *, exclude: int) -> str:
+    excluded = scene_references.excluded(scene) | {exclude}
+    numbers = [
+        item.number
+        for item in real_pictures(scene.job)[:MOST_LINES]
+        if item.number not in excluded and product_edges.mark(scene.job, item).whole
+    ]
+    if not numbers:
+        return ""
+    named = ", ".join(map(str, numbers))
+    if len(numbers) == 1:
+        return f" Real picture {named} shows the whole product."
+    return f" Real pictures {named} show the whole product."
+
+
+def before_pictures(job: Job, scenes: Iterable[Scene]) -> str:
+    """One line from each new product scene's saved boxes."""
+    shown = sorted(
+        (scene for scene in scenes if shows_the_product(scene)), key=lambda scene: scene.number
+    )
+    if not shown:
+        return ""
+    library = {item.number: item for item in library_items.originals(job)}
+    lines = [BEFORE_PICTURES]
+    guesses = False
+    for scene in shown:
+        line, guessed = _shot_line(scene, library)
+        guesses |= guessed
+        lines.append(f"Scene {scene.number}: {line}")
+    if guesses:
+        lines.append(LAST_RESORT_FACT)
+    return "\n".join(lines)
+
+
+def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, bool]:
+    if (number := scene.start_photo) is not None:
+        return f"real picture {number} is the shot. use_shop_photo, library_item {number}.", False
+    if (number := photo_number(scene.photo_this_way)) is not None:
+        item = library.get(number)
+        why = not_kept_why(scene, item)
+        if why:
+            return (
+                f"picture {number} shows the product this way but can't be kept as the shot "
+                f"({why}). A drawing can start from it when the picture is available.",
+                False,
+            )
+        assert item is not None
+        mark = product_edges.mark(scene.job, item)
+        if mark.cut_off:
+            return (
+                f"real picture {number} shows the product this way but {mark.why()}, so "
+                "code does not draw around it: drawing this scene draws a new picture starting "
+                f"from it.{whole_pictures(scene, exclude=number)} To keep the real product, "
+                "name a picture that shows the whole product, or start the shot from "
+                f"picture {number} as it is (use_shop_photo, library_item {number}, method crop), "
+                "filmed as a push in.",
+                False,
+            )
+        return (
+            f"real picture {number} shows the product this way. Code keeps picture {number} "
+            "and draws the scene around it when you draw this scene, so write the shot as a "
+            "wider view of that picture's own moment. To draw this shot new instead, change "
+            "the scene's plan first.",
+            False,
+        )
+    if (number := photo_number(scene.photo_showing_shot)) is not None:
+        if scene.saved_person_in_shot is False:
+            return (
+                f"real picture {number} shows this shot. use_shop_photo, library_item {number}.",
+                False,
+            )
+        return (
+            f"real picture {number}'s product goes into a drawn scene. use_shop_photo "
+            "with real_product_in_scene.",
+            False,
+        )
+    return "no real picture shows the product this way, so the picture model will guess it.", True

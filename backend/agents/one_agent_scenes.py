@@ -22,15 +22,19 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
+    customer_face,
     cut_and_send,
     library_items,
     notices,
     owner_parts,
+    product_edges,
+    real_pictures,
     scene_pictures,
     scene_references,
     work,
 )
 from jobs import cast as ad_cast
+from jobs.library import LibraryEntry
 from jobs.models import (
     PLAN_CHOICES,
     PRODUCT_FRAME_CHOICES,
@@ -469,6 +473,168 @@ ONE_STEP_BLANK = (
 )
 
 
+AROUND_TOOL_FACT = (
+    "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
+    "code keeps that picture and draws the scene around it. To draw the shot new instead, "
+    "change the scene's plan first (edit_scene)."
+)
+KEPT_AROUND = (
+    "Scene {scene}: code kept real picture {photo} (your photo_this_way) and drew the scene "
+    "around it."
+)
+FREE_DRAWING_HINT = (
+    "To draw this shot new instead, change the scene's photo_this_way in the plan first "
+    "(edit_scene), then draw it."
+)
+PLAN_KEPT = (
+    "Scene {scene}: the plan names real picture {photo} for this shot, so code kept {photo}."
+)
+NOT_LAID = (
+    "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code drew "
+    "the scene as before, starting from it."
+)
+NOT_LAID_WITHOUT_SOURCE = (
+    "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code "
+    "drew the scene with the other available references."
+)
+CUT_NOT_LAID = (
+    "Scene {scene}: real picture {photo} {why}, so code did not draw around it: beside an edge "
+    "where the product leaves the picture the picture model would have to make the product "
+    "up. Code drew the scene as before, starting from it.{whole} To keep the real product, "
+    "name a picture that shows the whole product in photo_this_way, or start the shot from "
+    "picture {photo} as it is (use_shop_photo, library_item {photo}, method crop), filmed as "
+    "a push in."
+)
+AROUND_IGNORED = (
+    "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."
+)
+_CUT = "cut-off: "
+_PLANNED_PHOTO = "planned_draw_around_photo"
+_NOT_LAID = "draw_around_fallback"
+_FALLBACK_PICK = "Start from this picture of the product and keep the moment it shows."
+
+
+def planned_photo(scene: Scene) -> int | None:
+    if real_pictures.shows_the_product(scene):
+        return real_pictures.photo_number(scene.photo_this_way)
+    return None
+
+
+def around_person(scene: Scene, named: Sequence[str]) -> str | None:
+    """Use the first picked cast member with a portrait, then the scene's own cast."""
+    members = {member.name for member in ad_cast.members(scene.job)}
+    for name in (*named, *ad_cast.visible(scene)):
+        if name in members and ad_cast.portrait(scene.job, name) is not None:
+            return name
+    return None
+
+
+def _library_item(scene: Scene, number: int) -> LibraryEntry | None:
+    return next(
+        (item for item in library_items.originals(scene.job) if item.number == number), None
+    )
+
+
+def around_picture(
+    scene: Scene, number: int | None, person: str | None
+) -> tuple[LibraryEntry | None, str]:
+    """The planned photo the drawing can keep, or the reason it can't be laid."""
+    if number is None or not real_pictures.shows_the_product(scene):
+        return None, ""
+    item = _library_item(scene, number)
+    if why := real_pictures.not_kept_why(scene, item):
+        return None, why
+    assert item is not None
+    mark = product_edges.mark(scene.job, item)
+    if mark.cut_off:
+        return None, _CUT + mark.why()
+    if customer_face.must_replace(scene.job, item):
+        portrait = ad_cast.portrait(scene.job, person) if person else None
+        if portrait is None or not customer_face.has_portrait_or_swap(
+            scene.job, item, portrait.file
+        ):
+            return None, "a customer's face, and no cast member with a portrait to give it"
+    return item, ""
+
+
+def fallback_photo(scene: Scene, number: int) -> LibraryEntry | None:
+    """The planned photo can guide a drawing when it remains an allowed reference."""
+    item = _library_item(scene, number)
+    if item is None or scene_references.excluded_among(scene, [number]):
+        return None
+    try:
+        hard_list.refuse_part_picture_elsewhere(scene, [number])
+        hard_list.refuse_how_to_photo(scene.job, [number])
+    except Refused:
+        return None
+    return item
+
+
+def _record_not_laid(step: SceneStep, number: int, why: str) -> str:
+    scene = step.scene
+    if why.startswith(_CUT):
+        line = CUT_NOT_LAID.format(
+            scene=scene.number,
+            photo=number,
+            why=why.removeprefix(_CUT).removeprefix("it "),
+            whole=real_pictures.whole_pictures(scene, exclude=number),
+        )
+        kind = notices.CUT_OFF_NOT_DRAWN_AROUND
+    else:
+        pattern = NOT_LAID if fallback_photo(scene, number) else NOT_LAID_WITHOUT_SOURCE
+        line = pattern.format(scene=scene.number, photo=number, why=why)
+        kind = notices.DRAWN_AROUND_NOT_LAID
+    # The ordinary requests write their own checkpoint. Keep the fallback and its notice
+    # together so recovery does not retry the earlier edit or record the fallback twice.
+    with transaction.atomic():
+        saved = (
+            SceneStep.objects.select_for_update()
+            .filter(pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at)
+            .first()
+        )
+        if saved is None:
+            raise DrawRequestInterrupted
+        step.pictures_sent = [*saved.pictures_sent, {_NOT_LAID: line}]
+        step.prompt = ""
+        step.save(update_fields=["pictures_sent", "prompt"])
+        notices.post_notice(scene.job, kind, line, Message.Level.INFO, scene=scene.number)
+    return line
+
+
+def draw_around_by_default(
+    step: SceneStep, number: int, around: str, named: Sequence[str], ignored: Sequence[str]
+) -> ProducedItem | str:
+    """Execute the planned fit, or return its saved fallback line for ordinary drawing."""
+    from .scene_agent.silent import PhotoFit, PhotoFitRefused
+
+    for source in step.pictures_sent:
+        if line := source.get(_NOT_LAID):
+            return str(line)
+    scene = step.scene
+    call = step.tool_call
+    old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
+    if old is not None:
+        return old
+    person = around_person(scene, named)
+    item, why = around_picture(scene, number, person)
+    if item is None:
+        return _record_not_laid(step, number, why) if why else ""
+    window = call.scene_run
+    assert window is not None
+    changes = [KEPT_AROUND.format(scene=scene.number, photo=number), FREE_DRAWING_HINT]
+    if ignored:
+        changes.append(AROUND_IGNORED.format(boxes=", ".join(ignored), scene=scene.number))
+    fit = PhotoFit(method="draw_around", around=around, person=person)
+    try:
+        return fit._drawn_around(call, window, item, step=step, default_changes=tuple(changes))
+    except Refused as refusal:
+        filtered = isinstance(refusal.__cause__, BlockedBySafetyFilter)
+        if not (isinstance(refusal, PhotoFitRefused) or filtered):
+            raise
+        why = "the picture model's filter refused it" if filtered else str(refusal)
+    return _record_not_laid(step, number, why)
+
+
 def refuse_unexplained_draw(scene: Scene, drawn_because: str) -> None:
     """A shot whose plan names the shop photo its real product comes from is drawn only with a
     reason, the plan's or the call's. Only blanks are refused; no reason is judged."""
@@ -493,10 +659,11 @@ class DrawScenePicture(AdTool):
         "the same side as a shop photo does (whole, nothing in front of it), people too, can "
         f"hold the real product: use_shop_photo with real_product_in_scene. {MATCH_FACT} "
         f"{BARE_FIRST_FACT} A picture that does not show the product has no product to draw "
-        "bare first."
+        f"bare first. {AROUND_TOOL_FACT}"
     )
 
     name = DRAW_PURPOSE
+    form_version = 1
     scene: int
     real_size: str = Field(description=REAL_SIZE_BOX)
     product_words: Literal["none in view"] | list[ProductWords] = Field(
@@ -560,16 +727,23 @@ class DrawScenePicture(AdTool):
                 ):
                     raise Refused(ONE_STEP_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
-                refuse_unexplained_draw(locked, self.drawn_because)
+                number = planned_photo(locked) if call.form_version >= self.form_version else None
+                named = [pick.person for pick in self.picks if isinstance(pick, CastPick)]
+                keep, _ = around_picture(locked, number, around_person(locked, named))
+                if keep is None:
+                    refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
-                _, earlier, changes = self.references(locked)
-                prior_notes = reusable_media.failed_picture_notes(picture for picture, _ in earlier)
-                caution = " ".join(filter(None, [*changes, prior_notes]))
-                start_making_step(
+                if keep is None:
+                    _, earlier, changes = self.references(locked)
+                    prior_notes = reusable_media.failed_picture_notes(
+                        picture for picture, _ in earlier
+                    )
+                    caution = " ".join(filter(None, [*changes, prior_notes]))
+                step = start_making_step(
                     call,
                     locked,
                     SceneStep.Kind.DRAW_SCENE_PICTURE,
@@ -578,6 +752,9 @@ class DrawScenePicture(AdTool):
                     filing=filing,
                     picture_tool=self.name,
                 )
+                if number is not None:
+                    step.pictures_sent = [{_PLANNED_PHOTO: number}]
+                    step.save(update_fields=["pictures_sent"])
             else:
                 numbers = [
                     pick.picture for pick in self.picks if isinstance(pick, EarlierPicturePick)
@@ -732,6 +909,22 @@ def pending_part_slot(scene: Scene, *, part_missing: bool) -> int:
 
 
 def draw(step: SceneStep) -> ProducedItem:
+    tool = DrawScenePicture.model_validate(step.tool_call.arguments)
+    number = next(
+        (saved[_PLANNED_PHOTO] for saved in step.pictures_sent if _PLANNED_PHOTO in saved), None
+    )
+    not_laid = ""
+    if isinstance(number, int):
+        named = [pick.person for pick in tool.picks if isinstance(pick, CastPick)]
+        ignored = ["real_size"] if tool.real_size.strip() else []
+        if tool.product_words and tool.product_words != NONE_IN_VIEW:
+            ignored.append("product_words")
+        if any(not isinstance(pick, CastPick) for pick in tool.picks):
+            ignored.append("picks other than the cast")
+        result = draw_around_by_default(step, number, tool.description, named, ignored)
+        if isinstance(result, ProducedItem):
+            return result
+        not_laid = result
     if (
         step.prompt
         and not step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE)
@@ -742,10 +935,17 @@ def draw(step: SceneStep) -> ProducedItem:
         .exists()
     ):
         raise DrawRequestInterrupted
-    tool = DrawScenePicture.model_validate(step.tool_call.arguments)
     tool.references(step.scene)
     prepare_owner_part(step.scene)
     picks, earlier, changes = tool.references(step.scene)
+    if not_laid:
+        changes.append(not_laid)
+        if isinstance(number, int) and fallback_photo(step.scene, number):
+            picked = next((pick for pick in picks if pick.item == number), None)
+            if picked is not None:
+                picks = [picked, *(pick for pick in picks if pick.item != number)]
+            elif len(picks) + len(earlier) < page_views.MOST_PICTURES:
+                picks = [Pick(item=number, take=_FALLBACK_PICK), *picks]
     description = tool.description
     if tool.real_size.strip():
         description += "\n" + REAL_SIZE_LINE.format(size=tool.real_size.strip())

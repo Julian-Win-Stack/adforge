@@ -11,7 +11,7 @@ def people_scenes_in(answer: str) -> list[int]:
     _, closing = picture_rules.split_picture_answer(answer)
     if not closing.startswith(picture_rules.BEFORE_PICTURES_PREFIX):
         return []
-    scenes = closing.removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
+    scenes = closing.partition("\n\n")[0].removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
     return [int(number) for number in re.findall(r"\d+", scenes)]
 
 
@@ -45,3 +45,17 @@ def test_unrelated_paragraphs_and_ideas_are_left_on_a_reread() -> None:
     assert picture_rules.split_picture_answer(ordinary) == (ordinary, "")
     assert picture_rules.without_film_closing(ordinary) == ordinary
     assert picture_rules.without_film_closing(ideas) == ideas
+
+
+def test_later_plan_guidance_keeps_both_closings_below_tool_advice() -> None:
+    people = (
+        f"{picture_rules.BEFORE_PICTURES_PREFIX}Scene 1 shows a person. "
+        f"{picture_rules.PEOPLE_BEFORE_PICTURES}"
+    )
+    pictures = f"{picture_rules.BEFORE_PICTURES}\nScene 1: picture 2 is the shot."
+    answer = f"Plan saved.\n\n{people}\n\n{pictures}"
+
+    assert picture_rules.split_picture_answer(answer) == ("Plan saved.", f"{people}\n\n{pictures}")
+    assert picture_rules.with_picture_answer_detail(answer, "Plan advice.") == (
+        f"Plan saved.\nPlan advice.\n\n{people}\n\n{pictures}"
+    )

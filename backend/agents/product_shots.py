@@ -27,6 +27,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs import (
     as_the_product,
     cut_and_send,
+    draw_around,
     drawn_size,
     library_items,
     notices,
@@ -114,6 +115,7 @@ SAME_PICTURE_REASON_BLANK = (
     "give a different result? Nothing was drawn and no try was used."
 )
 SAME_PICTURE_REASON_FORM_VERSION = 1
+DRAW_AROUND_FORM_VERSION = 2
 START_PHOTO_LINE = (
     "Image 1: the shop's own photo of this product being used. This is the moment to draw: "
     "start from this photo. Keep how the product is used in it: the hand or body pose, where "
@@ -192,7 +194,8 @@ TOLD = (
     "shot that does not show the product is drawn with draw_scene_picture. A bad shot is "
     "redone alone with redo in place of shots: code draws only that shot again, with your "
     "change; the other shots stay as they are. "
-    f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}"
+    f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT} "
+    f"{one_agent_scenes.AROUND_TOOL_FACT}"
 )
 STARTED = (
     "Started scenes {scenes}. Each starting picture is drawn alone at full size from the real "
@@ -240,7 +243,7 @@ class DrawProductShots(AdTool):
     __doc__ = TOLD
 
     name = "draw_product_shots"
-    form_version = SAME_PICTURE_REASON_FORM_VERSION
+    form_version = DRAW_AROUND_FORM_VERSION
     people_place_light: str = Field(
         default="",
         description="The people, the place and the light, written once for all the shots. "
@@ -287,7 +290,6 @@ class DrawProductShots(AdTool):
                 locked = one_agent_scenes.locked_scene(
                     call, each.scene, ad=self.ad, needs_clip=False
                 )
-                one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
                 locked_scenes[each.scene] = locked
             if self.shots:
@@ -299,16 +301,42 @@ class DrawProductShots(AdTool):
                 for photo in library_items.originals(locked_scenes[scenes[0]].job)
             }
             start_photos: dict[int, int] = {}
+            around_photos: dict[int, int] = {}
+            draw_around_plan = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
+            cast_names = {
+                entry["scene"]: [pick["person"] for pick in group["cast"]]
+                for group, wanted in groups
+                for entry in group["shots"]
+                if entry["scene"] in wanted
+            }
             for each in named:
                 locked = locked_scenes[each.scene]
-                if (override := each.photo_this_way) is not None:
+                override = each.photo_this_way
+                planned = one_agent_scenes.planned_photo(locked) if draw_around_plan else None
+                person = one_agent_scenes.around_person(locked, cast_names.get(each.scene, []))
+                keep, _ = one_agent_scenes.around_picture(locked, planned, person)
+                if keep is not None:
+                    photo = keep.number
+                    start_photos[each.scene] = photo
+                    around_photos[each.scene] = photo
+                    if override is not None and override != photo:
+                        changes.append(
+                            one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=photo)
+                        )
+                    continue
+                one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
+                if override is not None:
                     why = _start_photo_problem(locked, override, originals.get(override))
                     if not why:
                         locked.photo_this_way = str(override)
                         locked.save(update_fields=["photo_this_way"])
                         start_photos[each.scene] = override
+                        if draw_around_plan and one_agent_scenes.planned_photo(locked) is not None:
+                            around_photos[each.scene] = override
                         continue
                     changes.append(_record_left_out(locked, override, why))
+                if planned is not None:
+                    around_photos[each.scene] = planned
                 if locked.photo_this_way.isdecimal():
                     number = int(locked.photo_this_way)
                     if number == override:
@@ -339,6 +367,7 @@ class DrawProductShots(AdTool):
                             index,
                             wanted[number],
                             photo_this_way=start_photos.get(number),
+                            around_photo=around_photos.get(number),
                         )
             started = ", ".join(map(str, scenes))
             line = STARTED_WITH_START_PHOTOS if start_photos else STARTED
@@ -412,10 +441,13 @@ class DrawProductShots(AdTool):
 
 
 def _refuse_reused_photo(call: ToolCall, scene: Scene, photo: int) -> None:
-    newest_source = (
+    newest = (
         one_agent_scenes.finished_starting_pictures(scene)
-        .values_list("sent__form__start_from", flat=True)
+        .values_list("sent__form", flat=True)
         .first()
+    ) or {}
+    newest_source = (
+        newest.get("real_photo") if newest.get("by_default") else newest.get("start_from")
     )
     if newest_source != photo:
         return
@@ -432,6 +464,7 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     product_photo: int | None = None
     # The effective number at the time the parent call started this shot.
     photo_this_way: int | None = None
+    around_photo: int | None = None
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
@@ -449,8 +482,14 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 raise Refused(
                     f"Scene {scene.number}: {lifecycle.picture_tries_used_up(run, 'starting')}"
                 )
-            start, _ = _starting_photo(scene, self.photo_this_way)
-            _reference_rows(scene, self, start)
+            named = [
+                pick.person for pick in self.picks if isinstance(pick, one_agent_scenes.CastPick)
+            ]
+            person = one_agent_scenes.around_person(scene, named)
+            keep, _ = one_agent_scenes.around_picture(scene, self.around_photo, person)
+            if keep is None:
+                start, _ = _starting_photo(scene, self.photo_this_way)
+                _reference_rows(scene, self, start)
             one_agent_scenes.start_making_step(
                 call,
                 scene,
@@ -471,6 +510,7 @@ def _start_shot(
     change: str,
     *,
     photo_this_way: int | None = None,
+    around_photo: int | None = None,
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -484,6 +524,7 @@ def _start_shot(
         "index": index,
         **({"product_photo": each["product_photo"]} if each.get("product_photo") else {}),
         **({"photo_this_way": photo_this_way} if photo_this_way is not None else {}),
+        **({"around_photo": around_photo} if around_photo is not None else {}),
         **({"change": change} if change else {}),
     }
     tool = ShotPicture.model_validate(arguments)
@@ -638,6 +679,35 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     each = group["shots"][tool.index]
     # A shot saved before the box existed has none: read as empty, so no second call.
     on_product = str(each.get("on_product") or "").strip()
+    not_laid = ""
+    if tool.around_photo is not None:
+        named = [pick.person for pick in tool.picks if isinstance(pick, one_agent_scenes.CastPick)]
+        ignored = [
+            box
+            for box, used in (
+                ("on_product", adds_on_product(on_product)),
+                ("real_size", bool(tool.real_size.strip())),
+                (
+                    "product_words",
+                    bool(
+                        tool.product_words and tool.product_words != one_agent_scenes.NONE_IN_VIEW
+                    ),
+                ),
+                ("product_photo", tool.product_photo is not None),
+            )
+            if used
+        ]
+        words = " ".join(
+            part.strip()
+            for part in (tool.description, group["people_place_light"], tool.change)
+            if part.strip()
+        )
+        made = one_agent_scenes.draw_around_by_default(
+            step, tool.around_photo, words, named, ignored
+        )
+        if isinstance(made, ProducedItem):
+            return made
+        not_laid = made
     colour = cut_and_send.planned_colour(scene)
     previous = (
         call.model_calls.filter(
@@ -779,7 +849,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     )
     # A shot drawn next to a person is brought to the product's true size (spec #1640 part 5.8).
     sized = drawn_size.size_drawn(scene.job, redrawn.file) if start is None else None
-    told = [redrawn.line] if redrawn.line else []
+    told = [line for line in (not_laid, redrawn.line) if line]
     if sized is not None and sized.line:
         told.append(sized.line)
     if start_from is not None:
@@ -848,6 +918,21 @@ def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:
             .order_by("-created_at", "-pk")
             .first()
         )
+        kept = (
+            ProducedItem.objects.filter(
+                job_id=call.job_id,
+                kind=ProducedItem.Kind.STARTING_PICTURE,
+                step__tool_call__tool=SHOT_TOOL,
+                step__tool_call__arguments__wide__group=group["group"],
+                step__tool_call__arguments__index=0,
+                sent__form__how=draw_around.HOW,
+                sent__form__by_default=True,
+            )
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        if kept is not None and (found is None or kept.created_at >= found.created_at):
+            return kept.file
         if found is not None and isinstance(found.output, dict):
             return str(found.output["file"])
         # A failed attempt alone does not end the wait: the gateway tries a picture again,

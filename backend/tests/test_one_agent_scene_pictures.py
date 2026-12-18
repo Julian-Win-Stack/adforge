@@ -119,6 +119,10 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     settings: Settings,
 ) -> None:
     settings.PRODUCER_MOST_NUDGES = 1
+    job = Job.objects.get()
+    detail = file_store.save("plan-draw-source.png", _png(_detailed_photo(1200)))
+    job.product.library.filter(number=2).update(file=detail)
+    job.scenes.filter(number=2).update(photo_this_way="2")
     fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_PASSES)
     fake_model.respond(
         "produce",
@@ -171,6 +175,9 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
         if isinstance(event, StepFinished) and event.pictures and "scene 2" in event.text.lower()
     )
     assert '"status": "passed"' in second.text
+    assert "code kept real picture 2 (your photo_this_way)" in second.text
+    assert len(handoffs("draw_around_real_photo")) == 1
+    assert SECOND_DESCRIPTION in handoffs("draw_around_real_photo")[0]["prompt"]
     assert fake_model.left("produce") == 0
 
 

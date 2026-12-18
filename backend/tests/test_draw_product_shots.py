@@ -24,7 +24,7 @@ from chat.models import Session
 from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, StepFinished, UnusableReply
-from jobs import body_measure, notices, product_look
+from jobs import body_measure, notices, product_edges, product_look
 from jobs.as_the_product import LINE as PRODUCT_LINE
 from jobs.library import PagePhoto, PictureLabel, Side, add_to_library
 from jobs.models import (
@@ -88,6 +88,10 @@ def six_scenes(session_id: str, fake_model: FakeModel) -> None:
         )
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    # The drawing and redo reference tests use a close-up whose edge can't be painted around.
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": ["right"], "whole_product": False}
+    )
 
 
 def shot(scene: int, **details: Any) -> dict[str, Any]:
@@ -424,15 +428,25 @@ def test_a_shot_with_nothing_on_the_product_is_drawn_in_one_call(
 def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+    Scene.objects.filter(number=1).update(photo_this_way="2")
     drawn(
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1, photo_this_way=2, on_product=HAND), shot(2)]),
+        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2)]),
     )
-    first, second = handoffs(product_shots.SHOT_PURPOSE)
-    assert first["pictures"][0] == LibraryItem.objects.get(number=2).file
-    assert starting_pictures()[1].file in second["pictures"]
+    first = starting_pictures()[1]
+    assert form(first)["how"] == "drawn_around"
+    assert form(first)["real_photo"] == 2
+    assert form(first)["by_default"] is True
+    [widened] = handoffs("draw_around_real_photo")
+    assert shot(1)["description"] in widened["prompt"]
+    assert PEOPLE in widened["prompt"]
+    [second] = handoffs(product_shots.SHOT_PURPOSE)
+    assert first.file in second["pictures"]
     assert Scene.objects.get(number=1).photo_this_way == "2"
     fake_model.respond("produce", turn(calls=[film(1)]))
     say("Film the first shot.")
@@ -443,7 +457,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         if isinstance(event, StepFinished) and "starting picture is ready" in event.text
     ]
     assert len(seen) == 2
-    assert product_shots.STARTED_FROM_PHOTO.format(number=2) in seen[0].text
+    assert "code kept real picture 2 (your photo_this_way)" in seen[0].text
     assert all("Starting picture" in event.text and event.pictures for event in seen)
     assert all(SIZE in event.text for event in seen)
     assert all(event.text.endswith(BEFORE_FILM_FACT) for event in seen)
@@ -451,6 +465,12 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert answer.startswith("Started"), answer
     [call] = results_of("draw_product_shots")
     assert "Started scenes 1, 2" in call
+    assert "the plan names real picture 2" in call
+
+    Scene.objects.filter(number=2).update(photo_this_way="2")
+    drawn(fake_model, say, steps, redo((2, "Leave more space above the mug.")))
+    assert form(starting_pictures()[2])["real_photo"] == 2
+    assert "Leave more space above the mug." in handoffs("draw_around_real_photo")[-1]["prompt"]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -543,7 +563,7 @@ def test_a_redo_draws_only_that_shot_again_bare_with_the_change_then_adds_again(
     refused_call = ToolCall.objects.filter(
         tool="draw_product_shots", result__startswith="Refused"
     ).get()
-    assert refused_call.form_version == product_shots.SAME_PICTURE_REASON_FORM_VERSION
+    assert refused_call.form_version == product_shots.DRAW_AROUND_FORM_VERSION
     assert refused_call.arguments["redo"] == [{"scene": 2, "change": ask}]
     assert started.startswith("Started scenes 2")
     assert len(steps.held) == 1
