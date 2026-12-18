@@ -11,8 +11,12 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    from one site can start a comparison first. The photo library keeps the shop's selling photos
    and skips photos from customer reviews. It fetches Etsy listing photos at the uploaded size
    when available and keeps the largest fetched copy of each photo. Photos saved on an earlier
-   read keep their original files. The Producer sees numbered library sheets and watched video
-   moments, offers the Ideas card, and waits for the owner's go. Product facts
+   read keep their original files. When a page picture is labelled as having printed words,
+   a vision model marks the real photos inside it and code crops those photos from the
+   original pixels. Crops under 400 pixels wide and copies already in the library at the
+   same size or larger are left out. The library keeps up to 12 crops per page and labels
+   and checks them like any other picture. The Producer sees numbered library sheets and
+   watched video moments, offers the Ideas card, and waits for the owner's go. Product facts
    come from the page and the owner. An attached reference ad can supply the hook, scene order
    and pace when the owner asks to follow it. The first page tool that brings the page into the
    conversation carries the planning, people and talking-scene tips. The first Ideas card's tool

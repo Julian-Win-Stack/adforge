@@ -428,7 +428,7 @@ _Avoid_: Look review
 The model call that writes the look line. It is not the Producer.
 
 **Real photo** (of the product):
-A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
+A product photo from the shop's page or sent by the owner, as it came, or a crop of its original pixels. A real photo cut from a page graphic is its own library picture. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
 _Avoid_: Reference (for these), source photo
 
 **Measuring photo**:

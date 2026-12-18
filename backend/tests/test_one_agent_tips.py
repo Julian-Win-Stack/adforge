@@ -19,7 +19,9 @@ from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING
+from jobs.library import GraphicCut, library_of
 from jobs.models import Job, ProducedItem, Scene
+from jobs.on_screen_check import PASSES
 from jobs.picture_rules import (
     BEFORE_IDEAS,
     PEOPLE_BEFORE_IDEAS,
@@ -28,7 +30,7 @@ from jobs.picture_rules import (
 )
 from jobs.plan_form import EARLIER_PRESENTER
 
-from .conftest import ScriptedProducer, results_of, shop_owner
+from .conftest import LABELLED, ScriptedProducer, results_of, shop_owner
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
@@ -81,10 +83,25 @@ def assert_page_advice(answer: str) -> None:
     assert before_ideas.splitlines() == [PRODUCT_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
 
 
+@pytest.mark.usefixtures("background_on_screen_checks")
 def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_actions(
     producer: ScriptedProducer, product_page_url: str
 ) -> None:
+    def label_photo(request: Any) -> dict[str, Any]:
+        source = request.handoff.model_dump()["photo"]
+        if source.endswith("/cdn/mug-front.png"):
+            return {**LABELLED, "printed_text": "a few large words"}
+        return LABELLED
+
+    producer.fake_model.answer_unscripted("label_photo", label_photo)
+    producer.fake_model.respond(
+        "cut_graphic", {"photos": [{"x0": 0, "y0": 10, "x1": 100, "y1": 90, "has_face": False}]}
+    )
     _card_shown(producer, product_page_url)
+
+    [cut] = [item for item in library_of(Job.objects.get()) if isinstance(item.source, GraphicCut)]
+    assert cut.on_screen == PASSES
+    assert isinstance(cut.source, GraphicCut)
 
     page_call = ToolCall.objects.get(tool="read_page")
     [given_page] = [
@@ -93,6 +110,7 @@ def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_action
         if isinstance(item, ToolUse) and item.call_id == page_call.call_id
     ]
     page = given_page.result
+    assert f"a photo cut out of page picture {cut.source.of}" in page
     [sent_page] = [
         block
         for _, block in as_sent(producer.fake_model.turns_taken[-1].handoff.conversation)

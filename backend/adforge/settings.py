@@ -203,6 +203,9 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
 # another_session_is_busy). Off for a run of several ads at once (scripts/ad-runs/README.md).
 ONE_AD_AT_A_TIME = os.environ.get("ONE_AD_AT_A_TIME", "1").strip() != "0"
 
+# Keep real photos found inside graphics on a shop's product page.
+GRAPHIC_CUTS = os.environ.get("GRAPHIC_CUTS", "1").strip() != "0"
+
 # New plans use H3's voice. The opt-out remains only until the old-provider contract.
 
 # How often a working producer says it is still alive, and how long it can go unseen before
