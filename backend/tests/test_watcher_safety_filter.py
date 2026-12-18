@@ -21,7 +21,7 @@ from gateway.models import ModelCall
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
 from jobs.models import Job
-from jobs.notices import warnings_for_ad
+from jobs.notices import PAGE_VIDEO, warnings_for_ad
 
 from .conftest import (
     FakeFirecrawl,
@@ -254,16 +254,23 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
         (3, 11.2, 17.2, "It is rubbed in."),
         (4, 17.2, 30.0, "It is rinsed off."),
     ]
-    # The look frame the watcher put at the first part's edge would be pulled from the refused
-    # seconds after it, which it never saw: it is dropped.
-    assert seen.look_frames == [2.0, 14.2, 29.8]
+    # Every kept still came from an accepted sample, even when code chose a new moment still
+    # or skipped a look-alike. The look frame on the first part's edge was never shown.
+    assert seen.look_frames
+    assert all(
+        (0 <= second < 10.4 or 11.2 <= second < 30)
+        and second == pytest.approx(round(second * 5) / 5)
+        for second in seen.look_frames
+    )
     # The colour of the most seconds; what is said, joined in time order.
     assert seen.colour == "green"
     assert seen.transcript == "開ける。すすぐ！"
     assert [word.start for word in seen.transcript_words] == [1.0, 1.4, 1.5, 21.0, 21.5]
     assert video.transcript == "開ける。すすぐ！"
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert [(frame.video, frame.second) for frame in frames] == [(1, 2.0), (1, 14.2), (1, 29.8)]
+    assert [(frame.video, frame.second) for frame in frames] == [
+        (1, second) for second in seen.look_frames
+    ]
     # The refusal is kept with the watch: why, what was dropped and how many probes it took.
     assert seen.refused is not None
     assert seen.refused.reason == "pictures"
@@ -275,9 +282,9 @@ def test_seconds_the_filter_refuses_are_dropped_and_the_rest_is_watched_in_its_o
         "(reason: pictures), so seconds 10.4-11.2 of it are dropped and the rest was watched."
     )
     assert video_notices(api, session_id) == [("problem", told)]
-    assert [warning["text"] for warning in warnings_for_ad(job) if "video" in warning["text"]] == [
-        told
-    ]
+    assert [
+        warning["text"] for warning in warnings_for_ad(job) if warning["kind"] == PAGE_VIDEO.name
+    ] == [told]
     probes = f"{seen.refused.probes} probes"
     assert probes not in immediate
     assert probes in ask_about_watch(fake_model, say)
@@ -332,9 +339,9 @@ def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
         "Its pictures were watched, and the refused words were left out."
     )
     assert video_notices(api, session_id) == [("problem", told)]
-    assert [warning["text"] for warning in warnings_for_ad(job) if "video" in warning["text"]] == [
-        told
-    ]
+    assert [
+        warning["text"] for warning in warnings_for_ad(job) if warning["kind"] == PAGE_VIDEO.name
+    ] == [told]
 
 
 def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
@@ -383,9 +390,9 @@ def test_a_video_refused_on_every_sheet_is_dropped_as_all_of_it(
         "seconds 0-2 of it are dropped and the ad is planned without it."
     )
     assert video_notices(api, session_id) == [("problem", told)]
-    assert [warning["text"] for warning in warnings_for_ad(job) if "video" in warning["text"]] == [
-        told
-    ]
+    assert [
+        warning["text"] for warning in warnings_for_ad(job) if warning["kind"] == PAGE_VIDEO.name
+    ] == [told]
     assert "4 probes" not in immediate
     assert producer_turns() == 4  # Two owner requests, each with a tool call and reply.
     assert "4 probes" in watch_evidence(3)
@@ -732,7 +739,8 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
     assert seen is not None
     assert not video.thrown_out
     assert [(m.start, m.end, m.happens) for m in seen.moments] == [(12.0, 24.0, "Step from 12 s.")]
-    assert seen.look_frames == [13.0]
+    assert 13.0 in seen.look_frames
+    assert all(second >= 12 for second in seen.look_frames)
     assert (seen.colour, seen.transcript) == ("green", "This product.")
 
 

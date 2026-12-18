@@ -538,13 +538,15 @@ def _sharpest_frame(
     target = frame_second(video, window.second)
     if start < end:
         folder.mkdir()
-        result = subprocess.run(
+        # The timestamp belongs to the encoded JPEG. showinfo can log a decoded
+        # frame that the output muxer drops, so its lines cannot be paired with files.
+        subprocess.run(
             [
                 settings.FFMPEG,
                 "-nostdin",
                 "-hide_banner",
                 "-loglevel",
-                "info",
+                "error",
                 "-ss",
                 f"{start:g}",
                 *VIDEO_FILE_ONLY,
@@ -553,29 +555,26 @@ def _sharpest_frame(
                 "-t",
                 f"{end - start:g}",
                 "-an",
-                "-vf",
-                f"trim=duration={end - start:g},showinfo",
                 "-fps_mode",
                 "passthrough",
+                "-enc_time_base",
+                "1:1000000",
+                "-frame_pts",
+                "1",
                 "-threads",
                 "1",
                 "-q:v",
                 "2",
-                str(folder / "%06d.jpg"),
+                str(folder / "%010d.jpg"),
             ],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=_TIMEOUT_SECONDS,
             check=True,
         )
-        times = [
-            start + float(value) for value in re.findall(rb"pts_time:\s*(-?[0-9.]+)", result.stderr)
-        ]
-        files = sorted(folder.glob("*.jpg"))
-        if len(times) != len(files):
-            raise RuntimeError("ffmpeg returned mismatched video stills and timestamps.")
         best: tuple[float, float, bytes] | None = None
-        for at, path in zip(times, files, strict=True):
+        for path in sorted(folder.glob("*.jpg")):
+            at = round(start + int(path.stem) / 1_000_000, 6)
             if start <= at < end:
                 picture = path.read_bytes()
                 score = frame_sharpness(picture)
