@@ -132,6 +132,24 @@ def needs_extension(photo: str, method: FitChoice) -> bool:
     return width / height > TALL
 
 
+def used_share(
+    photo: str, method: FitChoice | None, focus_x: int, focus_y: int
+) -> tuple[float, float, float, float] | None:
+    """The part of the photo at `photo` a fit keeps, as left, top, right, bottom in percent of
+    its width and height; None when the fit keeps all of it (an extension) or the photo can't
+    be opened (fit gives the reason)."""
+    try:
+        size = opened(photo).size
+    except OSError, PIL.Image.DecompressionBombError:
+        return None
+    box = _fit_crop_box(size, method, focus_x, focus_y)
+    if box is None:
+        return None
+    width, height = size
+    left, top, right, bottom = box
+    return (left * 100 / width, top * 100 / height, right * 100 / width, bottom * 100 / height)
+
+
 def detail_source(
     key: str, how: FitMethod, focus_x: int, focus_y: int, *, feather: int | None = None
 ) -> DetailSource:

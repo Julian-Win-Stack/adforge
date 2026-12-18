@@ -8,7 +8,7 @@ from pydantic import Field, ModelWrapValidatorHandler, ValidationInfo, model_val
 
 from chat.models import Message
 from gateway.types import Image
-from jobs import card_versions, product_look
+from jobs import card_versions, product_look, real_pictures
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import PICTURE_FIX_FACTS
 
@@ -134,6 +134,9 @@ class FileSceneChange(AdTool):
                 line := picture_fixes.scene_line(scene)
             ):
                 answer += f"\n\n{line}\n\n{PICTURE_FIX_FACTS}"
+                # Spec #1806 moment 5: the real-picture list follows the facts.
+                if listed := real_pictures.list_for(scene.job):
+                    answer += f"\n\n{listed}"
             return _checkpoint(call, answer, pictures)
 
 

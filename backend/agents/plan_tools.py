@@ -9,7 +9,16 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_valid
 from accounts import ad_limit
 from chat.models import Session
 from jobs import cast as ad_cast
-from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
+from jobs import (
+    colours,
+    library_items,
+    pace,
+    plan_edits,
+    product_options,
+    real_pictures,
+    stale,
+    work,
+)
 from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -711,6 +720,13 @@ class _SavedPlan(_PlanTarget, PlanForm):
         result += self._words_advice
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
+        # Spec #1806 moment 3: the loop puts this after everything else in the answer.
+        call.before_pictures = real_pictures.before_pictures(
+            job,
+            job.scenes.filter(number__in=new_numbers),
+            # Spec #1809: the hands boxes are stored only after this answer is written.
+            hands=getattr(call, "plan_hands", None),
+        )
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
         call.result = result
@@ -893,6 +909,11 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             earlier = _earlier_choices(job)
             detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
             look = self.look if detail is None else _look_with_place(self.look or "", self.place)
+            if detail is not None:
+                # Spec #1809 prototype: read by the people facts before the pictures.
+                call.plan_hands = {  # type: ignore[attr-defined]
+                    number: boxes["hands"] for number, boxes in enumerate(detail["scenes"], 1)
+                }
             answer = self._save_plan(
                 call, job, earlier, needs_watch=needs_watch, look=look, detail=detail
             )

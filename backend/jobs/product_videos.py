@@ -23,8 +23,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import numpy as np
 import yt_dlp
 from django.conf import settings
+from PIL import Image
 
 from adforge import file_store
 from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
@@ -32,7 +34,7 @@ from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway.gateway import IMAGE_TYPES
 from gateway.types import LEAST_PIECE_SECONDS, MOST_PIECE_SECONDS, PieceTrim, ReferenceVideo
-from jobs import notices, page, page_source
+from jobs import notices, page, page_source, video_fallback
 from jobs.job_locks import VIDEO_SAVE_LOCK, one_at_a_time
 from jobs.models import Job, ProductVideo
 from jobs.notices import post_notice
@@ -133,7 +135,14 @@ def keep_video(job: Job, position: int, player: dict[str, Any], page_url: str) -
         else ProductVideo.Kind.VIDEO
     )
     folder = f"jobs/{job.pk}/videos/{position}"
-    video = ProductVideo(product=job.product, position=position, source_url=src, kind=kind)
+    place = (
+        ProductVideo.Place.CUSTOMER
+        if player.get("place") == ProductVideo.Place.CUSTOMER
+        else ProductVideo.Place.GALLERY
+    )
+    video = ProductVideo(
+        product=job.product, position=position, source_url=src, kind=kind, place=place
+    )
     with tempfile.TemporaryDirectory() as fetched_to:
         file = _fetched(job, position, kind, src, page_url, Path(fetched_to))
         looked = None if file is None else _look_at(file)
@@ -197,6 +206,52 @@ def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
 def _fetched(
     job: Job, position: int, kind: ProductVideo.Kind, src: str, page_url: str, folder: Path
 ) -> Path | None:
+    """The video's file, fetched into `folder`: our own download first, then, when it gave
+    none, the outside download service (jobs.video_fallback, YouTube only; spec #1806 Piece
+    2). None when there is none to keep."""
+    file = _own_fetch(job, position, kind, src, page_url, folder)
+    if file is not None or page_source.current_source() is not None:
+        return file
+    return _fallback(job, position, src, page_url, folder)
+
+
+def _fallback(job: Job, position: int, src: str, page_url: str, folder: Path) -> Path | None:
+    """The video at `src` through the outside download service, or None, with a developer
+    notice saying why when it was tried and gave no file."""
+    try:
+        file = video_fallback.fetch(src, page_url, folder, page=job.product_id)
+    except video_fallback.NotFetched as error:
+        post_notice(
+            job,
+            notices.VIDEO_FALLBACK_FAILED if error.failure else notices.VIDEO_FALLBACK_LEFT_OUT,
+            f"Your page's video {position} ({src}) wasn't fetched by the download service: "
+            f"{error}. It is kept as its link.",
+            Message.Level.INFO,
+        )
+        return None
+    except Exception as error:
+        logger.exception("Download service failed on product video %s", position)
+        post_notice(
+            job,
+            notices.VIDEO_FALLBACK_FAILED,
+            f"Your page's video {position} ({src}) wasn't fetched by the download service: "
+            f"{error}. It is kept as its link.",
+            Message.Level.INFO,
+        )
+        return None
+    if file is not None:
+        post_notice(
+            job,
+            notices.PAGE_VIDEO,
+            f"Your page's video {position} ({src}) was fetched by the download service.",
+            Message.Level.INFO,
+        )
+    return file
+
+
+def _own_fetch(
+    job: Job, position: int, kind: ProductVideo.Kind, src: str, page_url: str, folder: Path
+) -> Path | None:
     """The video's file, fetched into `folder`: a video player's from its link, or with
     yt-dlp when its link is a stream's playlist; an embedded player's with yt-dlp. None when
     there is none to keep."""
@@ -216,13 +271,14 @@ def _fetched(
             return _player_file(job, position, src, page_url, folder)
         return None
     if YOUTUBE_ID.search(src):
-        post_notice(
-            job,
-            notices.YOUTUBE_NOT_DOWNLOADED,
-            f"Your page's video {position} ({src}) is a YouTube player, which isn't downloaded, "
-            "so it is kept as its link and thumbnail.",
-            Message.Level.INFO,
-        )
+        if not video_fallback.is_on():
+            post_notice(
+                job,
+                notices.YOUTUBE_NOT_DOWNLOADED,
+                f"Your page's video {position} ({src}) is a YouTube player, which isn't "
+                "downloaded, so it is kept as its link and thumbnail.",
+                Message.Level.INFO,
+            )
         return None
     # A player drawn inside the page has no link of its own to download from: kept as it
     # was, its own design not yet made (#300, "not in this ticket").
@@ -438,6 +494,80 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
         file = Path(folder) / f"video{Path(video.file).suffix}"
         file_store.copy_to(video.file, file)
         return [_frame(file, frame_second(video, second)) for second in seconds]
+
+
+@dataclass(frozen=True)
+class FrameWindow:
+    """Where to look for one frame: the second asked for, and the seconds the sharpest frame
+    may be taken from (`start` to `end`, inside the video). A window with start == end pulls
+    the frame at `second` as it is."""
+
+    second: float
+    start: float
+    end: float
+
+
+def sharpest_frames_of(
+    video: ProductVideo, windows: Sequence[FrameWindow]
+) -> list[tuple[float, bytes]]:
+    """For each window, the sharpest full-size frame inside it and the second it is at, as a
+    JPEG, pulled from one copy of the file. Sharpness is the variance of a Laplacian of the
+    grey frame (spec #1806, Piece 3). A window that gives no frame falls back to the frame at
+    its second."""
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / f"video{Path(video.file).suffix}"
+        file_store.copy_to(video.file, file)
+        found = []
+        for number, window in enumerate(windows):
+            start = frame_second(video, window.start)
+            end = frame_second(video, window.end)
+            best = None
+            if end > start:
+                best = _sharpest_in(file, start, end, Path(folder) / f"w{number}")
+            if best is None:
+                second = frame_second(video, window.second)
+                best = (second, _frame(file, second))
+            found.append(best)
+        return found
+
+
+def _sharpest_in(file: Path, start: float, end: float, folder: Path) -> tuple[float, bytes] | None:
+    """The sharpest frame between `start` and `end` seconds of `file`, with its second."""
+    folder.mkdir()
+    ran = subprocess.run(
+        [settings.FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "info", "-ss", f"{start:g}"]
+        + [*VIDEO_FILE_ONLY, "-i", str(file), "-t", f"{end - start:g}", "-an"]
+        + ["-vf", "showinfo", "-fps_mode", "passthrough", "-q:v", "2"]
+        + [str(folder / "f%04d.jpg")],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=_TIMEOUT_SECONDS,
+    )
+    if ran.returncode != 0:
+        logger.warning("Couldn't decode %s from %s to %s s", file, start, end)
+        return None
+    times = [
+        float(found[1])
+        for found in re.finditer(r"pts_time:\s*(-?[0-9.]+)", ran.stderr.decode(errors="replace"))
+    ]
+    frames = sorted(folder.glob("f*.jpg"))
+    if not frames:
+        return None
+    best = max(range(len(frames)), key=lambda index: _sharpness(frames[index]))
+    offset = times[best] if best < len(times) else 0.0
+    return start + max(0.0, offset), frames[best].read_bytes()
+
+
+def _sharpness(path: Path) -> float:
+    """The variance of a Laplacian of the grey picture: higher is sharper."""
+    with Image.open(path) as image:
+        grey = np.asarray(image.convert("L"), dtype=np.float32)
+    if grey.shape[0] < 3 or grey.shape[1] < 3:
+        return 0.0
+    laplacian = (
+        grey[:-2, 1:-1] + grey[2:, 1:-1] + grey[1:-1, :-2] + grey[1:-1, 2:] - 4 * grey[1:-1, 1:-1]
+    )
+    return float(laplacian.var())
 
 
 def sound_of(video: ProductVideo) -> str | None:

@@ -139,9 +139,16 @@ the product photos, as one of the gallery's slides or thumbnails. Where a video 
 not what its frame shows: the frame only tells the players apart and is not used to judge what \
 the video shows, which a later step does by watching it. The rules above apply only to pictures. \
 Never leave out a gallery video because its frame looks like another product, shade or version. \
-Never a video \
-in a reviews, customer, creator, "shop the look", social or shoppable-video section, and never \
-a muted background banner. Say in video_notes why you left out each video you did not pick."""
+A video in \
+a reviews, customer, buyer, creator, social or shoppable-video section of this product's own \
+page is not a gallery video: answer it in customer_videos. Never a video in a "shop the look" \
+row or any row that sends the shopper to other products, and never a muted background banner. \
+Say in video_notes why you left out each video you did not pick.
+
+customer_videos: the V numbers of every video that sits in a reviews, customer, buyer, creator, \
+social or shoppable-video section of THIS product's own page. Where it sits decides, as for \
+gallery videos; a later step watches it and leaves it out when it doesn't show this product. \
+A video is in gallery_videos or customer_videos, never both."""
 
 # A photo the picker never saw gets its Face note from a call of its own, worded as the
 # picker's note (tested on the 8 test products' 74 photos: backend/broll-test/face_notes.py).
@@ -284,6 +291,9 @@ class PickedPhotos(BaseModel):
     )
     # Last, after every answer the picker was tested with: one entry per picture kept.
     pictures: list[PickedPicture] = []
+    # After every answer the picker was tested with (spec #1806 Piece 2): videos of the
+    # product's own page in a reviews, customer, creator or social section.
+    customer_videos: list[int] = []
 
     @field_validator("colours")
     @classmethod

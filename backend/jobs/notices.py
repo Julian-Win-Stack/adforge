@@ -126,6 +126,11 @@ CUT_OUT_TRIED_AGAIN = _developer("cut_out_tried_again")
 SIDE_PICKER_FAILED = _developer("side_picker_failed", product_wide=True)
 # A scene agent's pick sent whole for want of a usable true crop (#524).
 NO_TRUE_CROP = _developer("no_true_crop")
+# The call that boxes the real photos inside a page graphic failed: the graphic gives no cuts
+# this time (jobs.graphic_cuts, spec #1806 Piece 5).
+GRAPHIC_CUT_FAILED = _developer("graphic_cut_failed", product_wide=True)
+# What the page's graphics gave: cuts kept and dropped, with why (spec #1806 Piece 5).
+GRAPHIC_CUTS_MADE = _developer("graphic_cuts_made", failure=False, product_wide=True)
 # A side the picker found whose first ranked photo couldn't be sent as a page view (crop too
 # small, no box, excluded, file gone), so a later one went, or none (#525).
 SIDE_PHOTO_PASSED_OVER = _developer("side_photo_passed_over")
@@ -278,6 +283,9 @@ PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
 PAGE_VIDEO = _developer("page_video", product_wide=True)
 # A scene still held a page video's moment at filming; it was left out of the clip.
 PAGE_VIDEO_LEFT_OUT = _developer("page_video_left_out")
+# Burned-in words on a page video's frame: found, a clean frame chosen instead, erased, or still
+# there (jobs.frame_words; spec #1806 Piece 4, for the round's count).
+FRAME_WORDS = _developer("frame_words", product_wide=True)
 PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)
 REFERENCE_AD_TRANSCRIPT_FAILED = _developer("reference_ad_transcript_failed", product_wide=True)
 REFERENCE_AD_FAILED = _owner("reference_ad_failed", product_wide=True)
@@ -286,6 +294,10 @@ REFERENCE_AD_FAILED = _owner("reference_ad_failed", product_wide=True)
 YOUTUBE_NOT_DOWNLOADED = Kind(
     "youtube_not_downloaded", for_owner=False, failure=False, product_wide=True
 )
+# A page video the outside download service (jobs.video_fallback) was asked for and gave no
+# file; and one it left out on purpose: too long, or past the page's download money limit.
+VIDEO_FALLBACK_FAILED = _developer("video_fallback_failed", product_wide=True)
+VIDEO_FALLBACK_LEFT_OUT = _developer("video_fallback_left_out", failure=False, product_wide=True)
 TOO_MANY_PICTURES = _developer("too_many_pictures")
 # A page view of the product (agents.scene_agent.page_views) left out of a scene's picture,
 # as its file is gone or the image model had no room; and a photo the picture check was told
@@ -364,6 +376,8 @@ ON_SCREEN_REFUSED = _developer("on_screen_refused", failure=False)
 ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
 WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
 ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
+# A real picture that failed the on-screen check started a shot (counted in the round).
+ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

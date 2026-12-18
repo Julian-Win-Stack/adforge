@@ -11,23 +11,6 @@ DRAW_SIZE = "720x1280"
 # TEST ONLY (Astra vs Opus ad test, never merged): pick the Producer's model by env.
 PRODUCER_MODEL = os.environ.get("TEST_PRODUCER_MODEL") or "claude-opus-5-5"
 CLAUDE_MAX_OUTPUT_TOKENS = 64_000
-
-# TEST ONLY (Astra vs Opus ad test, never merged): chats whose id is listed in
-# MEDIA_ROOT/astra-sessions.txt take their Producer turns on this model.
-ASTRA_TEST_MODEL = "gpt-6.3-astra"
-
-
-def astra_test_session(session: object) -> bool:
-    """A chat named "Astra..." (a typed name the app never overwrites) or listed by id."""
-    if str(getattr(session, "name", "")).startswith("Astra"):
-        return True
-    try:
-        listed = (settings.MEDIA_ROOT / "astra-sessions.txt").read_text().split()
-    except OSError:
-        return False
-    return str(getattr(session, "pk", "")) in listed
-
-
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
 
@@ -74,6 +57,9 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "check_on_screen": "gpt-6.2-sol",
     # The side picker (#524) sees the same photos as the labelling call, so the same model.
     "pick_side_photos": "gpt-6.2-sol",
+    # The boxes of the real photos inside a page graphic (jobs.graphic_cuts): the labelling
+    # call's model, which sees the same pictures.
+    "cut_graphic": "gpt-6.2-sol",
     # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
     # route (#820).
     "watch_video": CLIP_JUDGE_MODEL,
@@ -146,8 +132,14 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_scene_picture": "gpt-image-2.6-sunburst",
     # A wide real product photo's background extended above and below it (#772).
     "extend_real_photo": "gpt-image-2.6-sunburst",
+    # Burned-in caption words on a page video's frame: found by the watcher's model, erased by
+    # the picture model inside their boxes only (jobs.frame_words, spec #1806 Piece 4).
+    "find_frame_words": CLIP_JUDGE_MODEL,
+    "erase_frame_words": "gpt-image-2.6-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.6-sunburst",
+    # The scene drawn around a whole real picture laid on grey (spec #1806, Piece 6).
+    "draw_around_real_photo": "gpt-image-2.6-sunburst",
     # One product shot drawn alone at full size from the real photos, the product bare and
     # whole (agents.product_shots).
     "draw_product_shot": "gpt-image-2.6-sunburst",

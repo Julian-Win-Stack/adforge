@@ -212,10 +212,18 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 # test machines only; never set where shop owners use the app.
 STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 
+# A film-requests test (spec #1809 prototype, Piece 3): with SAVE_FILM_REQUESTS=1 the film tool
+# pays for no clip, keeps the call as written, and asks for every remaining scene's film request
+# as if filming were on. Wins over STOP_BEFORE_FILMING. Test machines only.
+SAVE_FILM_REQUESTS = os.environ.get("SAVE_FILM_REQUESTS", "0").strip() == "1"
+
 # A film call for a tiny product small in its starting picture, with no pinned last frame, is
 # refused before anything is paid (#1630, ADR 0033). On unless TINY_FILM_BLOCK=0; the size fact
 # in the starting picture's answer is told either way.
 TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
+# Real photos cut out of the page's graphics (jobs.graphic_cuts, spec #1806 Piece 5). On
+# unless GRAPHIC_CUTS=0.
+GRAPHIC_CUTS = os.environ.get("GRAPHIC_CUTS", "1").strip() != "0"
 
 # A real product pasted into a drawn picture is relit once to the picture's light by a picture
 # model at fal (jobs/paste_relight.py, spec #1640 part 6). On unless RELIGHT=0; with it off, or
@@ -428,6 +436,14 @@ ASKED_CHANGE_TRY_LIMIT = int(os.environ.get("ASKED_CHANGE_TRY_LIMIT", "3"))
 # A page video longer than this many seconds is not watched, and the owner is told which
 # (requirement 23, Julian Oct 27 2026 04:28: "ok. 3 min"). Length is the only cut: no byte cap.
 WATCH_VIDEO_MOST_SECONDS = 180
+# A video on the product's page is watched whole up to this many seconds, past
+# WATCH_VIDEO_MOST_SECONDS at LONG_VIDEO_STILLS_PER_SECOND; a longer one is left out (spec
+# #1806 Piece 2, Julian Dec 17 2026: 20 minutes). An owner's video keeps the 3-minute rule.
+WATCH_PAGE_VIDEO_MOST_SECONDS = 1_200
+LONG_VIDEO_STILLS_PER_SECOND = 1
+# The outside download service for a page's YouTube video (jobs.video_fallback); empty turns
+# it off, and a YouTube video is kept as its link.
+APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
 WATCH_VIDEO_CONCURRENCY = 2
 # The planner sees the library on sheets of this many pictures across and down, each numbered
 # and labelled under it (#210 point 9): 2 puts 4 on a sheet, so its 50 pictures hold 200.

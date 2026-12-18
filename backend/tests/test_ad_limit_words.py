@@ -86,7 +86,7 @@ def test_an_owners_typed_idea_uses_their_last_ad(
     [taken] = results_of("take_owners_idea")
     direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
     assert direction.endswith("from it now.\n\n")
-    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert guidance.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{plan_card.PEOPLE_BEFORE_PLAN}")
     assert _limit(api, session_id) == {**LIMIT_3, "left": 0, "free_left": 0}
     assert _counted() == 3
 

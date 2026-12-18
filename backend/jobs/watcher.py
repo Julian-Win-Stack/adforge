@@ -10,8 +10,10 @@ The moments are kept on the video (jobs.library.VideoWatch). Each look frame is 
 the file with ffmpeg and enters the library with the photo's fields, its video and its
 second. Until the planner reads the library, it gets what it got from the old video reader:
 each video's transcript and its look frames as video pictures. A video that doesn't show this
-product is thrown out unless the owner sent it with words describing its purpose. A video
-longer than WATCH_VIDEO_MOST_SECONDS isn't watched; an owner upload gets a shorter-video
+product is thrown out unless the owner sent it with words describing its purpose. An owner
+video longer than WATCH_VIDEO_MOST_SECONDS isn't watched, nor a page video longer than
+WATCH_PAGE_VIDEO_MOST_SECONDS (a page video past the first is watched at
+LONG_VIDEO_STILLS_PER_SECOND); an owner upload gets a shorter-video
 notice, while page-video notices stay in the developer record. A video that can't be watched
 is recorded, and the ad is planned without it.
 
@@ -26,6 +28,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from itertools import batched, groupby
 from pathlib import Path
 from typing import Annotated, Any, Self
@@ -48,7 +51,17 @@ from gateway.gateway import (
     transcription_from,
 )
 from gateway.types import BlockedBySafetyFilter, Handoff, Image, Transcription, UnusableReply, Word
-from jobs import clip_judge, colours, frame_sheets, notices, page, photo_quality, step_lines
+from jobs import (
+    clip_judge,
+    colours,
+    frame_sheets,
+    frame_words,
+    notices,
+    page,
+    photo_quality,
+    photos,
+    step_lines,
+)
 from jobs.frame_sheets import FrameSheet
 from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
@@ -61,11 +74,18 @@ from jobs.library import (
     WatchedMoment,
     add_to_library,
     keep_watch,
+    library_of,
     number_moments,
 )
 from jobs.models import Job, PageVideoWatch, ProductVideo
 from jobs.notices import post_notice
-from jobs.product_videos import frame_second, frames_of, save_videos, sound_of
+from jobs.product_videos import (
+    FrameWindow,
+    frames_of,
+    save_videos,
+    sharpest_frames_of,
+    sound_of,
+)
 from jobs.threads import closing_its_connection
 from jobs.work import _paid_for_before, prepare_video_pictures, save_prepared_photo
 
@@ -284,7 +304,7 @@ def _watch_videos(job: Job, page_text: str, waiting: Sequence[ProductVideo]) -> 
     told: list[str] = []
     to_watch: list[ProductVideo] = []
     for video in waiting:
-        if (video.duration or 0) > settings.WATCH_VIDEO_MOST_SECONDS:
+        if (video.duration or 0) > most_seconds(video):
             told.append(_too_long(job, video))
         else:
             to_watch.append(video)
@@ -442,6 +462,7 @@ def _transcript_text(text: str, words: Sequence[Word], keep: Sequence[bool]) -> 
 class _FramePart:
     span: Span
     sheets: tuple[FrameSheet, ...]
+    stills_per_second: int = clip_judge.FRAMES_PER_SECOND
 
     def section(self, sheets: Sequence[FrameSheet]) -> _FramePart:
         first = sheets[0]
@@ -450,9 +471,9 @@ class _FramePart:
         end = (
             self.span.end
             if last == self.sheets[-1]
-            else round(last.times[-1] + 1 / clip_judge.FRAMES_PER_SECOND, 2)
+            else round(last.times[-1] + 1 / self.stills_per_second, 2)
         )
-        return _FramePart(Span(start=start, end=end), tuple(sheets))
+        return _FramePart(Span(start=start, end=end), tuple(sheets), self.stills_per_second)
 
     def images(self) -> list[Image]:
         return [sheet.image(starts_at=self.span.start) for sheet in self.sheets]
@@ -463,7 +484,7 @@ def _frame_parts(
 ) -> tuple[list[_FramePart], dict[float, Path]]:
     raw = folder / "video"
     file_store.copy_to(video.file, raw)
-    fps = clip_judge.FRAMES_PER_SECOND
+    fps = stills_per_second(video, seconds)
     frames = clip_judge.cut_frames(
         raw,
         folder / "frames",
@@ -479,7 +500,7 @@ def _frame_parts(
     )
     if not sheets:
         raise ValueError("No frames could be sampled from the video.")
-    whole = _FramePart(Span(start=0, end=seconds), tuple(sheets))
+    whole = _FramePart(Span(start=0, end=seconds), tuple(sheets), fps)
     groups = batched(sheets, clip_judge.MOST_PICTURES, strict=False)
     return [whole.section(group) for group in groups], samples
 
@@ -888,29 +909,48 @@ def _keep(
     seconds = float(video.duration or 0)
     # Every frame is pulled before anything is kept, so a video whose frames can't be pulled
     # keeps nothing, and is watched again on the next read of the page.
-    if watched.look_pictures is None:
-        pulled_at = [frame_second(video, frame.second) for frame in answer.look_frames]
-        pictures = frames_of(video, pulled_at)
-    else:
-        pulled_at = [frame.second for frame in answer.look_frames]
-        pictures = watched.look_pictures
+    kept_frames = _frames_to_keep(job, video, answer, watched, seconds)
+    customer = getattr(video, "place", "gallery") == "customer"
+    # Burned-in caption words (spec #1806 Piece 4): a frame with words is swapped for a clean,
+    # sharp one of the same moment when there is one, else kept with its word boxes. None
+    # looks for no candidates: the safety filter let through only the watcher's samples.
+    clean = frame_words.keep_clean(
+        job,
+        video.position,
+        [(second, picture) for second, _, picture in kept_frames],
+        None if watched.look_pictures is not None else partial(_candidates, video, seconds),
+    )
+    pulled_at = [kept.second for kept in clean]
     pulled = []
     look_frames = []
-    for number, (frame, second, picture) in enumerate(
-        zip(answer.look_frames, pulled_at, pictures, strict=True), 1
-    ):
+    for number, ((_, label, _), kept) in enumerate(zip(kept_frames, clean, strict=True), 1):
+        second, picture = kept.second, kept.picture
         key = file_store.save(f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture)
-        label = PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
         pixel_note = photo_quality.pixel_note(job, key, picture)
-        look_frames.append((key, label, LookFrame(video=video.position, second=second), pixel_note))
+        look_frames.append(
+            (
+                key,
+                label,
+                LookFrame(video=video.position, second=second, customer=customer),
+                pixel_note,
+                kept.words,
+            )
+        )
         pulled.append(
-            {"key": key, "second": second, "shows": frame.label, "pixel_note": pixel_note}
+            {"key": key, "second": second, "shows": label.label, "pixel_note": pixel_note}
         )
     # Face notes may call a provider. Prepare them before locking photo and library positions.
     photos = prepare_video_pictures(job, video, pulled, pulled)
     with transaction.atomic():
-        for key, label, source, pixel_note in look_frames:
-            add_to_library(job, key, label, source, pixel_note=pixel_note)
+        for key, label, source, pixel_note, words in look_frames:
+            add_to_library(
+                job,
+                key,
+                label,
+                source,
+                pixel_note=pixel_note,
+                words=words if words.found else None,
+            )
         for photo in photos:
             save_prepared_photo(photo)
         video.transcript = transcript.text.strip() if transcript is not None else ""
@@ -933,6 +973,123 @@ def _keep(
             ),
         )
     return []
+
+
+# Frames kept from page videos (spec #1806, Piece 3; Claude's numbers): at most this many a
+# video, and this many video frames a product. The watcher's look frames come first, then one
+# frame per moment in time order; videos are kept in the page's order, so the shop's own
+# videos (listed first) fill the product's frames before customers' videos.
+MOST_FRAMES_A_VIDEO = 12
+MOST_VIDEO_FRAMES_A_PRODUCT = 40
+# The sharpest frame is taken within this many seconds of the second asked for.
+SHARPEST_WITHIN_SECONDS = 0.5
+
+
+def _frames_to_keep(
+    job: Job, video: ProductVideo, answer: WatcherAnswer, watched: _Watched, seconds: float
+) -> list[tuple[float, PictureLabel, bytes]]:
+    """The frames `video` keeps, each with the second it was pulled at, its label and its
+    picture: the watcher's look frames, then one frame per moment (taken inside the moment)
+    that doesn't look like a frame already kept. Each is the sharpest full-size frame near
+    its second. Capped per video and per product."""
+    already = sum(
+        1
+        for item in library_of(job)
+        if isinstance(item.source, LookFrame) and item.source.video != video.position
+    )
+    room = max(0, min(MOST_FRAMES_A_VIDEO, MOST_VIDEO_FRAMES_A_PRODUCT - already))
+    if room == 0:
+        return []
+    labels = [
+        PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
+        for frame in answer.look_frames
+    ]
+    if watched.look_pictures is None:
+        windows = [
+            FrameWindow(
+                frame.second,
+                max(0.0, frame.second - SHARPEST_WITHIN_SECONDS),
+                min(seconds, frame.second + SHARPEST_WITHIN_SECONDS),
+            )
+            for frame in answer.look_frames
+        ]
+        look = [
+            (second, label, picture)
+            for (second, picture), label in zip(
+                sharpest_frames_of(video, windows), labels, strict=True
+            )
+        ]
+    else:
+        # The safety filter refused part of the video: pull each look frame at full size at
+        # the very second of the sample the watcher was shown, never searching around it.
+        at = [frame.second for frame in answer.look_frames]
+        look = list(zip(at, labels, frames_of(video, at), strict=True))
+    kept = look[:room]
+    moments = sorted(answer.moments, key=lambda moment: moment.start)
+    if len(kept) >= room or not moments:
+        return kept
+    windows = []
+    for moment in moments:
+        end = min(moment.end, seconds)
+        middle = (moment.start + end) / 2
+        windows.append(
+            FrameWindow(
+                middle,
+                max(moment.start, middle - SHARPEST_WITHIN_SECONDS),
+                min(end, middle + SHARPEST_WITHIN_SECONDS),
+            )
+        )
+    seen = [
+        fingerprint
+        for _, _, picture in kept
+        if (fingerprint := photos.fingerprint_of(picture)) is not None
+    ]
+    for moment, (second, picture) in zip(moments, sharpest_frames_of(video, windows), strict=True):
+        if len(kept) >= room:
+            break
+        fingerprint = photos.fingerprint_of(picture)
+        if fingerprint is not None:
+            if any(photos.alike(fingerprint, other) for other in seen):
+                continue
+            seen.append(fingerprint)
+        kept.append((second, _moment_label(moment, answer.colour), picture))
+    return kept
+
+
+def _moment_label(moment: WatchedMoment, colour: str) -> PictureLabel:
+    """A moment's frame label, written by code from the moment: kind in-use, not alone, the
+    video's colour, and what happens and what is on screen."""
+    happens = moment.happens.strip().rstrip(".")
+    on_screen = moment.on_screen.strip().rstrip(".")
+    return PictureLabel(
+        kind="in-use",
+        side="none",
+        alone="no",
+        colour=colour,
+        label=f"{happens}. {on_screen}.",
+    )
+
+
+def _candidates(video: ProductVideo, seconds: float, second: float) -> list[tuple[float, bytes]]:
+    """Frames of the same moment as `second`, for a clean one without burned-in words: the
+    sharpest frame near every frame_words.CANDIDATE_STEP seconds up to CANDIDATE_SECONDS
+    either side (Piece 3's sharp candidates), nearest first, inside the video."""
+    steps = round(frame_words.CANDIDATE_SECONDS / frame_words.CANDIDATE_STEP)
+    half = frame_words.CANDIDATE_STEP / 2
+    at = sorted(
+        {
+            second + sign * step * frame_words.CANDIDATE_STEP
+            for step in range(1, steps + 1)
+            for sign in (-1, 1)
+            if 0 <= second + sign * step * frame_words.CANDIDATE_STEP <= seconds
+        },
+        key=lambda candidate: abs(candidate - second),
+    )
+    windows = [
+        FrameWindow(candidate, max(0.0, candidate - half), min(seconds, candidate + half))
+        for candidate in at
+    ]
+    return sharpest_frames_of(video, windows) if windows else []
 
 
 def _owner_attachment(video: ProductVideo) -> Attachment | None:
@@ -969,9 +1126,25 @@ def owner_video_name(attachment: Attachment, *, with_scene: bool = True) -> str:
     return f"Your {ordinal} video" if ordinal else f"Your video {number}"
 
 
+def most_seconds(video: ProductVideo) -> float:
+    """The longest `video` the app watches: an owner's video 3 minutes, a video on the
+    product's page 20 minutes (spec #1806 Piece 2)."""
+    if _owner_attachment(video) is not None:
+        return settings.WATCH_VIDEO_MOST_SECONDS
+    return settings.WATCH_PAGE_VIDEO_MOST_SECONDS
+
+
+def stills_per_second(video: ProductVideo, seconds: float) -> int:
+    """How many stills a second the watcher is shown: 5, or 1 for a page video longer than
+    WATCH_VIDEO_MOST_SECONDS, so a 20-minute one is 1,200 stills (spec #1806 Piece 2)."""
+    if seconds > settings.WATCH_VIDEO_MOST_SECONDS and _owner_attachment(video) is None:
+        return settings.LONG_VIDEO_STILLS_PER_SECOND
+    return clip_judge.FRAMES_PER_SECOND
+
+
 def _too_long(job: Job, video: ProductVideo) -> str:
     """Tell the owner and the producer, once, that `video` is too long to be watched."""
-    most = settings.WATCH_VIDEO_MOST_SECONDS
+    most = most_seconds(video)
     length = f"{_seconds(video.duration or 0)} long, over the {_seconds(most)}"
     video.thrown_out = f"It is {length} the app watches."
     video.save(update_fields=["thrown_out"])

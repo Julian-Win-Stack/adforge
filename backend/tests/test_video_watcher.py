@@ -1005,7 +1005,7 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     assert "The product's video 1 doesn't show this product: left out." in watch_news()
 
 
-def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
+def test_a_page_video_over_twenty_minutes_isnt_watched_and_the_owner_is_told_which(
     fake_model: FakeModel,
     api: APIClient,
     session_id: str,
@@ -1018,9 +1018,9 @@ def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
     long_mp4: bytes,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The cap scaled down so a tiny file stands in for a long video: 3 minutes is 180 s.
-    assert settings.WATCH_VIDEO_MOST_SECONDS == 180
-    monkeypatch.setattr(settings, "WATCH_VIDEO_MOST_SECONDS", 10)
+    # The cap scaled down so a tiny file stands in for a long video: 20 minutes is 1,200 s.
+    assert settings.WATCH_PAGE_VIDEO_MOST_SECONDS == 1_200
+    monkeypatch.setattr(settings, "WATCH_PAGE_VIDEO_MOST_SECONDS", 10)
     serve(httpserver, "/cdn/videos/short.mp4", tiny_mp4, "video/mp4")
     serve(httpserver, "/cdn/videos/film.mp4", long_mp4, "video/mp4")
     film = f"{firecrawl.shop}/cdn/videos/film.mp4"

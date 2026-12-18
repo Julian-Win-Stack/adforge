@@ -1,6 +1,6 @@
 """Plan, change and start work on scenes for the Producer."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from django.db import IntegrityError, transaction
@@ -11,6 +11,7 @@ from jobs import (
     notices,
     plan_edits,
     product_card,
+    real_pictures,
     scene_references,
     stale,
     work,
@@ -276,7 +277,12 @@ class OneAgentEditScene(_FreeSceneChanges):
             return edited
 
         return _run_form_edit(
-            call, scene.job, edit, owner_asked=self.owner_asked, overlay=self.overlay
+            call,
+            scene.job,
+            edit,
+            owner_asked=self.owner_asked,
+            overlay=self.overlay,
+            planned=(self.scene,) if self.scene_plan is not None else (),
         )
 
 
@@ -287,6 +293,7 @@ def _run_form_edit(
     *,
     owner_asked: bool = False,
     overlay: str | None = None,
+    planned: Sequence[int] = (),
 ) -> str:
     """Keep a completed form edit and its answer together for checkpoint recovery. A scene
     given on-screen words in `overlay` is told its picture needs room for them."""
@@ -308,6 +315,11 @@ def _run_form_edit(
             if changed.code_changes:
                 result += "\nCode changed: " + " ".join(changed.code_changes)
             result += advice(changed.warnings)
+            if planned and changed.changed:
+                # Spec #1806 moment 3: the loop puts this after everything else in the answer.
+                call.before_pictures = real_pictures.before_pictures(
+                    job, job.scenes.filter(number__in=[n for n in planned if n in changed.changed])
+                )
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -350,6 +362,7 @@ class OneAgentAddScene(_FreeSceneChanges):
             ),
             owner_asked=self.owner_asked,
             overlay=self.overlay,
+            planned=(self.at,),
         )
 
 

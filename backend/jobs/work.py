@@ -1065,10 +1065,21 @@ def _left_out_by_the_filter(tiles: list[str]) -> str:
 
 
 def _picked_videos(picked: photos.PickedPhotos, marks: dict[str, Any]) -> list[dict[str, Any]]:
-    """The video players the picker picked, as the page script found them. Numbers of
-    players it wasn't shown are dropped."""
+    """The video players the picker picked, as the page script found them, each with its
+    place on the page: the gallery's first, then the customer sections' (spec #1806 Piece 2),
+    at most MOST_VIDEOS together. Numbers of players it wasn't shown are dropped."""
     players = {player["n"]: player for player in picker_grids.videos(marks)}
-    return [players[number] for number in picked.gallery_videos if number in players]
+    chosen: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for place, numbers in (
+        (ProductVideo.Place.GALLERY, picked.gallery_videos),
+        (ProductVideo.Place.CUSTOMER, picked.customer_videos),
+    ):
+        for number in numbers:
+            if number in players and number not in seen:
+                seen.add(number)
+                chosen.append({**players[number], "place": place})
+    return chosen[: photos.MOST_VIDEOS]
 
 
 # How each part of the screenshot is labelled for the picker, and how one is known.
@@ -4601,10 +4612,33 @@ def stale_clip_reason(scene: Scene, clip: ProducedItem) -> str:
     if not clip_voice_is_current(scene, clip):
         changed.append("voice")
     reason = " and ".join(changed) or "scene inputs"
+    if not changed and clip.step is not None:
+        # Spec #1806 fault: name what did change, so the next round shows the cause.
+        others = _changed_step_inputs(clip.step, now)
+        if others:
+            reason = f"scene inputs ({', '.join(others)})"
     return (
         f"Scene {scene.number} needs filming again: its {reason} changed since this clip was sent. "
         "The old clip stays a version; it cannot finish the current scene."
     )
+
+
+def _changed_step_inputs(step: SceneStep, now: dict[str, Any]) -> list[str]:
+    """The step's kept inputs that differ from the scene's now, by field (and by plan choice)."""
+    changed: list[str] = []
+    for name, value in now.items():
+        then = getattr(step, name, None)
+        if then == value:
+            continue
+        if name == "plan_choices" and isinstance(then, dict) and isinstance(value, dict):
+            changed.extend(
+                f"plan_choices.{key}"
+                for key in sorted(set(then) | set(value))
+                if then.get(key) != value.get(key)
+            )
+        else:
+            changed.append(name)
+    return changed
 
 
 def finish_with_clip(scene: Scene, clip: ProducedItem | None) -> bool:

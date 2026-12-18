@@ -6,8 +6,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from chat.models import Message, Session
-from jobs import card_versions
-from jobs.models import ProducedItem, Scene
+from jobs import card_versions, real_pictures
+from jobs.models import Job, ProducedItem, Scene
 from jobs.picture_rules import PICTURE_FIX_FACTS
 
 from .models import SystemNote
@@ -99,10 +99,18 @@ def note_waiting(locked: Session) -> None:
         .order_by("job__number", "number")
     )
     lines = [line for scene in scenes if (line := scene_line(scene))]
-    text = "\n\n".join([*lines, PICTURE_FIX_FACTS])
+    # Spec #1806 moment 5: the real-picture list follows the facts, for each ad named.
+    ads = list(dict.fromkeys(scene.job for scene in scenes))
+    listed = [text for ad in ads if (text := _listed(ad, numbered=len(ads) > 1))]
+    text = "\n\n".join([*lines, PICTURE_FIX_FACTS, *listed])
     if waiting is None:
         SystemNote.objects.create(session=locked, kind=SystemNote.Kind.PICTURE_FIX, text=text)
     else:
         waiting.text = text
         waiting.created_at = timezone.now()
         waiting.save(update_fields=["text", "created_at"])
+
+
+def _listed(job: Job, *, numbered: bool) -> str:
+    text = real_pictures.list_for(job)
+    return f"Ad {job.number}. {text}" if text and numbered else text

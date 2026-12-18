@@ -93,9 +93,12 @@ def alternative(
 def owner_asked_for_shot(
     call: ToolCall, scene: Scene, library_item: int, quote: str | None
 ) -> bool:
-    if not quote or (message := asked_changes.owner_message_for(call)) is None:
-        return False
-    if quote.strip() != message.text.strip():
+    """Whether `quote` is, word for word, a message the shop owner sent in this chat asking to
+    use `library_item` as `scene`'s shot. Any message the owner sent counts, not only the
+    latest, so the ask holds after a later "carry on" (spec #1806)."""
+    if not quote or not any(
+        quote.strip() == message.text.strip() for message in asked_changes.owner_messages_for(call)
+    ):
         return False
 
     words = " ".join(quote.casefold().replace("’", "'").split())

@@ -480,7 +480,11 @@ def _left_for_ad(session: Session, job: Job, *, numbered_ads: bool) -> _Left | N
     if not scenes:
         return _Left(f"{ad}'s plan", f"{ad} was planned", many=False)
     # With filming switched off for a pictures-only test, a scene with its picture is done.
-    if settings.STOP_BEFORE_FILMING or all(tool.name != "film" for tool in PRODUCER.tools):
+    if (
+        settings.STOP_BEFORE_FILMING
+        or settings.SAVE_FILM_REQUESTS
+        or all(tool.name != "film" for tool in PRODUCER.tools)
+    ):
         missing = [
             scene.number
             for scene in scenes

@@ -6,7 +6,7 @@ this endpoint and can be shown or answered using their original choices.
 
 import copy
 import math
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
@@ -29,9 +29,15 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_look, product_options
-from jobs.models import Job, PlanCard, ProducedItem, Product, Scene
-from jobs.picture_rules import UNSEEN_STATE_FACT
+from jobs import notices, pace, product_look, product_options, real_pictures
+from jobs.models import Job, PlanCard, ProducedItem, Scene
+from jobs.picture_rules import (
+    LAST_RESORT_FACT,
+    PEOPLE_BEFORE_PLAN,
+    REAL_PICTURE_FACTS,
+    REAL_PICTURE_ORDER,
+    UNSEEN_STATE_FACT,
+)
 
 from . import free_ads
 from .loop import Refused, Tool
@@ -263,7 +269,8 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a "
         "hug, tears, a hand to the chest, a big smile), is where the video model looks most "
         "fake. So an ad shows emotion as little as its story needs, usually here, kept small. "
-        "In the other shots people do something with the product: hold it, give it, wear it. "
+        "In the other shots people are busy with something of their own that the product is part "
+        "of: getting ready, cooking, packing, wearing it on the way out. "
         "When the owner asks for more feeling or for a gesture, their words decide."
     )
     face_on_screen: Annotated[FaceOnScreen, BeforeValidator(_face_in_view_from_old_word)] = Field(
@@ -1575,7 +1582,9 @@ def answer(
             picked["ads"] = started.answer["ads"]
         if not option and not owner_idea and first_pick.get("idea") is not None:
             # This text is part of the owner's message from now on (ADR 0026).
-            picked[_PLAN_GUIDANCE] = _plan_guidance(job.product if job is not None else None)
+            picked[_PLAN_GUIDANCE] = _plan_guidance(
+                job, people=_ideas_have_people(ads, first_pick.get("idea"))
+            )
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2208,14 +2217,40 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return visible
 
 
-def _plan_guidance(product: Product | None) -> str:
+def _ideas_have_people(ads: Iterable[Job | None], *more: Any) -> bool:
+    """Spec #1809: whether any chosen idea may show people. An idea that does not say who is
+    on screen counts as one that may."""
+    ideas = [(ad.chosen_plan or {}).get("idea") for ad in ads if ad is not None] + list(more)
+    known = [idea for idea in ideas if isinstance(idea, dict)]
+    if not known:
+        return True
+    return any(face_kind(idea) != "no_one" for idea in known)
+
+
+def _plan_guidance(job: Job | None, *, people: bool = False) -> str:
+    """Spec #1806 moment 2: the facts, the real-picture list and the order, before the plan.
+    Spec #1809: the people facts after them when a chosen idea has people."""
     first = BEFORE_PLAN
+    product = job.product if job is not None else None
     parts = product_look.saved_parts(product) if product is not None else None
     if parts is not None and (sides := parts.sides.strip()):
         first += " " + PRODUCT_PHOTO_SIDES.format(
             label=product_look.PART_LABELS["sides"], sides=sides
         )
-    return f"{first}\n{CLOSEST_PHOTO_SHOT}"
+    listed = real_pictures.list_for(job) if job is not None else ""
+    return "\n".join(
+        part
+        for part in (
+            first,
+            listed,
+            REAL_PICTURE_ORDER,
+            REAL_PICTURE_FACTS,
+            LAST_RESORT_FACT,
+            CLOSEST_PHOTO_SHOT,
+            PEOPLE_BEFORE_PLAN if people else "",
+        )
+        if part
+    )
 
 
 def for_producer(card: PlanCard) -> str:
@@ -2781,7 +2816,7 @@ def _taken(
         lines.append(line)
     if left_out:
         lines.append(free_ads.not_started(session, left_out))
-    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0].product)
+    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0], people=_ideas_have_people(ads))
 
 
 def _owner_idea(selection: dict[str, Any]) -> str:

@@ -876,6 +876,8 @@ def fake_model(
     fake.answer_unscripted("check_cut_out", lambda _: CUT_OUT_OK)
     fake.answer_unscripted("pick_cut_out_helpers", lambda _: NOTHING_COVERED)
     fake.answer_unscripted("pick_side_photos", every_photo_whole)
+    # A page graphic holds no real photo to cut out, unless a test says (spec #1806 Piece 5).
+    fake.answer_unscripted("cut_graphic", lambda _: {"photos": []})
     fake.answer_unscripted("check_part_picture", lambda _: PART_PICTURE_OK)
     fake.answer_unscripted("plan_before_picture", lambda _: BEFORE_PICTURE_PLAN)
     fake.answer_unscripted(
@@ -884,6 +886,8 @@ def fake_model(
     )
     # A product video's watcher sees the product and nothing else in it, unless a test says.
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
+    # No burned-in caption words on a page video's frames, unless a test says (jobs.frame_words).
+    fake.answer_unscripted("find_frame_words", lambda _: {"stills": []})
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)

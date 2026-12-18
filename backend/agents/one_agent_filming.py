@@ -153,9 +153,10 @@ FILM_END_PICTURE_HELP = (
 FILM_ACTIONS_HELP = (
     "What happens from the first frame to the last, in time order. The video model plays face "
     "and feeling words bigger than they are written: a written smile comes out as a wide grin, "
-    "and 'her eyes fill' comes out as crying. So where a person shows emotion, ask for one "
-    "small move and a relaxed face. Where people are just doing something with the product, "
-    "say what their hands and body do and leave face words out. When the shop owner asks for a "
+    "and 'her eyes fill' comes out as crying. So write what the person does and what their "
+    "eyes go to (their hands, the thing they work on, another person, something off frame), "
+    "and leave face and feeling words out: the feeling shows through what they do. When the "
+    "shop owner asks for a "
     "bigger reaction or a specific gesture, their words decide."
 )
 WordsShot = Literal["words must be read", "action shot"]
@@ -300,6 +301,20 @@ STOPPED_BEFORE_FILMING = (
 )
 
 
+# The answer to every film call while SAVE_FILM_REQUESTS is on (spec #1809 prototype): unlike
+# STOPPED_BEFORE_FILMING, it asks for the remaining film requests, which are what the test reads.
+def saved_film_request(scene: int, ad: int | None) -> str:
+    which = f"scene {scene} of ad {ad}" if ad else f"scene {scene}"
+    return (
+        "Filming is switched off on this machine for a test of film requests, so no clip was "
+        f"made and nothing was paid. Your film request for {which} was saved as written. "
+        "Write the film request of every remaining scene in this chat the same way you would "
+        "if filming were on: each scene gets its film call once it has its starting picture. "
+        "Do not film a scene again, and do not redraw or edit a picture because of this answer. "
+        "When every scene has its film request, tell the owner the film requests are ready."
+    )
+
+
 # Julian, Dec 11 2026 (#1620): told where the Producer reads a finished clip's frames.
 SHINY_DARK_FACT = (
     "A shiny surface (polished metal, glass, a mirror finish) can turn dark or black in some "
@@ -410,6 +425,8 @@ class FilmScene(AdTool):
         return tool
 
     def run(self, call: ToolCall) -> str:
+        if settings.SAVE_FILM_REQUESTS:
+            return saved_film_request(self.scene, self.ad)
         if settings.STOP_BEFORE_FILMING:
             return STOPPED_BEFORE_FILMING
         try:

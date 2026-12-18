@@ -26,8 +26,8 @@ handed back, and the labelling call pays once per photo. Each holds the job's li
 while it checks, labels and adds, so two steps adding the same photo at once add it once.
 
 The video pictures cut from page videos are not library items: the watcher's look frames
-take their place (#221). An owner part's picture enters as an OwnerPart item (#234), not
-here."""
+take their place (#221), and count as real pictures like shop photos (spec #1806). An owner
+part's picture enters as an OwnerPart item (#234), not here."""
 
 import logging
 from collections.abc import Sequence
@@ -49,10 +49,11 @@ from gateway.types import (
     UnusableReply,
 )
 
-from . import notices, on_screen_check, photo_quality, photos, product_options
+from . import frame_words, notices, on_screen_check, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
+    GraphicCut,
     LibraryEntry,
     LookFrame,
     Made,
@@ -150,6 +151,10 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
                             job, photo.file, label, kept.source, pixel_note=photo.pixel_note
                         )
                     )
+    # Real photos cut out of the page's graphics (spec #1806 Piece 5), under its own lock.
+    from .graphic_cuts import cut_graphics
+
+    added.extend(cut_graphics(job, product_text=product_text))
     if relabelled:
         post_notice(
             job,
@@ -302,17 +307,29 @@ LOOK_KINDS = ("side", "state")
 
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
-    return isinstance(item.source, PagePhoto) or (
+    """Whether `item` is a real picture: a page photo, a photo the owner sent as it was sent,
+    a cut out of a page graphic (spec #1806 Piece 5), or a look frame (a full-size frame of a
+    page or owner video, Piece 3)."""
+    # A frame whose burned-in words lie on the product, or stayed after an erase, is not a
+    # real picture (spec #1806 Piece 4): it can start a drawing, not be kept as the shot.
+    if frame_words.not_real(item):
+        return False
+    return isinstance(item.source, PagePhoto | LookFrame | GraphicCut) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
 
 
+def from_customer(item: LibraryEntry) -> bool:
+    """Whether `item` is a frame of a video in a customer section of the product's page."""
+    return isinstance(item.source, LookFrame) and item.source.customer
+
+
 def needs_product_only(item: LibraryEntry) -> bool:
     """Whether `item` gets a product-only version, decided from its fields: a look photo
-    (kind side or state) that isn't the product alone, or any line-up. Only photos do: a page
-    photo or a photo the shop owner sent as it was sent. A clean picture of an owner's photo
-    is a cut-out already, and a look frame (a still of a page video), an owner part's picture
-    and an item's versions are none of them a photo."""
+    (kind side or state) that isn't the product alone, or any line-up. Only real pictures do:
+    a page photo, a photo the shop owner sent as it was sent, or a look frame. A clean picture
+    of an owner's photo is a cut-out already, and an owner part's picture and an item's
+    versions are none of them real pictures."""
     if not is_original_shop_photo(item):
         return False
     return item.kind == "line-up" or (item.kind in LOOK_KINDS and item.alone == "no")
@@ -463,10 +480,11 @@ def library_line(item: LibraryEntry) -> str:
 
 def not_for_on_screen_use(on_screen: str, reason: str) -> str:
     """What the Producer reads about a picture that failed the on-screen check
-    (jobs.on_screen_check); nothing for one that passed or isn't checked yet."""
+    (jobs.on_screen_check), as a fact: a real picture that failed it can still start a shot
+    (spec #1806). Nothing for one that passed or isn't checked yet."""
     if on_screen != on_screen_check.FAILS:
         return ""
-    return f" {on_screen_check.not_for_on_screen_use(reason)}"
+    return f" The on-screen check said: {reason}"
 
 
 def came_from(source: Source) -> str:
@@ -476,8 +494,10 @@ def came_from(source: Source) -> str:
             return f"the page, product photo {photo}"
         case OwnerPhoto(original=original):
             return f"the shop owner's photo {original}"
+        case LookFrame(video=video, second=second, customer=True):
+            return f"a customer's video {video} on the shop's page at {second:g} s"
         case LookFrame(video=video, second=second):
-            return f"page video {video} at {second:g} s"
+            return f"the shop's page video {video} at {second:g} s"
         case OwnerPart(part=part):
             return f"the owner part {part}"
         case ProductOnly(of=of):
@@ -488,6 +508,8 @@ def came_from(source: Source) -> str:
             return f"item {of}, recoloured {colour}"
         case FaceSwapped(of=of):
             return f"item {of}, with the presenter's face"
+        case GraphicCut(of=of):
+            return f"a photo cut out of page picture {of}"
         case Made(references=references, chat_pictures=chat_pictures):
             sources = []
             if references:
