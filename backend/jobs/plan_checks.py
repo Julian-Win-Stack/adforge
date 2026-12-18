@@ -553,7 +553,7 @@ def _photo_problems(
                 refuses_free_plan=owner_chose,
             )
         )
-    original = isinstance(photo.source, (PagePhoto, OwnerPhoto))
+    original = isinstance(photo.source, (PagePhoto, OwnerPhoto, LookFrame))
     processed_owner_photo = (
         isinstance(photo.source, OwnerPhoto) and photo.file != photo.source.original
     )
@@ -564,9 +564,7 @@ def _photo_problems(
                 "Choose an original shop photo or leave start_photo null to draw a picture.",
             )
         )
-    if not _shows_the_product(photo) or (
-        not real_start and not (original or isinstance(photo.source, LookFrame))
-    ):
+    if not _shows_the_product(photo) or (not real_start and not original):
         problems.append(_Finding(f"Library picture {number} does not show the actual product."))
     if real_start and ad_colour and photo.colour not in (colours.NONE, ad_colour):
         problems.append(

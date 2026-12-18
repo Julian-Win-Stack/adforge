@@ -176,6 +176,9 @@ class LookFrame(_Shape):
     came_from: Literal["look_frame"] = "look_frame"
     video: int
     second: float = Field(ge=0)
+    # Whether the video sits in a customer section of the product's page (ProductVideo.place,
+    # spec #1806 Piece 2), copied when the frame is kept.
+    customer: bool = False
 
 
 class OwnerPart(_Shape):

@@ -26,8 +26,8 @@ handed back, and the labelling call pays once per photo. Each holds the job's li
 while it checks, labels and adds, so two steps adding the same photo at once add it once.
 
 The video pictures cut from page videos are not library items: the watcher's look frames
-take their place (#221). An owner part's picture enters as an OwnerPart item (#234), not
-here."""
+take their place (#221), and count as real pictures like shop photos (spec #1806). An owner
+part's picture enters as an OwnerPart item (#234), not here."""
 
 import logging
 from collections.abc import Sequence
@@ -302,23 +302,24 @@ LOOK_KINDS = ("side", "state")
 
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
-    return isinstance(item.source, PagePhoto) or (
+    """Whether `item` is a real picture: a page photo, a photo the owner sent as it was sent,
+    or a look frame (a full-size frame of a page or owner video, spec #1806 Piece 3)."""
+    return isinstance(item.source, PagePhoto | LookFrame) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
 
 
 def from_customer(item: LibraryEntry) -> bool:
-    """Whether `item` is a frame of a customer's video on the shop's page (spec #1806 seam).
-    Stand-in until piece 3 reads the video's place: always False."""
-    return False
+    """Whether `item` is a frame of a video in a customer section of the product's page."""
+    return isinstance(item.source, LookFrame) and item.source.customer
 
 
 def needs_product_only(item: LibraryEntry) -> bool:
     """Whether `item` gets a product-only version, decided from its fields: a look photo
-    (kind side or state) that isn't the product alone, or any line-up. Only photos do: a page
-    photo or a photo the shop owner sent as it was sent. A clean picture of an owner's photo
-    is a cut-out already, and a look frame (a still of a page video), an owner part's picture
-    and an item's versions are none of them a photo."""
+    (kind side or state) that isn't the product alone, or any line-up. Only real pictures do:
+    a page photo, a photo the shop owner sent as it was sent, or a look frame. A clean picture
+    of an owner's photo is a cut-out already, and an owner part's picture and an item's
+    versions are none of them real pictures."""
     if not is_original_shop_photo(item):
         return False
     return item.kind == "line-up" or (item.kind in LOOK_KINDS and item.alone == "no")
@@ -482,8 +483,10 @@ def came_from(source: Source) -> str:
             return f"the page, product photo {photo}"
         case OwnerPhoto(original=original):
             return f"the shop owner's photo {original}"
+        case LookFrame(video=video, second=second, customer=True):
+            return f"a customer's video {video} on the shop's page at {second:g} s"
         case LookFrame(video=video, second=second):
-            return f"page video {video} at {second:g} s"
+            return f"the shop's page video {video} at {second:g} s"
         case OwnerPart(part=part):
             return f"the owner part {part}"
         case ProductOnly(of=of):
