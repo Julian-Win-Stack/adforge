@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx2
+import openai  # noqa: TID251 - inject the stand-in HTTP transport
 import pytest
 from pydantic import BaseModel
 from pytest_django import Settings
@@ -16,7 +17,7 @@ from werkzeug import Response
 from adforge.retry import OutsideServiceDown
 from agents.card_words import CardWords
 from chat.models import Session
-from gateway import catalog, openai_adapter
+from gateway import catalog
 from gateway.fake import FakeModel, turn, written_in_parts
 from gateway.openai_adapter import OpenAIProvider
 from gateway.types import (
@@ -105,10 +106,10 @@ def responses(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Responses]:
         responses.sent.append(request)
         return responses.replies.pop(0)
 
-    sdk = openai_adapter.openai.OpenAI
+    sdk = openai.OpenAI
     with httpx2.Client(transport=httpx2.MockTransport(answer)) as transport:
         monkeypatch.setattr(
-            openai_adapter.openai,
+            openai,
             "OpenAI",
             lambda **options: sdk(http_client=transport, **options),
         )
@@ -140,7 +141,9 @@ def test_the_card_saver_accepts_a_gpt_producers_words(responses: _Responses, fak
     def saving(progress: ToolInputSoFar) -> None:
         save(progress)
         session.refresh_from_db()
-        seen.append(session.ideas_card_words)
+        card = session.ideas_card_words
+        assert isinstance(card, dict)
+        seen.append(card)
 
     if fake:
         model = FakeModel()
@@ -328,4 +331,6 @@ def test_a_filtered_incomplete_or_refused_stream_keeps_its_bill(
     with pytest.raises(error, match=match) as refused:
         OpenAIProvider().take_turn(_request())
 
-    assert (refused.value.input_tokens, refused.value.output_tokens) == (1200, 300)
+    failure = refused.value
+    assert isinstance(failure, (BlockedBySafetyFilter, UnusableReply))
+    assert (failure.input_tokens, failure.output_tokens) == (1200, 300)
