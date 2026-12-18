@@ -13,13 +13,21 @@ OLD_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. So build each idea on shots those photos can show."
 )
-BEFORE_IDEAS = (
+# The closing line of spec #1806 round 1-3: still recognised so saved answers replay the same.
+ROUND_3_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. A shot kept from a real picture, or drawn around "
     "one, shows the shop's exact product; a shot no picture shows is guessed. So start from the "
     "library: see what its real pictures show the product doing (worn, held, used, in its "
     "place) and build each idea's shots on those views."
 )
+ONE_SHOOT_FACT = (
+    "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
+    "picture to a viewer, so two shots that start from them read as the same picture shown "
+    "twice. So give each product shot its own look: a real picture that shows another view, or "
+    "a wider scene drawn around the same picture (draw_around)."
+)
+BEFORE_IDEAS = f"{ROUND_3_BEFORE_IDEAS} {ONE_SHOOT_FACT}"
 # Spec #1806 piece 1: the order of ways to make a product shot, told and never enforced.
 REAL_PICTURE_ORDER = (
     "The picture model copies what a picture shows and guesses what no picture shows. A real "
@@ -41,11 +49,8 @@ REAL_PICTURE_FACTS = (
     "A real picture kept as the shot keeps its own background and light, and draw_around "
     "continues them, so the shot happens where the picture was taken. One real picture is one "
     "pose from one view: a second shot from the same picture needs another crop or another "
-    "width, or it repeats the first. Real pictures from one shoot (the same person, clothes, pose "
-    "and place) look like one picture to a viewer, so two shots that start from them read as the "
-    "same picture shown twice. So give each product shot its own look: a real picture that shows "
-    "another view, or a wider scene drawn around the same picture (draw_around). In the shop's "
-    "own picture the person stays as "
+    "width, or it repeats the first. "
+    f"{ONE_SHOOT_FACT} In the shop's own picture the person stays as "
     "photographed. A recognisable face in a customer's picture is redrawn as the ad's cast "
     "member, and a picture that shows no face gets the cast member's face wherever the drawn "
     "area shows one."
@@ -111,7 +116,12 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     body, separator, closing = answer.rpartition("\n\n")
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
-    if separator and closing in (BEFORE_IDEAS, OLD_BEFORE_IDEAS, BEFORE_FILM_FACT):
+    if separator and closing in (
+        BEFORE_IDEAS,
+        ROUND_3_BEFORE_IDEAS,
+        OLD_BEFORE_IDEAS,
+        BEFORE_FILM_FACT,
+    ):
         return body, closing
     return answer, ""
 
