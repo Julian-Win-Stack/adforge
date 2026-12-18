@@ -70,7 +70,7 @@ def test_piece_13_fake_run(
     out.append("=== C. around_picture on 2 ===")
     from agents import one_agent_scenes
 
-    item, why = one_agent_scenes.around_picture(scene, 2, "", None)
+    item, why = one_agent_scenes.around_picture(scene, 2, None)
     out.append(f"item={item} why={why!r}")
     out.append(one_agent_scenes.record_not_laid(scene, 2, why))
     out.append("=== F. crop of 2: ruling and answer ===")

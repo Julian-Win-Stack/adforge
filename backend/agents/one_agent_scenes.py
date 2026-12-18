@@ -15,6 +15,7 @@ from pydantic import (
     ValidationInfo,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from chat import messages
 from chat.models import Attachment, Message
@@ -479,25 +480,26 @@ def refuse_unexplained_draw(scene: Scene, drawn_because: str) -> None:
         )
 
 
-# Spec #1806 Piece 9: a drawing of a scene whose photo_this_way names a real picture is made by
-# drawing around that picture, unless free_drawing_because asks for a whole new drawing. A
-# default set by code, never a refusal; free_drawing_because is never read.
-FREE_DRAWING_BOX = (
-    "Leave blank to keep the real picture named in photo_this_way: code lays it in the tall "
-    "frame and the picture model draws your description around it, so the product, its size "
-    "and what holds it stay as photographed, and the shot has that picture's pose, place and "
-    "camera. Fill this only to have the whole picture drawn new instead, with why. The model "
-    "redraws the product when it draws the whole picture."
-)
+# Spec #1806 Piece 9, then Piece 17: a drawing of a scene whose plan names in photo_this_way a
+# real picture that can be kept is made by drawing around that picture. Always: the way to a
+# drawn shot is changing the plan. A default set by code, never a refusal.
 AROUND_TOOL_FACT = (
-    "When a scene's photo_this_way names a real picture, code keeps that picture and draws "
-    "the scene around it, unless free_drawing_because asks for a whole new drawing."
+    "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
+    "code keeps that picture and draws the scene around it. To draw the shot new instead, "
+    "change the scene's plan first (edit_scene)."
 )
 KEPT_AROUND = (
     "Scene {scene}: code kept real picture {photo} (your photo_this_way) and drew the scene "
     "around it."
 )
-FREE_DRAWING_HINT = "For a whole new drawing instead, call again with free_drawing_because."
+FREE_DRAWING_HINT = (
+    "To draw this shot new instead, change the scene's photo_this_way in the plan first "
+    "(edit_scene), then draw it."
+)
+# Spec #1806 Piece 17: the call named another picture than the scene's plan.
+PLAN_KEPT = (
+    "Scene {scene}: the plan names real picture {photo} for this shot, so code kept {photo}."
+)
 NOT_LAID = (
     "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code "
     "drew the scene as before, starting from it."
@@ -532,12 +534,12 @@ def around_person(scene: Scene, named: Sequence[str]) -> str | None:
 
 
 def around_picture(
-    scene: Scene, number: int | None, free_drawing_because: str, person: str | None
+    scene: Scene, number: int | None, person: str | None
 ) -> tuple[LibraryEntry | None, str]:
     """Whether code draws this scene around real picture `number`: (the picture, "") when it
     does; (None, why) when the scene names a real picture that can't be laid; (None, "") when
     the default does not apply (no picture named, a free drawing asked for, no product)."""
-    if number is None or free_drawing_because.strip() or not real_pictures.shows_the_product(scene):
+    if number is None or not real_pictures.shows_the_product(scene):
         return None, ""
     item = _library_item(scene, number)
     if item is None or not library_items.is_original_shop_photo(item):
@@ -667,7 +669,9 @@ class DrawScenePicture(AdTool):
     )
     drawn_because: str = Field(default="", description=DRAWN_BECAUSE_BOX)
     one_step_because: str = Field(default="", description=ONE_STEP_BOX)
-    free_drawing_because: str = Field(default="", description=FREE_DRAWING_BOX)
+    # Spec #1806 Piece 17: no longer offered; a saved call that carries it still loads, its
+    # value ignored.
+    free_drawing_because: SkipJsonSchema[str] = ""
 
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
 
@@ -940,7 +944,7 @@ def _drawn_around_instead(step: SceneStep) -> ProducedItem | str:
     number = int(scene.photo_this_way) if scene.photo_this_way.isdecimal() else None
     named = [pick.person for pick in tool.picks if isinstance(pick, CastPick)]
     person = around_person(scene, named)
-    item, why = around_picture(scene, number, tool.free_drawing_because, person)
+    item, why = around_picture(scene, number, person)
     if item is None:
         return record_not_laid(scene, number, why) if why and number is not None else ""
     filled = ["real_size"] if tool.real_size.strip() else []

@@ -165,10 +165,9 @@ def _shot_line(job: Job, scene: Scene, by_number: dict[int, LibraryEntry]) -> tu
         if not why:
             return (
                 f"Scene {s}: real picture {n} shows the product this way. Code keeps picture "
-                f"{n} and draws the scene around it when you draw this scene "
-                "(draw_product_shots or use_shop_photo with draw_around), so write the shot as "
-                "a wider view of that picture's own moment. free_drawing_because asks for a "
-                "whole new drawing instead.",
+                f"{n} and draws the scene around it when you draw this scene, so write the shot "
+                "as a wider view of that picture's own moment. To draw this shot new instead, "
+                "change the scene's plan first.",
                 False,
             )
         return (
