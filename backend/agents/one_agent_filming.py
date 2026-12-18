@@ -154,10 +154,10 @@ FILM_END_PICTURE_HELP = (
 FILM_ACTIONS_HELP = (
     "What happens from the first frame to the last, in time order. The video model plays face "
     "and feeling words bigger than they are written: a written smile comes out as a wide grin, "
-    "and 'her eyes fill' comes out as crying. So where a person shows emotion, ask for one "
-    "small move and a relaxed face. Where people are just doing something with the product, "
-    "say what their hands and body do and leave face words out. When the shop owner asks for a "
-    "bigger reaction or a specific gesture, their words decide."
+    "and 'her eyes fill' comes out as crying. So write what the person does and what their eyes "
+    "go to (their hands, the thing they work on, another person, something off frame), and "
+    "leave face and feeling words out: the feeling shows through what they do. When the shop "
+    "owner asks for a bigger reaction or a specific gesture, their words decide."
 )
 WordsShot = Literal["words must be read", "action shot"]
 WORDS_SHOT: WordsShot = "words must be read"

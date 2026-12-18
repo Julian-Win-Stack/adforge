@@ -395,6 +395,7 @@ def _work(
     if agent.name == "producer":
         # Work may have ended while it was idle (a page video watched, a step dropped).
         back_to_bedrock_when_done(session)
+        back_to_azure_when_done(session)
     try:
         return _turns(agent, session, before_turn=before_turn, before_reply=before_reply)
     finally:
@@ -402,6 +403,7 @@ def _work(
             # However the work ended, a card it was writing is either saved or not coming.
             card_words.clear(session.pk)
             back_to_bedrock_when_done(session)
+            back_to_azure_when_done(session)
         if agent.keeps_read_mark:
             # Only once it has gathered since it last went idle: a run that failed before its
             # first turn leaves the last idle time standing.
@@ -416,10 +418,8 @@ def back_to_bedrock_when_done(session: Session) -> None:
     and no page video being watched, as its Producer stops or starts. Until then it stays
     where it moved, so the ads it is making keep one route and cache."""
     moved = (
-        Session.objects.filter(pk=session.pk)
+        _chat_when_done(session)
         .filter(Q(claude_on_direct=True) | ~Q(claude_bedrock_door=""))
-        .exclude(Exists(running_steps(OuterRef("pk"))))
-        .exclude(Exists(watching_page_videos(OuterRef("pk"), queued=True)))
         .update(claude_on_direct=False, claude_bedrock_door="")
     )
     if moved:
@@ -427,6 +427,25 @@ def back_to_bedrock_when_done(session: Session) -> None:
             "Claude route for chat %s: back to Bedrock's first door (its work is done)",
             session.pk,
         )
+
+
+def back_to_azure_when_done(session: Session) -> None:
+    """After an outage move, let the next GPT turn try Azure when the current work is done."""
+    moved = (
+        _chat_when_done(session)
+        .filter(openai_producer_route=Session.OpenAIProducerRoute.AZURE_DOWN)
+        .update(openai_producer_route="")
+    )
+    if moved:
+        logger.info("GPT Producer route for chat %s: back to Azure (its work is done)", session.pk)
+
+
+def _chat_when_done(session: Session) -> QuerySet[Session]:
+    return (
+        Session.objects.filter(pk=session.pk)
+        .exclude(Exists(running_steps(OuterRef("pk"))))
+        .exclude(Exists(watching_page_videos(OuterRef("pk"), queued=True)))
+    )
 
 
 def _in_a_turn(sessions: QuerySet[Session]) -> QuerySet[Session]:
@@ -778,11 +797,23 @@ def take_a_turn(
         if keep_first_pictures and cut.this_turn_was_cut():
             raise cut.TurnCut
         request = first_request
-        if kept != shown:
-            omitted = [image for image in shown if image not in kept]
+        omitted = [image for image in shown if image not in kept]
+        if omitted:
             # Format prior refusals and the retry's omissions together, just as they will
             # be formatted from the database once the new refusals are saved.
             request = show([*refused_pictures, *omitted])
+
+        def make_room_for_compaction() -> Sequence[Happened]:
+            nonlocal conversation, first_request
+            without_refused = _leaving_out(conversation, [*refused_pictures, *omitted], by_key=True)
+            rendered = with_summaries(
+                session, without_refused, omitted=[*refused_pictures, *omitted]
+            )
+            if picture_room.make_room(session, without_refused, rendered):
+                conversation = picture_room.without_thinking(conversation)
+            first_request = show(refused_pictures)
+            return show([*refused_pictures, *omitted]) if omitted else first_request
+
         return take_turn(
             session=session,
             purpose=purpose,
@@ -794,6 +825,7 @@ def take_a_turn(
                 partial(_leave_thinking_through, session, request) if purpose == "produce" else None
             ),
             on_tool_input=on_tool_input,
+            on_compaction_room=make_room_for_compaction if keep_first_pictures else None,
         )
 
     try:
@@ -1837,9 +1869,12 @@ def _end_on_the_apps_side(locked: Session, agent: Agent, conversation: list[Happ
     ends on that side. A Producer started again after its own reply with nothing new takes no
     turn, so it gets no note. Says whether a note was added."""
     from gateway.anthropic_adapter import ends_with_the_user
+    from gateway.gateway import producer_model
 
     from .producer_summary import with_summaries
 
+    if not producer_model(locked).startswith("claude-"):
+        return False
     if ends_with_the_user(with_summaries(locked, conversation)):
         return False
     if _nothing_to_answer_since_its_last_turn(agent, locked, conversation):

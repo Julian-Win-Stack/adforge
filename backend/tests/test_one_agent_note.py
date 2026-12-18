@@ -7,7 +7,7 @@ import pytest
 from django.utils import timezone
 
 from agents import one_agent_note, snapshot
-from agents.models import ToolCall
+from agents.models import PLAN_DETAIL, ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -83,6 +83,47 @@ def _run(scene: Scene, used: int) -> SceneAgentRun:
 
 def _media(ad: Job, kind: ProducedItem.Kind, name: str, **fields: Any) -> ProducedItem:
     return ad.produced.create(kind=kind, file=name, version=1, **fields)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "hands", "expected"),
+    [
+        ({"saved_person_in_shot": True}, "no people", True),
+        ({"on_screen": "using", "sound": "voice_over"}, "no people", True),
+        ({"kind": Scene.Kind.TALKING}, "Holding the mug", False),
+        ({"kind": Scene.Kind.TEXT}, "Holding the mug", False),
+        ({"on_screen": "talking"}, "Holding the mug", False),
+        ({"on_screen": "text"}, "Holding the mug", False),
+        ({"owner_video": 3, "saved_person_in_shot": True}, "Holding the mug", False),
+        ({}, "Left hand holds the mug", True),
+        ({}, "no people", False),
+        ({}, " No people.", False),
+        ({}, " ", False),
+        ({}, None, False),
+    ],
+)
+def test_people_shots_come_from_the_saved_scene_and_hands_box(
+    ad: Job, fields: dict[str, Any], hands: str | None, expected: bool
+) -> None:
+    _plan(ad)
+    scene = _plan(ad, 2, **fields)
+    ad.chosen_plan = {PLAN_DETAIL: {"scenes": [{"hands": "No people."}, {"hands": hands}]}}
+    ad.save(update_fields=["chosen_plan"])
+
+    assert one_agent_note.is_people_shot(Scene.objects.get(pk=scene.pk)) is expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "boxes", [None, {"hands": "Holding the mug"}, [None], [{"hands": "A hand"}, {}]]
+)
+def test_people_shots_ignore_a_misshapen_scene_list(ad: Job, boxes: object) -> None:
+    scene = _plan(ad)
+    ad.chosen_plan = {PLAN_DETAIL: {"scenes": boxes}}
+    ad.save(update_fields=["chosen_plan"])
+
+    assert not one_agent_note.is_people_shot(Scene.objects.get(pk=scene.pk))
 
 
 @pytest.mark.django_db

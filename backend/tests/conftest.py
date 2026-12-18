@@ -41,7 +41,7 @@ from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.scene_agent import small_in_frame
 from chat.models import Session
-from gateway import catalog, gateway
+from gateway import gateway
 from gateway.fake import PREFILL_REFUSED, FakeModel, ends_on_the_user_side, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
@@ -158,13 +158,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     shard = os.environ.get("TEST_SHARD")
     if not shard:
         return
-    weights = shards.weigh_tests(
-        ((item.nodeid, _commits(item)) for item in items), shards.measured_seconds()
+    weights = shards.file_weights(
+        ((_file(item), _commits(item)) for item in items), shards.measured_seconds()
     )
-    mine = shards.one_shard(weights, *shards.parse_shard(shard))
-    kept = [item for item in items if item.nodeid in mine]
-    config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in mine])
+    mine = shards.files_of_shard(weights, *shards.parse_shard(shard))
+    kept = [item for item in items if _file(item) in mine]
+    config.hook.pytest_deselected(items=[item for item in items if _file(item) not in mine])
     items[:] = kept
+
+
+def _file(item: pytest.Item) -> str:
+    return item.nodeid.split("::")[0]
 
 
 def picture(width: int, height: int, colour: tuple[int, int, int], format: str = "PNG") -> bytes:
@@ -1837,6 +1841,20 @@ def openai_turn(
     return reply
 
 
+def openai_turn_response(reply: dict[str, Any]) -> Callable[[Request], Response]:
+    """Serve a scripted response in the format its caller requested."""
+
+    def respond(request: Request) -> Response:
+        if request.get_json().get("stream"):
+            status = reply["status"]
+            event = f"response.{status}"
+            data = json.dumps({"type": event, "response": reply, "sequence_number": 0})
+            return Response(f"event: {event}\ndata: {data}\n\n", mimetype="text/event-stream")
+        return Response(json.dumps(reply), mimetype="application/json")
+
+    return respond
+
+
 @pytest.fixture
 def openai_server(
     httpserver: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
@@ -1846,12 +1864,12 @@ def openai_server(
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
     # Exercise the OpenAI wire protocol and its billing with an OpenAI Producer model.
-    monkeypatch.setitem(catalog.MODEL_FOR_PURPOSE, "produce", "gpt-6.2-sol")
+    settings.PRODUCER_MODEL = "gpt-6.2-sol"
 
     def reply_with(*replies: dict[str, Any]) -> None:
         for reply in replies:
-            httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
-                reply
+            httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_handler(
+                openai_turn_response(reply)
             )
 
     with use_model(OpenAIText()), _product_card_workers(monkeypatch):

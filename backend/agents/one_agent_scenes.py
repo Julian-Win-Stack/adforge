@@ -46,7 +46,14 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
-from jobs.picture_rules import BEFORE_FILM_FACT, OPEN_RULE, PACKAGING_FACT, SIDE_RULE
+from jobs.picture_rules import (
+    BEFORE_FILM_FACT,
+    OPEN_RULE,
+    PACKAGING_FACT,
+    PEOPLE_BEFORE_FILM,
+    PEOPLE_FILM_FACT,
+    SIDE_RULE,
+)
 from jobs.plan_form import PHOTO_DETAIL_FACT, REAL_PRODUCT_FACT, CastName
 from jobs.scene_paths import can_redraw_shop_model
 
@@ -54,6 +61,7 @@ from . import (
     execution_boundary,
     hard_list,
     one_agent_changes,
+    one_agent_note,
     plan_words,
     reusable_media,
     scene_agent,
@@ -997,14 +1005,14 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
 
 
 def with_before_film_fact(scene: Scene, answer: str) -> str:
-    """End the answer for a new product picture with what the video model can see."""
-    if (
-        scene.kind == Scene.Kind.TEXT
-        or scene.product_motion == "not shown"
-        or scene.owner_video is not None
-    ):
+    """Tell the Producer what applies to the new starting picture before it films."""
+    if scene.kind == Scene.Kind.TEXT or scene.owner_video is not None:
         return answer
-    return f"{answer}\n\n{BEFORE_FILM_FACT}"
+    shows_product = scene.product_motion != "not shown"
+    if one_agent_note.is_people_shot(scene):
+        closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
+        return f"{answer}\n\n{closing}"
+    return f"{answer}\n\n{BEFORE_FILM_FACT}" if shows_product else answer
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

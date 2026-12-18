@@ -56,6 +56,10 @@ class Session(models.Model):
         IDEA = "idea"
         FIXED = "fixed"
 
+    class OpenAIProducerRoute(models.TextChoices):
+        AZURE_DOWN = "azure_down"
+        AZURE_PICTURE = "azure_picture"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(
         max_length=200,
@@ -91,6 +95,20 @@ class Session(models.Model):
         blank=True,
         help_text="When the session was hidden from the app. Clear it to restore the session.",
     )
+    producer_model = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The model this chat's Producer started on. Blank until its first turn "
+        "pins the model.",
+    )
+    gpt_producer_settings = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The settings reported on the first GPT Producer response. Empty when it "
+        "reported neither. Null until the first response.",
+    )
     # Both are only changed while holding the session row's lock, as messages are added.
     producer_running = models.BooleanField(
         default=False, help_text="A producer should be working in this session."
@@ -123,6 +141,15 @@ class Session(models.Model):
         help_text="The Bedrock door this chat's Claude calls start at (settings "
         "CLAUDE_BEDROCK_DOORS) because the first one was too busy for one of them; blank = "
         "the first door. Kept until its work is done, like claude_on_direct.",
+    )
+    openai_producer_route = models.CharField(
+        max_length=16,
+        choices=OpenAIProducerRoute.choices,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Why a GPT Producer uses OpenAI's own API instead of Azure. An outage "
+        "move clears when work is done. A shop's picture refusal keeps the route for the chat.",
     )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,

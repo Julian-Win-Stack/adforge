@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
+from typing import Annotated, Any, ClassVar, Literal, Protocol, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -157,6 +157,7 @@ class BlockedBySafetyFilter(Exception):
         output_tokens: int | None = None,
         cached_tokens: int = 0,
         cache_write_tokens: int = 0,
+        cache_end: str = "",
     ) -> None:
         super().__init__(message)
         self.of_what_was_made = of_what_was_made
@@ -164,6 +165,7 @@ class BlockedBySafetyFilter(Exception):
         self.output_tokens = output_tokens
         self.cached_tokens = cached_tokens
         self.cache_write_tokens = cache_write_tokens
+        self.cache_end = cache_end
 
 
 class RefusedForMoney(Exception):
@@ -183,6 +185,18 @@ class NotSetUp(Exception):
 
 class ModelRequestFailed(Exception):
     """A provider API rejected a model request outside the usual retry or filter cases."""
+
+
+class CompactionRefused(ModelRequestFailed):
+    """The service rejected a sealed GPT summary created on a different service."""
+
+    def __init__(self, message: str, *, reasoning_dropped: bool = False) -> None:
+        super().__init__(message)
+        self.reasoning_dropped = reasoning_dropped
+
+
+class CompactionNeedsPictureRoom(ModelRequestFailed):
+    """A saved compacted prefix leaves less space for new pictures on this service."""
 
 
 class ChatTooLong(ModelRequestFailed):
@@ -291,12 +305,32 @@ class StepFinished(ConversationItem):
         return dumped
 
 
+OPENAI_COMPACTION = "openai_compaction"
+
+
+def compaction_picture_count(items: Sequence[dict[str, Any]]) -> int:
+    """Pictures retained as explicit inputs in an OpenAI compacted prefix."""
+
+    def is_picture(item: object) -> bool:
+        return isinstance(item, dict) and item.get("type") == "input_image"
+
+    total = 0
+    for item in items:
+        total += is_picture(item)
+        for name in ("content", "output"):
+            if isinstance(parts := item.get(name), list):
+                total += sum(is_picture(part) for part in parts)
+    return total
+
+
 class Summary(ConversationItem):
-    """Claude's signed replacement for the older part of the Producer conversation."""
+    """A provider's replacement for the older part of the Producer conversation."""
 
     kind: Literal["summary"] = "summary"
     summary_id: int
     block: dict[str, Any]
+    # Visible images retained in the provider's GPT summary, beyond the regular pictures.
+    compaction_picture_count: int = Field(default=0, exclude=True)
     pictures: ClassVar[tuple[Shown, ...]] = ()
 
 
@@ -346,6 +380,13 @@ class ToolInputSoFar:
     ended: bool
 
 
+class GptProducerSettings(TypedDict, total=False):
+    """Request settings the service reported on this chat's first GPT Producer turn."""
+
+    reasoning_effort: str
+    context_compression: str
+
+
 @dataclass(frozen=True)
 class TurnRequest:
     """One turn to take. `images` are in the order each message or tool result names them.
@@ -368,6 +409,11 @@ class TurnRequest:
         default=None, repr=False, compare=False
     )
     previous_cache_end: str = ""
+    gpt_settings: GptProducerSettings = field(default_factory=GptProducerSettings)
+    # Receives the first GPT Producer response's settings even if it was billed but unusable.
+    on_gpt_settings: Callable[[GptProducerSettings], None] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Told each tool call's input while the model writes it, for a provider that streams it.
     # A failure in it never fails the turn.
     on_tool_input: Callable[[ToolInputSoFar], None] | None = field(
@@ -444,6 +490,21 @@ class TurnReply:
     cache_write_tokens: int = 0
     thinking_mismatches: int | None = None
     cache_end: str = ""
+
+
+@dataclass(frozen=True)
+class CompactionReply:
+    """The complete prefix returned by GPT compaction and the tokens it billed."""
+
+    items: list[dict[str, Any]]
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+
+
+class CompactingProvider(Protocol):
+    def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply: ...
 
 
 class AgentProvider(Protocol):

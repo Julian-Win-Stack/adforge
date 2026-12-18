@@ -1,4 +1,5 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { forgetSavedVideos } from "./savedVideos";
 import { whileSending } from "./newVersion";
 import { heardVideoLimits } from "./videoLimits";
 import { type OwnerWait, ownerWaitOf } from "./ownerWait";
@@ -674,9 +675,12 @@ export async function resetPassword(uid: string, token: string, password: string
   return accountOf(response);
 }
 
+/** Signs out, and deletes the videos this browser kept for the person (spec #1754), so
+ * they never stay for the next person. */
 export async function signOut(): Promise<void> {
   const response = await apiFetch("/api/auth/sign-out/", jsonRequest("POST", {}));
   if (!response.ok && response.status !== 401) await refused(response);
+  await forgetSavedVideos();
 }
 
 /** What an invite link opens: an emailed link for one person, the shared sign-up link
@@ -1789,6 +1793,26 @@ export async function changeStaffStatus(
 export async function removeStaffStatus(id: number): Promise<void> {
   const response = await apiFetch(`/api/staff-statuses/${id}/`, { method: "DELETE" });
   if (!response.ok) await refused(response);
+}
+
+/** How the owner ended the pointer at Mark a fix on an ad (ticket #1807). */
+export type FixPointerEnd = "marked_fix" | "closed";
+
+/** The chat's finished ads that still show the pointer at Mark a fix to its signed-in owner;
+ * none for anyone else. */
+export async function readFixPointer(sessionId: string): Promise<number[]> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/fix-pointer/`);
+  const said = await readJson<{ ads?: number[] }>(response);
+  return Array.isArray(said?.ads) ? said.ads : [];
+}
+
+/** Ends the pointer on one ad for good, on every device. */
+export async function endFixPointer(
+  sessionId: string,
+  ad: number,
+  how: FixPointerEnd,
+): Promise<void> {
+  await apiFetch(`/api/sessions/${sessionId}/fix-pointer/`, jsonRequest("POST", { ad, how }));
 }
 
 /** An ad of the chat still to be asked “Would you post this ad?” (ticket #1774), and whether

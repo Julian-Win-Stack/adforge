@@ -28,7 +28,7 @@ from gateway.models import ModelCall
 from gateway.types import Said, StepFinished, Summary, ToolUse, Turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.picture_rules import BEFORE_IDEAS
+from jobs.picture_rules import BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
 
 from .conftest import photo, recorded, without_fact_notes
 from .test_anthropic_provider import answer, status_error
@@ -499,6 +499,37 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
         ]
         assert older_note == note
         assert all(playbooks.read(page) not in new_note.text for page in playbooks.names())
+
+
+@pytest.mark.django_db(transaction=False)
+@pytest.mark.parametrize(
+    ("kept_closing", "restored"),
+    [("", BEFORE_IDEAS), (PRODUCT_BEFORE_IDEAS, ""), (BEFORE_IDEAS, "")],
+    ids=["cut away", "old product fact", "product and people facts"],
+)
+def test_summary_keeps_the_ideas_closing_if_already_in_view(
+    kept_closing: str, restored: str
+) -> None:
+    session = Session.objects.create()
+    page = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="read_page",
+        call_id="read-page",
+        arguments={},
+        finished_at=timezone.now(),
+        tip_files=list(producer_tips.PAGE),
+        result=f"Read the page.\n\n{kept_closing or BEFORE_IDEAS}",
+    )
+    kept = (
+        [ToolUse(tool=page.tool, call_id=page.call_id, arguments={}, result=page.result)]
+        if kept_closing
+        else []
+    )
+
+    _, _, closing = producer_tips.for_summary(session, kept)
+
+    assert closing == restored
 
 
 @pytest.mark.parametrize("latest_kept", [False, True])

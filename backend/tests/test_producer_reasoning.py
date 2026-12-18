@@ -24,7 +24,7 @@ from gateway.openai_adapter import OpenAIProvider
 from gateway.types import Said, StepFinished, ToolUse
 from jobs.models import SceneStep
 
-from .conftest import openai_turn, picture, recorded
+from .conftest import openai_turn, openai_turn_response, picture, recorded
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -317,7 +317,10 @@ def test_paid_turn_recovers_with_its_reasoning_without_another_provider_call(
             post_save,
             ModelCall,
             when=lambda call: (
-                call.purpose == "produce" and call.output["calls"][0]["call_id"] == "call_b"
+                call.purpose == "produce"
+                and call.outcome == ModelCall.Outcome.SUCCEEDED
+                and call.output is not None
+                and any(request["call_id"] == "call_b" for request in call.output.get("calls", ()))
             ),
         ),
         pytest.raises(WorkerStopped),
@@ -376,7 +379,9 @@ def test_openai_retries_without_reasoning_after_azure_safety_fallback(
     settings.OPENAI_PICTURES_KEY = "openai-test"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/openai")
     settings.AZURE_SECOND_KEY = ""
-    httpserver.expect_ordered_request("/azure/responses").respond_with_json(reply(1, "call_a"))
+    httpserver.expect_ordered_request("/azure/responses").respond_with_handler(
+        openai_turn_response(reply(1, "call_a"))
+    )
     httpserver.expect_ordered_request("/azure/responses").respond_with_json(
         {"error": {"code": "content_filter", "message": "Blocked by Azure."}}, status=400
     )
@@ -384,7 +389,9 @@ def test_openai_retries_without_reasoning_after_azure_safety_fallback(
         {"error": {"code": "invalid_encrypted_content", "message": "Could not decrypt reasoning."}},
         status=400,
     )
-    httpserver.expect_ordered_request("/openai/responses").respond_with_json(openai_turn("Done."))
+    httpserver.expect_ordered_request("/openai/responses").respond_with_handler(
+        openai_turn_response(openai_turn("Done."))
+    )
 
     with gateway.use_model(OpenAIProvider()):
         say("Start here.")
@@ -447,7 +454,9 @@ def test_azure_safety_fallback_does_not_restore_dropped_reasoning(
     settings.OPENAI_PICTURES_KEY = "openai-test"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/openai")
     settings.AZURE_SECOND_KEY = ""
-    httpserver.expect_ordered_request("/azure/responses").respond_with_json(reply(1, "call_a"))
+    httpserver.expect_ordered_request("/azure/responses").respond_with_handler(
+        openai_turn_response(reply(1, "call_a"))
+    )
     httpserver.expect_ordered_request("/azure/responses").respond_with_json(
         {"error": {"code": "invalid_encrypted_content", "message": "Could not decrypt reasoning."}},
         status=400,
@@ -455,7 +464,9 @@ def test_azure_safety_fallback_does_not_restore_dropped_reasoning(
     httpserver.expect_ordered_request("/azure/responses").respond_with_json(
         {"error": {"code": "content_filter", "message": "Blocked by Azure."}}, status=400
     )
-    httpserver.expect_ordered_request("/openai/responses").respond_with_json(openai_turn("Done."))
+    httpserver.expect_ordered_request("/openai/responses").respond_with_handler(
+        openai_turn_response(openai_turn("Done."))
+    )
 
     with gateway.use_model(OpenAIProvider()):
         say("Start here.")

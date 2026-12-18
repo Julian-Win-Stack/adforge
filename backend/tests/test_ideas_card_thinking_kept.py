@@ -1,5 +1,5 @@
-"""The readable Ideas card (#1347) must not change how the Producer thinks: every box it
-thinks with keeps its wording and its place in the form."""
+"""The readable Ideas card (#1347) keeps the Producer's thinking boxes in place.
+Their wording matches the saved form with the approved key-moment change (#1813)."""
 
 import json
 from pathlib import Path
@@ -37,8 +37,14 @@ def _without_owner_lines(form: dict[str, Any]) -> str:
     return json.dumps(form, indent=2, ensure_ascii=False)
 
 
-def test_every_thinking_box_keeps_its_wording_and_its_place() -> None:
+def test_every_thinking_box_has_its_expected_wording_and_place() -> None:
     before = json.loads(BEFORE.read_text())
+    key_moment = before["$defs"]["OneAgentIdea"]["properties"]["key_moment"]
+    key_moment["description"] = key_moment["description"].replace(
+        "In the other shots people do something with the product: hold it, give it, wear it.",
+        "In the other shots people are busy with something of their own that the product is "
+        "part of: getting ready, cooking, packing, wearing it on the way out.",
+    )
 
     assert _without_owner_lines(_form()) == _without_owner_lines(before)
 

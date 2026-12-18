@@ -131,7 +131,7 @@ def test_one_chat(
     out.append("=== read_page answer tail (moment 1, before the ideas) ===")
     out.append("\n".join(l for l in page.result.splitlines() if "ibrary" in l or "video" in l or "cut out" in l)[:3000])
     out.append("=== moment 2: plan guidance (before the plan) ===")
-    out.append(plan_card._plan_guidance(job))
+    out.append(plan_card._plan_guidance(job, people_ideas=()))
 
     frames = [i for i in library_of(job) if isinstance(i.source, LookFrame)]
     shop_frame = next(i for i in frames if not library_items.from_customer(i))

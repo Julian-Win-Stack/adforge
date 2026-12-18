@@ -10,7 +10,7 @@ from django.utils import timezone
 from adforge import tracing
 from agents import loop, one_agent_scenes, show_pictures, tasks
 from agents.loop import Refused
-from agents.models import ToolCall
+from agents.models import PLAN_DETAIL, ToolCall
 from agents.picture_budget import SCENE_STEP_REFERENCE
 from agents.producer import PRODUCER, ReadPage
 from agents.producer_common import ReadEarlierCall
@@ -18,9 +18,15 @@ from agents.producer_scenes import ReadAd
 from agents.see import See
 from chat import messages
 from chat.models import Attachment, Message, Session
-from jobs import work
+from jobs import plan_edits, work
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
-from jobs.picture_rules import BEFORE_FILM_FACT, BEFORE_IDEAS
+from jobs.picture_rules import (
+    BEFORE_FILM_FACT,
+    BEFORE_IDEAS,
+    PEOPLE_BEFORE_FILM,
+    PEOPLE_FILM_FACT,
+    PRODUCT_BEFORE_IDEAS,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -235,6 +241,25 @@ def test_a_new_starting_picture_of_a_filmed_scene_says_it_isnt_in_the_chat(
     assert not posted(session)
 
 
+@pytest.mark.usefixtures("no_wake")
+def test_a_picture_finished_after_a_reorder_uses_its_moved_hands_box(session: Session) -> None:
+    job = an_ad(session)
+    scene = a_scene(job)
+    scene.kind = Scene.Kind.SILENT
+    scene.save(update_fields=["kind"])
+    a_scene(job, 2)
+    job.chosen_plan = {PLAN_DETAIL: {"scenes": [{"hands": "A hand holds the mug"}, {"hands": ""}]}}
+    job.save(update_fields=["chosen_plan"])
+    step = a_step(scene, session, SceneStep.Status.RUNNING)
+    made = a_picture(scene, step=step)
+    plan_edits.reorder(job, [2, 1])
+
+    result = finish(step, made, filmed=False)
+
+    assert result.startswith("Scene 2's starting picture is ready.")
+    assert result.endswith(PEOPLE_FILM_FACT)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [("kind", Scene.Kind.TEXT), ("product_motion", "not shown"), ("owner_video", 1)],
@@ -249,6 +274,28 @@ def test_a_scene_without_a_new_product_shot_gets_no_before_filming_fact(
     made = a_picture(scene, step=step)
 
     assert BEFORE_FILM_FACT not in one_agent_scenes.finished(step, made)
+
+
+@pytest.mark.parametrize(
+    ("fields", "closing"),
+    [
+        ({"saved_person_in_shot": True}, PEOPLE_FILM_FACT),
+        ({"saved_person_in_shot": True, "product_motion": "not shown"}, PEOPLE_BEFORE_FILM),
+        ({}, BEFORE_FILM_FACT),
+        ({"kind": Scene.Kind.TALKING, "saved_person_in_shot": True}, BEFORE_FILM_FACT),
+        ({"kind": Scene.Kind.TEXT, "saved_person_in_shot": True}, None),
+        ({"owner_video": 1, "saved_person_in_shot": True}, None),
+        ({"product_motion": "not shown"}, None),
+    ],
+    ids=["product-and-people", "people", "product", "talking", "text", "owner-footage", "neither"],
+)
+def test_a_starting_picture_closes_with_the_facts_that_apply(
+    fields: dict[str, str | int | bool], closing: str | None
+) -> None:
+    scene = Scene(job=Job(), number=1, **({"kind": Scene.Kind.BROLL} | fields))
+    answer = one_agent_scenes.with_before_film_fact(scene, "Picture ready.")
+    expected = f"Picture ready.\n\n{closing}" if closing else "Picture ready."
+    assert answer == expected
 
 
 @pytest.mark.usefixtures("no_wake")
@@ -270,18 +317,34 @@ def test_reading_a_scene_or_seeing_its_saved_picture_does_not_repeat_the_fact(
 
 
 @pytest.mark.usefixtures("no_wake")
-def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(session: Session) -> None:
+@pytest.mark.parametrize(
+    ("kind", "product_motion", "closing"),
+    [
+        (Scene.Kind.TALKING, "", BEFORE_FILM_FACT),
+        (Scene.Kind.BROLL, "still", PEOPLE_FILM_FACT),
+        (Scene.Kind.BROLL, "not shown", PEOPLE_BEFORE_FILM),
+    ],
+    ids=["product", "product-and-people", "people"],
+)
+def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(
+    session: Session, kind: str, product_motion: str, closing: str
+) -> None:
     scene = a_scene(an_ad(session))
+    scene.kind = kind
+    scene.saved_person_in_shot = True
+    scene.product_motion = product_motion
+    scene.save(update_fields=["kind", "saved_person_in_shot", "product_motion"])
     step = a_step(scene, session, SceneStep.Status.RUNNING)
     made = a_picture(scene, step=step)
-    assert finish(step, made, filmed=False).endswith(BEFORE_FILM_FACT)
+    answer = finish(step, made, filmed=False)
+    assert answer.endswith(closing)
     caller = ToolCall(session=session, agent="producer")
 
     background = ReadEarlierCall(call_id=f"{SCENE_STEP_REFERENCE}{step.pk}").run(caller)
     assert background.pictures[0].key == made.file
-    assert BEFORE_FILM_FACT not in background.text
+    assert closing not in background.text
     step.refresh_from_db()
-    assert step.result.endswith(BEFORE_FILM_FACT)
+    assert step.result.endswith(closing)
 
     inline = ToolCall.objects.create(
         session=session,
@@ -289,7 +352,7 @@ def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(session: S
         tool="use_shop_photo",
         call_id="fitted",
         arguments={},
-        result=f"Fitted.\n\n{BEFORE_FILM_FACT}",
+        result=f"Fitted.\n\n{closing}",
         finished_at=timezone.now(),
         pictures=step.pictures,
     )
@@ -297,7 +360,7 @@ def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(session: S
     assert reread.pictures[0].key == made.file
     assert reread.text.endswith("Fitted.")
     inline.refresh_from_db()
-    assert inline.result.endswith(BEFORE_FILM_FACT)
+    assert inline.result.endswith(closing)
 
     page = ToolCall.objects.create(
         session=session,
@@ -308,7 +371,11 @@ def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(session: S
         result=f"Read the page.\n\n{BEFORE_IDEAS}",
         finished_at=timezone.now(),
     )
-    assert ReadEarlierCall(call_id=page.call_id).run(caller).text.endswith(BEFORE_IDEAS)
+    for closing in (BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS):
+        page.result = f"Read the page.\n\n{closing}"
+        page.save(update_fields=["result"])
+
+        assert ReadEarlierCall(call_id=page.call_id).run(caller).text.endswith(closing)
 
 
 @pytest.mark.usefixtures("no_wake")

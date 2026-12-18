@@ -51,6 +51,7 @@ from . import (
 )
 from .loop import Refused
 from .models import ToolCall
+from .one_agent_note import with_before_pictures
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -320,6 +321,8 @@ def _run_form_edit(
                 call.before_pictures = real_pictures.before_pictures(
                     job, job.scenes.filter(number__in=[n for n in planned if n in changed.changed])
                 )
+            if planned:
+                result = with_before_pictures(result, job, changed.changed)
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])

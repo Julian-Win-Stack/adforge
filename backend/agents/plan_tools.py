@@ -55,6 +55,7 @@ from jobs.plan_form import (
 from . import free_ads, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
+from .one_agent_note import with_before_pictures
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
 from .producer_common import AdTool, _with_its_page, unknown_owner_videos, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
@@ -184,6 +185,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
     _changed: list[str] = PrivateAttr(default_factory=list)
     _saved_without_photo_this_way: set[int] = PrivateAttr(default_factory=set)
     _inherited_photo_this_way: set[int] = PrivateAttr(default_factory=set)
+    _inherited_hands: set[int] = PrivateAttr(default_factory=set)
 
     def save_plan(
         self,
@@ -196,6 +198,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         key_moment_action: str | None,
         key_moment_face: str | None,
         needs_watch: bool,
+        detail: dict[str, Any] | None,
     ) -> str:
         with transaction.atomic():
             old = {scene.number: scene for scene in job.scenes.all()}
@@ -368,6 +371,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     key_moment=key_moment,
                     key_moment_action=action,
                     key_moment_face=face,
+                    detail=detail,
                 )
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
@@ -576,6 +580,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         key_moment: int | None,
         key_moment_action: str,
         key_moment_face: str,
+        detail: dict[str, Any] | None,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -636,6 +641,19 @@ class _SavedPlan(_PlanTarget, PlanForm):
         job.product_photos = list(dict.fromkeys(self.product_photos))
         job.target_seconds = target
         job.status = Job.Status.PLANNED
+        if detail is not None:
+            for number in self._inherited_hands.intersection(new_numbers):
+                same_as = self.scenes[number - 1].same_as
+                if (
+                    same_as is not None
+                    and (previous := old.get(same_as)) is not None
+                    and any(
+                        getattr(previous, name) != getattr(by_position[number], name)
+                        for name in plan_edits.PICTURE_CONTENT_FIELDS
+                    )
+                ):
+                    detail["scenes"][number - 1]["hands"] = None
+            job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
         updated = [
             "chosen_plan",
             "person_gender",
@@ -726,6 +744,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         )
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
+        result = with_before_pictures(result, job, new_numbers)
         call.result = result
         call.answer = "made"
         call.save(update_fields=["result", "answer", "asked_about"])
@@ -906,14 +925,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             earlier = _earlier_choices(job)
             detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
             look = self.look if detail is None else _look_with_place(self.look or "", self.place)
-            answer = self._save_plan(
+            return self._save_plan(
                 call, job, earlier, needs_watch=needs_watch, look=look, detail=detail
             )
-            if detail is not None and call.answer == "made":
-                job.refresh_from_db(fields=["chosen_plan"])
-                job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
-                job.save(update_fields=["chosen_plan"])
-            return answer
 
     def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
         detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
@@ -937,12 +951,15 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                 and 0 < scene.same_as <= len(earlier)
                 else {}
             )
-            boxes = {
+            boxes: dict[str, str | None] = {
                 box: getattr(scene, box).strip() or (before.get(box) or "").strip()
                 for box in PLAN_SCENE_BOXES
             }
+            if boxes["hands"] == "" and before.get("hands", "") is None:
+                # A previously edited picture plan has no reliable hands description to keep.
+                boxes["hands"] = None
             for box, words in boxes.items():
-                if not words:
+                if words == "":
                     raise Refused(f"Scene {number}: the {box} box is blank.")
             scenes.append(boxes)
         return {**detail, "scenes": scenes}
@@ -991,6 +1008,11 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         )
         normalized._changed = changed
         normalized._inherited_photo_this_way = inherited_photo_this_way
+        normalized._inherited_hands = {
+            number
+            for number, scene in enumerate(self.scenes, 1)
+            if scene.same_as is not None and not scene.hands.strip()
+        }
         normalized._saved_without_photo_this_way = {
             number
             for number, scene in enumerate(self.scenes, 1)
@@ -1011,6 +1033,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             key_moment_action=self.key_moment_action,
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
+            detail=detail,
         )
 
 

@@ -35,7 +35,7 @@ class AlreadyAnswered(Exception):
     """The ad's box was closed, or its answer was sent: it takes no more answers."""
 
 
-def _asked_account(user: User | AnonymousUser) -> bool:
+def asked_account(user: User | AnonymousUser) -> bool:
     return user.is_authenticated and not user.is_staff and user.get_username() != MACHINE_USERNAME
 
 
@@ -51,7 +51,7 @@ def _first_ads(user: User) -> list[uuid.UUID]:
 def _askable(user: User | AnonymousUser, session: Session) -> list[Job]:
     """This chat's ads among the owner's first three, finished, in the chat and not yet
     answered or closed, by number."""
-    if not _asked_account(user) or session.owner_id != user.pk:
+    if not asked_account(user) or session.owner_id != user.pk:
         return []
     assert isinstance(user, User)
     return list(
@@ -102,7 +102,7 @@ def save(
     """Saves the owner's pick (`why` None) or their Send (`why` given, blank allowed). A
     pick may change until Send; a close or a Send is final."""
     answer = PostAnswer.Answer(answer)
-    if not _asked_account(user) or session.owner_id != user.pk:
+    if not asked_account(user) or session.owner_id != user.pk:
         raise NotAsked
     assert isinstance(user, User)
     with transaction.atomic():

@@ -33,6 +33,7 @@ from jobs import notices, pace, product_look, product_options, real_pictures
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
     LAST_RESORT_FACT,
+    PEOPLE_BEFORE_PLAN,
     REAL_PICTURE_FACTS,
     REAL_PICTURE_ORDER,
     UNSEEN_STATE_FACT,
@@ -312,7 +313,8 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a "
         "hug, tears, a hand to the chest, a big smile), is where the video model looks most "
         "fake. So an ad shows emotion as little as its story needs, usually here, kept small. "
-        "In the other shots people do something with the product: hold it, give it, wear it. "
+        "In the other shots people are busy with something of their own that the product is "
+        "part of: getting ready, cooking, packing, wearing it on the way out. "
         "When the owner asks for more feeling or for a gesture, their words decide."
     )
     face_on_screen: Annotated[FaceOnScreen, BeforeValidator(_face_in_view_from_old_word)] = Field(
@@ -1644,7 +1646,10 @@ def answer(
             picked_ideas = [card_ideas[index] for index in ideas or [] if index < len(card_ideas)]
             if not picked_ideas and isinstance(first_pick.get("idea"), dict):
                 picked_ideas = [first_pick["idea"]]
-            picked[_PLAN_GUIDANCE] = _plan_guidance(job, picked_ideas)
+            selected_ideas = [
+                chosen(card, idea_index=index)["idea"] for index in _plan_indexes(picked["plan"])
+            ]
+            picked[_PLAN_GUIDANCE] = _plan_guidance(job, picked_ideas, people_ideas=selected_ideas)
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2303,8 +2308,14 @@ def _idea_photos(idea: dict[str, Any], *, titled: bool) -> str:
     return f"“{idea.get('title', '')}”: {block}" if titled else block
 
 
-def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any]] = ()) -> str:
-    """Spec #1806 moment 2: the facts, the real-picture list and the order, before the plan."""
+def _plan_guidance(
+    job: Job | None,
+    ideas: Sequence[dict[str, Any]] = (),
+    *,
+    people_ideas: Sequence[dict[str, Any] | None],
+) -> str:
+    """Spec #1806 moment 2: the facts, the real-picture list and the order, before the plan;
+    then main's people guidance when any of `people_ideas` has people (or none is known)."""
     first = BEFORE_PLAN
     product = job.product if job is not None else None
     parts = product_look.saved_parts(product) if product is not None else None
@@ -2316,7 +2327,7 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any]] = ()) -> str
     photos = "\n".join(
         block for idea in ideas if (block := _idea_photos(idea, titled=len(ideas) > 1))
     )
-    return "\n".join(
+    guidance = "\n".join(
         part
         for part in (
             first,
@@ -2329,6 +2340,9 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any]] = ()) -> str
         )
         if part
     )
+    if not people_ideas or any(face_kind(idea or {}) != "no_one" for idea in people_ideas):
+        guidance += f"\n{PEOPLE_BEFORE_PLAN}"
+    return guidance
 
 
 def for_producer(card: PlanCard) -> str:
@@ -2880,21 +2894,24 @@ def _taken(
     """Acknowledge the ad lengths and give the Producer the saved direction for each ad."""
     numbered = len(ads) > 1 or session.jobs.exclude(pk=ads[0].pk).exists()
     lines = []
+    selected_ideas = []
     for ad in ads:
         saved = ad.chosen_plan or {}
+        idea = saved["idea"]
+        selected_ideas.append(idea)
         option = saved.get("product_option")
         which = f" for {option}" if option and option != "all" else ""
         if acknowledge:
             _acknowledge(session, card, ad)
         target = f"ad {ad.number}" if numbered else "the ad"
         prefix = f"Ad {ad.number}: " if len(ads) > 1 else ""
-        line = f"{prefix}I kept {_detail(card, saved['idea'])}{which}. Plan {target} from it now."
+        line = f"{prefix}I kept {_detail(card, idea)}{which}. Plan {target} from it now."
         if answers := saved.get("answers"):
             line += " " + " ".join(answers)
         lines.append(line)
     if left_out:
         lines.append(free_ads.not_started(session, left_out))
-    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0])
+    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0], people_ideas=selected_ideas)
 
 
 def _owner_idea(selection: dict[str, Any]) -> str:

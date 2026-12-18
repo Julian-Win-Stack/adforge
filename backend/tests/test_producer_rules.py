@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from django.db.models import F
+from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -17,7 +18,6 @@ from agents.models import REPLAN_GO, ToolCall
 from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
-from gateway.catalog import MODEL_FOR_PURPOSE
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import UnusableReply
@@ -225,6 +225,7 @@ def test_a_tool_call_whose_arguments_cant_be_read_stops_the_producer_and_the_cha
     session_id: str,
     say: Callable[..., None],
     sentry_events: list[dict[str, Any]],
+    settings: Settings,
     arguments: str,
     why: str,
 ) -> None:
@@ -232,7 +233,7 @@ def test_a_tool_call_whose_arguments_cant_be_read_stops_the_producer_and_the_cha
 
     say("Make me an ad")
 
-    model = MODEL_FOR_PURPOSE["produce"]
+    model = settings.PRODUCER_MODEL
     # The shop owner is told in plain words; why is recorded for the developer.
     assert chat(api, session_id) == [("user", "Make me an ad"), ("notice", loop.STOPPED)]
     assert gave_up(sentry_events) == [

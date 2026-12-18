@@ -3,6 +3,7 @@ import type { Caption } from "./api";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
+import { useSavedVideo } from "./useSavedVideo";
 
 /** The browser owns caption timing, seeking and native fullscreen playback (including iOS). */
 export function SceneClipPlayer({
@@ -23,7 +24,8 @@ export function SceneClipPlayer({
   video: RefObject<HTMLVideoElement | null>;
 }) {
   const track = useMemo(() => captionTrack(captions), [captions]);
-  const look = usePlayThrough(video, url);
+  const src = useSavedVideo(video, poster ? url : `${url}#t=0.1`, { save: true });
+  const look = usePlayThrough(video, src ?? "");
   const picture = pictureLook(look);
 
   return (
@@ -36,7 +38,7 @@ export function SceneClipPlayer({
     >
       <video
         ref={video}
-        src={poster ? url : `${url}#t=0.1`}
+        src={src}
         poster={poster ?? undefined}
         className={picture.className}
         style={picture.style}

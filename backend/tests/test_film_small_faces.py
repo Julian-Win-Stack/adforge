@@ -1,12 +1,11 @@
-"""The film form tells the Producer that the video model plays face and feeling words bigger
-than they are written, so shown emotion is asked for small. Nothing checks or refuses big
-acting: a request that asks for it is sent as written (spec #1484, ticket #1486)."""
+"""The film form tells the Producer to write actions and eye targets because the video model
+plays face and feeling words bigger than written (#1813). A request that asks for big acting
+is sent as written (#1486)."""
 
 import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.one_agent_filming import FILM_ACTIONS_HELP
 from gateway.fake import FakeModel, turn
 
 from .conftest import ScriptedProducer, handoffs, recorded, results_of
@@ -40,11 +39,18 @@ def offered_actions_box(fake_model: FakeModel) -> str:
     return description
 
 
-def test_the_film_form_tells_the_producer_the_video_model_plays_faces_bigger(
+def test_the_film_form_tells_the_producer_to_write_actions_and_eye_targets(
     planned: ScriptedProducer, fake_model: FakeModel
 ) -> None:
     drawn(planned)
-    assert offered_actions_box(fake_model) == FILM_ACTIONS_HELP
+    assert offered_actions_box(fake_model) == (
+        "What happens from the first frame to the last, in time order. The video model plays face "
+        "and feeling words bigger than they are written: a written smile comes out as a wide grin, "
+        "and 'her eyes fill' comes out as crying. So write what the person does and what their "
+        "eyes go to (their hands, the thing they work on, another person, something off frame), "
+        "and leave face and feeling words out: the feeling shows through what they do. When the "
+        "shop owner asks for a bigger reaction or a specific gesture, their words decide."
+    )
 
 
 def test_a_film_request_that_asks_for_big_acting_is_sent_as_written(

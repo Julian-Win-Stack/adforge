@@ -1,4 +1,4 @@
-"""Product reference requirements shared by the picture and video forms."""
+"""Facts about people and product references shared by the picture and video forms."""
 
 UNSEEN_STATE_FACT = (
     "The picture model and the video model know this product only from the pictures they are "
@@ -30,7 +30,7 @@ ONE_SHOOT_FACT = (
 # d298db8's closing line (round 3 + the one-shoot fact): still recognised on replay.
 ROUND_3B_BEFORE_IDEAS = f"{ROUND_3_BEFORE_IDEAS} {ONE_SHOOT_FACT}"
 # Spec #1806 round 4, piece 16: the story starts from the photos.
-BEFORE_IDEAS = (
+ROUND_4_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. A shot kept from a real picture, or drawn around "
     "one, shows the shop's exact product. A shot the picture model draws new often changes the "
@@ -41,7 +41,6 @@ BEFORE_IDEAS = (
     "taken from those pictures. On each shot, starts_from_photo names the real picture the "
     f"shot starts from. {ONE_SHOOT_FACT}"
 )
-OLD_BEFORE_IDEAS_ALL = (ROUND_3B_BEFORE_IDEAS, ROUND_3_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
 # Spec #1806 piece 1: the order of ways to make a product shot, told and never enforced.
 REAL_PICTURE_ORDER = (
     "The picture model copies what a picture shows and guesses what no picture shows. A real "
@@ -80,6 +79,42 @@ LAST_RESORT_FACT = (
     "real product. Do not wait for the photo: make the ad now."
 )
 BEFORE_PICTURES = "Before you make the pictures. From your plan's boxes:"
+# Main's product closing is word for word the closing shipped before spec #1806.
+PRODUCT_BEFORE_IDEAS = OLD_BEFORE_IDEAS
+PEOPLE_BEFORE_IDEAS = (
+    "People in the ideas. The picture and video models make a person who has nothing to do "
+    "face the camera, hold the product up and smile, and viewers read that as AI at once. A "
+    "person busy with something of their own, for a reason, looks at what they are doing. So "
+    "when an idea has people, build it around what they are in the middle of doing (packing "
+    "for a trip, laying a table, coming in from a run), with the product as part of it. An "
+    "idea whose shots need someone to show the product or react to it leaves the models "
+    "nothing to film but a pose. When the shop owner asks for a person talking to the camera "
+    "or showing the product to it, their words decide."
+)
+# Main's closing (natural people, #1811-#1813): still recognised on replay.
+MAIN_BEFORE_IDEAS = f"{PRODUCT_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+# Prototype on main: piece 16's closing, then main's people closing, each whole.
+BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+OLD_BEFORE_IDEAS_ALL = (
+    ROUND_4_BEFORE_IDEAS,
+    MAIN_BEFORE_IDEAS,
+    ROUND_3B_BEFORE_IDEAS,
+    ROUND_3_BEFORE_IDEAS,
+    OLD_BEFORE_IDEAS,
+)
+PEOPLE_BEFORE_PLAN = (
+    "People in the plan. For each shot that shows a person who is not talking to the camera, "
+    "write what they are in the middle of doing and why, and what their eyes are on (their "
+    "hands, the thing they work on, someone else in the scene, something off frame). A person "
+    "given a task looks at the task; a person given only a feeling, or only the product, looks "
+    "at the lens. The camera shows the product, the person does not. Three ways keep the "
+    "product in view without anyone showing it: an action that uses the product the way it is "
+    "used, which puts it in view by itself (fastening it, pouring from it, zipping it shut); "
+    "one planned close shot of the product in use, filmed from close and not looked at by the "
+    "person, so the other shots don't have to show it; a slow camera move toward the product "
+    "while the person carries on. A shot of someone watching, waiting or admiring has no "
+    "movement in it and films as a still pose, so give them something visible to do."
+)
 
 # Round 11 clip 4250: a sealed stick pack was "poured" without being opened.
 OPEN_RULE = (
@@ -102,6 +137,49 @@ BEFORE_FILM_FACT = (
     "right. So write actions this picture can carry. For anything else, first make a starting "
     "picture that shows it, from a photo that shows it."
 )
+PEOPLE_BEFORE_FILM = (
+    "A person is in this shot. The video model fills time that has no action in it with a "
+    "posed smile or a look at the lens. So the actions open with the person already doing "
+    "what the picture shows, and carry on. Fill the clip's seconds with small real movements "
+    "in time order (a breath, a shift of weight, a hand pushing hair back, a look over at "
+    "someone, reaching for the next thing). Give the eyes a target at each beat: the hands, "
+    "the thing being worked on, another person, something off frame. Leave face and feeling "
+    'words out: the feeling shows through what the person does ("lets out a breath after the '
+    'last knot", not "relieved"). Words the video model turns into acting, each with what '
+    'works in its place: "holds up", "presents", "shows" the product become a sales '
+    'pose, so write an action that uses it; "smiles", "happy", "satisfied" become a '
+    "fixed smile, so write a reaction to something that happens (laughs when the dog jumps "
+    'up); "looks at the camera", "turns to the camera" break the moment, so give a target '
+    'in the scene; "watching", "waiting", "admiring" freeze, so write a visible '
+    "movement (leans in, shades their eyes). The camera does the showing: a slow move toward "
+    "the product, or an angle that keeps it in view while the person carries on. When the "
+    "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
+    "decide."
+)
+# One block (single line break), so split_picture_answer sees one closing.
+PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
+FILM_CLOSINGS = (BEFORE_FILM_FACT, PEOPLE_FILM_FACT, PEOPLE_BEFORE_FILM)
+
+BEFORE_PICTURES_PREFIX = "Before you make the pictures. "
+PEOPLE_BEFORE_PICTURES = (
+    "The video model continues whatever the starting picture shows, so a posed starting "
+    "picture gives a posed clip. Describe the person caught in the middle of the planned "
+    "action: hands on the task, eyes on it, body turned the way the task turns it. Say where "
+    "the camera is: where someone standing nearby would be, a few steps away and off to one "
+    "side, the person off-centre; something at the edge of the frame partly in the way (a "
+    "doorframe, a shoulder, the edge of a table) helps. A camera centred in front of a person "
+    "at their eye level makes the picture model turn them to face it. Words the picture model "
+    'turns into a pose, each with what works in its place: "smiling", "happy", '
+    '"confident" give a fixed smile at the lens, so name what the person is doing; '
+    '"stands", "poses", "model" give a still body facing front, so name the task; '
+    '"beautiful", "advertisement", "commercial" add ad polish and a model\'s face, so '
+    'describe the place and the light and ask for real-looking skin; "product clearly '
+    "visible, facing the camera\" turns the product to the lens in the person's hand, so say "
+    "where the camera stands so that it sees a photographed side. A shot kept from a real "
+    "picture keeps its person as photographed. When the shop owner asks for a look to the "
+    "camera, their words decide."
+)
+
 PACKAGING_FACT = (
     "The picture model makes up names, logos and printing on packaging, so draw packaging "
     "without shop names, logos or printing unless it is drawn from a library photo of the "
@@ -130,13 +208,21 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     body, separator, closing = answer.rpartition("\n\n")
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
-    if separator and closing in (
-        BEFORE_IDEAS,
-        *OLD_BEFORE_IDEAS_ALL,
-        BEFORE_FILM_FACT,
+    if separator and (
+        closing in (BEFORE_IDEAS, *OLD_BEFORE_IDEAS_ALL, *FILM_CLOSINGS)
+        or (
+            closing.startswith(BEFORE_PICTURES_PREFIX)
+            and closing.endswith(f" {PEOPLE_BEFORE_PICTURES}")
+        )
     ):
         return body, closing
     return answer, ""
+
+
+def without_film_closing(answer: str) -> str:
+    """Reading an old picture answer should not prompt another film request."""
+    body, closing = split_picture_answer(answer)
+    return body if closing in FILM_CLOSINGS else answer
 
 
 def with_picture_answer_detail(answer: str, detail: str, *, separator: str = "\n") -> str:

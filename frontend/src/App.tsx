@@ -29,6 +29,7 @@ import {
 } from "./api";
 import type { StatusesChange } from "./StaffNotes";
 import { goTo } from "./goTo";
+import { keepSavedVideosFor } from "./savedVideos";
 
 const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 480;
@@ -129,6 +130,7 @@ function AccountApp() {
         if (stale) return;
         setAccount((now) => (now === undefined ? found : now));
         setKept((now) => now ?? found);
+        if (found) void keepSavedVideosFor(found.email);
       })
       .catch(() => {
         if (stale) return;
@@ -172,6 +174,8 @@ function AccountApp() {
     if (window.location.pathname !== "/") window.history.replaceState(null, "", "/");
     // Someone else signing in gets a fresh app, not the last person's open chat.
     if (kept !== null && kept.email !== who.email) setOpenId(null);
+    // Nor the last person's watched videos (spec #1754).
+    void keepSavedVideosFor(who.email);
     setKept(who);
     setAccount(who);
   }

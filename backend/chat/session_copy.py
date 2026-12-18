@@ -120,6 +120,11 @@ IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
         (("conversation", "*", "summary_id"), ProducerSummary),
         (("conversation", "*", "system_note_id"), SystemNote),
     ],
+    (ProducerSummary, "compaction_input"): [
+        (("handoff", "conversation", "*", "summary_id"), ProducerSummary),
+        (("handoff", "conversation", "*", "system_note_id"), SystemNote),
+        (("handoff", "conversation", "*", "scene_step_id"), SceneStep),
+    ],
     (ProducerSummary, "cut_source"): _SUMMARY_SOURCE,
     (ProducerSummary, "end_source"): _SUMMARY_SOURCE,
     (PictureLeft, "source"): _SUMMARY_SOURCE,
@@ -155,6 +160,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (Message, "send_now_cut"),
     # The first Ideas card's words as they were being written: words only.
     (Session, "ideas_card_words"),
+    (Session, "gpt_producer_settings"),
     (ToolCall, "pictures"),
     # Reasoning keeps opaque provider IDs, like the model call that returned it.
     (ToolCall, "reasoning_items"),

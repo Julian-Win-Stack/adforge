@@ -1,12 +1,16 @@
 import base64
+import hashlib
 import io
 import json
 import logging
 import math
+import re
 from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from typing import Any, cast
 
+import httpx2
+import jiter
 import openai
 import PIL.Image
 from django.conf import settings
@@ -14,11 +18,13 @@ from openai.lib._pydantic import to_strict_json_schema
 from openai.types import ImagesResponse
 from openai.types.responses import (
     FunctionToolParam,
+    Response,
     ResponseFunctionCallOutputItemListParam,
     ResponseInputImageContentParam,
     ResponseInputImageParam,
     ResponseInputMessageContentListParam,
     ResponseInputParam,
+    ResponseStreamEvent,
 )
 from pydantic import BaseModel
 
@@ -26,9 +32,13 @@ from adforge.retry import OutsideServiceDown, retry_after
 
 from . import catalog
 from .types import (
+    OPENAI_COMPACTION,
     AnswerBrokeItsRules,
     AnswerTookTooLong,
     BlockedBySafetyFilter,
+    CompactionRefused,
+    CompactionReply,
+    GptProducerSettings,
     LoadedImage,
     ModelReply,
     ModelRequest,
@@ -41,6 +51,7 @@ from .types import (
     Shown,
     StepFinished,
     Summary,
+    ToolInputSoFar,
     ToolRequest,
     ToolSpec,
     ToolUse,
@@ -200,57 +211,59 @@ class OpenAIProvider:
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
-        items = _conversation(request)
+        cache_ends: list[_CacheEnd] | None = (
+            [] if request.purpose == "produce" and settings.GPT_PRODUCER_CACHE_MARKS else None
+        )
+        items = _conversation(request, cache_ends=cache_ends)
+        cache_end = _mark_conversation(cache_ends, request.previous_cache_end) if cache_ends else ""
         options = _reasoning()
         if request.purpose == "produce":
             options.update(store=False, include=["reasoning.encrypted_content"])
+            kept = _gpt_settings_body(request.gpt_settings)
+            if kept_reasoning := kept.pop("reasoning", None):
+                options.setdefault("reasoning", {}).update(kept_reasoning)
+            if kept:
+                # The Responses API accepts image options. This SDK has no named argument yet.
+                options["extra_body"] = kept
         create = partial(
-            self._text_client(on_openai, request.model).responses.with_raw_response.create,
+            _turn_response,
+            self._text_client(on_openai, request.model),
+            request,
             model=request.model,
             instructions=request.instructions,
             tools=[_tool(spec) for spec in request.tools],
             **options,
         )
         try:
-            try:
-                raw = create(input=items)
-            except openai.BadRequestError as error:
-                saved = [each for each in items if each.get("type") == "reasoning"]
-                detail = _bad_request_detail(error)
-                ids = [id_ for each in saved if isinstance(id_ := each.get("id"), str)]
-                if not saved or not _refused_reasoning(error.code, detail, ids):
-                    raise
-                for each in saved:
-                    if isinstance(secret := each.get("encrypted_content"), str) and secret:
-                        detail = detail.replace(secret, "[encrypted reasoning]")
-                dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
-                logger.warning("%s", dropped)
-                if request.on_reasoning_dropped is not None:
-                    request.on_reasoning_dropped(dropped)
-                raw = create(input=[each for each in items if each.get("type") != "reasoning"])
+            answer, read_response = _ask_with_encrypted_recovery(request, on_openai, items, create)
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
             raise _blocked_or(error) from error
         # Read what we were billed before reading the answer, which can fail after billing.
-        answer = json.loads(raw.text)
         usage = answer.get("usage") or {}
         input_tokens = int(usage.get("input_tokens") or 0)
         output_tokens = int(usage.get("output_tokens") or 0)
-        # TEST ONLY: keep cache reads and writes so the Astra test's cost is real.
-        turn_details = usage.get("input_tokens_details") or {}
-        turn_cached = int(turn_details.get("cached_tokens") or 0)
-        turn_written = int(turn_details.get("cache_write_tokens") or 0)
-        _raise_if_filtered(answer, request.model, request.purpose, input_tokens, output_tokens)
+        details = (usage.get("input_tokens_details") or {}) if request.purpose == "produce" else {}
+        cached = int(details.get("cached_tokens") or 0)
+        written = int(details.get("cache_write_tokens") or 0)
+        if request.on_gpt_settings is not None:
+            request.on_gpt_settings(_reported_gpt_settings(answer))
+        _raise_if_filtered(
+            answer, request.model, request.purpose, input_tokens, output_tokens, cache_end=cache_end
+        )
 
         def unusable(why: str) -> UnusableReply:
             return UnusableReply(
                 f"{request.model}'s turn for {request.purpose} can't be used: {why}",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_tokens=cached,
+                cache_write_tokens=written,
+                cache_end=cache_end,
             )
 
-        response = raw.parse()
+        response = read_response() if callable(read_response) else read_response
         if response.status != "completed":
             details = response.incomplete_details
             raise unusable(f"it stopped before the end ({details.reason if details else '?'})")
@@ -294,9 +307,57 @@ class OpenAIProvider:
             ),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cached_tokens=cached,
+            cache_write_tokens=written,
             reasoning="\n\n".join(reasoning),
-            cached_tokens=turn_cached,
-            cache_write_tokens=turn_written,
+            cache_end=cache_end,
+        )
+
+    def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply:
+        cache_ends: list[_CacheEnd] | None = [] if settings.GPT_PRODUCER_CACHE_MARKS else None
+        items = _conversation(request, cache_ends=cache_ends)
+        # The compact endpoint is stateless. Its raw output can retain input messages
+        # that are not described by the SDK's output item union.
+        ask = partial(
+            self._text_client(on_openai, request.model).responses.with_raw_response.compact,
+            model=request.model,
+            instructions=request.instructions,
+            extra_body=_gpt_settings_body(request.gpt_settings) or None,
+        )
+        try:
+            raw = _ask_with_encrypted_recovery(request, on_openai, items, ask)
+        except _WORTH_RETRYING as error:
+            raise _down_or_out_of_money(error) from error
+        except openai.BadRequestError as error:
+            raise _blocked_or(error) from error
+        except openai.APIError as error:
+            raise ModelRequestFailed(str(error)) from error
+
+        answer = json.loads(raw.text)
+        usage = answer.get("usage") or {}
+        details = usage.get("input_tokens_details") or {}
+        input_tokens = int(usage.get("input_tokens") or 0)
+        output_tokens = int(usage.get("output_tokens") or 0)
+        cached_tokens = int(details.get("cached_tokens") or 0)
+        cache_write_tokens = int(details.get("cache_write_tokens") or 0)
+        output = answer.get("output")
+        if (
+            not isinstance(output, list)
+            or not all(isinstance(item, dict) for item in output)
+            or not any(
+                item.get("type") == "compaction" and item.get("encrypted_content")
+                for item in output
+            )
+        ):
+            raise UnusableReply(
+                f"{request.model} returned no sealed summary",
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                cache_write_tokens=cache_write_tokens,
+            )
+        return CompactionReply(
+            output, input_tokens, output_tokens, cached_tokens, cache_write_tokens
         )
 
     def draw(
@@ -362,6 +423,94 @@ class OpenAIProvider:
         if self._pictures_client is None:
             raise NotSetUp("Pictures are drawn on OpenAI's own API, and OPENAI_API_KEY is not set")
         return self._pictures_client, model
+
+
+def _turn_response(
+    client: openai.OpenAI, request: TurnRequest, **options: Any
+) -> tuple[dict[str, Any], Response | Callable[[], Response]]:
+    if request.purpose != "produce":
+        raw = client.responses.with_raw_response.create(**options)
+        return json.loads(raw.text), raw.parse
+
+    tell = request.on_tool_input if settings.LIVE_CARD_WORDS else None
+    inputs = _InputsAsWritten(tell) if tell is not None else None
+    # The client's HTTP read timeout applies to a wait for the next bytes. Leaving the
+    # response open lets an active turn run longer than ANSWER_SECONDS in total.
+    with client.responses.create(stream=True, **options) as stream:
+        try:
+            for event in stream:
+                if not isinstance(getattr(event, "type", None), str):
+                    raise ValueError("The stream event has no type")
+                if event.type in ("response.completed", "response.incomplete", "response.failed"):
+                    response = getattr(event, "response", None)
+                    if not isinstance(response, Response):
+                        raise ValueError("The last stream event has no response")
+                    if response.status == "completed" and not isinstance(
+                        getattr(response, "output", None), list
+                    ):
+                        raise ValueError("The completed stream response has no output")
+                    return response.model_dump(), response
+                if event.type == "error":
+                    raise _stream_error(request.model, stream.response, event.model_dump())
+                if inputs is not None:
+                    inputs.read(event)
+        except (openai.BadRequestError, *_WORTH_RETRYING):
+            raise
+        except openai.APIError as error:
+            # The SDK raises before yielding when the event puts its details under "error".
+            body = error.body if isinstance(error.body, dict) else {}
+            raise _stream_error(request.model, stream.response, body) from error
+        except ValueError as error:
+            raise OutsideServiceDown(f"{request.model}'s stream could not be read") from error
+    raise OutsideServiceDown(f"{request.model}'s stream ended without a final response")
+
+
+def _stream_error(model: str, response: httpx2.Response, body: dict[str, Any]) -> Exception:
+    """Route in-stream refusals as the corresponding errors at the start of an HTTP call."""
+    code = body.get("code")
+    code = code if isinstance(code, str) else None
+    kind = body.get("type")
+    kind = kind if isinstance(kind, str) else None
+    message = body.get("message")
+    message = message if isinstance(message, str) else "The service refused the streamed turn"
+    if code in _OUT_OF_MONEY_CODES or kind in _OUT_OF_MONEY_CODES or code == "rate_limit_exceeded":
+        return openai.RateLimitError(message, response=response, body=body)
+    if (
+        code in _BLOCKED_CODES
+        or code in {"invalid_encrypted_content", "invalid_request_error"}
+        or kind == "invalid_request_error"
+    ):
+        return openai.BadRequestError(message, response=response, body=body)
+    return OutsideServiceDown(f"{model}'s stream failed ({code or kind or 'unknown error'})")
+
+
+class _InputsAsWritten:
+    def __init__(self, tell: Callable[[ToolInputSoFar], None]) -> None:
+        self._tell = tell
+        self._calls: dict[int, tuple[str, str]] = {}
+
+    def read(self, event: ResponseStreamEvent) -> None:
+        try:
+            if event.type == "response.output_item.added" and event.item.type == "function_call":
+                self._calls[event.output_index] = (event.item.name, event.item.arguments)
+            elif event.type == "response.function_call_arguments.delta":
+                if (call := self._calls.get(event.output_index)) is not None:
+                    name, written = call
+                    written += event.delta
+                    self._calls[event.output_index] = (name, written)
+                    self._tell_so_far(name, written, ended=False)
+            elif event.type == "response.function_call_arguments.done":
+                if (call := self._calls.pop(event.output_index, None)) is not None:
+                    self._tell_so_far(call[0], event.arguments, ended=True)
+        except Exception:
+            logger.warning("Couldn't tell a tool call's input as it arrived", exc_info=True)
+
+    def _tell_so_far(self, tool: str, written: str, *, ended: bool) -> None:
+        arguments = (
+            jiter.from_json(written.encode(), partial_mode="trailing-strings") if written else {}
+        )
+        if isinstance(arguments, dict):
+            self._tell(ToolInputSoFar(tool, arguments, ended=ended))
 
 
 def _asked(ask: Callable[[], ImagesResponse]) -> ImagesResponse:
@@ -461,9 +610,9 @@ def _data_url(image: LoadedImage) -> str:
 
 
 def _message_content(
-    text: str, pictures: Sequence[Shown], images: Iterator[LoadedImage]
+    text: str, pictures: Sequence[Shown], images: Iterator[LoadedImage], *, as_blocks: bool
 ) -> str | ResponseInputMessageContentListParam:
-    if not pictures:
+    if not pictures and not as_blocks:
         return text
     content: ResponseInputMessageContentListParam = [{"type": "input_text", "text": text}]
     for picture in pictures:
@@ -473,7 +622,12 @@ def _message_content(
     return content
 
 
-def _conversation(request: TurnRequest) -> ResponseInputParam:
+type _CacheEnd = tuple[str | None, dict[str, Any]]
+
+
+def _conversation(
+    request: TurnRequest, *, cache_ends: list[_CacheEnd] | None = None
+) -> ResponseInputParam:
     """The agent's conversation as OpenAI takes it: each tool it called is the call, then
     what the tool handed back, paired by the call's id: its words, then each picture after
     its label. What the system tells it, such as that background work finished, comes from
@@ -483,62 +637,130 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
     items: ResponseInputParam = []
     for each in request.handoff.conversation:
         if isinstance(each, Summary):
-            raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
-        if isinstance(each, Said):
+            if each.block.get("type") != OPENAI_COMPACTION:
+                raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
+            items.extend(cast(ResponseInputParam, each.block["items"]))
+            continue
+        items.extend(_conversation_items(each, images, as_blocks=cache_ends is not None))
+        if cache_ends is not None:
+            cache_ends.append((each.source_id, cast(dict[str, Any], items[-1])))
+    return items
+
+
+def _conversation_items(
+    each: Said | StepFinished | ToolUse, images: Iterator[LoadedImage], *, as_blocks: bool
+) -> ResponseInputParam:
+    if isinstance(each, Said):
+        return [
+            {
+                "role": "user" if each.by == "user" else "assistant",
+                "content": _message_content(each.text, each.pictures, images, as_blocks=as_blocks),
+            }
+        ]
+    if isinstance(each, StepFinished):
+        # The model takes no picture from the developer (gpt-6.2-sol: "Supported values
+        # are: 'input_text' and 'encrypted_content'"), so the pictures follow as the user's.
+        items: ResponseInputParam = [
+            {
+                "role": "developer",
+                "content": _message_content(each.text, (), images, as_blocks=as_blocks),
+            }
+        ]
+        if each.pictures:
             items.append(
                 {
-                    "role": "user" if each.by == "user" else "assistant",
-                    "content": _message_content(each.text, each.pictures, images),
+                    "role": "user",
+                    "content": _message_content(
+                        "The pictures that go with the system note above:",
+                        each.pictures,
+                        images,
+                        as_blocks=as_blocks,
+                    ),
                 }
             )
-            continue
-        if isinstance(each, StepFinished):
-            # The model takes no picture from the developer (gpt-6.2-sol: "Supported values
-            # are: 'input_text' and 'encrypted_content'"), so the pictures follow as the user's.
-            items.append({"role": "developer", "content": each.text})
-            if each.pictures:
-                items.append(
-                    {
-                        "role": "user",
-                        "content": _message_content(
-                            "The pictures that go with the system note above:",
-                            each.pictures,
-                            images,
-                        ),
-                    }
-                )
-            continue
-        # Keep the reasoning items together before the turn's first function call.
-        if isinstance(each, ToolUse) and each.reasoning:
-            replayable = [
-                item
-                for item in each.reasoning
-                if isinstance(content := item.get("encrypted_content"), str) and content.strip()
-            ]
-            items.extend(cast(ResponseInputParam, replayable))
-        items.append(
-            {
-                "type": "function_call",
-                "call_id": each.call_id,
-                "name": each.tool,
-                "arguments": json.dumps(each.arguments),
-            }
-        )
-        output: str | ResponseFunctionCallOutputItemListParam = each.result
-        if each.pictures:
-            output = [{"type": "input_text", "text": each.result}]
-            for picture in each.pictures:
-                image = next(images)
-                assert (image.label, image.key) == (picture.label, picture.key)
-                output += [{"type": "input_text", "text": image.label}, _output_image(image)]
-        items.append({"type": "function_call_output", "call_id": each.call_id, "output": output})
-    return items
+        return items
+    # Keep the reasoning items together before the turn's first function call.
+    replayable = [
+        item
+        for item in each.reasoning
+        if isinstance(content := item.get("encrypted_content"), str) and content.strip()
+    ]
+    output: str | ResponseFunctionCallOutputItemListParam = each.result
+    if each.pictures or as_blocks:
+        output = [{"type": "input_text", "text": each.result}]
+        for picture in each.pictures:
+            image = next(images)
+            assert (image.label, image.key) == (picture.label, picture.key)
+            output += [{"type": "input_text", "text": image.label}, _output_image(image)]
+    return [
+        *cast(ResponseInputParam, replayable),
+        {
+            "type": "function_call",
+            "call_id": each.call_id,
+            "name": each.tool,
+            "arguments": json.dumps(each.arguments),
+        },
+        {"type": "function_call_output", "call_id": each.call_id, "output": output},
+    ]
+
+
+def _mark_conversation(ends: list[_CacheEnd], previous: str) -> str:
+    current = _cache_point(*ends[-1])
+    if previous and previous != current:
+        previous_source, _, _ = previous.rpartition(":")
+        matches = [
+            item
+            for source, item in ends[:-1]
+            if (source or "") == previous_source and _cache_point(source, item) == previous
+        ]
+        if len(matches) == 1:
+            _mark_end(matches[0])
+    _mark_end(ends[-1][1])
+    return current
+
+
+def _cache_point(source: str | None, item: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
+    return f"{source or ''}:{digest}"
+
+
+def _mark_end(item: dict[str, Any]) -> None:
+    blocks = item["output"] if item.get("type") == "function_call_output" else item["content"]
+    blocks[-1]["prompt_cache_breakpoint"] = {"mode": "explicit"}
 
 
 def _reasoning() -> dict[str, Any]:
     """The summary of its reasoning an agent's model is asked for, as settings say."""
     summary = settings.OPENAI_REASONING_SUMMARY
     return {"reasoning": {"summary": summary}} if summary else {}
+
+
+def _gpt_settings_body(kept: GptProducerSettings) -> dict[str, dict[str, str]]:
+    body = {}
+    if effort := kept.get("reasoning_effort"):
+        body["reasoning"] = {"effort": effort}
+    if compression := kept.get("context_compression"):
+        body["image"] = {"context_compression": compression}
+    return body
+
+
+def _reported_gpt_settings(answer: dict[str, Any]) -> GptProducerSettings:
+    reported: GptProducerSettings = {}
+    reasoning = answer.get("reasoning")
+    if (
+        isinstance(reasoning, dict)
+        and isinstance(effort := reasoning.get("effort"), str)
+        and effort
+    ):
+        reported["reasoning_effort"] = effort
+    image = answer.get("image")
+    if (
+        isinstance(image, dict)
+        and isinstance(pack := image.get("context_compression"), str)
+        and pack
+    ):
+        reported["context_compression"] = pack
+    return reported
 
 
 def _tool(spec: ToolSpec) -> FunctionToolParam:
@@ -550,6 +772,94 @@ def _tool(spec: ToolSpec) -> FunctionToolParam:
         "parameters": to_strict_json_schema(spec.arguments),
         "strict": True,
     }
+
+
+def _ask_with_encrypted_recovery[Reply](
+    request: TurnRequest,
+    on_openai: bool,
+    items: ResponseInputParam,
+    ask: Callable[..., Reply],
+) -> Reply:
+    """Try without rejected reasoning, or let the gateway replace a foreign summary."""
+    summary = next(
+        (item for item in request.handoff.conversation if isinstance(item, Summary)), None
+    )
+    retained = len(summary.block["items"]) if summary is not None else 0
+    prefix, live = items[:retained], items[retained:]
+    reasoning = [item for item in live if item.get("type") == "reasoning"]
+    ids = [id_ for item in reasoning if isinstance(id_ := item.get("id"), str)]
+    service = "azure-openai" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
+    foreign = summary is not None and summary.block.get("service") != service
+    dropped = False
+    sent = items
+    while True:
+        try:
+            return ask(input=sent)
+        except openai.BadRequestError as error:
+            detail = _bad_request_detail(error)
+            named_live = not dropped and _mentions_encrypted_item(
+                error, detail, live, offset=retained, kind="reasoning"
+            )
+            if error.code == "invalid_encrypted_content" and foreign and not named_live:
+                raise CompactionRefused(
+                    f"{service} rejected the Producer's sealed summary", reasoning_dropped=dropped
+                ) from None
+
+            named_prefix = _mentions_encrypted_item(error, detail, prefix)
+            if (
+                reasoning
+                and not dropped
+                and (named_live or not named_prefix)
+                and _refused_reasoning(error.code, detail, ids)
+            ):
+                safe = _redact_encrypted(detail, prefix)
+                safe = _redact_encrypted(safe, reasoning, placeholder="[encrypted reasoning]")
+                message = f"REASONING_DROPPED for {request.purpose} on {request.model}: {safe}"
+                logger.warning("%s", message)
+                if request.on_reasoning_dropped is not None:
+                    request.on_reasoning_dropped(message)
+                sent = [*prefix, *(item for item in live if item.get("type") != "reasoning")]
+                dropped = True
+                continue
+
+            safe = _redact_encrypted(str(error), prefix)
+            if safe != str(error):
+                if error.code in _BLOCKED_CODES:
+                    raise _blocked_or(error, message=safe) from None
+                raise ModelRequestFailed(safe) from None
+            raise
+
+
+def _mentions_encrypted_item(
+    error: openai.BadRequestError,
+    detail: str,
+    items: ResponseInputParam,
+    *,
+    offset: int = 0,
+    kind: str | None = None,
+) -> bool:
+    param = re.match(r"input(?:\[(\d+)\]|\.(\d+))(?:[.\[]|$)", error.param or "")
+    named = int(param.group(1) or param.group(2)) if param else None
+    for index, item in enumerate(items, offset):
+        secret = item.get("encrypted_content")
+        if (kind is not None and item.get("type") != kind) or not isinstance(secret, str):
+            continue
+        if named == index or (secret and secret in detail):
+            return True
+        if isinstance(item_id := item.get("id"), str) and re.search(
+            rf"(?<![\w-]){re.escape(item_id)}(?![\w-])", detail
+        ):
+            return True
+    return False
+
+
+def _redact_encrypted(
+    detail: str, items: ResponseInputParam, *, placeholder: str = "[encrypted content]"
+) -> str:
+    for item in items:
+        if isinstance(secret := item.get("encrypted_content"), str) and secret:
+            detail = detail.replace(secret, placeholder)
+    return detail
 
 
 def _bad_request_detail(error: openai.BadRequestError) -> str:
@@ -573,18 +883,24 @@ def _refused_reasoning(code: str | None, message: str, ids: Sequence[str]) -> bo
     )
 
 
-def _blocked_or(error: openai.BadRequestError) -> Exception:
+def _blocked_or(error: openai.BadRequestError, *, message: str | None = None) -> Exception:
     """The safety filter's refusal as such, or the request's own error. OpenAI's picture
     filter says which it refused: what it was sent, or the picture once drawn ("output")."""
     if error.code not in _BLOCKED_CODES:
         return error
     details = error.body.get("moderation_details") if isinstance(error.body, dict) else None
     stage = details.get("moderation_stage") if isinstance(details, dict) else None
-    return BlockedBySafetyFilter(str(error), of_what_was_made=stage == "output")
+    return BlockedBySafetyFilter(message or str(error), of_what_was_made=stage == "output")
 
 
 def _raise_if_filtered(
-    answer: dict[str, Any], model: str, purpose: str, input_tokens: int, output_tokens: int
+    answer: dict[str, Any],
+    model: str,
+    purpose: str,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cache_end: str = "",
 ) -> None:
     """Raise the safety filter's refusal of what the model wrote, billed as it was, when the
     filter stopped the `answer` before the end."""
@@ -599,4 +915,5 @@ def _raise_if_filtered(
             output_tokens=output_tokens,
             cached_tokens=int(tokens.get("cached_tokens") or 0),
             cache_write_tokens=int(tokens.get("cache_write_tokens") or 0),
+            cache_end=cache_end,
         )

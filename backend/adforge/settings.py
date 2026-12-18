@@ -7,6 +7,9 @@ import dj_database_url
 import django_stubs_ext
 from celery.schedules import crontab
 
+from gateway.catalog import PRODUCER_MODEL as DEFAULT_PRODUCER_MODEL
+from gateway.catalog import PRODUCER_MODELS
+
 # Lets admin and other Django classes take type parameters at runtime, for mypy.
 django_stubs_ext.monkeypatch()
 
@@ -225,9 +228,8 @@ GRAPHIC_CUTS = os.environ.get("GRAPHIC_CUTS", "1").strip() != "0"
 # with no FAL_KEY, the plain paste is kept and nothing is said.
 RELIGHT = os.environ.get("RELIGHT", "1").strip() != "0"
 
-# While the first Ideas card is written, the page shows its words as Claude writes them
-# (spec #1567): the card tool asks Claude to stream its input, and the words are saved as they
-# come. LIVE_CARD_WORDS=0 turns both off; the page then waits for the whole card.
+# The page shows the first Ideas card's words as the Producer writes them
+# (specs #1567 and #1817). LIVE_CARD_WORDS=0 makes the page wait for the finished card.
 LIVE_CARD_WORDS = os.environ.get("LIVE_CARD_WORDS", "1").strip() != "0"
 
 # The sharpening model that enlarges a small shop photo before a close frame is cut from it
@@ -240,6 +242,18 @@ CUT_OUT_WEIGHTS = os.environ.get("CUT_OUT_WEIGHTS", "/opt/models/birefnet-genera
 
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0
+
+
+def producer_model_from_env(environ: Mapping[str, str]) -> str:
+    model = environ.get("PRODUCER_MODEL", DEFAULT_PRODUCER_MODEL)
+    if model not in PRODUCER_MODELS:
+        accepted = ", ".join(PRODUCER_MODELS)
+        raise ValueError(f"Unknown PRODUCER_MODEL {model!r}. Choose one of: {accepted}.")
+    return model
+
+
+PRODUCER_MODEL = producer_model_from_env(os.environ)
+GPT_PRODUCER_CACHE_MARKS = os.environ.get("GPT_PRODUCER_CACHE_MARKS", "0").strip() == "1"
 PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECONDS", "240"))
 PRODUCER_SUMMARY_MIN_INPUT_TOKENS = int(
     os.environ.get("PRODUCER_SUMMARY_MIN_INPUT_TOKENS", "200000")
@@ -259,6 +273,10 @@ PRODUCER_PICTURES_CURRENT_MB = float(os.environ.get("PRODUCER_PICTURES_CURRENT_M
 PRODUCER_PICTURES_LEAVE_ORDER = os.environ.get("PRODUCER_PICTURES_LEAVE_ORDER", "groups")
 # The last net: the most megabytes one whole Producer request may take there.
 PRODUCER_REQUEST_MOST_MB = float(os.environ.get("PRODUCER_REQUEST_MOST_MB", "30"))
+# GPT Producer turns use picture counts. Azure accepts at most 50 pictures per request.
+PRODUCER_PICTURES_MOST_COUNT = min(50, int(os.environ.get("PRODUCER_PICTURES_MOST_COUNT", "50")))
+PRODUCER_PICTURES_LEFT_COUNT = int(os.environ.get("PRODUCER_PICTURES_LEFT_COUNT", "25"))
+PRODUCER_PICTURES_CURRENT_COUNT = int(os.environ.get("PRODUCER_PICTURES_CURRENT_COUNT", "35"))
 # How often a producer waiting on its model call looks whether the shop owner cut the turn
 # (agents/cut.py). Pause stops the wait within this many seconds.
 CUT_POLL_SECONDS = 0.5
@@ -380,6 +398,8 @@ AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)
 # Text uses that same Azure account only when both settings are present. Keep the route
 # explicit: local test servers and optional OpenAI base URLs aren't Azure deployments.
 OPENAI_TEXT_ON_AZURE = bool(AZURE_PICTURES_KEY and AZURE_PICTURES_BASE_URL)
+# A GPT Producer can keep working on OpenAI's own API after three failed Azure attempts.
+OPENAI_FALLBACK_TO_DIRECT = os.environ.get("OPENAI_FALLBACK_TO_DIRECT", "1").strip() != "0"
 AZURE_SECOND_KEY, AZURE_SECOND_BASE_URL, AZURE_SECOND_MODELS = second_azure_account(os.environ)
 # The name of the picture model's deployment on Azure. Empty means the deployment has the
 # model's own name, as Azure's copies of the other models do.
