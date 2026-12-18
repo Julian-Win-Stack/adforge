@@ -17,6 +17,7 @@ from jobs import (
     library,
     library_items,
     notices,
+    photo_polish,
     photo_quality,
     product_edges,
     real_photo,
@@ -143,6 +144,8 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = library_photo = self.photo(scene)
+        if refused := self._too_few_to_polish(call, scene, original):
+            return refused
         if refused := self._paints_beside_a_cut(scene, original):
             return refused
         if self.method == "draw_around":
@@ -198,6 +201,45 @@ class UseShopPhoto(AdTool, PhotoFit):
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal
+
+    def _too_few_to_polish(
+        self, call: ToolCall, scene: Scene, original: library.LibraryEntry
+    ) -> Refused | None:
+        """Spec #1806 Piece 20, a refusal (truth group: the polish would make the product up):
+        a photo that failed the on-screen check and whose product is under the polish line is
+        not kept as the shot, unless the owner asked for it in their own words (then it is
+        kept unpolished)."""
+        if self.real_product_in_scene or self.method not in ("crop", "extend", "draw_around"):
+            return None
+        if self.method != "draw_around" and new_place_photo.is_new_place(original, scene, False):
+            return None
+        pixels = photo_polish.too_few(scene.job, original)
+        if pixels is None:
+            return None
+        if shop_photo_detail.owner_asked_for_shot(
+            call, scene, self.library_item, self.owner_photo_quote
+        ):
+            return None
+        other = ""
+        measurement = photo_quality.measure_file(scene.job, original.file)
+        if measurement is not None:
+            # Another photo, never this one with another fit: its detail is not the problem.
+            x, y = self.focus()
+            other = shop_photo_detail.alternative(scene, original, measurement, None, x, y)
+        line = photo_polish.REFUSED.format(
+            number=original.number,
+            reason=photo_polish.reason(original),
+            pixels=round(pixels),
+            other=other,
+        )
+        notices.post_notice(
+            scene.job,
+            notices.POLISH_TOO_FEW_PIXELS_REFUSED,
+            f"Scene {scene.number}: {line}",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
+        return Refused(line)
 
     def _paints_beside_a_cut(self, scene: Scene, original: library.LibraryEntry) -> Refused | None:
         """Spec #1806 Piece 13, a refusal (truth group: the ad would show a made-up product as

@@ -29,6 +29,7 @@ from jobs import (
     library_items,
     notices,
     owner_parts,
+    photo_polish,
     product_edges,
     real_pictures,
     scene_pictures,
@@ -549,6 +550,11 @@ def around_picture(
     width = real_pictures.real_width(scene.job, item)
     if width is not None and width < real_pictures.detail_line():
         return None, f"under the {real_pictures.detail_line()} pixel detail line"
+    if (pixels := photo_polish.too_few(scene.job, item)) is not None:
+        return None, (
+            f"it failed the on-screen check ({photo_polish.reason(item)}) and its product is "
+            f"only {round(pixels)} real pixels across, too few to polish"
+        )
     if frame_words.not_real(item):
         return None, "it has burned-in words code can't take off"
     mark = product_edges.mark(scene.job, item)
@@ -1004,7 +1010,34 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
         or scene.owner_video is not None
     ):
         return answer
+    polished = polished_not_filmed(scene.job)
+    if polished:
+        answer = f"{answer}\n\n{polished}"
     return f"{answer}\n\n{BEFORE_FILM_FACT}"
+
+
+def polished_not_filmed(job: Job) -> str:
+    """One line for each scene whose newest starting picture code polished (spec #1806
+    Piece 20) and that has no clip made since: told right before the film request."""
+    lines = []
+    for scene in job.scenes.order_by("number"):
+        newest = (
+            scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
+            .exclude(file="")
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        if newest is None:
+            continue
+        number = ((newest.sent or {}).get("form") or {}).get("polished_from")
+        if number is None:
+            continue
+        if scene.produced.filter(
+            kind=ProducedItem.Kind.CLIP, created_at__gte=newest.created_at
+        ).exists():
+            continue
+        lines.append(photo_polish.SCENE_POLISHED.format(scene=scene.number, number=number))
+    return "\n".join(lines)
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

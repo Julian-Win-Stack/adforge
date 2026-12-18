@@ -395,6 +395,11 @@ WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
 ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
 # A real picture that failed the on-screen check started a shot (counted in the round).
 ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failure=False)
+# Spec #1806 Piece 20: a real picture kept as the shot that failed the on-screen check was
+# polished (counted in the round), or the polish could not be made.
+PHOTO_POLISHED = _developer("photo_polished", failure=False)
+POLISH_NOT_MADE = _developer("polish_not_made")
+POLISH_TOO_FEW_PIXELS_REFUSED = _developer("polish_too_few_pixels_refused", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

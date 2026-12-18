@@ -13,6 +13,7 @@ from . import (
     frame_words,
     library_items,
     on_screen_check,
+    photo_polish,
     photo_quality,
     product_edges,
     product_options,
@@ -103,6 +104,7 @@ def _line(job: Job, item: LibraryEntry, ad_colour_word: str, mark: product_edges
     if item.on_screen == on_screen_check.FAILS:
         reason = item.on_screen_note.strip().rstrip(".")
         said.append(f"The on-screen check said: {reason}.")
+        said.append(photo_polish.list_line(job, item))
     return " ".join(said)
 
 
@@ -213,4 +215,9 @@ def _not_kept_why(job: Job, item: LibraryEntry | None) -> str:
     width = real_width(job, item)
     if width is not None and width < detail_line():
         return f"under the {detail_line()} pixel detail line"
+    if (pixels := photo_polish.too_few(job, item)) is not None:
+        return (
+            f"it failed the on-screen check ({photo_polish.reason(item)}) and its product is "
+            f"only {round(pixels)} real pixels across, too few to polish"
+        )
     return ""

@@ -26,6 +26,7 @@ from jobs import (
     library,
     library_items,
     notices,
+    photo_polish,
     photo_quality,
     real_photo,
     sharpen,
@@ -359,6 +360,9 @@ class PhotoFit(BaseModel):
                 Message.Level.PROBLEM,
                 scene=scene.number,
             )
+        # Spec #1806 Piece 20: a kept photo that failed the on-screen check is polished
+        # before its check; the unpolished fitted picture stays on the record.
+        picture, polished_line = self._polished(step, original, fitted.file)
         photos = [
             SelectedPhoto(
                 file=original.file,
@@ -370,7 +374,7 @@ class PhotoFit(BaseModel):
         colour = cut_and_send.planned_colour(scene)
         ruling = check(
             scene.job,
-            fitted.file,
+            picture,
             photos,
             scene_step=step,
             colour=colour,
@@ -381,9 +385,7 @@ class PhotoFit(BaseModel):
         # rule (#1646), when the finder finds it.
         ruling = {
             **ruling,
-            **small_in_frame.measured_real_product(
-                scene.job, fitted.file, original.file, scene.number
-            ),
+            **small_in_frame.measured_real_product(scene.job, picture, original.file, scene.number),
             # Spec #1806 Piece 13: a crop of a picture that cuts the product off holds the
             # shop's real product whether or not the finder finds it, and only a push in may
             # film it.
@@ -391,7 +393,7 @@ class PhotoFit(BaseModel):
         }
         return keep_picture(
             call,
-            fitted.file,
+            picture,
             prompt=fitted.prompt,
             ruling=ruling,
             photos=photos,
@@ -405,6 +407,7 @@ class PhotoFit(BaseModel):
                 "sharpened": sharpened,
                 **({"plain_sharpen": True} if plain else {}),
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
+                **self._polish_form(original, fitted.file, picture, polished_line),
             },
             previous_picture=current_picture(call),
             window=window,
@@ -412,8 +415,35 @@ class PhotoFit(BaseModel):
             code_changes=(
                 (((sharpen.PLAIN_SHARPENED if plain else SHARPENED),) if sharpened else ())
                 + ((words_line,) if words_line else ())
+                + ((polished_line,) if polished_line else ())
             ),
         )
+
+    def _polished(
+        self, step: SceneStep, original: library.LibraryEntry, fitted: str
+    ) -> tuple[str, str]:
+        """The picture to keep and the line the Producer reads (spec #1806 Piece 20): one
+        polish edit of `fitted` when `original` failed the on-screen check and its product
+        is not under the polish line; `fitted` and "" otherwise."""
+        job = step.scene.job
+        if not photo_polish.failed(original) or photo_polish.too_few(job, original) is not None:
+            return fitted, ""
+        with step_lines.showing(job, step_lines.MAKING_STARTING_PICTURE, scene_step=step):
+            return photo_polish.polish(job, fitted, original, step.scene.number)
+
+    @staticmethod
+    def _polish_form(
+        original: library.LibraryEntry, fitted: str, picture: str, line: str
+    ) -> dict[str, object]:
+        if not line:
+            return {}
+        if picture == fitted:
+            return {"polish_failed": True}
+        return {
+            "polished_from": original.number,
+            "unpolished_file": fitted,
+            "polish_reason": photo_polish.reason(original),
+        }
 
     def _in_new_place(
         self,
@@ -605,6 +635,7 @@ class PhotoFit(BaseModel):
                 raise PhotoFitRefused(
                     scene, f"Library item {number} can't start the scene because {error}."
                 ) from error
+        picture, polished_line = self._polished(step, original, made.file)
         told = [*lead, draw_around.place_fact(made, number)]
         if change is not None:
             told.append(
@@ -627,7 +658,7 @@ class PhotoFit(BaseModel):
         ]
         ruling = check(
             job,
-            made.file,
+            picture,
             photos,
             scene_step=step,
             colour=colour,
@@ -636,7 +667,7 @@ class PhotoFit(BaseModel):
         )
         kept = keep_picture(
             call,
-            made.file,
+            picture,
             prompt=made.prompt,
             ruling=ruling,
             photos=photos,
@@ -656,10 +687,11 @@ class PhotoFit(BaseModel):
                 "face_swap": "head" if faced is not None else None,
                 "laid_file": laid_file if faced is not None else None,
                 "by_default": by_default,
+                **self._polish_form(original, made.file, picture, polished_line),
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=(*told, *tail),
+            code_changes=(*told, *tail, *((polished_line,) if polished_line else ())),
         )
         return kept
