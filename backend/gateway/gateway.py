@@ -51,6 +51,7 @@ from .types import (
     ClipCollectHandoff,
     ClipCollector,
     ClipFailed,
+    GptProducerSettings,
     Handoff,
     Happened,
     Image,
@@ -390,6 +391,30 @@ def take_turn(
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"
     measure_cache = purpose == "produce" and (uses_file_ids or model.startswith("gpt-"))
+    gpt_producer = measure_cache and model.startswith("gpt-")
+    if gpt_producer and session.gpt_producer_settings is None:
+        session.refresh_from_db(fields=["gpt_producer_settings"])
+    request: TurnRequest
+
+    def keep_gpt_settings(reported: GptProducerSettings) -> None:
+        nonlocal request
+        # The first actual response fixes the settings even when it reported neither.
+        saved = (
+            type(session)
+            .objects.filter(pk=session.pk, gpt_producer_settings__isnull=True)
+            .update(gpt_producer_settings=reported)
+        )
+        if saved:
+            session.gpt_producer_settings = reported
+        else:
+            session.refresh_from_db(fields=["gpt_producer_settings"])
+        # A filtered response can cause another provider call within this same turn.
+        request = dataclasses.replace(
+            request,
+            gpt_settings=cast(GptProducerSettings, session.gpt_producer_settings or {}),
+            on_gpt_settings=None,
+        )
+
     request = TurnRequest(
         purpose=purpose,
         model=model,
@@ -401,6 +426,12 @@ def take_turn(
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=load_for_claude if uses_file_ids else None,
         on_tool_input=on_tool_input,
+        gpt_settings=cast(
+            GptProducerSettings, (session.gpt_producer_settings or {}) if gpt_producer else {}
+        ),
+        on_gpt_settings=(
+            keep_gpt_settings if gpt_producer and session.gpt_producer_settings is None else None
+        ),
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
         on_bedrock_failed=_may_go_direct(session, failed=True) if uses_file_ids else None,
@@ -418,13 +449,14 @@ def take_turn(
     previous = None
     if measure_cache:
         turns = ModelCall.objects.filter(session=session, purpose=purpose)
-        if not uses_file_ids:
-            turns = turns.filter(outcome=ModelCall.Outcome.SUCCEEDED)
-        previous = turns.last()
-        if previous is not None:
-            # A worker can stop before the provider returns a usable cache boundary.
+        last_attempt = previous = turns.last()
+        if last_attempt is not None:
+            if not uses_file_ids and last_attempt.outcome != ModelCall.Outcome.SUCCEEDED:
+                previous = turns.filter(outcome=ModelCall.Outcome.SUCCEEDED).last()
+            # A billed but unusable turn can set a cache boundary too. A request that
+            # failed before the provider answered leaves the older boundary in place.
             cache_end = (
-                previous.cache_end
+                last_attempt.cache_end
                 or turns.exclude(cache_end="").values_list("cache_end", flat=True).last()
             )
             if cache_end:
@@ -2075,7 +2107,11 @@ def _recorded[Result](
                         cache_write_tokens=error.cache_write_tokens,
                     )
                     usage = _producer_usage(
-                        purpose, billed[0], error.cached_tokens, error.cache_write_tokens, ""
+                        purpose,
+                        billed[0],
+                        error.cached_tokens,
+                        error.cache_write_tokens,
+                        error.cache_end,
                     )
                 else:
                     cost = catalog.cost_usd(model, *billed) if billed else None

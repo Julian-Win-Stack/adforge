@@ -22,6 +22,18 @@ removed old pictures, or a change of answering service accounts for a cold cache
 keeps its existing 270-second window. Astra's published context is 1,050,000 tokens, up
 to 922,000 of them input. [Astra model card](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
 
+The first GPT Producer response fixes the chat's reasoning effort and image context
+compression, even if the service stopped the answer. Later turns and retries send back
+the values the service reported, whichever service answers them. The chat leaves a setting
+to the service when the first response omitted it. [Ticket #1822](https://github.com/Julian-Win-Stack/adforge/issues/1822)
+
+`GPT_PRODUCER_CACHE_MARKS=1` adds an explicit mark to the end of each GPT Producer request
+and to the previous request's end when it still appears exactly once. It keeps automatic
+caching on and keeps content blocks in the same form as the marks move. The switch defaults
+to `0`. The measured Astra turns already read 99% from the cache on ordinary turns, so a
+real-chat comparison must match or improve those reads before a box enables the marks.
+[Prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)
+
 ## When Azure fails
 
 Julian approved an outage backup on Dec 17, 2026: “ok. i approve. but only if azure is down. and i want it to email to me”. After an initial attempt and retries after 5 and 20 seconds for connection errors, server errors, or retryable rate limits, a GPT Producer asks the same model on OpenAI's own API once. If it answers, the chat stays there while a scene step runs or a page video is being watched. Staff receive one email for the move. The next turn after that work ends tries Azure again. The outage backup requires `OPENAI_API_KEY` and can be disabled with `OPENAI_FALLBACK_TO_DIRECT=0`.

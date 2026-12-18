@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -33,6 +34,7 @@ from .types import (
     AnswerBrokeItsRules,
     AnswerTookTooLong,
     BlockedBySafetyFilter,
+    GptProducerSettings,
     LoadedImage,
     ModelReply,
     ModelRequest,
@@ -205,10 +207,20 @@ class OpenAIProvider:
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
-        items = _conversation(request)
+        cache_ends: list[_CacheEnd] | None = (
+            [] if request.purpose == "produce" and settings.GPT_PRODUCER_CACHE_MARKS else None
+        )
+        items = _conversation(request, cache_ends=cache_ends)
+        cache_end = _mark_conversation(cache_ends, request.previous_cache_end) if cache_ends else ""
         options = _reasoning()
         if request.purpose == "produce":
             options.update(store=False, include=["reasoning.encrypted_content"])
+            kept = _gpt_settings_body(request.gpt_settings)
+            if kept_reasoning := kept.pop("reasoning", None):
+                options.setdefault("reasoning", {}).update(kept_reasoning)
+            if kept:
+                # The Responses API accepts image options. This SDK has no named argument yet.
+                options["extra_body"] = kept
         create = partial(
             _turn_response,
             self._text_client(on_openai, request.model),
@@ -248,7 +260,11 @@ class OpenAIProvider:
         details = (usage.get("input_tokens_details") or {}) if request.purpose == "produce" else {}
         cached = int(details.get("cached_tokens") or 0)
         written = int(details.get("cache_write_tokens") or 0)
-        _raise_if_filtered(answer, request.model, request.purpose, input_tokens, output_tokens)
+        if request.on_gpt_settings is not None:
+            request.on_gpt_settings(_reported_gpt_settings(answer))
+        _raise_if_filtered(
+            answer, request.model, request.purpose, input_tokens, output_tokens, cache_end=cache_end
+        )
 
         def unusable(why: str) -> UnusableReply:
             return UnusableReply(
@@ -257,6 +273,7 @@ class OpenAIProvider:
                 output_tokens=output_tokens,
                 cached_tokens=cached,
                 cache_write_tokens=written,
+                cache_end=cache_end,
             )
 
         response = read_response() if callable(read_response) else read_response
@@ -306,6 +323,7 @@ class OpenAIProvider:
             cached_tokens=cached,
             cache_write_tokens=written,
             reasoning="\n\n".join(reasoning),
+            cache_end=cache_end,
         )
 
     def draw(
@@ -558,9 +576,9 @@ def _data_url(image: LoadedImage) -> str:
 
 
 def _message_content(
-    text: str, pictures: Sequence[Shown], images: Iterator[LoadedImage]
+    text: str, pictures: Sequence[Shown], images: Iterator[LoadedImage], *, as_blocks: bool
 ) -> str | ResponseInputMessageContentListParam:
-    if not pictures:
+    if not pictures and not as_blocks:
         return text
     content: ResponseInputMessageContentListParam = [{"type": "input_text", "text": text}]
     for picture in pictures:
@@ -570,7 +588,12 @@ def _message_content(
     return content
 
 
-def _conversation(request: TurnRequest) -> ResponseInputParam:
+type _CacheEnd = tuple[str | None, dict[str, Any]]
+
+
+def _conversation(
+    request: TurnRequest, *, cache_ends: list[_CacheEnd] | None = None
+) -> ResponseInputParam:
     """The agent's conversation as OpenAI takes it: each tool it called is the call, then
     what the tool handed back, paired by the call's id: its words, then each picture after
     its label. What the system tells it, such as that background work finished, comes from
@@ -581,61 +604,126 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
     for each in request.handoff.conversation:
         if isinstance(each, Summary):
             raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
-        if isinstance(each, Said):
+        items.extend(_conversation_items(each, images, as_blocks=cache_ends is not None))
+        if cache_ends is not None:
+            cache_ends.append((each.source_id, cast(dict[str, Any], items[-1])))
+    return items
+
+
+def _conversation_items(
+    each: Said | StepFinished | ToolUse, images: Iterator[LoadedImage], *, as_blocks: bool
+) -> ResponseInputParam:
+    if isinstance(each, Said):
+        return [
+            {
+                "role": "user" if each.by == "user" else "assistant",
+                "content": _message_content(each.text, each.pictures, images, as_blocks=as_blocks),
+            }
+        ]
+    if isinstance(each, StepFinished):
+        # The model takes no picture from the developer (gpt-6.2-sol: "Supported values
+        # are: 'input_text' and 'encrypted_content'"), so the pictures follow as the user's.
+        items: ResponseInputParam = [
+            {
+                "role": "developer",
+                "content": _message_content(each.text, (), images, as_blocks=as_blocks),
+            }
+        ]
+        if each.pictures:
             items.append(
                 {
-                    "role": "user" if each.by == "user" else "assistant",
-                    "content": _message_content(each.text, each.pictures, images),
+                    "role": "user",
+                    "content": _message_content(
+                        "The pictures that go with the system note above:",
+                        each.pictures,
+                        images,
+                        as_blocks=as_blocks,
+                    ),
                 }
             )
-            continue
-        if isinstance(each, StepFinished):
-            # The model takes no picture from the developer (gpt-6.2-sol: "Supported values
-            # are: 'input_text' and 'encrypted_content'"), so the pictures follow as the user's.
-            items.append({"role": "developer", "content": each.text})
-            if each.pictures:
-                items.append(
-                    {
-                        "role": "user",
-                        "content": _message_content(
-                            "The pictures that go with the system note above:",
-                            each.pictures,
-                            images,
-                        ),
-                    }
-                )
-            continue
-        # Keep the reasoning items together before the turn's first function call.
-        if isinstance(each, ToolUse) and each.reasoning:
-            replayable = [
-                item
-                for item in each.reasoning
-                if isinstance(content := item.get("encrypted_content"), str) and content.strip()
-            ]
-            items.extend(cast(ResponseInputParam, replayable))
-        items.append(
-            {
-                "type": "function_call",
-                "call_id": each.call_id,
-                "name": each.tool,
-                "arguments": json.dumps(each.arguments),
-            }
-        )
-        output: str | ResponseFunctionCallOutputItemListParam = each.result
-        if each.pictures:
-            output = [{"type": "input_text", "text": each.result}]
-            for picture in each.pictures:
-                image = next(images)
-                assert (image.label, image.key) == (picture.label, picture.key)
-                output += [{"type": "input_text", "text": image.label}, _output_image(image)]
-        items.append({"type": "function_call_output", "call_id": each.call_id, "output": output})
-    return items
+        return items
+    # Keep the reasoning items together before the turn's first function call.
+    replayable = [
+        item
+        for item in each.reasoning
+        if isinstance(content := item.get("encrypted_content"), str) and content.strip()
+    ]
+    output: str | ResponseFunctionCallOutputItemListParam = each.result
+    if each.pictures or as_blocks:
+        output = [{"type": "input_text", "text": each.result}]
+        for picture in each.pictures:
+            image = next(images)
+            assert (image.label, image.key) == (picture.label, picture.key)
+            output += [{"type": "input_text", "text": image.label}, _output_image(image)]
+    return [
+        *cast(ResponseInputParam, replayable),
+        {
+            "type": "function_call",
+            "call_id": each.call_id,
+            "name": each.tool,
+            "arguments": json.dumps(each.arguments),
+        },
+        {"type": "function_call_output", "call_id": each.call_id, "output": output},
+    ]
+
+
+def _mark_conversation(ends: list[_CacheEnd], previous: str) -> str:
+    current = _cache_point(*ends[-1])
+    if previous and previous != current:
+        previous_source, _, _ = previous.rpartition(":")
+        matches = [
+            item
+            for source, item in ends[:-1]
+            if (source or "") == previous_source and _cache_point(source, item) == previous
+        ]
+        if len(matches) == 1:
+            _mark_end(matches[0])
+    _mark_end(ends[-1][1])
+    return current
+
+
+def _cache_point(source: str | None, item: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
+    return f"{source or ''}:{digest}"
+
+
+def _mark_end(item: dict[str, Any]) -> None:
+    blocks = item["output"] if item.get("type") == "function_call_output" else item["content"]
+    blocks[-1]["prompt_cache_breakpoint"] = {"mode": "explicit"}
 
 
 def _reasoning() -> dict[str, Any]:
     """The summary of its reasoning an agent's model is asked for, as settings say."""
     summary = settings.OPENAI_REASONING_SUMMARY
     return {"reasoning": {"summary": summary}} if summary else {}
+
+
+def _gpt_settings_body(kept: GptProducerSettings) -> dict[str, dict[str, str]]:
+    body = {}
+    if effort := kept.get("reasoning_effort"):
+        body["reasoning"] = {"effort": effort}
+    if compression := kept.get("context_compression"):
+        body["image"] = {"context_compression": compression}
+    return body
+
+
+def _reported_gpt_settings(answer: dict[str, Any]) -> GptProducerSettings:
+    reported: GptProducerSettings = {}
+    reasoning = answer.get("reasoning")
+    if (
+        isinstance(reasoning, dict)
+        and isinstance(effort := reasoning.get("effort"), str)
+        and effort
+    ):
+        reported["reasoning_effort"] = effort
+    image = answer.get("image")
+    if (
+        isinstance(image, dict)
+        and isinstance(pack := image.get("context_compression"), str)
+        and pack
+    ):
+        reported["context_compression"] = pack
+    return reported
 
 
 def _tool(spec: ToolSpec) -> FunctionToolParam:
@@ -681,7 +769,13 @@ def _blocked_or(error: openai.BadRequestError) -> Exception:
 
 
 def _raise_if_filtered(
-    answer: dict[str, Any], model: str, purpose: str, input_tokens: int, output_tokens: int
+    answer: dict[str, Any],
+    model: str,
+    purpose: str,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cache_end: str = "",
 ) -> None:
     """Raise the safety filter's refusal of what the model wrote, billed as it was, when the
     filter stopped the `answer` before the end."""
@@ -696,4 +790,5 @@ def _raise_if_filtered(
             output_tokens=output_tokens,
             cached_tokens=int(tokens.get("cached_tokens") or 0),
             cache_write_tokens=int(tokens.get("cache_write_tokens") or 0),
+            cache_end=cache_end,
         )

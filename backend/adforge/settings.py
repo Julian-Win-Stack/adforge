@@ -250,6 +250,7 @@ def producer_model_from_env(environ: Mapping[str, str]) -> str:
 
 
 PRODUCER_MODEL = producer_model_from_env(os.environ)
+GPT_PRODUCER_CACHE_MARKS = os.environ.get("GPT_PRODUCER_CACHE_MARKS", "0").strip() == "1"
 PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECONDS", "240"))
 PRODUCER_SUMMARY_MIN_INPUT_TOKENS = int(
     os.environ.get("PRODUCER_SUMMARY_MIN_INPUT_TOKENS", "200000")

@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
+from typing import Annotated, Any, ClassVar, Literal, Protocol, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -157,6 +157,7 @@ class BlockedBySafetyFilter(Exception):
         output_tokens: int | None = None,
         cached_tokens: int = 0,
         cache_write_tokens: int = 0,
+        cache_end: str = "",
     ) -> None:
         super().__init__(message)
         self.of_what_was_made = of_what_was_made
@@ -164,6 +165,7 @@ class BlockedBySafetyFilter(Exception):
         self.output_tokens = output_tokens
         self.cached_tokens = cached_tokens
         self.cache_write_tokens = cache_write_tokens
+        self.cache_end = cache_end
 
 
 class RefusedForMoney(Exception):
@@ -346,6 +348,13 @@ class ToolInputSoFar:
     ended: bool
 
 
+class GptProducerSettings(TypedDict, total=False):
+    """Request settings the service reported on this chat's first GPT Producer turn."""
+
+    reasoning_effort: str
+    context_compression: str
+
+
 @dataclass(frozen=True)
 class TurnRequest:
     """One turn to take. `images` are in the order each message or tool result names them.
@@ -368,6 +377,11 @@ class TurnRequest:
         default=None, repr=False, compare=False
     )
     previous_cache_end: str = ""
+    gpt_settings: GptProducerSettings = field(default_factory=GptProducerSettings)
+    # Receives the first GPT Producer response's settings even if it was billed but unusable.
+    on_gpt_settings: Callable[[GptProducerSettings], None] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Told each tool call's input while the model writes it, for a provider that streams it.
     # A failure in it never fails the turn.
     on_tool_input: Callable[[ToolInputSoFar], None] | None = field(
