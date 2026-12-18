@@ -390,6 +390,9 @@ def take_turn(
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"
     measure_cache = purpose == "produce" and (uses_file_ids or model.startswith("gpt-"))
+    gpt_producer = measure_cache and model.startswith("gpt-")
+    if gpt_producer and session.gpt_producer_settings is None:
+        session.refresh_from_db(fields=["gpt_producer_settings"])
     request = TurnRequest(
         purpose=purpose,
         model=model,
@@ -401,6 +404,7 @@ def take_turn(
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=load_for_claude if uses_file_ids else None,
         on_tool_input=on_tool_input,
+        gpt_settings=(session.gpt_producer_settings or {}) if gpt_producer else {},
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
         on_bedrock_failed=_may_go_direct(session, failed=True) if uses_file_ids else None,
@@ -443,6 +447,21 @@ def take_turn(
             if on_openai
             else provider.take_turn(attempt)
         )
+        if (
+            gpt_producer
+            and session.gpt_producer_settings is None
+            and reply.gpt_settings is not None
+        ):
+            # The first response fixes the settings, including when it reported neither.
+            saved = (
+                type(session)
+                .objects.filter(pk=session.pk, gpt_producer_settings__isnull=True)
+                .update(gpt_producer_settings=reply.gpt_settings)
+            )
+            if saved:
+                session.gpt_producer_settings = reply.gpt_settings
+            else:
+                session.refresh_from_db(fields=["gpt_producer_settings"])
         # Kept with what the turn did, so its record and its trace show why it chose.
         output: dict[str, Any] = {"reasoning": reply.reasoning} if reply.reasoning else {}
         if reply.thinking_mismatches is not None:

@@ -103,6 +103,12 @@ class Session(models.Model):
         help_text="The model this chat's Producer started on. Blank until its first turn "
         "pins the model.",
     )
+    gpt_producer_settings = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The settings reported on the first successful GPT Producer turn. Empty "
+        "when it reported neither. Null until the first response.",
+    )
     # Both are only changed while holding the session row's lock, as messages are added.
     producer_running = models.BooleanField(
         default=False, help_text="A producer should be working in this session."

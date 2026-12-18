@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
+from typing import Annotated, Any, ClassVar, Literal, Protocol, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -346,6 +346,13 @@ class ToolInputSoFar:
     ended: bool
 
 
+class GptProducerSettings(TypedDict, total=False):
+    """Request settings the service reported on this chat's first GPT Producer turn."""
+
+    reasoning_effort: str
+    context_compression: str
+
+
 @dataclass(frozen=True)
 class TurnRequest:
     """One turn to take. `images` are in the order each message or tool result names them.
@@ -368,6 +375,7 @@ class TurnRequest:
         default=None, repr=False, compare=False
     )
     previous_cache_end: str = ""
+    gpt_settings: GptProducerSettings = field(default_factory=GptProducerSettings)
     # Told each tool call's input while the model writes it, for a provider that streams it.
     # A failure in it never fails the turn.
     on_tool_input: Callable[[ToolInputSoFar], None] | None = field(
@@ -444,6 +452,8 @@ class TurnReply:
     cache_write_tokens: int = 0
     thinking_mismatches: int | None = None
     cache_end: str = ""
+    # An empty mapping means the service's first successful reply reported neither value.
+    gpt_settings: GptProducerSettings | None = None
 
 
 class AgentProvider(Protocol):
