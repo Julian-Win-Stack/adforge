@@ -1465,10 +1465,24 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
     session_id: str,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from jobs import library_items, library_sheets
+    from django.db import connection
+
+    from jobs import library_items, library_sheets, product_edges
     from jobs.work import end_card_photo
 
+    # The owner's click holds the ad's lock until it returns: no edge check may wait on a
+    # model inside it (a real click took 5 minutes and deadlocked twice).
+    checked_in_a_transaction: list[bool] = []
+    from gateway.gateway import call_model as asking
+
+    def ask(**given: Any) -> Any:
+        # The check's own short transaction is the only one open.
+        checked_in_a_transaction.append(len(connection.atomic_blocks) > 1)
+        return asking(**given)
+
+    monkeypatch.setattr(product_edges, "call_model", ask)
     _read_with_options(
         producer,
         labelled_page,
@@ -1490,11 +1504,15 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert asked["key"] == "question_1"
     assert asked["choices"] == ["Jade", "Rose quartz", "Both stones"]
     assert asked["pick"] == 0
+    # Showing the card starts the checks, so the owner's click finds them done.
+    assert checked_in_a_transaction and not any(checked_in_a_transaction)
+    checked_before_the_click = len(checked_in_a_transaction)
     producer.fake_model.respond("produce", turn(says="On it."))
 
     answered = _answer(api, session_id, card["id"], choices={"question_1": 0, "plan": 0})
 
     assert answered.status_code == 201, answered.json()
+    assert len(checked_in_a_transaction) == checked_before_the_click
     assert answered.json()["message"]["text"] == (
         "Which idea? “Hot all morning” (Product in use, 15 s)\nWhich stone? Jade"
     )

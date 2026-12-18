@@ -167,6 +167,9 @@ SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")
 SCENE_RECOVERY_BLOCKED = _developer("scene_recovery_blocked")
 SCENE_RECOVERED_WITH_WORDS = _developer("scene_recovered_with_words")
 PRODUCT_EDGES_NOT_MARKED = _developer("product_edges_not_marked")
+# The real-picture checks could not be queued when the plan card was shown, so the owner's
+# answer runs them before it is saved: nothing is lost but time.
+REAL_PICTURES_NOT_PREPARED = _developer("real_pictures_not_prepared")
 DRAWN_AROUND_NOT_LAID = _developer("drawn_around_not_laid", failure=False)
 CUT_OFF_NOT_DRAWN_AROUND = _developer("cut_off_not_drawn_around", failure=False)
 CUT_OFF_PAINT_REFUSED = _developer("cut_off_paint_refused", failure=False)

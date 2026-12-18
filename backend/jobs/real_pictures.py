@@ -64,6 +64,12 @@ def real_width(job: Job, item: LibraryEntry) -> float | None:
     return measurement.measured_width / measurement.enlargement
 
 
+def prepare(job: Job) -> None:
+    """Make the list's model checks now, each in its own short transaction, so a later list
+    inside a held transaction (the owner's plan card answer) only reads saved answers."""
+    list_for(job)
+
+
 def list_for(job: Job) -> str:
     items = real_pictures(job)
     if frame_words.look_at_photos(job, items[:MOST_LINES]):

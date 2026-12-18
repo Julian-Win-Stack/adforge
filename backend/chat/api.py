@@ -1945,6 +1945,7 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     answering = PlanCardAnswerSerializer(data=request.data)
     answering.is_valid(raise_exception=True)
     choices = None if answering.validated_data["use_picks"] else answering.validated_data["choices"]
+    plan_card.prepare_for_answer(found)
     with transaction.atomic():
         hold_one_at_a_time_lock()
         found = _session_for_view(request, session_id)

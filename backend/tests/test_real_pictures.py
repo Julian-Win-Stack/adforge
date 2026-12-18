@@ -209,3 +209,23 @@ def test_the_list_explains_polish_even_when_the_screen_check_has_no_reason(
     failed.save(update_fields=["on_screen"])
 
     assert KEPT_LINE in list_for(job).splitlines()[1]
+
+
+def test_picture_checks_that_cant_be_queued_are_recorded(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kombu.exceptions import OperationalError
+
+    from jobs import notices, tasks
+
+    def refuse(*_: object, **__: object) -> None:
+        raise OperationalError("broker down")
+
+    monkeypatch.setattr(tasks.prepare_real_pictures, "apply_async", refuse)
+
+    tasks._queue_real_pictures(str(job.pk))
+
+    job.refresh_from_db()
+    assert [warning["kind"] for warning in job.ad_warnings] == [
+        notices.REAL_PICTURES_NOT_PREPARED.name
+    ]

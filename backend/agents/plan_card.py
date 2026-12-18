@@ -39,6 +39,7 @@ from jobs.picture_rules import (
     REAL_PICTURE_ORDER,
     UNSEEN_STATE_FACT,
 )
+from jobs.tasks import prepare_real_pictures_later
 
 from . import free_ads
 from .loop import Refused, Tool
@@ -499,6 +500,8 @@ class ShowPlanCard(Tool):
             # After the card, never before it and never waited for: how the app read the
             # product, once per chat, for the owner to correct.
             transaction.on_commit(lambda: product_look.show_with_the_plan(job))
+            # The owner's answer lists the real pictures with their checks: start them now.
+            prepare_real_pictures_later(job)
             # The page shows the card now, not the words written for it.
             from . import card_words
 
@@ -1604,6 +1607,14 @@ def _locked_open(card: PlanCard) -> tuple[Session, PlanCard]:
     if card.answered_at is not None:
         raise NotOpen
     return session, card
+
+
+def prepare_for_answer(session: Session) -> None:
+    """Make the real-picture checks the answer lists before its transaction takes the ad's
+    lock, so the owner's click never waits on a model while holding it. Usually the
+    background checks started with the card have made them already."""
+    if (job := _draft_ads(session).first() or session.jobs.first()) is not None:
+        real_pictures.prepare(job)
 
 
 def answer(
