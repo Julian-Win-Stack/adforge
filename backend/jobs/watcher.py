@@ -1064,7 +1064,7 @@ def _candidate_frames(
         wanted = [item for _, item in pairs]
         available = [(at, watched.safe_pictures[at]) for at, _ in pairs]
     candidates = []
-    fingerprints = []
+    fingerprints: list[int] = []
     for (second, picture), (_, label, moment) in zip(available, wanted, strict=True):
         if moment is not None and not moment.start <= second < moment.end:
             continue

@@ -130,10 +130,10 @@ def _look(job: Job, keys: Sequence[str]) -> list[FrameWords]:
         return _unchecked(job, len(keys), error)
     judged = {}
     repeated = set()
-    for still in answer.stills:
-        if still.still in judged:
-            repeated.add(still.still)
-        judged[still.still] = still
+    for answered in answer.stills:
+        if answered.still in judged:
+            repeated.add(answered.still)
+        judged[answered.still] = answered
     words = []
     for number in range(1, len(keys) + 1):
         still = judged.get(number)
