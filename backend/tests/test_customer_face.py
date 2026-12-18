@@ -284,7 +284,7 @@ def test_the_fallback_excludes_every_original_pixel_when_the_head_is_unknown(
 
 
 @pytest.mark.django_db
-def test_a_missing_cached_edit_is_not_charged_again() -> None:
+def test_a_missing_cached_edit_is_not_charged_again(fake_model: FakeModel) -> None:
     from gateway.types import FaceSwapFailed
     from jobs import customer_face
 
@@ -305,3 +305,56 @@ def test_a_missing_cached_edit_is_not_charged_again() -> None:
     assert not ModelCall.objects.filter(
         purpose__in=[customer_face.HEAD_PURPOSE, customer_face.SWAP_PURPOSE]
     ).exists()
+
+
+@pytest.mark.django_db
+def test_a_separately_stored_copy_of_the_customer_frame_is_not_used_as_a_fallback() -> None:
+    from jobs import customer_face
+    from jobs.library import PagePhoto
+
+    job = Job.objects.create(product=Product.objects.create())
+    original = customer_frame(job, verified=False)
+    label = PictureLabel(
+        kind="side", side="front", alone="yes", colour="green", label="The product alone."
+    )
+    duplicate = file_store.save("duplicate.png", file_store.read(original.file))
+    safe = file_store.save("product.png", plain_photo(450))
+    for position, file in enumerate((duplicate, safe), start=1):
+        job.product.photos.create(position=position, file=file, has_face=False)
+        add_to_library(job, file, label, PagePhoto(photo=position))
+
+    assert customer_face.faceless_reference(job, original, "green") == safe
+
+
+@pytest.mark.django_db
+def test_a_crop_queued_before_customer_face_checks_cannot_keep_the_original(
+    fake_model: FakeModel,
+) -> None:
+    from agents.one_agent_pictures import fit_photo
+    from jobs.models import AgentFix, SceneAgentRun, SceneStep
+
+    session = Session.objects.create()
+    job = Job.objects.create(product=Product.objects.create(), session=session)
+    scene = job.scenes.create(number=1)
+    photo = customer_frame(job)
+    call = ToolCall.objects.create(
+        session=session,
+        job=job,
+        agent="producer",
+        tool="use_shop_photo",
+        call_id="saved-crop",
+        arguments={"scene": 1, "library_item": photo.number, "method": "crop"},
+    )
+    step = scene.steps.create(
+        kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
+        tool_call=call,
+        pictures_sent=[photo.model_dump(mode="json")],
+    )
+    fix = AgentFix.objects.create(step=step, door=AgentFix.Door.OWNER)
+    call.scene_run = SceneAgentRun.objects.create(agent_fix=fix, number=1, instruction="")
+    call.save(update_fields=["scene_run"])
+
+    with pytest.raises(Refused, match="draw_around"):
+        fit_photo(step)
+
+    assert not ModelCall.objects.filter(tool_call=call).exists()
