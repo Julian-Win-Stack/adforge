@@ -169,7 +169,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                 refusal.record()
                 return refusal
         laid = None
-        frame_crop: dict[str, str | real_photo.Box] | None = None
+        source_crop: dict[str, str | real_photo.Box] | None = None
         if self.method == "draw_around":
             if not (self.around or "").strip():
                 refusal = PhotoFitRefused(scene, AROUND_BLANK)
@@ -181,8 +181,11 @@ class UseShopPhoto(AdTool, PhotoFit):
             if asked:
                 # A worn or held photo is used as a cut around the product.
                 original, crop = new_place_photo.in_scene_entry(scene.job, original)
-                if crop is not None and isinstance(original.source, library.LookFrame):
-                    frame_crop = {"file": library_photo.file, "box": crop}
+                if crop is not None and (
+                    isinstance(library_photo.source, library.LookFrame)
+                    or frame_words.is_photo(library_photo)
+                ):
+                    source_crop = {"file": library_photo.file, "box": crop}
                 if not new_place_photo.is_new_place(original, scene, asked):
                     return Refused(new_place_photo.NOT_IN_SCENE.format(number=self.library_item))
             elif self.match_scenes:
@@ -233,7 +236,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                     override,
                     " ".join(filter(None, changes)),
                     laid,
-                    frame_crop=frame_crop,
+                    source_crop=source_crop,
                 )
                 note_failed_start(scene, library_photo)
                 return answer
@@ -287,7 +290,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         changes: str,
         laid: new_place_photo.Laying | None,
         *,
-        frame_crop: dict[str, str | real_photo.Box] | None = None,
+        source_crop: dict[str, str | real_photo.Box] | None = None,
     ) -> str | ToolResult:
         run, filing = one_agent_scenes.run_for_making(call, scene)
         if run is not None and run.starting_pictures >= run.starting_picture_limit:
@@ -323,8 +326,8 @@ class UseShopPhoto(AdTool, PhotoFit):
                 scene=scene.number,
             )
         step.pictures_sent = [original.model_dump(mode="json")]
-        if frame_crop is not None:
-            step.pictures_sent.append(frame_crop)
+        if source_crop is not None:
+            step.pictures_sent.append(source_crop)
         step.save(update_fields=["pictures_sent"])
         suffix = f" {changes}" if changes else ""
         if free:

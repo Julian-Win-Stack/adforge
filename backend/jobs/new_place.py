@@ -242,6 +242,7 @@ def make(
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
     source_photo: str | None = None,
+    source_words_note: str = "",
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
@@ -252,8 +253,8 @@ def make(
     `mm`) measures the person in the picture for its size. `drawn_before` reuses a picture the
     model drew for this call before. `before_drawing` is given the request just before the
     paid call and `on_drawing` called as it starts; the result is saved once under
-    `checkpoint_key` when one is given. `source_photo` records the prepared native video
-    frame used before any enlargement, so a worker can reuse it on recovery."""
+    `checkpoint_key` when one is given. `source_photo` and `source_words_note` record
+    the prepared picture and any caption fact, so a worker can reuse them on recovery."""
     if locate is None and job is not None:
         locate = partial(copy_finder.locate, job, photo)
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
@@ -275,7 +276,11 @@ def make(
             prompt=prompt,
             pictures=[canvas_file, *(each for each, _ in people)],
             keep_shape=True,
-            details={"source_photo": source_photo} if source_photo else None,
+            details={
+                **({"source_photo": source_photo} if source_photo else {}),
+                **({"source_words_note": source_words_note} if source_words_note else {}),
+            }
+            or None,
         )
     drawn = opened_or_raise(key, PixelsNotPasted, "the drawn picture")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)

@@ -9,7 +9,7 @@ from jobs.models import Job, LibraryItem, Product
 
 from .conftest import MUG_FRONT, picture
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("fake_model")]
 
 
 @pytest.fixture

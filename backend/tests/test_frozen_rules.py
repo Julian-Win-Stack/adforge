@@ -38,6 +38,27 @@ def test_frame_words_notes_offer_a_drawing_if_the_frame_cannot_start_a_shot() ->
     )
 
 
+def test_real_photo_caption_notes_state_what_the_used_picture_can_show() -> None:
+    from jobs import frame_words
+
+    assert frame_words.PHOTO_ON_PRODUCT_NOTE == (
+        "Burned-in words on the product ({where}): code can't remove them, so a shot kept "
+        "from this picture shows them unless the part you use leaves them out."
+    )
+    assert frame_words.PHOTO_LEFT_NOTE == (
+        "Burned-in words ({where}) that code could not erase: a shot kept from this picture "
+        "shows them unless the part you use leaves them out."
+    )
+    assert frame_words.PHOTO_NOT_CHECKED_NOTE == (
+        "Not checked for burned-in words (the vision model's filter refused the look): "
+        "look at the picture yourself before you keep it."
+    )
+    assert frame_words.WORDS_IN_PICTURE == (
+        "Library item {number}'s burned-in words ({where}) are in this picture: "
+        "code could not remove them."
+    )
+
+
 @pytest.mark.parametrize(
     "name",
     # The shops and products the video reader was tried on (runs/video-frames-prototype/reader/,

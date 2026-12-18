@@ -284,6 +284,7 @@ PASTE_NOT_CHECKED = _developer("paste_not_checked", product_wide=True)
 PAGE_VIDEO = _developer("page_video", product_wide=True)
 FRAME_WORDS = _developer("frame_words", product_wide=True, failure=False)
 FRAME_WORDS_CHECK_FAILED = _developer("frame_words_check_failed", product_wide=True)
+PHOTO_WORDS_ERASE_FAILED = _developer("photo_words_erase_failed", product_wide=True)
 # A scene still held a page video's moment at filming; it was left out of the clip.
 PAGE_VIDEO_LEFT_OUT = _developer("page_video_left_out")
 PRODUCT_VIDEO_TRANSCRIPT_FAILED = _developer("product_video_transcript_failed", product_wide=True)

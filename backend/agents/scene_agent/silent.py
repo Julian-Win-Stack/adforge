@@ -45,6 +45,9 @@ from .photos import SelectedPhoto
 from .picture_check import check
 
 ERASED_FOR_SHOT = "Code erased the burned-in words from library item {number} before the fit."
+ERASED_OFF_PRODUCT = (
+    "Code erased the burned-in words off the product from library item {number} before the fit."
+)
 LOSES_DETAIL = sharpen.LOSES_DETAIL
 SHARPENED = sharpen.SHARPENED
 SHARPEN_CHOICE = (
@@ -249,10 +252,15 @@ class PhotoFit(BaseModel):
         return real_photo.used_share(original.file, self.fit_used(original), *self.focus())
 
     def _words_ready(
-        self, scene: Scene, original: library.LibraryEntry, used_part: frame_words.Box | None
-    ) -> str:
+        self,
+        scene: Scene,
+        original: library.LibraryEntry,
+        used_part: frame_words.Box | None,
+        *,
+        source_note: bool = False,
+    ) -> tuple[str, str]:
         try:
-            return frame_words.ready_file(scene.job, original, used_part)
+            return frame_words.ready(scene.job, original, used_part, source_note=source_note)
         except frame_words.WordsRemain as error:
             raise PhotoFitRefused(
                 scene,
@@ -280,7 +288,8 @@ class PhotoFit(BaseModel):
         below = " ".join((self.continues_below or "").split())
         x, y = self.focus()
         method = self.fit_used(original)
-        cleaned = photo = self._words_ready(scene, original, self.used_part(original))
+        cleaned, words_note = self._words_ready(scene, original, self.used_part(original))
+        photo = cleaned
         sharpened = False
         plain = isinstance(original.source, library.LookFrame)
         with step_lines.showing(
@@ -383,7 +392,11 @@ class PhotoFit(BaseModel):
         }
         changes = []
         if cleaned != original.file:
-            changes.append(ERASED_FOR_SHOT.format(number=number))
+            changes.append(
+                (ERASED_OFF_PRODUCT if words_note else ERASED_FOR_SHOT).format(number=number)
+            )
+        if words_note:
+            changes.append(words_note)
         if sharpened:
             changes.append(sharpen.PLAIN_SHARPENED if plain else SHARPENED)
         return keep_picture(
@@ -421,7 +434,7 @@ class PhotoFit(BaseModel):
         scene = step.scene
         number = original.number
         try:
-            source = self._new_place_source(step, original)
+            source, words_note = self._new_place_source(step, original)
             laid = self.laid(source, scene.job)
             if laid is None:
                 raise real_photo.PixelsNotPasted("the photo file could not be opened")
@@ -435,9 +448,12 @@ class PhotoFit(BaseModel):
                 step=step,
                 in_scene=self.real_product_in_scene,
                 match_scenes=self.match_scenes if self.real_product_in_scene else [],
-                source_changes=(ERASED_FOR_SHOT.format(number=number),)
+                source_changes=(
+                    (ERASED_OFF_PRODUCT if words_note else ERASED_FOR_SHOT).format(number=number),
+                )
                 if source.file != original.file
                 else (),
+                source_words_note=words_note,
             )
         except real_photo.PixelsNotPasted as error:
             raise PhotoFitRefused(
@@ -452,14 +468,19 @@ class PhotoFit(BaseModel):
 
     def _new_place_source(
         self, step: SceneStep, original: library.LibraryEntry
-    ) -> library.LibraryEntry:
-        if not isinstance(original.source, library.LookFrame) or original.words is None:
-            return original
+    ) -> tuple[library.LibraryEntry, str]:
+        if original.words is None or not isinstance(
+            original.source, library.LookFrame | library.PagePhoto | library.OwnerPhoto
+        ):
+            return original, ""
         earlier = recover_picture(step, new_place.PURPOSE)
         if earlier is not None and earlier.output:
             details = earlier.handoff.get("details", {})
             source = details.get("source_photo") or original.file
-            return original.model_copy(update={"file": source})
+            return (
+                original.model_copy(update={"file": source}),
+                str(details.get("source_words_note") or ""),
+            )
 
         scene = step.scene
         crop: real_photo.Box | None = None
@@ -487,12 +508,12 @@ class PhotoFit(BaseModel):
                 100 * right / width,
                 100 * bottom / height,
             )
-        cleaned = self._words_ready(scene, native, used)
+        cleaned, words_note = self._words_ready(scene, native, used, source_note=True)
         if cleaned == native.file:
-            return original
+            return original, words_note
         if crop is not None:
-            return new_place_photo.reapply_crop(original, cleaned, crop)
-        return original.model_copy(update={"file": cleaned})
+            return new_place_photo.reapply_crop(original, cleaned, crop), words_note
+        return original.model_copy(update={"file": cleaned}), words_note
 
     def _drawn_around(
         self,
@@ -501,6 +522,7 @@ class PhotoFit(BaseModel):
         original: library.LibraryEntry,
         *,
         step: SceneStep,
+        default_changes: tuple[str, ...] = (),
     ) -> ProducedItem:
         scene = step.scene
         job = scene.job
@@ -513,7 +535,10 @@ class PhotoFit(BaseModel):
             prompt = str(earlier.handoff["prompt"])
             details = earlier.handoff.get("details", {})
             laid_photo = details.get("laid_photo") or original.file
-            caption_photo = details.get("caption_photo") or original.file
+            caption_photo = details.get("caption_photo") or (
+                original.file if details.get("customer_face_note") else laid_photo
+            )
+            words_note = details.get("words_note") or ""
             references: list[str] = []
         else:
             drawn_before = None
@@ -533,7 +558,7 @@ class PhotoFit(BaseModel):
                     "This customer picture needs a cast member's saved portrait in person "
                     "before draw_around can replace their face. Nothing was charged.",
                 )
-            caption_photo = self._words_ready(scene, original, None)
+            caption_photo, words_note = self._words_ready(scene, original, None)
             laid_photo = caption_photo
             if customer and portrait is not None:
                 editable = original.model_copy(update={"file": caption_photo})
@@ -589,6 +614,7 @@ class PhotoFit(BaseModel):
                 "laid_photo": laid_photo,
                 "caption_photo": caption_photo,
                 "customer_face_note": face_note,
+                **({"words_note": words_note} if words_note else {}),
             }
         try:
             size = real_photo.opened_or_raise(
@@ -633,7 +659,11 @@ class PhotoFit(BaseModel):
         if face_note := details.get("customer_face_note"):
             changes.insert(0, face_note)
         if caption_photo != original.file:
-            changes.append(ERASED_FOR_SHOT.format(number=number))
+            changes.append(
+                (ERASED_OFF_PRODUCT if words_note else ERASED_FOR_SHOT).format(number=number)
+            )
+        if words_note:
+            changes.append(words_note)
         if placement is None or not placement.stayed_in_place:
             notices.post_notice(
                 job,
@@ -674,10 +704,11 @@ class PhotoFit(BaseModel):
                 "stayed_in_place": placement is not None and placement.stayed_in_place,
                 "found_scale": placement.scale if placement else None,
                 "found_shift": list(placement.shift) if placement else None,
+                **({"by_default": True} if default_changes else {}),
                 **details,
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=tuple(changes),
+            code_changes=(*default_changes, *changes),
         )
