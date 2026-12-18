@@ -423,7 +423,9 @@ def take_turn(
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=load_for_claude if uses_file_ids else None,
         on_tool_input=on_tool_input,
-        gpt_settings=(session.gpt_producer_settings or {}) if gpt_producer else {},
+        gpt_settings=cast(
+            GptProducerSettings, (session.gpt_producer_settings or {}) if gpt_producer else {}
+        ),
         on_gpt_settings=(
             keep_gpt_settings if gpt_producer and session.gpt_producer_settings is None else None
         ),
