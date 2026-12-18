@@ -18,6 +18,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from chat import picture_progress
 from chat.models import Message
@@ -225,7 +226,9 @@ class Shot(BaseModel):
     photo_this_way: int | None = Field(default=None, description=START_PHOTO_BOX)
     same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
-    free_drawing_because: str = Field(default="", description=one_agent_scenes.FREE_DRAWING_BOX)
+    # Spec #1806 Piece 17: no longer offered; a saved call that carries it still loads, its
+    # value ignored.
+    free_drawing_because: SkipJsonSchema[str] = ""
 
 
 class Redo(BaseModel):
@@ -236,7 +239,9 @@ class Redo(BaseModel):
     photo_this_way: int | None = Field(default=None, description=START_PHOTO_BOX)
     same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
-    free_drawing_because: str = Field(default="", description=one_agent_scenes.FREE_DRAWING_BOX)
+    # Spec #1806 Piece 17: no longer offered; a saved call that carries it still loads, its
+    # value ignored.
+    free_drawing_because: SkipJsonSchema[str] = ""
 
 
 class DrawProductShots(AdTool):
@@ -304,7 +309,16 @@ class DrawProductShots(AdTool):
             start_photos: dict[int, int] = {}
             for each in named:
                 locked = locked_scenes[each.scene]
-                if (override := each.photo_this_way) is not None:
+                override = each.photo_this_way
+                # Spec #1806 Piece 17: the plan's real picture, when it can be kept, wins over
+                # another picture named in the call.
+                planned = _kept_plan_photo(locked)
+                if planned is not None and override is not None and override != planned:
+                    changes.append(
+                        one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
+                    )
+                    override = None
+                if override is not None:
                     why = _start_photo_problem(locked, override, originals.get(override))
                     if not why:
                         locked.photo_this_way = str(override)
@@ -331,9 +345,8 @@ class DrawProductShots(AdTool):
                     and not (older_form and "same_picture_reason" not in each.model_fields_set)
                 ):
                     _refuse_reused_photo(call, locked_scenes[each.scene], photo)
-            # Spec #1806 Piece 9: a shot whose photo_this_way is a real picture is drawn around
-            # it, unless free_drawing_because asks for a whole new drawing.
-            free = {each.scene: each.free_drawing_because for each in named}
+            # Spec #1806 Piece 9 and 17: a shot whose photo_this_way is a real picture that can
+            # be kept is drawn around it.
             for group, wanted in groups:
                 for index, each in enumerate(group["shots"]):
                     if each["scene"] in wanted:
@@ -345,7 +358,6 @@ class DrawProductShots(AdTool):
                             index,
                             wanted[number],
                             photo_this_way=start_photos.get(number),
-                            free_drawing_because=free.get(number, ""),
                         )
                         if not_laid:
                             changes.append(not_laid)
@@ -478,6 +490,17 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
         return f"Started scene {scene.number}'s product shot."
 
 
+def _kept_plan_photo(scene: Scene) -> int | None:
+    """The real picture the scene's plan names in photo_this_way, when code can keep it and
+    draw around it (spec #1806 Piece 17); else None."""
+    if not scene.photo_this_way.isdecimal():
+        return None
+    number = int(scene.photo_this_way)
+    person = one_agent_scenes.around_person(scene, [])
+    item, _ = one_agent_scenes.around_picture(scene, number, person)
+    return number if item is not None else None
+
+
 def _start_shot(
     call: ToolCall,
     ad: int | None,
@@ -486,7 +509,6 @@ def _start_shot(
     change: str,
     *,
     photo_this_way: int | None = None,
-    free_drawing_because: str = "",
 ) -> str:
     """Start one shot's own call; the answer line when its real picture can't be drawn
     around, else ""."""
@@ -497,9 +519,7 @@ def _start_shot(
         scene = one_agent_scenes.locked_scene(call, each["scene"], ad=ad, needs_clip=False)
         named = [str(pick["person"]) for pick in group["cast"]]
         person = one_agent_scenes.around_person(scene, named)
-        item, why = one_agent_scenes.around_picture(
-            scene, photo_this_way, free_drawing_because, person
-        )
+        item, why = one_agent_scenes.around_picture(scene, photo_this_way, person)
         if why:
             not_laid = one_agent_scenes.record_not_laid(scene, photo_this_way, why)
         if item is not None:
