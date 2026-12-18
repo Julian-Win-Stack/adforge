@@ -25,7 +25,15 @@ from agents.scene_agent.picture_check import REAL_PRODUCT
 from agents.scene_agent.silent import PhotoFit
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from jobs import body_measure, library, new_place, notices, product_cut_out, product_guides
+from jobs import (
+    body_measure,
+    frame_words,
+    library,
+    new_place,
+    notices,
+    product_cut_out,
+    product_guides,
+)
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Product
 from jobs.plan_form import PHOTO_DETAIL_FACT
@@ -423,12 +431,38 @@ def test_a_matched_scenes_picture_is_sent_after_the_portraits(
 # --- a worn or held photo ----------------------------------------------------------------
 
 
-def test_a_worn_photo_is_cut_around_the_product(
+def test_a_worn_frame_is_cut_around_the_product_after_its_caption_is_removed(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    job = in_chat(producer, fake_model, product_page_url, worn_photo(), alone="no")
+    clean = worn_photo()
+    with PIL.Image.open(io.BytesIO(clean)) as frame:
+        frame.paste((10, 210, 240), (768, 816, 1632, 936))
+        captioned = io.BytesIO()
+        frame.save(captioned, format="PNG")
+    job = in_chat(producer, fake_model, product_page_url, captioned.getvalue(), alone="no")
     the_part_is_boxed(fake_model)
-    library_file = job.product.library.get(number=2).file
+    item = job.product.library.get(number=2)
+    item.source = library.LookFrame(video=1, second=2).model_dump(mode="json")
+    item.words = library.FrameWords(
+        blocks=[library.WordBlock(left=32, top=34, right=68, bottom=39, on_product=False)]
+    ).model_dump(mode="json")
+    item.save(update_fields=["source", "words"])
+    library_file = item.file
+    fake_model.draws(frame_words.ERASE_PURPOSE, lambda _: clean)
+    fake_model.respond(
+        frame_words.ERASE_CHECK_PURPOSE,
+        {
+            "stills": [
+                {
+                    "still": 1,
+                    "overlays": [],
+                    "split_screen": False,
+                    "product_seen": "clear",
+                    "product_width": 70,
+                }
+            ]
+        },
+    )
 
     made(producer, fake_model, place_and_light=NECK, **ON)
 
@@ -438,12 +472,13 @@ def test_a_worn_photo_is_cut_around_the_product(
     with PIL.Image.open(io.BytesIO(file_store.read(pasted))) as cut:
         # Three times the main part's longer side, around it: no skin comes along.
         assert cut.size == (900, 900)
+        assert cut.getpixel((450, 150)) == WHITE
         assert not (np.abs(np.asarray(cut.convert("RGB"), np.int16) - SKIN).max(axis=2) < 3).any()
     assert product_cut_out.saved_box(pasted) == pytest.approx((1 / 3, 1 / 3, 2 / 3, 2 / 3))
     (photo,) = picture.sent["photos"]  # type: ignore[index]
     assert photo["original_file"] == library_file
 
-    # A second call pays for no second find.
+    # The producer's retry uses the verified erase and already known product position.
     made(producer, fake_model, place_and_light=NECK, **ON)
     assert ModelCall.objects.filter(purpose=product_guides.PURPOSE).count() == 1
 
