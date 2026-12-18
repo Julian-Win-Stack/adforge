@@ -141,6 +141,9 @@ PAGE_VIEWS_EVERY_ALONE = _developer("page_views_every_alone")
 UNPLANNED_REAL_PHOTOS = _developer("unplanned_real_photos")
 PLAN_PHOTO_THIS_WAY_UNAVAILABLE = _developer("plan_photo_this_way_unavailable", failure=False)
 SHOT_START_PHOTO_LEFT_OUT = _developer("shot_start_photo_left_out", failure=False)
+# A drawing tool's scene named a real picture in photo_this_way but code couldn't draw around
+# it, so the scene was drawn as before (spec #1806 Piece 9, for the round's count).
+DRAWN_AROUND_NOT_LAID = _developer("drawn_around_not_laid", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
 # could be made (jobs.as_the_product, #1556).
 REAL_PHOTO_WITH_A_FACE_WHOLE = _developer("real_photo_with_a_face_whole")

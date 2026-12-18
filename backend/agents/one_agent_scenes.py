@@ -23,14 +23,18 @@ from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
     cut_and_send,
+    draw_around,
+    frame_words,
     library_items,
     notices,
     owner_parts,
+    real_pictures,
     scene_pictures,
     scene_references,
     work,
 )
 from jobs import cast as ad_cast
+from jobs.library import LibraryEntry
 from jobs.models import (
     PLAN_CHOICES,
     PRODUCT_FRAME_CHOICES,
@@ -474,6 +478,129 @@ def refuse_unexplained_draw(scene: Scene, drawn_because: str) -> None:
         )
 
 
+# Spec #1806 Piece 9: a drawing of a scene whose photo_this_way names a real picture is made by
+# drawing around that picture, unless free_drawing_because asks for a whole new drawing. A
+# default set by code, never a refusal; free_drawing_because is never read.
+FREE_DRAWING_BOX = (
+    "Leave blank to keep the real picture named in photo_this_way: code lays it in the tall "
+    "frame and the picture model draws your description around it, so the product, its size "
+    "and what holds it stay as photographed, and the shot has that picture's pose, place and "
+    "camera. Fill this only to have the whole picture drawn new instead, with why. The model "
+    "redraws the product when it draws the whole picture."
+)
+AROUND_TOOL_FACT = (
+    "When a scene's photo_this_way names a real picture, code keeps that picture and draws "
+    "the scene around it, unless free_drawing_because asks for a whole new drawing."
+)
+KEPT_AROUND = (
+    "Scene {scene}: code kept real picture {photo} (your photo_this_way) and drew the scene "
+    "around it."
+)
+FREE_DRAWING_HINT = "For a whole new drawing instead, call again with free_drawing_because."
+NOT_LAID = (
+    "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code "
+    "drew the scene as before, starting from it."
+)
+AROUND_IGNORED = (
+    "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."
+)
+
+
+def _library_item(scene: Scene, number: int) -> LibraryEntry | None:
+    return next(
+        (item for item in library_items.originals(scene.job) if item.number == number), None
+    )
+
+
+def around_person(scene: Scene, named: Sequence[str]) -> str | None:
+    """The cast member whose portrait a drawing around a real picture gets: the call's first
+    pick with a portrait, else the scene's saved cast."""
+    for name in [*named, *ad_cast.visible(scene)]:
+        if ad_cast.portrait(scene.job, name) is not None:
+            return name
+    return None
+
+
+def around_picture(
+    scene: Scene, number: int | None, free_drawing_because: str, person: str | None
+) -> tuple[LibraryEntry | None, str]:
+    """Whether code draws this scene around real picture `number`: (the picture, "") when it
+    does; (None, why) when the scene names a real picture that can't be laid; (None, "") when
+    the default does not apply (no picture named, a free drawing asked for, no product)."""
+    if number is None or free_drawing_because.strip() or not real_pictures.shows_the_product(scene):
+        return None, ""
+    item = _library_item(scene, number)
+    if item is None or not library_items.is_original_shop_photo(item):
+        return None, "it is not a real picture"
+    if scene_references.excluded_among(scene, [number]):
+        return None, "the owner excluded it for this scene"
+    width = real_pictures.real_width(scene.job, item)
+    if width is not None and width < real_pictures.detail_line():
+        return None, f"under the {real_pictures.detail_line()} pixel detail line"
+    if frame_words.not_real(item):
+        return None, "it has burned-in words code can't take off"
+    from .scene_agent.silent import PhotoFit
+
+    if PhotoFit().faces(scene.job, item) == "swap" and person is None:
+        return None, "a customer's face, and no cast member with a portrait to give it"
+    return item, ""
+
+
+def record_not_laid(scene: Scene, number: int, why: str) -> str:
+    line = NOT_LAID.format(scene=scene.number, photo=number, why=why)
+    notices.post_notice(
+        scene.job, notices.DRAWN_AROUND_NOT_LAID, line, Message.Level.INFO, scene=scene.number
+    )
+    return line
+
+
+def draw_around_by_default(
+    step: SceneStep, number: int, around: str, person: str | None, ignored: Sequence[str]
+) -> ProducedItem | str:
+    """Draw the step's scene around real picture `number` the way use_shop_photo's draw_around
+    does; on a failure that a drawing can still answer, the answer line saying so, after which
+    the caller draws the scene as before."""
+    from .scene_agent.silent import PhotoFit, PhotoFitRefused
+
+    call = step.tool_call
+    window = call.scene_run
+    assert window is not None
+    scene = step.scene
+    item = _library_item(scene, number)
+    assert item is not None
+    try:
+        file = frame_words.ready_file(scene.job, item, None)
+    except frame_words.WordsRemain as error:
+        return record_not_laid(scene, number, str(error).split(";")[0])
+    original = item if file == item.file else item.model_copy(update={"file": file})
+    fit = PhotoFit(
+        method="draw_around",
+        around=around,
+        person=person,
+        photo_width=draw_around.DEFAULT_WIDTH,
+    )
+    lead = (KEPT_AROUND.format(scene=scene.number, photo=number), *ignored)
+    try:
+        return fit._drawn_around(
+            call,
+            window,
+            original,
+            step=step,
+            lead=lead,
+            tail=(FREE_DRAWING_HINT,),
+            by_default=True,
+        )
+    except Refused as refusal:
+        filtered = isinstance(refusal.__cause__, BlockedBySafetyFilter)
+        if not (isinstance(refusal, PhotoFitRefused) or filtered):
+            raise
+        why = "the picture model's filter refused it" if filtered else str(refusal)
+    # The drawing that follows writes its own request on the step.
+    SceneStep.objects.filter(pk=step.pk).update(prompt="")
+    step.prompt = ""
+    return record_not_laid(scene, number, why)
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
@@ -485,7 +612,7 @@ class DrawScenePicture(AdTool):
         "the same side as a shop photo does (whole, nothing in front of it), people too, can "
         f"hold the real product: use_shop_photo with real_product_in_scene. {MATCH_FACT} "
         f"{BARE_FIRST_FACT} A picture that does not show the product has no product to draw "
-        "bare first."
+        f"bare first. {AROUND_TOOL_FACT}"
     )
 
     name = DRAW_PURPOSE
@@ -504,6 +631,7 @@ class DrawScenePicture(AdTool):
     )
     drawn_because: str = Field(default="", description=DRAWN_BECAUSE_BOX)
     one_step_because: str = Field(default="", description=ONE_STEP_BOX)
+    free_drawing_because: str = Field(default="", description=FREE_DRAWING_BOX)
 
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
 
@@ -724,6 +852,12 @@ def pending_part_slot(scene: Scene, *, part_missing: bool) -> int:
 
 
 def draw(step: SceneStep) -> ProducedItem:
+    not_laid = ""
+    if not step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE).exists():
+        around = _drawn_around_instead(step)
+        if isinstance(around, ProducedItem):
+            return around
+        not_laid = around
     if (
         step.prompt
         and not step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE)
@@ -753,8 +887,35 @@ def draw(step: SceneStep) -> ProducedItem:
         picks,
         step=step,
         earlier=earlier,
-        code_changes=tuple(change for change in changes if change not in step.tool_call.result),
+        code_changes=tuple(
+            change
+            for change in [*changes, not_laid]
+            if change and change not in step.tool_call.result
+        ),
     )
+
+
+def _drawn_around_instead(step: SceneStep) -> ProducedItem | str:
+    """Spec #1806 Piece 9 for draw_scene_picture: the scene drawn around the real picture its
+    plan's photo_this_way names; the line saying why it wasn't, or "" when the default does not
+    apply."""
+    tool = DrawScenePicture.model_validate(step.tool_call.arguments)
+    scene = step.scene
+    number = int(scene.photo_this_way) if scene.photo_this_way.isdecimal() else None
+    named = [pick.person for pick in tool.picks if isinstance(pick, CastPick)]
+    person = around_person(scene, named)
+    item, why = around_picture(scene, number, tool.free_drawing_because, person)
+    if item is None:
+        return record_not_laid(scene, number, why) if why and number is not None else ""
+    filled = ["real_size"] if tool.real_size.strip() else []
+    if tool.product_words != NONE_IN_VIEW and tool.product_words:
+        filled.append("product_words")
+    if any(not isinstance(pick, CastPick) for pick in tool.picks):
+        filled.append("picks other than the cast")
+    ignored = (
+        (AROUND_IGNORED.format(boxes=", ".join(filled), scene=scene.number),) if filled else ()
+    )
+    return draw_around_by_default(step, item.number, tool.description, person, ignored)
 
 
 def prepare_owner_part(scene: Scene) -> None:

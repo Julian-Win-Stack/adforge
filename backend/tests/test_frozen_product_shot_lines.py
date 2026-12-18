@@ -83,7 +83,8 @@ def test_what_the_producer_is_told_reads_as_approved() -> None:
         "shot that does not show the product is drawn with draw_scene_picture. A bad shot is "
         "redone alone with redo in place of shots: code draws only that shot again, with your "
         "change; the other shots stay as they are. "
-        f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}"
+        f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT} "
+        f"{one_agent_scenes.AROUND_TOOL_FACT}"
     )
     assert product_shots.STARTED.format(scenes="1, 2") == (
         "Started scenes 1, 2. Each starting picture is drawn alone at full size from the real "

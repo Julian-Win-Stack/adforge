@@ -463,8 +463,13 @@ class PhotoFit(BaseModel):
         original: library.LibraryEntry,
         *,
         step: SceneStep,
+        lead: tuple[str, ...] = (),
+        tail: tuple[str, ...] = (),
+        by_default: bool = False,
     ) -> ProducedItem:
-        """The scene drawn around the whole real picture, nothing pasted back."""
+        """The scene drawn around the whole real picture, nothing pasted back. `lead` and
+        `tail` go before and after its lines in the answer; `by_default` marks a picture code
+        made this way for a drawing tool (spec #1806 Piece 9)."""
         scene = step.scene
         job = scene.job
         number = original.number
@@ -578,7 +583,7 @@ class PhotoFit(BaseModel):
                 raise PhotoFitRefused(
                     scene, f"Library item {number} can't start the scene because {error}."
                 ) from error
-        told = [draw_around.place_fact(made, number)]
+        told = [*lead, draw_around.place_fact(made, number)]
         if change is not None:
             told.append(
                 f"Code asked the picture model to change the product's colour from "
@@ -631,11 +636,12 @@ class PhotoFit(BaseModel):
                 "faces": faces,
                 "face_swap": faced.how if faced is not None else None,
                 "laid_file": laid_file if faced is not None else None,
+                "by_default": by_default,
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=tuple(told),
+            code_changes=(*told, *tail),
         )
         if faced is not None and faced.new_portrait is not None and self.person:
             customer_face.after_new_look(call, step, self.person, faced.new_portrait)

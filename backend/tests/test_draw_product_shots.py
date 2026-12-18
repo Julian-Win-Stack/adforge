@@ -97,6 +97,8 @@ def shot(scene: int, **details: Any) -> dict[str, Any]:
         "real_size": SIZE,
         "product_words": NONE_IN_VIEW,
         "on_product": "nothing",
+        # Spec #1806 Piece 9: these tests cover the drawing, not the draw-around default.
+        "free_drawing_because": "A test of the drawing.",
         **details,
     }
 
@@ -498,7 +500,19 @@ def test_a_redo_draws_only_that_shot_again_bare_with_the_change_then_adds_again(
         fake_model,
         say,
         steps,
-        ("draw_product_shots", {"redo": [{"scene": 2, "change": "Lift it.", "photo_this_way": 2}]}),
+        (
+            "draw_product_shots",
+            {
+                "redo": [
+                    {
+                        "scene": 2,
+                        "change": "Lift it.",
+                        "photo_this_way": 2,
+                        "free_drawing_because": "A test of the drawing.",
+                    }
+                ]
+            },
+        ),
     )
 
     *_, from_photo = handoffs(product_shots.SHOT_PURPOSE)
@@ -529,7 +543,12 @@ def test_a_redo_draws_only_that_shot_again_bare_with_the_change_then_adds_again(
                     "draw_product_shots",
                     {
                         "redo": [
-                            {"scene": 2, "change": ask, "same_picture_reason": "The pose fits."}
+                            {
+                                "scene": 2,
+                                "change": ask,
+                                "same_picture_reason": "The pose fits.",
+                                "free_drawing_because": "A test of the drawing.",
+                            }
                         ]
                     },
                 ),

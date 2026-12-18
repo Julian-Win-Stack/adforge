@@ -26,6 +26,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     as_the_product,
+    customer_face,
     cut_and_send,
     drawn_size,
     library_items,
@@ -192,7 +193,8 @@ TOLD = (
     "shot that does not show the product is drawn with draw_scene_picture. A bad shot is "
     "redone alone with redo in place of shots: code draws only that shot again, with your "
     "change; the other shots stay as they are. "
-    f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}"
+    f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT} "
+    f"{one_agent_scenes.AROUND_TOOL_FACT}"
 )
 STARTED = (
     "Started scenes {scenes}. Each starting picture is drawn alone at full size from the real "
@@ -224,6 +226,7 @@ class Shot(BaseModel):
     photo_this_way: int | None = Field(default=None, description=START_PHOTO_BOX)
     same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
+    free_drawing_because: str = Field(default="", description=one_agent_scenes.FREE_DRAWING_BOX)
 
 
 class Redo(BaseModel):
@@ -234,6 +237,7 @@ class Redo(BaseModel):
     photo_this_way: int | None = Field(default=None, description=START_PHOTO_BOX)
     same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
+    free_drawing_because: str = Field(default="", description=one_agent_scenes.FREE_DRAWING_BOX)
 
 
 class DrawProductShots(AdTool):
@@ -328,18 +332,24 @@ class DrawProductShots(AdTool):
                     and not (older_form and "same_picture_reason" not in each.model_fields_set)
                 ):
                     _refuse_reused_photo(call, locked_scenes[each.scene], photo)
+            # Spec #1806 Piece 9: a shot whose photo_this_way is a real picture is drawn around
+            # it, unless free_drawing_because asks for a whole new drawing.
+            free = {each.scene: each.free_drawing_because for each in named}
             for group, wanted in groups:
                 for index, each in enumerate(group["shots"]):
                     if each["scene"] in wanted:
                         number = each["scene"]
-                        _start_shot(
+                        not_laid = _start_shot(
                             call,
                             self.ad,
                             group,
                             index,
                             wanted[number],
                             photo_this_way=start_photos.get(number),
+                            free_drawing_because=free.get(number, ""),
                         )
+                        if not_laid:
+                            changes.append(not_laid)
             started = ", ".join(map(str, scenes))
             line = STARTED_WITH_START_PHOTOS if start_photos else STARTED
             call.result = " ".join([line.format(scenes=started), *changes])
@@ -432,6 +442,12 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     product_photo: int | None = None
     # The effective number at the time the parent call started this shot.
     photo_this_way: int | None = None
+    # Spec #1806 Piece 9: the real picture this shot is drawn around, the Producer's words for
+    # what is drawn around it, and the cast member whose portrait goes with them.
+    around_photo: int | None = None
+    around: str = ""
+    around_person: str | None = None
+    around_ignored: list[str] = Field(default_factory=list)
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
@@ -471,8 +487,50 @@ def _start_shot(
     change: str,
     *,
     photo_this_way: int | None = None,
-) -> None:
+    free_drawing_because: str = "",
+) -> str:
+    """Start one shot's own call; the answer line when its real picture can't be drawn
+    around, else ""."""
     each = group["shots"][index]
+    around: dict[str, Any] = {}
+    not_laid = ""
+    if photo_this_way is not None:
+        scene = one_agent_scenes.locked_scene(call, each["scene"], ad=ad, needs_clip=False)
+        named = [str(pick["person"]) for pick in group["cast"]]
+        person = one_agent_scenes.around_person(scene, named)
+        item, why = one_agent_scenes.around_picture(
+            scene, photo_this_way, free_drawing_because, person
+        )
+        if why:
+            not_laid = one_agent_scenes.record_not_laid(scene, photo_this_way, why)
+        if item is not None:
+            words = [each["description"], group["people_place_light"], change]
+            filled = [
+                box
+                for box, used in (
+                    ("on_product", adds_on_product(str(each.get("on_product") or ""))),
+                    ("real_size", bool(str(each.get("real_size") or "").strip())),
+                    (
+                        "product_words",
+                        each.get("product_words")
+                        not in (None, "", [], one_agent_scenes.NONE_IN_VIEW),
+                    ),
+                    ("product_photo", each.get("product_photo") is not None),
+                )
+                if used
+            ]
+            around = {
+                "around_photo": item.number,
+                "around": " ".join(part.strip() for part in words if part and part.strip()),
+                "around_person": person,
+                "around_ignored": [
+                    one_agent_scenes.AROUND_IGNORED.format(
+                        boxes=", ".join(filled), scene=each["scene"]
+                    )
+                ]
+                if filled
+                else [],
+            }
     arguments: dict[str, Any] = {
         "ad": ad,
         "scene": each["scene"],
@@ -485,6 +543,7 @@ def _start_shot(
         **({"product_photo": each["product_photo"]} if each.get("product_photo") else {}),
         **({"photo_this_way": photo_this_way} if photo_this_way is not None else {}),
         **({"change": change} if change else {}),
+        **around,
     }
     tool = ShotPicture.model_validate(arguments)
     child = ToolCall.objects.create(
@@ -505,6 +564,7 @@ def _start_shot(
     child.answer = "made"
     child.finished_at = timezone.now()
     child.save(update_fields=["result", "answer", "finished_at"])
+    return not_laid
 
 
 def adds_on_product(on_product: str) -> bool:
@@ -622,6 +682,50 @@ def _shot_lines(each: dict[str, Any]) -> list[str]:
     ]
 
 
+# Spec #1806 Piece 11 seam, prototype: how long a shot waits for the shots of its own call
+# that change the cast member's look (a customer's picture with a face) before it is made.
+NEW_LOOK_WAIT_SECONDS = 600
+NEW_LOOK_POLL_SECONDS = 3
+
+
+def _changes_the_look(scene: Scene, arguments: dict[str, Any]) -> bool:
+    number = arguments.get("around_photo")
+    return isinstance(number, int) and customer_face.changes_the_look(scene.job, number)
+
+
+def _wait_for_new_looks(call: ToolCall, tool: ShotPicture, scene: Scene) -> None:
+    """In one draw_product_shots call, the shots kept on a customer's picture with a face are
+    made first (each after the ones before it), so every later shot reads the portrait drawn
+    again from the face-swapped picture (spec #1806 Piece 11). Shots wait for those of their
+    own call; a wait that runs out goes on with the portrait as it is."""
+    parent, sep, _ = call.call_id.rpartition("~")
+    if not sep:
+        return
+    mine = _changes_the_look(scene, call.arguments)
+    first: list[int] = []
+    for sibling in ToolCall.objects.filter(
+        session=call.session, tool=SHOT_TOOL, call_id__startswith=f"{parent}~"
+    ).exclude(pk=call.pk):
+        if sibling.arguments.get("wide", {}).get("group") != tool.wide.get("group"):
+            continue
+        if not _changes_the_look(scene, sibling.arguments):
+            continue
+        if mine and int(sibling.arguments.get("index", 0)) > tool.index:
+            continue
+        first.append(sibling.pk)
+    if not first:
+        return
+    deadline = monotonic() + NEW_LOOK_WAIT_SECONDS
+    while monotonic() < deadline:
+        busy = SceneStep.objects.filter(
+            tool_call_id__in=first,
+            status=SceneStep.Status.RUNNING,
+        ).exists()
+        if not busy:
+            return
+        sleep(NEW_LOOK_POLL_SECONDS)
+
+
 def draw_shot(step: SceneStep) -> ProducedItem:
     """Draw a shot from the planned moment or from the bare product, then check and keep it."""
     old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
@@ -634,6 +738,15 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     if window.starting_pictures >= window.starting_picture_limit:
         raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
     tool = ShotPicture.model_validate(call.arguments)
+    not_laid = ""
+    _wait_for_new_looks(call, tool, scene)
+    if tool.around_photo is not None and not call.model_calls.filter(purpose=SHOT_PURPOSE).exists():
+        around = one_agent_scenes.draw_around_by_default(
+            step, tool.around_photo, tool.around, tool.around_person, tool.around_ignored
+        )
+        if isinstance(around, ProducedItem):
+            return around
+        not_laid = around
     group = tool.wide
     each = group["shots"][tool.index]
     # A shot saved before the box existed has none: read as empty, so no second call.
@@ -780,6 +893,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     # A shot drawn next to a person is brought to the product's true size (spec #1640 part 5.8).
     sized = drawn_size.size_drawn(scene.job, redrawn.file) if start is None else None
     told = [redrawn.line] if redrawn.line else []
+    if not_laid:
+        told.append(not_laid)
     if sized is not None and sized.line:
         told.append(sized.line)
     if start_from is not None:

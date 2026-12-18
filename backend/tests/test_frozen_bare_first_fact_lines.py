@@ -22,7 +22,8 @@ def test_the_fact_reads_as_approved_and_is_one_constant() -> None:
 def test_draw_scene_pictures_description_ends_with_the_fact() -> None:
     described = one_agent_scenes.DrawScenePicture.__doc__ or ""
     assert described.endswith(
-        f" {FACT} A picture that does not show the product has no product to draw bare first."
+        f" {FACT} A picture that does not show the product has no product to draw bare first. "
+        f"{one_agent_scenes.AROUND_TOOL_FACT}"
     )
     assert described.startswith("Draw a scene's starting picture in the background.")
 
