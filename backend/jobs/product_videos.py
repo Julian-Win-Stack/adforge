@@ -1,10 +1,8 @@
-"""Product videos: the videos the shop placed with the product photos in the product's
-gallery, as the photo picker picks them off the page. Each is kept with the job as a file
-with its first frame, frames spread over it and its length; or, when no file can be had, as
-its link with the page's poster or the player's thumbnail as its first frame. A video in an
-embedded player (Vimeo, Wistia, Vidyard...) is downloaded from it with yt-dlp. A YouTube
-player our own download can't fetch can go through Apify when configured. A video player's
-stream of pieces (an HLS playlist, `.m3u8`) also goes through yt-dlp. A page's videos are
+"""Videos picked from the product's gallery or a customer section of its page.
+Each is kept with the job as a file with its first frame, frames spread over it and its
+length. When no file can be had, the link and the page's poster or the player's thumbnail
+are kept. An embedded player or HLS stream (`.m3u8`) is downloaded with yt-dlp. A YouTube
+player our own download can't fetch can go through Apify when configured. A page's videos are
 fetched all at once. The watcher (jobs.watcher) watches each file."""
 
 import contextvars
@@ -72,8 +70,8 @@ _HLS_TYPES = frozenset({"application/vnd.apple.mpegurl", "application/x-mpegurl"
 def save_videos(
     job: Job, players: Sequence[dict[str, Any]], *, page_url: str
 ) -> list[ProductVideo]:
-    """Keep each picked video player, as the page script lists it (src, poster, kind), on
-    the product page at `page_url`, in the order given, once per video. A page read again
+    """Keep each picked player from `page_url` with its place on the page,
+    in the order given, once per video. A page read again
     only adds the videos the job doesn't have yet, after those it has: one at a link already
     kept is left out, and so is one with no link while the job keeps one with none, which
     can't be told apart. Every video is fetched at the same time. Gives back the videos added."""
@@ -133,7 +131,14 @@ def keep_video(job: Job, position: int, player: dict[str, Any], page_url: str) -
         else ProductVideo.Kind.VIDEO
     )
     folder = f"jobs/{job.pk}/videos/{position}"
-    video = ProductVideo(product=job.product, position=position, source_url=src, kind=kind)
+    place = (
+        ProductVideo.Place.CUSTOMER
+        if player.get("place") == ProductVideo.Place.CUSTOMER
+        else ProductVideo.Place.GALLERY
+    )
+    video = ProductVideo(
+        product=job.product, position=position, source_url=src, kind=kind, place=place
+    )
     with tempfile.TemporaryDirectory() as fetched_to:
         file = _fetched(job, position, kind, src, page_url, Path(fetched_to))
         looked = None if file is None else _look_at(file)

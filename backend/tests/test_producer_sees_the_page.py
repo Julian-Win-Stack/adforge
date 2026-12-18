@@ -18,6 +18,7 @@ from agents import playbooks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.page_for_producer import page_view
+from agents.producer_history import CUSTOMER_VIDEO_WORDS_HEADING
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter
 from jobs.library import (
@@ -111,7 +112,8 @@ def test_old_hidden_sale_dates_are_left_out_when_the_producer_sees_the_page_agai
         suffix = (
             "\nShop logo:\n" + after_branding
             if branded
-            else "\nReviews (buyers' words, separate from the shop's claims):\nFits my shelf."
+            else f"\n{CUSTOMER_VIDEO_WORDS_HEADING}\nVideo 2: It fits."
+            "\nReviews (buyers' words, separate from the shop's claims):\nFits my shelf."
         )
         earlier.result = before_branding + "\nSale price ends:\n2027-01-03" + suffix
         earlier.save(update_fields=["result"])
@@ -132,6 +134,7 @@ def test_old_hidden_sale_dates_are_left_out_when_the_producer_sees_the_page_agai
     assert "Sale ends this Friday." in current_page["result"]
     if not branded:
         (previous_library,) = given_tool("read_earlier_call")
+        assert "Video 2: It fits." in previous_library["result"]
         assert "Fits my shelf." in previous_library["result"]
 
 
@@ -165,12 +168,23 @@ def test_what_the_shop_says_in_its_videos_is_part_of_the_page(
     ProductVideo.objects.create(
         product=job.product, position=2, kind="file", transcript="music only"
     )
+    ProductVideo.objects.create(
+        product=job.product,
+        position=3,
+        kind="video",
+        place=ProductVideo.Place.CUSTOMER,
+        transcript="It fits on my small shelf.",
+    )
 
     producer.told("Show me", ("see_page", {}), "Here it is.")
 
     (answer,) = given_tool("see_page")
-    assert "What the shop says in its product videos:" in answer["result"]
-    assert "Every mug is thrown by hand in Leeds." in answer["result"]
+    assert (
+        "What the shop says in its product videos:\n"
+        "Video 1: Every mug is thrown by hand in Leeds.\n"
+        f"{CUSTOMER_VIDEO_WORDS_HEADING}\n"
+        "Video 3: It fits on my small shelf."
+    ) in answer["result"]
     moment = "Video 1, moment 1, 1.5-3.5 s: The potter turns the mug. On screen: A cream handle."
     assert moment in answer["result"]
     assert "music only" not in answer["result"]

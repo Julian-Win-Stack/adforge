@@ -2,38 +2,22 @@
 
 import pytest
 
-from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS
-
-PICKER_SHOWN_BESIDE_AS_TESTED = """\
-Three more kinds of picture come with the screenshots:
-
-- Hidden pictures. Some numbered pictures could not be drawn in the screenshots because they \
-sit inside a scroll box or behind a carousel slide, so you only see their number in the lists. \
-Those are given to you as their own small pictures, labelled "I<n> (hidden)". The hidden-picture \
-list says which box each one sits in and which drawn pictures share that box: a hidden picture \
-that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
-by the same rules and answer with their I numbers in gallery_images or more_images.
-
-- Official photos R1, R2, ... are the shop's own gallery list and can include photos the \
-screenshot didn't show. Every one of them is kept, so put every R number in record_images and \
-give each an entry in pictures: label it for what it shows, even when that is another product, \
-a card or packaging, and give it the copy_group of the I picture it is a copy of. Use the page \
-itself to decide which I pictures to keep.
-
-- Video players V1, V2, ... are the page's videos, each shown as its poster or first frame, \
-with where it sits (box, position, and which pictures share its box). Answer gallery_videos \
-with the V numbers of every video that sits in THIS product's own photo gallery: placed with \
-the product photos, as one of the gallery's slides or thumbnails. Where a video sits decides, \
-not what its frame shows: the frame only tells the players apart and is not used to judge what \
-the video shows, which a later step does by watching it. The rules above apply only to pictures. \
-Never leave out a gallery video because its frame looks like another product, shade or version. \
-Never a video \
-in a reviews, customer, creator, "shop the look", social or shoppable-video section, and never \
-a muted background banner. Say in video_notes why you left out each video you did not pick."""
+from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS, PickedPhotos
 
 
-def test_the_photo_picker_is_told_of_the_pictures_beside_the_screenshot_as_tested() -> None:
-    assert PICK_INSTRUCTIONS.endswith("\n\n" + PICKER_SHOWN_BESIDE_AS_TESTED)
+def test_the_picker_reads_customer_videos_and_accepts_an_older_answer_without_them() -> None:
+    older_answer = {
+        "product": "Mug",
+        "gallery_images": [1],
+        "more_images": [],
+        "notes": "",
+        "face_images": [],
+        "page_blocked": False,
+        "gallery_videos": [2],
+    }
+    assert PickedPhotos.model_validate(older_answer).customer_videos == []
+    answer = PickedPhotos.model_validate({**older_answer, "customer_videos": [1, 3]})
+    assert (answer.gallery_videos, answer.customer_videos) == ([2], [1, 3])
 
 
 @pytest.mark.parametrize(

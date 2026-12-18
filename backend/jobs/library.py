@@ -179,11 +179,13 @@ class OwnerPhoto(_Shape):
 
 
 class LookFrame(_Shape):
-    """A look frame: the page video's position on the job and the second it was pulled at."""
+    """A frame's video position, the second it was pulled at, and whether it came from a
+    customer section of the product's page."""
 
     came_from: Literal["look_frame"] = "look_frame"
     video: int
     second: float = Field(ge=0)
+    customer: bool = False
 
 
 class OwnerPart(_Shape):

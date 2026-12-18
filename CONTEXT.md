@@ -452,7 +452,7 @@ A picture on the product page that the screenshot can't show because a scroll bo
 _Avoid_: Off-screen image, lazy image
 
 **Product video**:
-A video the shop placed in the product's gallery; reviews, creator videos and banners are not. Watched by the **Watcher** before the plan; its transcript counts as the shop's own words.
+A video the shop placed in the product's gallery or in a reviews, customer, buyer, creator, social or shoppable-video section of that product's page. The **Watcher** checks that it shows the product before the plan. Gallery transcripts count as the shop's words. Transcripts from customer sections are attributed to the people in those videos.
 _Avoid_: Media, asset, clip (a clip is a made ad clip)
 
 **Video picture**:

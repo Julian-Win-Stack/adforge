@@ -660,17 +660,26 @@ class ProductPhoto(models.Model):
 
 
 class ProductVideo(models.Model):
-    """A video the shop placed with the product photos in the product's gallery, picked off
-    the page with them. Kept as a file with a few frames, or, when no file can be had (an
-    embedded player, a stream, a dead link, one that never ends), as its link with a first
-    frame if one is had. A file is watched once (jobs.watcher): its moments, look frames, colour and
-    the words said in it, its transcript."""
+    """A video picked from the product's gallery or a customer section of its page.
+    Kept as a file with a few frames or, when no file can be had, as its link with a first
+    frame if one is available. A file is watched once (jobs.watcher) for its moments, look
+    frames, colour and transcript."""
 
     class Kind(models.TextChoices):
         VIDEO = "video", "Video"  # A video the page plays itself.
         IFRAME = "iframe", "Embedded player"  # Such as YouTube's or Vimeo's.
 
+    class Place(models.TextChoices):
+        GALLERY = "gallery", "Product gallery"
+        CUSTOMER = "customer", "Customer section"
+
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="videos")
+    place = models.CharField(
+        max_length=10,
+        choices=Place.choices,
+        default=Place.GALLERY,
+        help_text="Where the video sits on the page. Owner videos default to gallery.",
+    )
     position = models.PositiveSmallIntegerField()
     source_url = models.CharField(
         max_length=2000,

@@ -9,7 +9,7 @@ import PIL.ImageDraw
 import pytest
 
 from evals.regression.legacy_page_text import match_back
-from jobs import picker_grids
+from jobs import photos, picker_grids, work
 from jobs.page import DECLARED_DATA_HEADING
 from jobs.page_text import (
     MAX_BLOCK_CHARS,
@@ -38,6 +38,28 @@ PAGE = f"""Stoneware Mug
 {STUDIO} It's “dishwasher safe”, and it holds 350 ml.
 Colours: sage green, cream, charcoal, oat, rust, slate blue, moss, sand, plum, ink
 You may also like the Stoneware Bowl, thrown in the same studio."""
+
+
+def test_picked_videos_share_one_limit_and_keep_gallery_players_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(photos, "MOST_VIDEOS", 2)
+    marks = {"vids": [{"n": n, "src": f"https://shop.example/{n}.mp4"} for n in range(1, 4)]}
+    picked = photos.PickedPhotos(
+        product="Mug",
+        gallery_images=[],
+        more_images=[],
+        notes="",
+        face_images=[],
+        page_blocked=False,
+        gallery_videos=[2, 99],
+        customer_videos=[2, 1, 3, 1],
+    )
+
+    assert [(video["n"], video["place"]) for video in work._picked_videos(picked, marks)] == [
+        (2, "gallery"),
+        (1, "customer"),
+    ]
 
 
 @pytest.mark.parametrize(

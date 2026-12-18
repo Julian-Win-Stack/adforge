@@ -677,7 +677,13 @@ def test_video_players_reach_the_picker_by_their_first_frames_and_picked_ones_ar
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
         "pick_photos",
-        shampoo_picked({"gallery_videos": [1, 5, 3, 9], "video_notes": "V2 is a review."}),
+        shampoo_picked(
+            {
+                "gallery_videos": [1, 3, 9],
+                "customer_videos": [5],
+                "video_notes": "V2 is in a row leading to other products.",
+            }
+        ),
     )
 
     say(f"Make an ad for {shampoo_page_url}")
@@ -700,9 +706,9 @@ def test_video_players_reach_the_picker_by_their_first_frames_and_picked_ones_ar
     # The picked players are kept as the job's product videos. V3, a copy of V5 it wasn't
     # shown, and V9, which isn't on the page, are dropped.
     job = Job.objects.get()
-    assert [video.source_url for video in job.product.videos.order_by("position")] == [
-        f"{shop}/cdn/videos/promo.mp4",
-        f"{shop}{TINY_MP4_PATH}",
+    assert list(job.product.videos.values_list("source_url", "place").order_by("position")) == [
+        (f"{shop}/cdn/videos/promo.mp4", "gallery"),
+        (f"{shop}{TINY_MP4_PATH}", "customer"),
     ]
 
 

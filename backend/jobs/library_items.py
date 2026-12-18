@@ -472,6 +472,11 @@ def not_for_on_screen_use(on_screen: str, reason: str) -> str:
     return f" The on-screen check said: {reason}"
 
 
+def from_customer(item: LibraryEntry) -> bool:
+    """Whether the item is a frame from a customer section of the product's page."""
+    return isinstance(item.source, LookFrame) and item.source.customer
+
+
 def came_from(source: Source) -> str:
     """Where a library item came from, in words."""
     match source:
@@ -481,6 +486,8 @@ def came_from(source: Source) -> str:
             return f"a photo cut out of page picture {number}"
         case OwnerPhoto(original=original):
             return f"the shop owner's photo {original}"
+        case LookFrame(video=video, second=second, customer=True):
+            return f"a customer's video {video} on the shop's page at {second:g} s"
         case LookFrame(video=video, second=second):
             return f"the shop's page video {video} at {second:g} s"
         case OwnerPart(part=part):
