@@ -250,7 +250,7 @@ def without_missing_compaction_pictures(
             labels := [picture.label for picture in item.pictures if picture.key in removed]
         ):
             stay = [picture for picture in item.pictures if picture.key not in removed]
-            item = _with_line(item, stay, labels, [_how_to_see_again(item)])
+            item = _with_line(item, stay, labels, [_how_to_see_again(item, set(), by_count=True)])
         rendered.append(item)
     _notice_missing(session, gone)
     return without_thinking(rendered)
