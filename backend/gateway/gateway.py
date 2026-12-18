@@ -332,7 +332,13 @@ def producer_model(session: Session, *, pin: bool = False) -> str:
         .values_list("model", flat=True)
         .first()
     )
-    model: str = first_model if first_model is not None else settings.PRODUCER_MODEL
+    if first_model is None:
+        model: str = settings.PRODUCER_MODEL
+    elif first_model in catalog.PRODUCER_MODELS:
+        model = first_model
+    else:
+        # Older chats have calls from before the global switch to Opus. Keep them on Opus.
+        model = catalog.PRODUCER_MODEL
     if pin:
         # Two workers using different box settings must agree if both try to start the chat.
         if not chat.filter(producer_model="").update(producer_model=model):
@@ -407,6 +413,8 @@ def take_turn(
     previous = None
     if measure_cache:
         turns = ModelCall.objects.filter(session=session, purpose=purpose)
+        if not uses_file_ids:
+            turns = turns.filter(outcome=ModelCall.Outcome.SUCCEEDED)
         previous = turns.last()
         if previous is not None:
             # A worker can stop before the provider returns a usable cache boundary.

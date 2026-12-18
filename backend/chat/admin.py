@@ -26,7 +26,7 @@ class SessionAdmin(admin.ModelAdmin[Session]):
     list_display = ["__str__", "created_at", "deleted_at"]
     list_filter = [("deleted_at", admin.EmptyFieldListFilter)]
     search_fields = ["name"]
-    readonly_fields = ["id", "created_at"]
+    readonly_fields = ["id", "created_at", "producer_model"]
     inlines = [MessageInline]
 
 

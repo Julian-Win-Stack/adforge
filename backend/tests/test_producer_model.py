@@ -80,13 +80,23 @@ def test_an_astra_chat_keeps_its_model_and_records_the_bill(
     assert second_call.model == "gpt-6.3-astra"
 
 
+@pytest.mark.parametrize(
+    "earlier_models",
+    [("claude-opus-5-5",), ("gpt-6.2-sol",), ("gpt-6.2-sol", "claude-opus-5-5")],
+)
 @pytest.mark.django_db
-def test_a_legacy_chat_keeps_opus_when_a_box_switches_to_astra(
-    settings: Settings, fake_model: FakeModel
+def test_a_legacy_chat_keeps_using_opus_when_a_box_switches_to_astra(
+    settings: Settings, fake_model: FakeModel, earlier_models: tuple[str, ...]
 ) -> None:
     settings.PRODUCER_MODEL = "gpt-6.3-astra"
     session = Session.objects.create()
-    _prior_turn(session, model="claude-opus-5-5", provider="anthropic")
+    for index, model in enumerate(earlier_models):
+        _prior_turn(
+            session,
+            model=model,
+            provider="anthropic" if model.startswith("claude-") else "openai",
+            seconds=60 - index,
+        )
     fake_model.respond("produce", turn(says="I'll make the ad."))
 
     _ask(session, "Please make my ad.")
@@ -162,6 +172,8 @@ def _prior_turn(
         (300, 0, "service", False),
         (300, 0, "pictures", False),
         (300, 0, "summary", False),
+        (300, 899, "abandoned attempt", True),
+        (300, 899, "failed fallback", True),
     ],
 )
 @pytest.mark.django_db
@@ -190,6 +202,21 @@ def test_an_astra_cache_miss_is_recorded_only_for_a_warm_turn_on_the_same_prefix
             outcome=ProducerSummary.Outcome.SAVED,
             input_tokens_before=900_000,
             saved_at=timezone.now(),
+        )
+    elif change in {"abandoned attempt", "failed fallback"}:
+        ModelCall.objects.create(
+            session=session,
+            purpose="produce",
+            model="gpt-6.3-astra",
+            provider="azure-openai",
+            handoff={},
+            outcome=(
+                ModelCall.Outcome.STARTED
+                if change == "abandoned attempt"
+                else ModelCall.Outcome.FAILED
+            ),
+            attempt=1,
+            duration_ms=0,
         )
     reply = openai_turn("Done.")
     reply["usage"]["input_tokens_details"]["cached_tokens"] = read
