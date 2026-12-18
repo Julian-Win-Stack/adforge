@@ -6,8 +6,10 @@ from decimal import Decimal
 
 import PIL.Image
 import pytest
+from django.db.models.signals import post_save
 
 from adforge import file_store
+from agents import tasks
 from agents.loop import Refused
 from agents.models import ToolCall
 from agents.one_agent_pictures import UseShopPhoto
@@ -21,6 +23,7 @@ from jobs.work import keep_cast_portrait
 
 from .conftest import ScriptedProducer, handoffs, results_of
 from .test_one_agent_scene_pictures import recent_results
+from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_use_shop_photo_new_place import plain_photo, plain_photo_in_chat
 
 HEAD = {
@@ -37,16 +40,21 @@ HEAD = {
 }
 
 
-def customer_frame(job: Job) -> LibraryEntry:
+def customer_frame(job: Job, *, verified: bool = True) -> LibraryEntry:
     last_video = job.product.videos.values_list("position", flat=True).order_by("position").last()
     last_photo = job.product.photos.values_list("position", flat=True).order_by("position").last()
     video = job.product.videos.create(
         position=(last_video or 0) + 1, kind="video", place="customer"
     )
     frame = file_store.save("customer-frame.png", plain_photo())
-    job.product.photos.create(
-        position=(last_photo or 0) + 1, file=frame, from_video=video, at_second=2.0, has_face=True
-    )
+    if verified:
+        job.product.photos.create(
+            position=(last_photo or 0) + 1,
+            file=frame,
+            from_video=video,
+            at_second=2.0,
+            has_face=True,
+        )
     return add_to_library(
         job,
         frame,
@@ -59,11 +67,18 @@ def customer_frame(job: Job) -> LibraryEntry:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("method", "person"),
-    [("crop", None), ("extend", None), ("draw_around", None), ("draw_around", "Unknown")],
+    ("method", "person", "verified"),
+    [
+        ("crop", None, True),
+        ("extend", None, True),
+        ("draw_around", None, True),
+        ("draw_around", "Unknown", True),
+        ("crop", None, False),
+        ("draw_around", None, False),
+    ],
 )
 def test_a_customer_face_requires_draw_around_with_a_cast_portrait(
-    method: str, person: str | None, fake_model: FakeModel
+    method: str, person: str | None, verified: bool, fake_model: FakeModel
 ) -> None:
     session = Session.objects.create()
     job = Job.objects.create(product=Product.objects.create(), session=session)
@@ -76,7 +91,7 @@ def test_a_customer_face_requires_draw_around_with_a_cast_portrait(
         call_id="fit",
         arguments={},
     )
-    photo = customer_frame(job)
+    photo = customer_frame(job, verified=verified)
     tool = UseShopPhoto.model_validate(
         {
             "scene": scene.number,
@@ -156,10 +171,9 @@ def test_head_mostly_covered_by_product_is_not_sent_to_the_swap_provider(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_head_edit_failure_draws_the_cast_face_and_records_why(
+def test_an_interrupted_head_edit_resumes_with_a_face_free_canvas_and_no_second_swap(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    from gateway.types import FaceSwapFailed
     from jobs import colour_look, customer_face, draw_around
 
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(), alone="no")
@@ -169,9 +183,18 @@ def test_head_edit_failure_draws_the_cast_face_and_records_why(
     job.save(update_fields=["cast"])
     portrait = keep_cast_portrait(job, "Sam", file_store.save("sam.png", plain_photo(450)))
     fake_model.respond(customer_face.HEAD_PURPOSE, HEAD)
-    fake_model.respond(customer_face.SWAP_PURPOSE, FaceSwapFailed("service refused"))
     fake_model.answer_unscripted(colour_look.PURPOSE, lambda _: {"colour": "same"})
-    fake_model.draws(draw_around.PURPOSE, lambda pictures: pictures[0])
+
+    def no_op_drawing(pictures: Sequence[bytes]) -> bytes:
+        with PIL.Image.open(io.BytesIO(pictures[0])) as laid:
+            left, top, right, bottom = draw_around.laid_box((1200, 1200), 55, None)
+            x = left + round(625 * (right - left) / 1200)
+            y = top + round(240 * (bottom - top) / 1200)
+            assert laid.getpixel((x, y)) == (128, 128, 128)
+            assert laid.getpixel((left + 10, bottom - 10)) == (255, 255, 255)
+        return pictures[0]
+
+    fake_model.draws(draw_around.PURPOSE, no_op_drawing)
 
     producer.told(
         "Widen this shot.",
@@ -188,8 +211,21 @@ def test_head_edit_failure_draws_the_cast_face_and_records_why(
         "Drawing around the photo.",
     )
     assert results_of("use_shop_photo")[-1].startswith("Started")
-    producer.steps.run_next()
+    stopped = the_worker_stops(
+        post_save,
+        ModelCall,
+        when=lambda call: (
+            call.purpose == customer_face.SWAP_PURPOSE and call.outcome == ModelCall.Outcome.STARTED
+        ),
+        after_commit=True,
+    )
+    with stopped, pytest.raises(WorkerStopped):
+        producer.steps.run_next()
+    tasks.carry_on_after_the_worker_starts()
+    producer.steps.run_held()
 
+    (request,) = ModelCall.objects.filter(purpose=customer_face.SWAP_PURPOSE)
+    assert request.outcome == ModelCall.Outcome.STARTED
     (draw,) = handoffs(draw_around.PURPOSE)
     assert draw_around.FACE_SWAP.format(nth="second") in draw["prompt"]
     assert draw_around.FACE_SWAP_END in draw["prompt"]
@@ -199,6 +235,73 @@ def test_head_edit_failure_draws_the_cast_face_and_records_why(
     )
     job.refresh_from_db()
     assert any(
-        notice["kind"] == CUSTOMER_FACE_NOT_SWAPPED.name and "service refused" in notice["text"]
+        notice["kind"] == CUSTOMER_FACE_NOT_SWAPPED.name
+        and "could not be confirmed" in notice["text"]
         for notice in warnings_for_ad(job)
     )
+
+
+@pytest.mark.django_db
+def test_a_billed_failed_head_edit_is_never_submitted_again(fake_model: FakeModel) -> None:
+    from gateway.types import FaceSwapFailed
+    from jobs import customer_face
+
+    job = Job.objects.create(product=Product.objects.create())
+    original = customer_frame(job)
+    portrait = file_store.save("cast.png", plain_photo(450))
+    fake_model.respond(customer_face.HEAD_PURPOSE, HEAD)
+    fake_model.respond(
+        customer_face.SWAP_PURPOSE, FaceSwapFailed("the output expired", billable_units=Decimal(1))
+    )
+
+    with pytest.raises(FaceSwapFailed, match="the output expired"):
+        customer_face.swapped(job, original, portrait)
+    with pytest.raises(FaceSwapFailed, match="previous head edit"):
+        customer_face.swapped(job, original, portrait)
+
+    (request,) = ModelCall.objects.filter(purpose=customer_face.SWAP_PURPOSE)
+    assert request.cost_usd == Decimal("0.15")
+
+
+@pytest.mark.django_db
+def test_the_fallback_excludes_every_original_pixel_when_the_head_is_unknown(
+    fake_model: FakeModel,
+) -> None:
+    from gateway.types import FaceSwapFailed
+    from jobs import customer_face
+
+    job = Job.objects.create(product=Product.objects.create())
+    original = customer_frame(job, verified=False)
+    fake_model.respond(customer_face.HEAD_PURPOSE, {**HEAD, "found": False})
+    with pytest.raises(FaceSwapFailed, match="did not find") as failure:
+        customer_face.swapped(job, original, file_store.save("cast.png", plain_photo(450)))
+
+    safe = customer_face.safe_fallback(original, (1200, 1200), failure.value)
+    assert safe.has_scene_pixels is False
+    with PIL.Image.open(io.BytesIO(file_store.read(safe.file))) as canvas:
+        assert canvas.getextrema() == ((128, 128), (128, 128), (128, 128))
+    assert not ModelCall.objects.filter(purpose=customer_face.SWAP_PURPOSE).exists()
+
+
+@pytest.mark.django_db
+def test_a_missing_cached_edit_is_not_charged_again() -> None:
+    from gateway.types import FaceSwapFailed
+    from jobs import customer_face
+
+    job = Job.objects.create(product=Product.objects.create())
+    original = customer_frame(job)
+    portrait = file_store.save("cast.png", plain_photo(450))
+    label = PictureLabel.model_validate(original.model_dump(include=set(PictureLabel.model_fields)))
+    add_to_library(
+        job, "missing-head-edit.png", label, FaceSwapped(of=original.number, portrait=portrait)
+    )
+
+    with pytest.raises(FaceSwapFailed, match="could not be read") as failure:
+        customer_face.swapped(job, original, portrait)
+
+    assert (
+        customer_face.safe_fallback(original, (1200, 1200), failure.value).has_scene_pixels is False
+    )
+    assert not ModelCall.objects.filter(
+        purpose__in=[customer_face.HEAD_PURPOSE, customer_face.SWAP_PURPOSE]
+    ).exists()

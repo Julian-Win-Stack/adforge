@@ -1841,16 +1841,24 @@ def swap_face(*, job: Job, purpose: str, face: str, picture: str, mask: str, pro
     handoff = FaceSwapHandoff(face=face, picture=picture, mask=mask, prompt=prompt)
     earlier = (
         ModelCall.objects.filter(
-            job__product_id=job.product_id, purpose=purpose, handoff=handoff.model_dump(mode="json")
+            job__product_id=job.product_id,
+            purpose=purpose,
+            handoff__face=face,
+            handoff__picture=picture,
         )
         .order_by("-pk")
         .first()
     )
     if earlier is not None:
-        if earlier.outcome == ModelCall.Outcome.SUCCEEDED and earlier.output:
+        if (
+            earlier.outcome == ModelCall.Outcome.SUCCEEDED
+            and earlier.output
+            and earlier.handoff["mask"] == mask
+        ):
             return str(earlier.output["file"])
         if earlier.outcome == ModelCall.Outcome.STARTED:
             raise FaceSwapFailed("the earlier paid head edit could not be confirmed")
+        raise FaceSwapFailed("a previous head edit for this picture and portrait could not be used")
     before_paying(purpose)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _face_swapper()

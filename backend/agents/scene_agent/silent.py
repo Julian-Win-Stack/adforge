@@ -10,13 +10,13 @@ from typing import Literal
 import PIL.Image
 from pydantic import BaseModel, Field
 
-from adforge.retry import OutsideServiceDown
+from adforge import file_store
 from agents.loop import Refused
 from agents.models import ToolCall
 from chat import picture_progress
 from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
-from gateway.types import BlockedBySafetyFilter, FaceSwapFailed, NotSetUp, RefusedForMoney
+from gateway.types import BlockedBySafetyFilter, FaceSwapFailed
 from jobs import (
     as_the_product,
     cast,
@@ -453,6 +453,7 @@ class PhotoFit(BaseModel):
             laid_photo = original.file
             face_note = None
             fallback = False
+            hidden_photo = False
             customer = customer_face.must_replace(job, original)
             person = (self.person or "").strip()
             portrait = (
@@ -469,13 +470,16 @@ class PhotoFit(BaseModel):
                     )
                 try:
                     version = customer_face.swapped(job, original, portrait.file)
-                except (
-                    FaceSwapFailed,
-                    OutsideServiceDown,
-                    BlockedBySafetyFilter,
-                    NotSetUp,
-                    RefusedForMoney,
-                ) as error:
+                except FaceSwapFailed as error:
+                    if not file_store.used(portrait.file):
+                        raise PhotoFitRefused(
+                            scene,
+                            "The cast member's saved portrait is missing. Save a portrait for "
+                            "this person before trying draw_around again.",
+                        ) from error
+                    safe = customer_face.safe_fallback(original, size, error)
+                    laid_photo = safe.file
+                    hidden_photo = not safe.has_scene_pixels
                     fallback = True
                     face_note = customer_face.FALLBACK.format(number=number, person=person)
                     notices.post_notice(
@@ -490,13 +494,17 @@ class PhotoFit(BaseModel):
                     face_note = customer_face.REPLACED.format(
                         number=number, person=person, version=version.number
                     )
-            change = colour_look.change_for(scene, original, colour)
+            change = None if hidden_photo else colour_look.change_for(scene, original, colour)
             prompt, references = draw_around.request(
                 original.label,
                 self.around or "",
                 colour=change,
                 portrait=portrait.file if portrait and (not customer or fallback) else None,
                 replace_customer=fallback,
+                hidden_photo=hidden_photo,
+                product_reference=customer_face.faceless_reference(job, original, colour)
+                if hidden_photo
+                else None,
             )
             details = {
                 "colour_changed_to": change.new if change else None,

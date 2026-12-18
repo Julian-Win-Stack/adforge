@@ -5,7 +5,7 @@ import io
 from dataclasses import dataclass
 
 from PIL import Image as PILImage
-from PIL import ImageDraw, ImageFilter, ImageOps
+from PIL import ImageChops, ImageDraw, ImageFilter, ImageOps
 from pydantic import BaseModel, Field
 
 from adforge import file_store
@@ -18,13 +18,24 @@ from gateway.types import (
     Handoff,
     Image,
     ModelRequestFailed,
+    NotSetUp,
+    RefusedForMoney,
     UnusableReply,
 )
 
 from . import as_the_product, library_items
 from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time
-from .library import FaceSwapped, LibraryEntry, PictureLabel, add_to_library, entry
-from .models import Job
+from .library import (
+    FaceSwapped,
+    LibraryEntry,
+    LookFrame,
+    OwnerPhoto,
+    PagePhoto,
+    PictureLabel,
+    add_to_library,
+    entry,
+)
+from .models import Job, LibraryItem
 
 SWAP_PURPOSE = "swap_customer_face"
 HEAD_PURPOSE = "find_customer_head"
@@ -56,7 +67,7 @@ REPLACED = (
 )
 FALLBACK = (
     "Code could not replace the customer's head in library item {number} on its own, "
-    "so the picture model was asked to redraw the face as {person}."
+    "so code removed the original face pixels and asked the picture model to draw {person}."
 )
 
 
@@ -80,6 +91,14 @@ class _Head(BaseModel):
 type Box = tuple[int, int, int, int]
 
 
+class _HeadEditUnavailable(FaceSwapFailed):
+    """The paid edit failed after a head box was obtained."""
+
+    def __init__(self, reason: str, head: Box) -> None:
+        super().__init__(reason)
+        self.head = head
+
+
 @dataclass(frozen=True)
 class HeadMask:
     ellipse: PILImage.Image
@@ -96,7 +115,12 @@ class HeadMask:
 
 
 def must_replace(job: Job, original: LibraryEntry) -> bool:
-    return library_items.from_customer(original) and as_the_product.has_face(job, original)
+    source = original.source
+    return (
+        isinstance(source, LookFrame)
+        and source.customer
+        and as_the_product.frame_face_status(job, source) is not False
+    )
 
 
 def _padded(box: Box, margin: float) -> Box:
@@ -119,7 +143,7 @@ def head_mask(size: tuple[int, int], head: Box, product: Box | None) -> HeadMask
     return HeadMask(ellipse, protected)
 
 
-def _head_mask(job: Job, item: LibraryEntry, size: tuple[int, int]) -> HeadMask:
+def _head_boxes(job: Job, item: LibraryEntry, size: tuple[int, int]) -> tuple[Box, Box | None]:
     try:
         head = call_model(
             job=job,
@@ -134,7 +158,9 @@ def _head_mask(job: Job, item: LibraryEntry, size: tuple[int, int]) -> HeadMask:
         AnswerTookTooLong,
         BlockedBySafetyFilter,
         ModelRequestFailed,
+        NotSetUp,
         OutsideServiceDown,
+        RefusedForMoney,
         UnreadableImage,
         UnusableReply,
     ) as error:
@@ -154,12 +180,16 @@ def _head_mask(job: Job, item: LibraryEntry, size: tuple[int, int]) -> HeadMask:
 
     if not head.found:
         raise FaceSwapFailed("the head finder did not find the customer's head")
-    product = (
-        pixels(head.product_left, head.product_top, head.product_right, head.product_bottom)
-        if head.product_over_head
-        else None
-    )
-    return head_mask(size, pixels(head.left, head.top, head.right, head.bottom), product)
+    box = pixels(head.left, head.top, head.right, head.bottom)
+    try:
+        product = (
+            pixels(head.product_left, head.product_top, head.product_right, head.product_bottom)
+            if head.product_over_head
+            else None
+        )
+    except FaceSwapFailed as error:
+        raise _HeadEditUnavailable(str(error), box) from error
+    return box, product
 
 
 def _opened(key: str) -> PILImage.Image:
@@ -176,35 +206,105 @@ def _png(image: PILImage.Image) -> bytes:
     return out.getvalue()
 
 
+def _cached(job: Job, source: FaceSwapped) -> LibraryItem | None:
+    return job.product.library.filter(source=source.model_dump()).first()
+
+
+def has_portrait_or_swap(job: Job, original: LibraryEntry, portrait: str) -> bool:
+    """A removed portrait can still be used via the head edit already paid for."""
+    if file_store.used(portrait):
+        return True
+    found = _cached(job, FaceSwapped(of=original.number, portrait=portrait))
+    return found is not None and file_store.used(found.file)
+
+
 def swapped(job: Job, original: LibraryEntry, portrait: str) -> LibraryEntry:
     """Keep the masked edit once for a pair of a library picture and a cast portrait."""
     source = FaceSwapped(of=original.number, portrait=portrait)
     with one_at_a_time(FACE_SWAP_LOCK, f"{job.product_id}:{original.number}"):
-        found = job.product.library.filter(source=source.model_dump()).first()
+        found = _cached(job, source)
         if found is not None:
+            _opened(found.file)
             return entry(found)
 
+        _opened(portrait)
         photo = _opened(original.file)
-        mask = _head_mask(job, original, photo.size)
-        mask_bytes = _png(mask.ellipse)
-        digest = hashlib.sha256(mask_bytes).hexdigest()
-        mask_file = file_store.save_once(
-            f"customer-head-mask-{job.product_id}-{original.number}-{digest}.png",
-            lambda: mask_bytes,
-            whole=file_store.whole_picture,
-        )
-        edited = swap_face(
-            job=job,
-            purpose=SWAP_PURPOSE,
-            face=portrait,
-            picture=original.file,
-            mask=mask_file,
-            prompt=f"{PROMPT} {PROMPT_END}",
-        )
-        final = mask.lay_back(photo, _opened(edited))
+        head, product = _head_boxes(job, original, photo.size)
+        try:
+            mask = head_mask(photo.size, head, product)
+            mask_bytes = _png(mask.ellipse)
+            digest = hashlib.sha256(mask_bytes).hexdigest()
+            mask_file = file_store.save_once(
+                f"customer-head-mask-{job.product_id}-{original.number}-{digest}.png",
+                lambda: mask_bytes,
+                whole=file_store.whole_picture,
+            )
+            edited = swap_face(
+                job=job,
+                purpose=SWAP_PURPOSE,
+                face=portrait,
+                picture=original.file,
+                mask=mask_file,
+                prompt=f"{PROMPT} {PROMPT_END}",
+            )
+            final = mask.lay_back(photo, _opened(edited))
+            if ImageChops.difference(photo, final).getbbox() is None:
+                raise FaceSwapFailed("the head edit returned the original picture unchanged")
+        except (
+            FaceSwapFailed,
+            OutsideServiceDown,
+            BlockedBySafetyFilter,
+            NotSetUp,
+            RefusedForMoney,
+            OSError,
+        ) as error:
+            raise _HeadEditUnavailable(str(error), head) from error
         file = file_store.save("customer-head-swapped.png", _png(final))
         label = PictureLabel.model_validate(
             original.model_dump(include=set(PictureLabel.model_fields))
         )
         with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
             return add_to_library(job, file, label, source)
+
+
+@dataclass(frozen=True)
+class SafeFallback:
+    file: str
+    has_scene_pixels: bool
+
+
+def safe_fallback(
+    original: LibraryEntry, size: tuple[int, int], error: FaceSwapFailed
+) -> SafeFallback:
+    """Remove the entire expanded head box; without a box use none of the source pixels."""
+    if isinstance(error, _HeadEditUnavailable):
+        try:
+            photo = _opened(original.file)
+        except FaceSwapFailed:
+            pass
+        else:
+            ImageDraw.Draw(photo).rectangle(_padded(error.head, HEAD_PAD), fill=(128, 128, 128))
+            return SafeFallback(file_store.save("customer-head-redacted.png", _png(photo)), True)
+    grey = PILImage.new("RGB", size, (128, 128, 128))
+    return SafeFallback(file_store.save("customer-frame-hidden.png", _png(grey)), False)
+
+
+def faceless_reference(job: Job, original: LibraryEntry, colour: str) -> str | None:
+    """A separate shop photo usable as product evidence when the source frame is hidden."""
+    candidates = [
+        item
+        for item in library_items.originals(job)
+        if item.file != original.file
+        and isinstance(item.source, (PagePhoto, OwnerPhoto))
+        and item.alone == "yes"
+        and item.kind not in ("chart", "how-to")
+        and not as_the_product.has_face(job, item)
+    ]
+    return next(
+        (
+            item.file
+            for item in sorted(candidates, key=lambda item: item.colour != colour)
+            if file_store.used(item.file)
+        ),
+        None,
+    )

@@ -31,7 +31,7 @@ from gateway.types import (
     Shown,
     UnusableReply,
 )
-from jobs import notices, product_card, step_lines
+from jobs import customer_face, notices, product_card, step_lines
 from jobs.models import (
     HISTORICAL_SCENE_WORK,
     AgentFix,
@@ -850,9 +850,11 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
             ):
                 if (
                     step.kind in one_agent_scenes.MAKING_STEPS
-                    and step.tool_call.model_calls.filter(
-                        outcome=ModelCall.Outcome.STARTED
-                    ).exists()
+                    and step.tool_call.model_calls.filter(outcome=ModelCall.Outcome.STARTED)
+                    # The head-edit gateway detects its own interrupted request and falls
+                    # back to a new drawing without submitting the head edit again.
+                    .exclude(purpose=customer_face.SWAP_PURPOSE)
+                    .exists()
                 ):
                     raise DrawRequestInterrupted
                 with checked_before_paid_work(pause.stop_before_paid_work(step)):

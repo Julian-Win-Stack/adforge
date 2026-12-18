@@ -145,12 +145,18 @@ def has_face(job: Job, item: LibraryEntry) -> bool:
     if isinstance(item.source, OwnerPhoto):
         return photos.filter(file=item.source.original, has_face=True).exists()
     if isinstance(item.source, LookFrame):
-        return photos.filter(
-            from_video__position=item.source.video,
-            at_second=item.source.second,
-            has_face=True,
-        ).exists()
+        return frame_face_status(job, item.source) is True
     return False
+
+
+def frame_face_status(job: Job, source: LookFrame) -> bool | None:
+    """A stored face assessment at the frame's exact video position and time."""
+    assessments = list(
+        job.product.photos.filter(
+            from_video__position=source.video, at_second=source.second
+        ).values_list("has_face", flat=True)
+    )
+    return any(assessments) if assessments else None
 
 
 def _close_ups_first(items: Iterable[LibraryEntry]) -> list[LibraryEntry]:

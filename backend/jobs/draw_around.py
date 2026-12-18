@@ -42,6 +42,16 @@ REQUEST = (
     "{inside} Keep every mark, logo and letter on the product exactly as in the photo. Add no "
     "new text, no new logos and no other people in the drawn area."
 )
+HIDDEN_REQUEST = (
+    "The source photo could not be shown without the customer's face. Draw {around} Use the "
+    "description of the product view: {label} Match the product's marks, logo and letters to "
+    "any product reference supplied. Add no new text, logos or other people. {inside}"
+)
+HIDDEN_PRODUCT = "The second picture shows the product. Use it for the product's appearance."
+HIDDEN_CAST = (
+    "The {nth} picture shows the person for this scene: use that person's face, hair and skin."
+)
+HEAD_SPACE = "The grey area inside the photo is where the new head goes. Fill that area."
 KEEP_INSIDE = "Change nothing inside the photo: not the people, not the product, not the colours."
 COLOUR_INSIDE = (
     "One change inside the photo, and only this one: the {product} is {new} instead of {old}. "
@@ -117,6 +127,8 @@ def request(
     colour: ColourChange | None = None,
     portrait: str | None = None,
     replace_customer: bool = False,
+    hidden_photo: bool = False,
+    product_reference: str | None = None,
 ) -> tuple[str, list[str]]:
     """Build the edit words and ordered images after the canvas."""
     label = " ".join(label.split()) or "the shop's product"
@@ -125,9 +137,12 @@ def request(
         label += "."
     if not around.endswith((".", "!", "?")):
         around += "."
-    inside = KEEP_INSIDE
+    inside = "" if hidden_photo else KEEP_INSIDE
     lines, references = [], []
-    if colour is not None:
+    if hidden_photo and product_reference:
+        lines.append(HIDDEN_PRODUCT)
+        references.append(product_reference)
+    if colour is not None and not hidden_photo:
         inside = COLOUR_INSIDE.format(
             product=colour.product,
             new=colour.new,
@@ -142,15 +157,18 @@ def request(
     if portrait:
         nth = "third" if references else "second"
         if replace_customer:
-            if colour is None:
-                inside = FACE_SWAP.format(nth=nth)
+            if hidden_photo:
+                inside = HIDDEN_CAST.format(nth=nth)
+            elif colour is None:
+                inside = " ".join((HEAD_SPACE, FACE_SWAP.format(nth=nth)))
             else:
-                inside += " " + FACE_SWAP_WITH_COLOUR.format(nth=nth)
+                inside = " ".join((inside, HEAD_SPACE, FACE_SWAP_WITH_COLOUR.format(nth=nth)))
             lines.append(FACE_SWAP_END)
         else:
             lines.append(PORTRAIT_NO_FACE.format(nth=nth))
         references.append(portrait)
-    prompt = REQUEST.format(label=label, around=around, inside=inside)
+    template = HIDDEN_REQUEST if hidden_photo else REQUEST
+    prompt = template.format(label=label, around=around, inside=inside)
     return " ".join([prompt, *lines]), references
 
 

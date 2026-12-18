@@ -150,10 +150,14 @@ class UseShopPhoto(AdTool, PhotoFit):
             reason = ""
             if self.method in ("crop", "extend"):
                 reason = CUSTOMER_FACE.format(number=original.number)
-            elif self.method == "draw_around" and self.around_portrait(scene.job) is None:
-                reason = CUSTOMER_FACE_PERSON.format(number=original.number)
-                if (self.person or "").strip():
-                    reason += " Choose a cast member with a saved portrait."
+            elif self.method == "draw_around":
+                portrait = self.around_portrait(scene.job)
+                if portrait is None or not customer_face.has_portrait_or_swap(
+                    scene.job, original, portrait.file
+                ):
+                    reason = CUSTOMER_FACE_PERSON.format(number=original.number)
+                    if (self.person or "").strip():
+                        reason += " Choose a cast member with a saved portrait."
             if reason:
                 refusal = PhotoFitRefused(scene, f"{reason} Nothing was charged.")
                 refusal.record()
