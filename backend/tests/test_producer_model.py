@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from celery.app.task import Task
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -273,10 +274,10 @@ def test_gpt_summary_triggers_wait_for_compaction_but_can_replay_paid_turns(
     previous = _prior_turn(session, seconds=300)
     scheduled: list[dict[str, Any]] = []
 
-    def enqueue(*args: Any, **kwargs: Any) -> None:
+    def enqueue(task: Task[Any, Any], *args: Any, **kwargs: Any) -> None:
         scheduled.append(kwargs)
 
-    monkeypatch.setattr(producer_summary.summarize_when_idle, "apply_async", enqueue)
+    monkeypatch.setattr(Task, "apply_async", enqueue)
     producer_summary.schedule_after_delivery(session)
     producer_summary.summarize_when_idle(str(session.pk), previous.pk)
     now = timezone.now()
