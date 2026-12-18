@@ -474,6 +474,7 @@ def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_reference
     assert ordinary["pictures"] == [job.product.library.get(number=2).file]
     expected = NOT_LAID.format(scene=1, photo=2, why="the picture model's filter refused it")
     assert expected in recent_results(fake_model)[0].text
+    job.refresh_from_db()
     assert [
         warning["text"]
         for warning in notices.warnings_for_ad(job)
