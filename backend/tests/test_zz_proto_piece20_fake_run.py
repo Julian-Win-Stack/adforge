@@ -64,9 +64,9 @@ def test_piece_20_fake_run(
     def finder(request: Any) -> dict[str, Any]:
         number = by_file.get(request.images[-1].key)
         if number == over:
-            return {"box": {"left": 0.3, "top": 0.3, "right": 0.7, "bottom": 0.7}}
+            return {"box": {"left": 0.3, "top": 0.3, "right": 0.55, "bottom": 0.4875}}
         if number == under:
-            return {"box": {"left": 0.5, "top": 0.5, "right": 0.52, "bottom": 0.51}}
+            return {"box": {"left": 0.5, "top": 0.5, "right": 0.6667, "bottom": 0.625}}
         if number == not_there:
             return {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
         if number == unmeasured:
@@ -93,7 +93,7 @@ def test_piece_20_fake_run(
     out.append(listed)
     open(OUT, "w").write("\n".join(map(str, out)))
     assert photo_polish.KEPT_LINE in listed
-    assert "too few to polish" in listed
+    assert "only 200 real pixels across" in listed and "too few to polish" in listed
     assert photo_polish.TOO_SMALL_LINE in listed
 
     out.append("=== B. per-shot line, photo_this_way = 3 (under the line) ===")

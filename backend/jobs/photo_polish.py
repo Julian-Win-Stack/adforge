@@ -22,8 +22,8 @@ from .models import Job
 
 logger = logging.getLogger(__name__)
 
-# Claude's number from the headphones sheet (Dec 18 2026); Julian may move it.
-POLISH_MIN_PRODUCT_PIXELS = 60
+# Julian, Dec 18 2026: a surf frame at about 200 px "is just being too blurry. It cannot be used."
+POLISH_MIN_PRODUCT_PIXELS = 250
 PURPOSE = "polish_real_photo"
 MOST_PRODUCT_PHOTOS = 3
 # Piece 21: the polish gets product photos of the shot's own side.
