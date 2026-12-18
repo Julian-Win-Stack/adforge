@@ -211,6 +211,33 @@ def test_an_astra_cache_miss_is_recorded_only_for_a_warm_turn_on_the_same_prefix
 
 
 @pytest.mark.django_db
+def test_a_billed_azure_refusal_does_not_report_a_miss_for_a_turn_openai_answers(
+    api: APIClient,
+    session_id: str,
+    settings: Settings,
+    fake_model: FakeModel,
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.OPENAI_TEXT_ON_AZURE = True
+    session = Session.objects.get(pk=session_id)
+    _prior_turn(session, provider="azure-openai")
+    fake_model.respond(
+        "produce",
+        BlockedBySafetyFilter(
+            "Filter stopped the answer.",
+            of_what_was_made=True,
+            input_tokens=1_000,
+            output_tokens=100,
+        ),
+        provider="azure",
+    )
+    fake_model.respond("produce", turn(says="Done."), provider="openai")
+
+    assert _ask(session, "A follow-up.").says == "Done."
+    assert not recorded(api, session_id, kind="gpt_cache_miss")
+
+
+@pytest.mark.django_db
 def test_gpt_summary_triggers_wait_for_compaction_but_can_replay_paid_turns(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

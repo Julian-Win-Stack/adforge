@@ -754,6 +754,8 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
         or not 0 <= elapsed < warm_seconds
         or read is None
         or previous.provider != call.provider
+        # A GPT attempt can be billed and refused before the other service answers the turn.
+        or (not claude and call.outcome != ModelCall.Outcome.SUCCEEDED)
         or ProducerSummary.objects.filter(
             session=session,
             saved_at__gt=previous.created_at,
