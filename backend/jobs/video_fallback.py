@@ -69,8 +69,7 @@ def fetch(url: str, folder: Path, *, product_id: UUID, page_url: str) -> Path:
         timeout=WAIT_SECONDS + 30,
     ) as client:
         seconds = _length(client, url)
-        # Until page and owner watcher limits are separate, use the one both share.
-        most = getattr(settings, "WATCH_PAGE_VIDEO_MOST_SECONDS", settings.WATCH_VIDEO_MOST_SECONDS)
+        most = settings.WATCH_PAGE_VIDEO_MOST_SECONDS
         if seconds > most:
             raise NotFetched(
                 f"it is {seconds} s long, over the {most} s the app watches", failure=False
