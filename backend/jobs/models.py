@@ -776,6 +776,9 @@ class LibraryItem(models.Model):
     source = models.JSONField(
         help_text='Where it came from, as jobs.library.Source: {"came_from": ..., ...}.'
     )
+    words = models.JSONField(
+        null=True, blank=True, help_text="Overlay and product evidence from the video still check."
+    )
     cut_out = models.JSONField(
         null=True,
         blank=True,

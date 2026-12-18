@@ -60,6 +60,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
     # route (#820).
     "watch_video": CLIP_JUDGE_MODEL,
+    "find_frame_words": CLIP_JUDGE_MODEL,
     "label_reference_ad": CLIP_JUDGE_MODEL,
     "probe_video": CLIP_JUDGE_MODEL,
     "fact_check": "gpt-5.6-terra",

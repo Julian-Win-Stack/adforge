@@ -676,7 +676,25 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
 
     fake_model.answer_unscripted("watch_video", answer)
 
+    def judge(request: ModelRequest[Any]) -> dict[str, Any]:
+        assert all(not isinstance(item.source, LookFrame) for item in library_of(Job.objects.get()))
+        return {
+            "stills": [
+                {
+                    "still": number,
+                    "overlays": [],
+                    "split_screen": False,
+                    "product_seen": "clear" if number == 1 else "small",
+                    "product_width": 70 if number == 1 else 30,
+                }
+                for number in range(1, len(request.images) + 1)
+            ]
+        }
+
+    fake_model.answer_unscripted("find_frame_words", judge)
     read(fake_model, say, shampoo_page_url)
+
+    assert any(request.purpose == "find_frame_words" for request in fake_model.asked)
 
     job = Job.objects.get()
     demo, how_to = job.product.videos.order_by("position")
@@ -730,26 +748,29 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert not library_items.from_customer(library[0])
     assert [item.number for item in frames] == [len(library) - 1, len(library)]
     assert [library_items.from_customer(item) for item in frames] == [False, True]
-    assert "From a customer's video 2 on the shop's page at 2 s." in library_items.library_line(
-        frames[1]
-    )
+    assert "From a customer's video 2 on the shop's page" in library_items.library_line(frames[1])
     assert [
-        (item.source.video, item.source.second, item.kind, item.side, item.alone, item.label)
+        (item.source.video, item.kind, item.side, item.alone, item.label)
         for item in frames
         if isinstance(item.source, LookFrame)
     ] == [
-        (1, 0.5, "state", "front", "yes", "The bottle, lid off, pump showing."),
-        (2, 2.0, "in-use", "none", "no", "The shampoo lathered in wet hair."),
+        (1, "state", "front", "yes", "The bottle, lid off, pump showing."),
+        (2, "in-use", "none", "no", "The shampoo lathered in wet hair."),
     ]
+    assert [item.words.product_width for item in frames if item.words] == [70, 70]
     assert [picture_of(item.file).size for item in frames] == [(64, 96), (96, 64)]
     first, second = (item.pixel_note for item in frames)
     detail_note = r"(?:, real detail of about \d+ px)?"
     assert re.fullmatch(rf"64 x 96 px{detail_note}", first), first
     assert re.fullmatch(rf"96 x 64 px{detail_note}", second), second
-    # The frame at the look frame's own second, not the video's opening.
-    pulled = file_store.read(frames[0].file)
-    assert [pulled] == product_videos.frames_of(demo, [0.5])
-    assert product_videos.frames_of(demo, [0.5]) != product_videos.frames_of(demo, [0.0])
+    # Each saved still comes from the look frame's search window, and the saved watch
+    # points to the chosen frame at its own time rather than the watcher's requested time.
+    first_source, second_source = (item.source for item in frames)
+    assert isinstance(first_source, LookFrame) and isinstance(second_source, LookFrame)
+    assert 0 <= first_source.second < 1
+    assert 1.5 <= second_source.second <= 2.5
+    assert demo_watch.look_frames == [first_source.second]
+    assert how_to_watch.look_frames == [second_source.second]
     # The Producer reads the transcript with the page and can find the look frames in the library.
     transcripts = list(
         job.product.videos.exclude(transcript="").values_list("transcript", flat=True)
@@ -759,8 +780,8 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert "Twist the lid." in page_shown["result"]
     pictures = job.product.photos.exclude(from_video=None).order_by("position")
     assert [(p.from_video_id, p.at_second, p.note) for p in pictures] == [
-        (demo.pk, 0.5, "The bottle, lid off, pump showing."),
-        (how_to.pk, 2.0, "The shampoo lathered in wet hair."),
+        (demo.pk, first_source.second, "The bottle, lid off, pump showing."),
+        (how_to.pk, second_source.second, "The shampoo lathered in wet hair."),
     ]
     assert [file_store.read(p.file) for p in pictures] == [
         file_store.read(item.file) for item in frames
