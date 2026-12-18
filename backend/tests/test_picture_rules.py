@@ -60,3 +60,23 @@ def test_the_real_picture_facts_match_the_agreed_text() -> None:
         "you remake that one shot with their real product. Do not wait for the photo: make "
         "the ad now."
     )
+
+
+def test_ideas_card_replays_the_guidance_saved_before_the_five_ways() -> None:
+    from agents import plan_card
+    from jobs.models import PlanCard
+
+    from .test_plan_card import an_idea
+
+    card_data = {
+        "questions": [
+            {"key": "plan", "choices": [an_idea("The first sip")], "pick": 0},
+        ],
+    }
+    answer = {"plan": 0}
+    old_guidance = f"{plan_card.BEFORE_PLAN}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    saved = PlanCard(card=card_data, answer={**answer, "producer_plan_guidance": old_guidance})
+
+    assert plan_card.for_producer(saved) == (
+        f"{plan_card.for_producer(PlanCard(card=card_data, answer=answer))}\n\n{old_guidance}"
+    )

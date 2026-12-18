@@ -13,14 +13,14 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import picture_room, plan_card
+from agents import picture_room
 from agents.models import PictureLeft, ProducerSummary
 from chat.models import Session
 from gateway import anthropic_adapter, gateway
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Happened, Said, StepFinished, Summary, ToolUse, Turn
 from jobs import notices
-from jobs.models import Job, LibraryItem, PlanCard, ProducedItem, SceneStep
+from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
 from .conftest import (
     REVIEW_FIRST_AD,
@@ -36,7 +36,7 @@ from .test_ideas_ads import OWNERS_15, plan
 from .test_note_photos import NOTES, filed, labelled, sending_notes  # noqa: F401 (a fixture)
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
-from .test_plan_card import _answer, _card_shown, _the_card, an_idea
+from .test_plan_card import _answer, _card_shown, _the_card
 from .test_producer_see import _library_picture, _see
 from .test_producer_summary import _BLOCK, _check, _summary_reply
 from .test_scene_pictures import PICTURE_PASSES
@@ -44,21 +44,6 @@ from .test_steering_rows import Watched, watched  # noqa: F401 (a fixture)
 from .test_write_plan import MIXED_SCENES, free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def test_ideas_card_replays_the_guidance_saved_before_the_five_ways() -> None:
-    card_data = {
-        "questions": [
-            {"key": "plan", "choices": [an_idea("The first sip")], "pick": 0},
-        ],
-    }
-    answer = {"plan": 0}
-    old_guidance = f"{plan_card.BEFORE_PLAN}\n{plan_card.CLOSEST_PHOTO_SHOT}"
-    saved = PlanCard(card=card_data, answer={**answer, "producer_plan_guidance": old_guidance})
-
-    assert plan_card.for_producer(saved) == (
-        f"{plan_card.for_producer(PlanCard(card=card_data, answer=answer))}\n\n{old_guidance}"
-    )
 
 
 def test_three_ads_keep_the_whole_conversation(
