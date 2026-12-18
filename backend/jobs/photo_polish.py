@@ -10,8 +10,10 @@ test, Dec 18 2026: another brand's name at 127 and 63 pixels without the product
 import logging
 
 import PIL.Image
+from pydantic import BaseModel, Field
 
 from chat.models import Message
+from gateway.types import Handoff, Image
 
 from . import as_the_product, notices, on_screen_check, photo_quality, product_look
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
@@ -24,6 +26,33 @@ logger = logging.getLogger(__name__)
 POLISH_MIN_PRODUCT_PIXELS = 60
 PURPOSE = "polish_real_photo"
 MOST_PRODUCT_PHOTOS = 3
+# Piece 21: the polish gets product photos of the shot's own side.
+SIDE_PURPOSE = "pick_same_side"
+MOST_SIDE_CANDIDATES = 12
+MOST_SAME_SIDE = 4
+MOST_SENT = 6
+SIDE_INSTRUCTIONS = (
+    "The first picture is the shot: one shot of a video ad showing the product. The others "
+    "are real photos of the same product, each named by its number. Which of these photos "
+    "show the same side of the product as the shot shows (the same face of it turned to the "
+    "camera, whatever the angle or distance)? List their numbers, best first. List none if "
+    "none does."
+)
+NO_SIDE_TOLD = (
+    "No clear photo shows this side of the product, so the polish had only the photo itself "
+    "for that side."
+)
+SAME_SIDE_SENTENCE = (
+    "{images} the same side of the product as image 1: take that side's parts and lettering "
+    "from {them}.{others}"
+)
+OTHERS_SENTENCE = (
+    " The others show other sides: copy nothing from them onto the side image 1 shows."
+)
+NO_SIDE_SENTENCE = (
+    "None of these photos shows the side of the product that image 1 shows. Keep that side as "
+    "image 1 shows it: copy no part and no lettering onto it from the other sides."
+)
 SEARCHING = "the shop's real product in one of the shop's own photos"
 
 KEPT_LINE = "Kept as the shot, code polishes it before filming."
@@ -167,8 +196,9 @@ def refusal(item: LibraryEntry, pixels: float, other: str) -> str:
     return words(number=item.number, reason=reason(item), pixels=round(pixels), other=other)
 
 
-def request(product: str, guides: int) -> str:
-    """The polish request for a picture sent with `guides` real photos of the product."""
+def request(product: str, guides: int, same_side: int | None = None) -> str:
+    """The polish request for a picture sent with `guides` real photos of the product, the
+    first `same_side` of them showing the shot's side (None: the sides were not looked at)."""
     prompt = REQUEST.format(product=product)
     if guides:
         several = guides > 1
@@ -180,7 +210,90 @@ def request(product: str, guides: int) -> str:
             they="they" if several else "it",
             do="do" if several else "does",
         )
+        if same_side:
+            images = f"Images 2 to {same_side + 1} show" if same_side > 1 else "Image 2 shows"
+            prompt += "\n" + SAME_SIDE_SENTENCE.format(
+                images=images,
+                them="them" if same_side > 1 else "it",
+                others=OTHERS_SENTENCE if guides > same_side else "",
+            )
+        elif same_side == 0:
+            prompt += "\n" + NO_SIDE_SENTENCE
     return prompt
+
+
+class _SideHandoff(Handoff):
+    shot: str
+    numbers: list[int]
+
+
+class SameSide(BaseModel):
+    numbers: list[int] = Field(description="The photos showing the shot's side, best first.")
+
+
+def side_candidates(job: Job, item: LibraryEntry) -> list[LibraryEntry]:
+    """The clear real pictures of the ad's product and option, clearest first, never the
+    shot's own picture: page and owner photos and frames of the shop's videos."""
+    from .real_pictures import real_pictures, real_width
+
+    found = [each for each in real_pictures(job) if each.number != item.number]
+    widths = {each.number: real_width(job, each) or 0.0 for each in found}
+    found.sort(key=lambda each: -widths[each.number])
+    return found[:MOST_SIDE_CANDIDATES]
+
+
+def same_side_numbers(job: Job | None, shot: str, candidates: list[tuple[int, str]]) -> list[int]:
+    """One vision call: which candidates (number, file) show the shot's side, best first.
+    Raises on a failed call."""
+    from gateway.gateway import call_model
+
+    answer = call_model(
+        job=job,
+        purpose=SIDE_PURPOSE,
+        instructions=SIDE_INSTRUCTIONS,
+        handoff=_SideHandoff(shot=shot, numbers=[number for number, _ in candidates]),
+        output=SameSide,
+        pay_once=True,
+        images=[
+            Image("The shot", shot),
+            *(Image(f"Photo {number}", file) for number, file in candidates),
+        ],
+    )
+    known = {number for number, _ in candidates}
+    return [number for number in dict.fromkeys(answer.numbers) if number in known]
+
+
+def guides_for(
+    job: Job, fitted: str, item: LibraryEntry, scene: int
+) -> tuple[list[str], int | None]:
+    """The product photos sent with the polish, and how many of them come first as the shot's
+    side (None when the sides could not be looked at: Piece 20's choice is sent)."""
+    from agents.pause import StoppedByPause
+
+    candidates = side_candidates(job, item)
+    if candidates:
+        files = {each.number: as_the_product.sent_as(job, each).file for each in candidates}
+        try:
+            same = same_side_numbers(job, fitted, list(files.items()))
+        except StoppedByPause:
+            raise
+        except Exception as error:
+            logger.warning("Sides not looked at for library picture %s: %s", item.number, error)
+            notices.post_notice(
+                job,
+                notices.POLISH_SIDE_NOT_LOOKED,
+                f"Scene {scene}: the sides of the product photos weren't looked at for the "
+                f"polish of library picture {item.number} ({error}), so the usual product "
+                "photos went.",
+                Message.Level.PROBLEM,
+                scene=scene,
+            )
+        else:
+            first = same[:MOST_SAME_SIDE]
+            rest = [n for n in files if n not in first]
+            order = (first + rest)[:MOST_SENT]
+            return [files[n] for n in order], len(first)
+    return [as_the_product.sent_as(job, each).file for each in product_photos(job, item)], None
 
 
 def polish(job: Job, fitted: str, item: LibraryEntry, scene: int) -> tuple[str, str]:
@@ -192,8 +305,8 @@ def polish(job: Job, fitted: str, item: LibraryEntry, scene: int) -> tuple[str, 
 
     from .real_photo import PixelsNotPasted, opened_or_raise, save_picture
 
-    guides = [as_the_product.sent_as(job, each).file for each in product_photos(job, item)]
-    prompt = request(job.product.product_name or "the product", len(guides))
+    guides, same_side = guides_for(job, fitted, item, scene)
+    prompt = request(job.product.product_name or "the product", len(guides), same_side)
     try:
         key = edit_picture(
             job=job,
@@ -228,4 +341,7 @@ def polish(job: Job, fitted: str, item: LibraryEntry, scene: int) -> tuple[str, 
         Message.Level.INFO,
         scene=scene,
     )
-    return file, POLISHED.format(number=item.number, reason=reason(item))
+    told = POLISHED.format(number=item.number, reason=reason(item))
+    if same_side == 0:
+        told += " " + NO_SIDE_TOLD
+    return file, told

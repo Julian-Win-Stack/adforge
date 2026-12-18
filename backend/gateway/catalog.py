@@ -146,6 +146,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The scene drawn around a whole real picture laid on grey (spec #1806, Piece 6).
     "draw_around_real_photo": "gpt-image-2.6-sunburst",
     "polish_real_photo": "gpt-image-2.6-sunburst",
+    "pick_same_side": "gpt-6.2-sol",
     # One product shot drawn alone at full size from the real photos, the product bare and
     # whole (agents.product_shots).
     "draw_product_shot": "gpt-image-2.6-sunburst",

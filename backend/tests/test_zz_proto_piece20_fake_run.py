@@ -74,6 +74,20 @@ def test_piece_20_fake_run(
         return FOUND
 
     fake_model.answer_unscripted(product_look.BOX_PURPOSE, finder)
+    # Piece 21: the side look, faked: "same" lists the first photo, "none" lists none,
+    # "fail" raises.
+    side = {"mode": "same", "asked": []}
+
+    def look(request: Any) -> dict[str, Any]:
+        labels = [image.label for image in request.images]
+        side["asked"].append(labels)
+        if side["mode"] == "fail":
+            raise RuntimeError("look down")
+        if side["mode"] == "none":
+            return {"numbers": []}
+        return {"numbers": [int(labels[1].split()[-1])]}
+
+    fake_model.answer_unscripted(photo_polish.SIDE_PURPOSE, look)
     out.append("=== A. the real-picture list ===")
     listed = real_pictures.list_for(job)
     out.append(listed)
@@ -121,6 +135,11 @@ def test_piece_20_fake_run(
     assert form["polished_from"] == over and form["unpolished_file"] != made.file
     assert photo_polish.POLISHED.format(number=over, reason=SNAPSHOT) in answer
     assert photo_polish.SCENE_POLISHED.format(scene=1, number=over) in answer
+    out.append(f"side look saw: {side['asked'][-1]}")
+    assert "show the same side" in fake_model.edits_sent[-1][0] or (
+        "Image 2 shows the same side" in fake_model.edits_sent[-1][0]
+    )
+    assert photo_polish.NO_SIDE_TOLD not in answer
 
     out.append("=== E. use_shop_photo crop on 1 (passed the check: untouched) ===")
     edits_before = len(fake_model.edits_asked)
@@ -134,6 +153,7 @@ def test_piece_20_fake_run(
     assert "polished" not in again
 
     out.append("=== F. use_shop_photo draw_around on 4 (not measured: polished) ===")
+    side["mode"] = "none"
     edits_before = len(fake_model.edits_asked)
     producer.told(
         "Draw around 4.",
@@ -149,11 +169,28 @@ def test_piece_20_fake_run(
     out.append(f"edits asked: {fake_model.edits_asked[edits_before:]}")
     out.append(f"answer tail: {around[-1500:]}")
     assert photo_polish.POLISHED.format(number=unmeasured, reason=SNAPSHOT) in around
+    out.append(f"polish request: {fake_model.edits_sent[-1][0]}")
+    assert photo_polish.NO_SIDE_SENTENCE in fake_model.edits_sent[-1][0]
+    assert photo_polish.NO_SIDE_TOLD in around
+
+    out.append("=== G. use_shop_photo crop on 2 again, side look fails ===")
+    side["mode"] = "fail"
+    producer.told("Again.", ("use_shop_photo", CROP), "Fitting.")
+    if producer.steps.held:
+        producer.steps.run_next()
+    failed_look = recent_results(fake_model)[-1].text
+    prompt = fake_model.edits_sent[-1][0]
+    out.append(f"polish request: {prompt}")
+    out.append(f"pictures sent: {len(fake_model.edits_sent[-1][1])}")
+    assert "same side" not in prompt and "None of these photos" not in prompt
+    assert photo_polish.POLISHED.format(number=over, reason=SNAPSHOT) in failed_look
+    assert photo_polish.NO_SIDE_TOLD not in failed_look
 
     out.append("=== notices ===")
     for kind in (
         notices.PHOTO_POLISHED,
         notices.POLISH_NOT_MADE,
+        notices.POLISH_SIDE_NOT_LOOKED,
         notices.POLISH_TOO_FEW_PIXELS_REFUSED,
         notices.ON_SCREEN_FAILED_STARTS_SHOT,
     ):

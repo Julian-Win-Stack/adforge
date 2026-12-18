@@ -403,6 +403,7 @@ ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failur
 # polished (counted in the round), or the polish could not be made.
 PHOTO_POLISHED = _developer("photo_polished", failure=False)
 POLISH_NOT_MADE = _developer("polish_not_made")
+POLISH_SIDE_NOT_LOOKED = _developer("polish_side_not_looked")
 POLISH_TOO_FEW_PIXELS_REFUSED = _developer("polish_too_few_pixels_refused", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
