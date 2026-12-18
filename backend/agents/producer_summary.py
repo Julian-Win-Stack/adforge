@@ -410,9 +410,10 @@ def with_summaries(
     """Replay each cut after deduping its original tail, then dedupe new items in view.
     Pictures that left for room are gone first, so a picture shown again is shown."""
     from .loop import _as_given, _leaving_out, _refused_pictures, first_pictures
-    from .picture_room import without_left
+    from .picture_room import apply_left, left_by_place
 
-    history = without_left(session, history)
+    left = left_by_place(session)
+    history = apply_left(history, left)
     summaries = session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
     if through is not None:
         summaries = summaries.filter(pk__lte=through)
@@ -445,7 +446,7 @@ def with_summaries(
             *rendered[kept:],
         ]
         if note := summary.recovery_note:
-            visible = _leaving_out([_as_given(note)], omitted, by_key=True)
+            visible = _leaving_out(apply_left([_as_given(note)], left), omitted, by_key=True)
             rendered.extend(first_pictures(visible, seen=_pictures(rendered)))
         start = end + 1
     rendered.extend(first_pictures(history[start:], seen=_pictures(rendered)))

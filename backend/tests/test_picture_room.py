@@ -1,15 +1,19 @@
 """Old pictures leave the Producer's conversation when its request would carry too many
-picture bytes inside it (Bedrock, spec #1745)."""
+pictures on GPT or too many picture bytes on Bedrock."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
+from django.db import connection
+from django.utils import timezone
 from pytest_django import Settings
 
 from adforge import file_store
 from agents import picture_budget, picture_room
-from agents.models import PictureLeft
+from agents.models import PictureLeft, ProducerSummary, SystemNote, ToolCall
+from agents.producer_common import ReadEarlierCall
 from agents.producer_summary import with_summaries
 from chat.models import Message, Session
 from gateway import anthropic_adapter, gateway
@@ -126,13 +130,17 @@ def _step(pk: int, label: str) -> StepFinished:
         ("oldest", ["k1", "k2", "k3"]),
     ],
 )
+@pytest.mark.parametrize("by_count", [False, True], ids=["megabytes", "picture-count"])
 def test_a_scenes_newest_drawing_is_current_and_its_older_ones_replaced(
-    settings: Settings, order: str, leaving: list[str]
+    settings: Settings, order: str, leaving: list[str], by_count: bool
 ) -> None:
     settings.PRODUCER_PICTURES_LEAVE_ORDER = order
     settings.PRODUCER_PICTURES_MOST_MB = 9
     settings.PRODUCER_PICTURES_LEFT_MB = 3
     settings.PRODUCER_PICTURES_CURRENT_MB = 6
+    settings.PRODUCER_PICTURES_MOST_COUNT = 3
+    settings.PRODUCER_PICTURES_LEFT_COUNT = 1
+    settings.PRODUCER_PICTURES_CURRENT_COUNT = 2
     history: list[Happened] = [
         _step(1, "Starting picture 1"),
         _step(2, "Starting picture 2"),
@@ -148,7 +156,9 @@ def test_a_scenes_newest_drawing_is_current_and_its_older_ones_replaced(
         owner_photos=set(),
         scene_of=lambda item: scenes.get(getattr(item, "scene_step_id", 0) or 0),
     )
-    chosen = picture_room.choose_step(history, kinds, weigh=lambda _: 3 * _MB)
+    chosen = picture_room.choose_step(
+        history, kinds, weigh=lambda _: 1 if by_count else 3 * _MB, by_count=by_count
+    )
     assert chosen is not None
     assert chosen.keys == leaving
 
@@ -222,6 +232,7 @@ def _answered(session: Session, sent: Sequence[Happened]) -> None:
     ModelCall.objects.create(
         session=session,
         purpose="produce",
+        model=gateway.producer_model(session),
         handoff={},
         images=[
             {"label": picture.label, "key": picture.key}
@@ -286,6 +297,160 @@ def test_shop_photos_and_the_answers_about_to_be_read_stay(session: Session) -> 
     assert made
     # The newest reply's 6 pictures (24 MB) alone pass 12 MB, and still stay.
     assert _keys(sent) == ["owner.jpg", *"bcdefg"]
+
+
+@pytest.mark.parametrize("azure", [True, False], ids=["azure", "direct"])
+def test_gpt_counts_pictures_and_leaves_in_one_step(
+    session: Session, settings: Settings, azure: bool
+) -> None:
+    settings.CLAUDE_BEDROCK_API_KEY = "bedrock-test-key"
+    settings.OPENAI_API_KEY = "openai-test-key"
+    settings.AZURE_PICTURES_KEY = "azure-test-key"
+    settings.OPENAI_TEXT_ON_AZURE = azure
+    session.producer_model = "gpt-6.3-astra"
+    session.save(update_fields=["producer_model"])
+    owner = Message.objects.create(session=session, seq=1, role=Message.Role.USER, text="Mine.")
+    owner.attachments.create(position=1, kind="picture", file="owner.jpg")
+    sheet = Shown(label="Library pictures 1 to 6", key="product/sheets/first.jpg")
+    photos = Said(
+        by="user",
+        text="Mine.",
+        pictures=[Shown(label="Owner photo 1", key="owner.jpg"), sheet],
+        source_id=f"message:{owner.pk}",
+    )
+    old = [f"old-{i}" for i in range(48)]
+    first = _see(1, *old, reasoning=True)
+    repeated = _see(2, old[0])
+    history: list[Happened] = [photos, first, repeated]
+    made, sent = _turn(session, history)
+    assert not made
+    assert len(_keys(sent)) == 50
+
+    history.append(_see(3, "new"))
+    made, sent = _turn(session, history)
+    assert made
+    assert _keys(sent) == ["owner.jpg", sheet.key, *old[26:], "new"]
+    assert isinstance(line := sent[1], ToolUse)
+    assert "Picture old-0" in line.result and picture_budget.recovery_hint(first) in line.result
+    assert isinstance(repeat := sent[2], ToolUse)
+    assert "Picture old-0" in repeat.result
+    assert picture_budget.recovery_hint(repeated) in repeat.result
+    assert Session.objects.get(pk=session.pk).producer_thinking_left_through == 3
+    assert recorded_kinds(session) == [notices.PICTURES_LEFT_FOR_ROOM.name]
+
+    history.append(_see(4, *(f"later-{i}" for i in range(25))))
+    made, sent = _turn(session, history)
+    assert not made
+    assert len(_keys(sent)) == 50
+    assert len(recorded_kinds(session)) == 1
+
+
+@pytest.mark.parametrize(
+    ("sheets", "other", "kept"),
+    [
+        (1, 6, ["product/sheets/0.jpg", "new-2", "new-3", "new-4", "new-5"]),
+        (6, 1, [f"product/sheets/{i}.jpg" for i in range(1, 6)]),
+    ],
+    ids=["new-pictures", "shop-photos-alone"],
+)
+def test_gpt_last_net_keeps_the_request_within_the_picture_limit(
+    session: Session, settings: Settings, sheets: int, other: int, kept: list[str]
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.PRODUCER_PICTURES_MOST_COUNT = 5
+    photos = _see(1).model_copy(
+        update={
+            "pictures": [
+                Shown(label=f"Library pictures {i + 1}", key=f"product/sheets/{i}.jpg")
+                for i in range(sheets)
+            ]
+        }
+    )
+    history: list[Happened] = [photos, _see(2, *(f"new-{i}" for i in range(other)))]
+
+    made, sent = _turn(session, history)
+
+    assert made
+    assert _keys(sent) == kept
+    warnings = notices.warnings_for(session)
+    assert [warning["kind"] for warning in warnings] == [notices.PICTURES_LEFT_AT_THE_NET.name]
+    assert "7 pictures before, 5 pictures after" in warnings[0]["text"]
+
+
+@pytest.mark.parametrize("in_summary", [False, True], ids=["ordinary-note", "summary-note"])
+def test_gpt_last_net_leaves_note_pictures_with_a_call_to_show_them_again(
+    session: Session, settings: Settings, in_summary: bool
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.PRODUCER_PICTURES_MOST_COUNT = 5
+    photos = [f"product/sheets/{i}.jpg" for i in range(6)]
+    pictures = [Shown(label=f"Library pictures {i + 1}", key=key) for i, key in enumerate(photos)]
+    note = session.system_notes.create(
+        kind=SystemNote.Kind.SUMMARY_RECOVERY if in_summary else SystemNote.Kind.PAGE_PASTED,
+        text="The photos in use follow.",
+        pictures=[picture.model_dump() for picture in pictures],
+        read_at=timezone.now(),
+    )
+    history: list[Happened] = [_see(1), _see(2)]
+    if in_summary:
+        session.producer_summaries.create(
+            reason=ProducerSummary.Reason.SAFETY_LINE,
+            outcome=ProducerSummary.Outcome.SAVED,
+            input_tokens_before=800_000,
+            cut_source={"tool": 2},
+            end_source={"tool": 2},
+            block={},
+            recovery_note=note,
+            saved_at=timezone.now(),
+        )
+    else:
+        history.append(
+            StepFinished(
+                text=note.text,
+                source_id=f"note:{note.pk}",
+                system_note_id=note.pk,
+                pictures=pictures,
+            )
+        )
+    history.append(_see(3, "new"))
+
+    made, sent = _turn(session, history)
+
+    assert made
+    assert _keys(sent) == photos[1:]
+    assert isinstance(recovery := sent[2], StepFinished)
+    note_call = f"{picture_budget.SYSTEM_NOTE_PICTURES}{note.pk}"
+    assert picture_budget.saved_pictures_hint(note_call) in recovery.text
+    answer = ReadEarlierCall(call_id=note_call).run(ToolCall(session=session, agent="producer"))
+    assert [picture.key for picture in answer.pictures] == photos
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["over-the-limit", "missing-file"])
+@pytest.mark.django_db(transaction=True)
+def test_pictures_stay_on_replay_if_saving_the_thinking_boundary_fails(
+    session: Session, settings: Settings, missing: bool
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.PRODUCER_PICTURES_MOST_COUNT = 1
+    settings.PRODUCER_PICTURES_LEFT_COUNT = 1
+    old = "gone-old" if missing else "old"
+    history: list[Happened] = [_see(1, old, reasoning=True), _see(2, "new")]
+    _answered(session, history[:1])
+
+    def fail_the_boundary(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        if sql.startswith('UPDATE "chat_session"') and '"producer_thinking_left_through"' in sql:
+            raise RuntimeError("Worker stopped while keeping the reasoning boundary")
+        return execute(sql, *args)
+
+    with (
+        connection.execute_wrapper(fail_the_boundary),
+        pytest.raises(RuntimeError, match="Worker stopped"),
+    ):
+        picture_room.make_room(session, history, with_summaries(session, history))
+
+    assert with_summaries(session, history) == history
+    session.refresh_from_db()
+    assert session.producer_thinking_left_through == 0
 
 
 @pytest.mark.usefixtures("inline")
@@ -418,10 +583,15 @@ def test_a_picture_with_a_label_longer_than_its_column_still_leaves(session: Ses
     assert PictureLeft.objects.get().label == long[:500]
 
 
-@pytest.mark.parametrize("inline", [True, False], ids=["inside the request", "by file"])
+@pytest.mark.parametrize(
+    ("model", "inline"),
+    [("claude-opus-5-5", True), ("claude-opus-5-5", False), ("gpt-6.3-astra", True)],
+    ids=["bedrock", "anthropic", "gpt"],
+)
 def test_a_picture_whose_file_was_deleted_leaves_saying_how_to_see_it_again(
-    session: Session, monkeypatch: pytest.MonkeyPatch, inline: bool
+    session: Session, monkeypatch: pytest.MonkeyPatch, settings: Settings, model: str, inline: bool
 ) -> None:
+    settings.PRODUCER_MODEL = model
     monkeypatch.setattr(picture_room, "sends_pictures_inline", lambda: inline)
     monkeypatch.setattr(gateway, "inline_size", lambda _: 1_000)
     history: list[Happened] = [_see(1, "a", "gone1", reasoning=True), _see(2, "gone1", "b")]
