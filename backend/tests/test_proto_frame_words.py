@@ -26,7 +26,17 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("
 
 CAPTION = WordBlock(left=10, top=82, right=90, bottom=92, on_product=False, text="SO COMFY")
 ON_PRODUCT = WordBlock(left=30, top=40, right=70, bottom=55, on_product=True, text="50% OFF")
-NOTHING_LEFT = {"stills": [{"still": 1, "overlays": [], "split_screen": False, "product_seen": "clear", "product_width": 70}]}
+NOTHING_LEFT = {
+    "stills": [
+        {
+            "still": 1,
+            "overlays": [],
+            "split_screen": False,
+            "product_seen": "clear",
+            "product_width": 70,
+        }
+    ]
+}
 
 
 def _frame(width: int, height: int) -> bytes:
@@ -138,7 +148,9 @@ def test_free_run_erase_crop_and_not_real(
                             "on_product": False,
                         }
                     ],
-                    "split_screen": False, "product_seen": "clear", "product_width": 70,
+                    "split_screen": False,
+                    "product_seen": "clear",
+                    "product_width": 70,
                 }
             ]
         },
@@ -173,9 +185,17 @@ def test_free_run_watcher_keeps_a_clean_frame(
                 "on_product": False,
             }
         ],
-        "split_screen": False, "product_seen": "clear", "product_width": 70,
+        "split_screen": False,
+        "product_seen": "clear",
+        "product_width": 70,
     }
-    clean = {"still": 1, "overlays": [], "split_screen": False, "product_seen": "clear", "product_width": 70}
+    clean = {
+        "still": 1,
+        "overlays": [],
+        "split_screen": False,
+        "product_seen": "clear",
+        "product_width": 70,
+    }
     fake_model.respond(
         frame_words.PURPOSE,
         {"stills": [clean]},  # frame at 1 s: clean
@@ -195,4 +215,68 @@ def test_free_run_watcher_keeps_a_clean_frame(
     assert kept[2].words.unchecked
     for level, text in recorded(api, session_id):
         if "burned-in" in text or "split screen" in text:
+            print("notice:", level, text)
+
+
+def test_free_run_page_photo_words(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: Any,
+    session_id: str,
+) -> None:
+    """Piece 18: page photos get the words look once, before the list; a caption off the
+    product is listed and erased when the photo is used; a banner on the product drops the
+    photo from the list."""
+    from jobs import real_pictures
+
+    job = Job.objects.get()
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    not_plain()
+    fake_model.draws(frame_words.ERASE_PURPOSE, _red)
+    wide = file_store.save("captioned.jpg", _frame(1600, 900))
+    job.product.library.filter(number=1).update(file=wide, alone="no", kind="in-use")
+    job.product.photos.filter(position=1).update(file=wide)
+    caption = {
+        "left": 10,
+        "top": 82,
+        "right": 90,
+        "bottom": 92,
+        "text": "SO COMFY",
+        "on_product": False,
+    }
+    banner = {
+        "left": 20,
+        "top": 40,
+        "right": 80,
+        "bottom": 60,
+        "text": "50% OFF",
+        "on_product": True,
+    }
+    seen = {"split_screen": False, "product_seen": "clear", "product_width": 40}
+    fake_model.respond(
+        frame_words.PURPOSE,
+        {
+            "stills": [
+                {"still": 1, "overlays": [caption], **seen},
+                {"still": 2, "overlays": [banner], **seen},
+            ]
+        },
+    )
+    listed = real_pictures.list_for(job)
+    print(listed)
+    assert "burned-in words at the bottom" in listed and "\n2. " not in listed
+    print("look instructions start:", handoffs(frame_words.PURPOSE)[-1].keys())
+    looks = len(handoffs(frame_words.PURPOSE))
+    real_pictures.list_for(job)
+    assert len(handoffs(frame_words.PURPOSE)) == looks, "looked at once per job"
+    fake_model.respond(frame_words.PURPOSE, {"stills": [{"still": 1, "overlays": [], **seen}]})
+    _fit(fake_model, say, steps, library_item=1, method="extend")
+    print("erase prompt:", handoffs(frame_words.ERASE_PURPOSE)[-1].get("prompt"))
+    [item] = [entry for entry in library_of(job) if entry.number == 1]
+    assert item.words is not None and item.words.erased
+    print("note:", frame_words.note(item))
+    for level, text in recorded(api, session_id):
+        if "burned-in" in text or "erase" in text:
             print("notice:", level, text)
