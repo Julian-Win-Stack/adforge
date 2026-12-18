@@ -34,7 +34,7 @@ from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, Turn
-from jobs import library_items, product_look, product_videos, step_lines, watcher, work
+from jobs import library_items, product_look, step_lines, watcher, work
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product, ProductVideo
 from jobs.notices import FRAME_WORDS, NO_PRODUCT_PHOTO, warnings_for_ad
