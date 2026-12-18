@@ -56,6 +56,10 @@ def real_width(job: Job, item: LibraryEntry) -> float | None:
 def list_for(job: Job) -> str:
     """The real-picture list as text, or "" when the library has none."""
     items = real_pictures(job)
+    # Piece 18: page and owner photos get a video frame's words look once; one whose words
+    # lie on the product or weren't checked leaves the list, as such a frame does.
+    if frame_words.look_at_photos(job, items[:MOST_LINES]):
+        items = real_pictures(job)
     if not items:
         return ""
     colour = colours.entry(ad_colour(job) or "").strip().lower()

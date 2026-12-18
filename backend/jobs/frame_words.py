@@ -28,12 +28,13 @@ import PIL.ImageFilter
 from pydantic import BaseModel, Field
 
 from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from chat.models import Message
-from gateway.gateway import call_model, edit_picture
+from gateway.gateway import UnreadableImage, call_model, edit_picture
 from gateway.types import BlockedBySafetyFilter, Handoff, Image
 
 from . import notices
-from .library import FrameWords, LibraryEntry, WordBlock
+from .library import FrameWords, LibraryEntry, OwnerPhoto, PagePhoto, WordBlock
 from .models import Job
 
 logger = logging.getLogger(__name__)
@@ -72,10 +73,26 @@ mostly covered; not_in_frame when it is not in the still. And about how wide the
 in percent of the still's width (product_width; 0 when it is not in the frame). Answer for \
 every still."""
 
+# Piece 18: the same look for a page photo or an owner's photo, whose words were laid on in
+# editing as a video's are (captions, sale banners, badges). Same answer, same fields.
+PHOTO_INSTRUCTIONS = (
+    INSTRUCTIONS.replace(
+        "You are shown frames of a video from a shop's product page",
+        "You are shown photos from a shop's product page or sent by the shop",
+    )
+    .replace(
+        "added on top of the video picture when it was edited (burned-in overlays).",
+        "added on top of the photo when it was edited (burned-in overlays), such as a caption, "
+        "a sale banner, a badge or a price.",
+    )
+    .replace("(a split screen)", "(a split screen or a collage)")
+)
+assert PHOTO_INSTRUCTIONS.count("photo when it was edited") == 1
+
 # The by-hand test's erase words (scripts/step4.py), 10 of 11 erased; the overlays' texts are
 # named in it.
 ERASE_PROMPT = (
-    "This is a frame of a video. Caption words were added on top of it when it was edited: "
+    "This is {what}. Caption words were added on top of it when it was edited: "
     "{texts}. Remove those added words and any shadow or outline they have, and fill where "
     "they were with what is behind them, so the picture looks as it did before the words were "
     "added. Change nothing else: keep every person, object, colour and the framing exactly as "
@@ -160,13 +177,15 @@ def _shown(picture: bytes, name: str) -> str:
     return file_store.save(name, out.getvalue())
 
 
-def find(job: Job, pictures: Sequence[bytes], *, one_call: bool = False) -> list[FrameWords]:
+def find(
+    job: Job, pictures: Sequence[bytes], *, one_call: bool = False, photos: bool = False
+) -> list[FrameWords]:
     """The burned-in words on each of `pictures`: one call each (as tested by hand), or with
     `one_call` all in one (a sheet of candidates). A still the vision model's safety filter
     refuses is marked `unchecked`, and is treated as words left."""
     if one_call:
         try:
-            return _found(job, pictures)
+            return _found(job, pictures, photos=photos)
         except BlockedBySafetyFilter:
             # One refused still refuses the whole sheet (real try, Dec 17 2026): look at each.
             if len(pictures) == 1:
@@ -174,18 +193,18 @@ def find(job: Job, pictures: Sequence[bytes], *, one_call: bool = False) -> list
     found = []
     for picture in pictures:
         try:
-            found.extend(_found(job, [picture]))
+            found.extend(_found(job, [picture], photos=photos))
         except BlockedBySafetyFilter:
             found.append(FrameWords(unchecked=True))
     return found
 
 
-def _found(job: Job, pictures: Sequence[bytes]) -> list[FrameWords]:
+def _found(job: Job, pictures: Sequence[bytes], *, photos: bool = False) -> list[FrameWords]:
     keys = [_shown(picture, f"jobs/{job.pk}/frame-words/still.jpg") for picture in pictures]
     answer = call_model(
         job=job,
         purpose=PURPOSE,
-        instructions=INSTRUCTIONS,
+        instructions=PHOTO_INSTRUCTIONS if photos else INSTRUCTIONS,
         handoff=_FindHandoff(
             product_name=job.product.product_name or "the product the page sells",
             stills=len(pictures),
@@ -420,7 +439,7 @@ def ready_file(job: Job, item: LibraryEntry, used_box: Box | None) -> str:
             "its burned-in words could not be erased (the picture model's filter refused it); "
             "it can start a drawing instead"
         ) from error
-    still = find(job, [file_store.read(erased)])[0]
+    still = find(job, [file_store.read(erased)], photos=is_photo(item))[0]
     left = [block for block in still.blocks if any(_overlaps(block, _box(b)) for b in words.blocks)]
     if left or still.unchecked:
         _left(
@@ -468,7 +487,9 @@ def _erased(job: Job, item: LibraryEntry, blocks: Sequence[WordBlock]) -> str:
     drawn_key = edit_picture(
         job=job,
         purpose=ERASE_PURPOSE,
-        prompt=ERASE_PROMPT.format(texts=texts),
+        prompt=ERASE_PROMPT.format(
+            what="a photo" if is_photo(item) else "a frame of a video", texts=texts
+        ),
         pictures=[item.file],
         keep_shape=True,
     )
@@ -516,3 +537,48 @@ def _jpeg(picture: PIL.Image.Image) -> bytes:
 
 def _store(job: Job, item: LibraryEntry, words: FrameWords) -> None:
     job.product.library.filter(number=item.number).update(words=words.model_dump())
+
+
+def is_photo(item: LibraryEntry) -> bool:
+    """Whether `item` is a page photo or an owner's photo as sent (spec #1806 Piece 18)."""
+    return isinstance(item.source, PagePhoto) or (
+        isinstance(item.source, OwnerPhoto) and item.file == item.source.original
+    )
+
+
+def look_at_photos(job: Job, items: Sequence[LibraryEntry]) -> bool:
+    """Give every page or owner photo among `items` not looked at yet the words look a video
+    frame gets, MOST_STILLS to a call, and save it on its library item (spec #1806 Piece 18).
+    A refused look is saved as not checked. Gives back whether any was looked at."""
+    waiting = [
+        item
+        for item in items
+        if item.words is None and is_photo(item) and file_store.exists(item.file)
+    ]
+    for group in batched(waiting, MOST_STILLS, strict=False):
+        try:
+            looked = find(
+                job, [file_store.read(item.file) for item in group], one_call=True, photos=True
+            )
+        except OutsideServiceDown, UnreadableImage, OSError:
+            # Not looked at yet: the list goes on, and the next list looks again.
+            logger.warning("Job %s: page photos' words look failed", job.pk, exc_info=True)
+            continue
+        for item, words in zip(group, looked, strict=True):
+            _store(job, item, words)
+            if words.blocks or words.unchecked:
+                what = (
+                    "could not be checked for burned-in words"
+                    if words.unchecked
+                    else f"has {len(words.blocks)} block(s) of burned-in words "
+                    f"({_where(words.blocks)}"
+                    + ("; on the product" if any(b.on_product for b in words.blocks) else "")
+                    + ")"
+                )
+                notices.post_notice(
+                    job,
+                    notices.FRAME_WORDS,
+                    f"Library photo {item.number} {what}.",
+                    Message.Level.INFO,
+                )
+    return bool(waiting)
