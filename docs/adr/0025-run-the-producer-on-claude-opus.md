@@ -1,6 +1,7 @@
 # Run the Producer on Claude Opus 5.5
 
 [ADR 0026](0026-keep-the-producer-conversation-append-only.md) updates the conversation handling in this decision.
+[ADR 0043](0043-the-box-picks-the-producers-model-and-a-chat-keeps-it.md) keeps Opus as the default and lets a box start future chats on Astra.
 
 Approved by Julian on Dec 6, 2026. [Spec #1295](https://github.com/Julian-Win-Stack/adforge/issues/1295)
 

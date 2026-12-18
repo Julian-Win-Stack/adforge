@@ -91,6 +91,14 @@ class Session(models.Model):
         blank=True,
         help_text="When the session was hidden from the app. Clear it to restore the session.",
     )
+    producer_model = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The model this chat's Producer started on. Blank until its first turn "
+        "pins the model.",
+    )
     # Both are only changed while holding the session row's lock, as messages are added.
     producer_running = models.BooleanField(
         default=False, help_text="A producer should be working in this session."

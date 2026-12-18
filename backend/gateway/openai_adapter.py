@@ -245,6 +245,9 @@ class OpenAIProvider:
         usage = answer.get("usage") or {}
         input_tokens = int(usage.get("input_tokens") or 0)
         output_tokens = int(usage.get("output_tokens") or 0)
+        details = (usage.get("input_tokens_details") or {}) if request.purpose == "produce" else {}
+        cached = int(details.get("cached_tokens") or 0)
+        written = int(details.get("cache_write_tokens") or 0)
         _raise_if_filtered(answer, request.model, request.purpose, input_tokens, output_tokens)
 
         def unusable(why: str) -> UnusableReply:
@@ -252,6 +255,8 @@ class OpenAIProvider:
                 f"{request.model}'s turn for {request.purpose} can't be used: {why}",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cached_tokens=cached,
+                cache_write_tokens=written,
             )
 
         response = read_response() if callable(read_response) else read_response
@@ -298,6 +303,8 @@ class OpenAIProvider:
             ),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cached_tokens=cached,
+            cache_write_tokens=written,
             reasoning="\n\n".join(reasoning),
         )
 
