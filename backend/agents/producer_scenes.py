@@ -11,6 +11,7 @@ from jobs import (
     notices,
     plan_edits,
     product_card,
+    real_pictures,
     scene_references,
     stale,
     work,
@@ -220,7 +221,7 @@ class OneAgentEditScene(_FreeSceneChanges):
     What is filmed can't change while the scene is being made; the overlay and purpose can."""
 
     name = "edit_scene"
-    form_version = 1
+    form_version = real_pictures.PLAN_GUIDANCE_VERSION
     runs_on_hold = True
     scene: int = Field(description="The number of the scene.")
     scene_plan: FreeScenePlan | None = Field(
@@ -282,7 +283,7 @@ class OneAgentEditScene(_FreeSceneChanges):
             edit,
             owner_asked=self.owner_asked,
             overlay=self.overlay,
-            plans_scene=self.scene_plan is not None,
+            planned_scene=self.scene if self.scene_plan is not None else None,
         )
 
 
@@ -293,7 +294,7 @@ def _run_form_edit(
     *,
     owner_asked: bool = False,
     overlay: str | None = None,
-    plans_scene: bool = False,
+    planned_scene: int | None = None,
 ) -> str:
     """Keep a completed form edit and its answer together for checkpoint recovery. A scene
     given on-screen words in `overlay` is told its picture needs room for them."""
@@ -315,8 +316,14 @@ def _run_form_edit(
             if changed.code_changes:
                 result += "\nCode changed: " + " ".join(changed.code_changes)
             result += advice(changed.warnings)
-            if plans_scene:
-                result = with_before_pictures(result, job, changed.changed)
+            if planned_scene is not None:
+                planned = (
+                    (planned_scene,)
+                    if call.form_version >= real_pictures.PLAN_GUIDANCE_VERSION
+                    and planned_scene in changed.changed
+                    else ()
+                )
+                result = with_before_pictures(result, job, changed.changed, planned_numbers=planned)
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -329,7 +336,7 @@ class OneAgentAddScene(_FreeSceneChanges):
     """Add a scene at the given number. Give the new scene and its purpose in scene_plan."""
 
     name = "add_scene"
-    form_version = 1
+    form_version = real_pictures.PLAN_GUIDANCE_VERSION
     runs_on_hold = True
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
     scene_plan: NewFreeScenePlan = Field(description="The whole new scene, with its purpose.")
@@ -359,7 +366,7 @@ class OneAgentAddScene(_FreeSceneChanges):
             ),
             owner_asked=self.owner_asked,
             overlay=self.overlay,
-            plans_scene=True,
+            planned_scene=self.at,
         )
 
 

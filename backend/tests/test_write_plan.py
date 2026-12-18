@@ -14,8 +14,9 @@ from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
+from jobs import real_pictures
 from jobs.models import Job, Scene
-from jobs.picture_rules import split_picture_answer
+from jobs.picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT, split_picture_answer
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
@@ -224,6 +225,18 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
         "Saved 3 scenes with a total scene length of 14.5 seconds."
     )
     assert people_scenes_in(results_of("write_plan")[-1]) == [2, 3]
+    answer = results_of("write_plan")[-1]
+    _, closing = split_picture_answer(answer)
+    _, _, shots = closing.partition(BEFORE_PICTURES)
+    assert shots.strip().splitlines() == [
+        f"Scene 1: {real_pictures.KEEP_SHOT.format(number=2)}",
+        f"Scene 2: {real_pictures.GUESS_SHOT}",
+        f"Scene 3: {real_pictures.EXACT_SHOT.format(number=2)}",
+        LAST_RESORT_FACT,
+    ]
+    assert answer.endswith(LAST_RESORT_FACT)
+    assert answer.count(LAST_RESORT_FACT) == 1
+
     assert "plan_ad" not in paid_for()
     job = Job.objects.get()
     assert job.status == Job.Status.PLANNED
@@ -235,7 +248,7 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert job.product_photos == [1, 2]
     assert job.end_card == {}
     saved_call = ToolCall.objects.get(tool="write_plan")
-    assert saved_call.form_version == 1
+    assert saved_call.form_version == 2
     assert saved_call.arguments["scenes"][0]["photo_this_way"] == 2
 
     scenes = list(job.scenes.order_by("number"))
@@ -473,7 +486,10 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     assert results_of("write_plan")[-1].startswith(
         "Saved 1 scene with a total scene length of 3.5 seconds."
     )
-    assert split_picture_answer(results_of("write_plan")[-1])[1] == ""
+    assert split_picture_answer(results_of("write_plan")[-1])[1].splitlines() == [
+        BEFORE_PICTURES,
+        f"Scene 1: {real_pictures.EXACT_SHOT.format(number=2)}",
+    ]
     job = Job.objects.get()
     assert job.cast == []
     assert job.scenes.get().kind == Scene.Kind.SILENT
@@ -567,6 +583,7 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     # The worker stopped after the plan committed, before the loop finished the checkpoint.
     saved = OneAgentWritePlan.model_validate(checkpoint.arguments).run(checkpoint)
     assert not checkpoint.finished
+    assert BEFORE_PICTURES not in saved
     job = Job.objects.get()
     scenes_before = list(job.scenes.values_list("pk", flat=True))
     assert job.chosen_plan is not None

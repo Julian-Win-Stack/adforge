@@ -9,7 +9,16 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_valid
 from accounts import ad_limit
 from chat.models import Session
 from jobs import cast as ad_cast
-from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
+from jobs import (
+    colours,
+    library_items,
+    pace,
+    plan_edits,
+    product_options,
+    real_pictures,
+    stale,
+    work,
+)
 from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -731,7 +740,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
             result += whole_ad_reminder(call, job, saving_replan=True)
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
-        result = with_before_pictures(result, job, new_numbers)
+        result = with_before_pictures(
+            result,
+            job,
+            new_numbers,
+            planned_numbers=new_numbers
+            if call.form_version >= real_pictures.PLAN_GUIDANCE_VERSION
+            else (),
+        )
         call.result = result
         call.answer = "made"
         call.save(update_fields=["result", "answer", "asked_about"])
@@ -814,7 +830,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     A replan waits until no scene is being made."""
 
     name = "write_plan"
-    form_version = 1
+    form_version = real_pictures.PLAN_GUIDANCE_VERSION
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
         description="The ad's idea in one sentence, in your own words. Name who is on screen "

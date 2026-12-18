@@ -138,6 +138,7 @@ PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
 FILM_CLOSINGS = (BEFORE_FILM_FACT, PEOPLE_FILM_FACT, PEOPLE_BEFORE_FILM)
 
 BEFORE_PICTURES_PREFIX = "Before you make the pictures. "
+BEFORE_PICTURES = "Before you make the pictures. From your plan's boxes:"
 PEOPLE_BEFORE_PICTURES = (
     "The video model continues whatever the starting picture shows, so a posed starting "
     "picture gives a posed clip. Describe the person caught in the middle of the planned "
@@ -184,6 +185,9 @@ HOW_TO_METHOD_ONLY = (
 def split_picture_answer(answer: str) -> tuple[str, str]:
     """Keep closing guidance after the pictures when replaying a saved answer."""
     body, separator, closing = answer.rpartition("\n\n")
+    if separator and closing.startswith(f"{BEFORE_PICTURES}\n"):
+        body, people = split_picture_answer(body)
+        return body, f"{people}\n\n{closing}" if people else closing
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
     if separator and (

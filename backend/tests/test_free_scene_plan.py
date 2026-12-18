@@ -11,7 +11,7 @@ from gateway.fake import FakeModel, turn
 from jobs.library import LookFrame, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
-from jobs.picture_rules import PEOPLE_BEFORE_PICTURES
+from jobs.picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT, PEOPLE_BEFORE_PICTURES
 from jobs.plan_form import CLOSE_VIEW_FACT
 
 from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
@@ -137,6 +137,10 @@ def test_adding_and_changing_a_moving_scene_warns_about_small_print(
         assert f"scene {number}: small print can waver" in answer.casefold()
         assert answer.casefold().count("small print can waver") == 1
         assert people_scenes_in(answer) == [number]
+        guide = answer.split(BEFORE_PICTURES)[-1]
+        assert guide.startswith(f"\nScene {number}:")
+        assert f"Scene {3 - number}:" not in guide
+        assert guide.endswith(LAST_RESORT_FACT)
     assert list(Job.objects.get().scenes.values_list("product_motion", flat=True)) == [
         "moved",
         "moved",

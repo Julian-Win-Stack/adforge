@@ -264,7 +264,8 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     page = ToolCall.objects.get(tool="read_page")
     assert_page_advice(page.result)
     [plan] = results_of("write_plan")
-    assert_ends_with_books(plan, *PRODUCT)
+    plan_with_advice, _ = split_picture_answer(plan)
+    assert_ends_with_books(plan_with_advice, *PRODUCT)
     assert plan.index("Key moment:") < plan.index(playbooks.read("checking"))
 
     job = Job.objects.get()
