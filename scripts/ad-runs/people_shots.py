@@ -20,7 +20,6 @@ import urllib.request
 B = os.environ.get("ADFORGE_API", "http://127.0.0.1:8000/api").rstrip("/")
 KEY = os.environ.get("ADFORGE_MACHINE_KEY", "")
 FILM = "film"
-PICTURE_TOOLS = ("draw_scene_picture", "edit_scene_picture", "use_shop_photo")
 _ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "\\": "\\"}
 
 
@@ -77,6 +76,20 @@ def _people_shot(scene: dict) -> bool:
     )
 
 
+def _shots(arguments: object) -> list[dict]:
+    """Every shot dict with a scene number, wherever the call nests it."""
+    found: list[dict] = []
+    if isinstance(arguments, dict):
+        if "scene" in arguments and "description" in arguments:
+            found.append(arguments)
+        for value in arguments.values():
+            found += _shots(value)
+    elif isinstance(arguments, list):
+        for value in arguments:
+            found += _shots(value)
+    return found
+
+
 def _box(label: str, value: object) -> str:
     if value in (None, "", [], {}):
         return ""
@@ -107,15 +120,36 @@ def report(chat: str) -> str:
         key=lambda row: int(row["id"]),
     )
     last: dict[tuple[str, str, int], dict] = {}
+    edits: dict[tuple[str, int], list] = {}
     for call in calls:
-        kind = (
-            "film" if call["tool"] == FILM else "picture" if call["tool"] in PICTURE_TOOLS else ""
-        )
+        kind = "film" if call["tool"] == FILM else ""
         if call["tool"] == "write_plan":
             arguments = json.loads(call["arguments"] or "{}")
             job_id = call["job_id"] or by_number.get(str(arguments.get("ad") or 1))
             for n, planned in enumerate(arguments.get("scenes") or [], start=1):
                 last[("plan", job_id, n)] = planned
+            continue
+        if call["tool"] in ("draw_product_shots", "draw_product_shot"):
+            arguments = json.loads(call["arguments"] or "{}")
+            job_id = call["job_id"] or by_number.get(str(arguments.get("ad") or 1))
+            for shot in _shots(arguments):
+                last[("drawn", job_id, int(shot["scene"]))] = shot | {"_tool": call["tool"]}
+            continue
+        if call["tool"] == "edit_scene_picture":
+            arguments = json.loads(call["arguments"] or "{}")
+            job_id = call["job_id"] or by_number.get(str(arguments.get("ad") or 1))
+            if "scene" in arguments:
+                edits.setdefault((job_id, int(arguments["scene"])), []).append(
+                    arguments.get("change")
+                )
+            continue
+        if call["tool"] in ("draw_scene_picture", "use_shop_photo"):
+            arguments = json.loads(call["arguments"] or "{}")
+            job_id = call["job_id"] or by_number.get(str(arguments.get("ad") or 1))
+            if "scene" in arguments:
+                last[("drawn", job_id, int(arguments["scene"]))] = arguments | {
+                    "_tool": call["tool"]
+                }
             continue
         if not kind:
             continue
@@ -148,14 +182,20 @@ def report(chat: str) -> str:
             written = last.get(("plan", job_id, number)) or {}
             plan += _box("hands", written.get("hands")) + _box("carries", written.get("carries"))
             out.append("PLAN\n" + plan.rstrip("\n"))
-            picture = last.get(("picture", job_id, number))
-            if picture:
+            drawn = last.get(("drawn", job_id, number))
+            if drawn:
                 out.append(
-                    f"PICTURE ({picture['_tool']})\n"
-                    + _box(
-                        "description", picture.get("description") or picture.get("change")
+                    f"PICTURE ({drawn['_tool']})\n"
+                    + (
+                        _box("description", drawn.get("description"))
+                        + _box("on product", drawn.get("on_product"))
+                        + _box("method", drawn.get("method"))
+                        + _box("around", drawn.get("around"))
+                        + _box("place and light", drawn.get("place_and_light"))
                     ).rstrip("\n")
                 )
+            for change in edits.get((job_id, number), []):
+                out.append(f"EDIT\n  change: {change}")
             film = last.get(("film", job_id, number))
             if film:
                 films += 1
