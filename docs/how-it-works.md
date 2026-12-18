@@ -353,10 +353,16 @@ answer. `take_owners_idea` includes it in the saved tool answer.
 | The last scene is kept, reused or given up | `keep_clip`, `reuse_clip`, `use_owner_footage` or `give_up` | Editing, plus sound if still due |
 | A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing, plus sound if still due |
 
-Before writing a film request, the Producer gets one more fact at the end of each new starting
-picture's answer for a product scene. The video model knows the product from that picture and
+Before writing a film request, the Producer gets guidance at the end of each new starting
+picture's answer. For a product scene, the video model knows the product from that picture and
 the end picture if one is made. If an action needs a part or state they do not show, the Producer
 can first make a starting picture from a photo that shows it (`jobs/picture_rules.py:BEFORE_FILM_FACT`).
+For each people shot, even without the product, the Producer also gets guidance on continuing
+the pictured action with small movements and giving the eyes a target
+(`PEOPLE_BEFORE_FILM`, combined with the product fact as `PEOPLE_FILM_FACT` when both apply).
+Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
+ends its answer by naming those scenes and explaining how to draw people caught mid-action
+(`PEOPLE_BEFORE_PICTURES`).
 
 A summary keeps the tip pages that are still in view. Its recovery note restores any missing
 pages the current step needs. A later tool can give a page again when that page was in the

@@ -20,7 +20,13 @@ from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.models import Job, ProducedItem, Scene
-from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
+from jobs.picture_rules import (
+    BEFORE_IDEAS,
+    PEOPLE_BEFORE_IDEAS,
+    PEOPLE_BEFORE_PICTURES,
+    PRODUCT_BEFORE_IDEAS,
+    split_picture_answer,
+)
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import ScriptedProducer, results_of, shop_owner
@@ -210,7 +216,13 @@ def test_the_page_delivers_scene_tips_and_the_ideas_card_delivers_sound_before_t
     assert_ends_with_books(given_card.result, "sound")
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved")
-    assert_ends_with_books(saved, *PRODUCT)
+    body, closing = split_picture_answer(saved)
+    assert_ends_with_books(body, *PRODUCT)
+    assert closing == (
+        f"Before you make the pictures. Scene 1 shows a person. {PEOPLE_BEFORE_PICTURES}"
+        if not spoken_lines
+        else ""
+    )
 
 
 def test_the_ideas_card_requires_a_spoken_line_count(

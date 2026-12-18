@@ -46,6 +46,7 @@ from jobs.plan_form import (
 from . import free_ads, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
+from .one_agent_note import with_before_pictures
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
 from .producer_common import AdTool, _with_its_page, unknown_owner_videos, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
@@ -187,6 +188,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         key_moment_action: str | None,
         key_moment_face: str | None,
         needs_watch: bool,
+        detail: dict[str, Any] | None,
     ) -> str:
         with transaction.atomic():
             old = {scene.number: scene for scene in job.scenes.all()}
@@ -359,6 +361,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     key_moment=key_moment,
                     key_moment_action=action,
                     key_moment_face=face,
+                    detail=detail,
                 )
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
@@ -567,6 +570,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         key_moment: int | None,
         key_moment_action: str,
         key_moment_face: str,
+        detail: dict[str, Any] | None,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -627,6 +631,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         job.product_photos = list(dict.fromkeys(self.product_photos))
         job.target_seconds = target
         job.status = Job.Status.PLANNED
+        if detail is not None:
+            job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
         updated = [
             "chosen_plan",
             "person_gender",
@@ -713,6 +719,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             result += whole_ad_reminder(call, job, saving_replan=True)
         # The saved plan and the reply belong to the same checkpoint, even if the
         # worker stops before the loop marks the call finished.
+        result = with_before_pictures(result, job, new_numbers)
         call.result = result
         call.answer = "made"
         call.save(update_fields=["result", "answer", "asked_about"])
@@ -893,14 +900,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             earlier = _earlier_choices(job)
             detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
             look = self.look if detail is None else _look_with_place(self.look or "", self.place)
-            answer = self._save_plan(
+            return self._save_plan(
                 call, job, earlier, needs_watch=needs_watch, look=look, detail=detail
             )
-            if detail is not None and call.answer == "made":
-                job.refresh_from_db(fields=["chosen_plan"])
-                job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
-                job.save(update_fields=["chosen_plan"])
-            return answer
 
     def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
         detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
@@ -998,6 +1000,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             key_moment_action=self.key_moment_action,
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
+            detail=detail,
         )
 
 

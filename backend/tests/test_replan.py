@@ -15,6 +15,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.picture_rules import PEOPLE_BEFORE_PICTURES
 from jobs.plan_form import ShotPermission
 
 from .conftest import (
@@ -642,7 +643,14 @@ def _replan(producer: ScriptedProducer, scenes: list[dict[str, Any]], **changes:
 def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, seconds: float | None
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    hand_shot = free_scene_from(MIXED_SCENES[2]) | {"hands": "Both hands wrap around the mug."}
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        _plan(scenes=[*MIXED_SCENES[:2], hand_shot]),
+        target_seconds=21,
+    )
     job = Job.objects.get()
     assert job.chosen_plan is not None
     detail_before = job.chosen_plan["plan_detail"]["scenes"]
@@ -658,7 +666,7 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
         producer,
         [
             _kept(1, seconds=seconds, hands="", words_on_screen=" ", carries=""),
-            NEW_MIDDLE,
+            free_scene_from(NEW_MIDDLE) | {"hands": "A hand turns the mug by its handle."},
             _kept(3, carries="A different description for the same shot."),
         ],
     )
@@ -668,6 +676,9 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
     assert "Scene 3 kept earlier scene 3 and its versions." in answer
     assert "Code changed: Scene 3 had no purpose" in answer
     assert "Scene 2 is new and needs making." in answer
+    assert answer.endswith(
+        f"\n\nBefore you make the pictures. Scene 2 shows a person. {PEOPLE_BEFORE_PICTURES}"
+    )
     current = {scene.number: scene for scene in job.scenes.all()}
     for number in (1, 3):
         assert current[number].pk == filmed[number][0]

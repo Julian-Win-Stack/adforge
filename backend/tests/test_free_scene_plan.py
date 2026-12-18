@@ -11,6 +11,7 @@ from gateway.fake import FakeModel, turn
 from jobs.library import LookFrame, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
+from jobs.picture_rules import PEOPLE_BEFORE_PICTURES
 from jobs.plan_form import CLOSE_VIEW_FACT
 
 from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
@@ -109,8 +110,17 @@ def test_adding_and_changing_a_moving_scene_warns_about_small_print(
         "label_photo", lambda _: {**LABELLED, "printed_text": "many words or small print"}
     )
     still = free_scene()
-    moved = free_scene(shows="A hand tilts the product towards the light.", product_motion="moved")
-    write_through_chat(producer, fake_model, product_page_url, free_plan(still))
+    moved = free_scene(
+        shows="A person tilts the product towards the light.",
+        saved_person_in_shot=True,
+        product_motion="moved",
+    )
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(still, person={"looks": "Long hair", "gender": "woman"}),
+    )
     assert "small print can waver" not in results_of("write_plan")[-1].casefold()
 
     producer.told(
@@ -125,6 +135,10 @@ def test_adding_and_changing_a_moving_scene_warns_about_small_print(
         assert answer.startswith("Changed the plan:")
         assert f"scene {number}: small print can waver" in answer.casefold()
         assert answer.casefold().count("small print can waver") == 1
+        assert answer.endswith(
+            f"\n\nBefore you make the pictures. Scene {number} shows a person. "
+            f"{PEOPLE_BEFORE_PICTURES}"
+        )
     assert list(Job.objects.get().scenes.values_list("product_motion", flat=True)) == [
         "moved",
         "moved",
@@ -142,6 +156,7 @@ def test_adding_and_changing_a_moving_scene_warns_about_small_print(
     overlay = results_of("edit_scene")[-1].casefold()
     assert "scene 2: small print can waver" in overlay
     assert overlay.count("small print can waver") == 1
+    assert PEOPLE_BEFORE_PICTURES not in results_of("edit_scene")[-1]
     for tool in ("add_scene", "reorder_scenes", "remove_scene"):
         assert results_of(tool)[-1].startswith("Changed the plan:")
         assert "small print can waver" not in results_of(tool)[-1].casefold()

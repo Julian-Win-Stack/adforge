@@ -1,7 +1,7 @@
 """The one-agent note, assembled from plans, scene runs and saved work."""
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from math import floor, isfinite
 
 from django.db.models import Q
@@ -10,8 +10,10 @@ from jobs import auto_fix, cast, library_items, product_card, script_words, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.library import OWNER_FOOTAGE
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.picture_rules import BEFORE_PICTURES_PREFIX, PEOPLE_BEFORE_PICTURES
 
 from . import reusable_media
+from .models import PLAN_DETAIL
 
 _MAKING = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
 
@@ -364,6 +366,53 @@ def shows_person(scene: Scene) -> bool:
         or scene.person_shown == Scene.PersonShown.HAS_FACE
         or scene.kind == Scene.Kind.TALKING
     )
+
+
+def is_people_shot(scene: Scene) -> bool:
+    """Whether a saved scene shows someone the picture and video models will direct."""
+    if (
+        scene.kind in (Scene.Kind.TALKING, Scene.Kind.TEXT)
+        or scene.on_screen in ("talking", "text")
+        or scene.owner_video is not None
+    ):
+        return False
+    if shows_person(scene):
+        return True
+    plan = scene.job.chosen_plan
+    detail = plan.get(PLAN_DETAIL) if isinstance(plan, dict) else None
+    boxes = detail.get("scenes") if isinstance(detail, dict) else None
+    if (
+        not isinstance(boxes, list)
+        or not 0 < scene.number <= len(boxes)
+        or not all(isinstance(box, dict) for box in boxes)
+    ):
+        return False
+    hands = boxes[scene.number - 1].get("hands")
+    return (
+        isinstance(hands, str)
+        and bool(hands.strip())
+        and not hands.lstrip().casefold().startswith("no people")
+        # A legacy edit may have left the saved boxes out of step with the plan.
+        and len(boxes) == scene.job.scenes.count()
+    )
+
+
+def with_before_pictures(answer: str, job: Job, new_numbers: Collection[int]) -> str:
+    """Close the plan checkpoint with guidance for the people shots it just made new."""
+    scenes = (
+        Scene.objects.filter(job=job, number__in=new_numbers)
+        .select_related("job")
+        .order_by("number")
+    )
+    numbers = [str(scene.number) for scene in scenes if is_people_shot(scene)]
+    if not numbers:
+        return answer
+    shows_person_line = (
+        f"Scene {numbers[0]} shows a person."
+        if len(numbers) == 1
+        else f"Scenes {', '.join(numbers)} show a person."
+    )
+    return f"{answer}\n\n{BEFORE_PICTURES_PREFIX}{shows_person_line} {PEOPLE_BEFORE_PICTURES}"
 
 
 def shows_product_only(scene: Scene) -> bool:
