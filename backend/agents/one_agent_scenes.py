@@ -40,7 +40,14 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
-from jobs.picture_rules import BEFORE_FILM_FACT, OPEN_RULE, PACKAGING_FACT, SIDE_RULE
+from jobs.picture_rules import (
+    BEFORE_FILM_FACT,
+    OPEN_RULE,
+    PACKAGING_FACT,
+    PEOPLE_BEFORE_FILM,
+    PEOPLE_FILM_FACT,
+    SIDE_RULE,
+)
 from jobs.plan_form import PHOTO_DETAIL_FACT, REAL_PRODUCT_FACT, CastName
 from jobs.scene_paths import can_redraw_shop_model
 
@@ -792,14 +799,19 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
 
 
 def with_before_film_fact(scene: Scene, answer: str) -> str:
-    """End the answer for a new product picture with what the video model can see."""
+    """End the answer for a new starting picture with what the video model can see, and for
+    a people shot (spec #1809 moment 4) how a natural person is written, also when the
+    product is not in it."""
+    from jobs.real_pictures import is_people_shot
+
+    people = is_people_shot(scene)
     if (
         scene.kind == Scene.Kind.TEXT
         or scene.product_motion == "not shown"
         or scene.owner_video is not None
     ):
-        return answer
-    return f"{answer}\n\n{BEFORE_FILM_FACT}"
+        return f"{answer}\n\n{PEOPLE_BEFORE_FILM}" if people else answer
+    return f"{answer}\n\n{PEOPLE_FILM_FACT if people else BEFORE_FILM_FACT}"
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:
