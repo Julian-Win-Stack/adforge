@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from agents.scene_prompts import PUSH_IN, ClipMove
 from chat.models import Message
-from jobs import notices, product_guides
+from jobs import notices, product_edges, product_guides
 from jobs.models import Job
 from jobs.tiny_product import VIDEO_FACT, job_is_tiny
 
@@ -42,6 +42,13 @@ REAL_PRODUCT_FILM_FACT = (
     "close_frame and a push in, the action kept small."
 )
 REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
+CUT_EDGES = product_edges.CUT_EDGES
+CUT_FILM_FACT = (
+    "This picture is a real picture that cuts the product off, kept as it is: film it only as "
+    "a push in toward a closer cut of it. Any other move, or an end picture drawn wider, "
+    "would show product the picture does not hold, which the video model makes up."
+)
+CUT_REFUSAL = f"Not filmed, nothing was charged. {CUT_FILM_FACT}"
 # What the drawn-product finder is told it is looking for in a fitted shop photo.
 SEARCHING_REAL_PRODUCT = "the shop's real product in a fitted shop photo"
 
@@ -131,9 +138,22 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
     }
 
 
+def cut_edges(mark: product_edges.Mark) -> dict[str, object]:
+    """Ruling keys for a fitted photo that still cuts off the product."""
+    if mark.whole:
+        return {}
+    return {REAL_PRODUCT: True, CUT_EDGES: list(mark.edges_cut) or ["unknown"]}
+
+
+def cut_off(ruling: Mapping[str, object] | None) -> bool:
+    return bool((ruling or {}).get(CUT_EDGES))
+
+
 def line(job: Job, ruling: dict[str, object] | None) -> str:
     """What the starting picture's answer adds when it holds the shop's real product, else when
     its tiny product is small in the frame."""
+    if cut_off(ruling):
+        return f" {CUT_FILM_FACT}"
     if holds_real_product(ruling):
         return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)

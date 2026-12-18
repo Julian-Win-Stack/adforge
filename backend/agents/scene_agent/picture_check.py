@@ -14,7 +14,7 @@ from chat import waiting_messages
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
-from jobs import notices, page, product_card, product_guides, step_lines
+from jobs import notices, page, product_card, product_edges, product_guides, step_lines
 from jobs.models import Job, Scene, SceneStep
 from jobs.presenter_words import presenter_words
 
@@ -83,7 +83,7 @@ PICTURE_HEIGHT = "picture_height_px"
 # Set by code only, on a picture holding the shop's real product (`small_in_frame`); left out
 # of the ruling the Producer reads like the heights, and told in words.
 REAL_PRODUCT = "real_product"
-MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT, REAL_PRODUCT)
+MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT, REAL_PRODUCT, product_edges.CUT_EDGES)
 ENLARGED_CUT_LABEL = "Enlarged cut of the product in the picture to check:"
 ENLARGED_GUIDE_LABEL = "Enlarged real photo of the product:"
 # Julian's approved wording, Dec 11 2026 (after a pickier first wording failed pictures for

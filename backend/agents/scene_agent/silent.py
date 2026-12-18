@@ -29,6 +29,7 @@ from jobs import (
     new_place,
     notices,
     photo_quality,
+    product_edges,
     real_photo,
     sharpen,
     step_lines,
@@ -384,11 +385,13 @@ class PhotoFit(BaseModel):
             starting=scene,
             making="starting picture",
         )
+        cut = small_in_frame.cut_edges(product_edges.mark(scene.job, original))
         # The fitted picture holds the shop's own product: marked and measured for the film
         # rule (#1646), when the finder finds it.
         ruling = {
             **ruling,
             **small_in_frame.measured_real_product(scene.job, fitted.file, cleaned, scene.number),
+            **cut,
         }
         changes = []
         if cleaned != original.file:
@@ -414,6 +417,7 @@ class PhotoFit(BaseModel):
                 "sharpen": self.sharpen,
                 "sharpened": sharpened,
                 **({"plain_sharpen": True} if plain else {}),
+                **({product_edges.CUT_EDGES: cut[product_edges.CUT_EDGES]} if cut else {}),
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
             },
             previous_picture=current_picture(call),

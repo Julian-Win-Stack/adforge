@@ -870,6 +870,7 @@ def fake_model(
     fake.answer_unscripted("filter_page_text", lambda _: KEEP_PAGE_TEXT)
     fake.answer_unscripted("pick_photos", lambda _: SHAMPOO_PICKED)
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
+    fake.answer_unscripted("mark_product_edges", lambda _: {"edges_cut": [], "whole_product": True})
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
     fake.answer_unscripted("cut_graphic", lambda _: {"photos": []})
     fake.answer_unscripted("check_on_screen", lambda _: ON_SCREEN)

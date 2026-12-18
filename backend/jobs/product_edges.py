@@ -1,0 +1,158 @@
+"""Mark where a shop's product runs out of a real picture."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from django.db import transaction
+from pydantic import BaseModel
+
+from adforge.retry import OutsideServiceDown
+from chat.models import Message
+from gateway.gateway import UnreadableImage, call_model
+from gateway.models import ModelCall
+from gateway.types import (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    Handoff,
+    Image,
+    ModelRequestFailed,
+    NotSetUp,
+    UnusableReply,
+)
+
+from . import notices
+from .library import LibraryEntry
+from .models import Job
+
+PURPOSE = "mark_product_edges"
+type Edge = Literal["top", "bottom", "left", "right"]
+EDGES: tuple[Edge, ...] = ("top", "bottom", "left", "right")
+CUT_EDGES = "real_product_cut"
+
+INSTRUCTIONS = (
+    "You are shown one photo of a shop's product. The product is named in product_name. Answer "
+    "two questions about the product itself.\n"
+    'edges_cut: the list of the photo\'s edges ("top", "bottom", "left", "right") where the '
+    "product itself runs out of the photo, so part of it is outside the picture. People, "
+    "furniture or the room running out of the photo do not count. Empty list if the product "
+    "does not touch any edge.\n"
+    "whole_product: true only when the whole product is inside the photo and some background "
+    "shows between the product and every edge of the photo. When you are not sure, answer false."
+)
+LIST_FACT = (
+    "The picture model paints around a real picture only when it shows the whole product: "
+    "beside an edge where the product leaves the picture it would have to make the product up. "
+    "A picture that cuts the product off can start a shot only as it is (use_shop_photo with "
+    "crop), filmed as a push in."
+)
+
+
+class _Subject(Handoff):
+    product_name: str
+
+
+class _Answer(BaseModel):
+    edges_cut: list[Edge]
+    whole_product: bool
+
+
+@dataclass(frozen=True)
+class Mark:
+    edges_cut: tuple[Edge, ...]
+    whole: bool
+    answered: bool = True
+
+    @property
+    def cut_off(self) -> bool:
+        return not self.whole
+
+    def paints_cut_edge(self, painted: tuple[Edge, ...]) -> bool:
+        """Unknown edges prevent adding any band. Known edges only prevent adjacent bands."""
+        return (
+            bool(painted)
+            and self.cut_off
+            and (not self.edges_cut or not set(self.edges_cut).isdisjoint(painted))
+        )
+
+    def line(self) -> str:
+        if self.whole:
+            return "Shows the whole product."
+        if self.edges_cut:
+            return f"Cuts the product off ({', '.join(self.edges_cut)})."
+        if not self.answered:
+            return (
+                "Not checked for whether it shows the whole product, so treated as cutting it off."
+            )
+        return "Cuts the product off."
+
+    def why(self) -> str:
+        if self.whole:
+            return "it shows the whole product"
+        if self.edges_cut:
+            return f"it cuts the product off ({', '.join(self.edges_cut)})"
+        if not self.answered:
+            return "it was not checked for whether it shows the whole product"
+        return "it does not show the whole product with room on every side"
+
+
+UNKNOWN = Mark((), False, answered=False)
+
+
+def mark(job: Job, item: LibraryEntry) -> Mark:
+    """Keep the first edge verdict with the ad, including an unsure or failed check."""
+    with transaction.atomic():
+        # The Producer already takes this lock when fitting a photo. Take it in the list and
+        # worker paths too, so they cannot both pay to mark the same picture.
+        locked = Job.with_dropped.select_for_update().only("ad_warnings").get(pk=job.pk)
+        earlier = (
+            ModelCall.objects.filter(
+                job=job, purpose=PURPOSE, images__contains=[{"key": item.file}]
+            )
+            .order_by("-pk")
+            .first()
+        )
+        if earlier is not None:
+            if earlier.outcome == ModelCall.Outcome.SUCCEEDED and earlier.output is not None:
+                return _mark_from(_Answer.model_validate(earlier.output))
+            return UNKNOWN
+        if any(
+            warning.get("kind") == notices.PRODUCT_EDGES_NOT_MARKED.name
+            and warning.get("photo_source") == item.file
+            for warning in locked.ad_warnings
+        ):
+            return UNKNOWN
+        try:
+            answer = call_model(
+                job=job,
+                purpose=PURPOSE,
+                instructions=INSTRUCTIONS,
+                handoff=_Subject(product_name=job.product.product_name or "the product"),
+                output=_Answer,
+                images=[Image("Photo", item.file)],
+                single_attempt=True,
+            )
+        except (
+            AnswerTookTooLong,
+            BlockedBySafetyFilter,
+            ModelRequestFailed,
+            NotSetUp,
+            OutsideServiceDown,
+            OSError,
+            UnreadableImage,
+            UnusableReply,
+        ) as error:
+            notices.post_notice(
+                job,
+                notices.PRODUCT_EDGES_NOT_MARKED,
+                f"Library item {item.number} wasn't checked for whether it shows the whole "
+                f"product ({error}), so it counts as cutting the product off.",
+                Message.Level.PROBLEM,
+                photo_source=item.file,
+            )
+            return UNKNOWN
+        return _mark_from(answer)
+
+
+def _mark_from(answer: _Answer) -> Mark:
+    edges = tuple(edge for edge in EDGES if edge in answer.edges_cut)
+    return Mark(edges, answer.whole_product and not edges)

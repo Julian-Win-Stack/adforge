@@ -108,27 +108,38 @@ def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     session_id: str,
     fit: dict[str, Any],
 ) -> None:
+    fact = small_in_frame.CUT_FILM_FACT if fit is EXTEND else FACT
+    if fit is EXTEND:
+        # The left edge is cut, but this wide photo only needs bands above and below.
+        fake_model.answer_unscripted(
+            "mark_product_edges", lambda _: {"edges_cut": ["left"], "whole_product": False}
+        )
     made, answer = fitted(producer, fake_model, product_page_url, fit=fit)
     assert (made.sent or {})["form"]["how"] == ("cropped" if fit is CROP else "extended")
     ruling = made.ruling or {}
     assert ruling["real_product"] is True
     assert ruling["picture_height_px"] == 1920
     assert ruling["product_height_px"] == round(0.4 * 1920)
+    if fit is EXTEND:
+        assert (made.sent or {})["form"][small_in_frame.CUT_EDGES] == ["left"]
     # Told once, in words only: the mark and the heights stay out of the ruling it reads.
-    assert answer.count(FACT) == 1
+    assert answer.count(fact) == 1
     assert '"real_product"' not in answer and "product_height_px" not in answer
     assert VIDEO_FACT not in answer
 
     refused = filmed(producer, move="action")
 
     assert refused.startswith("Refused")
-    assert f"Not filmed, nothing was charged. {FACT}" in refused
+    assert f"Not filmed, nothing was charged. {fact}" in refused
     assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
     assert fake_model.broll_clips_asked == []
     [(_, text)] = blocks()
     assert f"Chat {session_id}, scene 1:" in text
-    assert "holds the shop's real product" in text
-    assert f"768 of 1920 px tall in starting picture {made.pk}" in text
+    if fit is EXTEND:
+        assert f"starting picture {made.pk} cuts off the real product (['left'])" in text
+    else:
+        assert "holds the shop's real product" in text
+        assert f"768 of 1920 px tall in starting picture {made.pk}" in text
     assert "move action" in text
 
 
@@ -191,19 +202,34 @@ def test_a_real_product_picture_with_an_end_picture_is_filmed(
     assert not blocks()
 
 
-def test_a_push_in_to_a_close_frame_is_filmed_and_a_pull_back_is_refused(
+def test_a_cut_off_crop_is_kept_and_filmed_only_as_a_push_in(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     blocks: Any,
 ) -> None:
-    fitted(producer, fake_model, product_page_url)
+    def edges(request: Any) -> dict[str, Any]:
+        selected = Job.objects.get().product.library.get(number=2)
+        cut = request.images[0].key == selected.file
+        return {"edges_cut": ["top", "left"] if cut else [], "whole_product": not cut}
+
+    fake_model.answer_unscripted("mark_product_edges", edges)
+    made, answer = fitted(producer, fake_model, product_page_url, found=NOT_FOUND)
+
+    assert (made.sent or {})["form"][small_in_frame.CUT_EDGES] == ["top", "left"]
+    assert small_in_frame.holds_real_product(made.ruling)
+    assert small_in_frame.CUT_FILM_FACT in answer
+    assert small_in_frame.CUT_EDGES not in answer
+    assert small_in_frame.CUT_REFUSAL in filmed(producer, move="action")
+    assert small_in_frame.CUT_REFUSAL in filmed(producer, move="pull back")
+    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
+    assert not fake_model.broll_clips_asked
+
     producer.told("Preview a close frame.", ("show_close_frame", {"scene": 1, "closeness": 2}), "")
     frame = ToolCall.objects.filter(tool="show_close_frame").latest("pk").pk
 
-    assert filmed(producer, move="pull back", close_frame=frame).startswith("Refused")
     assert filmed(producer, move="push in", close_frame=frame).startswith("Started filming")
-    assert len(blocks()) == 1
+    assert len(blocks()) == 2
 
 
 def test_with_the_setting_off_it_is_filmed_and_the_fact_still_told(

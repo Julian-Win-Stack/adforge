@@ -7,7 +7,7 @@ import pytest
 from agents.loop import SHOWN_EARLIER
 from agents.models import AskedChangeFiling
 from gateway.fake import FakeModel
-from jobs import frame_words, work
+from jobs import frame_words, product_edges, work
 from jobs.models import Scene, SceneStep
 
 from .archived_cards import checked_cards, edit_scene_fields, made_card_ad  # noqa: F401 (fixtures)
@@ -116,7 +116,11 @@ def test_the_note_is_seen_with_its_starting_picture_and_filed_in_exact_words(
         "starting picture" in line.lower() and line.endswith(SHOWN_EARLIER)
         for line in answer["result"].splitlines()
     )
-    assert paid_for()[paid:] == [frame_words.PHOTO_PURPOSE]
+    assert paid_for()[paid:] == [
+        frame_words.PHOTO_PURPOSE,
+        product_edges.PURPOSE,
+        product_edges.PURPOSE,
+    ]
     assert filing.owner_message.text == NOTE
     assert filing.tool_call.arguments["quotes"] == [NOTE]
     assert filing.instruction == INSTRUCTION

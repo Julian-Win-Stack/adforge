@@ -3,6 +3,7 @@
 import pytest
 
 from adforge import file_store
+from gateway.fake import FakeModel
 from jobs.library import Made, OwnerPhoto, PagePhoto, Source
 from jobs.library_items import came_from, not_for_on_screen_use
 from jobs.models import Job, LibraryItem, Product
@@ -63,7 +64,7 @@ def test_only_usable_real_pictures_are_listed_in_use_first(job: Job) -> None:
     assert [item.number for item in real_pictures(job)] == [7, 8, 1]
 
 
-def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
+def test_a_list_line_gives_detail_and_origin_when_known(job: Job, fake_model: FakeModel) -> None:
     from jobs.real_pictures import (
         IN_USE,
         LIST_HEADING,
@@ -82,7 +83,7 @@ def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
     _keep(job, 2, file=small, source=owner_source)
     _keep(job, 3, file=bad)
 
-    heading, in_use, alone, unmeasured = list_for(job).splitlines()
+    heading, in_use, alone, unmeasured, _fact = list_for(job).splitlines()
     assert heading == LIST_HEADING
     assert in_use.startswith(f"1. {IN_USE}.")
     assert all(part in in_use for part in ("Photo 1.", "green", came_from(page_source)))
@@ -95,7 +96,7 @@ def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
     assert UNDER_DETAIL_LINE.format(minimum=400) not in unmeasured
 
 
-def test_the_list_gives_at_most_40_pictures(job: Job) -> None:
+def test_the_list_gives_at_most_40_pictures(job: Job, fake_model: FakeModel) -> None:
     from jobs.real_pictures import MORE_PICTURES, PRODUCT_ALONE, list_for
 
     file = file_store.save("test.png", MUG_FRONT)
@@ -103,24 +104,26 @@ def test_the_list_gives_at_most_40_pictures(job: Job) -> None:
         _keep(job, number, file=file)
 
     lines = list_for(job).splitlines()
-    assert len(lines) == 42
+    assert len(lines) == 43
     assert lines[40].startswith(f"40. {PRODUCT_ALONE}.")
-    assert lines[-1] == MORE_PICTURES.format(count=1)
+    assert lines[-2] == MORE_PICTURES.format(count=1)
 
 
-def test_a_multiline_label_keeps_one_line_per_picture(job: Job) -> None:
+def test_a_multiline_label_keeps_one_line_per_picture(job: Job, fake_model: FakeModel) -> None:
     from jobs.real_pictures import list_for
 
     file = file_store.save("multi-line.png", MUG_FRONT)
     _keep(job, 1, file=file, label="A mug.\r\n\n Its handle is on the left.")
     _keep(job, 2, file=file)
 
-    _, first, second = list_for(job).splitlines()
+    _, first, second, _fact = list_for(job).splitlines()
     assert "A mug. Its handle is on the left." in first
     assert second.startswith("2. ")
 
 
-def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(job: Job) -> None:
+def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(
+    job: Job, fake_model: FakeModel
+) -> None:
     from jobs.real_pictures import list_for
 
     file = file_store.save("test.png", MUG_FRONT)
@@ -131,13 +134,16 @@ def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(jo
     failed.save(update_fields=["on_screen", "on_screen_note"])
     _keep(job, 2, file=file)
 
-    _, first, second = list_for(job).splitlines()
-    assert first.endswith(not_for_on_screen_use(failed.on_screen, reason) + ".")
+    _, first, second, _fact = list_for(job).splitlines()
+    assert not_for_on_screen_use(failed.on_screen, reason) + "." in first
     assert "A snapshot in dim light." in first
     assert "A snapshot" not in second
 
 
-def test_draw_around_colour_note_only_describes_a_different_colour(job: Job) -> None:
+def test_draw_around_colour_note_only_describes_a_different_colour(
+    job: Job, fake_model: FakeModel
+) -> None:
+    from jobs.product_edges import LIST_FACT
     from jobs.real_pictures import list_for
 
     job.product_colour = "green"
@@ -149,7 +155,9 @@ def test_draw_around_colour_note_only_describes_a_different_colour(job: Job) -> 
     other_colour.on_screen_note = "A snapshot in dim light"
     other_colour.save(update_fields=["colour", "on_screen", "on_screen_note"])
 
-    _, ad_colour, other = list_for(job).splitlines()
+    _, ad_colour, other, edge_fact = list_for(job).splitlines()
+
+    assert edge_fact == LIST_FACT
 
     assert "draw_around" not in ad_colour
     assert "draw_around" in other
