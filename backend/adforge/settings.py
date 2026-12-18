@@ -212,6 +212,11 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 # test machines only; never set where shop owners use the app.
 STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 
+# A film-requests test (spec #1809 prototype, Piece 3): with SAVE_FILM_REQUESTS=1 the film tool
+# pays for no clip, keeps the call as written, and asks for every remaining scene's film request
+# as if filming were on. Wins over STOP_BEFORE_FILMING. Test machines only.
+SAVE_FILM_REQUESTS = os.environ.get("SAVE_FILM_REQUESTS", "0").strip() == "1"
+
 # A film call for a tiny product small in its starting picture, with no pinned last frame, is
 # refused before anything is paid (#1630, ADR 0033). On unless TINY_FILM_BLOCK=0; the size fact
 # in the starting picture's answer is told either way.
