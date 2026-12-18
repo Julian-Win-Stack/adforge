@@ -718,7 +718,7 @@ def _plan_words_follow(
         or not all(isinstance(box, dict) for box in boxes)
     ):
         return False
-    moved = [
+    moved: list[dict[str, Any]] = [
         dict(boxes[number - 1]) if number else dict.fromkeys(PLAN_SCENE_BOXES, "")
         for number in order
     ]
