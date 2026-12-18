@@ -285,6 +285,10 @@ class FrameWords(_Shape):
     remain: bool = False
     unchecked: bool = False
     split_screen: bool = False
+    # How the product is seen in the frame and about how wide it is, in percent of the frame's
+    # width (spec #1806 Piece 10): what decides whether the frame is kept. "" when not asked.
+    product_seen: str = ""
+    product_width: float = 0.0
 
     @property
     def found(self) -> bool:

@@ -30,7 +30,7 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-OUT = "/tmp/claude-0/-home-user/a7d87758-e0f4-5a2a-99a3-3efcbfb8404c/scratchpad/fake-run.txt"
+OUT = "/tmp/claude-0/-home-user/8d446d53-4bb6-56fb-8994-d05949856085/scratchpad/fake-run.txt"
 
 
 def _video(tmp_path: Any, name: str, colour: str) -> bytes:
@@ -106,7 +106,7 @@ def test_one_chat(
     )
     fake_model.answer_unscripted(
         frame_words.PURPOSE,
-        lambda r: {"stills": [{"still": n, "overlays": [] if erased else [CAPTION], "split_screen": False}
+        lambda r: {"stills": [{"still": n, "overlays": [] if erased else [CAPTION], "split_screen": False, "product_seen": "clear", "product_width": 70}
                               for n in range(1, r.handoff.stills + 1)]},
     )
     fake_model.answer_unscripted(

@@ -19,6 +19,8 @@ import io
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import batched
+from typing import Literal
 
 import PIL.Image
 import PIL.ImageChops
@@ -62,7 +64,13 @@ each overlay give its box as left, top, right and bottom in percent of the still
 height from its top left corner, a little larger than the overlay, its text, and on_product: \
 whether the box covers any part of the product or of its packaging. Also say whether the \
 still shows two or more video pictures at once, side by side or stacked (a split screen). A \
-still with no overlay gets an empty list. Answer for every still."""
+still with no overlay gets an empty list. Then say how the product is seen in the still \
+(product_seen): clear when it is in the frame, in focus, and big enough that its shape and \
+parts can be made out; small when it is in the frame but too small or far to make out its \
+parts; blurred_or_hidden when it is in the frame but motion-blurred, out of focus, in glare, or \
+mostly covered; not_in_frame when it is not in the still. And about how wide the product is, \
+in percent of the still's width (product_width; 0 when it is not in the frame). Answer for \
+every still."""
 
 # The by-hand test's erase words (scripts/step4.py), 10 of 11 erased; the overlays' texts are
 # named in it.
@@ -89,6 +97,9 @@ NOT_CHECKED_NOTE = (
 )
 
 
+type ProductSeen = Literal["clear", "small", "blurred_or_hidden", "not_in_frame"]
+
+
 class WordsRemain(Exception):
     """The frame's burned-in words could not be taken off the part a shot uses."""
 
@@ -108,6 +119,11 @@ class _Still(BaseModel):
     still: int = Field(description="The still's number, as its label says.")
     overlays: list[_Block] = Field(description="Every burned-in overlay on it.")
     split_screen: bool = Field(description="Whether it shows two or more video pictures at once.")
+    product_seen: ProductSeen = Field(description="How the product is seen in the still.")
+    product_width: float = Field(
+        description="About how wide the product is, in percent of the still's width; 0 when "
+        "it is not in the frame."
+    )
 
 
 class _Found(BaseModel):
@@ -188,7 +204,14 @@ def _found(job: Job, pictures: Sequence[bytes]) -> list[FrameWords]:
             found.append(FrameWords(unchecked=True))
             continue
         blocks = [block for block in map(_block, still.overlays) if block is not None]
-        found.append(FrameWords(blocks=blocks, split_screen=still.split_screen))
+        found.append(
+            FrameWords(
+                blocks=blocks,
+                split_screen=still.split_screen,
+                product_seen=still.product_seen,
+                product_width=max(0.0, min(100.0, still.product_width)),
+            )
+        )
     return found
 
 
@@ -265,6 +288,34 @@ def keep_clean(
             Message.Level.INFO,
         )
     return kept
+
+
+def judge(job: Job, pictures: Sequence[bytes]) -> list[FrameWords]:
+    """The burned-in words and how the product is seen on each of `pictures`, MOST_STILLS to a
+    call (spec #1806 Piece 10: the words call's two more fields, no new call)."""
+    found: list[FrameWords] = []
+    for group in batched(pictures, MOST_STILLS, strict=False):
+        found += find(job, group, one_call=True)
+    return found
+
+
+def swap_for_clean(
+    job: Job,
+    second: float,
+    candidates: Sequence[tuple[float, bytes]],
+    passes: Callable[[FrameWords], bool],
+) -> Kept | None:
+    """The candidate nearest `second` with no burned-in words that still `passes`, judged in
+    one call; None when there is none (Piece 4's clean-frame swap)."""
+    if not candidates:
+        return None
+    looked = judge(job, [candidate for _, candidate in candidates])
+    for (at, candidate), seen in sorted(
+        zip(candidates, looked, strict=True), key=lambda pair: abs(pair[0][0] - second)
+    ):
+        if not seen.blocks and not seen.unchecked and passes(seen):
+            return Kept(at, candidate, seen)
+    return None
 
 
 def not_real(item: LibraryEntry) -> bool:
