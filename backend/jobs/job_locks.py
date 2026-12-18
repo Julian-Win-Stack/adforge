@@ -42,6 +42,8 @@ ERASE_FRAME_WORDS_LOCK = 24
 # One words look for the library photos shared by a product's ads.
 LOOK_AT_PHOTO_WORDS_LOCK = 25
 POLISH_MEASURE_LOCK = 26
+# One product picture's edge check (jobs.product_edges): asked once, shared by its ads.
+PRODUCT_EDGES_LOCK = 27
 
 
 @contextmanager
