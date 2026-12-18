@@ -131,9 +131,41 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
     }
 
 
+# Spec #1806 Piece 13: the ruling key of a starting picture cropped from a real picture that
+# cuts the product off: the edges it cuts. Only a push in films it.
+CUT_EDGES = "real_product_cut"
+CUT_FILM_FACT = (
+    "This picture is a real picture that cuts the product off, kept as it is: film it only as "
+    "a push in toward a closer cut of it. Any other move, or an end picture drawn wider, would "
+    "show product the picture does not hold, which the video model makes up."
+)
+CUT_REFUSAL = f"Not filmed, nothing was charged. {CUT_FILM_FACT}"
+
+
+def cut_off_real_product(job: Job, original: object, how: str) -> dict[str, object]:
+    """The ruling keys for a starting picture fitted from a real picture that cuts the product
+    off (spec #1806 Piece 13): marked as holding the shop's real product by code, with the cut
+    edges. Empty for a picture that shows the whole product, or a fit that is not a crop."""
+    from jobs import product_edges
+    from jobs.library import LibraryEntry
+
+    if how != "cropped" or not isinstance(original, LibraryEntry):
+        return {}
+    mark = product_edges.mark(job, original)
+    if not mark.cut_off:
+        return {}
+    return {REAL_PRODUCT: True, CUT_EDGES: list(mark.edges_cut) or ["unknown"]}
+
+
+def cut_off(ruling: Mapping[str, object] | None) -> bool:
+    return bool((ruling or {}).get(CUT_EDGES))
+
+
 def line(job: Job, ruling: dict[str, object] | None) -> str:
     """What the starting picture's answer adds when it holds the shop's real product, else when
     its tiny product is small in the frame."""
+    if cut_off(ruling):
+        return f" {CUT_FILM_FACT}"
     if holds_real_product(ruling):
         return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)

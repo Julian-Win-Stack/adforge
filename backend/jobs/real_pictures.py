@@ -8,7 +8,15 @@ the plan's own photo boxes, right after the plan is saved. Facts only: nothing h
 
 from collections.abc import Iterable
 
-from . import colours, frame_words, library_items, on_screen_check, photo_quality, product_options
+from . import (
+    colours,
+    frame_words,
+    library_items,
+    on_screen_check,
+    photo_quality,
+    product_edges,
+    product_options,
+)
 from .cut_and_send import ad_colour
 from .library import LibraryEntry, library_of
 from .models import Job, Scene
@@ -51,15 +59,19 @@ def list_for(job: Job) -> str:
     if not items:
         return ""
     colour = colours.entry(ad_colour(job) or "").strip().lower()
+    listed = items[:MOST_LINES]
+    marks = product_edges.marks(job, listed)
     lines = [LIST_HEADING]
-    lines += [_line(job, item, colour) for item in items[:MOST_LINES]]
+    lines += [_line(job, item, colour, marks[item.number]) for item in listed]
     if len(items) > MOST_LINES:
         lines.append(f"and {len(items) - MOST_LINES} more in the library")
+    lines.append(product_edges.LIST_FACT)
     return "\n".join(lines)
 
 
-def _line(job: Job, item: LibraryEntry, ad_colour_word: str) -> str:
+def _line(job: Job, item: LibraryEntry, ad_colour_word: str, mark: product_edges.Mark) -> str:
     said = [f"{item.number}. {'In use' if item.alone == 'no' else 'Product alone'}. {item.label}"]
+    said.append(mark.line())
     said.append(f"Colour {item.colour}.")
     if (
         ad_colour_word
@@ -132,6 +144,24 @@ def _shot_line(job: Job, scene: Scene, by_number: dict[int, LibraryEntry]) -> tu
         n = way
         item = by_number.get(n)
         why = _not_kept_why(job, item)
+        cut = product_edges.mark(job, item) if not why and item is not None else None
+        if cut is not None and cut.cut_off:
+            whole = whole_pictures(job, exclude=n)
+            others = (
+                f" Real {'picture' if len(whole) == 1 else 'pictures'} "
+                f"{', '.join(map(str, whole))} {'shows' if len(whole) == 1 else 'show'} the "
+                "whole product."
+                if whole
+                else ""
+            )
+            return (
+                f"Scene {s}: real picture {n} shows the product this way but {cut.why()}, so "
+                "code does not draw around it: drawing this scene draws a new picture starting "
+                f"from it.{others} To keep the real product, name a picture that shows the "
+                f"whole product, or start the shot from picture {n} as it is (use_shop_photo, "
+                f"library_item {n}, method crop), filmed as a push in.",
+                False,
+            )
         if not why:
             return (
                 f"Scene {s}: real picture {n} shows the product this way. Code keeps picture "
@@ -164,6 +194,14 @@ def _shot_line(job: Job, scene: Scene, by_number: dict[int, LibraryEntry]) -> tu
         "guess it.",
         True,
     )
+
+
+def whole_pictures(job: Job, *, exclude: int | None = None) -> list[int]:
+    """The library numbers of the real pictures that show the whole product (spec #1806
+    Piece 13), among the ones the list names."""
+    listed = [item for item in real_pictures(job)[:MOST_LINES] if item.number != exclude]
+    marks = product_edges.marks(job, listed)
+    return [item.number for item in listed if marks[item.number].whole]
 
 
 def _not_kept_why(job: Job, item: LibraryEntry | None) -> str:

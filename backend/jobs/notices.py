@@ -144,6 +144,14 @@ SHOT_START_PHOTO_LEFT_OUT = _developer("shot_start_photo_left_out", failure=Fals
 # A drawing tool's scene named a real picture in photo_this_way but code couldn't draw around
 # it, so the scene was drawn as before (spec #1806 Piece 9, for the round's count).
 DRAWN_AROUND_NOT_LAID = _developer("drawn_around_not_laid", failure=False)
+# A real picture's edge mark (jobs.product_edges, spec #1806 Piece 13) failed: it counts as
+# cutting the product off.
+PRODUCT_EDGES_NOT_MARKED = _developer("product_edges_not_marked")
+# A scene's photo_this_way named a real picture that cuts the product off, so code did not draw
+# around it (spec #1806 Piece 13, for the round's count).
+CUT_OFF_NOT_DRAWN_AROUND = _developer("cut_off_not_drawn_around", failure=False)
+# use_shop_photo refused to paint beside an edge where the product leaves the picture.
+CUT_OFF_PAINT_REFUSED = _developer("cut_off_paint_refused", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
 # could be made (jobs.as_the_product, #1556).
 REAL_PHOTO_WITH_A_FACE_WHOLE = _developer("real_photo_with_a_face_whole")

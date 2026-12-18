@@ -868,6 +868,8 @@ def fake_model(
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
     fake.answer_unscripted("check_on_screen", lambda _: ON_SCREEN)
+    # Every real picture shows the whole product (spec #1806 Piece 13), unless a test says.
+    fake.answer_unscripted("mark_product_edges", lambda _: {"edges_cut": [], "whole_product": True})
     fake.answer_unscripted("check_starting_picture", lambda _: PICTURE_OK)
     fake.answer_unscripted(
         "describe_product_logo",
@@ -1378,6 +1380,7 @@ def paid_for(*, including_card: bool = True) -> list[str]:
         purpose__in=(
             "produce",
             "check_on_screen",
+            "mark_product_edges",
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
             product_look.BOX_PURPOSE,

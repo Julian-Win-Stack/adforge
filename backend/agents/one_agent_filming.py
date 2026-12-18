@@ -92,6 +92,7 @@ from .scene_agent.picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT
 from .scene_agent.reference import holds_page_video, pieces_for
 from .scene_prompts import (
     PULL_BACK,
+    PUSH_IN,
     CameraSize,
     CameraTerm,
     ClipMove,
@@ -567,13 +568,20 @@ class FilmScene(AdTool):
         its size: the video model redraws its small parts within a second (#1646). Then of a
         tiny product small in its starting picture: the video model thins it within seconds
         (#1630)."""
-        if (
-            not settings.TINY_FILM_BLOCK
-            or small_in_frame.pinned(self.move, end is not None)
-            or key_moment.replaying_archived_clip()
-        ):
+        if not settings.TINY_FILM_BLOCK or key_moment.replaying_archived_clip():
             return
         ruling = picture.ruling or {}
+        # Spec #1806 Piece 13: a real picture that cuts the product off, kept as it is, is
+        # filmed only as a push in.
+        if small_in_frame.cut_off(ruling) and self.move != PUSH_IN:
+            raise TinyFilmBlocked(
+                small_in_frame.CUT_REFUSAL,
+                f"Chat {call.session_id}, scene {scene.number}: film call refused, the starting "
+                f"picture {picture.pk} is a real picture cutting the product off "
+                f"({ruling.get(small_in_frame.CUT_EDGES)}), move {self.move}.",
+            )
+        if small_in_frame.pinned(self.move, end is not None):
+            return
         if small_in_frame.holds_real_product(ruling):
             raise TinyFilmBlocked(
                 small_in_frame.REAL_PRODUCT_REFUSAL,

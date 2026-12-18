@@ -28,6 +28,7 @@ from jobs import (
     library_items,
     notices,
     owner_parts,
+    product_edges,
     real_pictures,
     scene_pictures,
     scene_references,
@@ -501,6 +502,15 @@ NOT_LAID = (
     "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code "
     "drew the scene as before, starting from it."
 )
+# Spec #1806 Piece 13: a picture that cuts the product off is never painted around.
+CUT_NOT_LAID = (
+    "Scene {scene}: real picture {photo} {why}, so code did not draw around it: beside an edge "
+    "where the product leaves the picture the picture model would have to make the product up. "
+    "Code drew the scene as before, starting from it.{whole} To keep the real product, name a "
+    "picture that shows the whole product in photo_this_way, or start the shot from picture "
+    "{photo} as it is (use_shop_photo, library_item {photo}, method crop), filmed as a push in."
+)
+_CUT = "cut off: "
 AROUND_IGNORED = (
     "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."
 )
@@ -539,6 +549,9 @@ def around_picture(
         return None, f"under the {real_pictures.detail_line()} pixel detail line"
     if frame_words.not_real(item):
         return None, "it has burned-in words code can't take off"
+    mark = product_edges.mark(scene.job, item)
+    if mark.cut_off:
+        return None, _CUT + mark.why()
     from .scene_agent.silent import PhotoFit
 
     if PhotoFit().faces(scene.job, item) == "swap" and person is None:
@@ -547,6 +560,29 @@ def around_picture(
 
 
 def record_not_laid(scene: Scene, number: int, why: str) -> str:
+    if why.startswith(_CUT):
+        whole = real_pictures.whole_pictures(scene.job, exclude=number)
+        named = (
+            f" Real {'picture' if len(whole) == 1 else 'pictures'} "
+            f"{', '.join(map(str, whole))} {'shows' if len(whole) == 1 else 'show'} the whole "
+            "product."
+            if whole
+            else ""
+        )
+        line = CUT_NOT_LAID.format(
+            scene=scene.number,
+            photo=number,
+            why=why.removeprefix(_CUT).removeprefix("it "),
+            whole=named,
+        )
+        notices.post_notice(
+            scene.job,
+            notices.CUT_OFF_NOT_DRAWN_AROUND,
+            line,
+            Message.Level.INFO,
+            scene=scene.number,
+        )
+        return line
     line = NOT_LAID.format(scene=scene.number, photo=number, why=why)
     notices.post_notice(
         scene.job, notices.DRAWN_AROUND_NOT_LAID, line, Message.Level.INFO, scene=scene.number

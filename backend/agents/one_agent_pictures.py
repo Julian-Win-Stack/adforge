@@ -18,7 +18,9 @@ from jobs import (
     library_items,
     notices,
     photo_quality,
+    product_edges,
     real_photo,
+    real_pictures,
     scene_references,
     step_lines,
 )
@@ -60,6 +62,16 @@ CUSTOMER_FACE = (
     "is. draw_around with person redraws the face as a cast member."
 )
 END = SceneStep.Kind.END_SCENE_PICTURE
+
+
+# Spec #1806 Piece 13: use_shop_photo asked to paint beside an edge where the product leaves
+# the picture.
+CUT_OFF_PAINT = (
+    "Nothing was drawn or charged. Library item {number} {why}, so it can't be {way}: beside an "
+    "edge where the product leaves the picture the picture model would have to make the "
+    "product up.{whole} Picture {number} can start the shot as it is: use_shop_photo with "
+    "method crop, filmed as a push in."
+)
 
 
 class UseShopPhoto(AdTool, PhotoFit):
@@ -131,6 +143,8 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = library_photo = self.photo(scene)
+        if refused := self._paints_beside_a_cut(scene, original):
+            return refused
         if self.method == "draw_around":
             return self._run_draw_around(call, scene, original)
         if self.method in ("crop", "extend") and self.faces(scene.job, original) == "swap":
@@ -184,6 +198,45 @@ class UseShopPhoto(AdTool, PhotoFit):
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal
+
+    def _paints_beside_a_cut(self, scene: Scene, original: library.LibraryEntry) -> Refused | None:
+        """Spec #1806 Piece 13, a refusal (truth group: the ad would show a made-up product as
+        the shop's own): never paint beside an edge where the product leaves the picture."""
+        if self.method == "draw_around":
+            painted: tuple[str, ...] = ("top", "bottom", "left", "right")
+        elif self.fit_used(original) == "extend" and not new_place_photo.is_new_place(
+            original, scene, self.real_product_in_scene
+        ):
+            painted = ("top", "bottom")
+        else:
+            return None
+        mark = product_edges.mark(scene.job, original)
+        if not mark.cut_off or (
+            self.method != "draw_around" and not set(painted) & set(mark.edges_cut)
+        ):
+            return None
+        whole = real_pictures.whole_pictures(scene.job, exclude=original.number)
+        named = (
+            f" Real {'picture' if len(whole) == 1 else 'pictures'} "
+            f"{', '.join(map(str, whole))} {'shows' if len(whole) == 1 else 'show'} the whole "
+            "product."
+            if whole
+            else " No other real picture shows the whole product."
+        )
+        line = CUT_OFF_PAINT.format(
+            number=original.number,
+            way="drawn around" if self.method == "draw_around" else "extended",
+            why=mark.why().removeprefix("it "),
+            whole=named,
+        )
+        notices.post_notice(
+            scene.job,
+            notices.CUT_OFF_PAINT_REFUSED,
+            f"Scene {scene.number}: {line}",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
+        return Refused(line)
 
     def _run_draw_around(
         self, call: ToolCall, scene: Scene, original: library.LibraryEntry

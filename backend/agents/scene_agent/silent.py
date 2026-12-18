@@ -372,6 +372,10 @@ class PhotoFit(BaseModel):
             **small_in_frame.measured_real_product(
                 scene.job, fitted.file, original.file, scene.number
             ),
+            # Spec #1806 Piece 13: a crop of a picture that cuts the product off holds the
+            # shop's real product whether or not the finder finds it, and only a push in may
+            # film it.
+            **small_in_frame.cut_off_real_product(scene.job, original, fitted.how),
         }
         return keep_picture(
             call,
