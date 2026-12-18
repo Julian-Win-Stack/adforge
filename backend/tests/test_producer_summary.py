@@ -28,7 +28,7 @@ from gateway.models import ModelCall
 from gateway.types import Said, StepFinished, Summary, ToolUse, Turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.picture_rules import BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
+from jobs.picture_rules import BEFORE_IDEAS, MAIN_BEFORE_IDEAS, OLD_BEFORE_IDEAS
 
 from .conftest import photo, recorded, without_fact_notes
 from .test_anthropic_provider import answer, status_error
@@ -504,8 +504,8 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
 @pytest.mark.django_db(transaction=False)
 @pytest.mark.parametrize(
     ("kept_closing", "restored"),
-    [("", BEFORE_IDEAS), (PRODUCT_BEFORE_IDEAS, ""), (BEFORE_IDEAS, "")],
-    ids=["cut away", "old product fact", "product and people facts"],
+    [("", BEFORE_IDEAS), (OLD_BEFORE_IDEAS, ""), (MAIN_BEFORE_IDEAS, ""), (BEFORE_IDEAS, "")],
+    ids=["cut away", "old product fact", "former combined closing", "current closing"],
 )
 def test_summary_keeps_the_ideas_closing_if_already_in_view(
     kept_closing: str, restored: str

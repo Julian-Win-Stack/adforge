@@ -45,10 +45,12 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
-   The Producer opens each Ideas card idea with a private story. The owner sees its short
-   summary and shots, and the Producer reads the full story of the selected idea with the go.
-   The Ideas card answer and `take_owners_idea` give the Producer a numbered list of the shop's
-   real pictures for the chosen product option, with in-use pictures first.
+   The Producer starts the Ideas card's private stories from the real pictures and their
+   people, places and actions. Each shot's private boxes name its starting picture or give
+   a reason for leaving it out. The owner sees the short summary and shot descriptions.
+   The Ideas card answer and `take_owners_idea` repeat the chosen idea's picture numbers
+   shot by shot before listing the shop's real pictures usable for the product option,
+   with in-use pictures first. An owner-written idea or older card goes straight to the list.
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. The saved plan's reply returns its story.
    A yes/no `product_container` box says whether a gift box, bag, wrapping or other container
@@ -384,15 +386,16 @@ its findings and key moment before any new tips. When the Producer needs a file 
 it calls `read_tips` with the name.
 
 After all eight tip files, the first full page reply gives the unseen-state fact before the
-Producer writes ideas. The picture and video models invent any product state
-their pictures do not show. The Producer can build ideas around the shop's library and
-photos from the owner. The closing ends with how to build ideas around what people are
-already doing (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`). If a summary cuts away that
-advice during planning, the closing goes at the end of the recovery note, after the restored
-tips.
+Producer writes ideas. The picture and video models invent product states they haven't seen.
+A kept real picture brings its own people and place, so the Producer builds each story from
+the photographed moments. The closing then gives the advice about people already in the
+middle of an action (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`). A summary that cuts away
+that advice puts the current closing after the restored tips. Retained older closings still
+count as advice the Producer has read.
 
 The owner's approval carries the unseen-state fact again, followed by any sides in the
-saved product description and the ad's usable real pictures. Next come the five ways to make
+saved product description, the chosen ideas' pictures by shot, and the ad's usable real
+pictures. Next come the five ways to make
 a product shot, in order of how exactly they show the product. The Producer can keep the
 picture as the shot, draw around it, draw around it with a colour change, paste the photographed
 product or redraw it from a matching view, or draw a view no real picture shows. The guidance

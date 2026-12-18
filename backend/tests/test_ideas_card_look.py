@@ -37,6 +37,8 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
                 "shows": shows,
                 "product_where": "In the buyer's hands." if number == 1 else "Around the neck.",
                 "differs_from_before": f"View {number} shows another part of the action.",
+                "starts_from_photo": "none",
+                "no_photo_because": "No library picture shows this action.",
                 "spoken_words": 0,
                 "seconds": 5,
             }

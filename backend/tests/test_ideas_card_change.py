@@ -60,6 +60,11 @@ def test_a_note_on_one_idea_rewrites_only_that_idea_and_starts_nothing(
 ) -> None:
     _card_shown(producer, product_page_url, card=LOOK_CARD)
     old = PlanCard.objects.get()
+    for idea in old.card["questions"][0]["choices"]:
+        for shot in idea["shots"]:
+            del shot["starts_from_photo"]
+            del shot["no_photo_because"]
+    old.save(update_fields=["card"])
     producer.fake_model.respond("produce", _rewrites((2, FROST_AT_NIGHT)))
 
     sent = _change(api, session_id, old.pk, notes={"1": "Make it at night."}, ideas=[0])
@@ -77,6 +82,7 @@ def test_a_note_on_one_idea_rewrites_only_that_idea_and_starts_nothing(
     new_ideas = new.card["questions"][0]["choices"]
     assert new_ideas[0] == old_ideas[0] and new_ideas[2] == old_ideas[2]
     assert new_ideas[1]["title"] == "A walker out at night"
+    assert all("starts_from_photo" in shot for shot in new_ideas[1]["shots"])
     assert "replaces" not in new_ideas[1]
     assert new.card["questions"][0]["pick"] == old.card["questions"][0]["pick"]
     assert new.card["pick_why"] == old.card["pick_why"]

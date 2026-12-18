@@ -52,10 +52,10 @@ from jobs.picture_rules import (
     BEFORE_FILM_FACT,
     BEFORE_IDEAS,
     BEFORE_PICTURES_PREFIX,
+    OLD_BEFORE_IDEAS,
     PEOPLE_BEFORE_FILM,
     PEOPLE_BEFORE_PICTURES,
     PEOPLE_FILM_FACT,
-    PRODUCT_BEFORE_IDEAS,
 )
 
 from .conftest import chat, picture, recorded, shop_owner
@@ -472,7 +472,7 @@ def test_the_picture_and_its_label_reach_claude_before_the_guidance(
         assert blocks[-1]["text"] == closing
 
 
-@pytest.mark.parametrize("closing", [PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS], ids=["saved", "new"])
+@pytest.mark.parametrize("closing", [OLD_BEFORE_IDEAS, BEFORE_IDEAS], ids=["saved", "new"])
 def test_the_page_picture_reaches_claude_before_ideas_guidance(closing: str) -> None:
     photo = Shown(label="Shop photo", key="shop.png")
     page = ToolUse(
