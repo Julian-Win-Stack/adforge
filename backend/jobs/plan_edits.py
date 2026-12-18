@@ -86,6 +86,7 @@ EDITABLE = (
     "overlay",
     *QUALITY_FIELDS,
 )
+PICTURE_CONTENT_FIELDS = frozenset(("shows", "kind", "on_screen", "people"))
 # The fields an edit saves.
 _SAVED = [
     "kind",
@@ -263,13 +264,18 @@ def edit_form_scene(
         if "line" in filmed:
             scene.shortened_from = []
             saved.append("shortened_from")
-        if {"shows", "kind", "on_screen", "starts_from", "start_photo", "people"} & filmed:
+        changes_subject = bool(PICTURE_CONTENT_FIELDS & filmed)
+        if changes_subject or {"starts_from", "start_photo"} & filmed:
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
         scene.save(update_fields=saved)
-        words_changed = overlay is not None and _plan_words_follow(
-            job, len(scenes), range(1, len(scenes) + 1), {number: fields["overlay"]}
+        words_changed = (overlay is not None or changes_subject) and _plan_words_follow(
+            job,
+            len(scenes),
+            range(1, len(scenes) + 1),
+            {number: fields["overlay"]} if overlay is not None else None,
+            clear_hands_at=number if changes_subject else None,
         )
         _save_form_choices(job, person, voice)
         if "line" in changed and not new_owner_line and line_change_reason.strip():
@@ -688,32 +694,44 @@ def renumber(
 
 
 def _plan_words_follow(
-    job: Job, scenes: int, order: Sequence[int | None], words: dict[int, str] | None = None
+    job: Job,
+    scenes: int,
+    order: Sequence[int | None],
+    words: dict[int, str] | None = None,
+    *,
+    clear_hands_at: int | None = None,
 ) -> bool:
     """Keep the plan's per-scene boxes (`PLAN_DETAIL` "scenes", one entry per scene in plan
     order) with their scenes, within the caller's job lock. `scenes` is the scene count before
     the edit; `order` gives, for each scene after the edit, its number before the edit, or None
-    for a new scene; `words` sets the on-screen words of scenes by their new number. A plan
-    with no saved boxes, or with boxes that already disagree with the scenes, is left as it
-    is: no line is guessed. True when the saved boxes changed."""
+    for a new scene. `words` updates the on-screen words by their new number. When the
+    picture's content changes, the former hands no longer describe it. Leave misaligned boxes alone.
+    Return whether any supplied on-screen words changed."""
     plan = job.chosen_plan or {}
     detail = plan.get(PLAN_DETAIL)
     if not isinstance(detail, dict):
         return False
     boxes = detail.get("scenes")
-    if not isinstance(boxes, list) or len(boxes) != scenes:
+    if (
+        not isinstance(boxes, list)
+        or len(boxes) != scenes
+        or not all(isinstance(box, dict) for box in boxes)
+    ):
         return False
-    moved = [
+    moved: list[dict[str, Any]] = [
         dict(boxes[number - 1]) if number else dict.fromkeys(PLAN_SCENE_BOXES, "")
         for number in order
     ]
+    words_changed = False
     for number, line in (words or {}).items():
+        words_changed |= moved[number - 1].get("words_on_screen") != line
         moved[number - 1]["words_on_screen"] = line
-    if moved == boxes:
-        return False
-    job.chosen_plan = plan | {PLAN_DETAIL: detail | {"scenes": moved}}
-    job.save(update_fields=["chosen_plan"])
-    return True
+    if clear_hands_at is not None:
+        moved[clear_hands_at - 1]["hands"] = None
+    if moved != boxes:
+        job.chosen_plan = plan | {PLAN_DETAIL: detail | {"scenes": moved}}
+        job.save(update_fields=["chosen_plan"])
+    return words_changed
 
 
 def _apply(scene: Scene, changes: dict[str, Any]) -> list[str]:

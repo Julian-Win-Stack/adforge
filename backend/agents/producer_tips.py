@@ -93,9 +93,14 @@ def append_to(call: ToolCall) -> str:
     The caller holds the session row lock, so two completions cannot hand out the same file.
     Return any final guidance that goes after all other text on the answer.
     """
+    # The plan committed its people guidance with the new scenes. Move that saved block
+    # after the advice and any loop details, even when another worker finishes this call.
+    closing = ""
+    if call.tool in PLAN_TOOLS:
+        call.result, closing = split_picture_answer(call.result)
     wanted = _at_this_step(call)
     if not wanted:
-        return ""
+        return closing
     already = _in_view(call.session)
     first_page = wanted == PAGE and not _gave_page_advice(call.session)
     if first_page:
@@ -121,7 +126,7 @@ def append_to(call: ToolCall) -> str:
     if fresh:
         call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh
-    return BEFORE_IDEAS if first_page else ""
+    return BEFORE_IDEAS if first_page else closing
 
 
 def _gave_page_advice(session: Session) -> bool:

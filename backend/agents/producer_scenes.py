@@ -50,6 +50,7 @@ from . import (
 )
 from .loop import Refused
 from .models import ToolCall
+from .one_agent_note import with_before_pictures
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -276,7 +277,12 @@ class OneAgentEditScene(_FreeSceneChanges):
             return edited
 
         return _run_form_edit(
-            call, scene.job, edit, owner_asked=self.owner_asked, overlay=self.overlay
+            call,
+            scene.job,
+            edit,
+            owner_asked=self.owner_asked,
+            overlay=self.overlay,
+            plans_scene=self.scene_plan is not None,
         )
 
 
@@ -287,6 +293,7 @@ def _run_form_edit(
     *,
     owner_asked: bool = False,
     overlay: str | None = None,
+    plans_scene: bool = False,
 ) -> str:
     """Keep a completed form edit and its answer together for checkpoint recovery. A scene
     given on-screen words in `overlay` is told its picture needs room for them."""
@@ -308,6 +315,8 @@ def _run_form_edit(
             if changed.code_changes:
                 result += "\nCode changed: " + " ".join(changed.code_changes)
             result += advice(changed.warnings)
+            if plans_scene:
+                result = with_before_pictures(result, job, changed.changed)
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -350,6 +359,7 @@ class OneAgentAddScene(_FreeSceneChanges):
             ),
             owner_asked=self.owner_asked,
             overlay=self.overlay,
+            plans_scene=True,
         )
 
 

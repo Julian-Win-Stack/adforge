@@ -48,7 +48,15 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs import notices
-from jobs.picture_rules import BEFORE_FILM_FACT, BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
+from jobs.picture_rules import (
+    BEFORE_FILM_FACT,
+    BEFORE_IDEAS,
+    BEFORE_PICTURES_PREFIX,
+    PEOPLE_BEFORE_FILM,
+    PEOPLE_BEFORE_PICTURES,
+    PEOPLE_FILM_FACT,
+    PRODUCT_BEFORE_IDEAS,
+)
 
 from .conftest import chat, picture, recorded, shop_owner
 from .traced import Traces
@@ -422,8 +430,21 @@ def test_pictures_and_parallel_results_go_in_their_protocol_order_with_nothing_a
 
 
 @pytest.mark.django_db
-def test_the_starting_picture_and_its_label_reach_claude_before_the_film_fact(
-    anthropic_client: MagicMock,
+@pytest.mark.parametrize(
+    ("tool", "closing"),
+    [
+        ("use_shop_photo", BEFORE_FILM_FACT),
+        ("use_shop_photo", PEOPLE_FILM_FACT),
+        ("use_shop_photo", PEOPLE_BEFORE_FILM),
+        (
+            "write_plan",
+            f"{BEFORE_PICTURES_PREFIX}Scene 2 shows a person. {PEOPLE_BEFORE_PICTURES}",
+        ),
+    ],
+    ids=["product", "product-and-people", "people", "plan"],
+)
+def test_the_picture_and_its_label_reach_claude_before_the_guidance(
+    anthropic_client: MagicMock, tool: str, closing: str
 ) -> None:
     stream = anthropic_client.messages.stream.return_value.__enter__.return_value
     stream.get_final_message.return_value = answer("Seen.")
@@ -431,13 +452,13 @@ def test_the_starting_picture_and_its_label_reach_claude_before_the_film_fact(
     photo = Shown(label="Starting picture 1", key="start.png")
     history: list[Happened] = [
         ToolUse(
-            tool="use_shop_photo",
+            tool=tool,
             call_id="use_1",
             arguments={},
-            result=f"Photo fitted.\n\n{BEFORE_FILM_FACT}",
+            result=f"Photo fitted.\n\n{closing}",
             pictures=[photo],
         ),
-        StepFinished(text=f"Drawing ready.\n\n{BEFORE_FILM_FACT}", pictures=[photo]),
+        StepFinished(text=f"Drawing ready.\n\n{closing}", pictures=[photo]),
     ]
     image = LoadedImage(label=photo.label, key=photo.key, media_type="image/png", data=b"pic")
 
@@ -448,7 +469,7 @@ def test_the_starting_picture_and_its_label_reach_claude_before_the_film_fact(
     for blocks in (fitted["content"], drawn):
         assert [block["type"] for block in blocks] == ["text", "text", "image", "text"]
         assert blocks[1]["text"] == photo.label
-        assert blocks[-1]["text"] == BEFORE_FILM_FACT
+        assert blocks[-1]["text"] == closing
 
 
 @pytest.mark.parametrize("closing", [PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS], ids=["saved", "new"])

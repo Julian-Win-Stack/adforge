@@ -1,4 +1,4 @@
-"""Product reference requirements shared by the picture and video forms."""
+"""Facts about people and product references shared by the picture and video forms."""
 
 UNSEEN_STATE_FACT = (
     "The picture model and the video model know this product only from the pictures they are "
@@ -58,6 +58,49 @@ BEFORE_FILM_FACT = (
     "right. So write actions this picture can carry. For anything else, first make a starting "
     "picture that shows it, from a photo that shows it."
 )
+PEOPLE_BEFORE_FILM = (
+    "A person is in this shot. The video model fills time that has no action in it with a "
+    "posed smile or a look at the lens. So the actions open with the person already doing "
+    "what the picture shows, and carry on. Fill the clip's seconds with small real movements "
+    "in time order (a breath, a shift of weight, a hand pushing hair back, a look over at "
+    "someone, reaching for the next thing). Give the eyes a target at each beat: the hands, "
+    "the thing being worked on, another person, something off frame. Leave face and feeling "
+    'words out: the feeling shows through what the person does ("lets out a breath after the '
+    'last knot", not "relieved"). Words the video model turns into acting, each with what '
+    'works in its place: "holds up", "presents", "shows" the product become a sales '
+    'pose, so write an action that uses it; "smiles", "happy", "satisfied" become a '
+    "fixed smile, so write a reaction to something that happens (laughs when the dog jumps "
+    'up); "looks at the camera", "turns to the camera" break the moment, so give a target '
+    'in the scene; "watching", "waiting", "admiring" freeze, so write a visible '
+    "movement (leans in, shades their eyes). The camera does the showing: a slow move toward "
+    "the product, or an angle that keeps it in view while the person carries on. When the "
+    "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
+    "decide."
+)
+# One block (single line break), so split_picture_answer sees one closing.
+PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
+FILM_CLOSINGS = (BEFORE_FILM_FACT, PEOPLE_FILM_FACT, PEOPLE_BEFORE_FILM)
+
+BEFORE_PICTURES_PREFIX = "Before you make the pictures. "
+PEOPLE_BEFORE_PICTURES = (
+    "The video model continues whatever the starting picture shows, so a posed starting "
+    "picture gives a posed clip. Describe the person caught in the middle of the planned "
+    "action: hands on the task, eyes on it, body turned the way the task turns it. Say where "
+    "the camera is: where someone standing nearby would be, a few steps away and off to one "
+    "side, the person off-centre; something at the edge of the frame partly in the way (a "
+    "doorframe, a shoulder, the edge of a table) helps. A camera centred in front of a person "
+    "at their eye level makes the picture model turn them to face it. Words the picture model "
+    'turns into a pose, each with what works in its place: "smiling", "happy", '
+    '"confident" give a fixed smile at the lens, so name what the person is doing; '
+    '"stands", "poses", "model" give a still body facing front, so name the task; '
+    '"beautiful", "advertisement", "commercial" add ad polish and a model\'s face, so '
+    'describe the place and the light and ask for real-looking skin; "product clearly '
+    "visible, facing the camera\" turns the product to the lens in the person's hand, so say "
+    "where the camera stands so that it sees a photographed side. A shot kept from a real "
+    "picture keeps its person as photographed. When the shop owner asks for a look to the "
+    "camera, their words decide."
+)
+
 PACKAGING_FACT = (
     "The picture model makes up names, logos and printing on packaging, so draw packaging "
     "without shop names, logos or printing unless it is drawn from a library photo of the "
@@ -83,9 +126,21 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     body, separator, closing = answer.rpartition("\n\n")
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
-    if separator and closing in (PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS, BEFORE_FILM_FACT):
+    if separator and (
+        closing in (PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS, *FILM_CLOSINGS)
+        or (
+            closing.startswith(BEFORE_PICTURES_PREFIX)
+            and closing.endswith(f" {PEOPLE_BEFORE_PICTURES}")
+        )
+    ):
         return body, closing
     return answer, ""
+
+
+def without_film_closing(answer: str) -> str:
+    """Reading an old picture answer should not prompt another film request."""
+    body, closing = split_picture_answer(answer)
+    return body if closing in FILM_CLOSINGS else answer
 
 
 def with_picture_answer_detail(answer: str, detail: str, *, separator: str = "\n") -> str:

@@ -15,6 +15,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, Scene
+from jobs.picture_rules import split_picture_answer
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
@@ -26,6 +27,7 @@ from .conftest import (
     results_of,
 )
 from .test_one_agent_scene_pictures import draw
+from .test_people_picture_rules import people_scenes_in
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 
@@ -211,12 +213,17 @@ def write_through_chat(
 def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    mixed = [MIXED_SCENES[0] | {"photo_this_way": 2}, *MIXED_SCENES[1:]]
+    mixed = [
+        MIXED_SCENES[0] | {"photo_this_way": 2},
+        free_scene_from(MIXED_SCENES[1]) | {"hands": "A hand sets the mug on the table."},
+        free_scene_from(MIXED_SCENES[2]) | {"hands": "Both hands wrap around the mug."},
+    ]
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=mixed))
 
     assert results_of("write_plan")[-1].startswith(
         "Saved 3 scenes with a total scene length of 14.5 seconds."
     )
+    assert people_scenes_in(results_of("write_plan")[-1]) == [2, 3]
     assert "plan_ad" not in paid_for()
     job = Job.objects.get()
     assert job.status == Job.Status.PLANNED
@@ -466,6 +473,7 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     assert results_of("write_plan")[-1].startswith(
         "Saved 1 scene with a total scene length of 3.5 seconds."
     )
+    assert split_picture_answer(results_of("write_plan")[-1])[1] == ""
     job = Job.objects.get()
     assert job.cast == []
     assert job.scenes.get().kind == Scene.Kind.SILENT
@@ -554,6 +562,8 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
         | {"added": "Show the handle in close-up.", "cut": "Nothing."},
         why="Get the plan ready.",
     )
+    checkpoint.arguments["scenes"][2]["hands"] = "Both hands wrap around the mug."
+    checkpoint.save(update_fields=["arguments"])
     # The worker stopped after the plan committed, before the loop finished the checkpoint.
     saved = OneAgentWritePlan.model_validate(checkpoint.arguments).run(checkpoint)
     assert not checkpoint.finished
@@ -576,7 +586,11 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     checkpoint.refresh_from_db()
     job.refresh_from_db()
     assert checkpoint.finished and checkpoint.answer == "made"
-    assert checkpoint.result.startswith(saved)
+    saved_body, saved_closing = split_picture_answer(saved)
+    body, closing = split_picture_answer(checkpoint.result)
+    assert body.startswith(saved_body)
+    assert closing == saved_closing
+    assert people_scenes_in(checkpoint.result) == [3]
     assert job.chosen_plan == {"plan_detail": detail_before}
     producer.told(
         "Save another plan with the same scenes.",

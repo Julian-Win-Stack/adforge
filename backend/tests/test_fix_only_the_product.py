@@ -13,13 +13,13 @@ from rest_framework.test import APIClient
 
 from agents import look_check, show_pictures
 from agents.loop import NO_WHY
-from agents.models import AskedChangeFiling, ToolCall
+from agents.models import PLAN_DETAIL, AskedChangeFiling, ToolCall
 from agents.scene_agent import product_redraw
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Product
-from jobs.picture_rules import BEFORE_FILM_FACT
+from jobs.picture_rules import PEOPLE_FILM_FACT
 
 from .conftest import (
     DRAWN_PRODUCT_FOUND,
@@ -123,6 +123,13 @@ def test_the_box_tells_what_each_choice_can_do() -> None:
 def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_three_pictures(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    job = Job.objects.get()
+    boxes = [
+        {"hands": "A hand steadies the mug." if scene.number == 2 else "no people"}
+        for scene in job.scenes.all()
+    ]
+    job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: {"scenes": boxes}}
+    job.save(update_fields=["chosen_plan"])
     filed_for_scene_2(fake_model, say, steps)
     fake_model.respond("produce", without_a_why(*checked("right", CHANGE, fix=ONLY)))
     say("Fix it.")
@@ -131,6 +138,7 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     assert product_redraw.WORDS_LINE.format(words=CHANGE) in request["prompt"]
     old, new = pictures_of(2)
     assert new.version == old.version + 1
+    assert old.step is not None and old.step.result.endswith(PEOPLE_FILM_FACT)
     record = (new.sent or {})["product_redraw"]
     assert (new.sent or {})["redrawn_from"] == old.pk
     assert record["patch"] == request["pictures"][0] and record["file"] == new.file
@@ -151,7 +159,7 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     assert look_check.OUT_OF_DATE in answer
     # Kept, not posted: the Producer is told the owner can't see it yet (#1761).
     assert show_pictures.not_in_chat(f"Starting picture {new.pk}") in answer
-    assert answer.endswith(f"\n{NO_WHY}\n\n{BEFORE_FILM_FACT}")
+    assert answer.endswith(f"\n{NO_WHY}\n\n{PEOPLE_FILM_FACT}")
     shown = [each["key"] for each in answer_call().pictures]
     assert shown == [record["patch"], record["tries"][record["kept_try"]], new.file]
     # The Producer is shown them on its next turn.

@@ -15,6 +15,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.picture_rules import PEOPLE_BEFORE_PICTURES
 from jobs.plan_form import ShotPermission
 
 from .conftest import (
@@ -31,6 +32,7 @@ from .test_edit_plan_form import filming_receipt
 from .test_mixed_assembly import _finished_clip
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
+from .test_people_picture_rules import people_scenes_in
 from .test_write_plan import (
     MIXED_SCENES,
     PRODUCT_SHOT,
@@ -296,7 +298,14 @@ def test_replanning_ad_two_moves_only_its_shown_clips_and_scene_cards(
 def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    hands = free_scene_from(MIXED_SCENES[2]) | {"hands": "Both hands wrap around the mug."}
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        _plan(scenes=[*MIXED_SCENES[:2], hands]),
+        target_seconds=21,
+    )
     job = Job.objects.get()
     original = list(job.scenes.values_list("pk", "line", "starts_from"))
 
@@ -312,7 +321,8 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
                         "line": "I take this mug to the open window and watch the quiet street.",
                     },
                     free_scene_from({**MIXED_SCENES[2], "same_as": 3, "start_photo": 1})
-                    | PRODUCT_SHOT,
+                    | PRODUCT_SHOT
+                    | {"shows": "Only the mug on the sill.", "hands": ""},
                 ],
                 target_seconds=16,
             ),
@@ -325,8 +335,21 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
     assert "Scene 2" in answer and "starting picture" in answer
     job.refresh_from_db()
     assert "Saved as a new scene" in answer
+    assert PEOPLE_BEFORE_PICTURES not in answer
     assert job.target_seconds == 16
     assert not set(job.scenes.values_list("pk", flat=True)) & {row[0] for row in original}
+    assert (
+        job.chosen_plan is not None and job.chosen_plan["plan_detail"]["scenes"][1]["hands"] is None
+    )
+    latest = list(job.scenes.values_list("pk", flat=True))
+
+    producer.told(
+        "Keep these two shots as they are.",
+        ("write_plan", _plan(scenes=[_kept(1), _kept(2, hands="")])),
+        "I kept both shots.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+    assert list(job.scenes.values_list("pk", flat=True)) == latest
 
 
 def test_a_replan_waits_for_the_scene_that_is_already_being_made(
@@ -642,7 +665,14 @@ def _replan(producer: ScriptedProducer, scenes: list[dict[str, Any]], **changes:
 def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, seconds: float | None
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    hand_shot = free_scene_from(MIXED_SCENES[2]) | {"hands": "Both hands wrap around the mug."}
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        _plan(scenes=[*MIXED_SCENES[:2], hand_shot]),
+        target_seconds=21,
+    )
     job = Job.objects.get()
     assert job.chosen_plan is not None
     detail_before = job.chosen_plan["plan_detail"]["scenes"]
@@ -658,8 +688,8 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
         producer,
         [
             _kept(1, seconds=seconds, hands="", words_on_screen=" ", carries=""),
-            NEW_MIDDLE,
-            _kept(3, carries="A different description for the same shot."),
+            free_scene_from(NEW_MIDDLE) | {"hands": "A hand turns the mug by its handle."},
+            _kept(3, hands="", carries="A different description for the same shot."),
         ],
     )
 
@@ -668,6 +698,7 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
     assert "Scene 3 kept earlier scene 3 and its versions." in answer
     assert "Code changed: Scene 3 had no purpose" in answer
     assert "Scene 2 is new and needs making." in answer
+    assert people_scenes_in(answer) == [2]
     current = {scene.number: scene for scene in job.scenes.all()}
     for number in (1, 3):
         assert current[number].pk == filmed[number][0]

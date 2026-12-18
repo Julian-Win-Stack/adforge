@@ -16,7 +16,7 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
-from jobs.picture_rules import BEFORE_FILM_FACT
+from jobs.picture_rules import without_film_closing
 
 from . import dropped_ads, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
@@ -138,7 +138,6 @@ class ReadEarlierCall(Tool):
     def run(self, call: ToolCall) -> ToolResult:
         from . import playbooks
 
-        film_fact = f"\n\n{BEFORE_FILM_FACT}"
         if page := picture_budget.scene_step_page(self.call_id):
             step_id, first = page
             step = (
@@ -155,7 +154,7 @@ class ReadEarlierCall(Tool):
                 raise Refused(f"none of your finished steps has the reference {self.call_id}.")
             last = first - 1 + picture_budget.MOST_SEE_PICTURES
             pictures = [Image(**each) for each in step.pictures[first - 1 : last]]
-            answer = producer_history.step_answer(step.result).removesuffix(film_fact)
+            answer = without_film_closing(producer_history.step_answer(step.result))
             if last < len(step.pictures):
                 answer += "\n" + picture_budget.step_recovery_hint(step_id, first=last + 1)
             return ToolResult(answer, pictures)
@@ -178,9 +177,11 @@ class ReadEarlierCall(Tool):
         ).first()
         if earlier is None:
             raise Refused(f"none of your finished tool calls has the call id {self.call_id}.")
-        answer = producer_history.tool_answer(
-            earlier.tool, picture_budget.saved_answer(earlier.tool, earlier.result)
-        ).removesuffix(film_fact)
+        answer = without_film_closing(
+            producer_history.tool_answer(
+                earlier.tool, picture_budget.saved_answer(earlier.tool, earlier.result)
+            )
+        )
         if earlier.tip_files or earlier.tool == self.name:
             call.tip_files = [page for page in playbooks.names() if playbooks.read(page) in answer]
         if earlier.tool != "look":
