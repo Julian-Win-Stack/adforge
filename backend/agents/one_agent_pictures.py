@@ -446,6 +446,20 @@ def fit_photo(step: SceneStep) -> ProducedItem:
     tool = UseShopPhoto.model_validate(call.arguments)
     (source,) = step.pictures_sent
     original = library.LibraryEntry.model_validate(source)
+    scene = step.scene
+    if (
+        tool.method != "draw_around"
+        and customer_face.must_replace(scene.job, original)
+        and (
+            tool.method in ("crop", "extend")
+            or not new_place_photo.is_new_place(original, scene, tool.real_product_in_scene)
+        )
+    ):
+        refusal = PhotoFitRefused(
+            scene, CUSTOMER_FACE.format(number=original.number) + " Nothing was charged."
+        )
+        refusal.record()
+        raise refusal
     return tool.fit_photo(call, run, original, step=step)
 
 
