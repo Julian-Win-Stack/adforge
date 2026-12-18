@@ -782,6 +782,35 @@ class RelightFailed(Exception):
         self.billable_units = billable_units
 
 
+class FaceSwapHandoff(Handoff):
+    """A face swap: the file store keys of the face to put in (a cast portrait) and of the
+    picture whose face it replaces (spec #1806 Piece 11)."""
+
+    face: str = Field(min_length=1)
+    picture: str = Field(min_length=1)
+
+
+class FaceSwapFailed(Exception):
+    """A face swap ended without a picture the app can use: the service said it failed (as
+    when it finds no face), or the picture it made couldn't be fetched. `billable_units` is
+    what it billed, when it did."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
+class FaceSwapper(Protocol):
+    """Puts one face into a picture, changing nothing else. Raises OutsideServiceDown when the
+    service can't be reached or answers that it is busy or down."""
+
+    name: str
+
+    def swap_face(self, *, model: str, face: bytes, picture: bytes) -> bytes:
+        """Return `picture` with its face replaced by the face in `face`."""
+        ...
+
+
 class PictureRelighter(Protocol):
     """Relights a picture as its prompt says. Raises OutsideServiceDown when the service
     can't be reached or answers that it is busy or down."""

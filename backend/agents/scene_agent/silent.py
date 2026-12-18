@@ -15,9 +15,10 @@ from agents.models import ToolCall
 from chat import picture_progress
 from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, FaceSwapFailed
 from jobs import (
     as_the_product,
+    customer_face,
     cut_and_send,
     draw_around,
     frame_words,
@@ -492,11 +493,35 @@ class PhotoFit(BaseModel):
         if self.person and faces != "keep":
             found = ad_cast.portrait(job, self.person)
             portrait = found.file if found is not None else None
+        # A customer's face: only the face changes, by a face-swap model, before anything is
+        # laid (spec #1806 Piece 11).
+        faced = None
+        swap_note = ""
+        if faces == "swap" and self.person and portrait is not None:
+            try:
+                faced = customer_face.for_draw_around(job, original, self.person)
+            except (FaceSwapFailed, BlockedBySafetyFilter) as error:
+                swap_note = (
+                    f"Code could not change only the face in library item {number} ({error}), "
+                    f"so the picture model was asked to redraw the face as {self.person}."
+                )
+                notices.post_notice(
+                    job,
+                    notices.CUSTOMER_FACE_NOT_SWAPPED,
+                    f"Scene {scene.number}: {swap_note}",
+                    Message.Level.PROBLEM,
+                    scene=scene.number,
+                )
+        laid_file = faced.file if faced is not None else original.file
+        redraw_head = faces == "swap" and portrait is not None
+        if faced is not None and faced.how != "again":
+            redraw_head = False
+            portrait = None
         prompt, colour_number, portrait_number = draw_around.request(
             original.label,
             self.around or "",
             colour=change,
-            face_swap=faces == "swap" and portrait is not None,
+            face_swap=redraw_head,
             portrait=faces == "portrait" and portrait is not None,
         )
         if colour_number is not None and change is not None and change.reference:
@@ -504,7 +529,7 @@ class PhotoFit(BaseModel):
         if portrait_number is not None and portrait is not None:
             further.append(portrait)
         try:
-            size = real_photo.opened(original.file).size
+            size = real_photo.opened(laid_file).size
         except (OSError, PIL.Image.DecompressionBombError) as error:
             raise PhotoFitRefused(
                 scene, f"Library item {number} can't start the scene because {error}."
@@ -519,7 +544,7 @@ class PhotoFit(BaseModel):
             try:
                 made = draw_around.make(
                     job,
-                    original.file,
+                    laid_file,
                     prompt,
                     box,
                     further=further,
@@ -559,7 +584,14 @@ class PhotoFit(BaseModel):
                 f"Code asked the picture model to change the product's colour from "
                 f"{change.old} to {change.new} inside the picture."
             )
-        if faces == "swap" and portrait is not None:
+        if swap_note:
+            told.append(swap_note)
+        if faced is not None:
+            swapped_number = (
+                job.product.library.filter(file=faced.file).values_list("number", flat=True).first()
+            )
+            told.append(customer_face.told(faced, self.person or "", number, swapped_number))
+        elif faces == "swap" and portrait is not None:
             told.append(f"The customer's face in the picture was redrawn as {self.person}.")
         photos = [
             SelectedPhoto(
@@ -578,7 +610,7 @@ class PhotoFit(BaseModel):
             starting=scene,
             making="starting picture",
         )
-        return keep_picture(
+        kept = keep_picture(
             call,
             made.file,
             prompt=made.prompt,
@@ -595,11 +627,16 @@ class PhotoFit(BaseModel):
                 "found_shift": list(made.shift) if made.shift is not None else None,
                 "inside_difference": made.inside_difference if made.stayed_in_place else None,
                 "colour_changed_to": change.new if change is not None else None,
-                "person": self.person if portrait is not None else None,
+                "person": self.person if portrait is not None or faced is not None else None,
                 "faces": faces,
+                "face_swap": faced.how if faced is not None else None,
+                "laid_file": laid_file if faced is not None else None,
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
             code_changes=tuple(told),
         )
+        if faced is not None and faced.new_portrait is not None and self.person:
+            customer_face.after_new_look(call, step, self.person, faced.new_portrait)
+        return kept

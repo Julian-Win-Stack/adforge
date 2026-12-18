@@ -51,6 +51,9 @@ from .types import (
     ClipCollectHandoff,
     ClipCollector,
     ClipFailed,
+    FaceSwapFailed,
+    FaceSwapHandoff,
+    FaceSwapper,
     Handoff,
     Happened,
     Image,
@@ -273,6 +276,17 @@ def _music() -> MusicProvider:
 
 def _relighter() -> PictureRelighter:
     return cast(PictureRelighter, _override) if _override is not None else _fal()
+
+
+@cache
+def _replicate() -> FaceSwapper:
+    from .replicate_adapter import ReplicateProvider
+
+    return ReplicateProvider()
+
+
+def _face_swapper() -> FaceSwapper:
+    return cast(FaceSwapper, _override) if _override is not None else _replicate()
 
 
 @cache
@@ -1572,6 +1586,29 @@ def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str)
     )
 
 
+def swap_face(*, job: Job | None, purpose: str, face: str, picture: str) -> str:
+    """Put the face of the picture whose key in the file store is `face` into the picture at
+    `picture`, changing nothing else (spec #1806 Piece 11). Asked once: a failure is not asked
+    again. Returns the new picture's key in the file store."""
+    before_paying(purpose)
+    handoff = FaceSwapHandoff(face=face, picture=picture)
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _face_swapper()
+
+    def swap() -> _Made[str]:
+        swapped = provider.swap_face(
+            model=model,
+            face=file_store.read(handoff.face),
+            picture=file_store.read(handoff.picture),
+        )
+        key = file_store.save("face-swapped.png", swapped)
+        return _Made(
+            result=key, output={"file": key}, bill=_Bill(cost_usd=catalog.face_swap_cost_usd(model))
+        )
+
+    return _recorded(job, purpose, model, provider.name, handoff, swap, remake=False, retry=False)
+
+
 @dataclass(frozen=True)
 class _Bill:
     """What one call was billed for."""
@@ -1898,6 +1935,8 @@ def _recorded[Result](
                     cost = catalog.music_cost_usd(model) * error.billable_units
                 if isinstance(error, RelightFailed) and error.billable_units is not None:
                     cost = catalog.relight_cost_usd(model) * error.billable_units
+                if isinstance(error, FaceSwapFailed) and error.billable_units is not None:
+                    cost = catalog.face_swap_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",

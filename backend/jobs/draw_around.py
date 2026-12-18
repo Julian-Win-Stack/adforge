@@ -44,9 +44,10 @@ AROUND_FACT = (
 )
 PERSON_FACT = (
     "For draw_around: the cast member whose face the drawn area gets; their portrait is sent "
-    "to the picture model. Required when the picture is a customer's and shows a face: that "
-    "face is redrawn as this person. In the shop's own picture the person stays as "
-    "photographed."
+    "to the picture model. Required when the picture is a customer's and shows a face: code "
+    "changes only that face to this person's, then draws this person's portrait again from "
+    "that picture, so every shot after it shows the same face and hair. In the shop's own "
+    "picture the person stays as photographed."
 )
 
 REQUEST = (
@@ -80,6 +81,15 @@ FACE_SWAP_WITH_COLOUR = (
 FACE_SWAP_END = (
     "The portrait only says who the person is: do not copy its pose, clothes or background."
 )
+# The ad's person drawn again from a face-swapped customer picture (spec #1806 Piece 11), so
+# every shot shows the swapped picture's face and hair. The by-hand words (Dec 17 2026), said
+# of any person.
+PORTRAIT_FROM_SWAP = (
+    "A head-and-shoulders portrait photo of the person in this picture: the same face, the "
+    "same hair and the same skin. They face the camera on a plain light grey background in soft "
+    "daylight, wearing a plain grey t-shirt. Nothing in their hands. No text."
+)
+PORTRAIT_FROM_SWAP_SIZE = "1024x1536"
 PORTRAIT_NO_FACE = (
     "The {nth} picture is a portrait of this same person. Wherever the drawn area shows their "
     "face or head, make it this person: the same face, hair and skin. The portrait only says "

@@ -171,6 +171,11 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "make_end_picture": "gpt-image-2.6-sunburst",
     "collect_broll_clip": "creatify/boreal-h3",
     "make_music": "fal-ai/lyria3/pro",
+    # A customer's picture with only the face changed to the cast member's (spec #1806 Piece
+    # 11; prototype: Replicate, a model built on InsightFace's swapper, research-only weights).
+    "swap_customer_face": "cdingram/face-swap",
+    # The cast member's portrait drawn again from a face-swapped customer picture (Piece 11).
+    "draw_person_from_swap": "gpt-image-2.6-sunburst",
     # The real product pasted into a drawn picture, relit to the picture's light (#1640 part 6).
     "relight_pasted_product": "fal-ai/nano-banana-pro/edit",
 }
@@ -354,6 +359,17 @@ PRICE_PER_RELIT_PICTURE: dict[str, Decimal] = {
 
 def relight_cost_usd(model: str) -> Decimal:
     return PRICE_PER_RELIT_PICTURE[model]
+
+
+# US dollars per face swapped: Replicate bills this model by GPU second, about 7 seconds a
+# swap by hand (Dec 17 2026); rounded up.
+PRICE_PER_SWAPPED_FACE: dict[str, Decimal] = {
+    "cdingram/face-swap": Decimal("0.01"),
+}
+
+
+def face_swap_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_SWAPPED_FACE[model]
 
 
 # The picture model draws at any size whose sides are multiples of this, no longer than
