@@ -43,3 +43,22 @@ A picture whose file was deleted (clip snapshots older than 7 days go every nigh
 leaves the same way, before any turn and by file too: one `PictureLeft` row per place, its
 label kept with the free call that shows it again, which cuts the frames anew. It is recorded
 as the developer notice `picture_file_missing`.
+
+## GPT Producer turns, Dec 17, 2026
+
+Azure OpenAI refuses requests carrying more than 50 pictures. A three-ad session can
+show 80 to 117 pictures. Removing them one at a time in a test rewrote about 1 million
+input tokens across five turns. The GPT Producer uses the same leaving groups as Bedrock
+and counts the pictures the adapter will send. When it would send more than
+`PRODUCER_PICTURES_MOST_COUNT` (50), the first three groups leave down to
+`PRODUCER_PICTURES_LEFT_COUNT` (25). Finished scenes' current drawings leave down to
+`PRODUCER_PICTURES_CURRENT_COUNT` (35). Drawings for scenes still being made leave only
+while the request exceeds its upper line. `PRODUCER_PICTURES_LEAVE_ORDER=oldest` also
+works on GPT.
+
+The last net keeps at most 50 pictures. It gives older pictures up first, then new
+pictures, and takes the minimum from the shop's photos only if those photos alone exceed
+that limit. The same limit applies on Azure and OpenAI's own API so the conversation
+stays consistent when the service changes. Each step keeps the same replay notes and
+clears the earlier thinking. Developer notices report picture counts on GPT.
+[Ticket #1820](https://github.com/Julian-Win-Stack/adforge/issues/1820)

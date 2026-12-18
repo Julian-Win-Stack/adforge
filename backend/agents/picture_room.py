@@ -1,15 +1,12 @@
-"""Keep the pictures of the Producer's requests under the size the AI model takes, where every
-picture goes inside the request (Bedrock refuses one over 32 MB; spec #1745).
+"""Keep pictures in a Producer request within the model's limit.
 
-The pictures of a request are weighed as they are sent. When the next request would carry
-more than `PRODUCER_PICTURES_MOST_MB`, pictures leave the conversation in the order `choose`
-gives until at most `PRODUCER_PICTURES_LEFT_MB` is left: one big step, rarely, so Claude's
-cached prefix is written again once per step and the conversation stays word for word the
-same between steps. A last net then weighs the whole request: over `PRODUCER_REQUEST_MOST_MB`,
-more leave, the pictures the Producer is about to read last. A picture leaves the places it
-had then (`PictureLeft`), each saying so in one line with the free call that shows it again;
-shown again later, it is shown at its new place. The shop's photos never leave. Where
-pictures go by uploaded file, nothing leaves for room.
+Bedrock's limit is by megabytes (spec #1745). GPT uses picture counts (spec #1817).
+Pictures leave in the order `choose` gives. Each step removes several pictures at once so
+the cache is written again once per step. A last net checks the whole request and takes new
+pictures after older ones. The shop's photos stay unless the GPT request cannot fit them all.
+A picture leaves the places it had then (`PictureLeft`), each saying which free call shows
+it again. Showing it again later puts it at its new place. Where pictures go by uploaded
+file, nothing leaves for room.
 
 A picture whose file was deleted (old clip snapshots go every night, #1751) leaves the same
 way before any turn, by file or inside the request: it can't be sent, and the call that
@@ -42,7 +39,7 @@ SEE_AGAIN = "Use read_ad, see, see_page or read_earlier_call to see a picture ag
 
 # The groups pictures leave in (spec #1745), each oldest first: pictures shown once to check a
 # result; drawings a newer one of the same scene replaced; other pictures; the newest drawing
-# of a scene that has its clip, only down to `PRODUCER_PICTURES_CURRENT_MB`; the newest drawing
+# of a scene that has its clip, only down to the current-drawing line; the newest drawing
 # of a scene still being made, only while the request is over the upper line; and, at the last
 # net only, the pictures the Producer is about to read. "oldest" puts every picture that may
 # leave in one group instead.
@@ -59,7 +56,7 @@ _SCENE_ENDS = frozenset({"keep_clip", "give_up", "reuse_clip", "use_owner_footag
 
 @dataclass(frozen=True)
 class Leaving:
-    """The pictures that leave, by key, and the picture bytes of the request before and after."""
+    """The pictures that leave, by key, and the request's picture weight before and after."""
 
     keys: list[str]
     before: int
@@ -75,10 +72,11 @@ def choose(
     group: Callable[[Happened, Shown], int],
 ) -> Leaving | None:
     """Which pictures of `conversation`, a request as it would be sent, leave so that it
-    carries at most `most` picture bytes: none while it fits, otherwise group by group in
-    `_LEAVING_ORDER` (`group`; STAYS never leaves), oldest first in each, each group only
-    while more than its line in `floors` is left (a group with no line stays). A picture
-    shown twice is weighed once."""
+    carries at most `most` picture weight: none while it fits, otherwise group by group in
+    `_LEAVING_ORDER` (`group`), oldest first in each, each group only while more than its
+    line in `floors` is left. STAYS has a floor only at the GPT last net and leaves last.
+    A picture shown twice is weighed once. Producer rendering keeps only the first copy
+    of each picture before the gateway sends it."""
     shown: dict[str, tuple[Happened, Shown]] = {}
     for item in conversation:
         for picture in item.pictures:
@@ -90,7 +88,7 @@ def choose(
     groups = {key: group(item, picture) for key, (item, picture) in shown.items()}
     left = before
     keys: list[str] = []
-    for leaving in _LEAVING_ORDER:
+    for leaving in (*_LEAVING_ORDER, STAYS):
         floor = floors.get(leaving)
         if floor is None:
             continue
@@ -163,8 +161,8 @@ class Kinds:
 
 def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[Happened]) -> bool:
     """Before a Producer turn: when `rendered`, the request about to be sent from `history`,
-    carries too many picture bytes, pictures leave it for good. Says whether any left: the
-    caller renders the request again. Claude's thinking written before the step is left out
+    carries too many pictures or picture bytes, pictures leave it for good. Says whether any
+    left: the caller renders the request again. Thinking written before the step is left out
     from then on, since the conversation it was written after has changed. First, by file
     too, pictures whose file was deleted leave."""
     from .loop import _leave_thinking_through
@@ -174,7 +172,8 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
     made = _missing_leave(session, history, rendered)
     if made:
         rendered = with_summaries(session, history)
-    if not sends_pictures_inline():
+    by_count = gateway.producer_model(session).startswith("gpt-")
+    if not by_count and not sends_pictures_inline():
         if made:
             _leave_thinking_through(session, history)
         return made
@@ -191,27 +190,36 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
     seen = {picture["key"] for picture in previous or ()}
     owner_photos = {photo.file for photo in messages.owner_photos(session).values()}
     scene_of = scenes_of_steps(session)
+    weigh_picture = _one_picture if by_count else weigh
     if previous is not None:
         kinds = Kinds.of(history, rendered, seen=seen, owner_photos=owner_photos, scene_of=scene_of)
-        if (step := choose_step(rendered, kinds, weigh=weigh)) is not None:
+        step = choose_step(rendered, kinds, weigh=weigh_picture, by_count=by_count)
+        if step is not None:
             _save(session, history, rendered, step.keys)
-            _record(session, notices.PICTURES_LEFT_FOR_ROOM, step, Message.Level.INFO)
+            _record(session, notices.PICTURES_LEFT_FOR_ROOM, step, Message.Level.INFO, by_count)
             rendered = with_summaries(session, history)
             made = True
     # The last net, on the whole request as it is sent: no turn can pass the model's limit.
     kinds = Kinds.of(history, rendered, seen=seen, owner_photos=owner_photos, scene_of=scene_of)
-    words = request_bytes(rendered, PRODUCER.instructions, PRODUCER.tool_specs())
-    room = int(settings.PRODUCER_REQUEST_MOST_MB * _MB) - words
+    if by_count:
+        room = settings.PRODUCER_PICTURES_MOST_COUNT
+    else:
+        words = request_bytes(rendered, PRODUCER.instructions, PRODUCER.tool_specs())
+        room = int(settings.PRODUCER_REQUEST_MOST_MB * _MB) - words
+    floors = dict.fromkeys(_LEAVING_ORDER, room)
+    if by_count:
+        # Even the shop's photos can fill a GPT request by themselves. Keep all that fit.
+        floors[STAYS] = room
     net = choose(
         rendered,
-        weigh=weigh,
+        weigh=weigh_picture,
         most=room,
-        floors=dict.fromkeys(_LEAVING_ORDER, room),
+        floors=floors,
         group=kinds.group,
     )
     if net is not None:
         _save(session, history, rendered, net.keys)
-        _record(session, notices.PICTURES_LEFT_AT_THE_NET, net, Message.Level.PROBLEM)
+        _record(session, notices.PICTURES_LEFT_AT_THE_NET, net, Message.Level.PROBLEM, by_count)
         made = True
     if made:
         _leave_thinking_through(session, history)
@@ -247,12 +255,22 @@ def _missing_leave(
 
 
 def choose_step(
-    rendered: Sequence[Happened], kinds: Kinds, *, weigh: Callable[[Shown], int]
+    rendered: Sequence[Happened],
+    kinds: Kinds,
+    *,
+    weigh: Callable[[Shown], int],
+    by_count: bool = False,
 ) -> Leaving | None:
     """Which pictures leave `rendered`, the request about to be sent, in one step: none
     while it carries at most the upper line."""
-    most = int(settings.PRODUCER_PICTURES_MOST_MB * _MB)
-    down_to = int(settings.PRODUCER_PICTURES_LEFT_MB * _MB)
+    if by_count:
+        most = settings.PRODUCER_PICTURES_MOST_COUNT
+        down_to = settings.PRODUCER_PICTURES_LEFT_COUNT
+        current = settings.PRODUCER_PICTURES_CURRENT_COUNT
+    else:
+        most = int(settings.PRODUCER_PICTURES_MOST_MB * _MB)
+        down_to = int(settings.PRODUCER_PICTURES_LEFT_MB * _MB)
+        current = int(settings.PRODUCER_PICTURES_CURRENT_MB * _MB)
     return choose(
         rendered,
         weigh=weigh,
@@ -261,7 +279,7 @@ def choose_step(
             JUDGED_ONCE: down_to,
             REPLACED: down_to,
             OTHER: down_to,
-            CURRENT_DONE: max(down_to, int(settings.PRODUCER_PICTURES_CURRENT_MB * _MB)),
+            CURRENT_DONE: max(down_to, current),
             CURRENT: most,
         },
         group=kinds.group,
@@ -290,6 +308,21 @@ _LABEL_MOST = PictureLeft._meta.get_field("label").max_length or 500
 def _save(
     session: Session, history: Sequence[Happened], rendered: Sequence[Happened], keys: list[str]
 ) -> None:
+    from .loop import _as_given
+
+    # Summary recovery notes join the rendered request outside the raw history. Use their
+    # original pictures too, so a duplicate on a note cannot take a removed picture's place.
+    sources = {item.source_id for item in history}
+    recovery = {
+        item.system_note_id
+        for item in rendered
+        if isinstance(item, StepFinished)
+        and item.system_note_id is not None
+        and item.source_id not in sources
+    }
+    if recovery:
+        notes = session.system_notes.filter(pk__in=recovery)
+        history = [*history, *(_as_given(note) for note in notes)]
     places = places_left(history, rendered, keys)
     drawings = _drawings(session, {picture.key for _, picture in places})
     PictureLeft.objects.bulk_create(
@@ -299,7 +332,7 @@ def _save(
             # A label is only kept for reading by people; a long one must not stop the chat.
             label=picture.label[:_LABEL_MOST],
             key=picture.key,
-            again=drawings.get(picture.key) or _how_to_see_again(item),
+            again=drawings.get(picture.key) or _how_to_see_again(item, recovery),
         )
         for item, picture in places
         for kind, pk in [str(item.source_id).split(":")]
@@ -324,15 +357,25 @@ def _drawings(session: Session, keys: set[str]) -> dict[str, str]:
     }
 
 
-def _record(session: Session, kind: notices.Kind, leaving: Leaving, level: Message.Level) -> None:
+def _record(
+    session: Session, kind: notices.Kind, leaving: Leaving, level: Message.Level, by_count: bool
+) -> None:
+    amount = (
+        f"{leaving.before} pictures before, {leaving.after} pictures after"
+        if by_count
+        else f"{leaving.before / _MB:.1f} MB of pictures before, {leaving.after / _MB:.1f} MB after"
+    )
     notices.record(
         session,
         kind,
         f"{len(leaving.keys)} pictures left the Producer's conversation to keep its request "
-        f"under the size limit: {leaving.before / _MB:.1f} MB of pictures before, "
-        f"{leaving.after / _MB:.1f} MB after.",
+        f"under the size limit: {amount}.",
         level,
     )
+
+
+def _one_picture(_: Shown) -> int:
+    return 1
 
 
 def weigh(picture: Shown) -> int:
@@ -365,15 +408,15 @@ def is_shop_photo(item: Happened, picture: Shown, owner_photos: set[str]) -> boo
     return picture.key in owner_photos or _library_sheet_start(picture) is not None
 
 
-def without_left(session: Session, history: Sequence[Happened]) -> list[Happened]:
-    """`history` without the pictures that left it for room, each place saying so."""
+def left_by_place(session: Session) -> dict[str, dict[str, str]]:
+    """The removed picture keys and recovery calls by conversation source id."""
     left: dict[str, dict[str, str]] = {}
     for source, key, again in PictureLeft.objects.filter(session=session).values_list(
         "source", "key", "again"
     ):
         ((kind, pk),) = source.items()
         left.setdefault(f"{kind}:{pk}", {})[key] = again
-    return apply_left(history, left)
+    return left
 
 
 def apply_left(
@@ -423,11 +466,15 @@ def left_line(labels: Sequence[str], again: str) -> str:
     )
 
 
-def _how_to_see_again(item: Happened) -> str:
+def _how_to_see_again(item: Happened, recovery: set[int]) -> str:
     if isinstance(item, ToolUse):
         return picture_budget.recovery_hint(item)
-    if isinstance(item, StepFinished) and item.scene_step_id is not None:
-        return picture_budget.step_recovery_hint(item.scene_step_id)
+    if isinstance(item, StepFinished):
+        if item.scene_step_id is not None:
+            return picture_budget.step_recovery_hint(item.scene_step_id)
+        if item.system_note_id in recovery:
+            call_id = f"{picture_budget.SYSTEM_NOTE_PICTURES}{item.system_note_id}"
+            return picture_budget.saved_pictures_hint(call_id)
     return SEE_AGAIN
 
 

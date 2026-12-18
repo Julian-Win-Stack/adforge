@@ -269,6 +269,10 @@ PRODUCER_PICTURES_CURRENT_MB = float(os.environ.get("PRODUCER_PICTURES_CURRENT_M
 PRODUCER_PICTURES_LEAVE_ORDER = os.environ.get("PRODUCER_PICTURES_LEAVE_ORDER", "groups")
 # The last net: the most megabytes one whole Producer request may take there.
 PRODUCER_REQUEST_MOST_MB = float(os.environ.get("PRODUCER_REQUEST_MOST_MB", "30"))
+# GPT Producer turns use picture counts. Azure accepts at most 50 pictures per request.
+PRODUCER_PICTURES_MOST_COUNT = min(50, int(os.environ.get("PRODUCER_PICTURES_MOST_COUNT", "50")))
+PRODUCER_PICTURES_LEFT_COUNT = int(os.environ.get("PRODUCER_PICTURES_LEFT_COUNT", "25"))
+PRODUCER_PICTURES_CURRENT_COUNT = int(os.environ.get("PRODUCER_PICTURES_CURRENT_COUNT", "35"))
 # How often a producer waiting on its model call looks whether the shop owner cut the turn
 # (agents/cut.py). Pause stops the wait within this many seconds.
 CUT_POLL_SECONDS = 0.5
