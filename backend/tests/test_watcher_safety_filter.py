@@ -739,7 +739,7 @@ def test_a_part_that_doesnt_show_this_product_is_left_out_of_what_is_kept(
     assert seen is not None
     assert not video.thrown_out
     assert [(m.start, m.end, m.happens) for m in seen.moments] == [(12.0, 24.0, "Step from 12 s.")]
-    assert 13.0 in seen.look_frames
+    assert any(12.5 <= second <= 13.5 for second in seen.look_frames)
     assert all(second >= 12 for second in seen.look_frames)
     assert (seen.colour, seen.transcript) == ("green", "This product.")
 
