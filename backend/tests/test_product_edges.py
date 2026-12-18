@@ -68,7 +68,12 @@ def test_a_band_is_refused_only_beside_a_cut_edge(
     assert proposed.why() == f"it cuts the product off ({edge})"
 
 
-def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(fake_model: FakeModel) -> None:
+@pytest.mark.parametrize(("method", "edge"), [("draw_around", "left"), ("extend", "top")])
+def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(
+    fake_model: FakeModel,
+    method: Literal["draw_around", "extend"],
+    edge: str,
+) -> None:
     from agents.loop import Refused
     from agents.models import ToolCall
     from agents.one_agent_pictures import UseShopPhoto
@@ -84,11 +89,11 @@ def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(fake_model: FakeModel
     scene = Scene.objects.create(job=job, number=1)
     fake_model.respond(
         product_edges.PURPOSE,
-        {"edges_cut": ["left"], "whole_product": False},
+        {"edges_cut": [edge], "whole_product": False},
         {"edges_cut": [], "whole_product": True},
     )
 
-    tool = UseShopPhoto(scene=1, library_item=1, method="draw_around", around="A living room.")
+    tool = UseShopPhoto(scene=1, library_item=1, method=method, around="A living room.")
     call = ToolCall.objects.create(
         session=session,
         job=job,

@@ -108,6 +108,11 @@ def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     session_id: str,
     fit: dict[str, Any],
 ) -> None:
+    if fit is EXTEND:
+        # The left edge is cut, but this wide photo only needs bands above and below.
+        fake_model.answer_unscripted(
+            "mark_product_edges", lambda _: {"edges_cut": ["left"], "whole_product": False}
+        )
     made, answer = fitted(producer, fake_model, product_page_url, fit=fit)
     assert (made.sent or {})["form"]["how"] == ("cropped" if fit is CROP else "extended")
     ruling = made.ruling or {}
