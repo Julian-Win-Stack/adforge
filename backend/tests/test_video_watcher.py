@@ -796,18 +796,22 @@ def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_withou
 
 def test_a_ten_minute_page_video_is_watched_whole_at_one_still_a_second(
     fake_model: FakeModel,
-    httpserver: HTTPServer,
-    firecrawl: FakeFirecrawl,
-    shampoo_page_url: str,
-    say: Callable[..., None],
-    picks_videos: list[dict[str, Any]],  # noqa: F811
+    session_id: str,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     film = made_video(
         tmp_path_factory, "demo.mp4", "color=size=32x32:rate=1", "-t", "600", "-pix_fmt", "yuv420p"
     )
-    serve(httpserver, "/cdn/videos/demo.mp4", film, "video/mp4")
-    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    session = Session.objects.get(pk=session_id)
+    product = Product.objects.create(session=session, product_url="https://shop.example/mug")
+    job = Job.objects.create(session=session, product=product)
+    video = product.videos.create(
+        position=1,
+        kind=ProductVideo.Kind.VIDEO,
+        source_url="https://shop.example/demo.mp4",
+        file=file_store.save("demo.mp4", film),
+        duration=600,
+    )
     fake_model.respond(
         "watch_video",
         watched(),
@@ -815,7 +819,7 @@ def test_a_ten_minute_page_video_is_watched_whole_at_one_still_a_second(
         watched(moments=[moment(196, 200, "Shows the result.")]),
     )
 
-    read(fake_model, say, shampoo_page_url)
+    assert watcher.watch_videos(job, "A mug", only=[video]) == []
 
     parts = [request for request in fake_model.asked if request.purpose == "watch_video"]
     assert [request.handoff.model_dump()["part"] for request in parts] == [
@@ -825,7 +829,8 @@ def test_a_ten_minute_page_video_is_watched_whole_at_one_still_a_second(
     ]
     assert [len(request.images) for request in parts] == [50, 50, 50]
     assert parts[-1].images[-1].label == "Frames at 196 s, 197 s, 198 s, 199 s, left to right"
-    see = watch_of(Job.objects.get().product.videos.get())
+    video.refresh_from_db()
+    see = watch_of(video)
     assert see is not None
     assert [(moment.start, moment.end) for moment in see.moments] == [(596, 600)]
 
