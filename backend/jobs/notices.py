@@ -286,6 +286,10 @@ REFERENCE_AD_FAILED = _owner("reference_ad_failed", product_wide=True)
 YOUTUBE_NOT_DOWNLOADED = Kind(
     "youtube_not_downloaded", for_owner=False, failure=False, product_wide=True
 )
+# A page video the outside download service (jobs.video_fallback) was asked for and gave no
+# file; and one it left out on purpose: too long, or past the page's download money limit.
+VIDEO_FALLBACK_FAILED = _developer("video_fallback_failed", product_wide=True)
+VIDEO_FALLBACK_LEFT_OUT = _developer("video_fallback_left_out", failure=False, product_wide=True)
 TOO_MANY_PICTURES = _developer("too_many_pictures")
 # A page view of the product (agents.scene_agent.page_views) left out of a scene's picture,
 # as its file is gone or the image model had no room; and a photo the picture check was told

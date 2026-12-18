@@ -652,7 +652,19 @@ class ProductVideo(models.Model):
         VIDEO = "video", "Video"  # A video the page plays itself.
         IFRAME = "iframe", "Embedded player"  # Such as YouTube's or Vimeo's.
 
+    class Place(models.TextChoices):
+        GALLERY = "gallery", "Product gallery"
+        # A reviews, customer, buyer, creator, social or shoppable-video section of the
+        # product's own page (spec #1806 Piece 2).
+        CUSTOMER = "customer", "Customer section"
+
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="videos")
+    place = models.CharField(
+        max_length=10,
+        choices=Place.choices,
+        default=Place.GALLERY,
+        help_text="Where the video sits on the product's page; an owner's video is gallery.",
+    )
     position = models.PositiveSmallIntegerField()
     source_url = models.CharField(
         max_length=2000,

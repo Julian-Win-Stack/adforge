@@ -10,8 +10,10 @@ The moments are kept on the video (jobs.library.VideoWatch). Each look frame is 
 the file with ffmpeg and enters the library with the photo's fields, its video and its
 second. Until the planner reads the library, it gets what it got from the old video reader:
 each video's transcript and its look frames as video pictures. A video that doesn't show this
-product is thrown out unless the owner sent it with words describing its purpose. A video
-longer than WATCH_VIDEO_MOST_SECONDS isn't watched; an owner upload gets a shorter-video
+product is thrown out unless the owner sent it with words describing its purpose. An owner
+video longer than WATCH_VIDEO_MOST_SECONDS isn't watched, nor a page video longer than
+WATCH_PAGE_VIDEO_MOST_SECONDS (a page video past the first is watched at
+LONG_VIDEO_STILLS_PER_SECOND); an owner upload gets a shorter-video
 notice, while page-video notices stay in the developer record. A video that can't be watched
 is recorded, and the ad is planned without it.
 
@@ -284,7 +286,7 @@ def _watch_videos(job: Job, page_text: str, waiting: Sequence[ProductVideo]) -> 
     told: list[str] = []
     to_watch: list[ProductVideo] = []
     for video in waiting:
-        if (video.duration or 0) > settings.WATCH_VIDEO_MOST_SECONDS:
+        if (video.duration or 0) > most_seconds(video):
             told.append(_too_long(job, video))
         else:
             to_watch.append(video)
@@ -442,6 +444,7 @@ def _transcript_text(text: str, words: Sequence[Word], keep: Sequence[bool]) -> 
 class _FramePart:
     span: Span
     sheets: tuple[FrameSheet, ...]
+    stills_per_second: int = clip_judge.FRAMES_PER_SECOND
 
     def section(self, sheets: Sequence[FrameSheet]) -> _FramePart:
         first = sheets[0]
@@ -450,9 +453,9 @@ class _FramePart:
         end = (
             self.span.end
             if last == self.sheets[-1]
-            else round(last.times[-1] + 1 / clip_judge.FRAMES_PER_SECOND, 2)
+            else round(last.times[-1] + 1 / self.stills_per_second, 2)
         )
-        return _FramePart(Span(start=start, end=end), tuple(sheets))
+        return _FramePart(Span(start=start, end=end), tuple(sheets), self.stills_per_second)
 
     def images(self) -> list[Image]:
         return [sheet.image(starts_at=self.span.start) for sheet in self.sheets]
@@ -463,7 +466,7 @@ def _frame_parts(
 ) -> tuple[list[_FramePart], dict[float, Path]]:
     raw = folder / "video"
     file_store.copy_to(video.file, raw)
-    fps = clip_judge.FRAMES_PER_SECOND
+    fps = stills_per_second(video, seconds)
     frames = clip_judge.cut_frames(
         raw,
         folder / "frames",
@@ -479,7 +482,7 @@ def _frame_parts(
     )
     if not sheets:
         raise ValueError("No frames could be sampled from the video.")
-    whole = _FramePart(Span(start=0, end=seconds), tuple(sheets))
+    whole = _FramePart(Span(start=0, end=seconds), tuple(sheets), fps)
     groups = batched(sheets, clip_judge.MOST_PICTURES, strict=False)
     return [whole.section(group) for group in groups], samples
 
@@ -969,9 +972,25 @@ def owner_video_name(attachment: Attachment, *, with_scene: bool = True) -> str:
     return f"Your {ordinal} video" if ordinal else f"Your video {number}"
 
 
+def most_seconds(video: ProductVideo) -> float:
+    """The longest `video` the app watches: an owner's video 3 minutes, a video on the
+    product's page 20 minutes (spec #1806 Piece 2)."""
+    if _owner_attachment(video) is not None:
+        return settings.WATCH_VIDEO_MOST_SECONDS
+    return settings.WATCH_PAGE_VIDEO_MOST_SECONDS
+
+
+def stills_per_second(video: ProductVideo, seconds: float) -> int:
+    """How many stills a second the watcher is shown: 5, or 1 for a page video longer than
+    WATCH_VIDEO_MOST_SECONDS, so a 20-minute one is 1,200 stills (spec #1806 Piece 2)."""
+    if seconds > settings.WATCH_VIDEO_MOST_SECONDS and _owner_attachment(video) is None:
+        return settings.LONG_VIDEO_STILLS_PER_SECOND
+    return clip_judge.FRAMES_PER_SECOND
+
+
 def _too_long(job: Job, video: ProductVideo) -> str:
     """Tell the owner and the producer, once, that `video` is too long to be watched."""
-    most = settings.WATCH_VIDEO_MOST_SECONDS
+    most = most_seconds(video)
     length = f"{_seconds(video.duration or 0)} long, over the {_seconds(most)}"
     video.thrown_out = f"It is {length} the app watches."
     video.save(update_fields=["thrown_out"])
