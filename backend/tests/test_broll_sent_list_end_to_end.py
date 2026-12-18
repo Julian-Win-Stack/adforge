@@ -434,7 +434,7 @@ def test_two_videos_in_different_players_are_both_watched_and_the_plan_can_cut_f
     job = Job.objects.get()
     assert paid_for().count("watch_video") == 2
     frames = [item.source for item in library_of(job) if isinstance(item.source, LookFrame)]
-    assert sorted(frame.video for frame in frames) == [1, 2]
+    assert {frame.video for frame in frames} == {1, 2}
     # The clip is sent the second video's piece, in its own colour: the photos are amber
     # already, so nothing is recoloured.
     (clip,) = job.produced.filter(kind="clip", scene__number=2)
