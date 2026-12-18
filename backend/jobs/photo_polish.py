@@ -7,7 +7,7 @@ from PIL import Image as PILImage
 from pydantic import BaseModel
 
 from chat.models import Message
-from gateway.gateway import call_model, edit_picture
+from gateway.gateway import call_model, charged_to, edit_picture
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
@@ -26,6 +26,7 @@ MOST_SIDE_CANDIDATES = 12
 MOST_SAME_SIDE = 4
 MOST_SENT = 6
 SEARCHING = "the shop's real product in one of the shop's own photos"
+ENABLED = "polish_kept_photo"
 
 REQUEST = (
     "Edit image 1, a shop's real photo that is one shot of a video ad. Make it look like a "
@@ -151,9 +152,11 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
                     each for each in as_the_product.real_photos(job) if each.file != item.file
                 ][:3]
                 references = [as_the_product.sent_as(job, each).file for each in guides]
-                box = product_redraw.find(
-                    job, item.file, references or [item.file], SEARCHING, try_once=True
-                )
+                # Shared library analysis belongs to the ad, not the shot's tool call.
+                with charged_to(None):
+                    box = product_redraw.find(
+                        job, item.file, references or [item.file], SEARCHING, try_once=True
+                    )
     except StoppedByPause:
         raise
     except Exception as error:
@@ -297,7 +300,7 @@ def _guides(step: SceneStep, fitted: str, item: LibraryEntry) -> tuple[list[str]
         return list(candidates.values())[:MOST_SENT], None
     same = [number for number in dict.fromkeys(sides.numbers) if number in candidates]
     first = same[:MOST_SAME_SIDE]
-    order = first + [number for number in candidates if number not in first]
+    order = first + [number for number in candidates if number not in same]
     return [candidates[number] for number in order[:MOST_SENT]], len(first)
 
 
@@ -306,6 +309,14 @@ class Shot:
     file: str
     note: str = ""
     form: dict[str, object] | None = None
+
+
+def enabled(step: SceneStep) -> bool:
+    return any(source.get(ENABLED) is True for source in step.pictures_sent)
+
+
+def for_step(step: SceneStep, fitted: str, item: LibraryEntry) -> Shot:
+    return polish(step, fitted, item) if enabled(step) else Shot(fitted)
 
 
 def polish(step: SceneStep, fitted: str, item: LibraryEntry) -> Shot:
@@ -336,7 +347,7 @@ def polish(step: SceneStep, fitted: str, item: LibraryEntry) -> Shot:
                 pictures=[fitted, *guides],
                 keep_shape=True,
                 details={"scene_step": step.pk, "no_same_side": no_side},
-                retry_on_safety_filter=False,
+                single_attempt=True,
             )
         edited = real_photo.opened_or_raise(
             key, real_photo.PixelsNotPasted, "the polished picture"

@@ -403,6 +403,8 @@ class UseShopPhoto(AdTool, PhotoFit):
                 scene=scene.number,
             )
         step.pictures_sent = [original.model_dump(mode="json")]
+        if polish_required:
+            step.pictures_sent[0][photo_polish.ENABLED] = True
         if source_crop is not None:
             step.pictures_sent.append(source_crop)
         step.save(update_fields=["pictures_sent"])

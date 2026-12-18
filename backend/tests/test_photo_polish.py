@@ -5,8 +5,10 @@ from collections.abc import Sequence
 import pytest
 
 from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from agents.models import ToolCall
 from agents.one_agent_scenes import polished_not_filmed
+from agents.scene_agent.real_product_again import holds_own_photo
 from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.gateway import charged_to
@@ -37,13 +39,17 @@ def test_the_product_detail_uses_the_longer_dimension_before_enlargement(
 
 def test_polish_distinguishes_same_side_guides_from_other_sides() -> None:
     prompt = photo_polish.request("mug", guides=6, same_side=4)
-    assert "Images 2 to 5 show the same side" in prompt
-    assert "The others show other sides" in prompt
-    assert "Keep the camera framing." in prompt
+    assert photo_polish.REQUEST.format(product="mug") in prompt
+    assert (
+        photo_polish.SAME_SIDE_SENTENCE.format(
+            images="Images 2 to 5 show", them="them", others=photo_polish.OTHERS_SENTENCE
+        )
+        in prompt
+    )
 
 
 def test_polish_uses_the_fitted_photo_when_its_side_has_no_guide() -> None:
-    assert "Keep that side as image 1 shows it" in photo_polish.request("mug", 1, 0)
+    assert photo_polish.NO_SIDE_SENTENCE in photo_polish.request("mug", 1, 0)
     assert photo_polish.request("mug", 0) == photo_polish.REQUEST.format(product="mug")
 
 
@@ -88,14 +94,17 @@ def test_the_polish_vision_and_edit_use_the_capped_ranked_references(
         product_look.BOX_PURPOSE,
         {"box": {"left": 0.2, "right": 0.7, "top": 0.1, "bottom": 0.2}},
     )
-    fake_model.respond(photo_polish.SIDE_PURPOSE, {"numbers": [5, 7, 9, 11, 13, 99, 5]})
+    fake_model.respond(photo_polish.SIDE_PURPOSE, {"numbers": [5, 7, 9, 11, 15, 99, 5]})
     fake_model.draws(photo_polish.PURPOSE, lambda _images: picture(100, 200, (80, 120, 130)))
     step = _step(job, session)
     fitted = file_store.save("fitted.png", picture(100, 200, (180, 120, 90)))
 
     with charged_to(step.tool_call, save_picture_intent=True):
-        shot = photo_polish.polish(step, fitted, item)
-        repeated = photo_polish.polish(step, fitted, item)
+        assert photo_polish.for_step(step, fitted, item) == photo_polish.Shot(fitted)
+        assert not step.tool_call.model_calls.exists()
+        step.pictures_sent = [{photo_polish.ENABLED: True}]
+        shot = photo_polish.for_step(step, fitted, item)
+        repeated = photo_polish.for_step(step, fitted, item)
 
     assert shot.file == repeated.file and shot.file != fitted
     assert shot.form == {
@@ -111,10 +120,19 @@ def test_the_polish_vision_and_edit_use_the_capped_ranked_references(
     (edit,) = ModelCall.objects.filter(job=job, purpose=photo_polish.PURPOSE)
     assert edit.handoff["pictures"] == [
         fitted,
-        *(candidates[number].file for number in (5, 7, 9, 11, 15, 14)),
+        *(candidates[number].file for number in (5, 7, 9, 11, 14, 13)),
     ]
-    assert "Images 2 to 5 show the same side" in edit.handoff["prompt"]
+    assert photo_polish.request("Mug", guides=6, same_side=4) == edit.handoff["prompt"]
     assert ModelCall.objects.filter(job=job, purpose=product_look.BOX_PURPOSE).count() == 1
+    assert not step.tool_call.model_calls.filter(purpose=product_look.BOX_PURPOSE).exists()
+
+    product.library.filter(number=item.number).update(alone="yes")
+    form: dict[str, object] = {"how": "cropped", "real_photo": item.number}
+    result = ProducedItem(job=job, sent={"form": form})
+    assert holds_own_photo(result)
+    assert shot.form is not None
+    form.update(shot.form)
+    assert not holds_own_photo(result)
 
     other = Job.objects.create(session=session, product=product, number=2)
     assert photo_polish.product_pixels(other, item) == 250
@@ -152,8 +170,13 @@ def _step(job: Job, session: Session) -> SceneStep:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "failure",
+    [BlockedBySafetyFilter("polish refused", of_what_was_made=True), OutsideServiceDown("503")],
+    ids=["safety-filter", "provider-outage"],
+)
 def test_a_refused_polish_keeps_the_fit_without_sending_another_edit(
-    session_id: str, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+    session_id: str, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
     session = Session.objects.get(pk=session_id)
     product = Product.objects.create(session=session, product_name="Mug")
@@ -168,7 +191,7 @@ def test_a_refused_polish_keeps_the_fit_without_sending_another_edit(
     )
 
     def refused(_images: Sequence[bytes]) -> bytes:
-        raise BlockedBySafetyFilter("polish refused", of_what_was_made=True)
+        raise failure
 
     fake_model.draws(photo_polish.PURPOSE, refused)
     step = _step(job, session)

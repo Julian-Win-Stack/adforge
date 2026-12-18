@@ -539,13 +539,13 @@ def _library_item(scene: Scene, number: int) -> LibraryEntry | None:
 
 
 def around_picture(
-    scene: Scene, number: int | None, person: str | None
+    scene: Scene, number: int | None, person: str | None, *, polish: bool = True
 ) -> tuple[LibraryEntry | None, str]:
     """The planned photo the drawing can keep, or the reason it can't be laid."""
     if number is None or not real_pictures.shows_the_product(scene):
         return None, ""
     item = _library_item(scene, number)
-    if why := real_pictures.not_kept_why(scene, item):
+    if why := real_pictures.not_kept_why(scene, item, polish=polish):
         return None, why
     assert item is not None
     mark = product_edges.mark(scene.job, item)
@@ -620,13 +620,15 @@ def draw_around_by_default(
     ):
         return _record_not_laid(step, number, filtered_why)
     person = around_person(scene, named)
-    item, why = around_picture(scene, number, person)
+    polish = photo_polish.enabled(step)
+    item, why = around_picture(scene, number, person, polish=polish)
     if item is None:
         return _record_not_laid(step, number, why) if why else ""
-    checked = screened(scene, item)
-    if checked is not item and (why := real_pictures.not_kept_why(scene, checked)):
-        return _record_not_laid(step, number, why)
-    item = checked
+    if polish:
+        checked = screened(scene, item)
+        if checked is not item and (why := real_pictures.not_kept_why(scene, checked)):
+            return _record_not_laid(step, number, why)
+        item = checked
     window = call.scene_run
     assert window is not None
     changes = [KEPT_AROUND.format(scene=scene.number, photo=number), FREE_DRAWING_HINT]
@@ -761,7 +763,7 @@ class DrawScenePicture(AdTool):
                     picture_tool=self.name,
                 )
                 if number is not None:
-                    step.pictures_sent = [{_PLANNED_PHOTO: number}]
+                    step.pictures_sent = [{_PLANNED_PHOTO: number, photo_polish.ENABLED: True}]
                     step.save(update_fields=["pictures_sent"])
             else:
                 numbers = [

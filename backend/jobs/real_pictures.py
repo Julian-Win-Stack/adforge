@@ -119,7 +119,7 @@ def photo_number(saved: str) -> int | None:
     return int(saved) if saved.isdecimal() else None
 
 
-def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
+def not_kept_why(scene: Scene, item: LibraryEntry | None, *, polish: bool = True) -> str:
     """Why the real pixels are unavailable before checking the product's edges and its face."""
     if item is None:
         return "it is not a real picture"
@@ -134,7 +134,7 @@ def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
         return "its real width could not be measured"
     if width < detail_line():
         return f"under the {detail_line()} pixel detail line"
-    pixels = photo_polish.too_few(scene.job, item)
+    pixels = photo_polish.too_few(scene.job, item) if polish else None
     return photo_polish.not_kept_why(item, pixels) if pixels is not None else ""
 
 

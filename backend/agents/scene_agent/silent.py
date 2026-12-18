@@ -377,7 +377,7 @@ class PhotoFit(BaseModel):
             )
         ]
         colour = cut_and_send.planned_colour(scene)
-        shot = photo_polish.polish(step, fitted.file, original)
+        shot = photo_polish.for_step(step, fitted.file, original)
         ruling = check(
             scene.job,
             shot.file,
@@ -688,7 +688,7 @@ class PhotoFit(BaseModel):
                 original_file=original.file,
             )
         ]
-        shot = photo_polish.polish(step, picture, original)
+        shot = photo_polish.for_step(step, picture, original)
         if shot.note:
             changes.append(shot.note)
         ruling = check(

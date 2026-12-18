@@ -32,6 +32,7 @@ from jobs.notices import (
     ON_SCREEN_CHECK_FAILED,
     ON_SCREEN_FAILED_SHOWN,
     ON_SCREEN_FAILED_STARTS_SHOT,
+    POLISH_TOO_FEW_PIXELS_REFUSED,
 )
 from jobs.work import end_card_photo
 
@@ -224,6 +225,47 @@ def test_a_failing_shop_photo_can_start_a_scene_without_an_owner_override(
     told = one_agent_scenes.finished(step, made)
     assert photo_polish.POLISHED.format(number=2, reason=BUYER_REASON.rstrip(".")) in told
     assert photo_polish.SCENE_POLISHED.format(scene=1, number=2) in told
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_a_photo_whose_product_is_absent_needs_the_owners_exact_ask_to_keep_it(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
+    job = Job.objects.get()
+    _answered(job, 2, "no", BUYER_REASON)
+    fake_model.respond(
+        product_look.BOX_PURPOSE,
+        {"box": {"left": 0, "right": 0, "top": 0, "bottom": 0}},
+    )
+    fit = {"scene": 1, "library_item": 2, "method": "extend"}
+
+    producer.told("Try keeping the photo.", ("use_shop_photo", fit), "I'll pick another.")
+
+    scene = job.scenes.get(number=1)
+    assert (
+        photo_polish.REFUSED_TOO_SMALL.format(number=2, reason=BUYER_REASON.rstrip("."), other="")
+        in results_of("use_shop_photo")[-1]
+    )
+    assert not scene.steps.exists()
+    assert recorded(api, producer.session_id, kind=POLISH_TOO_FEW_PIXELS_REFUSED.name)
+
+    quote = "Use library photo 2 as the first frame of scene 1."
+    producer.told(quote, ("use_shop_photo", fit | {"owner_photo_quote": quote}), "Keeping it.")
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    if scene.steps.exists():
+        producer.steps.run_next()
+    made = scene.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert made.sent is not None
+    assert "polished_from" not in made.sent["form"]
+    assert not ModelCall.objects.filter(job=job, purpose=photo_polish.PURPOSE).exists()
+    assert ModelCall.objects.filter(job=job, purpose=product_look.BOX_PURPOSE).count() == 1
 
 
 def test_the_owners_exact_ask_for_a_small_photo_can_come_from_an_earlier_message(

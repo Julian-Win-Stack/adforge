@@ -75,7 +75,11 @@ def holds_own_photo(picture: ProducedItem | None) -> bool:
     if picture is None:
         return False
     form = (picture.sent or {}).get("form") or {}
-    if form.get("how") not in FITTED or form.get("real_photo") is None:
+    if (
+        form.get("how") not in FITTED
+        or form.get("real_photo") is None
+        or form.get("polished_from") is not None
+    ):
         return False
     return picture.job.product.library.filter(number=form["real_photo"], alone="yes").exists()
 

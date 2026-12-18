@@ -31,7 +31,7 @@ from gateway.types import (
     Shown,
     UnusableReply,
 )
-from jobs import customer_face, notices, photo_polish, product_card, product_look, step_lines
+from jobs import customer_face, notices, photo_polish, product_card, step_lines
 from jobs.models import (
     HISTORICAL_SCENE_WORK,
     AgentFix,
@@ -858,10 +858,6 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                             photo_polish.PURPOSE,
                             photo_polish.SIDE_PURPOSE,
                         )
-                    )
-                    .exclude(
-                        purpose=product_look.BOX_PURPOSE,
-                        handoff__searching=photo_polish.SEARCHING,
                     )
                     .exists()
                 ):
