@@ -432,6 +432,9 @@ FIRECRAWL_API_KEY = os.environ.get("FIRECRAWL_API_KEY", "")
 # Tests point it at a local stand-in.
 FIRECRAWL_URL = os.environ.get("FIRECRAWL_URL", "https://api.firecrawl.dev")
 
+# A product page's YouTube download fallback. Empty leaves the player as its link.
+APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
+
 # Tests point it at a local stand-in.
 
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "")

@@ -496,6 +496,24 @@ class Job(models.Model):
             )
 
 
+class PageVideoDownloadBudget(models.Model):
+    """The sum of Apify download charge caps reserved for one accepted product page."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="+")
+    page_key = models.CharField(max_length=64)
+    reserved_cents = models.PositiveSmallIntegerField(default=0, db_default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("product", "page_key"), name="one_video_budget_per_page"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Video budget for product {self.product_id} ({self.reserved_cents} cents)"
+
+
 class PageVideoWatch(models.Model):
     """The background watch queued with the accepted product page."""
 
