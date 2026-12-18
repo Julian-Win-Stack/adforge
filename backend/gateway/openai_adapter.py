@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from typing import Any, cast
 
+import httpx2
 import jiter
 import openai
 import PIL.Image
@@ -379,17 +380,49 @@ def _turn_response(
     with client.responses.create(stream=True, **options) as stream:
         try:
             for event in stream:
+                if not isinstance(getattr(event, "type", None), str):
+                    raise ValueError("The stream event has no type")
                 if event.type in ("response.completed", "response.incomplete", "response.failed"):
-                    return event.response.model_dump(), event.response
+                    response = getattr(event, "response", None)
+                    if not isinstance(response, Response):
+                        raise ValueError("The last stream event has no response")
+                    if response.status == "completed" and not isinstance(
+                        getattr(response, "output", None), list
+                    ):
+                        raise ValueError("The completed stream response has no output")
+                    return response.model_dump(), response
                 if event.type == "error":
-                    raise OutsideServiceDown(f"{request.model}'s stream failed ({event.code})")
+                    raise _stream_error(request.model, stream.response, event.model_dump())
                 if inputs is not None:
                     inputs.read(event)
-        except _WORTH_RETRYING:
+        except (openai.BadRequestError, *_WORTH_RETRYING):
             raise
-        except (openai.APIError, ValueError) as error:
+        except openai.APIError as error:
+            # The SDK raises before yielding when the event puts its details under "error".
+            body = error.body if isinstance(error.body, dict) else {}
+            raise _stream_error(request.model, stream.response, body) from error
+        except ValueError as error:
             raise OutsideServiceDown(f"{request.model}'s stream could not be read") from error
     raise OutsideServiceDown(f"{request.model}'s stream ended without a final response")
+
+
+def _stream_error(model: str, response: httpx2.Response, body: dict[str, Any]) -> Exception:
+    """Route in-stream refusals as the corresponding errors at the start of an HTTP call."""
+    code = body.get("code")
+    code = code if isinstance(code, str) else None
+    kind = body.get("type")
+    kind = kind if isinstance(kind, str) else None
+    message = body.get("message")
+    message = message if isinstance(message, str) else "The service refused the streamed turn"
+    if code in _OUT_OF_MONEY_CODES or kind in _OUT_OF_MONEY_CODES or code == "rate_limit_exceeded":
+        return openai.RateLimitError(message, response=response, body=body)
+    if (
+        code in _BLOCKED_CODES
+        or code in {"invalid_encrypted_content", "invalid_request_error"}
+        or kind == "invalid_request_error"
+    ):
+        return openai.BadRequestError(message, response=response, body=body)
+    return OutsideServiceDown(f"{model}'s stream failed ({code or kind or 'unknown error'})")
 
 
 class _InputsAsWritten:

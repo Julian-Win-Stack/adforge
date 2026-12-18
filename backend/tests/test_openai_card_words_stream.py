@@ -3,7 +3,7 @@
 import json
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx2
@@ -21,9 +21,11 @@ from gateway.fake import FakeModel, turn, written_in_parts
 from gateway.openai_adapter import OpenAIProvider
 from gateway.types import (
     BlockedBySafetyFilter,
+    RefusedForMoney,
     Said,
     ToolInputSoFar,
     ToolSpec,
+    ToolUse,
     TurnHandoff,
     TurnRequest,
     UnusableReply,
@@ -204,12 +206,69 @@ def test_a_failing_listener_does_not_break_the_turn(responses: _Responses) -> No
 
 @pytest.mark.parametrize(
     "trailing",
-    [b"", b"data: {bad event}\n\n", _event("error", code="server_error", message="Down")],
+    [
+        b"",
+        b"data: {bad event}\n\n",
+        b"data: []\n\n",
+        _event("response.completed"),
+        _event("error", code="server_error", message="Down"),
+    ],
 )
 def test_a_stream_that_breaks_is_retryable(responses: _Responses, trailing: bytes) -> None:
     responses.stream(_event("response.in_progress", response=CARD_ANSWER) + trailing)
 
     with pytest.raises(OutsideServiceDown):
+        OpenAIProvider().take_turn(_request())
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_encrypted_reasoning_refused_inside_the_stream_is_dropped_once(
+    responses: _Responses, nested: bool
+) -> None:
+    reasoning = CARD_ANSWER["output"][0]
+    ciphertext = reasoning["encrypted_content"]
+    body = {"code": "invalid_encrypted_content", "message": f"Cannot decrypt {ciphertext}"}
+    responses.stream(_event("error", **({"error": body} if nested else body)))
+    responses.stream(_card_stream())
+    original = _request()
+    request = replace(
+        original,
+        handoff=original.handoff.model_copy(
+            update={
+                "conversation": [
+                    *original.handoff.conversation,
+                    ToolUse(
+                        call_id="old",
+                        tool="show_plan_card",
+                        arguments=CARD_ARGUMENTS,
+                        result="Saved",
+                        reasoning=[reasoning],
+                    ),
+                ]
+            }
+        ),
+    )
+    dropped: list[str] = []
+
+    reply = OpenAIProvider().take_turn(replace(request, on_reasoning_dropped=dropped.append))
+
+    first, retry = [json.loads(each.content) for each in responses.sent]
+    assert reasoning in first["input"]
+    assert retry == {**first, "input": [item for item in first["input"] if item != reasoning]}
+    assert len(dropped) == 1 and ciphertext not in dropped[0]
+    assert reply.turn.says == "Here are the ideas."
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [("content_filter", BlockedBySafetyFilter), ("insufficient_quota", RefusedForMoney)],
+)
+def test_in_band_refusals_keep_their_error_kind(
+    responses: _Responses, code: str, error: type[Exception]
+) -> None:
+    responses.stream(_event("error", code=code, message="Refused"))
+
+    with pytest.raises(error, match="Refused"):
         OpenAIProvider().take_turn(_request())
 
 
