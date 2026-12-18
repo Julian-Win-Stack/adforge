@@ -43,6 +43,7 @@ from .conftest import (
     labelled_by_the_call,
     openai_answer,
     openai_turn,
+    openai_turn_response,
     picture,
     recorded,
     without_passive_notes,
@@ -409,8 +410,8 @@ def test_the_real_openai_code_tells_the_producer_a_step_finished_as_the_system_n
 ) -> None:
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
-    httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
-        openai_turn("Scene 1's picture is ready!")
+    httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_handler(
+        openai_turn_response(openai_turn("Scene 1's picture is ready!"))
     )
     finished = "Background step finished: scene 1's starting picture is ready (version 1)."
 
@@ -443,8 +444,8 @@ def test_the_pictures_of_a_finished_step_follow_the_system_words_from_the_user(
     # pictures come next, from the user.
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
-    httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
-        openai_turn("Scene 1's picture is ready!")
+    httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_handler(
+        openai_turn_response(openai_turn("Scene 1's picture is ready!"))
     )
     finished = "Background step finished: scene 1's starting picture is ready (version 1)."
     picture = io.BytesIO()

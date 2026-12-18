@@ -222,9 +222,8 @@ TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
 # with no FAL_KEY, the plain paste is kept and nothing is said.
 RELIGHT = os.environ.get("RELIGHT", "1").strip() != "0"
 
-# While the first Ideas card is written, the page shows its words as Claude writes them
-# (spec #1567): the card tool asks Claude to stream its input, and the words are saved as they
-# come. LIVE_CARD_WORDS=0 turns both off; the page then waits for the whole card.
+# The page shows the first Ideas card's words as the Producer writes them
+# (specs #1567 and #1817). LIVE_CARD_WORDS=0 makes the page wait for the finished card.
 LIVE_CARD_WORDS = os.environ.get("LIVE_CARD_WORDS", "1").strip() != "0"
 
 # The sharpening model that enlarges a small shop photo before a close frame is cut from it
