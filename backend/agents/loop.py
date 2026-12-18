@@ -1851,9 +1851,12 @@ def _end_on_the_apps_side(locked: Session, agent: Agent, conversation: list[Happ
     ends on that side. A Producer started again after its own reply with nothing new takes no
     turn, so it gets no note. Says whether a note was added."""
     from gateway.anthropic_adapter import ends_with_the_user
+    from gateway.gateway import producer_model
 
     from .producer_summary import with_summaries
 
+    if not producer_model(locked).startswith("claude-"):
+        return False
     if ends_with_the_user(with_summaries(locked, conversation)):
         return False
     if _nothing_to_answer_since_its_last_turn(agent, locked, conversation):

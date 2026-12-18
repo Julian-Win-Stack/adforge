@@ -42,6 +42,7 @@ from .models import ModelCall, SystemPrompt
 from .types import (
     EDITING_FOR,
     FREE_EXAMPLE_PICTURES,
+    OPENAI_COMPACTION,
     TRANSCRIBING_FOR,
     AgentProvider,
     AnswerBrokeItsRules,
@@ -51,6 +52,8 @@ from .types import (
     ClipCollectHandoff,
     ClipCollector,
     ClipFailed,
+    CompactingProvider,
+    CompactionRefused,
     GptProducerSettings,
     Handoff,
     Happened,
@@ -75,6 +78,7 @@ from .types import (
     RefusedForMoney,
     RelightFailed,
     RelightHandoff,
+    Summary,
     ToolInputSoFar,
     ToolRequest,
     ToolSpec,
@@ -84,6 +88,7 @@ from .types import (
     TranscriptionProvider,
     Turn,
     TurnHandoff,
+    TurnReply,
     TurnRequest,
     UnusableReply,
     Word,
@@ -470,11 +475,13 @@ def take_turn(
         attempt = (
             dataclasses.replace(request, handoff=record_handoff) if reasoning_dropped else request
         )
-        reply = (
-            provider.take_turn(attempt, on_openai=True)
-            if on_openai
-            else provider.take_turn(attempt)
-        )
+
+        def ask(given: TurnRequest) -> TurnReply:
+            if on_openai:
+                return provider.take_turn(given, on_openai=True)
+            return provider.take_turn(given)
+
+        reply = _with_service_compaction(session, attempt, on_openai, ask)
         # Kept with what the turn did, so its record and its trace show why it chose.
         output: dict[str, Any] = {"reasoning": reply.reasoning} if reply.reasoning else {}
         if reply.thinking_mismatches is not None:
@@ -713,9 +720,18 @@ def summarize_producer(
     summary_instructions: str,
     on_recorded: Callable[[ModelCall], None],
 ) -> dict[str, Any]:
-    """Ask Claude to summarize the old part of a Producer conversation and record the bill."""
+    """Ask the chat's model to summarize the old part of a conversation and record the bill."""
     purpose = "summarize_producer"
     model = producer_model(session)
+    if not model.startswith("claude-"):
+        return compact_producer(
+            session,
+            instructions=instructions,
+            tools=tools,
+            conversation=conversation,
+            on_recorded=on_recorded,
+        )
+
     handoff, shown = _turn_input(conversation, tools)
     request = TurnRequest(
         purpose,
@@ -771,6 +787,129 @@ def summarize_producer(
         save_intent=True,
         on_recorded=on_recorded,
     )
+
+
+def compact_producer(
+    session: Session,
+    *,
+    instructions: str,
+    conversation: Sequence[Happened],
+    on_recorded: Callable[[ModelCall], None],
+    tools: Sequence[ToolSpec] = (),
+    on_openai: bool | None = None,
+) -> dict[str, Any]:
+    """Compact on the Producer's route, or explicitly on one service after a refusal."""
+    purpose = "summarize_producer"
+    model = producer_model(session)
+    handoff, shown = _turn_input(conversation, tools)
+    request = TurnRequest(
+        purpose,
+        model,
+        instructions,
+        handoff,
+        tuple(tools),
+        tuple(_load(image) for image in shown),
+        on_reasoning_dropped=partial(_reasoning_dropped, session),
+    )
+    provider = cast(CompactingProvider, _override) if _override is not None else _openai()
+    told = _Told(instructions, tuple(tools))
+    record_handoff = _without_reasoning(handoff)
+    images = _shown(shown)
+
+    def make(direct: bool) -> _Made[dict[str, Any]]:
+        reply = _with_service_compaction(
+            session, request, direct, lambda given: provider.compact(given, on_openai=direct)
+        )
+        return _Made(
+            result={
+                "type": OPENAI_COMPACTION,
+                "service": _compaction_service(direct),
+                "items": reply.items,
+            },
+            output={"returned_summary": True},
+            bill=_Bill(
+                cost_usd=catalog.cost_usd(
+                    model,
+                    reply.input_tokens,
+                    reply.output_tokens,
+                    cached_tokens=reply.cached_tokens,
+                    cache_write_tokens=reply.cache_write_tokens,
+                ),
+                input_tokens=reply.input_tokens,
+                output_tokens=reply.output_tokens,
+                cached_tokens=reply.cached_tokens,
+                cache_write_tokens=reply.cache_write_tokens,
+            ),
+        )
+
+    if on_openai is None:
+        return _text_recorded(
+            None,
+            purpose,
+            model,
+            "openai",
+            record_handoff,
+            make,
+            images,
+            session=session,
+            told=told,
+            save_intent=True,
+            on_recorded=on_recorded,
+        )
+    return _recorded(
+        None,
+        purpose,
+        model,
+        _compaction_service(on_openai),
+        record_handoff,
+        lambda: make(on_openai),
+        images,
+        session=session,
+        told=told,
+        remake=False,
+        retry=False,
+        save_intent=True,
+        on_recorded=on_recorded,
+    )
+
+
+def _compaction_service(on_openai: bool) -> str:
+    return AZURE_TEXT if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
+
+
+def _with_service_compaction[Answer](
+    session: Session,
+    request: TurnRequest,
+    on_openai: bool,
+    ask: Callable[[TurnRequest], Answer],
+) -> Answer:
+    conversation = request.handoff.conversation
+    if request.model.startswith("claude-") or not conversation:
+        return ask(request)
+    summary = conversation[0]
+    if not isinstance(summary, Summary) or summary.block.get("type") != OPENAI_COMPACTION:
+        return ask(request)
+
+    from agents.producer_summary import compaction_for_service
+
+    service = _compaction_service(on_openai)
+
+    def with_block(block: dict[str, Any]) -> TurnRequest:
+        materialized = summary.model_copy(update={"block": block})
+        handoff = request.handoff.model_copy(
+            update={"conversation": [materialized, *conversation[1:]]}
+        )
+        return dataclasses.replace(request, handoff=handoff)
+
+    if "items" in summary.block:  # An already materialized summary from a direct caller.
+        block = summary.block
+    else:
+        block = compaction_for_service(session, summary.summary_id, service)
+    try:
+        return ask(with_block(block))
+    except CompactionRefused:
+        native = compaction_for_service(session, summary.summary_id, service, rebuild=True)
+        return ask(with_block(native))
 
 
 def _log_producer_cache(session: Session, previous: ModelCall | None, call: ModelCall) -> None:

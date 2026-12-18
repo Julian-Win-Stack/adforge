@@ -106,3 +106,20 @@ end, "Carry on from what is above." (`backend/agents/loop.py:_end_on_the_apps_si
 saved once and keeps its place on every later request, like any other note; nothing is added
 unsaved in the adapter, which would change what Claude saw before. The fake Claude in the
 tests refuses a request that does not end with a user message, for turns and summaries.
+
+
+## Amended Dec 17, 2026 for GPT Producer chats
+
+[Spec #1817](https://github.com/Julian-Win-Stack/adforge/issues/1817) and
+[ticket #1823](https://github.com/Julian-Win-Stack/adforge/issues/1823) apply the same
+delivery and safety triggers to GPT chats. OpenAI's built-in compaction takes the
+conversation prefix through the last complete older turn. Keeping the shop owner's
+words is best effort, as Julian approved. The app replays every item returned by
+compaction in order, then the kept turns and the saved note with the current work
+and the shop's photos.
+
+Azure OpenAI and OpenAI's own API each need a sealed block from their own service.
+If a service refuses the other service's block, the app compacts the saved prefix
+again on the refusing service, saves its block beside the first, and retries the
+turn there. Later turns use the block for their own service. The app records each
+compaction call and its cost against the summary.

@@ -31,9 +31,12 @@ from adforge.retry import OutsideServiceDown, retry_after
 
 from . import catalog
 from .types import (
+    OPENAI_COMPACTION,
     AnswerBrokeItsRules,
     AnswerTookTooLong,
     BlockedBySafetyFilter,
+    CompactionRefused,
+    CompactionReply,
     GptProducerSettings,
     LoadedImage,
     ModelReply,
@@ -231,24 +234,7 @@ class OpenAIProvider:
             **options,
         )
         try:
-            try:
-                answer, read_response = create(input=items)
-            except openai.BadRequestError as error:
-                saved = [each for each in items if each.get("type") == "reasoning"]
-                detail = _bad_request_detail(error)
-                ids = [id_ for each in saved if isinstance(id_ := each.get("id"), str)]
-                if not saved or not _refused_reasoning(error.code, detail, ids):
-                    raise
-                for each in saved:
-                    if isinstance(secret := each.get("encrypted_content"), str) and secret:
-                        detail = detail.replace(secret, "[encrypted reasoning]")
-                dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
-                logger.warning("%s", dropped)
-                if request.on_reasoning_dropped is not None:
-                    request.on_reasoning_dropped(dropped)
-                answer, read_response = create(
-                    input=[each for each in items if each.get("type") != "reasoning"]
-                )
+            answer, read_response = _ask_with_encrypted_recovery(request, on_openai, items, create)
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
@@ -325,6 +311,45 @@ class OpenAIProvider:
             reasoning="\n\n".join(reasoning),
             cache_end=cache_end,
         )
+
+    def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply:
+        items = _conversation(request)
+        # The compact endpoint is stateless. Its raw output can retain input messages
+        # that are not described by the SDK's output item union.
+        ask = partial(
+            self._text_client(on_openai, request.model).responses.with_raw_response.compact,
+            model=request.model,
+            instructions=request.instructions,
+        )
+        try:
+            raw = _ask_with_encrypted_recovery(request, on_openai, items, ask)
+        except _WORTH_RETRYING as error:
+            raise _down_or_out_of_money(error) from error
+        except openai.BadRequestError as error:
+            raise _blocked_or(error) from error
+        except openai.APIError as error:
+            raise ModelRequestFailed(str(error)) from error
+
+        answer = json.loads(raw.text)
+        usage = answer.get("usage") or {}
+        details = usage.get("input_tokens_details") or {}
+        billed = {
+            "input_tokens": int(usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            "cached_tokens": int(details.get("cached_tokens") or 0),
+            "cache_write_tokens": int(details.get("cache_write_tokens") or 0),
+        }
+        output = answer.get("output")
+        if (
+            not isinstance(output, list)
+            or not all(isinstance(item, dict) for item in output)
+            or not any(
+                item.get("type") == "compaction" and item.get("encrypted_content")
+                for item in output
+            )
+        ):
+            raise UnusableReply(f"{request.model} returned no sealed summary", **billed)
+        return CompactionReply(items=output, **billed)
 
     def draw(
         self,
@@ -603,7 +628,10 @@ def _conversation(
     items: ResponseInputParam = []
     for each in request.handoff.conversation:
         if isinstance(each, Summary):
-            raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
+            if each.block.get("type") != OPENAI_COMPACTION:
+                raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
+            items.extend(cast(ResponseInputParam, each.block["items"]))
+            continue
         items.extend(_conversation_items(each, images, as_blocks=cache_ends is not None))
         if cache_ends is not None:
             cache_ends.append((each.source_id, cast(dict[str, Any], items[-1])))
@@ -735,6 +763,44 @@ def _tool(spec: ToolSpec) -> FunctionToolParam:
         "parameters": to_strict_json_schema(spec.arguments),
         "strict": True,
     }
+
+
+def _ask_with_encrypted_recovery[Reply](
+    request: TurnRequest,
+    on_openai: bool,
+    items: ResponseInputParam,
+    ask: Callable[..., Reply],
+) -> Reply:
+    """Try without rejected reasoning, or let the gateway replace a foreign summary."""
+    try:
+        return ask(input=items)
+    except openai.BadRequestError as error:
+        service = "azure-openai" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
+        summary = next(
+            (item for item in request.handoff.conversation if isinstance(item, Summary)), None
+        )
+        if (
+            error.code == "invalid_encrypted_content"
+            and summary is not None
+            and summary.block.get("service") != service
+        ):
+            # The service can echo sealed data. Keep it out of notices and model records.
+            raise CompactionRefused(f"{service} rejected the Producer's sealed summary") from None
+        detail = _bad_request_detail(error)
+        retained = len(summary.block["items"]) if summary is not None else 0
+        prefix, live = items[:retained], items[retained:]
+        saved = [item for item in live if item.get("type") == "reasoning"]
+        ids = [id_ for item in saved if isinstance(id_ := item.get("id"), str)]
+        if not saved or not _refused_reasoning(error.code, detail, ids):
+            raise
+        for item in saved:
+            if isinstance(secret := item.get("encrypted_content"), str) and secret:
+                detail = detail.replace(secret, "[encrypted reasoning]")
+        dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
+        logger.warning("%s", dropped)
+        if request.on_reasoning_dropped is not None:
+            request.on_reasoning_dropped(dropped)
+        return ask(input=[*prefix, *(item for item in live if item.get("type") != "reasoning")])
 
 
 def _bad_request_detail(error: openai.BadRequestError) -> str:

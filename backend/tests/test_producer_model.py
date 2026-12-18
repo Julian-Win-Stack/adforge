@@ -3,10 +3,8 @@
 from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
 
 import pytest
-from celery.app.task import Task
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -266,28 +264,16 @@ def test_a_billed_azure_refusal_does_not_report_a_miss_for_a_turn_openai_answers
 
 
 @pytest.mark.django_db
-def test_gpt_summary_triggers_wait_for_compaction_but_can_replay_paid_turns(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_gpt_safety_summary_replays_a_paid_turn_first(settings: Settings) -> None:
     settings.PRODUCER_MODEL = "gpt-6.3-astra"
     session = Session.objects.create()
-    previous = _prior_turn(session, seconds=300)
-    scheduled: list[dict[str, Any]] = []
-
-    def enqueue(task: Task[Any, Any], *args: Any, **kwargs: Any) -> None:
-        scheduled.append(kwargs)
-
-    monkeypatch.setattr(Task, "apply_async", enqueue)
-    producer_summary.schedule_after_delivery(session)
-    producer_summary.summarize_when_idle(str(session.pk), previous.pk)
+    _prior_turn(session, seconds=300)
     now = timezone.now()
     Session.objects.filter(pk=session.pk).update(producer_gathered_at=now)
     history = [Said(by="user", text="Continue.")]
-    prepared = producer_summary.before_turn(session, history, now, lambda _: None)
-
-    assert scheduled == []
-    assert not ProducerSummary.objects.filter(session=session).exists()
-    assert prepared.history == history and not prepared.summarized
     paid = Turn(says="Already answered.", calls=())
+
     prepared = producer_summary.before_turn(session, history, now, lambda _: (paid, []))
+
     assert prepared.replayed == (paid, [])
+    assert not session.producer_summaries.exists()

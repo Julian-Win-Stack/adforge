@@ -1,4 +1,4 @@
-"""Ask Claude to summarize the old part of a quiet Producer conversation."""
+"""Summarize the old part of a quiet or oversized Producer conversation."""
 
 import logging
 import re
@@ -15,10 +15,21 @@ from django.utils import timezone
 from chat import messages
 from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
-from gateway.gateway import producer_model, summarize_producer
+from gateway.gateway import compact_producer, producer_model, summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Image, Said, Shown, Summary, ToolUse, Turn
-from jobs import notices
+from gateway.types import (
+    OPENAI_COMPACTION,
+    Happened,
+    Image,
+    ModelRequestFailed,
+    Said,
+    Shown,
+    Summary,
+    ToolUse,
+    Turn,
+    TurnHandoff,
+)
+from jobs import job_locks, notices
 from jobs.models import Product, SceneStep
 
 from .models import ProducerSummary, SystemNote
@@ -88,7 +99,7 @@ def before_turn(
     last = _last_turn(str(session.pk))
     input_tokens = (last.input_tokens or 0) if last is not None else 0
     max_pictures = settings.PRODUCER_SUMMARY_SAFETY_PICTURES
-    if sum(len(item.pictures) for item in rendered) <= max_pictures and (
+    if _picture_count(rendered) <= max_pictures and (
         last is None
         or input_tokens < settings.PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS
         or session.producer_summaries.filter(saved_at__gt=last.created_at).exists()
@@ -99,9 +110,7 @@ def before_turn(
         # A worker may have paid for this same turn before it stopped. Reuse the answer
         # before changing its conversation and having to pay for it again.
         return PreparedTurn(rendered, replayed=paid, made_room=made_room)
-    if not producer_model(session).startswith("claude-"):
-        return PreparedTurn(rendered, made_room=made_room)
-
+    claude = producer_model(session).startswith("claude-")
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
         if (
@@ -127,10 +136,12 @@ def before_turn(
         )
         if not claimed:
             claimed = _try_again(attempt, gathered_at, fields)
+        if claimed and not claude:
+            tell_owner_if_summarizing(locked)
     if abandoned:
         notices.record(
             session,
-            notices.CLAUDE_SUMMARY_FAILED,
+            _failure_kind(session),
             f"Producer safety summary {attempt.pk} was left unfinished by the previous worker.",
             Message.Level.PROBLEM,
         )
@@ -151,11 +162,15 @@ def before_turn(
     summarized = make_summary(attempt, rendered, _SAFETY_KEEP, may_save)
     if summarized:
         rendered = with_summaries(session, history)
-        remaining = sum(len(item.pictures) for item in rendered)
+        if not claude and picture_room.make_room(session, history, rendered):
+            made_room = True
+            history = picture_room.without_thinking(history)
+            rendered = with_summaries(session, history)
+        remaining = _picture_count(rendered)
         if remaining > max_pictures:
             notices.record(
                 session,
-                notices.CLAUDE_SUMMARY_FAILED,
+                _failure_kind(session),
                 f"The Producer's request still has {remaining} pictures after its safety summary. "
                 f"Its safety line is {max_pictures}.",
                 Message.Level.PROBLEM,
@@ -163,7 +178,7 @@ def before_turn(
     elif attempt.outcome == ProducerSummary.Outcome.NO_CUT:
         notices.record(
             session,
-            notices.CLAUDE_SUMMARY_FAILED,
+            _failure_kind(session),
             "The Producer did not have enough complete messages for a safety summary.",
             Message.Level.PROBLEM,
         )
@@ -172,7 +187,7 @@ def before_turn(
 
 def _try_again(attempt: ProducerSummary, gathered_at: datetime, fields: dict[str, Any]) -> bool:
     """Claim again a safety summary that failed or was discarded before this turn started:
-    without it the next request stays over Claude's limit and the chat can never go on.
+    without it the next request stays over the model's limit and the chat can never go on.
     Claiming stamps the attempt with this turn, so one turn start asks for it once."""
     claimed = ProducerSummary.objects.filter(
         pk=attempt.pk,
@@ -217,7 +232,7 @@ def report_remaining_input(session: Session, gathered_at: datetime) -> None:
     if call is not None and call.created_at >= gathered_at and (call.input_tokens or 0) >= line:
         notices.record(
             session,
-            notices.CLAUDE_SUMMARY_FAILED,
+            _failure_kind(session),
             f"The Producer still used {call.input_tokens} input tokens after its safety summary. "
             f"Its safety line is {line}.",
             Message.Level.PROBLEM,
@@ -226,8 +241,6 @@ def report_remaining_input(session: Session, gathered_at: datetime) -> None:
 
 def schedule_after_delivery(session: Session) -> None:
     """Queue the check when a Producer run has ended, tying it to that run's final turn."""
-    if not producer_model(session).startswith("claude-"):
-        return
     last = _last_turn(str(session.pk))
     if last is None:
         return
@@ -239,7 +252,7 @@ def schedule_after_delivery(session: Session) -> None:
         logger.exception("Could not schedule a Producer summary for %s", session.pk)
         notices.record(
             session,
-            notices.CLAUDE_SUMMARY_FAILED,
+            _failure_kind(session),
             "The Producer's after-delivery summary could not be scheduled.",
             Message.Level.PROBLEM,
         )
@@ -247,15 +260,13 @@ def schedule_after_delivery(session: Session) -> None:
 
 @shared_task(acks_late=False)
 def summarize_when_idle(session_id: str, after_turn: int) -> None:
-    """Claim under the session lock, then let the owner write while Claude summarizes."""
+    """Claim under the session lock, then let the owner write while the model summarizes."""
     from . import loop
     from .producer import PRODUCER
 
     with transaction.atomic():
         session = Session.objects.select_for_update().filter(pk=session_id).first()
         if session is None or session.deleted_at is not None or session.producer_running:
-            return
-        if not producer_model(session).startswith("claude-"):
             return
         last = _last_turn(session_id)
         if (
@@ -319,10 +330,12 @@ def make_summary(
             ModelCall.objects.filter(pk=call.pk).update(decision=attempt.outcome)
 
     try:
-        cut = summary_cut(
-            history,
-            kept_assistants,
-            allow_opening=attempt.reason == ProducerSummary.Reason.SAFETY_LINE,
+        claude = producer_model(attempt.session).startswith("claude-")
+        allow_opening = attempt.reason == ProducerSummary.Reason.SAFETY_LINE
+        cut = (
+            summary_cut(history, kept_assistants, allow_opening=allow_opening)
+            if claude
+            else _gpt_cut(attempt.session, history, kept_assistants, allow_opening)
         )
         if cut is None:
             _finish(attempt, ProducerSummary.Outcome.NO_CUT)
@@ -358,6 +371,12 @@ def make_summary(
             saved_at = timezone.now()
             _add_recovery_note(attempt, history[:cut], history[cut:], saved_at)
             attempt.block = block
+            if not claude:
+                prefix = TurnHandoff(conversation=list(history[:cut]), tools=[])
+                attempt.compaction_input = {
+                    "instructions": PRODUCER.instructions,
+                    "handoff": prefix.model_dump(mode="json"),
+                }
             attempt.cut_source = cut_source
             attempt.end_source = end_source
             attempt.saved_at = saved_at
@@ -374,8 +393,8 @@ def _failed(attempt: ProducerSummary, error: Exception) -> None:
     logger.warning("Producer summary %s failed", attempt.pk, exc_info=error)
     notices.record(
         attempt.session,
-        notices.CLAUDE_SUMMARY_FAILED,
-        f"Claude summary {attempt.pk} failed: {error}",
+        _failure_kind(attempt.session),
+        f"Producer summary {attempt.pk} failed: {error}",
         Message.Level.PROBLEM,
     )
 
@@ -386,6 +405,7 @@ def _finish(attempt: ProducerSummary, outcome: ProducerSummary.Outcome) -> bool:
     ).update(
         outcome=outcome,
         block=attempt.block,
+        compaction_input=attempt.compaction_input,
         cut_source=attempt.cut_source,
         end_source=attempt.end_source,
         saved_at=attempt.saved_at,
@@ -433,8 +453,8 @@ def with_summaries(
         if end is None or cut is None or end < start or summary.block is None:
             notices.record(
                 session,
-                notices.CLAUDE_SUMMARY_FAILED,
-                f"Claude summary {summary.pk} has a missing conversation boundary.",
+                _failure_kind(session),
+                f"Producer summary {summary.pk} has a missing conversation boundary.",
                 Message.Level.PROBLEM,
             )
             break
@@ -442,7 +462,7 @@ def with_summaries(
         # Its kept items already carry the same duplicate labels they had before the cut.
         kept = next(i for i, item in enumerate(rendered) if item.source_id == source)
         rendered = [
-            Summary(summary_id=summary.pk, block=summary.block, source_id=f"summary:{summary.pk}"),
+            _summary_reference(summary),
             *rendered[kept:],
         ]
         if note := summary.recovery_note:
@@ -451,6 +471,146 @@ def with_summaries(
         start = end + 1
     rendered.extend(first_pictures(history[start:], seen=_pictures(rendered)))
     return rendered
+
+
+def _summary_reference(summary: ProducerSummary) -> Summary:
+    block = summary.block
+    picture_count = 0
+    if block.get("type") == OPENAI_COMPACTION:
+        picture_count = max(
+            _compaction_pictures(block["items"]),
+            _compaction_pictures(block.get("alternate", {}).get("items", [])),
+        )
+        # Model call records need the stable identity of the cut. Only the selected
+        # provider sees the actual items, which may contain inline picture data.
+        block = {"type": OPENAI_COMPACTION}
+    return Summary(
+        summary_id=summary.pk,
+        block=block,
+        source_id=f"summary:{summary.pk}",
+        compaction_picture_count=picture_count,
+    )
+
+
+def _compaction_pictures(items: Sequence[dict[str, Any]]) -> int:
+    def is_picture(item: object) -> bool:
+        return isinstance(item, dict) and item.get("type") == "input_image"
+
+    total = 0
+    for item in items:
+        total += is_picture(item)
+        for field in ("content", "output"):
+            if isinstance(parts := item.get(field), list):
+                total += sum(is_picture(part) for part in parts)
+    return total
+
+
+def _picture_count(history: Sequence[Happened]) -> int:
+    return sum(
+        item.compaction_picture_count if isinstance(item, Summary) else len(item.pictures)
+        for item in history
+    )
+
+
+def _failure_kind(session: Session) -> notices.Kind:
+    if producer_model(session).startswith("claude-"):
+        return notices.CLAUDE_SUMMARY_FAILED
+    return notices.GPT_SUMMARY_FAILED
+
+
+def _gpt_cut(
+    session: Session, history: Sequence[Happened], keep: int, allow_opening: bool
+) -> int | None:
+    # Each ToolUse includes its call, reasoning (on the first call), and result, so
+    # its wire items cannot be split. Use paid turns to keep parallel calls together
+    # when a response returned no reasoning. Historical calls can lack such a record.
+    recorded = session.model_calls.filter(
+        purpose="produce",
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        output__has_key="calls",
+    ).values_list("output", flat=True)
+    following_calls = {call["call_id"] for output in recorded for call in output["calls"][1:]}
+    starts: list[int] = []
+    for index, item in enumerate(history):
+        if isinstance(item, Said) and item.by == "agent":
+            starts.append(index)
+        elif isinstance(item, ToolUse) and item.call_id not in following_calls:
+            previous = history[index - 1] if index else None
+            if not isinstance(previous, Said) or previous.by != "agent":
+                starts.append(index)
+    if len(starts) > keep or (allow_opening and len(starts) == keep and starts[0] > 0):
+        return starts[-keep]
+    return None
+
+
+def compaction_for_service(
+    session: Session,
+    summary_id: int,
+    service: str,
+    *,
+    rebuild: bool = False,
+) -> dict[str, Any]:
+    """Get a saved prefix, rebuilding it once on a service that refused the original."""
+    summaries = session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
+
+    def get() -> ProducerSummary:
+        summary = summaries.get(pk=summary_id)
+        if not summary.block or summary.block.get("type") != OPENAI_COMPACTION:
+            raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
+        return summary
+
+    def for_service(summary: ProducerSummary) -> dict[str, Any]:
+        alternate = summary.block.get("alternate")
+        if alternate is not None and alternate["service"] == service:
+            return alternate
+        return {key: value for key, value in summary.block.items() if key != "alternate"}
+
+    summary = get()
+    block = for_service(summary)
+    if block["service"] == service or not rebuild:
+        return block
+
+    with job_locks.one_at_a_time(job_locks.GPT_COMPACTION_LOCK, str(summary_id)):
+        summary = get()
+        block = for_service(summary)
+        if block["service"] == service:
+            return block
+        if summary.compaction_input is None:
+            raise ModelRequestFailed("The GPT summary has no saved input to compact again.")
+        saved = summary.compaction_input
+        handoff = TurnHandoff.model_validate(saved["handoff"])
+
+        def record_call(call: ModelCall) -> None:
+            summary.alternate_model_call = call
+            summary.save(update_fields=["alternate_model_call"])
+
+        try:
+            alternate = compact_producer(
+                session,
+                instructions=saved["instructions"],
+                conversation=handoff.conversation,
+                on_recorded=record_call,
+                on_openai=service == "openai" and settings.OPENAI_TEXT_ON_AZURE,
+            )
+        except Exception:
+            notices.record(
+                session,
+                notices.GPT_SUMMARY_FAILED,
+                f"Producer summary {summary.pk} could not be rebuilt on {service}.",
+                Message.Level.PROBLEM,
+            )
+            raise
+        with transaction.atomic():
+            summary.block = {**summary.block, "alternate": alternate}
+            summary.save(update_fields=["block"])
+            ModelCall.objects.filter(pk=summary.alternate_model_call_id).update(decision="saved")
+        notices.record(
+            session,
+            notices.GPT_SUMMARY_REBUILT,
+            f"Producer summary {summary.pk} was rebuilt after {service} refused its sealed block.",
+            Message.Level.PROBLEM,
+        )
+        return alternate
 
 
 def _pictures(history: Sequence[Happened]) -> set[str]:

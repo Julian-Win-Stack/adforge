@@ -187,6 +187,10 @@ class ModelRequestFailed(Exception):
     """A provider API rejected a model request outside the usual retry or filter cases."""
 
 
+class CompactionRefused(ModelRequestFailed):
+    """The service rejected a sealed GPT summary created on a different service."""
+
+
 class ChatTooLong(ModelRequestFailed):
     """Claude refused a turn because its request is over the model's input limit, as Claude
     counted it: the conversation is full, and asking again sends more, not less."""
@@ -293,12 +297,17 @@ class StepFinished(ConversationItem):
         return dumped
 
 
+OPENAI_COMPACTION = "openai_compaction"
+
+
 class Summary(ConversationItem):
-    """Claude's signed replacement for the older part of the Producer conversation."""
+    """A provider's replacement for the older part of the Producer conversation."""
 
     kind: Literal["summary"] = "summary"
     summary_id: int
     block: dict[str, Any]
+    # Visible images retained in the provider's GPT summary, beyond the regular pictures.
+    compaction_picture_count: int = Field(default=0, exclude=True)
     pictures: ClassVar[tuple[Shown, ...]] = ()
 
 
@@ -458,6 +467,21 @@ class TurnReply:
     cache_write_tokens: int = 0
     thinking_mismatches: int | None = None
     cache_end: str = ""
+
+
+@dataclass(frozen=True)
+class CompactionReply:
+    """The complete prefix returned by GPT compaction and the tokens it billed."""
+
+    items: list[dict[str, Any]]
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+
+
+class CompactingProvider(Protocol):
+    def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply: ...
 
 
 class AgentProvider(Protocol):

@@ -445,6 +445,15 @@ class ProducerSummary(models.Model):
     cut_source = models.JSONField(default=dict, blank=True)
     end_source = models.JSONField(default=dict, blank=True)
     block = models.JSONField(null=True)
+    # The rendered prefix at the original cut, with picture keys and the instructions
+    # that were in use. It can be compacted again on the other GPT service.
+    compaction_input = models.JSONField(null=True)
+    alternate_model_call = models.OneToOneField(
+        "gateway.ModelCall",
+        on_delete=models.PROTECT,
+        null=True,
+        related_name="alternate_producer_summary",
+    )
     recovery_note = models.OneToOneField(SystemNote, on_delete=models.RESTRICT, null=True)
     # Tip pages in the current recovery note and any older notes kept after the cut.
     tip_files = models.JSONField(default=list, blank=True)

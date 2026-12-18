@@ -341,6 +341,8 @@ CLAUDE_BEDROCK_OTHER_DOOR = _developer("claude_bedrock_other_door", failure=Fals
 CLAUDE_CACHE_MISS = _developer("claude_cache_miss")
 GPT_CACHE_MISS = _developer("gpt_cache_miss")
 CLAUDE_SUMMARY_FAILED = _developer("claude_summary_failed")
+GPT_SUMMARY_FAILED = _developer("gpt_summary_failed")
+GPT_SUMMARY_REBUILT = _developer("gpt_summary_rebuilt", failure=False)
 # Old pictures left the Producer's conversation to keep its request under the size limit
 # (spec #1745): how many, and the picture megabytes before and after.
 PICTURES_LEFT_FOR_ROOM = _developer("pictures_left_for_room", failure=False)
