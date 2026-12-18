@@ -34,10 +34,12 @@ async function renderChat({
   ads = [1],
   pointed = [1],
   staff = false,
+  someoneElses = staff,
 }: {
   ads?: number[];
   pointed?: number[];
   staff?: boolean;
+  someoneElses?: boolean;
 } = {}) {
   const conversation = ads.map((ad, index) => finished(index + 1, ad));
   const posted: unknown[] = [];
@@ -68,7 +70,7 @@ async function renderChat({
         onShowSidebar={() => {}}
         onSent={() => {}}
         staff={staff}
-        someoneElses={staff}
+        someoneElses={someoneElses}
       />,
     );
   });
@@ -133,8 +135,14 @@ test("an ad the server does not point at shows nothing", async () => {
   expect(markFix().classList.contains("fix-pointer-lit")).toBe(false);
 });
 
-test("staff and someone else's chat never ask and never see it", async () => {
+test("staff never ask and never see it", async () => {
   const { called } = await renderChat({ staff: true });
+  expect(bubble()).toBeNull();
+  expect(called.some((path) => path.endsWith("/fix-pointer/"))).toBe(false);
+});
+
+test("someone else's chat never asks and never sees it", async () => {
+  const { called } = await renderChat({ someoneElses: true });
   expect(bubble()).toBeNull();
   expect(called.some((path) => path.endsWith("/fix-pointer/"))).toBe(false);
 });

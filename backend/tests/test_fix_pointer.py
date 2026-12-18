@@ -44,6 +44,27 @@ def test_ads_one_card_answer_picked_a_moment_apart_are_one_batch() -> None:
     assert fix_pointer.pointed(owner, session) == [1, 2]
 
 
+def test_a_pick_half_a_minute_later_is_not_the_first_batch_but_one_within_the_window_is() -> None:
+    owner = shop()
+    session = chat(owner, 2)
+    finished(session, 20, number=1, picked=10)
+    finished(session, 21, number=2, picked=10 + 4.9 / 60)
+    finished(session, 22, number=3, picked=10.5)
+
+    assert fix_pointer.pointed(owner, session) == [1, 2]
+
+
+def test_a_copy_of_the_first_chat_never_takes_its_batch() -> None:
+    owner = shop()
+    first, copied = chat(owner, 2, "Ring"), chat(owner, 3, "Ring copy")
+    finished(first, 20, number=1, picked=10)
+    finished(copied, 30, number=1, picked=10)
+
+    for _ in range(5):
+        assert fix_pointer.pointed(owner, first) == [1]
+        assert fix_pointer.pointed(owner, copied) == []
+
+
 def test_one_ad_picked_alone_is_the_whole_batch_in_this_chat_and_every_other() -> None:
     owner = shop()
     first, second = chat(owner, 2, "Ring"), chat(owner, 3, "Mug")

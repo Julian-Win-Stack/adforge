@@ -5,7 +5,9 @@ The first batch is the ads one answer picked first: the account's earliest picke
 ones included, and the ads of its chat picked with it. An Ideas card answer stamps every ad
 it picks with the card's answer time (agents/plan_card.py:_picked_at); an answer the Producer
 reads from the owner's words stamps each ad as it saves it, a moment apart, so ads picked
-within BATCH_WINDOW of the first are one batch.
+within BATCH_WINDOW of the first are one batch. The window is far shorter than any second
+pick ("Make this idea too" needs the owner to press again). A copied chat keeps its ads'
+picked times, so the older chat comes first on a tie.
 
 Nothing here writes a chat message or reaches the Producer."""
 
@@ -20,7 +22,7 @@ from jobs.models import Job, ProducedItem
 from .models import FixPointerEnd
 from .post_question import asked_account
 
-BATCH_WINDOW = timedelta(minutes=1)
+BATCH_WINDOW = timedelta(seconds=5)
 
 
 class NotPointed(Exception):
@@ -31,7 +33,7 @@ def _first_batch(user: User) -> list[uuid.UUID]:
     """The ids of the ads the account's first answer picked, dropped ones included."""
     first = (
         Job.with_dropped.filter(session__owner=user, picked_at__isnull=False)
-        .order_by("picked_at", "pk")
+        .order_by("picked_at", "session__created_at", "pk")
         .values("session_id", "picked_at")
         .first()
     )
