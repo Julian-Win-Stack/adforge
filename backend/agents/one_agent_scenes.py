@@ -894,7 +894,7 @@ class DrawScenePicture(AdTool):
         if fallback is not None and fallback_photo(scene, fallback):
             picked = next((pick for pick in picks if pick.item == fallback), None)
             if picked is not None:
-                picks = [picked, *(pick for pick in picks if pick.item != fallback)]
+                picks = [pick for pick in picks if pick.item != fallback]
             else:
                 if len(picks) + len(carried) == room:
                     optional = next(
@@ -915,7 +915,15 @@ class DrawScenePicture(AdTool):
                             picks.remove(optional)
                     if len(picks) + len(carried) < room:
                         changes.append(_FALLBACK_PICK_LIMIT.format(photo=fallback))
-                picks.insert(0, Pick(item=fallback, take=_FALLBACK_PICK))
+            # A product-only crop loses the moment the plan chose. Send this as a scene photo.
+            picks.insert(
+                0,
+                Pick(
+                    item=fallback,
+                    take=_FALLBACK_PICK,
+                    whole_shop_model=picked.whole_shop_model if picked else False,
+                ),
+            )
         if check_limit and len(picks) + len(carried) > room:
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
