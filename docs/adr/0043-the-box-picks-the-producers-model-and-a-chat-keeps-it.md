@@ -21,3 +21,9 @@ reads less than 90% of that turn's cache reads and writes. A saved summary, a st
 removed old pictures, or a change of answering service accounts for a cold cache. Opus
 keeps its existing 270-second window. Astra's published context is 1,050,000 tokens, up
 to 922,000 of them input. [Astra model card](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+
+## When Azure fails
+
+Julian approved an outage backup on Dec 17, 2026: “ok. i approve. but only if azure is down. and i want it to email to me”. After an initial attempt and retries after 5 and 20 seconds for connection errors, server errors, or retryable rate limits, a GPT Producer asks the same model on OpenAI's own API once. If it answers, the chat stays there while a scene step runs or a page video is being watched. Staff receive one email for the move. The next turn after that work ends tries Azure again. The outage backup requires `OPENAI_API_KEY` and can be disabled with `OPENAI_FALLBACK_TO_DIRECT=0`.
+
+Julian chose a separate rule for Azure's refusal of an input picture: “Split: mine remove, shops go OpenAI”. His own test chats, including machine and ownerless chats, stay on Azure and retry with the refused picture left out. A shop's chat moves to OpenAI's own API for the rest of the chat once that API answers. Julian wants his frequent test runs to spend Azure credits, while moving a shop's chat can cost $1 to $3 in cash and keeps its picture visible. Such refusals send no email (“this is too small thing to email me”). [Ticket #1821](https://github.com/Julian-Win-Stack/adforge/issues/1821)

@@ -56,6 +56,10 @@ class Session(models.Model):
         IDEA = "idea"
         FIXED = "fixed"
 
+    class OpenAIProducerRoute(models.TextChoices):
+        AZURE_DOWN = "azure_down"
+        AZURE_PICTURE = "azure_picture"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(
         max_length=200,
@@ -131,6 +135,15 @@ class Session(models.Model):
         help_text="The Bedrock door this chat's Claude calls start at (settings "
         "CLAUDE_BEDROCK_DOORS) because the first one was too busy for one of them; blank = "
         "the first door. Kept until its work is done, like claude_on_direct.",
+    )
+    openai_producer_route = models.CharField(
+        max_length=16,
+        choices=OpenAIProducerRoute.choices,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Why a GPT Producer uses OpenAI's own API instead of Azure. An outage "
+        "move clears when work is done. A shop's picture refusal keeps the route for the chat.",
     )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,

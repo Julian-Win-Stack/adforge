@@ -29,7 +29,7 @@ import PIL.ExifTags
 import PIL.Image
 import PIL.ImageOps
 from django.conf import settings
-from django.db import connection
+from django.db import connection, transaction
 from django.utils import timezone
 from pydantic import BaseModel
 
@@ -117,6 +117,8 @@ _save_picture_intent: ContextVar[bool] = ContextVar("save_picture_intent", defau
 # an answer must all keep using OpenAI, including after an intermediate probe succeeds.
 _text_routes: ContextVar[set[str] | None] = ContextVar("text_routes", default=None)
 AZURE_TEXT = "azure-openai"
+_AZURE_PRODUCER_RETRY_DELAYS = (5.0, 20.0)
+_AZURE_PICTURE_REFUSAL = "image processing blocked due to content policy violation"
 
 
 @contextmanager
@@ -558,14 +560,13 @@ def _may_go_direct(
     A call that doesn't `moves_chat` (a summary, taken while the chat is idle) only records
     it."""
 
-    if not _falls_back() or _keeps_to_bedrock(session):
+    if not _falls_back() or _staff_chat(session):
         return None
     return partial(_went_direct, session, moves_chat=moves_chat, failed=failed)
 
 
-def _keeps_to_bedrock(session: Session) -> bool:
-    """Whether the chat is a staff chat or one made before accounts, which never moves off
-    Bedrock (Julian, Dec 16)."""
+def _staff_chat(session: Session) -> bool:
+    """Staff accounts, including the machine account, and chats made before accounts."""
     from chat.models import Session
 
     return not Session.objects.filter(pk=session.pk, owner__is_staff=False).exists()
@@ -576,7 +577,7 @@ def _waits_out_overload(session: Session) -> Callable[[float, bool], None] | Non
     for a user's chat, which gives up after the quick tries, then falls back to the direct
     API where it can (Julian, Dec 16: only staff chats wait, users' chats as before). A chat
     made before accounts counts as staff, as in `_may_go_direct`."""
-    if not settings.CLAUDE_BEDROCK_API_KEY or not _keeps_to_bedrock(session):
+    if not settings.CLAUDE_BEDROCK_API_KEY or not _staff_chat(session):
         return None
     return partial(_overload_waited, session)
 
@@ -1717,24 +1718,31 @@ def _text_recorded[Result](
     save_intent: bool = False,
     on_recorded: Callable[[ModelCall], None] | None = None,
 ) -> Result:
-    """Record a text attempt, sending an Azure safety refusal once to OpenAI unchanged.
+    """Record a text attempt, with separate bills for Azure and OpenAI.
 
-    This sits outside the ordinary recorded attempt so Azure and OpenAI each have their
-    own bill. Azure's first refusal reaches us before the blocked-answer remakes; only
-    OpenAI gets those existing remakes after it refuses too.
+    Azure's first safety refusal reaches us before the blocked-answer remakes. A GPT
+    Producer can also move to OpenAI until its work is done after an Azure outage, or stay
+    there after Azure refuses a shop's picture.
     """
+    from chat.models import Session
+
     routes = _text_routes.get()
     if routes is None:
         routes = set()
     on_azure = settings.OPENAI_TEXT_ON_AZURE
-    on_openai = (
-        not single_attempt
-        and retry_on_safety_filter
+    producer = (
+        session
+        if not single_attempt
         and on_azure
-        and (purpose in routes or _text_already_fell_back(purpose, session, handoff))
+        and purpose in {"produce", "summarize_producer"}
+        and model.startswith("gpt-")
+        else None
+    )
+    has_backup = bool(
+        producer is not None and settings.OPENAI_FALLBACK_TO_DIRECT and settings.OPENAI_PICTURES_KEY
     )
 
-    def ask(direct: bool) -> Result:
+    def ask(direct: bool, *, once: bool = False) -> Result:
         return _recorded(
             job,
             purpose,
@@ -1745,25 +1753,113 @@ def _text_recorded[Result](
             images,
             session=session,
             told=told,
-            remake=not single_attempt and retry_on_safety_filter and (direct or not on_azure),
-            retry=not single_attempt,
+            remake=(
+                not (single_attempt or once) and retry_on_safety_filter and (direct or not on_azure)
+            ),
+            retry=not (single_attempt or once),
             save_intent=save_intent,
             on_recorded=on_recorded,
+            retry_delays=_AZURE_PRODUCER_RETRY_DELAYS if has_backup and not direct else None,
         )
 
-    if on_openai:
+    if producer is not None:
+        route = (
+            Session.objects.filter(pk=producer.pk)
+            .values_list("openai_producer_route", flat=True)
+            .get()
+        )
+        if route == Session.OpenAIProducerRoute.AZURE_PICTURE or (
+            route == Session.OpenAIProducerRoute.AZURE_DOWN and has_backup
+        ):
+            return ask(True)
+    can_retry_refusal = not single_attempt and retry_on_safety_filter and on_azure
+    if can_retry_refusal and (
+        purpose in routes
+        or _text_already_fell_back(
+            purpose, session, handoff, ignore_azure_picture_refusals=producer is not None
+        )
+    ):
         routes.add(purpose)
+        return ask(True)
     try:
-        return ask(on_openai)
-    except BlockedBySafetyFilter as error:
-        if single_attempt or not retry_on_safety_filter or not on_azure or on_openai:
+        return ask(False)
+    except OutsideServiceDown as azure_error:
+        if producer is None or not has_backup:
             raise
+        try:
+            answer = ask(True, once=True)
+        except Exception as direct_error:
+            logger.warning("OpenAI's backup failed for chat %s", producer.pk, exc_info=direct_error)
+            raise azure_error from azure_error.__cause__
+        if _keep_openai_route(producer, Session.OpenAIProducerRoute.AZURE_DOWN):
+            _say_azure_openai_down(producer, azure_error)
+        return answer
+    except BlockedBySafetyFilter as error:
+        if not can_retry_refusal:
+            raise
+        if (
+            producer is not None
+            and not error.of_what_was_made
+            and _AZURE_PICTURE_REFUSAL in str(error).lower()
+        ):
+            if _staff_chat(producer):
+                raise  # The Producer's ordinary picture retry leaves it out on Azure.
+            answer = ask(True)
+            if _keep_openai_route(producer, Session.OpenAIProducerRoute.AZURE_PICTURE):
+                _say_text_on_openai(job, producer, purpose, handoff, error, moved_chat=True)
+            return answer
         routes.add(purpose)
         _say_text_on_openai(job, session, purpose, handoff, error)
         return ask(True)
 
 
-def _text_already_fell_back(purpose: str, session: Session | None, handoff: Handoff) -> bool:
+def _keep_openai_route(session: Session, route: Session.OpenAIProducerRoute) -> bool:
+    """Keep a new route once. A permanent picture move wins over an outage move."""
+    from chat.models import Session
+
+    chat = Session.objects.filter(pk=session.pk)
+    eligible = (
+        chat.filter(openai_producer_route="")
+        if route == Session.OpenAIProducerRoute.AZURE_DOWN
+        else chat.exclude(openai_producer_route=route)
+    )
+    return bool(eligible.update(openai_producer_route=route))
+
+
+def _say_azure_openai_down(session: Session, error: OutsideServiceDown) -> None:
+    from accounts.emails import send_to_staff
+    from chat.models import Message
+    from jobs import notices
+
+    notices.record(
+        session,
+        notices.AZURE_OPENAI_DOWN,
+        f"Azure OpenAI was down, so this chat moved to OpenAI's own API: {error}",
+        Message.Level.PROBLEM,
+    )
+    owner = session.owner
+    transaction.on_commit(
+        partial(
+            send_to_staff,
+            subject="Azure OpenAI is down: a chat moved to OpenAI's own API",
+            lines=[
+                f"Chat: {session.name or 'New chat'} ({session.pk})",
+                f"Owner: {owner.email if owner is not None else '(no owner)'}",
+                f"When: {timezone.now().isoformat()}",
+                f"Azure error: {error}",
+            ],
+        ),
+        robust=True,
+    )
+
+
+def _text_already_fell_back(
+    purpose: str,
+    session: Session | None,
+    handoff: Handoff,
+    *,
+    ignore_azure_picture_refusals: bool = False,
+) -> bool:
     """Restore the same step's route from its records after a worker restart or turn retry.
 
     A tool's work lasts for its checkpoint. An agent's refused turn lasts until it answers
@@ -1788,9 +1884,14 @@ def _text_already_fell_back(purpose: str, session: Session | None, handoff: Hand
             calls = calls.filter(created_at__gt=owner_message.created_at)
     elif tool is None:
         return False
-    return calls.filter(
+    refused = calls.filter(
         provider=AZURE_TEXT, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
-    ).exists()
+    )
+    if ignore_azure_picture_refusals:
+        # A picture refusal may still need the staff picture retry. For a shop, the
+        # persistent route claims the move only after an answer from OpenAI.
+        refused = refused.exclude(error__icontains=_AZURE_PICTURE_REFUSAL)
+    return refused.exists()
 
 
 def _say_text_on_openai(
@@ -1799,6 +1900,8 @@ def _say_text_on_openai(
     purpose: str,
     handoff: Handoff,
     error: BlockedBySafetyFilter,
+    *,
+    moved_chat: bool = False,
 ) -> None:
     from chat.models import Message
     from jobs import notices
@@ -1811,10 +1914,12 @@ def _say_text_on_openai(
         scene = tool.agent_fix.step.scene.number
     where = f", scene {scene}" if scene is not None else ""
     stage = "answer" if error.of_what_was_made else "input"
-    text = (
-        f"Azure's safety filter refused the {stage} for {purpose}{where}: {error}. "
-        "The same request is being sent to the same model on OpenAI's own API."
+    route = (
+        "The chat moved to the same model on OpenAI's own API."
+        if moved_chat
+        else "The same request is being sent to the same model on OpenAI's own API."
     )
+    text = f"Azure's safety filter refused the {stage} for {purpose}{where}: {error}. {route}"
     if job is None and tool is not None:
         job = tool.job
     if job is not None:
@@ -1850,6 +1955,7 @@ def _recorded[Result](
     save_intent: bool = False,
     paid_work: bool = False,
     on_recorded: Callable[[ModelCall], None] | None = None,
+    retry_delays: Sequence[float] | None = None,
 ) -> Result:
     """Run `make` with retries, recording every attempt: what was called, what it cost, how
     long it took, whether it worked, and any judgement, and what the model was `told` beside
@@ -2000,7 +2106,7 @@ def _recorded[Result](
             return made.result
 
     def make_attempt() -> Result:
-        return with_retries(attempt) if retry else attempt()
+        return with_retries(attempt, delays=retry_delays) if retry else attempt()
 
     try:
         if not remake:
