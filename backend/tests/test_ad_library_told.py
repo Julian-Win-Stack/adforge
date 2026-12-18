@@ -13,7 +13,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from jobs import cast, library
+from jobs import cast, library, library_items, on_screen_check
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import Job, Scene
 
@@ -188,9 +188,8 @@ def test_before_any_words_page_a_note_names_what_may_be_shown(
     )
     page = ToolCall.objects.filter(tool="read_page").latest("pk").result
     (words,) = results_of("write_words_page")
-    label = f"Not for on-screen use: {BUYER_REASON}"
-    assert label in page
-    assert f"{failed}: {label}" in words
+    assert library_items.not_for_on_screen_use(on_screen_check.FAILS, BUYER_REASON) in page
+    assert f"{failed}: {on_screen_check.not_for_on_screen_use(BUYER_REASON)}" in words
     for text in (told, page, words):
         assert "references only" not in text and "reference only" not in text
         assert "Use it only as a reference" not in text

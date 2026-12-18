@@ -63,4 +63,7 @@ def _line(job: Job, item: LibraryEntry) -> str:
             facts.append(f"{round(width)} {REAL_PIXEL_WIDTH}")
     origin = " ".join(library_items.came_from(item.source).split())
     facts.append(f"From {origin}.")
+    on_screen = library_items.not_for_on_screen_use(item.on_screen, item.on_screen_note).strip()
+    if on_screen:
+        facts.append(on_screen if on_screen.endswith((".", "!", "?")) else on_screen + ".")
     return " ".join(facts)

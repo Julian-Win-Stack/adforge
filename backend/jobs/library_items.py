@@ -462,11 +462,11 @@ def library_line(item: LibraryEntry) -> str:
 
 
 def not_for_on_screen_use(on_screen: str, reason: str) -> str:
-    """What the Producer reads about a picture that failed the on-screen check
-    (jobs.on_screen_check); nothing for one that passed or isn't checked yet."""
-    if on_screen != on_screen_check.FAILS:
+    """The failed on-screen check's reason as a fact on a picture's library line."""
+    reason = " ".join(reason.split())
+    if on_screen != on_screen_check.FAILS or not reason:
         return ""
-    return f" {on_screen_check.not_for_on_screen_use(reason)}"
+    return f" The on-screen check said: {reason}"
 
 
 def came_from(source: Source) -> str:

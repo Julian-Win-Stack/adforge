@@ -4,7 +4,7 @@ import pytest
 
 from adforge import file_store
 from jobs.library import Made, OwnerPhoto, PagePhoto, Source
-from jobs.library_items import came_from
+from jobs.library_items import came_from, not_for_on_screen_use
 from jobs.models import Job, LibraryItem, Product
 
 from .conftest import MUG_FRONT, picture
@@ -118,3 +118,20 @@ def test_a_multiline_label_keeps_one_line_per_picture(job: Job) -> None:
     _, first, second = list_for(job).splitlines()
     assert "A mug. Its handle is on the left." in first
     assert second.startswith("2. ")
+
+
+def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(job: Job) -> None:
+    from jobs.real_pictures import list_for
+
+    file = file_store.save("test.png", MUG_FRONT)
+    reason = "A snapshot\r\nin dim light"
+    failed = _keep(job, 1, file=file)
+    failed.on_screen = "no"
+    failed.on_screen_note = reason
+    failed.save(update_fields=["on_screen", "on_screen_note"])
+    _keep(job, 2, file=file)
+
+    _, first, second = list_for(job).splitlines()
+    assert first.endswith(not_for_on_screen_use(failed.on_screen, reason) + ".")
+    assert "A snapshot in dim light." in first
+    assert "A snapshot" not in second
