@@ -21,6 +21,8 @@ import { useSavedVideo } from "./useSavedVideo";
 import { enterActs } from "./enterKey";
 import type { PostQuestion } from "./postQuestion";
 import { PostQuestionBox } from "./PostQuestionBox";
+import type { FixPointer } from "./fixPointer";
+import { FIX_POINTER_AREA, FixPointerBubble } from "./FixPointerBubble";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -63,6 +65,7 @@ export function AdsPanel({
   ask,
   earlier,
   postQuestion = null,
+  fixPointer = null,
 }: {
   id: string;
   /** The chat the videos are in, for sharing them; null before the chat is made. */
@@ -76,6 +79,8 @@ export function AdsPanel({
   earlier: EarlierAsk | null;
   /** “Would you post this ad?” under the shown ad's video, for the chat's own shop owner. */
   postQuestion?: PostQuestion | null;
+  /** The lit Mark a fix button and its bubble, on a shop owner's first batch of ads. */
+  fixPointer?: FixPointer | null;
 }) {
   const [drag, setDrag] = useState<{ pointer: number; x: number; y: number; by: number } | null>(
     null,
@@ -172,6 +177,7 @@ export function AdsPanel({
           ask={ask?.ad === shown.ad ? ask : null}
           earlier={earlier?.ad === shown.ad ? earlier : null}
           postQuestion={postQuestion}
+          fixPointer={fixPointer}
         />
       </div>
     </section>
@@ -233,12 +239,14 @@ function AdView({
   earlier,
   onMarkFix,
   postQuestion,
+  fixPointer,
 }: {
   sessionId: string | null;
   entry: PanelAd;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
   postQuestion: PostQuestion | null;
+  fixPointer: FixPointer | null;
   onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
 }) {
   const { work, videos, label } = entry;
@@ -253,6 +261,8 @@ function AdView({
 
   const newest = videos.at(-1) ?? null;
   const postBox = postQuestion?.box(entry.ad) ?? null;
+  const pointing = fixPointer?.shows(entry.ad) ?? false;
+  const markFix = useRef<HTMLButtonElement>(null);
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
   const src = useSavedVideo(video, showing?.attachment.url ?? "", { save: true });
@@ -344,9 +354,12 @@ function AdView({
             />
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
+              ref={markFix}
               type="button"
-              className="results-panel-mark-fix tap-area"
+              className={`results-panel-mark-fix tap-area${pointing ? " fix-pointer-lit" : ""}`}
+              data-area={pointing ? FIX_POINTER_AREA : undefined}
               onClick={(event) => {
+                if (pointing) fixPointer?.end(entry.ad, "marked_fix");
                 const player = video.current;
                 cancelPreparing(player);
                 player?.pause();
@@ -375,6 +388,12 @@ function AdView({
               </button>
             )}
           </div>
+          {pointing && (
+            <FixPointerBubble
+              button={markFix}
+              onClose={() => fixPointer?.end(entry.ad, "closed")}
+            />
+          )}
           {sessionId !== null && <ShareBox share={newestShare} />}
           {postQuestion && postBox && <PostQuestionBox box={postBox} question={postQuestion} />}
           {listOpen && older.length > 0 && (

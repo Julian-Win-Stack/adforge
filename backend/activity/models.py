@@ -176,3 +176,27 @@ class PostAnswer(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user_id} ad {self.job_id}: {self.answer}"
+
+
+class FixPointerEnd(models.Model):
+    """The pointer at Mark a fix (ticket #1807) ended for one of a shop owner's first batch of
+    ads: they pressed Mark a fix on it, or the pointer's X. The ad never shows it again, on any
+    device. One per account and ad."""
+
+    class How(models.TextChoices):
+        MARKED_FIX = "marked_fix", "Pressed Mark a fix"
+        CLOSED = "closed", "Closed with the X"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="+")
+    session = models.ForeignKey("chat.Session", on_delete=models.CASCADE, related_name="+")
+    how = models.CharField(max_length=10, choices=How.choices)
+    ended_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "job"], name="one_fix_pointer_end_per_ad")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} ad {self.job_id}: {self.how}"

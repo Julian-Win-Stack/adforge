@@ -15,8 +15,8 @@ from rest_framework.views import APIView
 
 from chat.models import Session, SharedVideo
 
-from . import post_question, recording, timeline
-from .models import PostAnswer
+from . import fix_pointer, post_question, recording, timeline
+from .models import FixPointerEnd, PostAnswer
 
 
 def _user_agent(request: Request) -> str:
@@ -120,4 +120,28 @@ class PostQuestion(APIView):
             return Response({"detail": "This ad is not asked about."}, status=404)
         except post_question.AlreadyAnswered:
             return Response({"detail": "This ad was already answered."}, status=409)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class FixPointer(APIView):
+    """GET and POST /api/sessions/<id>/fix-pointer/: the chat's finished ads that still show
+    the pointer at Mark a fix (ticket #1807), and ending it for one ad. Staff and other
+    accounts are shown nothing; an ad outside the owner's first batch is not found."""
+
+    def get(self, request: Request, session_id: str) -> Response:
+        session = get_object_or_404(Session, pk=session_id)
+        return Response({"ads": fix_pointer.pointed(request.user, session)})
+
+    def post(self, request: Request, session_id: str) -> Response:
+        session = get_object_or_404(Session, pk=session_id)
+        said = request.data if isinstance(request.data, dict) else {}
+        ad, how = said.get("ad"), said.get("how")
+        if not isinstance(ad, int) or isinstance(ad, bool):
+            raise ValidationError({"ad": "Give the ad's number."})
+        if how not in FixPointerEnd.How.values:
+            raise ValidationError({"how": "Give marked_fix or closed."})
+        try:
+            fix_pointer.end(request.user, session, ad, how)
+        except fix_pointer.NotPointed:
+            return Response({"detail": "This ad shows no pointer."}, status=404)
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -44,6 +44,7 @@ import { PlanCardWriting } from "./PlanCardWriting";
 import { useIdeasWait } from "./ideasWait";
 import type { OwnerWait } from "./ownerWait";
 import { usePostQuestion } from "./postQuestion";
+import { useFixPointer } from "./fixPointer";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { QUESTION_SHOWN, cardArrivalTop, nextFollowing, questionTop } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
@@ -797,6 +798,11 @@ export function Chat({
     ),
     shown: adsOpen && shownAd ? shownAd.ad : null,
   });
+  const fixPointer = useFixPointer({
+    sessionId,
+    asks: !staff && !someoneElses,
+    finished: [...videos.keys()],
+  });
   const panelId = `results-panel-${sessionId ?? "new"}`;
   const notesPanelId = `notes-panel-${sessionId ?? "new"}`;
   /** A small picture of an ad: its first scene as it is in the ad. */
@@ -1182,6 +1188,7 @@ export function Chat({
             earlier={earlierAsk}
             onMarkFix={openMarkFix}
             postQuestion={postQuestion}
+            fixPointer={fixPointer}
           />
         )}
         {notesShown && notesOpen && (

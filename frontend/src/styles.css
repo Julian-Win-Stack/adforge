@@ -4484,6 +4484,72 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--surface-3);
 }
 
+/* The pointer at Mark a fix on a shop owner's first batch of ads (ticket #1807): the button
+   lit in Ember at its own size, and a bubble in the page's flow under the row, its arrow on
+   the button's middle (set by the page as --fix-pointer-arrow). Nothing moves. */
+.results-panel-mark-fix.fix-pointer-lit {
+  padding: 4.5px 12.5px;
+  border: 1.5px solid var(--accent);
+  background: var(--accent-pill);
+  box-shadow: var(--shadow-ember-small);
+}
+
+.fix-pointer {
+  position: relative;
+  margin-top: 4px;
+  padding: 12px 38px 12px 14px;
+  border: 1px solid var(--accent-tint-edge);
+  border-radius: var(--radius-12);
+  background: linear-gradient(0deg, var(--accent-tint), var(--accent-tint)), var(--surface-2);
+}
+
+.fix-pointer::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: var(--fix-pointer-arrow, 50%);
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  transform: rotate(45deg);
+  border: solid var(--accent-tint-edge);
+  border-width: 1px 0 0 1px;
+  background: linear-gradient(0deg, var(--accent-tint), var(--accent-tint)), var(--surface-2);
+}
+
+.fix-pointer-words {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  line-height: 1.45;
+  text-align: left;
+}
+
+.fix-pointer-words strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+.fix-pointer-words b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.fix-pointer-words em {
+  color: var(--accent-text);
+  font-style: normal;
+}
+
+.fix-pointer-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  color: var(--text-3);
+}
+
 .mark-fix-dialog {
   position: fixed;
   inset: 0;
