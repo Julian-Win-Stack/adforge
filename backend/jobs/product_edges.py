@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from django.db import transaction
 from pydantic import BaseModel
 
 from adforge.retry import OutsideServiceDown
@@ -21,6 +20,7 @@ from gateway.types import (
 )
 
 from . import notices
+from .job_locks import PRODUCT_EDGES_LOCK, one_at_a_time
 from .library import LibraryEntry
 from .models import Job
 
@@ -99,14 +99,16 @@ UNKNOWN = Mark((), False, answered=False)
 
 
 def mark(job: Job, item: LibraryEntry) -> Mark:
-    """Keep the first edge verdict with the ad, including an unsure or failed check."""
-    with transaction.atomic():
-        # The Producer already takes this lock when fitting a photo. Take it in the list and
-        # worker paths too, so they cannot both pay to mark the same picture.
-        locked = Job.with_dropped.select_for_update().only("ad_warnings").get(pk=job.pk)
+    """Keep the first edge verdict for the product's picture, including an unsure or failed
+    check, so every ad of the product reads it without asking again."""
+    # Keyed by the picture, not the ad, so the checks of one ad run side by side and never
+    # wait on a step that holds the ad.
+    with one_at_a_time(PRODUCT_EDGES_LOCK, f"{job.product_id}:{item.file}"):
         earlier = (
             ModelCall.objects.filter(
-                job=job, purpose=PURPOSE, images__contains=[{"key": item.file}]
+                job__product_id=job.product_id,
+                purpose=PURPOSE,
+                images__contains=[{"key": item.file}],
             )
             .order_by("-pk")
             .first()
@@ -115,10 +117,11 @@ def mark(job: Job, item: LibraryEntry) -> Mark:
             if earlier.outcome == ModelCall.Outcome.SUCCEEDED and earlier.output is not None:
                 return _mark_from(_Answer.model_validate(earlier.output))
             return UNKNOWN
+        warnings = Job.with_dropped.values_list("ad_warnings", flat=True).get(pk=job.pk)
         if any(
             warning.get("kind") == notices.PRODUCT_EDGES_NOT_MARKED.name
             and warning.get("photo_source") == item.file
-            for warning in locked.ad_warnings
+            for warning in warnings
         ):
             return UNKNOWN
         try:
@@ -141,16 +144,19 @@ def mark(job: Job, item: LibraryEntry) -> Mark:
             UnreadableImage,
             UnusableReply,
         ) as error:
-            notices.post_notice(
-                job,
-                notices.PRODUCT_EDGES_NOT_MARKED,
-                f"Library item {item.number} wasn't checked for whether it shows the whole "
-                f"product ({error}), so it counts as cutting the product off.",
-                Message.Level.PROBLEM,
-                photo_source=item.file,
-            )
-            return UNKNOWN
-        return _mark_from(answer)
+            failed = error
+        else:
+            return _mark_from(answer)
+    # Told after the picture's lock is let go: the notice waits for the ad's row.
+    notices.post_notice(
+        job,
+        notices.PRODUCT_EDGES_NOT_MARKED,
+        f"Library item {item.number} wasn't checked for whether it shows the whole "
+        f"product ({failed}), so it counts as cutting the product off.",
+        Message.Level.PROBLEM,
+        photo_source=item.file,
+    )
+    return UNKNOWN
 
 
 def _mark_from(answer: _Answer) -> Mark:

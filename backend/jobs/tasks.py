@@ -22,7 +22,15 @@ from adforge.retry import OutsideServiceDown
 from chat.models import Message, Session
 from gateway import gateway
 
-from . import branding_browser, clip_judge, notices, owner_video_shrink, page, page_branding
+from . import (
+    branding_browser,
+    clip_judge,
+    notices,
+    owner_video_shrink,
+    page,
+    page_branding,
+    real_pictures,
+)
 from .models import Job, Product
 from .page_source import SavedPageMissing, current_source
 
@@ -261,3 +269,34 @@ def delete_old_sent_pictures() -> tuple[int, int]:
     )
     logger.info("Deleted %d old sent picture copies, %.1f MB.", count, size / 1_000_000)
     return count, size
+
+
+def prepare_real_pictures_later(job: Job) -> None:
+    """Once committed, check the ad's real pictures in the background while the owner reads
+    the plan card, so their answer finds the checks done."""
+    transaction.on_commit(partial(_queue_real_pictures, str(job.pk)), robust=True)
+
+
+def _queue_real_pictures(job_id: str) -> None:
+    try:
+        prepare_real_pictures.apply_async(args=(job_id,), retry=False)
+    except (OperationalError, OSError) as error:
+        logger.warning("Job %s: real-picture checks were not queued (%s)", job_id, error)
+        job = Job.objects.filter(pk=job_id).first()
+        if job is not None:
+            notices.post_notice(
+                job,
+                notices.REAL_PICTURES_NOT_PREPARED,
+                f"The real-picture checks were not queued ({error}). The owner's plan card "
+                "answer makes them before it is saved instead.",
+                Message.Level.PROBLEM,
+            )
+
+
+@shared_task
+def prepare_real_pictures(job_id: str) -> None:
+    job = Job.objects.select_related("product").filter(pk=job_id).first()
+    if job is not None:
+        # Charged to the ad, never to whatever step queued it.
+        with gateway.charged_to(None):
+            real_pictures.prepare(job)

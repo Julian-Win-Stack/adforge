@@ -1,6 +1,10 @@
 """The shop's usable pictures, as the Producer reads them before planning or a fix."""
 
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+
+from django.db import connection
 
 from . import (
     cast,
@@ -20,6 +24,8 @@ from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT
 
 LIST_HEADING = "Real pictures of this product, by library number:"
 MOST_LINES = 40
+# Edge checks made side by side when the plan card is shown or answered.
+CHECKS_AT_ONCE = 8
 PLAN_GUIDANCE_VERSION = 2
 IN_USE = "In use"
 PRODUCT_ALONE = "Product alone"
@@ -62,6 +68,34 @@ def real_width(job: Job, item: LibraryEntry) -> float | None:
     if measurement is None:
         return None
     return measurement.measured_width / measurement.enlargement
+
+
+def prepare(job: Job) -> None:
+    """Make the list's model checks now, for every real picture of every option and several
+    at once, so a later list inside a held transaction (the owner's plan card answer) only
+    reads saved answers."""
+    items = real_pictures(job)
+    if frame_words.look_at_photos(job, items):
+        items = real_pictures(job)
+    if connection.in_atomic_block:
+        # Another connection can't see this transaction's rows.
+        for item in items:
+            _prepare_one(job, item)
+        return
+    with ThreadPoolExecutor(max_workers=CHECKS_AT_ONCE) as pool:
+        list(pool.map(partial(_prepare_in_thread, job), items))
+
+
+def _prepare_in_thread(job: Job, item: LibraryEntry) -> None:
+    try:
+        _prepare_one(job, item)
+    finally:
+        connection.close()
+
+
+def _prepare_one(job: Job, item: LibraryEntry) -> None:
+    product_edges.mark(job, item)
+    photo_polish.product_pixels(job, item)
 
 
 def list_for(job: Job) -> str:
