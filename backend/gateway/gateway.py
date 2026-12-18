@@ -379,12 +379,14 @@ def take_turn(
         if on_reasoning_dropped is not None:
             on_reasoning_dropped()
 
-    measure_cache = purpose == "produce"
     model = (
-        producer_model(session, pin=True) if measure_cache else catalog.MODEL_FOR_PURPOSE[purpose]
+        producer_model(session, pin=True)
+        if purpose == "produce"
+        else catalog.MODEL_FOR_PURPOSE[purpose]
     )
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"
+    measure_cache = purpose == "produce" and (uses_file_ids or model.startswith("gpt-"))
     request = TurnRequest(
         purpose=purpose,
         model=model,
