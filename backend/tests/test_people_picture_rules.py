@@ -9,9 +9,12 @@ from jobs import picture_rules
 
 def people_scenes_in(answer: str) -> list[int]:
     _, closing = picture_rules.split_picture_answer(answer)
-    if not closing.startswith(picture_rules.BEFORE_PICTURES_PREFIX):
+    people = closing.partition("\n\n")[0]
+    if not people.startswith(picture_rules.BEFORE_PICTURES_PREFIX) or not people.endswith(
+        picture_rules.PEOPLE_BEFORE_PICTURES
+    ):
         return []
-    scenes = closing.partition("\n\n")[0].removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
+    scenes = people.removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
     return [int(number) for number in re.findall(r"\d+", scenes)]
 
 
@@ -56,6 +59,8 @@ def test_later_plan_guidance_keeps_both_closings_below_tool_advice() -> None:
     answer = f"Plan saved.\n\n{people}\n\n{pictures}"
 
     assert picture_rules.split_picture_answer(answer) == ("Plan saved.", f"{people}\n\n{pictures}")
+    assert people_scenes_in(answer) == [1]
+    assert people_scenes_in(f"Plan saved.\n\n{pictures}") == []
     assert picture_rules.with_picture_answer_detail(answer, "Plan advice.") == (
         f"Plan saved.\nPlan advice.\n\n{people}\n\n{pictures}"
     )
