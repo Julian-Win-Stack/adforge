@@ -2,6 +2,7 @@
 
 import io
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -232,3 +233,42 @@ def test_sharpest_still_uses_the_full_size_frame_and_its_second(
     with Image.open(io.BytesIO(still)) as frame:
         assert frame.size == (64, 64)
     assert product_videos.frame_sharpness(still) > 1000
+
+
+def test_partially_refused_video_pulls_only_exact_accepted_sample_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    video = ProductVideo(source_url="https://shop.example/video.mp4", duration=2)
+    label = PictureLabel(kind="side", side="front", colour="green", alone="yes", label="A mug.")
+    watched = watcher.WatcherAnswer.model_validate(
+        {
+            "shows_this_product": True,
+            "moments": [
+                {"start": 0, "end": 1, "happens": "The lid opens.", "on_screen": "The mug."},
+                {"start": 1, "end": 2, "happens": "The lid closes.", "on_screen": "The mug."},
+            ],
+            "colour": "green",
+            "look_frames": [{**label.model_dump(), "second": 0.6}],
+        }
+    )
+    asked: list[float] = []
+    still = _stills(1)[0]
+
+    def exact(_: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
+        asked.extend(seconds)
+        return [still] * len(seconds)
+
+    monkeypatch.setattr(watcher, "frames_of", exact)
+    monkeypatch.setattr(
+        watcher, "sharpest_frames_of", lambda *_: pytest.fail("Looked outside accepted samples")
+    )
+
+    candidates = watcher._candidate_frames(
+        video,
+        watched,
+        watcher._Watched(watched, None, None, look_pictures=[still], safe_seconds=(0.2, 0.8)),
+        is_page=True,
+    )
+
+    assert asked and set(asked) == {0.2, 0.8}
+    assert [at for at, _, _ in candidates] == [0.8]
