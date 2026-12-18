@@ -665,6 +665,34 @@ def test_a_redo_of_a_shot_saved_before_the_box_draws_in_one_call(
     assert form(picture)["bare_first"]["on_product"] == ""
 
 
+@pytest.mark.usefixtures("six_scenes")
+def test_restarting_an_old_product_shot_call_keeps_its_saved_source_choice(
+    fake_model: FakeModel, steps: HeldSteps
+) -> None:
+    job = Job.objects.get()
+    job.scenes.filter(number=1).update(photo_this_way="2")
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+    _, arguments = shots(shots=[shot(1, photo_this_way=1)])
+    assert job.session is not None
+    call = ToolCall.objects.create(
+        session=job.session,
+        job=job,
+        agent="producer",
+        tool="draw_product_shots",
+        call_id="pre-draw-around-call",
+        arguments=arguments,
+        form_version=product_shots.SAME_PICTURE_REASON_FORM_VERSION,
+    )
+    product_shots.DrawProductShots.model_validate(arguments, context={"restarted": True}).run(call)
+    steps.run_held()
+
+    [ordinary] = handoffs(product_shots.SHOT_PURPOSE)
+    assert ordinary["details"]["start_from"] == 1
+    assert not handoffs("draw_around_real_photo")
+
+
 # --- Call 2 refused, or picked up after a restart ----------------------------------------------
 
 
