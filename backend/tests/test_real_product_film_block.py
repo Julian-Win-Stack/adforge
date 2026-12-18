@@ -14,7 +14,7 @@ from agents.scene_agent import picture_check, small_in_frame
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import key_moment, notices, product_look
-from jobs.models import Job, ProducedItem, Product, SceneStep
+from jobs.models import Job, ProducedItem, Product
 from jobs.tiny_product import VIDEO_FACT
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
@@ -36,13 +36,16 @@ FOUND = {"box": {"left": 0.3, "top": 0.3, "right": 0.7, "bottom": 0.7}}
 NOT_FOUND = {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
 
 
-def test_the_fact_is_word_for_word() -> None:
-    assert FACT == (
-        "This picture holds the shop's real product. The video model redraws the product's "
-        "small parts within a second unless the clip's last frame is pinned to a close picture "
-        "made from the real product, so film it pinned: with end_picture, or with "
-        "show_close_frame, its close_frame and a push in, the action kept small."
-    )
+def test_the_fact_names_the_fixed_last_frame_and_the_four_facts() -> None:
+    # Prototype fix 7: advice with its reasons, no refusal.
+    for words in (
+        "fixed last frame",
+        "2 to 4 seconds",
+        "facing the same way",
+        "in front of it",
+        "large in the frame",
+    ):
+        assert words in FACT
 
 
 def test_the_ruling_the_producer_reads_leaves_out_the_real_product_mark() -> None:
@@ -130,17 +133,12 @@ def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     assert '"real_product"' not in answer and "product_height_px" not in answer
     assert VIDEO_FACT not in answer
 
-    refused = filmed(producer, move="action")
-
-    assert refused.startswith("Refused")
-    assert small_in_frame.REAL_PRODUCT_REFUSAL in refused
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
-    assert fake_model.broll_clips_asked == []
-    [(_, text)] = blocks()
-    assert f"Chat {session_id}, scene 1:" in text
-    assert "holds the shop's real product" in text
-    assert f"768 of 1920 px tall in starting picture {made.pk}" in text
-    assert "move action" in text
+    print(f"\nPICTURE ANSWER ({fit['method']}):", answer)
+    started = filmed(producer, move="action")
+    print("ACTION, NO END PICTURE:", started)
+    # Prototype fix 7: told, not refused.
+    assert started.startswith("Started filming")
+    assert not blocks()
 
 
 def test_the_finder_is_asked_with_the_shop_photo_as_its_reference(
@@ -222,11 +220,7 @@ def test_a_cut_off_crop_is_told_not_refused_and_a_move_past_its_edge_is_counted(
     assert (made.sent or {})["form"][small_in_frame.CUT_EDGES] == ["top", "left"]
     assert small_in_frame.cut_film_fact(made.ruling) in answer
     assert "top and left edges" in answer
-    # An unpinned action clip is still refused by the real-product rule, not the cut rule.
-    action = filmed(producer, move="action")
-    print("ACTION, NO END:", action)
-    assert small_in_frame.REAL_PRODUCT_REFUSAL in action
-
+    # An action clip with no end picture from a cut photo: see the extend case above.
     fake_model.draws("make_end_picture", lambda *_: picture(1080, 1920, (90, 110, 130)))
     producer.told("Make the end picture.", end_picture(), "Started.")
     producer.steps.run_next()
@@ -267,7 +261,7 @@ def test_an_archived_clip_replay_is_filmed(
     assert not blocks()
 
 
-def test_a_tiny_real_product_small_in_the_frame_gets_the_real_product_fact_not_the_tiny_line(
+def test_a_tiny_real_product_small_in_the_frame_is_told_both_and_still_refused(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -281,10 +275,12 @@ def test_a_tiny_real_product_small_in_the_frame_gets_the_real_product_fact_not_t
     if producer.steps.held:
         producer.steps.run_next()
     answer = recent_results(fake_model)[-1].text
+    print("\nTINY PICTURE ANSWER:", answer)
     assert answer.count(FACT) == 1
-    assert small_in_frame.HOW_TO_PIN not in answer and VIDEO_FACT not in answer
+    assert small_in_frame.HOW_TO_PIN in answer and VIDEO_FACT in answer
 
     refused = filmed(producer, move="action")
-    assert refused.startswith("Refused") and FACT in refused
-    assert VIDEO_FACT not in refused
+    print("TINY ACTION, NO END:", refused)
+    # The tiny-product refusal stays exactly as it is (h3-limits section 26).
+    assert refused.startswith("Refused") and VIDEO_FACT in refused
     assert len(blocks()) == 1

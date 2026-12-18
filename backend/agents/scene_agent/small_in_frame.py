@@ -34,14 +34,20 @@ HOW_TO_PIN = (
 
 # Measured on the real-product prototype (spec #1640 part 9): unpinned clips from a starting
 # picture holding the shop's real product kept it in 0 of 2; clips pinned to a close last frame
-# made from it kept it in 6 of 6, then 8 of 10. Word for word from the spec.
+# made from it kept it in 6 of 6, then 8 of 10. Prototype fix 7 (Julian, Dec 18): told, not
+# refused; the four facts for a shot that can't end on a fixed picture are advice.
 REAL_PRODUCT_FILM_FACT = (
-    "This picture holds the shop's real product. The video model redraws the product's small "
-    "parts within a second unless the clip's last frame is pinned to a close picture made from "
-    "the real product, so film it pinned: with end_picture, or with show_close_frame, its "
-    "close_frame and a push in, the action kept small."
+    "This picture holds the shop's real product. The video model redraws a product's small "
+    "parts within about a second, and a fixed last frame made from the real product holds them "
+    "best, so when the shot allows it (a zoom in or out, a slide, a small movement), end on "
+    "one: end_picture, or show_close_frame with its close_frame and a push in. When the shot "
+    "can't end on a fixed picture (a worn product turning with the body, a big or fast action, "
+    "a talking shot), four things help the product last: a short clip, 2 to 4 seconds, because "
+    "the redraw grows with every second; the product keeps facing the same way, because a side "
+    "the picture doesn't show is made up; nothing passes in front of it, because what comes "
+    "back after being covered is redrawn; and the product large in the frame, because the "
+    "fewer pixels a part has, the sooner it is redrawn."
 )
-REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
 CUT_EDGES = product_edges.CUT_EDGES
 CUT_FILM_FACT = (
     "This picture is a real picture that cuts the product off at the {edges}. The video model "
@@ -166,16 +172,16 @@ def cut_film_fact(ruling: Mapping[str, object] | None) -> str:
 
 
 def line(job: Job, ruling: dict[str, object] | None) -> str:
-    """What the starting picture's answer adds when it holds the shop's real product, else when
-    its tiny product is small in the frame."""
-    if cut_off(ruling):
-        return f" {cut_film_fact(ruling)} {REAL_PRODUCT_FILM_FACT}"
-    if holds_real_product(ruling):
-        return f" {REAL_PRODUCT_FILM_FACT}"
+    """What the starting picture's answer adds when it holds the shop's real product (and, when
+    its tiny product is also small in the frame, the tiny fact, whose refusal still applies),
+    else when its tiny product is small in the frame."""
     small = of_tiny(job, ruling)
-    if small is None:
-        return ""
-    return f" {small.told()} {VIDEO_FACT} {HOW_TO_PIN}"
+    tiny = "" if small is None else f" {small.told()} {VIDEO_FACT} {HOW_TO_PIN}"
+    if cut_off(ruling):
+        return f" {cut_film_fact(ruling)} {REAL_PRODUCT_FILM_FACT}{tiny}"
+    if holds_real_product(ruling):
+        return f" {REAL_PRODUCT_FILM_FACT}{tiny}"
+    return tiny
 
 
 def refusal(small: Small) -> str:
