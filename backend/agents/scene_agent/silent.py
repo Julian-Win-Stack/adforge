@@ -26,6 +26,7 @@ from jobs import (
     draw_around,
     frame_words,
     library,
+    new_place,
     notices,
     photo_quality,
     real_photo,
@@ -419,20 +420,24 @@ class PhotoFit(BaseModel):
         """The plain photo's real product in the place and light the call writes."""
         scene = step.scene
         number = original.number
-        laid = self.laid(original, scene.job)
+        source = self._new_place_source(step, original)
+        laid = self.laid(source, scene.job)
         try:
             if laid is None:
                 raise real_photo.PixelsNotPasted("the photo file could not be opened")
             return new_place_photo.make(
                 call,
                 window,
-                original,
+                source,
                 self.place(scene.product_setting),
                 laid,
                 asked_sharpen=self.sharpen,
                 step=step,
                 in_scene=self.real_product_in_scene,
                 match_scenes=self.match_scenes if self.real_product_in_scene else [],
+                source_changes=(ERASED_FOR_SHOT.format(number=number),)
+                if source.file != original.file
+                else (),
             )
         except real_photo.PixelsNotPasted as error:
             raise PhotoFitRefused(
@@ -444,6 +449,48 @@ class PhotoFit(BaseModel):
         if person and any(member.name == person for member in cast.members(job)):
             return cast.portrait(job, person)
         return None
+
+    def _new_place_source(
+        self, step: SceneStep, original: library.LibraryEntry
+    ) -> library.LibraryEntry:
+        if not isinstance(original.source, library.LookFrame) or original.words is None:
+            return original
+        earlier = recover_picture(step, new_place.PURPOSE)
+        if earlier is not None and earlier.output:
+            details = earlier.handoff.get("details", {})
+            source = details.get("source_photo") or original.file
+            return original.model_copy(update={"file": source})
+
+        scene = step.scene
+        crop: real_photo.Box | None = None
+        if len(step.pictures_sent) > 1:
+            saved = step.pictures_sent[1]
+            source = str(saved["file"])
+            left, top, right, bottom = saved["box"]
+            crop = (left, top, right, bottom)
+        else:
+            source = new_place_photo.library_file(scene.job, original.number, original.file)
+        native = original.model_copy(update={"file": source})
+        if source != original.file and crop is None:
+            # A call saved before the crop coordinates were recorded can recover the
+            # same crop using the existing, cached product finder result.
+            _, crop = new_place_photo.in_scene_entry(scene.job, native)
+        used = None
+        if crop is not None:
+            width, height = real_photo.opened(native.file).size
+            left, top, right, bottom = crop
+            used = (
+                100 * left / width,
+                100 * top / height,
+                100 * right / width,
+                100 * bottom / height,
+            )
+        cleaned = self._words_ready(scene, native, used)
+        if cleaned == native.file:
+            return original
+        if crop is not None:
+            return new_place_photo.reapply_crop(original, cleaned, crop)
+        return original.model_copy(update={"file": cleaned})
 
     def _drawn_around(
         self,

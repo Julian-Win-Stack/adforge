@@ -24,7 +24,7 @@ from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Shown, ToolUse
-from jobs import library, new_place, notices, sharpen
+from jobs import frame_words, library, new_place, notices, sharpen
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem
 
@@ -136,18 +136,48 @@ def opened(key: str) -> np.ndarray:
         return np.asarray(picture.convert("RGB"))
 
 
-def test_a_plain_photo_starts_the_scene_with_its_real_product_in_the_written_place(
+def test_a_plain_frame_starts_the_scene_with_its_real_product_in_the_written_place(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
 
-    told = used(producer, place_and_light=PLACE)
+    frame = Job.objects.get().product.library.get(number=2)
+    frame.source = library.LookFrame(video=1, second=2).model_dump(mode="json")
+    frame.words = library.FrameWords(
+        blocks=[library.WordBlock(left=20, top=90, right=80, bottom=95, on_product=False)]
+    ).model_dump(mode="json")
+    frame.save(update_fields=["source", "words"])
+    fake_model.draws(frame_words.ERASE_PURPOSE, lambda _: plain_photo())
+    fake_model.respond(
+        frame_words.ERASE_CHECK_PURPOSE,
+        {
+            "stills": [
+                {
+                    "still": 1,
+                    "overlays": [],
+                    "split_screen": False,
+                    "product_seen": "clear",
+                    "product_width": 70,
+                }
+            ]
+        },
+    )
+
+    told = used(producer, method="crop", place_and_light=PLACE)
     # A paid picture: it is made in the background.
     assert told.startswith("Started fitting")
     assert len(producer.steps.held) == 1
     producer.steps.run_next()
 
+    (erase,) = handoffs(frame_words.ERASE_PURPOSE)
     (drawing,) = handoffs(new_place.PURPOSE)
+    assert erase["pictures"] == [frame.file]
+    frame.refresh_from_db()
+    prepared = library.entry(frame).words
+    assert prepared is not None and prepared.erased
+    assert drawing["details"]["source_photo"] == prepared.erased
+    check = ModelCall.objects.get(purpose="check_scene_picture")
+    assert any(image["key"] == prepared.erased for image in check.images)
     assert drawing["prompt"].endswith(PLACE)
     assert not handoffs("extend_real_photo")
     [start] = recent_results(fake_model)[-1].pictures

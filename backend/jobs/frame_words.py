@@ -9,14 +9,21 @@ from itertools import batched
 
 from PIL import Image as PILImage
 from PIL import ImageChops, ImageFilter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model, edit_picture
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, Handoff, Image, ModelRequestFailed, UnusableReply
+from gateway.types import (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    Handoff,
+    Image,
+    ModelRequestFailed,
+    UnusableReply,
+)
 
 from . import notices
 from .job_locks import ERASE_FRAME_WORDS_LOCK, one_at_a_time
@@ -25,6 +32,7 @@ from .models import Job
 
 logger = logging.getLogger(__name__)
 PURPOSE = "find_frame_words"
+ERASE_CHECK_PURPOSE = "check_erased_frame_words"
 MOST_STILLS = 8
 SHOWN_SIDE = 768
 CANDIDATE_STEP = 0.5
@@ -95,7 +103,7 @@ def _percent(value: float) -> float:
     return min(100.0, max(0.0, value))
 
 
-def _preview(job: Job, picture: bytes) -> str:
+def _preview(job: Job, picture: bytes, *, shared: bool = False) -> str:
     fingerprint = hashlib.sha256(picture).hexdigest()
 
     def make() -> bytes:
@@ -106,9 +114,8 @@ def _preview(job: Job, picture: bytes) -> str:
         small.save(data, format="JPEG", quality=88)
         return data.getvalue()
 
-    return file_store.save_once(
-        f"jobs/{job.pk}/frame-words/{fingerprint}.jpg", make, whole=file_store.whole_picture
-    )
+    folder = "frame-words/erase-checks" if shared else f"jobs/{job.pk}/frame-words"
+    return file_store.save_once(f"{folder}/{fingerprint}.jpg", make, whole=file_store.whole_picture)
 
 
 def _look(job: Job, keys: Sequence[str]) -> list[FrameWords]:
@@ -337,11 +344,7 @@ def ready_file(job: Job, item: LibraryEntry, used_box: Box | None) -> str:
         try:
             drawn = _drawn(job, item, words.blocks)
             erased = _mixed_file(item, drawn, words.blocks)
-            (seen,) = find(job, [file_store.read(erased)])
-            if seen.unchecked:
-                raise WordsRemain("the second look could not confirm that its words were gone")
-            if seen.blocks:
-                raise WordsRemain(f"words were still there after the erase ({_where(seen.blocks)})")
+            _verify_erase(job, erased)
         except BlockedBySafetyFilter as error:
             reason = "the picture model's filter refused to erase its burned-in words"
             _mark_left(job, item, words, reason)
@@ -389,7 +392,62 @@ def _drawn(job: Job, item: LibraryEntry, blocks: Sequence[WordBlock]) -> str:
         prompt=ERASE_PROMPT.format(what="a frame of a video", texts=texts),
         pictures=[item.file],
         keep_shape=True,
+        retry_on_safety_filter=False,
     )
+
+
+def _verify_erase(job: Job, erased: str) -> None:
+    """Check the result once across all ads that share this product's library."""
+    key = _preview(job, file_store.read(erased), shared=True)
+    shown = Image("Still 1", key)
+    checks = ModelCall.objects.filter(
+        job__product_id=job.product_id,
+        purpose=ERASE_CHECK_PURPOSE,
+        images=[{"label": shown.label, "key": shown.key}],
+    )
+    prior = checks.order_by("created_at", "pk").first()
+    unconfirmed = "the second look could not confirm that its words were gone"
+    filter_refusal = f"{unconfirmed} because the vision model's filter refused it"
+    if prior is None:
+        try:
+            answer = call_model(
+                job=job,
+                purpose=ERASE_CHECK_PURPOSE,
+                instructions=INSTRUCTIONS,
+                handoff=_Handoff(
+                    product_name=job.product.product_name or "the product the page sells",
+                    stills=1,
+                ),
+                output=_Answer,
+                images=[shown],
+                single_attempt=True,
+                retry_on_safety_filter=False,
+                save_intent=True,
+            )
+        except BlockedBySafetyFilter as error:
+            raise WordsRemain(filter_refusal) from error
+        except (
+            AnswerTookTooLong,
+            OutsideServiceDown,
+            UnreadableImage,
+            ModelRequestFailed,
+            UnusableReply,
+        ) as error:
+            raise WordsRemain(unconfirmed) from error
+    elif prior.outcome == ModelCall.Outcome.SUCCEEDED and prior.output is not None:
+        try:
+            answer = _Answer.model_validate(prior.output)
+        except ValidationError as error:
+            raise WordsRemain(unconfirmed) from error
+    elif prior.error.startswith(f"{BlockedBySafetyFilter.__name__}:"):
+        raise WordsRemain(filter_refusal)
+    else:
+        raise WordsRemain("the earlier caption check could not be confirmed")
+    if len(answer.stills) != 1 or answer.stills[0].still != 1:
+        raise WordsRemain(unconfirmed)
+    if overlays := answer.stills[0].overlays:
+        left = _where([overlay.to_block() for overlay in overlays])
+        raise WordsRemain(f"words were still there after the erase ({left})")
 
 
 def _mixed_file(item: LibraryEntry, drawn: str, blocks: Sequence[WordBlock]) -> str:

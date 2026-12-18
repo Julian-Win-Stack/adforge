@@ -144,7 +144,9 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    frame is extended or drawn around, the picture model erases the captions and only the
    caption boxes' pixels are replaced. A second look checks the erase, and the same cleaned
    file is used again. A crop that already leaves the words out uses the frame as it is.
-   A frame whose words could not be cleaned can still guide a drawing.
+   Before putting a frame's product in a new place, code checks the caption boxes against
+   the full frame or the source area of its product crop, then cuts from the cleaned frame
+   when those areas overlap. A frame whose words could not be cleaned can still guide a drawing.
    When the fitted frame holds fewer of the photo's own pixels
    across than the clip is wide (768), the fit is made in the background from a copy enlarged
    twice by a sharpening model (Real-ESRGAN x2plus, BSD 3-Clause) and the answer says sharpening

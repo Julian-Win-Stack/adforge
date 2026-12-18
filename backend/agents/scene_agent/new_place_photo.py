@@ -13,6 +13,7 @@ it, and code pastes the photo's own pixels of the product's solid body back over
 copy.
 """
 
+import hashlib
 import io
 import logging
 from collections.abc import Callable
@@ -192,15 +193,18 @@ def in_scene_photo(original: library.LibraryEntry, scene: Scene) -> bool:
         return False
 
 
-def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryEntry:
+def in_scene_entry(
+    job: Job, original: library.LibraryEntry
+) -> tuple[library.LibraryEntry, real_photo.Box | None]:
     """For real_product_in_scene: a photo where the product is worn or held becomes a cut of
     the photo around the product's main part (found by the finder, paid once per photo): a
     square CROP_AROUND times its longer side, clamped per side to the photo, so the cut always
     keeps the whole part. Its box is remembered so the cut-out is made only around it: no skin,
     finger or cloth comes along. A photo of the product alone, one already cut, or one whose
-    main part isn't found is returned as it is."""
+    main part isn't found is returned as it is. Also return any crop in the original's
+    coordinates, so a worker can re-cut a cleaned video frame at the same position."""
     if original.alone == "yes" or product_cut_out.saved_box(original.file) is not None:
-        return original
+        return original, None
     try:
         found = product_guides.find_main_part(job, original.file, original.number)
     except Exception as error:
@@ -211,9 +215,9 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
             f"Finding the product in library photo {original.number} to cut a worn or held "
             f"photo around it failed, so the whole photo was used ({error}).",
         )
-        return original
+        return original, None
     if found is None:
-        return original
+        return original, None
     picture = product_guides.open_picture(original.file)
     width, height = picture.size
     x0, y0, x1, y1 = product_cut_out.cut_around(
@@ -232,6 +236,21 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
             (found.bottom * height - y0) / cut_h,
         ),
     )
+    return original.model_copy(update={"file": key}), (x0, y0, x1, y1)
+
+
+def reapply_crop(
+    original: library.LibraryEntry, clean_frame: str, crop: real_photo.Box
+) -> library.LibraryEntry:
+    """Take the recorded product crop from its cleaned native frame."""
+    stamp = hashlib.sha256(f"{clean_frame}:{crop}".encode()).hexdigest()
+    cropped = product_guides.open_picture(clean_frame).crop(crop)
+    key = real_photo.save_picture(
+        cropped, "captioned-cut.png", checkpoint_key=f"in-scene/cleaned-{stamp}.png"
+    )
+    if (box := product_cut_out.saved_box(original.file)) is not None:
+        if product_cut_out.saved_box(key) is None:
+            product_cut_out.remember_box(key, box)
     return original.model_copy(update={"file": key})
 
 
@@ -518,6 +537,7 @@ def _drawn(
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
             checkpoint_key=f"new-place-step-{step.pk}.png",
+            source_photo=original.file if isinstance(original.source, library.LookFrame) else None,
         )
     except BlockedBySafetyFilter as error:
         notices.post_refused_by_the_filter(
@@ -549,6 +569,7 @@ def make(
     step: SceneStep,
     in_scene: bool = False,
     match_scenes: list[int] | None = None,
+    source_changes: tuple[str, ...] = (),
 ) -> ProducedItem:
     """The starting picture: the shop photo (or its sharpened copy) in the drawn place and
     light (the whole scene, people too, when the real product is `in_scene`), checked beside
@@ -578,7 +599,9 @@ def make(
                     scene=scene.number,
                 )
         made = _drawn(call, step, original, photo, place_and_light, laid, in_scene, matching)
-    told = [sharpen.PLAIN_SHARPENED if plain else sharpen.SHARPENED] if sharpened else []
+    told = list(source_changes)
+    if sharpened:
+        told.append(sharpen.PLAIN_SHARPENED if plain else sharpen.SHARPENED)
     if made.lined_up and made.note:
         told.append(
             f"In this picture {made.note}, where the photo's pixels differed widely from it."
