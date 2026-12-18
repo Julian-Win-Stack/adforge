@@ -105,7 +105,8 @@ logger = logging.getLogger(__name__)
 
 _override: object | None = None
 _CLAUDE_CACHE_WARM_SECONDS = 270
-_CLAUDE_CACHE_MIN_READ_SHARE = 0.9
+_GPT_CACHE_WARM_SECONDS = 25 * 60
+_CACHE_MIN_READ_SHARE = 0.9
 
 # The tool call whose work is running now. Every model call made meanwhile is recorded
 # against it, so a tool call's cost is the sum of its model calls.
@@ -318,6 +319,34 @@ def charged_to(tool_call: ToolCall | None, *, save_picture_intent: bool = False)
         _running_tool.reset(token)
 
 
+def producer_model(session: Session, *, pin: bool = False) -> str:
+    """Resolve the chat's Producer model. Only a Producer turn pins it for later turns."""
+    if session.producer_model:
+        return session.producer_model
+    chat = type(session).objects.filter(pk=session.pk)
+    if pinned := chat.values_list("producer_model", flat=True).get():
+        session.producer_model = pinned
+        return pinned
+    first_model = (
+        ModelCall.objects.filter(session=session, purpose="produce")
+        .values_list("model", flat=True)
+        .first()
+    )
+    if first_model is None:
+        model: str = settings.PRODUCER_MODEL
+    elif first_model in catalog.PRODUCER_MODELS:
+        model = first_model
+    else:
+        # Older chats have calls from before the global switch to Opus. Keep them on Opus.
+        model = catalog.PRODUCER_MODEL
+    if pin:
+        # Two workers using different box settings must agree if both try to start the chat.
+        if not chat.filter(producer_model="").update(producer_model=model):
+            model = chat.values_list("producer_model", flat=True).get()
+        session.producer_model = model
+    return model
+
+
 def take_turn(
     *,
     session: Session,
@@ -350,9 +379,14 @@ def take_turn(
         if on_reasoning_dropped is not None:
             on_reasoning_dropped()
 
-    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    model = (
+        producer_model(session, pin=True)
+        if purpose == "produce"
+        else catalog.MODEL_FOR_PURPOSE[purpose]
+    )
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"
+    measure_cache = purpose == "produce" and (uses_file_ids or model.startswith("gpt-"))
     request = TurnRequest(
         purpose=purpose,
         model=model,
@@ -378,10 +412,11 @@ def take_turn(
     )
     if answered is not None:
         return _turn_from(answered)
-    measure_cache = purpose == "produce" and provider.name == "anthropic"
     previous = None
     if measure_cache:
         turns = ModelCall.objects.filter(session=session, purpose=purpose)
+        if not uses_file_ids:
+            turns = turns.filter(outcome=ModelCall.Outcome.SUCCEEDED)
         previous = turns.last()
         if previous is not None:
             # A worker can stop before the provider returns a usable cache boundary.
@@ -464,6 +499,8 @@ def take_turn(
         images,
         session=session,
         told=told,
+        save_intent=measure_cache,
+        on_recorded=measure if measure_cache else None,
     )
 
 
@@ -644,7 +681,7 @@ def summarize_producer(
 ) -> dict[str, Any]:
     """Ask Claude to summarize the old part of a Producer conversation and record the bill."""
     purpose = "summarize_producer"
-    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    model = producer_model(session)
     handoff, shown = _turn_input(conversation, tools)
     request = TurnRequest(
         purpose,
@@ -709,6 +746,8 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
 
     read = call.cache_read_input_tokens
     elapsed = (call.created_at - previous.created_at).total_seconds() if previous else None
+    claude = call.model.startswith("claude-")
+    warm_seconds = _CLAUDE_CACHE_WARM_SECONDS if claude else _GPT_CACHE_WARM_SECONDS
     logger.info(
         "Producer call %s cache: fresh=%s read=%s written=%s share_read=%s "
         "seconds_since_previous=%s",
@@ -722,8 +761,11 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
     if (
         previous is None
         or elapsed is None
-        or not 0 <= elapsed < _CLAUDE_CACHE_WARM_SECONDS
+        or not 0 <= elapsed < warm_seconds
         or read is None
+        or previous.provider != call.provider
+        # A GPT attempt can be billed and refused before the other service answers the turn.
+        or (not claude and call.outcome != ModelCall.Outcome.SUCCEEDED)
         or ProducerSummary.objects.filter(
             session=session,
             saved_at__gt=previous.created_at,
@@ -742,11 +784,11 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
     if previous_read is None or previous_written is None:
         return
     previous_cached = previous_read + previous_written
-    if read < _CLAUDE_CACHE_MIN_READ_SHARE * previous_cached:
+    if read < _CACHE_MIN_READ_SHARE * previous_cached:
         notices.record(
             session,
-            notices.CLAUDE_CACHE_MISS,
-            f"Claude read {read} cached input tokens on call {call.pk}; "
+            notices.CLAUDE_CACHE_MISS if claude else notices.GPT_CACHE_MISS,
+            f"{'Claude' if claude else 'GPT'} read {read} cached input tokens on call {call.pk}; "
             f"the previous call {previous.pk} read or wrote {previous_cached}.",
             Message.Level.PROBLEM,
         )
@@ -1672,6 +1714,8 @@ def _text_recorded[Result](
     told: _Told,
     single_attempt: bool = False,
     retry_on_safety_filter: bool = True,
+    save_intent: bool = False,
+    on_recorded: Callable[[ModelCall], None] | None = None,
 ) -> Result:
     """Record a text attempt, sending an Azure safety refusal once to OpenAI unchanged.
 
@@ -1703,6 +1747,8 @@ def _text_recorded[Result](
             told=told,
             remake=not single_attempt and retry_on_safety_filter and (direct or not on_azure),
             retry=not single_attempt,
+            save_intent=save_intent,
+            on_recorded=on_recorded,
         )
 
     if on_openai:
@@ -1892,6 +1938,21 @@ def _recorded[Result](
                         failed_output = {
                             "output": {"thinking_mismatches": error.thinking_mismatches}
                         }
+                elif (
+                    isinstance(error, BlockedBySafetyFilter)
+                    and billed is not None
+                    and purpose in {"produce", "summarize_producer"}
+                    and model.startswith("gpt-")
+                ):
+                    cost = catalog.cost_usd(
+                        model,
+                        *billed,
+                        cached_tokens=error.cached_tokens,
+                        cache_write_tokens=error.cache_write_tokens,
+                    )
+                    usage = _producer_usage(
+                        purpose, billed[0], error.cached_tokens, error.cache_write_tokens, ""
+                    )
                 else:
                     cost = catalog.cost_usd(model, *billed) if billed else None
                 if isinstance(error, MusicRequestFailed) and error.billable_units is not None:

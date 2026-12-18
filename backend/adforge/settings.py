@@ -7,6 +7,9 @@ import dj_database_url
 import django_stubs_ext
 from celery.schedules import crontab
 
+from gateway.catalog import PRODUCER_MODEL as DEFAULT_PRODUCER_MODEL
+from gateway.catalog import PRODUCER_MODELS
+
 # Lets admin and other Django classes take type parameters at runtime, for mypy.
 django_stubs_ext.monkeypatch()
 
@@ -236,6 +239,17 @@ CUT_OUT_WEIGHTS = os.environ.get("CUT_OUT_WEIGHTS", "/opt/models/birefnet-genera
 
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0
+
+
+def producer_model_from_env(environ: Mapping[str, str]) -> str:
+    model = environ.get("PRODUCER_MODEL", DEFAULT_PRODUCER_MODEL)
+    if model not in PRODUCER_MODELS:
+        accepted = ", ".join(PRODUCER_MODELS)
+        raise ValueError(f"Unknown PRODUCER_MODEL {model!r}. Choose one of: {accepted}.")
+    return model
+
+
+PRODUCER_MODEL = producer_model_from_env(os.environ)
 PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECONDS", "240"))
 PRODUCER_SUMMARY_MIN_INPUT_TOKENS = int(
     os.environ.get("PRODUCER_SUMMARY_MIN_INPUT_TOKENS", "200000")

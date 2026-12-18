@@ -15,7 +15,7 @@ from django.utils import timezone
 from chat import messages
 from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
-from gateway.gateway import summarize_producer
+from gateway.gateway import producer_model, summarize_producer
 from gateway.models import ModelCall
 from gateway.types import Happened, Image, Said, Shown, Summary, ToolUse, Turn
 from jobs import notices
@@ -99,6 +99,8 @@ def before_turn(
         # A worker may have paid for this same turn before it stopped. Reuse the answer
         # before changing its conversation and having to pay for it again.
         return PreparedTurn(rendered, replayed=paid, made_room=made_room)
+    if not producer_model(session).startswith("claude-"):
+        return PreparedTurn(rendered, made_room=made_room)
 
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
@@ -224,6 +226,8 @@ def report_remaining_input(session: Session, gathered_at: datetime) -> None:
 
 def schedule_after_delivery(session: Session) -> None:
     """Queue the check when a Producer run has ended, tying it to that run's final turn."""
+    if not producer_model(session).startswith("claude-"):
+        return
     last = _last_turn(str(session.pk))
     if last is None:
         return
@@ -250,6 +254,8 @@ def summarize_when_idle(session_id: str, after_turn: int) -> None:
     with transaction.atomic():
         session = Session.objects.select_for_update().filter(pk=session_id).first()
         if session is None or session.deleted_at is not None or session.producer_running:
+            return
+        if not producer_model(session).startswith("claude-"):
             return
         last = _last_turn(session_id)
         if (

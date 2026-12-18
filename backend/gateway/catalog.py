@@ -8,6 +8,7 @@ from django.conf import settings
 DRAW_SIZE = "720x1280"
 
 PRODUCER_MODEL = "claude-opus-5-5"
+PRODUCER_MODELS = (PRODUCER_MODEL, "gpt-6.3-astra")
 CLAUDE_MAX_OUTPUT_TOKENS = 64_000
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
@@ -205,7 +206,9 @@ class ContextWindow:
 
 # The context window of each model an agent takes turns on, beside its prices: from the
 # model's page (gpt-6.2-sol: developers.openai.com/api/docs/models/gpt-6.2-sol, 2026-11-25).
+# Astra: developers.openai.com/api/docs/models/gpt-6.3-astra, 2026-12-18.
 CONTEXT_WINDOW: dict[str, ContextWindow] = {
+    "gpt-6.3-astra": ContextWindow(context=1_050_000, max_input=922_000),
     "gpt-6.2-sol": ContextWindow(context=1_050_000, max_input=922_000),
     "claude-opus-5-5": ContextWindow(
         context=1_000_000, max_input=1_000_000 - CLAUDE_MAX_OUTPUT_TOKENS
@@ -226,15 +229,18 @@ PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5-mini": (Decimal("0.25"), Decimal("2.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.50")),
+    "gpt-6.3-astra": (Decimal("8.00"), Decimal("40.00")),
     "gpt-6.2-sol": (Decimal("2.00"), Decimal("10.00")),
     "gpt-6.1-sol": (Decimal("2.00"), Decimal("10.00")),
     "gpt-5.6-sol": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5.6-terra": (Decimal("2.00"), Decimal("12.00")),
 }
 
-# US dollars per million tokens: (cache read, five-minute cache write).
+# US dollars per million tokens: (cache read, cache write). Claude writes for five
+# minutes and Astra for at least 30 minutes.
 CACHE_PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "claude-opus-5-5": (Decimal("0.20"), Decimal("5.00")),
+    "gpt-6.3-astra": (Decimal("0.40"), Decimal("10.00")),
 }
 
 

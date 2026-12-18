@@ -41,7 +41,7 @@ from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.scene_agent import small_in_frame
 from chat.models import Session
-from gateway import catalog, gateway
+from gateway import gateway
 from gateway.fake import PREFILL_REFUSED, FakeModel, ends_on_the_user_side, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
@@ -1834,7 +1834,7 @@ def openai_server(
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
     # Exercise the OpenAI wire protocol and its billing with an OpenAI Producer model.
-    monkeypatch.setitem(catalog.MODEL_FOR_PURPOSE, "produce", "gpt-6.2-sol")
+    settings.PRODUCER_MODEL = "gpt-6.2-sol"
 
     def reply_with(*replies: dict[str, Any]) -> None:
         for reply in replies:

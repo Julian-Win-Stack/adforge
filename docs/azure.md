@@ -40,6 +40,7 @@ cd /srv/adforge && deploy/deploy.sh <branch-or-commit>
 - With no argument it builds what is checked out, local changes included (how a local-only test patch goes on).
 - A deploy that changes keys in `deploy/.env` only takes effect after `deploy.sh` restarts the containers.
 - Models the main Azure account's region can't deploy (`gpt-6.2-sol` in East US 2) run on a second Azure account in another region: set `AZURE_OPENAI_SECOND_KEY`, `AZURE_OPENAI_SECOND_BASE_URL` and `AZURE_OPENAI_SECOND_MODELS` in `deploy/.env`, then run `deploy.sh`. The startup log names the models that go there.
+- `PRODUCER_MODEL` defaults to `claude-opus-5-5`. Set `PRODUCER_MODEL=gpt-6.3-astra` on a box approved to start new chats on Azure Astra. If the deployment is in the second Azure account, add `gpt-6.3-astra` to the comma-separated `AZURE_OPENAI_SECOND_MODELS`. Chats already started on Opus still need the Claude credentials.
 
 ## Running ads on Azure
 
