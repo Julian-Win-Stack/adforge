@@ -182,8 +182,12 @@ def locate(
     matches = [a for a, *other in pairs if other and a.distance < 0.75 * other[0].distance]
     if len(matches) < 8:
         return None
-    source_xy = np.float32([source_points[match.queryIdx].pt for match in matches])
-    output_xy = np.float32([output_points[match.trainIdx].pt for match in matches])
+    source_xy = np.asarray(
+        [source_points[match.queryIdx].pt for match in matches], dtype=np.float32
+    )
+    output_xy = np.asarray(
+        [output_points[match.trainIdx].pt for match in matches], dtype=np.float32
+    )
     transform, inliers = cv2.estimateAffinePartial2D(
         source_xy,
         output_xy,
