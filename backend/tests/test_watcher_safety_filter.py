@@ -129,7 +129,7 @@ def watcher_calls() -> list[str]:
 def video_notices(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     """What is recorded about the page's videos: it is the developer's to know, so none of
     it is in the shop owner's chat (spec #272)."""
-    told = [warning for warning in recorded(api, session_id) if "video" in warning[1]]
+    told = recorded(api, session_id, kind=PAGE_VIDEO.name)
     assert not [notice for notice in notices(api, session_id) if notice in told]
     return told
 
