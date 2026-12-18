@@ -231,7 +231,9 @@ def _photo_with_a_face(job: Job, item: LibraryEntry) -> str | None:
     """What kind of photo `item` is (PAGE_PHOTO or OWNER_PHOTO) when it is a photo whose
     product photo shows a stranger's face, or a crop of that photo; None for any other item."""
     match item.source:
-        case TrueCrop(of=of) | GraphicCut(of=of):
+        case GraphicCut(has_face=has_face):
+            return PAGE_PHOTO if has_face else None
+        case TrueCrop(of=of):
             row = job.product.library.filter(number=of).first()
             return None if row is None else _photo_with_a_face(job, entry(row))
         case PagePhoto(photo=position):

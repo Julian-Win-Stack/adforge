@@ -1,6 +1,7 @@
 """Collect the real photos inside a shop's page graphics."""
 
 import io
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -10,6 +11,8 @@ from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents.one_agent_pictures import UseShopPhoto
 from gateway.fake import FakeModel
+from gateway.types import ModelRequest
+from jobs.as_the_product import has_face
 from jobs.library import library_of
 from jobs.library_items import add_kept_photos, came_from, is_original_shop_photo
 from jobs.models import Job, Product, ProductPhoto, Scene
@@ -41,8 +44,10 @@ def add_page_picture(job: Job, data: bytes, *, has_words: bool = True) -> Produc
     )
 
 
-def box(x0: float, y0: float, x1: float, y1: float) -> dict[str, float]:
-    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+def box(
+    x0: float, y0: float, x1: float, y1: float, *, face: bool = False
+) -> dict[str, float | bool]:
+    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "has_face": face}
 
 
 def test_adds_and_labels_a_crop_of_the_original_pixels(job: Job, fake_model: FakeModel) -> None:
@@ -54,13 +59,17 @@ def test_adds_and_labels_a_crop_of_the_original_pixels(job: Job, fake_model: Fak
     graphic, crop = library_of(job)
     assert is_original_shop_photo(crop)
     assert came_from(crop.source) == "a photo cut out of page picture 1"
-    assert crop.source.model_dump() == {"came_from": "graphic_cut", "of": graphic.number}
+    assert crop.source.model_dump() == {
+        "came_from": "graphic_cut",
+        "of": graphic.number,
+        "has_face": False,
+    }
     assert crop.label == LABELLED["label"]
     assert UseShopPhoto(scene=1, library_item=crop.number).photo(Scene(job=job, number=1)) == crop
     assert len(handoffs("label_photo")) == 1
     assert [
         notice["text"] for notice in warnings_for_ad(job) if notice["kind"] == "graphic_cuts_made"
-    ] == ["Added 1 graphic cut to the library (2)."]
+    ] == ["Page picture 1 gave 1 kept as library pictures 2 and 0 dropped."]
     with (
         Image.open(io.BytesIO(file_store.read(source.file))) as original,
         Image.open(io.BytesIO(file_store.read(crop.file))) as saved,
@@ -97,6 +106,15 @@ def test_leaves_out_a_copy_the_library_has_at_a_larger_size(
 
     assert all(item.source.came_from == "page_photo" for item in add_kept_photos(job))
     assert len(handoffs("cut_graphic")) == 1
+    assert any(
+        warning["text"]
+        == (
+            "Page picture 2 gave 0 kept and 1 dropped "
+            "(1 a copy already in the library at least as large)."
+        )
+        for warning in warnings_for_ad(job)
+        if warning["kind"] == "graphic_cuts_made"
+    )
 
 
 def test_keeps_at_most_twelve_cuts_across_page_reads(job: Job, fake_model: FakeModel) -> None:
@@ -147,3 +165,41 @@ def test_failed_vision_leaves_the_graphic_in_the_library(job: Job, fake_model: F
     [warning] = [w for w in warnings_for_ad(job) if w["kind"] == "graphic_cut_failed"]
     assert "page picture 1 failed" in warning["text"]
     assert handoffs("label_photo") == []
+
+
+def test_each_cut_uses_the_face_seen_in_its_own_rectangle(job: Job, fake_model: FakeModel) -> None:
+    parent = add_page_picture(job, photo(8, 900, 500))
+    parent.has_face = True
+    parent.save(update_fields=["has_face"])
+    fake_model.respond(
+        "cut_graphic", {"photos": [box(0, 0, 50, 100), box(50, 0, 100, 100, face=True)]}
+    )
+
+    page_picture, without_face, with_face = add_kept_photos(job)
+
+    assert has_face(job, page_picture)
+    assert not has_face(job, without_face)
+    assert has_face(job, with_face)
+
+
+def test_a_partial_add_reuses_the_answer_and_retries_only_the_missing_cut(
+    job: Job, fake_model: FakeModel
+) -> None:
+    add_page_picture(job, photo(9, 900, 500))
+    fake_model.respond("cut_graphic", {"photos": [box(0, 0, 50, 100), box(50, 0, 100, 100)]})
+    fail = True
+
+    def label(request: ModelRequest[Any]) -> dict[str, Any]:
+        if fail and request.handoff.model_dump()["photo"].endswith("450-0-900-500.png"):
+            raise OutsideServiceDown("Test failure")
+        return LABELLED
+
+    fake_model.answer_unscripted("label_photo", label)
+    original, first = add_kept_photos(job)
+    fail = False
+    (second,) = add_kept_photos(job)
+
+    assert library_of(job) == [original, first, second]
+    assert add_kept_photos(job) == []
+    assert len(handoffs("cut_graphic")) == 1
+    assert sum(warning["kind"] == "graphic_cuts_made" for warning in warnings_for_ad(job)) == 2

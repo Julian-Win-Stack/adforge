@@ -95,7 +95,7 @@ def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_action
 
     producer.fake_model.answer_unscripted("label_photo", label_photo)
     producer.fake_model.respond(
-        "cut_graphic", {"photos": [{"x0": 0, "y0": 10, "x1": 100, "y1": 90}]}
+        "cut_graphic", {"photos": [{"x0": 0, "y0": 10, "x1": 100, "y1": 90, "has_face": False}]}
     )
     _card_shown(producer, product_page_url)
 

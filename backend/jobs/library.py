@@ -167,6 +167,7 @@ class GraphicCut(_Shape):
 
     came_from: Literal["graphic_cut"] = "graphic_cut"
     of: int = Field(ge=1)
+    has_face: bool = False
 
 
 class OwnerPhoto(_Shape):
