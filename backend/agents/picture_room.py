@@ -226,9 +226,38 @@ def _missing_leave(
     session: Session, history: Sequence[Happened], rendered: Sequence[Happened]
 ) -> bool:
     """The pictures of `rendered` whose file is no longer kept leave it; says whether any did."""
-    keys = list(dict.fromkeys(picture.key for item in rendered for picture in item.pictures))
+    gone = _missing_keys(rendered)
+    if not gone:
+        return False
+    _save(session, history, rendered, gone)
+    _notice_missing(session, gone)
+    return True
+
+
+def without_missing_compaction_pictures(
+    session: Session, history: Sequence[Happened]
+) -> Sequence[Happened]:
+    """Keep the cut of a saved compaction input when a picture file has since expired."""
+    gone = _missing_keys(history)
+    if not gone:
+        return history
+    removed = set(gone)
+    rendered: list[Happened] = []
+    for item in history:
+        if not isinstance(item, Summary) and (
+            labels := [picture.label for picture in item.pictures if picture.key in removed]
+        ):
+            stay = [picture for picture in item.pictures if picture.key not in removed]
+            item = _with_line(item, stay, labels, [_how_to_see_again(item)])
+        rendered.append(item)
+    _notice_missing(session, gone)
+    return without_thinking(rendered)
+
+
+def _missing_keys(history: Sequence[Happened]) -> list[str]:
+    keys = dict.fromkeys(picture.key for item in history for picture in item.pictures)
     # A snapshot still shown is marked used, so the nightly clean-up doesn't take it mid-turn.
-    gone = [
+    return [
         key
         for key in keys
         if not (
@@ -237,9 +266,9 @@ def _missing_leave(
             else file_store.exists(key)
         )
     ]
-    if not gone:
-        return False
-    _save(session, history, rendered, gone)
+
+
+def _notice_missing(session: Session, gone: Sequence[str]) -> None:
     notices.record(
         session,
         notices.PICTURE_FILE_MISSING,
@@ -247,7 +276,6 @@ def _missing_leave(
         f"deleted: {', '.join(gone)}.",
         Message.Level.INFO,
     )
-    return True
 
 
 def choose_step(

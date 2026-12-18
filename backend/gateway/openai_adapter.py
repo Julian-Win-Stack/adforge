@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import math
+import re
 from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from typing import Any, cast
@@ -333,12 +334,10 @@ class OpenAIProvider:
         answer = json.loads(raw.text)
         usage = answer.get("usage") or {}
         details = usage.get("input_tokens_details") or {}
-        billed = {
-            "input_tokens": int(usage.get("input_tokens") or 0),
-            "output_tokens": int(usage.get("output_tokens") or 0),
-            "cached_tokens": int(details.get("cached_tokens") or 0),
-            "cache_write_tokens": int(details.get("cache_write_tokens") or 0),
-        }
+        input_tokens = int(usage.get("input_tokens") or 0)
+        output_tokens = int(usage.get("output_tokens") or 0)
+        cached_tokens = int(details.get("cached_tokens") or 0)
+        cache_write_tokens = int(details.get("cache_write_tokens") or 0)
         output = answer.get("output")
         if (
             not isinstance(output, list)
@@ -348,8 +347,16 @@ class OpenAIProvider:
                 for item in output
             )
         ):
-            raise UnusableReply(f"{request.model} returned no sealed summary", **billed)
-        return CompactionReply(items=output, **billed)
+            raise UnusableReply(
+                f"{request.model} returned no sealed summary",
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                cache_write_tokens=cache_write_tokens,
+            )
+        return CompactionReply(
+            output, input_tokens, output_tokens, cached_tokens, cache_write_tokens
+        )
 
     def draw(
         self,
@@ -772,35 +779,85 @@ def _ask_with_encrypted_recovery[Reply](
     ask: Callable[..., Reply],
 ) -> Reply:
     """Try without rejected reasoning, or let the gateway replace a foreign summary."""
-    try:
-        return ask(input=items)
-    except openai.BadRequestError as error:
-        service = "azure-openai" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
-        summary = next(
-            (item for item in request.handoff.conversation if isinstance(item, Summary)), None
-        )
-        if (
-            error.code == "invalid_encrypted_content"
-            and summary is not None
-            and summary.block.get("service") != service
-        ):
-            # The service can echo sealed data. Keep it out of notices and model records.
-            raise CompactionRefused(f"{service} rejected the Producer's sealed summary") from None
-        detail = _bad_request_detail(error)
-        retained = len(summary.block["items"]) if summary is not None else 0
-        prefix, live = items[:retained], items[retained:]
-        saved = [item for item in live if item.get("type") == "reasoning"]
-        ids = [id_ for item in saved if isinstance(id_ := item.get("id"), str)]
-        if not saved or not _refused_reasoning(error.code, detail, ids):
+    summary = next(
+        (item for item in request.handoff.conversation if isinstance(item, Summary)), None
+    )
+    retained = len(summary.block["items"]) if summary is not None else 0
+    prefix, live = items[:retained], items[retained:]
+    reasoning = [item for item in live if item.get("type") == "reasoning"]
+    ids = [id_ for item in reasoning if isinstance(id_ := item.get("id"), str)]
+    service = "azure-openai" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
+    foreign = summary is not None and summary.block.get("service") != service
+    dropped = False
+    sent = items
+    while True:
+        try:
+            return ask(input=sent)
+        except openai.BadRequestError as error:
+            detail = _bad_request_detail(error)
+            named_live = not dropped and _mentions_encrypted_item(
+                error, detail, live, offset=retained, kind="reasoning"
+            )
+            if error.code == "invalid_encrypted_content" and foreign and not named_live:
+                raise CompactionRefused(
+                    f"{service} rejected the Producer's sealed summary", reasoning_dropped=dropped
+                ) from None
+
+            named_prefix = _mentions_encrypted_item(error, detail, prefix)
+            if (
+                reasoning
+                and not dropped
+                and (named_live or not named_prefix)
+                and _refused_reasoning(error.code, detail, ids)
+            ):
+                safe = _redact_encrypted(detail, prefix)
+                safe = _redact_encrypted(safe, reasoning, placeholder="[encrypted reasoning]")
+                message = f"REASONING_DROPPED for {request.purpose} on {request.model}: {safe}"
+                logger.warning("%s", message)
+                if request.on_reasoning_dropped is not None:
+                    request.on_reasoning_dropped(message)
+                sent = [*prefix, *(item for item in live if item.get("type") != "reasoning")]
+                dropped = True
+                continue
+
+            safe = _redact_encrypted(str(error), prefix)
+            if safe != str(error):
+                if error.code in _BLOCKED_CODES:
+                    raise _blocked_or(error, message=safe) from None
+                raise ModelRequestFailed(safe) from None
             raise
-        for item in saved:
-            if isinstance(secret := item.get("encrypted_content"), str) and secret:
-                detail = detail.replace(secret, "[encrypted reasoning]")
-        dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
-        logger.warning("%s", dropped)
-        if request.on_reasoning_dropped is not None:
-            request.on_reasoning_dropped(dropped)
-        return ask(input=[*prefix, *(item for item in live if item.get("type") != "reasoning")])
+
+
+def _mentions_encrypted_item(
+    error: openai.BadRequestError,
+    detail: str,
+    items: ResponseInputParam,
+    *,
+    offset: int = 0,
+    kind: str | None = None,
+) -> bool:
+    param = re.match(r"input(?:\[(\d+)\]|\.(\d+))(?:[.\[]|$)", error.param or "")
+    named = int(param.group(1) or param.group(2)) if param else None
+    for index, item in enumerate(items, offset):
+        secret = item.get("encrypted_content")
+        if (kind is not None and item.get("type") != kind) or not isinstance(secret, str):
+            continue
+        if named == index or (secret and secret in detail):
+            return True
+        if isinstance(item_id := item.get("id"), str) and re.search(
+            rf"(?<![\w-]){re.escape(item_id)}(?![\w-])", detail
+        ):
+            return True
+    return False
+
+
+def _redact_encrypted(
+    detail: str, items: ResponseInputParam, *, placeholder: str = "[encrypted content]"
+) -> str:
+    for item in items:
+        if isinstance(secret := item.get("encrypted_content"), str) and secret:
+            detail = detail.replace(secret, placeholder)
+    return detail
 
 
 def _bad_request_detail(error: openai.BadRequestError) -> str:
@@ -824,14 +881,14 @@ def _refused_reasoning(code: str | None, message: str, ids: Sequence[str]) -> bo
     )
 
 
-def _blocked_or(error: openai.BadRequestError) -> Exception:
+def _blocked_or(error: openai.BadRequestError, *, message: str | None = None) -> Exception:
     """The safety filter's refusal as such, or the request's own error. OpenAI's picture
     filter says which it refused: what it was sent, or the picture once drawn ("output")."""
     if error.code not in _BLOCKED_CODES:
         return error
     details = error.body.get("moderation_details") if isinstance(error.body, dict) else None
     stage = details.get("moderation_stage") if isinstance(details, dict) else None
-    return BlockedBySafetyFilter(str(error), of_what_was_made=stage == "output")
+    return BlockedBySafetyFilter(message or str(error), of_what_was_made=stage == "output")
 
 
 def _raise_if_filtered(

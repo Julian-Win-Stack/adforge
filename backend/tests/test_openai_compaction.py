@@ -1,25 +1,40 @@
 """Direct tests of the GPT Producer's long-conversation summaries."""
 
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from decimal import Decimal
+from traceback import format_exception
 
 import pytest
 from django.utils import timezone
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 
+from adforge import file_store
 from agents import loop, producer_summary
 from agents.models import ProducerSummary, ToolCall
 from agents.producer import PRODUCER
+from chat import session_copy
 from chat.models import Message, Session
 from gateway import gateway
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
-from gateway.types import ModelRequestFailed, Said, StepFinished, Summary, ToolUse
+from gateway.types import (
+    OPENAI_COMPACTION,
+    Happened,
+    ModelRequestFailed,
+    Said,
+    Shown,
+    StepFinished,
+    Summary,
+    ToolUse,
+    TurnHandoff,
+    TurnRequest,
+)
 from jobs import notices
 
-from .conftest import openai_turn
+from .conftest import openai_turn, photo
 
 _MODEL = "gpt-6.3-astra"
 _BLOCK = [
@@ -78,6 +93,7 @@ def test_idle_gpt_producer_saves_one_compaction_of_its_oldest_complete_turns(
 
     [summary] = session.producer_summaries.all()
     assert summary.outcome == ProducerSummary.Outcome.SAVED
+    assert isinstance(summary.block, dict)
     assert summary.block["items"] == _BLOCK
     assert summary.block["service"] == "azure-openai"
     [request] = fake_model.compactions_asked
@@ -174,7 +190,7 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
     session = Session.objects.create()
     _saved_tools(session, 5)
     last = _paid_turn(session, 200_000, seconds_ago=240)
-    azure_items = [
+    azure_items: list[Mapping[str, object]] = [
         {
             "type": "message",
             "role": "user",
@@ -191,14 +207,14 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
         "input_tokens_details": {"cached_tokens": 100, "cache_write_tokens": 0},
     }
 
-    def compact(path: str, items: list[dict[str, object]]) -> None:
+    def compact(path: str, items: Sequence[Mapping[str, object]]) -> None:
         httpserver.expect_ordered_request(path, method="POST").respond_with_json(
             {"id": "compacted", "object": "response.compaction", "output": items, "usage": usage}
         )
 
-    def refuse(path: str, code: str) -> None:
+    def refuse(path: str, code: str, message: str = "Unable to read this input.") -> None:
         httpserver.expect_ordered_request(path, method="POST").respond_with_json(
-            {"error": {"code": code, "message": "Unable to read this input."}}, status=400
+            {"error": {"code": code, "message": message}}, status=400
         )
 
     def take(path: str, says: str) -> None:
@@ -206,6 +222,7 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
 
     compact("/azure/v1/responses/compact", azure_items)
     refuse("/azure/v1/responses", "content_filter")
+    refuse("/v1/responses", "invalid_encrypted_content", "Could not decrypt item 'rs_2'.")
     refuse("/v1/responses", "invalid_encrypted_content")
     compact("/v1/responses/compact", direct_items)
     take("/v1/responses", "Direct answered.")
@@ -233,7 +250,7 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
             assert turn.says == expected
 
     requests = [request.get_json() for request, _ in httpserver.log]
-    assert requests[0] == requests[3]
+    assert requests[0] == requests[4]
     assert requests[0]["instructions"] == PRODUCER.instructions
     assert [item["type"] for item in requests[0]["input"]] == [
         "reasoning",
@@ -246,16 +263,22 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
     for at, prefix in (
         (1, azure_items),
         (2, azure_items),
-        (4, direct_items),
-        (5, azure_items),
+        (3, azure_items),
+        (5, direct_items),
         (6, azure_items),
-        (7, direct_items),
+        (7, azure_items),
+        (8, direct_items),
     ):
         assert requests[at]["input"][: len(prefix)] == prefix
-        assert requests[at]["input"][len(prefix)]["id"] == "rs_2"
-        assert requests[at]["input"][len(prefix) + 1]["call_id"] == "history_2"
+        first_kept = requests[at]["input"][len(prefix)]
+        if at in {3, 5}:
+            assert first_kept["call_id"] == "history_2"
+        else:
+            assert first_kept["id"] == "rs_2"
+            assert requests[at]["input"][len(prefix) + 1]["call_id"] == "history_2"
         assert requests[at]["input"][-2]["role"] == "developer"
     saved = session.producer_summaries.get()
+    assert isinstance(saved.block, dict)
     assert saved.block["items"] == azure_items
     assert saved.block["alternate"]["items"] == direct_items
     assert (
@@ -266,3 +289,141 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
         sum(warning["kind"] == "gpt_summary_rebuilt" for warning in notices.warnings_for(session))
         == 1
     )
+
+
+@pytest.mark.django_db
+def test_rebuilding_keeps_the_cut_when_a_clip_snapshot_expired(
+    fake_model: FakeModel, settings: Settings
+) -> None:
+    settings.PRODUCER_MODEL = _MODEL
+    settings.OPENAI_TEXT_ON_AZURE = True
+    session = Session.objects.create()
+    still_kept = file_store.save("retained.png", photo(17, 2, 2))
+    prefix = TurnHandoff(
+        conversation=[
+            Said(
+                by="user",
+                text="Keep this reference.",
+                pictures=[Shown(label="Reference", key=still_kept)],
+            ),
+            ToolUse(
+                call_id="old_call",
+                tool="read_earlier_call",
+                arguments={},
+                result="Old result.",
+                pictures=[Shown(label="Old frame", key="clip_frame_1234567.jpg")],
+                reasoning=[
+                    {"type": "reasoning", "id": "rs_old", "encrypted_content": "ciphertext"}
+                ],
+            ),
+        ],
+        tools=[],
+    )
+    summary = session.producer_summaries.create(
+        reason=ProducerSummary.Reason.AFTER_DELIVERY,
+        outcome=ProducerSummary.Outcome.SAVED,
+        input_tokens_before=200_000,
+        cut_source={"tool": 42},
+        block={"type": OPENAI_COMPACTION, "service": "azure-openai", "items": _BLOCK},
+        compaction_input={
+            "instructions": "Make the ad.",
+            "handoff": prefix.model_dump(mode="json"),
+        },
+    )
+    alternate = [{"type": "compaction", "encrypted_content": "direct"}]
+    fake_model.respond("summarize_producer", {"items": alternate}, provider="openai")
+
+    block = producer_summary.compaction_for_service(session, summary.pk, "openai", rebuild=True)
+
+    assert block["items"] == alternate
+    [request] = fake_model.compactions_asked
+    assert [image.key for image in request.images] == [still_kept]
+    _, call = request.handoff.conversation
+    assert isinstance(call, ToolUse) and not call.reasoning
+    assert "Old result." in call.result and "Old frame has left" in call.result
+    assert "read_earlier_call" in call.result
+    summary.refresh_from_db()
+    assert summary.cut_source == {"tool": 42}
+    assert isinstance(summary.compaction_input, dict)
+    assert summary.compaction_input["handoff"] == prefix.model_dump(mode="json")
+    assert any(w["kind"] == "picture_file_missing" for w in notices.warnings_for(session))
+
+
+@pytest.mark.django_db
+def test_a_copied_compaction_keeps_the_session_local_marked_message_number() -> None:
+    session = Session.objects.create()
+    marked = Message.objects.create(
+        session=session, role=Message.Role.USER, text="Mark this video.", seq=23
+    )
+    prefix = TurnHandoff(
+        conversation=[Said(by="user", text="Mark this video.", marked_message=marked.seq)], tools=[]
+    )
+    session.producer_summaries.create(
+        reason=ProducerSummary.Reason.AFTER_DELIVERY,
+        outcome=ProducerSummary.Outcome.SAVED,
+        input_tokens_before=200_000,
+        block={"type": OPENAI_COMPACTION, "service": "azure-openai", "items": _BLOCK},
+        compaction_input={
+            "instructions": "Make the ad.",
+            "handoff": prefix.model_dump(mode="json"),
+        },
+    )
+
+    copied = session_copy.copy(session)
+
+    assert copied.messages.get().pk != marked.pk
+    saved_input = copied.producer_summaries.get().compaction_input
+    assert isinstance(saved_input, dict)
+    assert saved_input["handoff"] == prefix.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("drop_reasoning", [False, True])
+def test_a_terminal_error_does_not_expose_the_saved_seal(
+    httpserver: HTTPServer, settings: Settings, drop_reasoning: bool
+) -> None:
+    settings.OPENAI_TEXT_ON_AZURE = False
+    settings.OPENAI_API_KEY = "openai-test-key"
+    settings.OPENAI_BASE_URL = httpserver.url_for("/v1/")
+    opaque = "a-secret-seal"
+    compacted = Summary(
+        summary_id=1,
+        block={
+            "type": OPENAI_COMPACTION,
+            "service": "openai",
+            "items": [{"type": "compaction", "id": "cmp_1", "encrypted_content": opaque}],
+        },
+    )
+    history: list[Happened] = [compacted, Said(by="user", text="Continue the ad.")]
+    if drop_reasoning:
+        history.append(
+            ToolUse(
+                call_id="call_1",
+                tool="read_earlier_call",
+                arguments={},
+                result="The call result.",
+                reasoning=[
+                    {"type": "reasoning", "id": "rs_1", "encrypted_content": "old-reasoning"}
+                ],
+            )
+        )
+        httpserver.expect_ordered_request("/v1/responses", method="POST").respond_with_json(
+            {"error": {"code": "invalid_encrypted_content", "message": "Could not decrypt rs_1."}},
+            status=400,
+        )
+    httpserver.expect_ordered_request("/v1/responses", method="POST").respond_with_json(
+        {"error": {"code": "invalid_encrypted_content", "message": f"Cannot read {opaque}."}},
+        status=400,
+    )
+    request = TurnRequest(
+        purpose="produce",
+        model=_MODEL,
+        instructions="Make the ad.",
+        handoff=TurnHandoff(conversation=history, tools=[]),
+        tools=(),
+    )
+
+    with pytest.raises(ModelRequestFailed, match=r"Cannot read \[encrypted content\]") as error:
+        OpenAIProvider().take_turn(request)
+
+    assert opaque not in "".join(format_exception(error.value))
+    assert len(httpserver.log) == 1 + drop_reasoning

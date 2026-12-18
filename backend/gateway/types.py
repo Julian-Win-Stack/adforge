@@ -190,6 +190,10 @@ class ModelRequestFailed(Exception):
 class CompactionRefused(ModelRequestFailed):
     """The service rejected a sealed GPT summary created on a different service."""
 
+    def __init__(self, message: str, *, reasoning_dropped: bool = False) -> None:
+        super().__init__(message)
+        self.reasoning_dropped = reasoning_dropped
+
 
 class ChatTooLong(ModelRequestFailed):
     """Claude refused a turn because its request is over the model's input limit, as Claude

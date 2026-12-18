@@ -907,9 +907,12 @@ def _with_service_compaction[Answer](
         block = compaction_for_service(session, summary.summary_id, service)
     try:
         return ask(with_block(block))
-    except CompactionRefused:
+    except CompactionRefused as error:
         native = compaction_for_service(session, summary.summary_id, service, rebuild=True)
-        return ask(with_block(native))
+        retry = with_block(native)
+        if error.reasoning_dropped:
+            retry = dataclasses.replace(retry, handoff=_without_reasoning(retry.handoff))
+        return ask(retry)
 
 
 def _log_producer_cache(session: Session, previous: ModelCall | None, call: ModelCall) -> None:

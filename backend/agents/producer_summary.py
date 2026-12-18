@@ -462,7 +462,7 @@ def with_summaries(
         # Its kept items already carry the same duplicate labels they had before the cut.
         kept = next(i for i, item in enumerate(rendered) if item.source_id == source)
         rendered = [
-            _summary_reference(summary),
+            _summary_reference(summary, summary.block),
             *rendered[kept:],
         ]
         if note := summary.recovery_note:
@@ -473,8 +473,7 @@ def with_summaries(
     return rendered
 
 
-def _summary_reference(summary: ProducerSummary) -> Summary:
-    block = summary.block
+def _summary_reference(summary: ProducerSummary, block: dict[str, Any]) -> Summary:
     picture_count = 0
     if block.get("type") == OPENAI_COMPACTION:
         picture_count = max(
@@ -529,7 +528,9 @@ def _gpt_cut(
         outcome=ModelCall.Outcome.SUCCEEDED,
         output__has_key="calls",
     ).values_list("output", flat=True)
-    following_calls = {call["call_id"] for output in recorded for call in output["calls"][1:]}
+    following_calls = {
+        call["call_id"] for output in recorded if output for call in output["calls"][1:]
+    }
     starts: list[int] = []
     for index, item in enumerate(history):
         if isinstance(item, Said) and item.by == "agent":
@@ -551,28 +552,31 @@ def compaction_for_service(
     rebuild: bool = False,
 ) -> dict[str, Any]:
     """Get a saved prefix, rebuilding it once on a service that refused the original."""
+    from .picture_room import without_missing_compaction_pictures
+
     summaries = session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
 
-    def get() -> ProducerSummary:
+    def get() -> tuple[ProducerSummary, dict[str, Any]]:
         summary = summaries.get(pk=summary_id)
-        if not summary.block or summary.block.get("type") != OPENAI_COMPACTION:
+        block = summary.block
+        if not isinstance(block, dict) or block.get("type") != OPENAI_COMPACTION:
             raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
-        return summary
+        return summary, block
 
-    def for_service(summary: ProducerSummary) -> dict[str, Any]:
-        alternate = summary.block.get("alternate")
+    def for_service(block: dict[str, Any]) -> dict[str, Any]:
+        alternate: dict[str, Any] | None = block.get("alternate")
         if alternate is not None and alternate["service"] == service:
             return alternate
-        return {key: value for key, value in summary.block.items() if key != "alternate"}
+        return {key: value for key, value in block.items() if key != "alternate"}
 
-    summary = get()
-    block = for_service(summary)
+    _, saved_block = get()
+    block = for_service(saved_block)
     if block["service"] == service or not rebuild:
         return block
 
     with job_locks.one_at_a_time(job_locks.GPT_COMPACTION_LOCK, str(summary_id)):
-        summary = get()
-        block = for_service(summary)
+        summary, saved_block = get()
+        block = for_service(saved_block)
         if block["service"] == service:
             return block
         if summary.compaction_input is None:
@@ -588,7 +592,7 @@ def compaction_for_service(
             alternate = compact_producer(
                 session,
                 instructions=saved["instructions"],
-                conversation=handoff.conversation,
+                conversation=without_missing_compaction_pictures(session, handoff.conversation),
                 on_recorded=record_call,
                 on_openai=service == "openai" and settings.OPENAI_TEXT_ON_AZURE,
             )
@@ -601,9 +605,11 @@ def compaction_for_service(
             )
             raise
         with transaction.atomic():
-            summary.block = {**summary.block, "alternate": alternate}
+            summary.block = {**saved_block, "alternate": alternate}
             summary.save(update_fields=["block"])
-            ModelCall.objects.filter(pk=summary.alternate_model_call_id).update(decision="saved")
+            call_id = summary.alternate_model_call_id
+            assert call_id is not None, "A rebuilt summary has a recorded model call."
+            ModelCall.objects.filter(pk=call_id).update(decision="saved")
         notices.record(
             session,
             notices.GPT_SUMMARY_REBUILT,
