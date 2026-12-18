@@ -113,6 +113,26 @@ NOT_CHECKED_NOTE = (
     "drawing, it can't be kept as the shot"
 )
 
+# Piece 18 changed (Julian, Dec 17 2026 11:30 PM PT): a page or owner photo is never dropped
+# because of words. Told on its list line instead of the three notes above.
+PHOTO_ON_PRODUCT_NOTE = (
+    "Burned-in words on the product ({where}): code can't remove them, so a shot kept from this "
+    "picture shows them unless the part you use leaves them out."
+)
+PHOTO_LEFT_NOTE = (
+    "Burned-in words ({where}) that code could not erase: a shot kept from this picture shows "
+    "them unless the part you use leaves them out."
+)
+PHOTO_NOT_CHECKED_NOTE = (
+    "Not checked for burned-in words (the vision model's filter refused the look): look at the "
+    "picture yourself before you keep it."
+)
+# The tool's answer when a kept picture holds such words in the part used.
+WORDS_IN_PICTURE = (
+    "Library item {number}'s burned-in words ({where}) are in this picture: code could not "
+    "remove them."
+)
+
 
 type ProductSeen = Literal["clear", "small", "blurred_or_hidden", "not_in_frame"]
 
@@ -341,6 +361,9 @@ def not_real(item: LibraryEntry) -> bool:
     """Whether `item`'s burned-in words lie on the product (or its packaging), stayed after an
     erase or a refused erase, or could not be looked for: then it is not a real picture,
     though it can still start a drawing."""
+    if is_photo(item):
+        # A photo is never dropped because of words (Piece 18, changed).
+        return False
     words = item.words
     return words is not None and (
         words.remain or words.unchecked or any(block.on_product for block in words.blocks)
@@ -373,6 +396,14 @@ def note(item: LibraryEntry) -> str:
     words = item.words
     if words is None:
         return ""
+    if is_photo(item):
+        if words.unchecked and not words.blocks:
+            return PHOTO_NOT_CHECKED_NOTE
+        if words.remain and words.blocks:
+            return PHOTO_LEFT_NOTE.format(where=_where(words.blocks))
+        on = [block for block in words.blocks if block.on_product]
+        if on:
+            return PHOTO_ON_PRODUCT_NOTE.format(where=_where(on))
     if words.unchecked and not words.blocks:
         return NOT_CHECKED_NOTE
     if not words.blocks:
@@ -400,13 +431,81 @@ def needs_erase(item: LibraryEntry, used_box: Box | None) -> bool:
     """Whether the part of `item` a shot uses (`used_box` in percent; None: all of it) holds
     burned-in words not erased yet: making it then calls the picture model."""
     words = item.words
-    if words is None or words.erased or not_real(item):
+    if words is None or words.erased or words.remain or words.unchecked or not_real(item):
         return False
     box = used_box or (0.0, 0.0, 100.0, 100.0)
-    return any(_overlaps(block, box) for block in words.blocks)
+    return any(_overlaps(block, box) and not block.on_product for block in words.blocks)
 
 
 def ready_file(job: Job, item: LibraryEntry, used_box: Box | None) -> str:
+    """The file to use for the part of `item` a shot uses (`used_box` in percent of its width
+    and height; None: all of it); see `ready`."""
+    return ready(job, item, used_box)[0]
+
+
+def ready(job: Job, item: LibraryEntry, used_box: Box | None) -> tuple[str, str]:
+    """The file to use for the part of `item` a shot uses, and the answer line when words that
+    code could not remove are in that part ("" when none). A video frame: Piece 4's path,
+    raising WordsRemain when its words can't be taken off. A page or owner photo (Piece 18,
+    changed) never raises: words off the product are erased where they can be, and whatever
+    can't be is used as it is and named in the line."""
+    if not is_photo(item):
+        return _frame_file(job, item, used_box), ""
+    words = item.words
+    box = used_box or (0.0, 0.0, 100.0, 100.0)
+    if words is None:
+        return item.file, ""
+    used = [block for block in words.blocks if _overlaps(block, box)]
+    if not used:
+        return item.file, ""
+    if words.remain or words.unchecked:
+        return item.file, WORDS_IN_PICTURE.format(number=item.number, where=_where(used))
+    erasable = [block for block in used if not block.on_product]
+    on = [block for block in used if block.on_product]
+    file = item.file
+    if words.erased:
+        file = words.erased
+    elif erasable:
+        try:
+            file = _erased_and_checked(job, item, words)
+        except WordsRemain:
+            return item.file, WORDS_IN_PICTURE.format(number=item.number, where=_where(used))
+    line = WORDS_IN_PICTURE.format(number=item.number, where=_where(on)) if on else ""
+    return file, line
+
+
+def _erased_and_checked(job: Job, item: LibraryEntry, words: FrameWords) -> str:
+    """A photo's words off the product erased in their boxes and looked at again; the erased
+    file, stored. Raises WordsRemain, marking the words left, when that fails."""
+    blocks = [block for block in words.blocks if not block.on_product]
+    try:
+        erased = _erased(job, item, blocks)
+    except BlockedBySafetyFilter as error:
+        _left(job, item, words, "the picture model's filter refused the erase")
+        raise WordsRemain("refused") from error
+    still = find(job, [file_store.read(erased)], photos=True)[0]
+    left = [block for block in still.blocks if any(_overlaps(block, _box(b)) for b in blocks)]
+    if left or still.unchecked:
+        _left(
+            job,
+            item,
+            words,
+            "the vision model's filter refused the second look"
+            if still.unchecked
+            else f"words still there after the erase ({_where(left)})",
+        )
+        raise WordsRemain("left")
+    _store(job, item, words.model_copy(update={"erased": erased}))
+    notices.post_notice(
+        job,
+        notices.FRAME_WORDS,
+        f"Library item {item.number}: burned-in words erased ({_where(blocks)}).",
+        Message.Level.INFO,
+    )
+    return erased
+
+
+def _frame_file(job: Job, item: LibraryEntry, used_box: Box | None) -> str:
     """The file to use for the part of `item` a shot uses (`used_box` in percent of its width
     and height; None: all of it): its own file when that part holds no burned-in words, else
     the file with the words erased, erased now if it wasn't before. Raises WordsRemain when the
@@ -470,7 +569,12 @@ def _left(job: Job, item: LibraryEntry, words: FrameWords, why: str) -> None:
     notices.post_notice(
         job,
         notices.FRAME_WORDS,
-        f"Library item {item.number}: {why}; it is no longer a real picture.",
+        f"Library item {item.number}: {why}; "
+        + (
+            "it is used with its words where a shot needs that part."
+            if is_photo(item)
+            else "it is no longer a real picture."
+        ),
         Message.Level.INFO,
     )
 

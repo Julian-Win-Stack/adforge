@@ -238,6 +238,10 @@ def test_free_run_page_photo_words(
     wide = file_store.save("captioned.jpg", _frame(1600, 900))
     job.product.library.filter(number=1).update(file=wide, alone="no", kind="in-use")
     job.product.photos.filter(position=1).update(file=wide)
+    # Piece 18 changed: photo 2 has a banner on the product, and stays listed.
+    wide2 = file_store.save("bannered.jpg", _frame(1600, 900))
+    job.product.library.filter(number=2).update(file=wide2, alone="no", kind="in-use")
+    job.product.photos.filter(position=2).update(file=wide2)
     caption = {
         "left": 10,
         "top": 82,
@@ -266,7 +270,8 @@ def test_free_run_page_photo_words(
     )
     listed = real_pictures.list_for(job)
     print(listed)
-    assert "burned-in words at the bottom" in listed and "\n2. " not in listed
+    assert "burned-in words at the bottom" in listed
+    assert "\n2. " in listed and frame_words.PHOTO_ON_PRODUCT_NOTE.format(where="middle") in listed
     print("look instructions start:", handoffs(frame_words.PURPOSE)[-1].keys())
     looks = len(handoffs(frame_words.PURPOSE))
     real_pictures.list_for(job)
@@ -280,3 +285,22 @@ def test_free_run_page_photo_words(
     for level, text in recorded(api, session_id):
         if "burned-in" in text or "erase" in text:
             print("notice:", level, text)
+
+    # Keeping photo 2: used as it is, words included, and the answer says so.
+    from agents.scene_agent.draw_starting_picture import result
+    from jobs.models import ProducedItem
+
+    erases = len(handoffs(frame_words.ERASE_PURPOSE))
+    answer = _fit(fake_model, say, steps, library_item=2, method="extend")
+    assert not answer.startswith("Refused")
+    assert len(handoffs(frame_words.ERASE_PURPOSE)) == erases, "words on the product: no erase"
+    made = (
+        job.scenes.get(number=2)
+        .produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
+        .order_by("-version")
+        .first()
+    )
+    assert made is not None
+    text = result(made).text
+    print("answer for photo 2:", text)
+    assert frame_words.WORDS_IN_PICTURE.format(number=2, where="middle") in text

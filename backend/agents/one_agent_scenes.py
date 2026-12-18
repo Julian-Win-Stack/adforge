@@ -607,7 +607,7 @@ def draw_around_by_default(
     item = _library_item(scene, number)
     assert item is not None
     try:
-        file = frame_words.ready_file(scene.job, item, None)
+        file, words_line = frame_words.ready(scene.job, item, None)
     except frame_words.WordsRemain as error:
         return record_not_laid(scene, number, str(error).split(";")[0])
     original = item if file == item.file else item.model_copy(update={"file": file})
@@ -617,7 +617,11 @@ def draw_around_by_default(
         person=person,
         photo_width=draw_around.DEFAULT_WIDTH,
     )
-    lead = (KEPT_AROUND.format(scene=scene.number, photo=number), *ignored)
+    lead = (
+        KEPT_AROUND.format(scene=scene.number, photo=number),
+        *ignored,
+        *((words_line,) if words_line else ()),
+    )
     try:
         return fit._drawn_around(
             call,

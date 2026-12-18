@@ -253,7 +253,18 @@ class PhotoFit(BaseModel):
         scene = step.scene
         number = original.number
         if self.method == "draw_around":
-            return self._drawn_around(call, window, original, step=step)
+            # Words on the picture are erased where they can be (spec #1806 Pieces 4, 18).
+            try:
+                file, words_line = frame_words.ready(scene.job, original, None)
+            except frame_words.WordsRemain as error:
+                raise PhotoFitRefused(
+                    scene, f"Library item {number} can't start the scene because {error}."
+                ) from error
+            if file != original.file:
+                original = original.model_copy(update={"file": file})
+            return self._drawn_around(
+                call, window, original, step=step, lead=(words_line,) if words_line else ()
+            )
         if new_place_photo.is_new_place(original, scene, self.real_product_in_scene):
             return self._in_new_place(call, window, original, step=step)
         above = " ".join((self.continues_above or "").split())
@@ -272,7 +283,7 @@ class PhotoFit(BaseModel):
             # A video frame's burned-in words are erased from the part the fit keeps
             # (spec #1806 Piece 4); a frame whose words can't be taken off isn't fitted.
             try:
-                photo = frame_words.ready_file(
+                photo, words_line = frame_words.ready(
                     scene.job, original, real_photo.used_share(original.file, method, x, y)
                 )
             except frame_words.WordsRemain as error:
@@ -398,7 +409,10 @@ class PhotoFit(BaseModel):
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=((sharpen.PLAIN_SHARPENED if plain else SHARPENED),) if sharpened else (),
+            code_changes=(
+                (((sharpen.PLAIN_SHARPENED if plain else SHARPENED),) if sharpened else ())
+                + ((words_line,) if words_line else ())
+            ),
         )
 
     def _in_new_place(
