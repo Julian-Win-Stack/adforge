@@ -394,6 +394,8 @@ AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)
 # Text uses that same Azure account only when both settings are present. Keep the route
 # explicit: local test servers and optional OpenAI base URLs aren't Azure deployments.
 OPENAI_TEXT_ON_AZURE = bool(AZURE_PICTURES_KEY and AZURE_PICTURES_BASE_URL)
+# A GPT Producer can keep working on OpenAI's own API after three failed Azure attempts.
+OPENAI_FALLBACK_TO_DIRECT = os.environ.get("OPENAI_FALLBACK_TO_DIRECT", "1").strip() != "0"
 AZURE_SECOND_KEY, AZURE_SECOND_BASE_URL, AZURE_SECOND_MODELS = second_azure_account(os.environ)
 # The name of the picture model's deployment on Azure. Empty means the deployment has the
 # model's own name, as Azure's copies of the other models do.

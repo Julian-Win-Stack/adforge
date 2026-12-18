@@ -2,7 +2,7 @@
 
 import random
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -22,14 +22,15 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
-def with_retries[T](attempt: Callable[[], T]) -> T:
+def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None = None) -> T:
     """Run `attempt`, trying again while it raises OutsideServiceDown, as a polite client
-    does: after each delay in RETRY_DELAYS_SECONDS in turn, each with up to
+    does: after each of `delays` (default RETRY_DELAYS_SECONDS) in turn, each with up to
     RETRY_JITTER_SHARE of it added at random, so calls turned away together don't all come
     back at once; or after as long as the service said to wait, when that is longer, though
     never longer than LONGEST_RETRY_WAIT_SECONDS. Any other error is not worth retrying and goes
     straight up."""
-    delays: list[float] = settings.RETRY_DELAYS_SECONDS
+    if delays is None:
+        delays = settings.RETRY_DELAYS_SECONDS
     for delay in delays:
         try:
             return attempt()
