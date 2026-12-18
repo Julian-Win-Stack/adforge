@@ -1,6 +1,13 @@
 """The shop's usable pictures, as the Producer reads them before planning or a fix."""
 
-from . import customer_face, cut_and_send, frame_words, library_items, photo_quality, product_options
+from . import (
+    customer_face,
+    cut_and_send,
+    frame_words,
+    library_items,
+    photo_quality,
+    product_options,
+)
 from .library import LibraryEntry, library_of
 from .models import Job
 
