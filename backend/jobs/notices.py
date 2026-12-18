@@ -107,6 +107,7 @@ NO_PRESENTER_TO_SWAP = _owner("no_presenter_to_swap")
 # What only the developer is shown: fallbacks, retries, refusals, setup and internal checks.
 FACE_SWAP_INTERRUPTED = _developer("face_swap_interrupted")
 FACE_SWAP_UNCHECKED = _developer("face_swap_unchecked")
+CUSTOMER_FACE_NOT_SWAPPED = _developer("customer_face_not_swapped")
 RECOLOUR_FAILED = _developer("recolour_failed")
 # The shop owner pressed Make a copy while the session was still working (#566): the button
 # tells them why, so it is only kept with the job.

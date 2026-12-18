@@ -121,6 +121,14 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    shop photo. The steps after the drawing below (finding the copy, size by the frame, light, and
    the later pictures) are the same for it, with no person to measure. A plain photo whose
    product reaches its top or bottom edge is cut instead, and counted as cut.
+   A customer video frame with a visible face needs `draw_around` and a cast portrait. The
+   head finder boxes the customer's head and any product over it. Replicate redraws the head
+   from the portrait through an elliptical mask. Code pastes back only the masked edit with a
+   soft edge and protects the product pixels. The library keeps one version per frame and
+   portrait. If the swap fails, code removes the whole head box before asking the drawing
+   model to fill it from the cast portrait. If the head cannot be located, the request uses
+   the cast portrait and a separate faceless product photo when available. A face in a
+   photo from the shop's own gallery is kept as photographed.
 
    **The real product in a scene with people** ([ADR 0035](adr/0035-paste-the-shops-real-product-into-drawn-scenes.md), spec #1640). With `real_product_in_scene` the same step takes any shop photo whose product is whole in it, alone, worn or held (a worn or held one is cut to three times the product's main part first), and the Producer writes the whole scene, people included; `match_scenes` sends up to two other scenes' pictures so the people, clothes, room and light match. When the product's real size is known the Producer says how many centimetres the frame shows (`frame_shows_cm`) and code lays the product at the size its millimetres make there, and tells the picture model how big a head, neck and hand are at that framing. After the picture model draws, in order:
    1. **Find the model's copy.** Lined up near where the product was laid, then by matching points over the whole frame, then by its look at many sizes. A tight fit is pasted as it is.

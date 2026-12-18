@@ -567,6 +567,13 @@ class FakeModel:
         drawing = self._drawings.get(RELIGHT)
         return drawing([picture]) if drawing is not None else picture
 
+    def swap_face(
+        self, *, model: str, face: bytes, picture: bytes, mask: bytes, prompt: str
+    ) -> bytes:
+        self._fail_if_scripted(FACE_SWAP)
+        draw = self._drawings.get(FACE_SWAP)
+        return draw([picture, face, mask]) if draw is not None else picture
+
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         self._fail_if_scripted("make_music")
         # A low hum, so a test can hear it under the voice's higher tone, but for its first
@@ -604,6 +611,7 @@ class FakeModel:
 
 # The purpose of relighting a pasted product (jobs/paste_relight.py).
 RELIGHT = "relight_pasted_product"
+FACE_SWAP = "swap_customer_face"
 
 
 # The colour of each clip made, in turn, so a test can see which clip plays where.

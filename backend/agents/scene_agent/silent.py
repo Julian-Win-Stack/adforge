@@ -10,16 +10,18 @@ from typing import Literal
 import PIL.Image
 from pydantic import BaseModel, Field
 
+from adforge import file_store
 from agents.loop import Refused
 from agents.models import ToolCall
 from chat import picture_progress
 from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
-from gateway.types import BlockedBySafetyFilter
+from gateway.types import BlockedBySafetyFilter, FaceSwapFailed
 from jobs import (
     as_the_product,
     cast,
     colour_look,
+    customer_face,
     cut_and_send,
     draw_around,
     library,
@@ -413,6 +415,12 @@ class PhotoFit(BaseModel):
                 scene, f"Library item {number} can't start the scene because {error}."
             ) from error
 
+    def around_portrait(self, job: Job) -> ProducedItem | None:
+        person = (self.person or "").strip()
+        if person and any(member.name == person for member in cast.members(job)):
+            return cast.portrait(job, person)
+        return None
+
     def _drawn_around(
         self,
         call: ToolCall,
@@ -438,28 +446,72 @@ class PhotoFit(BaseModel):
             drawn_before = str(earlier.output["file"])
             prompt = str(earlier.handoff["prompt"])
             details = earlier.handoff.get("details", {})
+            laid_photo = details.get("laid_photo") or original.file
             references: list[str] = []
         else:
             drawn_before = None
-            change = colour_look.change_for(scene, original, colour)
+            laid_photo = original.file
+            face_note = None
+            fallback = False
+            hidden_photo = False
+            customer = customer_face.must_replace(job, original)
             person = (self.person or "").strip()
-            portrait = None
-            if (
-                person
-                and not as_the_product.has_face(job, original)
-                and any(member.name == person for member in cast.members(job))
-            ):
-                portrait = cast.portrait(job, person)
+            portrait = (
+                self.around_portrait(job)
+                if customer or not as_the_product.has_face(job, original)
+                else None
+            )
+            if customer:
+                if portrait is None:
+                    raise PhotoFitRefused(
+                        scene,
+                        "This customer picture needs a cast member's saved portrait in person "
+                        "before draw_around can replace their face. Nothing was charged.",
+                    )
+                try:
+                    version = customer_face.swapped(job, original, portrait.file)
+                except FaceSwapFailed as error:
+                    if not file_store.used(portrait.file):
+                        raise PhotoFitRefused(
+                            scene,
+                            "The cast member's saved portrait is missing. Save a portrait for "
+                            "this person before trying draw_around again.",
+                        ) from error
+                    safe = customer_face.safe_fallback(original, size, error)
+                    laid_photo = safe.file
+                    hidden_photo = not safe.has_scene_pixels
+                    fallback = True
+                    face_note = customer_face.FALLBACK.format(number=number, person=person)
+                    notices.post_notice(
+                        job,
+                        notices.CUSTOMER_FACE_NOT_SWAPPED,
+                        f"Scene {scene.number}: {face_note} ({error})",
+                        Message.Level.PROBLEM,
+                        scene=scene.number,
+                    )
+                else:
+                    laid_photo = version.file
+                    face_note = customer_face.REPLACED.format(
+                        number=number, person=person, version=version.number
+                    )
+            change = None if hidden_photo else colour_look.change_for(scene, original, colour)
             prompt, references = draw_around.request(
                 original.label,
                 self.around or "",
                 colour=change,
-                portrait=portrait.file if portrait else None,
+                portrait=portrait.file if portrait and (not customer or fallback) else None,
+                replace_customer=fallback,
+                hidden_photo=hidden_photo,
+                product_reference=customer_face.faceless_reference(job, original, colour)
+                if hidden_photo
+                else None,
             )
             details = {
                 "colour_changed_to": change.new if change else None,
                 "person": person if portrait else None,
             }
+            if customer:
+                details.update(laid_photo=laid_photo, customer_face_note=face_note)
         visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
         with step_lines.showing(
             job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
@@ -467,7 +519,7 @@ class PhotoFit(BaseModel):
             try:
                 picture, placement = draw_around.make(
                     job,
-                    original.file,
+                    laid_photo,
                     prompt,
                     box,
                     references,
@@ -537,5 +589,5 @@ class PhotoFit(BaseModel):
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=(fact,),
+            code_changes=tuple(filter(None, (details.get("customer_face_note"), fact))),
         )

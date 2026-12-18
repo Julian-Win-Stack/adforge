@@ -55,7 +55,15 @@ def test_colour_only_edit_without_a_reference() -> None:
         "more of the table",
         colour=draw_around.ColourChange("mug", "green", "blue", None),
     )
-    assert draw_around.COLOUR_INSIDE.format(product="mug", new="green", old="blue") in prompt
+    assert (
+        draw_around.COLOUR_INSIDE.format(
+            product="mug",
+            new="green",
+            old="blue",
+            unchanged="not the people, not the other colours",
+        )
+        in prompt
+    )
     assert not references
 
 
@@ -134,3 +142,18 @@ def test_feature_matching_treats_an_empty_match_group_as_missing(
 
     assert draw_around.locate(photo, (0, 0, 128, 128), photo) is None
     assert match_was_called
+
+
+def test_the_customer_face_fallback_distinguishes_the_portrait_from_the_colour_reference() -> None:
+    selected = draw_around.ColourChange("Mug", "green", "blue", "green-reference.png")
+    prompt, images = draw_around.request(
+        "A blue mug",
+        "a wider shot",
+        colour=selected,
+        portrait="sam.png",
+        replace_customer=True,
+    )
+    assert images == ["green-reference.png", "sam.png"]
+    assert draw_around.FACE_SWAP_WITH_COLOUR.format(nth="third") in prompt
+    assert draw_around.COLOUR_UNCHANGED_FACE in prompt
+    assert draw_around.FACE_SWAP_END in prompt

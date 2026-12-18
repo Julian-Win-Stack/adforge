@@ -56,6 +56,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # Whether a library picture may be shown on screen as it is (jobs.on_screen_check): the
     # labelling call's model, which sees the same pictures.
     "check_on_screen": "gpt-6.2-sol",
+    "find_customer_head": "gpt-6.2-sol",
     # The side picker (#524) sees the same photos as the labelling call, so the same model.
     "pick_side_photos": "gpt-6.2-sol",
     # The watcher and its one-word safety probes see time-labelled sheets on the clip judge's
@@ -167,6 +168,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "make_music": "fal-ai/lyria3/pro",
     # The real product pasted into a drawn picture, relit to the picture's light (#1640 part 6).
     "relight_pasted_product": "fal-ai/nano-banana-pro/edit",
+    "swap_customer_face": "ideogram-ai/ideogram-character",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
@@ -350,6 +352,13 @@ PRICE_PER_RELIT_PICTURE: dict[str, Decimal] = {
 
 def relight_cost_usd(model: str) -> Decimal:
     return PRICE_PER_RELIT_PICTURE[model]
+
+
+PRICE_PER_SWAPPED_FACE = {"ideogram-ai/ideogram-character": Decimal("0.15")}
+
+
+def face_swap_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_SWAPPED_FACE[model]
 
 
 # The picture model draws at any size whose sides are multiples of this, no longer than

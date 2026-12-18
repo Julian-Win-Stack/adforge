@@ -55,6 +55,9 @@ from .types import (
     CompactingProvider,
     CompactionNeedsPictureRoom,
     CompactionRefused,
+    FaceSwapFailed,
+    FaceSwapHandoff,
+    FaceSwapper,
     GptProducerSettings,
     Handoff,
     Happened,
@@ -285,6 +288,17 @@ def _music() -> MusicProvider:
 
 def _relighter() -> PictureRelighter:
     return cast(PictureRelighter, _override) if _override is not None else _fal()
+
+
+@cache
+def _replicate() -> FaceSwapper:
+    from .replicate_adapter import ReplicateProvider
+
+    return ReplicateProvider()
+
+
+def _face_swapper() -> FaceSwapper:
+    return cast(FaceSwapper, _override) if _override is not None else _replicate()
 
 
 @cache
@@ -1822,6 +1836,61 @@ def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str)
     )
 
 
+def swap_face(*, job: Job, purpose: str, face: str, picture: str, mask: str, prompt: str) -> str:
+    """Redraw a head through the mask, reusing a paid answer if the worker stopped."""
+    handoff = FaceSwapHandoff(face=face, picture=picture, mask=mask, prompt=prompt)
+    earlier = (
+        ModelCall.objects.filter(
+            job__product_id=job.product_id,
+            purpose=purpose,
+            handoff__face=face,
+            handoff__picture=picture,
+        )
+        .order_by("-pk")
+        .first()
+    )
+    if earlier is not None:
+        if (
+            earlier.outcome == ModelCall.Outcome.SUCCEEDED
+            and earlier.output
+            and earlier.handoff["mask"] == mask
+        ):
+            return str(earlier.output["file"])
+        if earlier.outcome == ModelCall.Outcome.STARTED:
+            raise FaceSwapFailed("the earlier paid head edit could not be confirmed")
+        raise FaceSwapFailed("a previous head edit for this picture and portrait could not be used")
+    before_paying(purpose)
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _face_swapper()
+
+    def swap() -> _Made[str]:
+        output = provider.swap_face(
+            model=model,
+            face=_upright(file_store.read(face)),
+            picture=_upright(file_store.read(picture)),
+            mask=file_store.read(mask),
+            prompt=prompt,
+        )
+        key = file_store.save("customer-head-answer.png", output)
+        return _Made(
+            result=key,
+            output={"file": key},
+            bill=_Bill(cost_usd=catalog.face_swap_cost_usd(model)),
+        )
+
+    return _recorded(
+        job,
+        purpose,
+        model,
+        provider.name,
+        handoff,
+        swap,
+        remake=False,
+        retry=False,
+        save_intent=True,
+    )
+
+
 @dataclass(frozen=True)
 class _Bill:
     """What one call was billed for."""
@@ -2317,6 +2386,8 @@ def _recorded[Result](
                     cost = catalog.music_cost_usd(model) * error.billable_units
                 if isinstance(error, RelightFailed) and error.billable_units is not None:
                     cost = catalog.relight_cost_usd(model) * error.billable_units
+                if isinstance(error, FaceSwapFailed) and error.billable_units is not None:
+                    cost = catalog.face_swap_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
@@ -2422,6 +2493,8 @@ def _files_in_trace(
     given = [image["key"] for image in images or []]
     if isinstance(handoff, PictureEditHandoff):
         given += handoff.pictures
+    if isinstance(handoff, FaceSwapHandoff):
+        given += [handoff.picture, handoff.face, handoff.mask]
     if isinstance(handoff, TranscriptionHandoff):
         given.append(handoff.audio)
     if isinstance(handoff, BrollClipHandoff):
