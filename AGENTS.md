@@ -36,6 +36,11 @@ A required box may refuse a blank, but never judges what is written in it. A con
 - PRs are squash-merged, so the PR title and body become the commit: title an imperative outcome under 70 chars; body only **Why** (evidence, `Closes #N`), **What changed** (behaviour bullets), **How I tested** (commands, before/after numbers).
 - Known limitations (don't build without his go): `docs/limitations.md`.
 
+## Merging a multi-ticket spec
+
+- One PR per ticket, squash-merged into main when that ticket's CI passes. Commit title: "<ticket #>: <ticket title>".
+- Never bundle several tickets into one PR or one squash.
+
 ## Testing
 
 - For every frontend change, verify it works and include proof in the PR: screenshots, recordings, or test results.
