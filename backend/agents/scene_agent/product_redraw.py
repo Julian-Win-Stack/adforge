@@ -458,6 +458,11 @@ def find(job: Job, key: str, references: list[str], searching: str) -> product_l
             Image("The picture", key),
         ],
     ).box
+    return found_box(box)
+
+
+def found_box(box: product_look.Box) -> product_look.Box | None:
+    """Normalize the finder's bounds. An empty box means the product was absent."""
     left, right = sorted((max(0.0, box.left), min(1.0, box.right)))
     top, bottom = sorted((max(0.0, box.top), min(1.0, box.bottom)))
     if right - left < 0.002 or bottom - top < 0.002:

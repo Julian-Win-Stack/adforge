@@ -137,6 +137,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # A wide real product photo's background extended above and below it (#772).
     "extend_real_photo": "gpt-image-2.6-sunburst",
     "draw_around_real_photo": "gpt-image-2.6-sunburst",
+    "polish_real_photo": "gpt-image-2.6-sunburst",
+    "pick_same_side": "gpt-6.2-sol",
     "erase_frame_words": "gpt-image-2.6-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.6-sunburst",
