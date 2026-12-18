@@ -237,8 +237,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         override = self._check_detail(call, scene, original, laid)
         if isinstance(override, Refused):
             return override
-        if painted and (refusal := self._cut_edge_refusal(scene, original, painted)):
-            return refusal
+        if painted and (edge_refusal := self._cut_edge_refusal(scene, original, painted)):
+            return edge_refusal
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
