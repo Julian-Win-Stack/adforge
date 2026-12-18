@@ -14,6 +14,15 @@ def test_the_real_picture_list_heading_matches_the_agreed_text() -> None:
     assert LIST_HEADING == "Real pictures of this product, by library number:"
 
 
+def test_a_failed_screen_verdict_is_told_on_the_library_line_as_a_fact() -> None:
+    from jobs.library_items import not_for_on_screen_use
+    from jobs.on_screen_check import FAILS, PASSES
+
+    assert not_for_on_screen_use(FAILS, "A snapshot.") == " The on-screen check said: A snapshot."
+    assert not_for_on_screen_use(PASSES, "A clear shop photo.") == ""
+    assert not_for_on_screen_use("", "") == ""
+
+
 @pytest.mark.parametrize(
     "name",
     # The shops and products the video reader was tried on (runs/video-frames-prototype/reader/,

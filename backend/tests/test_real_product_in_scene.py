@@ -490,17 +490,22 @@ def test_a_worn_photo_whose_product_is_not_found_is_refused(
     assert nothing_started(producer)
 
 
-def test_a_worn_photo_that_failed_the_on_screen_check_is_still_refused(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+def test_a_worn_photo_that_failed_the_on_screen_check_can_start_a_scene(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
 ) -> None:
     job = in_chat(producer, fake_model, product_page_url, worn_photo(), alone="no")
     the_part_is_boxed(fake_model)
     job.product.library.filter(number=2).update(on_screen="no", on_screen_note="It is blurred.")
 
-    answer = used(producer, place_and_light=NECK, **ON)
+    told, _ = made(producer, fake_model, place_and_light=NECK, **ON)
 
-    assert answer.startswith("Refused: Library photo 2 failed the on-screen check")
-    assert nothing_started(producer)
+    assert told.startswith("Started fitting")
+    assert (picture_of().ruling or {}).get(REAL_PRODUCT)
+    [(_, note)] = recorded(api, producer.session_id, kind=notices.ON_SCREEN_FAILED_STARTS_SHOT.name)
+    assert "It is blurred." in note
 
 
 def test_a_failed_find_in_a_worn_photo_is_recorded(

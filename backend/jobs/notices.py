@@ -365,13 +365,11 @@ PHOTO_NOT_MEASURED = _developer("photo_not_measured", product_wide=True)
 SHOP_PHOTO_TOO_LITTLE_DETAIL = _developer("shop_photo_too_little_detail")
 SHOP_PHOTO_DETAIL_OWNER_OVERRIDE = _developer("shop_photo_detail_owner_override", failure=False)
 PICTURE_REDRAW_WITHOUT_FILING = _developer("picture_redraw_without_filing", failure=False)
-# The on-screen check (jobs.on_screen_check): its call failed; a tool refused a picture that
-# failed it; the shop owner's own ask let such a picture through.
+# The on-screen check (jobs.on_screen_check) and where a picture that failed it was used.
 ON_SCREEN_CHECK_FAILED = _developer("on_screen_check_failed", product_wide=True)
-ON_SCREEN_REFUSED = _developer("on_screen_refused", failure=False)
 ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
+ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failure=False)
 WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
-ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

@@ -6,14 +6,17 @@ from typing import Any
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import note_photos
 from agents.models import AskedChangeFiling, SystemNote, ToolCall
-from chat.models import Attachment
+from agents.one_agent_scenes import PRODUCT_SHOT_TOOL
+from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.library import OwnerPhoto, PictureLabel, Recoloured, add_to_library, library_of
-from jobs.models import Job, Scene
+from jobs.models import Job, Scene, SceneStep
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
@@ -34,6 +37,42 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 
 LID_ON = "the mug with its lid on"
 NOTES = "Scene 2: show the lid on, like in my photo"
+
+
+@pytest.mark.parametrize(
+    ("tool", "box", "number"),
+    [("use_shop_photo", "library_item", "3"), (PRODUCT_SHOT_TOOL, "photo_this_way", 3)],
+)
+def test_a_note_photo_used_to_start_the_scenes_picture_needs_no_reminder(
+    session_id: str, tool: str, box: str, number: int | str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.start(session)
+    scene = job.scenes.create(number=1, photo_this_way="99")
+    message = session.messages.create(seq=1, role=Message.Role.USER, text=NOTES)
+    attachment = message.attachments.create(
+        position=1, kind=Attachment.Kind.PICTURE, file="owner.png", note_scene=1, note_for=scene
+    )
+    job.product.library.create(
+        number=3,
+        file="owner.png",
+        source=OwnerPhoto(original=attachment.file).model_dump(),
+        kind="side",
+        side="front",
+        colour="green",
+        alone="yes",
+        label="The mug with its lid on.",
+    )
+    session.producer_read_up_to = message.seq
+    session.save(update_fields=["producer_read_up_to"])
+    call = session.tool_calls.create(
+        job=job, tool=tool, arguments={box: number}, answer="made", finished_at=timezone.now()
+    )
+    scene.steps.create(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, tool_call=call)
+
+    assert not note_photos.hold_the_turn(session)
+    attachment.refresh_from_db()
+    assert attachment.settled_at is not None
 
 
 def sending_notes(

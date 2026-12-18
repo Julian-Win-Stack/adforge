@@ -1,16 +1,13 @@
-"""Report a library picture that failed the on-screen check when the words page draws it.
-A failed picture can start a clip only when the shop owner specifically asks for it
-(jobs.on_screen_check).
-"""
+"""Report failed on-screen checks on the words page and count their use in scene starts."""
 
 from collections.abc import Mapping
 
+from django.db import transaction
+
 from chat.models import Message
+from gateway.types import NotSetUp, RefusedForMoney
 from jobs import library, notices, on_screen_check
 from jobs.models import Job, Scene
-
-from . import shop_photo_detail
-from .models import ToolCall
 
 
 def words_page_failed_note(job: Job, shown: Mapping[str, str]) -> str | None:
@@ -29,46 +26,42 @@ def words_page_failed_note(job: Job, shown: Mapping[str, str]) -> str | None:
     return f"Drawn, though these pictures failed the on-screen check: {named}"
 
 
-def shop_photo_refusal(
-    call: ToolCall, item: library.LibraryEntry, quote: str | None, scene: Scene
-) -> str | None:
-    """Why `item` can't be `scene`'s starting picture as it is, or None. The shop owner's own
-    ask to start the scene with it lets it through (shop_photo_detail.owner_asked_for_shot)."""
-    job = scene.job
-    verdict = on_screen_check.verdicts_for_files(job, [item.file]).get(item.file)
-    if verdict is None or verdict.passes:
-        return None
-    if shop_photo_detail.owner_asked_for_shot(call, scene, item.number, quote):
-        notices.post_notice(
-            job,
-            notices.ON_SCREEN_OWNER_OVERRIDE,
-            f"Scene {scene.number} starts from library photo {item.number}, which failed the "
-            "on-screen check, because the shop owner asked for it.",
-            Message.Level.INFO,
-            scene=scene.number,
-        )
-        return None
-    other = next(
-        (
-            candidate.number
-            for candidate in library.library_of(job)
-            if candidate.number != item.number
-            and candidate.on_screen == on_screen_check.PASSES
-            and candidate.option in ("", item.option)
-            and isinstance(candidate.source, library.PagePhoto | library.OwnerPhoto)
-        ),
-        None,
-    )
-    reason = (
-        f"Library photo {item.number} failed the on-screen check: {verdict.reason} Use "
-        "draw_scene_picture with it as a reference."
-        + (f" Library photo {other} passed." if other is not None else "")
-    )
+def note_failed_start(scene: Scene, item: library.LibraryEntry) -> None:
+    """Count an accepted scene start using a library picture that failed the check."""
+    status, reason = item.on_screen, item.on_screen_note
+    if not status:
+        with transaction.atomic():
+            row = (
+                scene.job.product.library.select_for_update()
+                .filter(number=item.number, file=item.file)
+                .first()
+            )
+            if row is None:
+                return
+            status, reason = row.on_screen, row.on_screen_note
+            if not status:
+                try:
+                    verdict = on_screen_check.check(scene.job, row)
+                except (NotSetUp, RefusedForMoney) as error:
+                    notices.post_notice(
+                        scene.job.product,
+                        notices.ON_SCREEN_CHECK_FAILED,
+                        f"Library item {item.number}'s on-screen check failed ({error}). "
+                        "The scene started from the picture.",
+                        Message.Level.PROBLEM,
+                    )
+                    return
+                if verdict is None:
+                    return
+                status = on_screen_check.PASSES if verdict.passes else on_screen_check.FAILS
+                reason = verdict.reason
+    if status != on_screen_check.FAILS:
+        return
     notices.post_notice(
-        job,
-        notices.ON_SCREEN_REFUSED,
-        f"use_shop_photo, scene {scene.number}: {reason}",
+        scene.job,
+        notices.ON_SCREEN_FAILED_STARTS_SHOT,
+        f"Scene {scene.number} starts from library picture {item.number}, which failed the "
+        f"on-screen check: {reason}",
         Message.Level.INFO,
         scene=scene.number,
     )
-    return reason

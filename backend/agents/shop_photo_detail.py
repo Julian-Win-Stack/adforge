@@ -93,9 +93,8 @@ def alternative(
 def owner_asked_for_shot(
     call: ToolCall, scene: Scene, library_item: int, quote: str | None
 ) -> bool:
-    if not quote or (message := asked_changes.owner_message_for(call)) is None:
-        return False
-    if quote.strip() != message.text.strip():
+    """Did the owner ask for this photo as the shot in a message the Producer had read?"""
+    if not quote:
         return False
 
     words = " ".join(quote.casefold().replace("’", "'").split())
@@ -108,4 +107,8 @@ def owner_asked_for_shot(
     if ads != [str(scene.job.number)] and (ads or call.session.jobs.count() > 1):
         return False
     scenes = _SCENE.findall(words)
-    return scenes == [str(scene.number)] or (not scenes and scene.job.scenes.count() == 1)
+    if scenes != [str(scene.number)] and (scenes or scene.job.scenes.count() != 1):
+        return False
+    owner_texts = asked_changes.owner_messages_for(call).values_list("text", flat=True)
+    quoted_message = quote.strip()
+    return any(text.strip() == quoted_message for text in owner_texts.iterator())

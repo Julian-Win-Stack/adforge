@@ -34,7 +34,7 @@ from . import (
 )
 from .loop import Refused, ToolResult
 from .models import ToolCall
-from .on_screen_gate import shop_photo_refusal
+from .on_screen_gate import note_failed_start
 from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture, new_place_photo
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
@@ -65,9 +65,9 @@ class UseShopPhoto(AdTool, PhotoFit):
     owner_photo_quote: str | None = Field(
         default=None,
         description=(
-            "For a photo under the detail line or marked not for on-screen use, quote the "
-            "owner's full latest message asking to use this library photo as the shot. The "
-            "request names the photo number and, when there are several, the scene or ad number."
+            "For a photo under the detail line, quote the owner's full message asking to use "
+            "this library photo as the shot. An earlier message still counts. The request names "
+            "the photo number and, when there are several, the scene or ad number."
         ),
     )
 
@@ -152,17 +152,14 @@ class UseShopPhoto(AdTool, PhotoFit):
         override = self._check_detail(call, scene, original, laid)
         if isinstance(override, Refused):
             return override
-        # After the detail check, so a photo too small or unreadable is refused for that.
-        # The library's own photo, not a cut of it: the on-screen verdict is kept for that.
-        if not_on_screen := shop_photo_refusal(call, library_photo, self.owner_photo_quote, scene):
-            # Returned, not raised, so its notice is kept.
-            return Refused(not_on_screen)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
-                return self._start_fit(
+                answer = self._start_fit(
                     call, scene, original, override, " ".join(filter(None, changes)), laid
                 )
+                note_failed_start(scene, library_photo)
+                return answer
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal

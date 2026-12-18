@@ -1,6 +1,6 @@
 """Photos and videos sent with scene notes must reach their scenes or be explained.
 
-Photos reach a scene through its drawing references. Videos reach the
+Photos reach a scene through its drawing references or starting picture. Videos reach the
 scene as a watched moment. An explicit reason why a file cannot be
 used also settles it, so no attachment is quietly dropped at the end of a producer turn.
 """
@@ -8,6 +8,7 @@ used also settles it, so no attachment is quietly dropped at the end of a produc
 from django.db import transaction
 from django.db.models import F, QuerySet
 from django.utils import timezone
+from pydantic import TypeAdapter, ValidationError
 
 from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
@@ -22,6 +23,7 @@ from .models import SystemNote, ToolCall
 # How many times code holds the producer's turn open for the same attachments before it
 # lets the turn end and tells the shop owner they weren't used.
 MOST_REMINDERS = 2
+_PHOTO_NUMBER = TypeAdapter(int)
 
 
 def hold_the_turn(session: Session) -> bool:
@@ -132,22 +134,33 @@ def _library_photos(job: Job, photo: Attachment) -> list[LibraryEntry]:
 
 
 def _picked_for_draw(scene: Scene, photo: Attachment) -> bool:
-    """An accepted draw for this scene carries the note photo by its library number."""
+    """An accepted picture call uses the note photo as a starting picture or reference."""
+    from .one_agent_scenes import PRODUCT_SHOT_TOOL
+
     numbers = {item.number for item in _library_photos(scene.job, photo)}
     if not numbers:
         return False
     draws = scene.steps.filter(
         kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
-        tool_call__tool="draw_scene_picture",
+        tool_call__tool__in=("draw_scene_picture", "use_shop_photo", PRODUCT_SHOT_TOOL),
         tool_call__created_at__gte=photo.message.created_at,
         tool_call__answer="made",
         tool_call__finished_at__isnull=False,
     ).exclude(status=SceneStep.Status.CANCELLED)
-    return any(
-        pick.get("library_item") in numbers
-        for arguments in draws.values_list("tool_call__arguments", flat=True)
-        for pick in arguments.get("picks", [])
-    )
+    for tool, arguments in draws.values_list("tool_call__tool", "tool_call__arguments"):
+        if tool == "draw_scene_picture":
+            if any(pick.get("library_item") in numbers for pick in arguments.get("picks", [])):
+                return True
+        elif tool == "use_shop_photo":
+            try:
+                number = _PHOTO_NUMBER.validate_python(arguments.get("library_item"))
+            except ValidationError:
+                continue
+            if number in numbers:
+                return True
+        elif tool == PRODUCT_SHOT_TOOL and arguments.get("photo_this_way") in numbers:
+            return True
+    return False
 
 
 def _first_handoff(

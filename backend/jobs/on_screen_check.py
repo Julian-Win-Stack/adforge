@@ -1,7 +1,7 @@
 """The on-screen check (CONTEXT.md): would a shop show this library picture, as it is, in a paid
 ad? One vision call per library picture, kept on its library item for every chat that uses the
-product. Code refuses a picture that fails wherever it would be seen as itself (the words page,
-the end cards, a clip's starting picture). It can still be a reference for drawing.
+product. The words page reports a failing picture when it draws it. Default end cards skip
+failing pictures. A failing picture can start a shot or serve as a drawing reference.
 
 - `check_soon(job)`: after library items are added, check every unchecked one in the background.
 - `verdicts_for_files(job, files)`: the answer for each library item stored as one of `files`,
@@ -167,7 +167,7 @@ def check(job: Job, item: LibraryItem) -> Verdict | None:
         )
         return None
     reason = answer.reason.strip()
-    # The first answer kept wins, so a tool's refusal is never undone by a later check.
+    # Keep the first answer so the reason a tool gives stays consistent.
     if LibraryItem.objects.filter(pk=item.pk, on_screen="").update(
         on_screen=answer.on_screen, on_screen_note=reason
     ):
