@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 
 from . import (
+    cast,
     customer_face,
     cut_and_send,
     frame_words,
@@ -125,6 +126,16 @@ def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
     return ""
 
 
+def customer_face_why(scene: Scene, item: LibraryEntry, person: str | None) -> str:
+    if customer_face.must_replace(scene.job, item):
+        portrait = cast.portrait(scene.job, person) if person else None
+        if portrait is None or not customer_face.has_portrait_or_swap(
+            scene.job, item, portrait.file
+        ):
+            return "a customer's face, and no cast member with a portrait to give it"
+    return ""
+
+
 def whole_pictures(scene: Scene, *, exclude: int) -> str:
     excluded = scene_references.excluded(scene) | {exclude}
     numbers = [
@@ -166,11 +177,7 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
         item = library.get(number)
         why = not_kept_why(scene, item)
         if why:
-            return (
-                f"picture {number} shows the product this way but can't be kept as the shot "
-                f"({why}). A drawing can start from it when the picture is available.",
-                False,
-            )
+            return _unavailable_plan_line(number, why), False
         assert item is not None
         mark = product_edges.mark(scene.job, item)
         if mark.cut_off:
@@ -183,6 +190,11 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
                 "filmed as a push in.",
                 False,
             )
+        if customer_face.must_replace(scene.job, item):
+            people = cast.visible(scene)
+            if not people or all(customer_face_why(scene, item, name) for name in people):
+                why = customer_face_why(scene, item, None)
+                return _unavailable_plan_line(number, why), False
         return (
             f"real picture {number} shows the product this way. Code keeps picture {number} "
             "and draws the scene around it when you draw this scene, so write the shot as a "
@@ -191,7 +203,9 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
             False,
         )
     if (number := photo_number(scene.photo_showing_shot)) is not None:
-        if scene.saved_person_in_shot is False:
+        from agents.one_agent_note import is_people_shot
+
+        if not is_people_shot(scene):
             return (
                 f"real picture {number} shows this shot. use_shop_photo, library_item {number}.",
                 False,
@@ -202,3 +216,10 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
             False,
         )
     return "no real picture shows the product this way, so the picture model will guess it.", True
+
+
+def _unavailable_plan_line(number: int, why: str) -> str:
+    return (
+        f"picture {number} shows the product this way but can't be kept as the shot "
+        f"({why}). A drawing can start from it when the picture is available."
+    )

@@ -265,7 +265,9 @@ def test_call_one_sends_the_product_photos_then_the_owners_photo_with_no_panel_b
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1), shot(2, photo_this_way=999), shot(3, on_product=HAND)]),
+        shots(
+            shots=[shot(1), shot(2, photo_this_way=999), shot(3, photo_this_way=1, on_product=HAND)]
+        ),
     )
 
     look = product_look.DRAWING_LINE.format(look=Product.objects.get().product_look)
@@ -298,6 +300,12 @@ def test_call_one_sends_the_product_photos_then_the_owners_photo_with_no_panel_b
         product_shots.ON_PRODUCT_LINE.format(on_product=HAND) in from_photo["prompt"].splitlines()
     )
     assert form(starting_pictures()[3])["start_from"] == 2
+    assert Scene.objects.get(number=3).photo_this_way == "2"
+    assert any(
+        warning["kind"] == notices.CUT_OFF_NOT_DRAWN_AROUND.name
+        and "Scene 3: real picture 2 cuts the product off" in warning["text"]
+        for warning in notices.warnings_for_ad(Job.objects.get())
+    )
     assert sent_record(starting_pictures()[3])["photos"][0]["file"] == side
     assert len(handoffs(body_measure.PURPOSE)) == 2
     assert (

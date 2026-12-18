@@ -22,7 +22,6 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
-    customer_face,
     cut_and_send,
     library_items,
     notices,
@@ -548,12 +547,8 @@ def around_picture(
     mark = product_edges.mark(scene.job, item)
     if mark.cut_off:
         return None, _CUT + mark.why()
-    if customer_face.must_replace(scene.job, item):
-        portrait = ad_cast.portrait(scene.job, person) if person else None
-        if portrait is None or not customer_face.has_portrait_or_swap(
-            scene.job, item, portrait.file
-        ):
-            return None, "a customer's face, and no cast member with a portrait to give it"
+    if why := real_pictures.customer_face_why(scene, item, person):
+        return None, why
     return item, ""
 
 

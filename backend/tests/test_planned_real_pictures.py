@@ -89,3 +89,14 @@ def test_the_last_resort_appears_once_for_only_the_product_scenes(scene: Scene) 
 
 def test_a_person_without_a_saved_cast_portrait_is_not_chosen(scene: Scene) -> None:
     assert around_person(scene, ["Unknown"]) is None
+
+
+def test_a_customer_frame_without_a_portrait_is_not_promised_in_the_plan(
+    scene: Scene, fake_model: FakeModel
+) -> None:
+    add_picture(scene, source=LookFrame(video=1, second=0, customer=True).model_dump())
+
+    answer = real_pictures.before_pictures(scene.job, [scene])
+
+    assert "no cast member with a portrait" in answer
+    assert "Code keeps picture" not in answer

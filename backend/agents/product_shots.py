@@ -315,13 +315,19 @@ class DrawProductShots(AdTool):
                 planned = one_agent_scenes.planned_photo(locked) if draw_around_plan else None
                 person = one_agent_scenes.around_person(locked, cast_names.get(each.scene, []))
                 keep, _ = one_agent_scenes.around_picture(locked, planned, person)
-                if keep is not None:
-                    photo = keep.number
-                    start_photos[each.scene] = photo
-                    around_photos[each.scene] = photo
-                    if override is not None and override != photo:
+                planned_item = originals.get(planned) if planned is not None else None
+                real_source = planned_item is not None and library_items.is_original_shop_photo(
+                    planned_item.model_copy(update={"words": None})
+                )
+                if planned is not None and real_source:
+                    around_photos[each.scene] = planned
+                    if keep is None:
+                        one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
+                    if not _start_photo_problem(locked, planned, planned_item):
+                        start_photos[each.scene] = planned
+                    if keep is not None and override is not None and override != planned:
                         changes.append(
-                            one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=photo)
+                            one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
                         )
                     continue
                 one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
@@ -331,8 +337,6 @@ class DrawProductShots(AdTool):
                         locked.photo_this_way = str(override)
                         locked.save(update_fields=["photo_this_way"])
                         start_photos[each.scene] = override
-                        if draw_around_plan and one_agent_scenes.planned_photo(locked) is not None:
-                            around_photos[each.scene] = override
                         continue
                     changes.append(_record_left_out(locked, override, why))
                 if planned is not None:
