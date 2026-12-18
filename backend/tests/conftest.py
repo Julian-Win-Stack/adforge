@@ -889,21 +889,22 @@ def fake_model(
     )
     # A product video's watcher sees the product and nothing else in it, unless a test says.
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
-    fake.answer_unscripted(
-        "find_frame_words",
-        lambda request: {
-            "stills": [
-                {
-                    "still": number,
-                    "overlays": [],
-                    "split_screen": False,
-                    "product_seen": "clear",
-                    "product_width": 80,
-                }
-                for number in range(1, len(request.images) + 1)
-            ]
-        },
-    )
+    for purpose in ("find_frame_words", "find_photo_words"):
+        fake.answer_unscripted(
+            purpose,
+            lambda request: {
+                "stills": [
+                    {
+                        "still": number,
+                        "overlays": [],
+                        "split_screen": False,
+                        "product_seen": "clear",
+                        "product_width": 80,
+                    }
+                    for number in range(1, len(request.images) + 1)
+                ]
+            },
+        )
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)

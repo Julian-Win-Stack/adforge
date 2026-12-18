@@ -50,6 +50,8 @@ def real_width(job: Job, item: LibraryEntry) -> float | None:
 
 def list_for(job: Job) -> str:
     items = real_pictures(job)
+    if frame_words.look_at_photos(job, items[:MOST_LINES]):
+        items = real_pictures(job)
     if not items:
         return ""
     lines = [LIST_HEADING, *(_line(job, item) for item in items[:MOST_LINES])]
@@ -80,5 +82,5 @@ def _line(job: Job, item: LibraryEntry) -> str:
     if library_items.from_customer(item):
         facts.append(customer_face.SOURCE_FACT)
     if words := frame_words.note(item):
-        facts.append(f"{words}.")
+        facts.append(words if words.endswith(".") else f"{words}.")
     return " ".join(facts)

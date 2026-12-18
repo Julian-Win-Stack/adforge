@@ -510,6 +510,7 @@ def _drawn(
     laid: Laying,
     in_scene: bool,
     match_scenes: list[int],
+    source_words_note: str,
 ) -> new_place.NewPlace:
     """The picture model's place drawn around `photo`, its product's own pixels pasted back;
     a drawing made for this step before a worker restart is reused, not paid for again. With
@@ -539,7 +540,10 @@ def _drawn(
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
             checkpoint_key=f"new-place-step-{step.pk}.png",
-            source_photo=original.file if isinstance(original.source, library.LookFrame) else None,
+            source_photo=original.file
+            if original.words is not None or isinstance(original.source, library.LookFrame)
+            else None,
+            source_words_note=source_words_note,
         )
     except BlockedBySafetyFilter as error:
         notices.post_refused_by_the_filter(
@@ -572,6 +576,7 @@ def make(
     in_scene: bool = False,
     match_scenes: list[int] | None = None,
     source_changes: tuple[str, ...] = (),
+    source_words_note: str = "",
 ) -> ProducedItem:
     """The starting picture: the shop photo (or its sharpened copy) in the drawn place and
     light (the whole scene, people too, when the real product is `in_scene`), checked beside
@@ -600,7 +605,17 @@ def make(
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
-        made = _drawn(call, step, original, photo, place_and_light, laid, in_scene, matching)
+        made = _drawn(
+            call,
+            step,
+            original,
+            photo,
+            place_and_light,
+            laid,
+            in_scene,
+            matching,
+            source_words_note,
+        )
     told = list(source_changes)
     if sharpened:
         told.append(sharpen.PLAIN_SHARPENED if plain else sharpen.SHARPENED)

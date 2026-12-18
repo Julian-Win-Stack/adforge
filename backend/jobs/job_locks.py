@@ -39,6 +39,8 @@ GPT_COMPACTION_LOCK = 20
 GRAPHIC_CUTS_LOCK = 21
 # One caption erase and recheck for a library frame shared by multiple ads.
 ERASE_FRAME_WORDS_LOCK = 24
+# One words look for the library photos shared by a product's ads.
+LOOK_AT_PHOTO_WORDS_LOCK = 25
 
 
 @contextmanager

@@ -9,6 +9,7 @@ import pytest
 from adforge import file_store
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
+from jobs import frame_words, library
 from jobs.models import Job
 
 from .conftest import ScriptedProducer, handoffs
@@ -33,6 +34,13 @@ def test_producer_can_widen_a_whole_shop_photo(
 ) -> None:
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
     result_pixel = (71, 80, 92)
+    library_item = Job.objects.get().product.library.get(number=2)
+    library_item.words = library.FrameWords(
+        blocks=[
+            library.WordBlock(left=42, top=44, right=53, bottom=49, text="Sale", on_product=True)
+        ]
+    ).model_dump(mode="json")
+    library_item.save(update_fields=["words"])
 
     def model_draws(images: Sequence[bytes]) -> bytes:
         (canvas,) = images
@@ -60,6 +68,7 @@ def test_producer_can_widen_a_whole_shop_photo(
     assert "focus_x" in immediate
     assert "real_product_in_scene" in immediate
     assert "stayed in place" in answer
+    assert frame_words.WORDS_IN_PICTURE.format(number=2, where="middle") in answer
     picture = starting_picture()
     assert picture.sent is not None
     assert picture.sent["form"]["how"] == "drawn_around"
