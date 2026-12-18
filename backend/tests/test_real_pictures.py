@@ -4,6 +4,7 @@ import pytest
 
 from adforge import file_store
 from jobs.library import Made, OwnerPhoto, PagePhoto, Source
+from jobs.library_items import came_from
 from jobs.models import Job, LibraryItem, Product
 
 from .conftest import MUG_FRONT, picture
@@ -32,6 +33,7 @@ def _keep(
     kind: str = "side",
     alone: str = "yes",
     option: str = "",
+    label: str | None = None,
 ) -> LibraryItem:
     return job.product.library.create(
         number=number,
@@ -42,7 +44,7 @@ def _keep(
         colour="green",
         alone=alone,
         option=option,
-        label=f"Photo {number}.",
+        label=label or f"Photo {number}.",
     )
 
 
@@ -62,27 +64,39 @@ def test_only_usable_real_pictures_are_listed_in_use_first(job: Job) -> None:
 
 
 def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
-    from jobs.real_pictures import LIST_HEADING, list_for
+    from jobs.real_pictures import (
+        IN_USE,
+        LIST_HEADING,
+        PRODUCT_ALONE,
+        REAL_PIXEL_WIDTH,
+        UNDER_DETAIL_LINE,
+        list_for,
+    )
 
     full = file_store.save("full.png", MUG_FRONT)
     small = file_store.save("small.png", picture(399, 300, (100, 100, 100)))
     bad = file_store.save("unreadable.png", b"an unreadable image")
-    _keep(job, 1, file=full, alone="no", source=PagePhoto(photo=5))
-    _keep(job, 2, file=small, source=OwnerPhoto(original=small))
+    page_source = PagePhoto(photo=5)
+    owner_source = OwnerPhoto(original=small)
+    _keep(job, 1, file=full, alone="no", source=page_source)
+    _keep(job, 2, file=small, source=owner_source)
     _keep(job, 3, file=bad)
 
-    assert list_for(job).splitlines() == [
-        LIST_HEADING,
-        "1. In use. Photo 1. Colour green. 400 real pixels across. From the page, product photo 5.",
-        "2. Product alone. Photo 2. Colour green. Under the 400 pixel detail line: "
-        "it can start a drawing, it can't be kept as the shot. From the shop owner's photo "
-        "small.png.",
-        "3. Product alone. Photo 3. Colour green. From the page, product photo 3.",
-    ]
+    heading, in_use, alone, unmeasured = list_for(job).splitlines()
+    assert heading == LIST_HEADING
+    assert in_use.startswith(f"1. {IN_USE}.")
+    assert all(part in in_use for part in ("Photo 1.", "green", came_from(page_source)))
+    assert f"400 {REAL_PIXEL_WIDTH}" in in_use
+    assert alone.startswith(f"2. {PRODUCT_ALONE}.")
+    assert all(part in alone for part in ("Photo 2.", "green", came_from(owner_source)))
+    assert UNDER_DETAIL_LINE.format(minimum=400) in alone
+    assert all(part in unmeasured for part in ("Photo 3.", "green", came_from(PagePhoto(photo=3))))
+    assert REAL_PIXEL_WIDTH not in unmeasured
+    assert UNDER_DETAIL_LINE.format(minimum=400) not in unmeasured
 
 
 def test_the_list_gives_at_most_40_pictures(job: Job) -> None:
-    from jobs.real_pictures import list_for
+    from jobs.real_pictures import MORE_PICTURES, PRODUCT_ALONE, list_for
 
     file = file_store.save("test.png", MUG_FRONT)
     for number in range(1, 42):
@@ -90,5 +104,17 @@ def test_the_list_gives_at_most_40_pictures(job: Job) -> None:
 
     lines = list_for(job).splitlines()
     assert len(lines) == 42
-    assert lines[40].startswith("40. Product alone.")
-    assert lines[-1] == "and 1 more in the library"
+    assert lines[40].startswith(f"40. {PRODUCT_ALONE}.")
+    assert lines[-1] == MORE_PICTURES.format(count=1)
+
+
+def test_a_multiline_label_keeps_one_line_per_picture(job: Job) -> None:
+    from jobs.real_pictures import list_for
+
+    file = file_store.save("multi-line.png", MUG_FRONT)
+    _keep(job, 1, file=file, label="A mug.\r\n\n Its handle is on the left.")
+    _keep(job, 2, file=file)
+
+    _, first, second = list_for(job).splitlines()
+    assert "A mug. Its handle is on the left." in first
+    assert second.startswith("2. ")

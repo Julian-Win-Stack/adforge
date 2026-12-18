@@ -10,6 +10,7 @@ from agents.one_agent_changes import FileSceneChange
 from chat.models import Attachment, MarkedVideo, Message, Session
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PICTURE_FIX_FACTS
+from jobs.real_pictures import LIST_HEADING
 
 from .library_photos import label, page_photo
 
@@ -193,9 +194,8 @@ def test_each_ad_named_in_a_repair_has_its_own_list(scene: Scene) -> None:
     picture_fixes.note_waiting(session)
 
     note = session.system_notes.get(kind=SystemNote.Kind.PICTURE_FIX)
-    heading = "Real pictures of this product, by library number:"
-    assert f"{PICTURE_FIX_FACTS}\n\nAd {scene.job.number}. {heading}" in note.text
-    assert f"\n\nAd {other.number}. {heading}" in note.text
+    assert f"{PICTURE_FIX_FACTS}\n\nAd {scene.job.number}. {LIST_HEADING}" in note.text
+    assert f"\n\nAd {other.number}. {LIST_HEADING}" in note.text
 
 
 @pytest.mark.parametrize(
@@ -238,7 +238,7 @@ def test_filing_only_tells_picture_facts_for_a_typed_ask_with_a_picture(
             assert picture is not None
             assert (
                 f"Scene 1's current starting picture is {picture.pk}.\n\n{PICTURE_FIX_FACTS}"
-                "\n\nReal pictures of this product, by library number:" in answer.text
+                f"\n\n{LIST_HEADING}" in answer.text
             )
             assert "The front of the mug." in answer.text
         else:

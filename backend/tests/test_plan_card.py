@@ -18,6 +18,7 @@ from jobs import product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
 from jobs.picture_rules import PEOPLE_BEFORE_PLAN
+from jobs.real_pictures import LIST_HEADING
 
 from .conftest import (
     LABELLED,
@@ -1233,7 +1234,7 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
     [taken] = results_of("take_owners_idea")
     assert (
         taken.index(plan_card.BEFORE_PLAN)
-        < taken.index("Real pictures of this product, by library number:")
+        < taken.index(LIST_HEADING)
         < taken.index(plan_card.CLOSEST_PHOTO_SHOT)
     )
 
@@ -1459,10 +1460,9 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     )
     job.refresh_from_db()
     assert _chosen()["product_option"] == "Jade"
-    heading = "Real pictures of this product, by library number:"
     *before_answer, after_answer = handoffs("produce")
-    assert all(heading not in told_text(handoff) for handoff in before_answer)
-    before_plan, separator, guidance = told_text(after_answer).partition(heading)
+    assert all(LIST_HEADING not in told_text(handoff) for handoff in before_answer)
+    before_plan, separator, guidance = told_text(after_answer).partition(LIST_HEADING)
     assert separator and plan_card.BEFORE_PLAN in before_plan
     listing, separator, _ = guidance.partition(plan_card.CLOSEST_PHOTO_SHOT)
     assert separator

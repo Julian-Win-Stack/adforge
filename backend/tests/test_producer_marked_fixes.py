@@ -21,6 +21,7 @@ from gateway.models import ModelCall
 from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs.models import Job, ProducedItem, Scene
 from jobs.picture_rules import PICTURE_FIX_FACTS
+from jobs.real_pictures import LIST_HEADING
 
 from .conftest import MUG_FRONT, recorded
 from .library_photos import label, page_photo
@@ -137,7 +138,7 @@ def test_the_producer_sees_both_marked_moments_and_the_close_up_in_one_turn(
         "which was drawn starting from library photo 7."
     )
     assert "Scene 3's current" not in note.text
-    assert f"{PICTURE_FIX_FACTS}\n\nReal pictures of this product, by library number:" in note.text
+    assert f"{PICTURE_FIX_FACTS}\n\n{LIST_HEADING}" in note.text
     assert "The mug, seen from the front." in note.text
     assert heard.text == (
         "The owner marked 2 fixes on Ad 2 (the finished video, 0:16 long). "

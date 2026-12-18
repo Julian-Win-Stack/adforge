@@ -6,6 +6,13 @@ from .models import Job
 
 LIST_HEADING = "Real pictures of this product, by library number:"
 MOST_LINES = 40
+IN_USE = "In use"
+PRODUCT_ALONE = "Product alone"
+REAL_PIXEL_WIDTH = "real pixels across."
+UNDER_DETAIL_LINE = (
+    "Under the {minimum} pixel detail line: it can start a drawing, it can't be kept as the shot."
+)
+MORE_PICTURES = "and {count} more in the library"
 
 
 def detail_line() -> int:
@@ -39,22 +46,21 @@ def list_for(job: Job) -> str:
         return ""
     lines = [LIST_HEADING, *(_line(job, item) for item in items[:MOST_LINES])]
     if len(items) > MOST_LINES:
-        lines.append(f"and {len(items) - MOST_LINES} more in the library")
+        lines.append(MORE_PICTURES.format(count=len(items) - MOST_LINES))
     return "\n".join(lines)
 
 
 def _line(job: Job, item: LibraryEntry) -> str:
-    use = "In use" if item.alone == "no" else "Product alone"
-    facts = [f"{item.number}. {use}. {item.label} Colour {item.colour}."]
+    use = IN_USE if item.alone == "no" else PRODUCT_ALONE
+    label = " ".join(item.label.split())
+    facts = [f"{item.number}. {use}. {label} Colour {item.colour}."]
     width = real_width(job, item)
     if width is not None:
         minimum = detail_line()
         if width < minimum:
-            facts.append(
-                f"Under the {minimum} pixel detail line: it can start a drawing, it can't be "
-                "kept as the shot."
-            )
+            facts.append(UNDER_DETAIL_LINE.format(minimum=minimum))
         else:
-            facts.append(f"{round(width)} real pixels across.")
-    facts.append(f"From {library_items.came_from(item.source)}.")
+            facts.append(f"{round(width)} {REAL_PIXEL_WIDTH}")
+    origin = " ".join(library_items.came_from(item.source).split())
+    facts.append(f"From {origin}.")
     return " ".join(facts)
