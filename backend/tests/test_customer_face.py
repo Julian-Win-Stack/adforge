@@ -38,10 +38,14 @@ HEAD = {
 
 
 def customer_frame(job: Job) -> LibraryEntry:
-    video = job.product.videos.create(position=1, kind="video", place="customer")
+    last_video = job.product.videos.values_list("position", flat=True).order_by("position").last()
+    last_photo = job.product.photos.values_list("position", flat=True).order_by("position").last()
+    video = job.product.videos.create(
+        position=(last_video or 0) + 1, kind="video", place="customer"
+    )
     frame = file_store.save("customer-frame.png", plain_photo())
     job.product.photos.create(
-        position=1, file=frame, from_video=video, at_second=2.0, has_face=True
+        position=(last_photo or 0) + 1, file=frame, from_video=video, at_second=2.0, has_face=True
     )
     return add_to_library(
         job,
@@ -49,7 +53,7 @@ def customer_frame(job: Job) -> LibraryEntry:
         PictureLabel(
             kind="in-use", side="front", alone="no", colour="green", label="A mug in use."
         ),
-        LookFrame(video=1, second=2.0, customer=True),
+        LookFrame(video=video.position, second=2.0, customer=True),
     )
 
 

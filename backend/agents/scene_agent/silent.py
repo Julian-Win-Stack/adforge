@@ -501,9 +501,9 @@ class PhotoFit(BaseModel):
             details = {
                 "colour_changed_to": change.new if change else None,
                 "person": person if portrait else None,
-                "laid_photo": laid_photo,
-                "customer_face_note": face_note,
             }
+            if customer:
+                details.update(laid_photo=laid_photo, customer_face_note=face_note)
         visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
         with step_lines.showing(
             job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
