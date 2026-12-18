@@ -420,9 +420,9 @@ class PhotoFit(BaseModel):
         """The plain photo's real product in the place and light the call writes."""
         scene = step.scene
         number = original.number
-        source = self._new_place_source(step, original)
-        laid = self.laid(source, scene.job)
         try:
+            source = self._new_place_source(step, original)
+            laid = self.laid(source, scene.job)
             if laid is None:
                 raise real_photo.PixelsNotPasted("the photo file could not be opened")
             return new_place_photo.make(
@@ -477,7 +477,9 @@ class PhotoFit(BaseModel):
             _, crop = new_place_photo.in_scene_entry(scene.job, native)
         used = None
         if crop is not None:
-            width, height = real_photo.opened(native.file).size
+            width, height = real_photo.opened_or_raise(
+                native.file, real_photo.PixelsNotPasted, "the original frame"
+            ).size
             left, top, right, bottom = crop
             used = (
                 100 * left / width,

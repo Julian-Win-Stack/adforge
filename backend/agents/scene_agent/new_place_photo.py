@@ -244,7 +244,9 @@ def reapply_crop(
 ) -> library.LibraryEntry:
     """Take the recorded product crop from its cleaned native frame."""
     stamp = hashlib.sha256(f"{clean_frame}:{crop}".encode()).hexdigest()
-    cropped = product_guides.open_picture(clean_frame).crop(crop)
+    cropped = real_photo.opened_or_raise(
+        clean_frame, real_photo.PixelsNotPasted, "the cleaned frame"
+    ).crop(crop)
     key = real_photo.save_picture(
         cropped, "captioned-cut.png", checkpoint_key=f"in-scene/cleaned-{stamp}.png"
     )
