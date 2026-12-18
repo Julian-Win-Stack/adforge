@@ -179,7 +179,9 @@ def locate(
     if source_features is None or output_features is None:
         return None
     pairs = cv2.BFMatcher().knnMatch(source_features, output_features, k=2)
-    matches = [a for a, *other in pairs if other and a.distance < 0.75 * other[0].distance]
+    matches = [
+        pair[0] for pair in pairs if len(pair) >= 2 and pair[0].distance < 0.75 * pair[1].distance
+    ]
     if len(matches) < 8:
         return None
     source_xy = np.asarray(

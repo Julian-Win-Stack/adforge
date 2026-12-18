@@ -1,6 +1,7 @@
 """What the draw-around request says and how its photo is placed."""
 
 import pytest
+from PIL import Image
 
 from adforge import file_store
 from agents.one_agent_pictures import UseShopPhoto
@@ -112,3 +113,23 @@ def test_colour_changes_only_when_a_look_confirms_the_difference(
     job.refresh_from_db()
     expected_notice = verdict in ("not_sure", "failed")
     assert bool(notices.warnings_for_ad(job)) is expected_notice
+
+
+def test_feature_matching_treats_an_empty_match_group_as_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    match_was_called = False
+
+    class EmptyMatcher:
+        def knnMatch(
+            self, source: object, output: object, *, k: int
+        ) -> tuple[tuple[object, ...], ...]:
+            nonlocal match_was_called
+            match_was_called = True
+            return ((),)
+
+    monkeypatch.setattr(draw_around.cv2, "BFMatcher", EmptyMatcher)
+    photo = Image.effect_noise((128, 128), 80).convert("RGB")
+
+    assert draw_around.locate(photo, (0, 0, 128, 128), photo) is None
+    assert match_was_called
