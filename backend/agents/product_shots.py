@@ -307,12 +307,18 @@ class DrawProductShots(AdTool):
                 for photo in library_items.originals(locked_scenes[scenes[0]].job)
             }
             start_photos: dict[int, int] = {}
+            # The cast each shot's call picks, for a customer's face (the saved cast first).
+            cast_named = {
+                shot["scene"]: [str(pick["person"]) for pick in group["cast"]]
+                for group, _ in groups
+                for shot in group["shots"]
+            }
             for each in named:
                 locked = locked_scenes[each.scene]
                 override = each.photo_this_way
                 # Spec #1806 Piece 17: the plan's real picture, when it can be kept, wins over
                 # another picture named in the call.
-                planned = _kept_plan_photo(locked)
+                planned = _kept_plan_photo(locked, cast_named.get(each.scene, []))
                 if planned is not None and override is not None and override != planned:
                     changes.append(
                         one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
@@ -490,13 +496,13 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
         return f"Started scene {scene.number}'s product shot."
 
 
-def _kept_plan_photo(scene: Scene) -> int | None:
+def _kept_plan_photo(scene: Scene, named: list[str]) -> int | None:
     """The real picture the scene's plan names in photo_this_way, when code can keep it and
     draw around it (spec #1806 Piece 17); else None."""
     if not scene.photo_this_way.isdecimal():
         return None
     number = int(scene.photo_this_way)
-    person = one_agent_scenes.around_person(scene, [])
+    person = one_agent_scenes.around_person(scene, named)
     item, _ = one_agent_scenes.around_picture(scene, number, person)
     return number if item is not None else None
 
