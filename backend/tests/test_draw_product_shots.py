@@ -469,18 +469,27 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         if isinstance(event, StepFinished) and "starting picture is ready" in event.text
     ]
     assert len(seen) == 2
-    assert "code kept real picture 2 (your photo_this_way)" in seen[0].text
+    assert one_agent_scenes.KEPT_AROUND.format(scene=1, photo=2) in seen[0].text
+    assert (
+        one_agent_scenes.AROUND_IGNORED.format(boxes="on_product, real_size", scene=1)
+        in seen[0].text
+    )
     assert all("Starting picture" in event.text and event.pictures for event in seen)
-    assert all(SIZE in event.text for event in seen)
+    assert SIZE in seen[1].text
     assert all(event.text.endswith(BEFORE_FILM_FACT) for event in seen)
     [answer] = results_of("film")
     assert answer.startswith("Started"), answer
     [call] = results_of("draw_product_shots")
     assert "Started scenes 1, 2" in call
-    assert "the plan names real picture 2" in call
+    assert one_agent_scenes.PLAN_KEPT.format(scene=1, photo=2) in call
 
     Scene.objects.filter(number=2).update(photo_this_way="2")
-    drawn(fake_model, say, steps, redo((2, "Leave more space above the mug.")))
+    fake_model.respond("produce", turn(calls=[redo((2, "Leave more space above the mug."))]))
+    say("Redo the second shot.")
+    # Run only the redo while the first shot's clip is still queued.
+    [_, redo_step] = steps.held
+    steps.held.remove(redo_step)
+    tasks.run_scene_step(redo_step)
     assert form(starting_pictures()[2])["real_photo"] == 2
     assert "Leave more space above the mug." in handoffs("draw_around_real_photo")[-1]["prompt"]
 
