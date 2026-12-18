@@ -6,22 +6,25 @@ from decimal import Decimal
 from traceback import format_exception
 
 import pytest
+from django.contrib.auth.models import User
+from django.core import mail
 from django.utils import timezone
-from pytest_django import Settings
+from pytest_django import DjangoCaptureOnCommitCallbacks, Settings
 from pytest_httpserver import HTTPServer
 
-from adforge import file_store
+from adforge import file_store, retry
 from agents import loop, producer_summary
-from agents.models import ProducerSummary, ToolCall
+from agents.models import PictureLeft, ProducerSummary, SystemNote, ToolCall
 from agents.producer import PRODUCER
 from chat import session_copy
 from chat.models import Message, Session
 from gateway import gateway
-from gateway.fake import FakeModel
+from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
 from gateway.types import (
     OPENAI_COMPACTION,
+    CompactionRefused,
     Happened,
     ModelRequestFailed,
     Said,
@@ -34,7 +37,7 @@ from gateway.types import (
 )
 from jobs import notices
 
-from .conftest import openai_turn, photo
+from .conftest import openai_turn, openai_turn_response, photo
 
 _MODEL = "gpt-6.3-astra"
 _BLOCK = [
@@ -187,7 +190,9 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
     settings.OPENAI_BASE_URL = httpserver.url_for("/azure/v1/")
     settings.OPENAI_PICTURES_KEY = "openai-test-key"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1/")
-    session = Session.objects.create()
+    session = Session.objects.create(
+        gpt_producer_settings={"reasoning_effort": "high", "context_compression": "enabled"}
+    )
     _saved_tools(session, 5)
     last = _paid_turn(session, 200_000, seconds_ago=240)
     azure_items: list[Mapping[str, object]] = [
@@ -218,7 +223,9 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
         )
 
     def take(path: str, says: str) -> None:
-        httpserver.expect_ordered_request(path, method="POST").respond_with_json(openai_turn(says))
+        httpserver.expect_ordered_request(path, method="POST").respond_with_handler(
+            openai_turn_response(openai_turn(says))
+        )
 
     compact("/azure/v1/responses/compact", azure_items)
     refuse("/azure/v1/responses", "content_filter")
@@ -252,6 +259,8 @@ def test_a_foreign_service_rebuilds_the_saved_prefix_once_and_keeps_both_blocks(
     requests = [request.get_json() for request, _ in httpserver.log]
     assert requests[0] == requests[4]
     assert requests[0]["instructions"] == PRODUCER.instructions
+    assert requests[0]["reasoning"] == {"effort": "high"}
+    assert requests[0]["image"] == {"context_compression": "enabled"}
     assert [item["type"] for item in requests[0]["input"]] == [
         "reasoning",
         "function_call",
@@ -427,3 +436,104 @@ def test_a_terminal_error_does_not_expose_the_saved_seal(
 
     assert opaque not in "".join(format_exception(error.value))
     assert len(httpserver.log) == 1 + drop_reasoning
+
+
+@pytest.mark.django_db
+def test_rebuilt_prefix_makes_room_on_the_direct_route_during_an_azure_outage(
+    fake_model: FakeModel,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    settings.PRODUCER_MODEL = _MODEL
+    settings.OPENAI_TEXT_ON_AZURE = True
+    settings.OPENAI_PICTURES_KEY = "test-key"
+    settings.OPENAI_FALLBACK_TO_DIRECT = True
+    settings.PRODUCER_PICTURES_MOST_COUNT = 2
+    settings.PRODUCER_PICTURES_LEFT_COUNT = 1
+    settings.PRODUCER_PICTURES_CURRENT_COUNT = 2
+    settings.RETRY_JITTER_SHARE = 0
+    sleeps: list[float] = []
+    monkeypatch.setattr(retry, "_sleep", sleeps.append)
+    User.objects.create(username="staff", email="staff@example.com", is_staff=True)
+    session = Session.objects.create()
+    earlier = [
+        Shown(
+            label=f"Earlier picture {seed}", key=file_store.save(f"older-{seed}.png", photo(seed))
+        )
+        for seed in (1, 2)
+    ]
+    current = Shown(label="New picture", key=file_store.save("new.png", photo(3)))
+    old = SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.NUDGE,
+        text="Earlier pictures.",
+        pictures=[item.model_dump() for item in earlier],
+        read_at=timezone.now(),
+    )
+    live = SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.NUDGE,
+        text="New picture.",
+        pictures=[current.model_dump()],
+        read_at=timezone.now(),
+    )
+    history, *_ = loop._conversation(PRODUCER, session)
+    prefix = TurnHandoff(conversation=history[:1], tools=[])
+    assert prefix.conversation[0].source_id == f"note:{old.pk}"
+    retained = [{"type": "input_image", "image_url": "data:image/png;base64,b2xk"}]
+    primary = [*_BLOCK, {"type": "message", "role": "user", "content": retained}]
+    native = [
+        {"type": "compaction", "encrypted_content": "direct"},
+        {"type": "message", "role": "user", "content": retained * 2},
+    ]
+    session.producer_summaries.create(
+        reason=ProducerSummary.Reason.AFTER_DELIVERY,
+        outcome=ProducerSummary.Outcome.SAVED,
+        input_tokens_before=200_000,
+        cut_source={"note": live.pk},
+        end_source={"note": live.pk},
+        block={"type": OPENAI_COMPACTION, "service": "azure-openai", "items": primary},
+        compaction_input={"instructions": PRODUCER.instructions, "handoff": prefix.model_dump()},
+        saved_at=timezone.now(),
+    )
+    fake_model.respond(
+        "produce",
+        *[retry.OutsideServiceDown("Azure is unavailable") for _ in range(3)],
+        provider="azure",
+    )
+    fake_model.respond(
+        "produce",
+        CompactionRefused("OpenAI refused the Azure summary"),
+        turn("Worked."),
+        provider="openai",
+    )
+    fake_model.respond("summarize_producer", {"items": native}, provider="openai")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = loop.take_a_turn(
+            session=session,
+            job=None,
+            purpose="produce",
+            instructions=PRODUCER.instructions,
+            conversation=history,
+            tools=(),
+            done="carried on",
+            gathered_at=timezone.now(),
+            keep_first_pictures=True,
+        )
+
+    assert result.says == "Worked."
+    assert sleeps == [5, 20]
+    assert len(fake_model.turns_taken) == 5 and len(fake_model.compactions_asked) == 1
+    for request in fake_model.turns_taken[:-1]:
+        assert [picture.key for picture in request.images] == [current.key]
+    direct = fake_model.turns_taken[-1]
+    assert not direct.images
+    assert isinstance(direct.handoff.conversation[0], Summary)
+    assert direct.handoff.conversation[0].block["items"] == native
+    assert PictureLeft.objects.get(session=session).key == current.key
+    call = session.model_calls.get(purpose="produce", outcome=ModelCall.Outcome.SUCCEEDED)
+    assert call.provider == "openai" and call.images == []
+    [message] = mail.outbox
+    assert message.to == ["staff@example.com"]

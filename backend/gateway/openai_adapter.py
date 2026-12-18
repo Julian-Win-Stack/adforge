@@ -314,13 +314,15 @@ class OpenAIProvider:
         )
 
     def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply:
-        items = _conversation(request)
+        cache_ends: list[_CacheEnd] | None = [] if settings.GPT_PRODUCER_CACHE_MARKS else None
+        items = _conversation(request, cache_ends=cache_ends)
         # The compact endpoint is stateless. Its raw output can retain input messages
         # that are not described by the SDK's output item union.
         ask = partial(
             self._text_client(on_openai, request.model).responses.with_raw_response.compact,
             model=request.model,
             instructions=request.instructions,
+            extra_body=_gpt_settings_body(request.gpt_settings) or None,
         )
         try:
             raw = _ask_with_encrypted_recovery(request, on_openai, items, ask)

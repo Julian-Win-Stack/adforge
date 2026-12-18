@@ -53,6 +53,7 @@ from .types import (
     ClipCollector,
     ClipFailed,
     CompactingProvider,
+    CompactionNeedsPictureRoom,
     CompactionRefused,
     GptProducerSettings,
     Handoff,
@@ -92,6 +93,7 @@ from .types import (
     TurnRequest,
     UnusableReply,
     Word,
+    compaction_picture_count,
     rules_broken,
     step_line_text,
 )
@@ -366,6 +368,7 @@ def take_turn(
     since: datetime | None = None,
     on_reasoning_dropped: Callable[[], None] | None = None,
     on_tool_input: Callable[[ToolInputSoFar], None] | None = None,
+    on_compaction_room: Callable[[], Sequence[Happened]] | None = None,
 ) -> Turn:
     """Give an agent its conversation and the tools it may call, and have it take one turn:
     say something, ask for tools, or both. The pictures its tools handed back are shown
@@ -531,6 +534,16 @@ def take_turn(
             _record_claude_failure(session, error)
             raise
 
+    def refit_for_compaction() -> tuple[Handoff, list[dict[str, str]]]:
+        nonlocal request, record_handoff
+        assert on_compaction_room is not None
+        fitted, fitted_pictures = _turn_input(on_compaction_room(), tools)
+        request = dataclasses.replace(
+            request, handoff=fitted, images=tuple(_load(image) for image in fitted_pictures)
+        )
+        record_handoff = _without_reasoning(fitted)
+        return record_handoff, _shown(fitted_pictures)
+
     return _text_recorded(
         None,
         purpose,
@@ -543,6 +556,7 @@ def take_turn(
         told=told,
         save_intent=measure_cache,
         on_recorded=measure if measure_cache else None,
+        on_compaction_room=refit_for_compaction if on_compaction_room is not None else None,
     )
 
 
@@ -810,6 +824,7 @@ def compact_producer(
         tuple(tools),
         tuple(_load(image) for image in shown),
         on_reasoning_dropped=partial(_reasoning_dropped, session),
+        gpt_settings=cast(GptProducerSettings, session.gpt_producer_settings or {}),
     )
     provider = cast(CompactingProvider, _override) if _override is not None else _openai()
     told = _Told(instructions, tuple(tools))
@@ -895,6 +910,11 @@ def _with_service_compaction[Answer](
     service = _compaction_service(on_openai)
 
     def with_block(block: dict[str, Any]) -> TurnRequest:
+        count = len(request.images) + compaction_picture_count(block["items"])
+        if request.purpose == "produce" and count > settings.PRODUCER_PICTURES_MOST_COUNT:
+            raise CompactionNeedsPictureRoom(
+                f"The saved GPT summary leaves room for fewer pictures on {service}."
+            )
         materialized = summary.model_copy(update={"block": block})
         handoff = request.handoff.model_copy(
             update={"conversation": [materialized, *conversation[1:]]}
@@ -1900,6 +1920,7 @@ def _text_recorded[Result](
     retry_on_safety_filter: bool = True,
     save_intent: bool = False,
     on_recorded: Callable[[ModelCall], None] | None = None,
+    on_compaction_room: Callable[[], tuple[Handoff, list[dict[str, str]]]] | None = None,
 ) -> Result:
     """Record a text attempt, with separate bills for Azure and OpenAI.
 
@@ -1923,25 +1944,41 @@ def _text_recorded[Result](
     def ask(
         direct: bool, *, once: bool = False, save_on_success: Callable[[], None] | None = None
     ) -> Result:
-        return _recorded(
-            job,
-            purpose,
-            model,
-            "openai" if direct else AZURE_TEXT if on_azure else provider,
-            handoff,
-            lambda: make(direct),
-            images,
-            session=session,
-            told=told,
-            remake=(
-                not (single_attempt or once) and retry_on_safety_filter and (direct or not on_azure)
-            ),
-            retry=not (single_attempt or once),
-            save_intent=save_intent,
-            on_recorded=on_recorded,
-            retry_delays=_AZURE_PRODUCER_RETRY_DELAYS if has_backup and not direct else None,
-            save_on_success=save_on_success,
-        )
+        nonlocal handoff, images, on_compaction_room
+
+        def record() -> Result:
+            return _recorded(
+                job,
+                purpose,
+                model,
+                "openai" if direct else AZURE_TEXT if on_azure else provider,
+                handoff,
+                lambda: make(direct),
+                images,
+                session=session,
+                told=told,
+                remake=(
+                    not (single_attempt or once)
+                    and retry_on_safety_filter
+                    and (direct or not on_azure)
+                ),
+                retry=not (single_attempt or once),
+                save_intent=save_intent,
+                on_recorded=on_recorded,
+                retry_delays=_AZURE_PRODUCER_RETRY_DELAYS if has_backup and not direct else None,
+                save_on_success=save_on_success,
+            )
+
+        try:
+            return record()
+        except CompactionNeedsPictureRoom:
+            if on_compaction_room is None:
+                raise
+            # The other service retained more pictures. Re-render before recording
+            # the smaller request, on this same route and with the same move callback.
+            handoff, images = on_compaction_room()
+            on_compaction_room = None
+            return record()
 
     if producer is not None:
         route = (

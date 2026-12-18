@@ -28,6 +28,7 @@ from gateway.types import (
     ToolUse,
     Turn,
     TurnHandoff,
+    compaction_picture_count,
 )
 from jobs import job_locks, notices
 from jobs.models import Product, SceneStep
@@ -477,8 +478,8 @@ def _summary_reference(summary: ProducerSummary, block: dict[str, Any]) -> Summa
     picture_count = 0
     if block.get("type") == OPENAI_COMPACTION:
         picture_count = max(
-            _compaction_pictures(block["items"]),
-            _compaction_pictures(block.get("alternate", {}).get("items", [])),
+            compaction_picture_count(block["items"]),
+            compaction_picture_count(block.get("alternate", {}).get("items", [])),
         )
         # Model call records need the stable identity of the cut. Only the selected
         # provider sees the actual items, which may contain inline picture data.
@@ -489,19 +490,6 @@ def _summary_reference(summary: ProducerSummary, block: dict[str, Any]) -> Summa
         source_id=f"summary:{summary.pk}",
         compaction_picture_count=picture_count,
     )
-
-
-def _compaction_pictures(items: Sequence[dict[str, Any]]) -> int:
-    def is_picture(item: object) -> bool:
-        return isinstance(item, dict) and item.get("type") == "input_image"
-
-    total = 0
-    for item in items:
-        total += is_picture(item)
-        for field in ("content", "output"):
-            if isinstance(parts := item.get(field), list):
-                total += sum(is_picture(part) for part in parts)
-    return total
 
 
 def _picture_count(history: Sequence[Happened]) -> int:

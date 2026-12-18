@@ -71,6 +71,7 @@ def choose(
     most: int,
     floors: Mapping[int, int],
     group: Callable[[Happened, Shown], int],
+    fixed_weight: int = 0,
 ) -> Leaving | None:
     """Which pictures of `conversation`, a request as it would be sent, leave so that it
     carries at most `most` picture weight: none while it fits, otherwise group by group in
@@ -83,7 +84,7 @@ def choose(
         for picture in item.pictures:
             shown.setdefault(picture.key, (item, picture))
     weights = {key: weigh(picture) for key, (_, picture) in shown.items()}
-    before = sum(weights.values())
+    before = fixed_weight + sum(weights.values())
     if before <= most:
         return None
     groups = {key: group(item, picture) for key, (item, picture) in shown.items()}
@@ -214,6 +215,7 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
         most=room,
         floors=floors,
         group=kinds.group,
+        fixed_weight=_compaction_weight(rendered) if by_count else 0,
     )
     if net is not None:
         _save(session, history, rendered, net.keys, by_count=by_count)
@@ -278,6 +280,10 @@ def _notice_missing(session: Session, gone: Sequence[str]) -> None:
     )
 
 
+def _compaction_weight(rendered: Sequence[Happened]) -> int:
+    return sum(item.compaction_picture_count for item in rendered if isinstance(item, Summary))
+
+
 def choose_step(
     rendered: Sequence[Happened],
     kinds: Kinds,
@@ -307,6 +313,7 @@ def choose_step(
             CURRENT: most,
         },
         group=kinds.group,
+        fixed_weight=_compaction_weight(rendered) if by_count else 0,
     )
 
 

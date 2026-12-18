@@ -195,6 +195,10 @@ class CompactionRefused(ModelRequestFailed):
         self.reasoning_dropped = reasoning_dropped
 
 
+class CompactionNeedsPictureRoom(ModelRequestFailed):
+    """A saved compacted prefix leaves less space for new pictures on this service."""
+
+
 class ChatTooLong(ModelRequestFailed):
     """Claude refused a turn because its request is over the model's input limit, as Claude
     counted it: the conversation is full, and asking again sends more, not less."""
@@ -302,6 +306,21 @@ class StepFinished(ConversationItem):
 
 
 OPENAI_COMPACTION = "openai_compaction"
+
+
+def compaction_picture_count(items: Sequence[dict[str, Any]]) -> int:
+    """Pictures retained as explicit inputs in an OpenAI compacted prefix."""
+
+    def is_picture(item: object) -> bool:
+        return isinstance(item, dict) and item.get("type") == "input_image"
+
+    total = 0
+    for item in items:
+        total += is_picture(item)
+        for name in ("content", "output"):
+            if isinstance(parts := item.get(name), list):
+                total += sum(is_picture(part) for part in parts)
+    return total
 
 
 class Summary(ConversationItem):

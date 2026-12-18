@@ -797,11 +797,23 @@ def take_a_turn(
         if keep_first_pictures and cut.this_turn_was_cut():
             raise cut.TurnCut
         request = first_request
-        if kept != shown:
-            omitted = [image for image in shown if image not in kept]
+        omitted = [image for image in shown if image not in kept]
+        if omitted:
             # Format prior refusals and the retry's omissions together, just as they will
             # be formatted from the database once the new refusals are saved.
             request = show([*refused_pictures, *omitted])
+
+        def make_room_for_compaction() -> Sequence[Happened]:
+            nonlocal conversation, first_request
+            without_refused = _leaving_out(conversation, [*refused_pictures, *omitted], by_key=True)
+            rendered = with_summaries(
+                session, without_refused, omitted=[*refused_pictures, *omitted]
+            )
+            if picture_room.make_room(session, without_refused, rendered):
+                conversation = picture_room.without_thinking(conversation)
+            first_request = show(refused_pictures)
+            return show([*refused_pictures, *omitted]) if omitted else first_request
+
         return take_turn(
             session=session,
             purpose=purpose,
@@ -813,6 +825,7 @@ def take_a_turn(
                 partial(_leave_thinking_through, session, request) if purpose == "produce" else None
             ),
             on_tool_input=on_tool_input,
+            on_compaction_room=make_room_for_compaction if keep_first_pictures else None,
         )
 
     try:

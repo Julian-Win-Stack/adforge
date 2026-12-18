@@ -123,3 +123,7 @@ If a service refuses the other service's block, the app compacts the saved prefi
 again on the refusing service, saves its block beside the first, and retries the
 turn there. Later turns use the block for their own service. The app records each
 compaction call and its cost against the summary.
+
+Visible pictures retained by compaction count toward the Producer's request limit.
+When a rebuilt prefix retains more pictures, the usual picture-room step makes
+space before the turn is retried on that service.
