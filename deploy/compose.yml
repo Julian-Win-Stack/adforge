@@ -18,6 +18,8 @@ x-backend: &backend
     DATABASE_URL: postgres://adforge:adforge@db:5432/adforge
     CELERY_BROKER_URL: redis://redis:6379/0
     MEDIA_ROOT: /app/media
+    # Prototype branch only (spec #1809 Piece 3): the film tool saves film requests, films nothing.
+    SAVE_FILM_REQUESTS: "1"
   volumes:
     - media:/app/media
   depends_on:

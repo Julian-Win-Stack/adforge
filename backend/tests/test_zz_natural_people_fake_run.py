@@ -172,6 +172,66 @@ def test_one_chat(
     split = rules.split_picture_answer(made[0].result)
     checks.append(("split keeps the closing as one block", split[1] == rules.PEOPLE_FILM_FACT))
 
+    # Piece 3: with SAVE_FILM_REQUESTS on, film calls are kept as written and the Producer is
+    # asked for every remaining scene's film request.
+    from django.conf import settings as live
+
+    from agents.one_agent_filming import saved_film_request
+
+    from .test_one_agent_film import film
+
+    live.SAVE_FILM_REQUESTS = True
+    try:
+        actions = "She turns the page with her free hand, eyes on the text, and sips."
+        fake_model.respond(
+            "produce",
+            turn(calls=[film(3, actions=actions), film(4)]),
+            turn(says="Film requests written."),
+        )
+        say("Film them.")
+    finally:
+        live.SAVE_FILM_REQUESTS = False
+    filmed = results_of("film")
+    out.append("=== PIECE 3: film answers with SAVE_FILM_REQUESTS ===")
+    out.extend(filmed)
+    kept = list(ToolCall.objects.filter(tool="film").order_by("pk"))
+    out.append("kept film calls: " + str([call.arguments for call in kept]))
+    checks.append(
+        (
+            "piece 3: film answers ask for the remaining film requests",
+            filmed == [saved_film_request(3, None), saved_film_request(4, None)],
+        )
+    )
+    checks.append(
+        (
+            "piece 3: film calls kept as written, nothing filmed",
+            len(kept) == 2
+            and kept[0].arguments.get("actions") == actions
+            and fake_model.broll_clips_asked == []
+            and not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists(),
+        )
+    )
+    # Piece 2: the old posing lines are gone from what the Producer reads.
+    from pathlib import Path
+
+    from agents import one_agent_filming
+
+    root = Path(__file__).resolve().parents[2]
+    guides = (root / "docs/playbooks/setting-the-scene.md").read_text() + (
+        root / "docs/playbooks/people.md"
+    ).read_text()
+    form = Path(plan_card.__file__).read_text()
+    for old_line in ("a small smile", "a glance down at the product", "point toward the product"):
+        checks.append((f"piece 2: guides drop {old_line!r}", old_line not in guides))
+    checks.append(("piece 2: people.md drops 'pose, grip'", "natural pose, grip" not in guides))
+    checks.append(("piece 2: ideas form drops 'hold it,'", "hold it, give it" not in form))
+    checks.append(
+        (
+            "piece 2: film form drops 'relaxed face'",
+            "relaxed face" not in one_agent_filming.FILM_ACTIONS_HELP,
+        )
+    )
+
     out.append("=== CHECKS ===")
     out.extend(f"{'PASS' if ok else 'FAIL'}  {name}" for name, ok in checks)
     with open(OUT, "w") as written:
