@@ -403,6 +403,48 @@ def test_a_card_names_each_blank_private_box(
     assert _no_card_shown(ad)
 
 
+@pytest.mark.parametrize(
+    ("start", "because", "blank"),
+    [(" ", "Even with a reason.", "starts_from_photo"), ("none", " ", "no_photo_because")],
+)
+def test_a_card_refuses_only_blank_photo_boxes(
+    ad: Job, start: str, because: str, blank: str
+) -> None:
+    card = deepcopy(CARD)
+    card["ideas"][0]["shots"][0].update(starts_from_photo=start, no_photo_because=because)
+
+    assert f"shot 1 has a blank {blank} box" in _shown(ad, card)
+    assert _no_card_shown(ad)
+
+
+def test_a_card_names_an_ineligible_picture_and_shows_the_idea(ad: Job) -> None:
+    card = deepcopy(CARD)
+    card["ideas"][0]["shots"][0].update(starts_from_photo=999, no_photo_because="")
+
+    told = _shown(ad, card)
+
+    assert "The Ideas card is shown." in told
+    assert "Idea 1, shot 1: picture 999 is not a real picture of this product." in told
+    assert _saved(ad)["questions"][0]["choices"][0]["shots"][0]["starts_from_photo"] == "999"
+    assert "starts_from_photo" not in _owner_view(ad)["questions"][0]["choices"][0]["shots"][0]
+
+
+def test_a_real_picture_for_another_option_is_still_a_real_picture(ad: Job) -> None:
+    _sells(ad, STONES, photographed={"Jade": 1, "Rose quartz": 2})
+    ad.product.library.update(
+        kind="side", side="front", alone="yes", colour="green", label="A mug."
+    )
+    ad.product_option = "Jade"
+    ad.save(update_fields=["product_option"])
+    card = deepcopy(CARD)
+    card["ideas"][0]["shots"][0]["starts_from_photo"] = "2"
+
+    told = _shown(ad, card)
+
+    assert "The Ideas card is shown." in told
+    assert "picture 2 is not a real picture" not in told
+
+
 def test_a_card_names_blank_special_shots_before_other_ideas_reasons_or_shots(ad: Job) -> None:
     card = deepcopy(CARD)
     card["ideas"][0]["reason_seen"] = " "
@@ -418,7 +460,12 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(ad: Job) -> No
     for idea in card["ideas"]:
         idea.update(story="x", special_shot="x", reason_seen="x")
         for shot in idea["shots"]:
-            shot.update(product_where="x", differs_from_before="x")
+            shot.update(
+                product_where="x",
+                differs_from_before="x",
+                starts_from_photo="x",
+                no_photo_because="x",
+            )
 
     _shown(ad, card)
 
@@ -427,7 +474,12 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(ad: Job) -> No
     for idea in saved["questions"][0]["choices"]:
         assert idea["story"] == idea["special_shot"] == idea["reason_seen"] == "x"
         assert all(
-            shot["product_where"] == shot["differs_from_before"] == "x" for shot in idea["shots"]
+            shot["product_where"]
+            == shot["differs_from_before"]
+            == shot["starts_from_photo"]
+            == shot["no_photo_because"]
+            == "x"
+            for shot in idea["shots"]
         )
 
 

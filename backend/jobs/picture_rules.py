@@ -8,7 +8,8 @@ UNSEEN_STATE_FACT = (
     "no photo shows its back. The product as the photos show it can go into any new situation, "
     "such as in a hand, on a table or worn."
 )
-PRODUCT_BEFORE_IDEAS = (
+# Keep both previously shipped closings for saved chats.
+OLD_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. So build each idea on shots those photos can show."
 )
@@ -22,7 +23,8 @@ PEOPLE_BEFORE_IDEAS = (
     "nothing to film but a pose. When the shop owner asks for a person talking to the camera "
     "or showing the product to it, their words decide."
 )
-BEFORE_IDEAS = f"{PRODUCT_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+OLD_BEFORE_IDEAS_ALL = (MAIN_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
 PEOPLE_BEFORE_PLAN = (
     "People in the plan. For each shot that shows a person who is not talking to the camera, "
     "write what they are in the middle of doing and why, and what their eyes are on (their "
@@ -59,6 +61,19 @@ ONE_SHOOT_FACT = (
     "twice. So give each product shot its own look: a real picture that shows another view, "
     "or a wider scene drawn around the same picture (draw_around)."
 )
+ROUND_4_BEFORE_IDEAS = (
+    f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
+    "library above and any the owner sends. A shot kept from a real picture, or drawn around "
+    "one, shows the shop's exact product. A shot the picture model draws new often changes the "
+    "product's details, even when it starts from a photo. A shot kept from a real picture also "
+    "shows that picture's own people and place. So write each idea from the real pictures: "
+    "look at who is in them, where they are and what the product is doing there, make those "
+    "the idea's product shots, and write the story that joins them, with its people and places "
+    "taken from those pictures. On each shot, starts_from_photo names the real picture the "
+    f"shot starts from. {ONE_SHOOT_FACT}"
+)
+BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+
 REAL_PICTURE_FACTS = (
     "A real picture kept as the shot keeps its own background and light, and draw_around "
     "continues them, so the shot happens where the picture was taken. One real picture is "
@@ -172,7 +187,7 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
     if separator and (
-        closing in (PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS, *FILM_CLOSINGS)
+        closing in (BEFORE_IDEAS, *OLD_BEFORE_IDEAS_ALL, *FILM_CLOSINGS)
         or (
             closing.startswith(BEFORE_PICTURES_PREFIX)
             and closing.endswith(f" {PEOPLE_BEFORE_PICTURES}")

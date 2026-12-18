@@ -2,8 +2,10 @@ import pytest
 
 from jobs.picture_rules import (
     BEFORE_IDEAS,
+    MAIN_BEFORE_IDEAS,
+    OLD_BEFORE_IDEAS,
     PEOPLE_BEFORE_IDEAS,
-    PRODUCT_BEFORE_IDEAS,
+    ROUND_4_BEFORE_IDEAS,
     split_picture_answer,
 )
 
@@ -14,17 +16,17 @@ def test_the_ideas_closing_keeps_the_product_fact_before_the_people_fact() -> No
     body, closing = split_picture_answer(answer)
 
     assert body == "Page and advice."
-    assert closing.splitlines() == [PRODUCT_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
+    assert closing.splitlines() == [ROUND_4_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
 
 
-@pytest.mark.parametrize("ending", [PRODUCT_BEFORE_IDEAS, "More page information."])
+@pytest.mark.parametrize("ending", [OLD_BEFORE_IDEAS, MAIN_BEFORE_IDEAS, "More page information."])
 def test_a_saved_ideas_closing_is_replayed_and_other_endings_are_left_in_the_body(
     ending: str,
 ) -> None:
     body = "Page and advice."
     answer = f"{body}\n\n{ending}"
 
-    expected = (body, ending) if ending == PRODUCT_BEFORE_IDEAS else (answer, "")
+    expected = (body, ending) if ending in (OLD_BEFORE_IDEAS, MAIN_BEFORE_IDEAS) else (answer, "")
     assert split_picture_answer(answer) == expected
 
 
@@ -80,3 +82,34 @@ def test_ideas_card_replays_the_guidance_saved_before_the_five_ways() -> None:
     assert plan_card.for_producer(saved) == (
         f"{plan_card.for_producer(PlanCard(card=card_data, answer=answer))}\n\n{old_guidance}"
     )
+
+
+def test_picked_idea_photos_go_before_the_rest_of_the_plan_guidance() -> None:
+    from agents.plan_card import BEFORE_PLAN, IDEA_PHOTOS, _plan_guidance
+
+    idea = {
+        "title": "By the window",
+        "shots": [
+            {"starts_from_photo": "picture 7", "no_photo_because": ""},
+            {"starts_from_photo": "none", "no_photo_because": "The view is missing."},
+        ],
+    }
+    expected = IDEA_PHOTOS.format(shots="shot 1: picture 7. shot 2: none (The view is missing).")
+    assert _plan_guidance(None, [idea]).splitlines()[:2] == [BEFORE_PLAN, expected]
+
+    other = {"title": "At the door", "shots": [{"starts_from_photo": "3"}]}
+    assert _plan_guidance(None, [idea, other]).splitlines()[:3] == [
+        BEFORE_PLAN,
+        f"“By the window”: {expected}",
+        f"“At the door”: {IDEA_PHOTOS.format(shots='shot 1: picture 3.')}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "owner_idea", [None, {"title": "An older idea", "shots": [{"shows": "Use it."}]}]
+)
+def test_own_and_older_ideas_give_no_photo_guidance(owner_idea: dict[str, object] | None) -> None:
+    from agents.plan_card import _plan_guidance
+    from jobs.picture_rules import REAL_PICTURE_ORDER
+
+    assert _plan_guidance(None, [owner_idea]).splitlines()[1] == REAL_PICTURE_ORDER

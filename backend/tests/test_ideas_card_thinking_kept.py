@@ -1,5 +1,5 @@
 """The readable Ideas card (#1347) keeps the Producer's thinking boxes in place.
-Their wording matches the saved form with the approved key-moment change (#1813)."""
+Their wording matches the saved form with the approved key-moment and photo choices."""
 
 import json
 from pathlib import Path
@@ -45,6 +45,28 @@ def test_every_thinking_box_has_its_expected_wording_and_place() -> None:
         "In the other shots people are busy with something of their own that the product is "
         "part of: getting ready, cooking, packing, wearing it on the way out.",
     )
+    shot = before["$defs"]["Shot"]
+    photo_boxes = {
+        "starts_from_photo": {
+            "description": "The library number of the real picture this shot starts from: the "
+            "picture kept as the shot, or kept with the scene drawn around it. Write none when the "
+            "shot starts from no real picture.",
+            "title": "Starts From Photo",
+            "type": "string",
+        },
+        "no_photo_because": {
+            "description": "Only when starts_from_photo is none: why no real picture starts this "
+            "shot. For a shot that does not show the product, write no product.",
+            "title": "No Photo Because",
+            "type": "string",
+        },
+    }
+    properties = list(shot["properties"].items())
+    before_spoken_words = list(shot["properties"]).index("spoken_words")
+    properties[before_spoken_words:before_spoken_words] = list(photo_boxes.items())
+    shot["properties"] = dict(properties)
+    before_spoken_words = shot["required"].index("spoken_words")
+    shot["required"][before_spoken_words:before_spoken_words] = list(photo_boxes)
 
     assert _without_owner_lines(_form()) == _without_owner_lines(before)
 

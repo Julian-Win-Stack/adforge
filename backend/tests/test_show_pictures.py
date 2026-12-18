@@ -23,9 +23,10 @@ from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.picture_rules import (
     BEFORE_FILM_FACT,
     BEFORE_IDEAS,
+    MAIN_BEFORE_IDEAS,
+    OLD_BEFORE_IDEAS,
     PEOPLE_BEFORE_FILM,
     PEOPLE_FILM_FACT,
-    PRODUCT_BEFORE_IDEAS,
 )
 
 pytestmark = pytest.mark.django_db
@@ -371,7 +372,7 @@ def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(
         result=f"Read the page.\n\n{BEFORE_IDEAS}",
         finished_at=timezone.now(),
     )
-    for closing in (BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS):
+    for closing in (BEFORE_IDEAS, MAIN_BEFORE_IDEAS, OLD_BEFORE_IDEAS):
         page.result = f"Read the page.\n\n{closing}"
         page.save(update_fields=["result"])
 

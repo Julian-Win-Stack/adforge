@@ -254,7 +254,11 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_mom
         del idea["key_moment"]
         del idea["who_in_it"]
         del idea["sells"]
-    checkpoint.save(update_fields=["arguments"])
+        for shot in idea["shots"]:
+            del shot["starts_from_photo"]
+            del shot["no_photo_because"]
+    checkpoint.form_version = 0
+    checkpoint.save(update_fields=["arguments", "form_version"])
     the_producer_died(session_id)
     producer.fake_model.answer_unscripted("produce", lambda _: turn())
 
@@ -267,6 +271,11 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_mom
     assert all(
         not {"story", "key_moment", "who_in_it", "sells"} & idea.keys()
         for idea in saved.card["questions"][0]["choices"]
+    )
+    assert all(
+        not {"starts_from_photo", "no_photo_because"} & shot.keys()
+        for idea in saved.card["questions"][0]["choices"]
+        for shot in idea["shots"]
     )
     [shown_ideas, *_] = _the_card(api, session_id)["questions"]
     for shown, idea in zip(shown_ideas["choices"], IDEAS, strict=True):
@@ -671,15 +680,24 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     api: APIClient,
     session_id: str,
 ) -> None:
+    ideas = [*IDEAS[:2], _card_idea(an_idea("Ten-year guarantee", seconds=30, kind="Comparison"))]
     card = {
         **CARD,
         "ideas": [
-            *IDEAS[:2],
-            _card_idea(an_idea("Ten-year guarantee", seconds=30, kind="Comparison")),
+            {
+                **idea,
+                "shots": [
+                    {**idea["shots"][0], "starts_from_photo": "1", "no_photo_because": ""},
+                    *idea["shots"][1:],
+                ],
+            }
+            for idea in ideas
         ],
     }
     _card_shown(producer, product_page_url, card=card)
-    card_id = _the_card(api, session_id)["id"]
+    shown_card = _the_card(api, session_id)
+    card_id = shown_card["id"]
+    assert all(idea["shots"] == SHOWN_SHOTS for idea in shown_card["questions"][0]["choices"])
     # The plan's three 5-second scenes and the end card run 18 seconds.
     producer.fake_model.respond(
         "produce", turn(calls=[_write_plan()]), turn(says="Here's the plan.")
@@ -702,7 +720,10 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     assert shown["state"] == "answered"
     # The producer reads the whole chosen plan with the owner's answer.
     told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
-    assert plan_card.BEFORE_PLAN in told
+    pictures = plan_card.IDEA_PHOTOS.format(
+        shots="shot 1: picture 1. shot 2: none (No picture shows rising steam)."
+    )
+    assert told.index(plan_card.BEFORE_PLAN) < told.index(pictures) < told.index(LIST_HEADING)
     assert told.endswith(plan_card.CLOSEST_PHOTO_SHOT)
     assert f"built on: What makes {title} different." in told
     for idea in card["ideas"]:

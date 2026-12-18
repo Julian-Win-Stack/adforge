@@ -371,6 +371,8 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "shows",
         "product_where",
         "differs_from_before",
+        "starts_from_photo",
+        "no_photo_because",
         "spoken_words",
         "seconds",
     ]

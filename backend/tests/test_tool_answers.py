@@ -28,7 +28,7 @@ from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.types import ToolRequest, ToolUse, Turn
 from jobs.models import Job
 from jobs.notices import TOOL_WITHOUT_A_WHY, warnings_for_ad
-from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
+from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, ROUND_4_BEFORE_IDEAS
 
 from .conftest import (
     READABLE,
@@ -145,7 +145,7 @@ def test_a_call_without_a_why_reads_the_page_on_its_first_call(
     assert (call.answer, call.why) == ("made", "")
     assert call.job is not None and "Kept 2 product photos" in call.result
     assert call.result.endswith(
-        f"\n{WHY_REMINDER}\n\n{PRODUCT_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+        f"\n{WHY_REMINDER}\n\n{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
     )
     assert call.pictures
     said = (

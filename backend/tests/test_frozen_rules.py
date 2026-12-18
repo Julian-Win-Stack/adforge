@@ -245,3 +245,36 @@ def test_the_product_shot_order_matches_the_agreed_text() -> None:
         "picture shows: the model guesses the product. Plan each shot from the top of this "
         "list down. You choose."
     )
+
+
+def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
+    from agents.plan_card import IDEA_PHOTOS
+    from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, ROUND_4_BEFORE_IDEAS
+
+    assert ROUND_4_BEFORE_IDEAS == (
+        "Before you write the ideas. The picture model and the video model know this product "
+        "only from the pictures they are given. A part or state of the product that none of "
+        "those pictures shows is invented by the model, and describing it in words does not make "
+        "it right. Two invented examples: a jar shown with its lid off when no photo shows the "
+        "jar open, and a watch turned over when no photo shows its back. The product as the "
+        "photos show it can go into any new situation, such as in a hand, on a table or worn. "
+        "The pictures are the photos in the library above and any the owner sends. A shot kept "
+        "from a real picture, or drawn around one, shows the shop's exact product. A shot the "
+        "picture model draws new often changes the product's details, even when it starts from a "
+        "photo. A shot kept from a real picture also shows that picture's own people and place. "
+        "So write each idea from the real pictures: look at who is in them, where they are and "
+        "what the product is doing there, make those the idea's product shots, and write the "
+        "story that joins them, with its people and places taken from those pictures. On each "
+        "shot, starts_from_photo names the real picture the shot starts from. Real pictures from "
+        "one shoot (the same person, clothes, pose and place) look like one picture to a viewer, "
+        "so two shots that start from them read as the same picture shown twice. So give each "
+        "product shot its own look: a real picture that shows another view, or a wider scene "
+        "drawn around the same picture (draw_around)."
+    )
+    assert IDEA_PHOTOS == (
+        "The idea you are planning starts its shots from these real pictures: {shots} Give each "
+        "shot its picture in the plan's photo boxes. A shot kept from a real picture shows that "
+        "picture's own people and place, so plan each of those scenes as its picture's own "
+        "moment."
+    )
+    assert BEFORE_IDEAS == f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"

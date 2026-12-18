@@ -29,7 +29,8 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_look, product_options, real_pictures
+from jobs import library_items, notices, pace, product_look, product_options, real_pictures
+from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
     LAST_RESORT_FACT,
@@ -61,7 +62,15 @@ WHOLE_AD = "whole_ad"
 # message that carried it reads the same on every later turn (ADR 0026).
 FIRST_ANSWER = "first_answer"
 _PLAN_GUIDANCE = "producer_plan_guidance"
+_SHOT_PHOTO_FORM_VERSION = 1
+_SHOT_PHOTO_BOXES = ("starts_from_photo", "no_photo_because")
+_NO_PHOTO = "none"
 BEFORE_PLAN = f"Before you write the plan. {UNSEEN_STATE_FACT}"
+IDEA_PHOTOS = (
+    "The idea you are planning starts its shots from these real pictures: {shots} Give each "
+    "shot its picture in the plan's photo boxes. A shot kept from a real picture shows that "
+    "picture's own people and place, so plan each of those scenes as its picture's own moment."
+)
 CLOSEST_PHOTO_SHOT = (
     "So change any shot of the chosen idea that shows the product in a part or state no picture "
     "shows, and keep the ad one story. Put what the owner asked for beyond the Ideas card into "
@@ -140,6 +149,16 @@ class Shot(BaseModel):
         "for the first one. Two shots of the same thing from the same view read as one shot "
         "filmed twice."
     )
+    starts_from_photo: str = Field(
+        coerce_numbers_to_str=True,
+        description="The library number of the real picture this shot starts from: the "
+        "picture kept as the shot, or kept with the scene drawn around it. Write none when the "
+        "shot starts from no real picture.",
+    )
+    no_photo_because: str = Field(
+        description="Only when starts_from_photo is none: why no real picture starts this "
+        "shot. For a shot that does not show the product, write no product.",
+    )
     spoken_words: int = Field(
         description="How many words are said over this shot. 0 when no one speaks."
     )
@@ -158,6 +177,23 @@ class Shot(BaseModel):
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",
     )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _resume_older_shot(
+        cls, value: Any, validate: ModelWrapValidatorHandler[Self], info: ValidationInfo
+    ) -> Self:
+        if (
+            isinstance(value, dict)
+            and info.context
+            and info.context.get("restarted")
+            and info.context.get("form_version", 0) < _SHOT_PHOTO_FORM_VERSION
+        ):
+            missing = {box: "" for box in _SHOT_PHOTO_BOXES if box not in value}
+            shot = validate(value | missing)
+            shot.model_fields_set.difference_update(missing)
+            return shot
+        return validate(value)
 
 
 OWNER_LENGTH = pace.OWNER_LENGTH
@@ -415,6 +451,8 @@ class ShowPlanCard(Tool):
         result = _CARD_SHOWN
         if changed:
             result += f" Code changed: {'; '.join(changed)}."
+        if facts := _not_real_lines(job, list(enumerate(card_tool.ideas, start=1))):
+            result = "\n".join([result, *facts])
         with transaction.atomic():
             session = Session.objects.select_for_update().get(pk=call.session_id)
             call = ToolCall.objects.select_for_update().get(pk=call.pk)
@@ -691,6 +729,7 @@ class OneAgentShowPlanCard(ShowPlanCard):
     boxes, use change_ideas instead: the owner has already read the others. Show a whole new
     card when they ask for new ideas."""
 
+    form_version = _SHOT_PHOTO_FORM_VERSION
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
         description="Why this idea shows what is special about this item best. The shop owner's "
@@ -747,6 +786,10 @@ def _saved_idea(made: OneAgentIdea, given: int | None) -> dict[str, Any]:
     for box in _IDEA_RESTART_FALLBACK_BOXES:
         if box not in made.model_fields_set:
             idea.pop(box, None)
+    for saved, shot in zip(idea["shots"], made.shots, strict=True):
+        for box in _SHOT_PHOTO_BOXES:
+            if box not in shot.model_fields_set:
+                saved.pop(box, None)
     idea["seconds"] = given if given is not None else idea_seconds(made)
     return idea
 
@@ -766,10 +809,50 @@ def _ideas_problem(ideas: list[tuple[int, OneAgentIdea]], given: int | None) -> 
                     return (
                         f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {box} box."
                     )
+            if "starts_from_photo" not in shot.model_fields_set:
+                continue
+            start = shot.starts_from_photo.strip()
+            if not start:
+                blank = "starts_from_photo"
+            elif start.casefold() == _NO_PHOTO and not shot.no_photo_because.strip():
+                blank = "no_photo_because"
+            else:
+                continue
+            return f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {blank} box."
     for number, idea in ideas:
         if problem := _shots_problem(idea, given):
             return f"idea {number}, {idea.title!r}, {problem}"
     return None
+
+
+def _photo_number(written: str) -> int | None:
+    words = written.strip().casefold().removeprefix("picture").strip()
+    if words.isdecimal():
+        try:
+            return int(words)
+        except ValueError:
+            return None
+    return None
+
+
+def _not_real_lines(job: Job | None, ideas: Sequence[tuple[int, Idea]]) -> list[str]:
+    if job is None:
+        return []
+    picked = [
+        (number, shot_number, photo)
+        for number, idea in ideas
+        if isinstance(idea, OneAgentIdea)
+        for shot_number, shot in enumerate(idea.shots, start=1)
+        if (photo := _photo_number(shot.starts_from_photo)) is not None
+    ]
+    if not picked:
+        return []
+    real = {item.number for item in library_of(job) if library_items.is_original_shop_photo(item)}
+    return [
+        f"Idea {number}, shot {shot_number}: picture {photo} is not a real picture of this product."
+        for number, shot_number, photo in picked
+        if photo not in real
+    ]
 
 
 def _tidied_one_agent_idea(tidy: Idea, number: int, changed: list[str]) -> OneAgentIdea:
@@ -838,6 +921,7 @@ class ChangeIdeas(Tool):
     direction for the whole card."""
 
     name = "change_ideas"
+    form_version = _SHOT_PHOTO_FORM_VERSION
     ends_the_turn = True
     runs_while_paused = True
 
@@ -946,6 +1030,8 @@ class ChangeIdeas(Tool):
             )
             if changed:
                 call.result += f" Code changed: {'; '.join(changed)}."
+            if facts := _not_real_lines(session.jobs.first(), ideas):
+                call.result = "\n".join([call.result, *facts])
             call.job_id = None
             call.save(update_fields=["job", "result"])
             shown_card = PlanCard.objects.create(session=session, tool_call=call, card=new)
@@ -1046,6 +1132,9 @@ class ChangeIdeas(Tool):
         )
         if changed:
             call.result += f" Code changed: {'; '.join(changed)}."
+        renumbered = [(left.index(number - 1) + 1, idea) for number, idea in ideas]
+        if facts := _not_real_lines(session.jobs.first(), renumbered):
+            call.result = "\n".join([call.result, *facts])
         call.job_id = None
         call.save(update_fields=["job", "result"])
         shown_card = PlanCard.objects.create(session=session, tool_call=call, card=new)
@@ -2218,6 +2307,23 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return visible
 
 
+def _idea_photos(idea: dict[str, Any], *, titled: bool) -> str:
+    said: list[str] = []
+    for number, shot in enumerate(idea.get("shots") or (), start=1):
+        if "starts_from_photo" not in shot:
+            continue
+        photo = _photo_number(str(shot["starts_from_photo"]))
+        if photo is not None:
+            said.append(f"shot {number}: picture {photo}.")
+        else:
+            why = " ".join(str(shot.get("no_photo_because", "")).split()).rstrip(".")
+            said.append(f"shot {number}: none ({why})." if why else f"shot {number}: none.")
+    if not said:
+        return ""
+    block = IDEA_PHOTOS.format(shots=" ".join(said))
+    return f"“{idea.get('title', '')}”: {block}" if titled else block
+
+
 def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> str:
     first = BEFORE_PLAN
     parts = product_look.saved_parts(job.product) if job is not None else None
@@ -2226,7 +2332,11 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
             label=product_look.PART_LABELS["sides"], sides=sides
         )
     guidance = [first]
-    # The picked idea's picture choices go before the library list.
+    guidance.extend(
+        block
+        for idea in ideas
+        if idea is not None and (block := _idea_photos(idea, titled=len(ideas) > 1))
+    )
     if job is not None and (pictures := real_pictures.list_for(job)):
         guidance.append(pictures)
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
@@ -2325,6 +2435,7 @@ class TakeOwnersIdea(AdTool):
     card pick its draft if the owner hasn't named one."""
 
     name = "take_owners_idea"
+    form_version = _SHOT_PHOTO_FORM_VERSION
 
     idea: Idea | None = Field(
         description="Their own new idea worked into ad direction, else null. Words that only "
@@ -2443,6 +2554,7 @@ class TakeOwnersIdea(AdTool):
             elif self.changed_ideas:
                 raise Refused("give either their own new idea or changes to the card's ideas.")
             changed = list(fixed)
+            photo_facts: list[str] = []
             job: Job | None
             if reused is not None:
                 if self.ad is not None and self.ad != reused.number:
@@ -2536,7 +2648,9 @@ class TakeOwnersIdea(AdTool):
                         words_option = ""
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
-                    kept[CHANGED_IDEAS] = self._changed_ideas(card, changed, left_out)
+                    kept[CHANGED_IDEAS], photo_facts = self._changed_ideas(
+                        card, changed, left_out, job=job
+                    )
                 if seconds is not None and length is not None and seconds in length["seconds"]:
                     seconds = None
                 if has_option_answer:
@@ -2604,6 +2718,8 @@ class TakeOwnersIdea(AdTool):
                     or LENGTH_TARGET in selected
                     and selected.get("idea") is None,
                 )
+                if photo_facts:
+                    result = "\n".join([*photo_facts, result])
             changed.extend(
                 f"idea {number} was named twice, so it is made once" for number in repeats
             )
@@ -2617,15 +2733,16 @@ class TakeOwnersIdea(AdTool):
         return result
 
     def _changed_ideas(
-        self, card: PlanCard, notes: list[str], left_out: Collection[int] = ()
-    ) -> dict[str, dict[str, Any]]:
-        """Each changed idea, tidied and checked as an idea on the card, by its card index,
+        self, card: PlanCard, notes: list[str], left_out: Collection[int], *, job: Job
+    ) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """The saved rewrites, by their card indexes, and facts about their chosen pictures.
         leaving out the ideas in `left_out`, which aren't started. `_with_changes_fixed`
         already made each one a chosen idea, changed once."""
         if not card.card.get(WHOLE_AD):
             raise Refused("this card's ideas can't be changed here. Show a new card instead.")
         given = card.card.get(LENGTH_TARGET)
         kept: dict[str, dict[str, Any]] = {}
+        checked: list[tuple[int, OneAgentIdea]] = []
         for change in self.changed_ideas:
             if change.replaces in left_out:
                 continue
@@ -2634,8 +2751,9 @@ class TakeOwnersIdea(AdTool):
             )
             if problem := _ideas_problem([(change.replaces, idea)], given):
                 raise _ChangeNotKept(problem)
+            checked.append((change.replaces, idea))
             kept[str(change.replaces - 1)] = _saved_idea(idea, given)
-        return kept
+        return kept, _not_real_lines(job, checked)
 
     def _choices(
         self, card: PlanCard, *, length: dict[str, Any] | None, seconds: int | None
