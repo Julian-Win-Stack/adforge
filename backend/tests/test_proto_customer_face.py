@@ -39,11 +39,11 @@ HEAD = {
     "top": 10.0,
     "right": 55.0,
     "bottom": 35.0,
-    "product_over_head": True,
-    "product_left": 40.0,
-    "product_top": 28.0,
-    "product_right": 46.0,
-    "product_bottom": 35.0,
+    "in_front": True,
+    "front_left": 40.0,
+    "front_top": 28.0,
+    "front_right": 46.0,
+    "front_bottom": 35.0,
 }
 
 
