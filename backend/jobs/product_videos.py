@@ -208,7 +208,9 @@ def _fetched(
     if file is not None or fallback_url is None:
         return file
     try:
-        file = video_fallback.fetch(fallback_url, folder, product_id=job.product_id)
+        file = video_fallback.fetch(
+            fallback_url, folder, product_id=job.product_id, page_url=page_url
+        )
     except video_fallback.NotFetched as error:
         notice = notices.VIDEO_FALLBACK_FAILED if error.failure else notices.VIDEO_FALLBACK_LEFT_OUT
         reason = str(error)

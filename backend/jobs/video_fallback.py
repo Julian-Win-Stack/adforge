@@ -2,6 +2,7 @@
 
 import re
 import time
+from hashlib import sha256
 from math import ceil
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from django.db.models import F
 
 from adforge.retry import OutsideServiceDown
 from jobs import page
-from jobs.models import Product
+from jobs.models import PageVideoDownloadBudget
 
 API = "https://api.apify.com/v2"
 LENGTH_ACTOR = "streamers~youtube-scraper"
@@ -61,7 +62,7 @@ def watch_url(src: str) -> str | None:
     return None
 
 
-def fetch(url: str, folder: Path, *, product_id: UUID) -> Path:
+def fetch(url: str, folder: Path, *, product_id: UUID, page_url: str) -> Path:
     """Download a canonical YouTube URL at 720p, or report why it was left as a link."""
     with httpx.Client(
         headers={"Authorization": f"Bearer {settings.APIFY_TOKEN}"},
@@ -77,7 +78,7 @@ def fetch(url: str, folder: Path, *, product_id: UUID) -> Path:
         # The price is per MB. Allow some room over the duration estimate, but reserve the
         # actual cap we're sending to Apify. A failed request may still have run and billed.
         cap = ceil(seconds * DOWNLOAD_CENTS_PER_MINUTE * 1.5 / 60) + 5
-        if not _reserve(product_id, cap):
+        if not _reserve(product_id, page_url, cap):
             raise NotFetched(
                 f"its ${cap / 100:.2f} download cap would exceed the $2 page allowance",
                 failure=False,
@@ -99,11 +100,17 @@ def fetch(url: str, folder: Path, *, product_id: UUID) -> Path:
         return _fetch_file(client, link, folder / "video.mp4")
 
 
-def _reserve(product_id: UUID, cents: int) -> bool:
+def _reserve(product_id: UUID, page_url: str, cents: int) -> bool:
+    # The accepted page's final URL is stable through watch retries. A fragment doesn't
+    # change the downloaded page. A replacement link can reuse a Product, so keep both caps.
+    page_key = sha256(urlsplit(page_url)._replace(fragment="").geturl().encode()).hexdigest()
+    budget, _ = PageVideoDownloadBudget.objects.get_or_create(
+        product_id=product_id, page_key=page_key
+    )
     return bool(
-        Product.objects.filter(
-            pk=product_id, video_download_reserved_cents__lte=PAGE_DOWNLOAD_CAP_CENTS - cents
-        ).update(video_download_reserved_cents=F("video_download_reserved_cents") + cents)
+        PageVideoDownloadBudget.objects.filter(
+            pk=budget.pk, reserved_cents__lte=PAGE_DOWNLOAD_CAP_CENTS - cents
+        ).update(reserved_cents=F("reserved_cents") + cents)
     )
 
 

@@ -1061,6 +1061,25 @@ def test_youtube_fallback_caps_parallel_downloads_and_skips_videos_past_the_watc
     assert any("1201 s long, over the 1200 s" in message for message in left_out)
     assert any("would exceed the $2 page allowance" in message for message in left_out)
 
+    # A replacement page gets its own allowance even when the app keeps the same Product.
+    replacement = player(
+        5,
+        "https://www.youtube.com/embed/replacement",
+        kind="iframe",
+        poster=httpserver.url_for("/poster.jpg"),
+    )
+    product_videos.save_videos(job, [replacement], page_url="https://shop.example/other")
+    assert [request.url.params["maxTotalChargeUsd"] for request in starts] == [
+        "0.95",
+        "0.95",
+        "0.95",
+    ]
+
+    # Returning to the first page keeps its previous reservations, including across fragments.
+    original = dict(replacement, src="https://www.youtube.com/embed/newonoldpage")
+    product_videos.save_videos(job, [original], page_url="https://shop.example/p#demo")
+    assert len(starts) == 3
+
 
 @pytest.mark.real_ffmpeg
 def test_a_video_players_whole_stream_is_downloaded_with_its_length_and_frames(
