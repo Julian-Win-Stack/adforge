@@ -486,7 +486,10 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     assert results_of("write_plan")[-1].startswith(
         "Saved 1 scene with a total scene length of 3.5 seconds."
     )
-    assert split_picture_answer(results_of("write_plan")[-1])[1] == ""
+    assert split_picture_answer(results_of("write_plan")[-1])[1].splitlines() == [
+        BEFORE_PICTURES,
+        f"Scene 1: {real_pictures.EXACT_SHOT.format(number=2)}",
+    ]
     job = Job.objects.get()
     assert job.cast == []
     assert job.scenes.get().kind == Scene.Kind.SILENT

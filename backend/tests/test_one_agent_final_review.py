@@ -10,6 +10,7 @@ from agents.models import AskedChangeFiling
 from gateway.fake import FakeModel, turn
 from jobs import assembly, notices
 from jobs.models import Job, ProducedItem
+from jobs.picture_rules import BEFORE_PICTURES, split_picture_answer
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, ScriptStep, handoffs, results_of
 from .test_free_scene_plan import free_scene
@@ -86,8 +87,11 @@ def test_scene_changes_only_get_the_whole_ad_reminder_after_go(
         "give_up",
         "write_plan",
     ):
-        ending = results_of(tool)[-1].split("\n\n")[-1]
+        body, picture_guidance = split_picture_answer(results_of(tool)[-1])
+        ending = body.split("\n\n")[-1]
         assert IDEA in ending and "whole ad" in ending and "filler" in ending, tool
+        if tool == "add_scene":
+            assert BEFORE_PICTURES in picture_guidance
 
     producer.told(
         "Show me the proposed replan first.",

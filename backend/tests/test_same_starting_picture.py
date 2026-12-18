@@ -280,14 +280,14 @@ def test_drawing_only_asks_about_the_source_of_the_latest_picture(
 ) -> None:
     original = page_photo(scene.job, label("side", "front", "blue", "Blue mug from the front"))
     other = page_photo(scene.job, label("side", "back", "blue", "Blue mug from the back"))
-    scene.photo_this_way = "none" if case == "none" else str(original)
+    scene.photo_this_way = {"none": "none", "another photo": str(other)}.get(case, str(original))
     scene.save(update_fields=["photo_this_way"])
     _starting_picture(scene, start_from=original)
     if case == "old photo":
         _starting_picture(scene, version=2, start_from=other)
     if case != "first make":
         _file_change(scene)
-    args = {"photo_this_way": other} if case == "another photo" else {}
+    args = {"photo_this_way": original} if case == "another photo" else {}
     call = _draw(scene, shot(scene.number, **args))
 
     assert DrawProductShots.model_validate(call.arguments).run(call).startswith("Started scenes 1")
