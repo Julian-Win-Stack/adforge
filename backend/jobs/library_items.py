@@ -53,6 +53,7 @@ from . import notices, on_screen_check, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
+    GraphicCut,
     LibraryEntry,
     LookFrame,
     Made,
@@ -164,6 +165,9 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
             _labelled_for_the_picker(labelled_for_the_page),
             Message.Level.INFO,
         )
+    from .graphic_cuts import cut_graphics
+
+    added.extend(cut_graphics(job, product_text=product_text))
     return added
 
 
@@ -302,7 +306,7 @@ LOOK_KINDS = ("side", "state")
 
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
-    return isinstance(item.source, PagePhoto) or (
+    return isinstance(item.source, PagePhoto | GraphicCut) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
 
@@ -474,6 +478,8 @@ def came_from(source: Source) -> str:
     match source:
         case PagePhoto(photo=photo):
             return f"the page, product photo {photo}"
+        case GraphicCut(of=number):
+            return f"a photo cut out of page picture {number}"
         case OwnerPhoto(original=original):
             return f"the shop owner's photo {original}"
         case LookFrame(video=video, second=second):

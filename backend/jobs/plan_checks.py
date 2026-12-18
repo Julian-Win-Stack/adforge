@@ -10,7 +10,7 @@ from chat.models import Message
 from . import colours, library_items, notices, product_options
 from .assembly import FRAME_RATE
 from .cast import plan_findings
-from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
+from .library import LibraryEntry, LookFrame, OwnerPhoto
 from .models import Job, Scene
 from .pace import (
     END_CARD_SECONDS,
@@ -553,11 +553,8 @@ def _photo_problems(
                 refuses_free_plan=owner_chose,
             )
         )
-    original = isinstance(photo.source, (PagePhoto, OwnerPhoto))
-    processed_owner_photo = (
-        isinstance(photo.source, OwnerPhoto) and photo.file != photo.source.original
-    )
-    if real_start and (not original or processed_owner_photo):
+    original = library_items.is_original_shop_photo(photo)
+    if real_start and not original:
         problems.append(
             _refusal(
                 f"Library picture {number} is not an original shop photo.",
@@ -565,7 +562,7 @@ def _photo_problems(
             )
         )
     if not _shows_the_product(photo) or (
-        not real_start and not (original or isinstance(photo.source, LookFrame))
+        not real_start and not (original or isinstance(photo.source, OwnerPhoto | LookFrame))
     ):
         problems.append(_Finding(f"Library picture {number} does not show the actual product."))
     if real_start and ad_colour and photo.colour not in (colours.NONE, ad_colour):
@@ -590,7 +587,10 @@ def _photo_options(plan: PlanForm, library: Mapping[int, LibraryEntry]) -> set[s
         if (item := library.get(number)) is not None
         and item.option
         and _shows_the_product(item)
-        and isinstance(item.source, (PagePhoto, OwnerPhoto, LookFrame))
+        and (
+            library_items.is_original_shop_photo(item)
+            or isinstance(item.source, OwnerPhoto | LookFrame)
+        )
     }
 
 
@@ -603,7 +603,7 @@ def usable_shop_photos(library: Sequence[LibraryEntry], option: str = "") -> lis
     return [
         item
         for item in library
-        if isinstance(item.source, (PagePhoto, OwnerPhoto))
+        if (library_items.is_original_shop_photo(item) or isinstance(item.source, OwnerPhoto))
         and _shows_the_product(item)
         and (not option or item.option in ("", option))
     ]

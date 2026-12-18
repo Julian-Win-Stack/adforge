@@ -162,6 +162,13 @@ class PagePhoto(_Shape):
     photo: int
 
 
+class GraphicCut(_Shape):
+    """A real photo cut from the pixels of an earlier page picture, by library number."""
+
+    came_from: Literal["graphic_cut"] = "graphic_cut"
+    of: int = Field(ge=1)
+
+
 class OwnerPhoto(_Shape):
     """A photo the shop owner sent, cleaned: the item's file is the clean picture and
     `original` the file store key of the photo as sent."""
@@ -233,6 +240,7 @@ class Made(_Shape):
 
 Source = Annotated[
     PagePhoto
+    | GraphicCut
     | OwnerPhoto
     | LookFrame
     | OwnerPart
@@ -267,6 +275,8 @@ class LibraryEntry(PictureLabel):
     def _a_version_of_an_earlier_item(self) -> Self:
         if isinstance(self.source, Version) and self.source.of >= self.number:
             raise ValueError("an item is a version of an earlier item")
+        if isinstance(self.source, GraphicCut) and self.source.of >= self.number:
+            raise ValueError("a graphic cut comes from an earlier page picture")
         if isinstance(self.source, Made) and any(
             reference >= self.number for reference in self.source.references
         ):

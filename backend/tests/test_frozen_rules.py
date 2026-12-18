@@ -115,3 +115,21 @@ name, rating or review."""
 
 def test_the_photo_picker_keeps_selling_pictures_as_approved() -> None:
     assert PICKER_KEEP_RULE_AS_APPROVED in PICK_INSTRUCTIONS
+
+
+def test_graphic_cuts_ask_for_only_the_real_photos_and_their_bounds() -> None:
+    from jobs.graphic_cuts import INSTRUCTIONS
+
+    assert INSTRUCTIONS == (
+        "This is one picture from a shop's product page. Such pictures are often graphics: one "
+        "or more real photographs laid out with words, logos, badges, drawn icons or plain colour "
+        "panels, or several photographs joined in a grid. Find every real photograph in it that "
+        "shows the product worn, held or used by a person, or the product in a real place. For "
+        "each one give the largest rectangle that holds only that photograph: no words, no "
+        "logos, no badges, no icons, no border and no part of another photograph. If words or a "
+        "badge lie on top of a photograph, give the largest rectangle of it that is free of them "
+        "and still shows the product. A drawing of the product or the product cut out on a plain "
+        "panel is not a photograph to list. Give each rectangle as x0, y0, x1, y1 in percent of "
+        "the picture's width and height, measured from the top left corner. If there is no such "
+        "photograph, give an empty list."
+    )

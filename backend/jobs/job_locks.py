@@ -35,6 +35,8 @@ PRODUCT_LOOK_LOCK = 17
 PRODUCT_GUIDES_LOCK = 19
 # A saved GPT compaction is rebuilt on the other service at most once at a time.
 GPT_COMPACTION_LOCK = 20
+# A page's graphic cuts, shared by all its ads.
+GRAPHIC_CUTS_LOCK = 21
 
 
 @contextmanager

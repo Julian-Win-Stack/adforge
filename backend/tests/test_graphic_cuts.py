@@ -1,0 +1,149 @@
+"""Collect the real photos inside a shop's page graphics."""
+
+import io
+
+import pytest
+from PIL import Image
+from pytest_django import Settings
+
+from adforge import file_store
+from adforge.retry import OutsideServiceDown
+from agents.one_agent_pictures import UseShopPhoto
+from gateway.fake import FakeModel
+from jobs.library import library_of
+from jobs.library_items import add_kept_photos, came_from, is_original_shop_photo
+from jobs.models import Job, Product, ProductPhoto, Scene
+from jobs.notices import warnings_for_ad
+
+from .conftest import LABELLED, handoffs, photo
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def job() -> Job:
+    return Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
+
+
+def add_page_picture(job: Job, data: bytes, *, has_words: bool = True) -> ProductPhoto:
+    number = job.product.photos.count() + 1
+    return ProductPhoto.objects.create(
+        product=job.product,
+        position=number,
+        file=file_store.save(f"jobs/{job.pk}/page-{number}.png", data),
+        source_url=f"https://shop.example/photo-{number}.png",
+        kind="in-use",
+        side="front",
+        alone="no",
+        colour="amber",
+        printed_text="a few large words" if has_words else "none",
+        label="The amber bottle in use.",
+    )
+
+
+def box(x0: float, y0: float, x1: float, y1: float) -> dict[str, float]:
+    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+
+def test_adds_and_labels_a_crop_of_the_original_pixels(job: Job, fake_model: FakeModel) -> None:
+    source = add_page_picture(job, photo(1, 800, 600))
+    fake_model.answer_unscripted("cut_graphic", lambda _: {"photos": [box(25, 25, 75, 75)]})
+
+    add_kept_photos(job)
+
+    graphic, crop = library_of(job)
+    assert is_original_shop_photo(crop)
+    assert came_from(crop.source) == "a photo cut out of page picture 1"
+    assert crop.source.model_dump() == {"came_from": "graphic_cut", "of": graphic.number}
+    assert crop.label == LABELLED["label"]
+    assert UseShopPhoto(scene=1, library_item=crop.number).photo(Scene(job=job, number=1)) == crop
+    assert len(handoffs("label_photo")) == 1
+    assert [
+        notice["text"] for notice in warnings_for_ad(job) if notice["kind"] == "graphic_cuts_made"
+    ] == ["Added 1 graphic cut to the library (2)."]
+    with (
+        Image.open(io.BytesIO(file_store.read(source.file))) as original,
+        Image.open(io.BytesIO(file_store.read(crop.file))) as saved,
+    ):
+        assert saved.size == (400, 300)
+        assert saved.tobytes() == original.crop((200, 150, 600, 450)).tobytes()
+
+    assert add_kept_photos(job) == []
+    assert len(handoffs("cut_graphic")) == 1
+
+
+def test_skips_a_narrow_crop_and_keeps_only_the_larger_overlapping_box(
+    job: Job, fake_model: FakeModel
+) -> None:
+    add_page_picture(job, photo(2, 1000, 500))
+    fake_model.respond(
+        "cut_graphic",
+        {"photos": [box(5, 0, 45, 60), box(0, 0, 50, 80), box(60, 0, 99.9, 100)]},
+    )
+
+    original, crop = add_kept_photos(job)
+
+    assert original.source.came_from == "page_photo"
+    with Image.open(io.BytesIO(file_store.read(crop.file))) as saved:
+        assert saved.size == (500, 400)
+
+
+def test_leaves_out_a_copy_the_library_has_at_a_larger_size(
+    job: Job, fake_model: FakeModel
+) -> None:
+    add_page_picture(job, photo(3, 800, 800), has_words=False)
+    add_page_picture(job, photo(3, 600, 600))
+    fake_model.respond("cut_graphic", {"photos": [box(0, 0, 100, 100)]})
+
+    assert all(item.source.came_from == "page_photo" for item in add_kept_photos(job))
+    assert len(handoffs("cut_graphic")) == 1
+
+
+def test_keeps_at_most_twelve_cuts_across_page_reads(job: Job, fake_model: FakeModel) -> None:
+    for seed in range(1, 13):
+        add_page_picture(job, photo(seed, 400, 450))
+    fake_model.answer_unscripted("cut_graphic", lambda _: {"photos": [box(0, 0, 100, 100)]})
+    add_kept_photos(job)
+    assert sum(item.source.came_from == "graphic_cut" for item in library_of(job)) == 12
+
+    add_page_picture(job, photo(13, 450, 450))
+    add_kept_photos(job)
+
+    assert sum(item.source.came_from == "graphic_cut" for item in library_of(job)) == 12
+
+
+@pytest.mark.parametrize("enabled,has_words", [(False, True), (True, False)])
+def test_skips_unmarked_pictures_or_when_disabled(
+    job: Job, settings: Settings, enabled: bool, has_words: bool
+) -> None:
+    settings.GRAPHIC_CUTS = enabled
+    add_page_picture(job, photo(4, 400, 400), has_words=has_words)
+
+    (original,) = add_kept_photos(job)
+
+    assert original.source.came_from == "page_photo"
+    assert handoffs("cut_graphic") == []
+
+
+def test_an_empty_answer_is_shared_by_the_other_ads_of_the_page(
+    job: Job, fake_model: FakeModel
+) -> None:
+    add_page_picture(job, photo(6, 500, 500))
+    fake_model.respond("cut_graphic", {"photos": []})
+    add_kept_photos(job)
+
+    other = Job.objects.create(product=job.product, number=2)
+    assert add_kept_photos(other) == []
+    assert len(handoffs("cut_graphic")) == 1
+
+
+def test_failed_vision_leaves_the_graphic_in_the_library(job: Job, fake_model: FakeModel) -> None:
+    add_page_picture(job, photo(7, 600, 600))
+    fake_model.respond("cut_graphic", OutsideServiceDown("Test failure"))
+
+    (original,) = add_kept_photos(job)
+
+    assert original.source.came_from == "page_photo"
+    [warning] = [w for w in warnings_for_ad(job) if w["kind"] == "graphic_cut_failed"]
+    assert "page picture 1 failed" in warning["text"]
+    assert handoffs("label_photo") == []

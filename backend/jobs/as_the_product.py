@@ -9,7 +9,7 @@ from collections.abc import Iterable, Set
 from dataclasses import dataclass
 
 from . import library_items, notices, side_photos
-from .library import LibraryEntry, OwnerPhoto, PagePhoto, TrueCrop
+from .library import GraphicCut, LibraryEntry, OwnerPhoto, PagePhoto, TrueCrop, entry
 from .models import Job
 
 # When none of the planned product photos is real, this many of the ad's real photos go.
@@ -125,7 +125,8 @@ def sent_as(job: Job, item: LibraryEntry) -> LibraryEntry:
 
 def real_photos(job: Job) -> list[LibraryEntry]:
     """The ad's real photos of the product, close-ups first: page photos, and photos the owner
-    sent as product photos, as they came; not how-to photos."""
+    sent as product photos, as they came, and real photos cut out of page graphics. How-to
+    photos are left out."""
     owner_files = set(job.product.photos.values_list("file", flat=True))
     return _close_ups_first(
         item
@@ -139,6 +140,9 @@ def real_photos(job: Job) -> list[LibraryEntry]:
 def has_face(job: Job, item: LibraryEntry) -> bool:
     """Whether the real photo `item` shows a stranger's face (ProductPhoto.has_face)."""
     photos = job.product.photos
+    if isinstance(item.source, GraphicCut):
+        parent = job.product.library.filter(number=item.source.of).first()
+        return parent is not None and has_face(job, entry(parent))
     if isinstance(item.source, PagePhoto):
         return photos.filter(position=item.source.photo, has_face=True).exists()
     if isinstance(item.source, OwnerPhoto):

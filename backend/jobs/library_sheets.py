@@ -26,6 +26,7 @@ from . import notices, picker_grids, product_options
 from .clip_judge import MOST_PICTURES
 from .library import (
     FaceSwapped,
+    GraphicCut,
     LibraryEntry,
     LookFrame,
     OwnerPhoto,
@@ -352,8 +353,8 @@ def recoloured_numbers(job: Job) -> set[int]:
 def photo_positions(job: Job) -> dict[int, int]:
     """The product photo each library picture is, by library number, as the photo's
     position: a page photo's own, the photo the shop owner sent, the video picture kept for a
-    look frame, and for a version of another picture that picture's. A picture with no product
-    photo, such as an owner part's, isn't in it."""
+    look frame, and for a graphic cut or a version of another picture that picture's.
+    A picture with no product photo, such as an owner part's, isn't in it."""
     photos = list(job.product.photos.select_related("from_video"))
     by_number: dict[int, int] = {}
     for item in library_of(job):
@@ -375,7 +376,13 @@ def photo_positions(job: Job) -> dict[int, int]:
                     ),
                     None,
                 )
-            case ProductOnly(of=of) | TrueCrop(of=of) | Recoloured(of=of) | FaceSwapped(of=of):
+            case (
+                ProductOnly(of=of)
+                | TrueCrop(of=of)
+                | Recoloured(of=of)
+                | FaceSwapped(of=of)
+                | GraphicCut(of=of)
+            ):
                 position = by_number.get(of)
         if position is not None:
             by_number[item.number] = position
