@@ -27,7 +27,7 @@ import math
 import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import batched, groupby
 from pathlib import Path
 from typing import Annotated, Any, Self
@@ -415,7 +415,7 @@ class _Watched:
     transcript: Transcription | None
     omitted_words: bool = False
     look_pictures: list[bytes] | None = None
-    safe_seconds: tuple[float, ...] = ()
+    safe_pictures: dict[float, bytes] = field(default_factory=dict)
 
 
 def _transcript(job: Job, video: ProductVideo) -> Transcription | None:
@@ -610,25 +610,32 @@ def _watch_from_frames(job: Job, video: ProductVideo, page_text: str, folder: Pa
             transcript_spans = [span for span in transcript_spans if span in shown]
     seen = _merged(observations, seconds)
     look_pictures = None
-    safe_seconds: tuple[float, ...] = ()
+    safe_pictures: dict[float, bytes] = {}
     if dropped:
-        # Seeking the original could land on a neighbouring refused frame. Keep only samples
-        # the watcher was shown in the accepted parts when any pictures were refused.
+        # The FPS sampling may have picked a different native frame than a seek to the
+        # labelled second would. Keep the actual bytes that passed the watcher.
         safe_frames, look_pictures = _safe_look_frames(seen, observations, samples, seconds)
         seen = seen.model_copy(update={"look_frames": safe_frames})
-        safe_seconds = tuple(
+        safe_pictures = {
+            frame.second: picture for frame, picture in zip(safe_frames, look_pictures, strict=True)
+        }
+        accepted = tuple(
             second
             for second in samples
-            if second <= frame_second(video, second)
-            and any(span.start <= second < span.end for span, _ in observations)
+            if any(span.start <= second < span.end for span, _ in observations)
         )
+        for moment in seen.moments:
+            middle = (moment.start + min(moment.end, seconds)) / 2
+            at = _nearest_safe(accepted, middle, moment)
+            if at is not None and at not in safe_pictures:
+                safe_pictures[at] = samples[at].read_bytes()
     return _Watched(
         seen,
         refused,
         _transcript_in(heard, _joined(transcript_spans)),
         omitted_words,
         look_pictures,
-        safe_seconds,
+        safe_pictures,
     )
 
 
@@ -1049,12 +1056,13 @@ def _candidate_frames(
         ]
         available = sharpest_frames_of(video, windows)
     else:
-        # When some video pictures were refused, use only sampled seconds from accepted spans.
-        safe = [_nearest_safe(watched.safe_seconds, second, moment) for second, _, moment in wanted]
+        # Use the same stills the watcher saw. Seeking to the same second could return
+        # another native frame when the sampling filter rounded to the nearest frame.
+        safe_seconds = tuple(watched.safe_pictures)
+        safe = [_nearest_safe(safe_seconds, second, moment) for second, _, moment in wanted]
         pairs = [(at, item) for at, item in zip(safe, wanted, strict=True) if at is not None]
         wanted = [item for _, item in pairs]
-        at = [second for second, _ in pairs]
-        available = list(zip(at, frames_of(video, at) if at else [], strict=True))
+        available = [(at, watched.safe_pictures[at]) for at, _ in pairs]
     candidates = []
     fingerprints = []
     for (second, picture), (_, label, moment) in zip(available, wanted, strict=True):
@@ -1133,7 +1141,12 @@ def _nearby(
         for step in range(1, steps + 1)
         for sign in (-1, 1)
     ]
-    at = [candidate for candidate in nearby if moment.start <= candidate < min(seconds, moment.end)]
+    at = [
+        candidate
+        for candidate in nearby
+        if moment.start <= candidate < min(seconds, moment.end)
+        and candidate == frame_second(video, candidate)
+    ]
     return list(zip(at, frames_of(video, at), strict=True)) if at else []
 
 

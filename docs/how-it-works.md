@@ -287,7 +287,8 @@ Two go where they happen, once a Pacific day each: **A4, out of money** (`gatewa
 - **Product photos.** The picker keeps the pictures the shop uses to sell what's on the page, including the main photo, bundles sold on the page and every version the page offers. It leaves out photos from reviews, customer, buyer, creator, social, shop-the-look and shoppable sections, along with distractions such as cross-sells, pop-ups, logos and icons. It adds distinct photos from the shop's own gallery and names options from the page's choosers (`backend/jobs/photos.py`).
 - **Product page videos.** The picker takes the product's gallery videos first, then videos from its reviews, customer, buyer, creator, social and shoppable-video sections, with one shared limit. Shop-the-look rows, rows that lead to other products and muted background banners are left out. The watcher checks that a video shows this product and marks each kept customer-video frame with its source in the library. The Producer sees what people said in videos from customer sections under their own heading (`backend/jobs/work.py:_picked_videos`, `backend/jobs/watcher.py:_keep`, `backend/agents/page_for_producer.py:_video_words`).
   From each page video that shows the product, code collects the watcher's look frames and one
-  still per moment. It pulls sharp full-size candidates and asks a vision model about overlays,
+  still per moment. It pulls sharp full-size candidates. If part of the watch was refused,
+  it uses only the actual stills the watcher saw. A vision model checks overlays,
   split screens, and the size and clarity of the product. The library keeps clear frames where
   the product fills at least half the width, with no split screen or overlay covering the
   product. A clean still can replace one with a caption off the product within the same moment.

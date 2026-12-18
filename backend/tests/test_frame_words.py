@@ -15,7 +15,7 @@ from adforge import file_store
 from gateway.fake import FakeModel
 from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import frame_words, photos, product_videos, watcher
-from jobs.library import FrameWords, PictureLabel, WordBlock, entry
+from jobs.library import FrameWords, PictureLabel, WatchedMoment, WordBlock, entry
 from jobs.models import Job, LibraryItem, Product, ProductVideo
 
 from .conftest import picture
@@ -251,14 +251,8 @@ def test_partially_refused_video_pulls_only_exact_accepted_sample_seconds(
             "look_frames": [{**label.model_dump(), "second": 0.6}],
         }
     )
-    asked: list[float] = []
-    still = _stills(1)[0]
-
-    def exact(_: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
-        asked.extend(seconds)
-        return [still] * len(seconds)
-
-    monkeypatch.setattr(watcher, "frames_of", exact)
+    earlier, later = _stills(2)
+    monkeypatch.setattr(watcher, "frames_of", lambda *_: pytest.fail("Re-sought unseen bytes"))
     monkeypatch.setattr(
         watcher, "sharpest_frames_of", lambda *_: pytest.fail("Looked outside accepted samples")
     )
@@ -266,9 +260,30 @@ def test_partially_refused_video_pulls_only_exact_accepted_sample_seconds(
     candidates = watcher._candidate_frames(
         video,
         watched,
-        watcher._Watched(watched, None, None, look_pictures=[still], safe_seconds=(0.2, 0.8)),
+        watcher._Watched(
+            watched,
+            None,
+            None,
+            look_pictures=[later],
+            safe_pictures={0.2: earlier, 0.8: later},
+        ),
         is_page=True,
     )
 
-    assert asked and set(asked) == {0.2, 0.8}
-    assert [at for at, _, _ in candidates] == [0.8]
+    assert [(at, data) for at, _, data in candidates] == [(0.8, later), (0.2, earlier)]
+
+
+def test_a_replacement_is_only_pulled_when_the_actual_seek_stays_in_the_moment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    video = ProductVideo(duration=5)
+    sample = _stills(1)[0]
+    moment = WatchedMoment(start=3.5, end=5, happens="The mug opens.", on_screen="A mug.")
+
+    def exact(_: ProductVideo, at: Sequence[float]) -> list[bytes]:
+        assert list(at) == [3.75]
+        return [sample] * len(at)
+
+    monkeypatch.setattr(watcher, "frames_of", exact)
+
+    assert watcher._nearby(video, 4.25, [moment]) == [(3.75, sample)]
