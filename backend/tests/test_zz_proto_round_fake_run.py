@@ -2,6 +2,7 @@
 QUALITY_CHECKS on, every paid service faked. Prints what the Producer reads and what each
 real-picture step made."""
 
+import os
 import io
 from collections.abc import Callable
 from typing import Any
@@ -30,7 +31,7 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-OUT = "/tmp/claude-0/-home-user/8d446d53-4bb6-56fb-8994-d05949856085/scratchpad/fake-run.txt"
+OUT = os.environ.get("PROTO_OUT_DIR", "/tmp") + "/fake-run.txt"
 
 
 def _video(tmp_path: Any, name: str, colour: str) -> bytes:

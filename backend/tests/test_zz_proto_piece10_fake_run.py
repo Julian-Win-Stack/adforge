@@ -2,6 +2,7 @@
 customers'), the words call answering a mix of how the product is seen. Prints which frames
 became real pictures and the notices."""
 
+import os
 import itertools
 from collections.abc import Callable
 from typing import Any
@@ -24,7 +25,7 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-OUT = "/tmp/claude-0/-home-user/8d446d53-4bb6-56fb-8994-d05949856085/scratchpad/piece10-fake-run.txt"
+OUT = os.environ.get("PROTO_OUT_DIR", "/tmp") + "/piece10-fake-run.txt"
 
 ON_PRODUCT = {"left": 30, "top": 40, "right": 70, "bottom": 50, "text": "SALE", "on_product": True}
 # What the words call says of each still, in turn.

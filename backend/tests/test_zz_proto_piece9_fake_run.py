@@ -108,7 +108,7 @@ def test_piece_9_draw_around_by_default(
     )
     fake_model.answer_unscripted(
         frame_words.PURPOSE,
-        lambda r: {"stills": [{"still": n, "overlays": [] if erased else [CAPTION], "split_screen": False}
+        lambda r: {"stills": [{"still": n, "overlays": [] if erased else [CAPTION], "split_screen": False, "product_seen": "clear", "product_width": 70}
                               for n in range(1, r.handoff.stills + 1)]},
     )
     fake_model.answer_unscripted(
