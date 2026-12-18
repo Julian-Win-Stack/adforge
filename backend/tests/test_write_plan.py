@@ -15,7 +15,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, Scene
-from jobs.picture_rules import PEOPLE_BEFORE_PICTURES, split_picture_answer
+from jobs.picture_rules import split_picture_answer
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
@@ -27,6 +27,7 @@ from .conftest import (
     results_of,
 )
 from .test_one_agent_scene_pictures import draw
+from .test_people_picture_rules import people_scenes_in
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 
@@ -222,9 +223,7 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     assert results_of("write_plan")[-1].startswith(
         "Saved 3 scenes with a total scene length of 14.5 seconds."
     )
-    assert results_of("write_plan")[-1].endswith(
-        f"\n\nBefore you make the pictures. Scenes 2, 3 show a person. {PEOPLE_BEFORE_PICTURES}"
-    )
+    assert people_scenes_in(results_of("write_plan")[-1]) == [2, 3]
     assert "plan_ad" not in paid_for()
     job = Job.objects.get()
     assert job.status == Job.Status.PLANNED
@@ -590,11 +589,8 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     saved_body, saved_closing = split_picture_answer(saved)
     body, closing = split_picture_answer(checkpoint.result)
     assert body.startswith(saved_body)
-    assert (
-        closing
-        == saved_closing
-        == (f"Before you make the pictures. Scene 3 shows a person. {PEOPLE_BEFORE_PICTURES}")
-    )
+    assert closing == saved_closing
+    assert people_scenes_in(checkpoint.result) == [3]
     assert job.chosen_plan == {"plan_detail": detail_before}
     producer.told(
         "Save another plan with the same scenes.",

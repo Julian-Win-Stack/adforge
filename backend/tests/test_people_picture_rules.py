@@ -1,8 +1,18 @@
 """Saved picture answers keep their guidance after their pictures."""
 
+import re
+
 import pytest
 
 from jobs import picture_rules
+
+
+def people_scenes_in(answer: str) -> list[int]:
+    _, closing = picture_rules.split_picture_answer(answer)
+    if not closing.startswith(picture_rules.BEFORE_PICTURES_PREFIX):
+        return []
+    scenes = closing.removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
+    return [int(number) for number in re.findall(r"\d+", scenes)]
 
 
 @pytest.mark.parametrize(
@@ -19,7 +29,9 @@ def test_the_film_guidance_is_split_from_the_answer_and_removed_for_a_reread(clo
 def test_the_plan_guidance_with_scene_numbers_is_a_closing_that_stays_on_a_reread(
     scenes: str,
 ) -> None:
-    closing = f"Before you make the pictures. {scenes} {picture_rules.PEOPLE_BEFORE_PICTURES}"
+    closing = (
+        f"{picture_rules.BEFORE_PICTURES_PREFIX}{scenes} {picture_rules.PEOPLE_BEFORE_PICTURES}"
+    )
     answer = f"Plan saved.\n\n{closing}"
 
     assert picture_rules.split_picture_answer(answer) == ("Plan saved.", closing)

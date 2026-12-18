@@ -176,6 +176,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
     _changed: list[str] = PrivateAttr(default_factory=list)
     _saved_without_photo_this_way: set[int] = PrivateAttr(default_factory=set)
     _inherited_photo_this_way: set[int] = PrivateAttr(default_factory=set)
+    _inherited_hands: set[int] = PrivateAttr(default_factory=set)
 
     def save_plan(
         self,
@@ -632,6 +633,17 @@ class _SavedPlan(_PlanTarget, PlanForm):
         job.target_seconds = target
         job.status = Job.Status.PLANNED
         if detail is not None:
+            for number in self._inherited_hands.intersection(new_numbers):
+                same_as = self.scenes[number - 1].same_as
+                if (
+                    same_as is not None
+                    and (previous := old.get(same_as)) is not None
+                    and any(
+                        getattr(previous, name) != getattr(by_position[number], name)
+                        for name in plan_edits.PICTURE_PLAN_FIELDS
+                    )
+                ):
+                    detail["scenes"][number - 1]["hands"] = None
             job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
         updated = [
             "chosen_plan",
@@ -926,12 +938,15 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                 and 0 < scene.same_as <= len(earlier)
                 else {}
             )
-            boxes = {
+            boxes: dict[str, str | None] = {
                 box: getattr(scene, box).strip() or (before.get(box) or "").strip()
                 for box in PLAN_SCENE_BOXES
             }
+            if boxes["hands"] == "" and before.get("hands", "") is None:
+                # A previously edited picture plan has no reliable hands description to keep.
+                boxes["hands"] = None
             for box, words in boxes.items():
-                if not words:
+                if words == "":
                     raise Refused(f"Scene {number}: the {box} box is blank.")
             scenes.append(boxes)
         return {**detail, "scenes": scenes}
@@ -980,6 +995,11 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         )
         normalized._changed = changed
         normalized._inherited_photo_this_way = inherited_photo_this_way
+        normalized._inherited_hands = {
+            number
+            for number, scene in enumerate(self.scenes, 1)
+            if scene.same_as is not None and not scene.hands.strip()
+        }
         normalized._saved_without_photo_this_way = {
             number
             for number, scene in enumerate(self.scenes, 1)

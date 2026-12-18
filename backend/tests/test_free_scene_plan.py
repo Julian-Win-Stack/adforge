@@ -15,6 +15,7 @@ from jobs.picture_rules import PEOPLE_BEFORE_PICTURES
 from jobs.plan_form import CLOSE_VIEW_FACT
 
 from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
+from .test_people_picture_rules import people_scenes_in
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 from .test_planner_reads_video import video
@@ -135,10 +136,7 @@ def test_adding_and_changing_a_moving_scene_warns_about_small_print(
         assert answer.startswith("Changed the plan:")
         assert f"scene {number}: small print can waver" in answer.casefold()
         assert answer.casefold().count("small print can waver") == 1
-        assert answer.endswith(
-            f"\n\nBefore you make the pictures. Scene {number} shows a person. "
-            f"{PEOPLE_BEFORE_PICTURES}"
-        )
+        assert people_scenes_in(answer) == [number]
     assert list(Job.objects.get().scenes.values_list("product_motion", flat=True)) == [
         "moved",
         "moved",
@@ -456,20 +454,31 @@ def test_scene_edits_return_advice_and_keep_the_changes(
         producer,
         fake_model,
         product_page_url,
-        free_plan(shot, voice="A calm voice", target_seconds=2),
+        free_plan(
+            shot | {"hands": "A hand steadies the product."},
+            voice="A calm voice",
+            target_seconds=2,
+        ),
     )
+    producer.told(
+        "Leave the opening on screen a second longer.",
+        ("edit_scene", {"scene": 1, "scene_plan": shot | {"seconds": 6}}),
+        "The opening has another second.",
+    )
+    assert people_scenes_in(results_of("edit_scene")[-1]) == [1]
     producer.told(
         request,
         ("add_scene", {"at": 2, "scene_plan": text}),
         ("reorder_scenes", {"order": [2, 1]}),
-        ("edit_scene", {"scene": 2, "scene_plan": shot | {"shows": "A hand enters at the edge."}}),
+        ("edit_scene", {"scene": 2, "scene_plan": shot | {"shows": "Only the mug on the sill."}}),
         ("remove_scene", {"scene": 2}),
         "The words page scene is first.",
     )
     for tool in ("add_scene", "reorder_scenes", "edit_scene", "remove_scene"):
-        [answer] = results_of(tool)
+        answer = results_of(tool)[-1]
         assert answer.startswith("Changed the plan:") and "findings are advice" in answer
     assert "seconds over the 2-second target" in results_of("reorder_scenes")[-1].split("advice")[1]
+    assert PEOPLE_BEFORE_PICTURES not in results_of("edit_scene")[-1]
     remaining = Job.objects.get().scenes.get()
     assert remaining.kind == Scene.Kind.TEXT and remaining.purpose == text["purpose"]
     producer.told(

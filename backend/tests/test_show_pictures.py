@@ -10,7 +10,7 @@ from django.utils import timezone
 from adforge import tracing
 from agents import loop, one_agent_scenes, show_pictures, tasks
 from agents.loop import Refused
-from agents.models import ToolCall
+from agents.models import PLAN_DETAIL, ToolCall
 from agents.picture_budget import SCENE_STEP_REFERENCE
 from agents.producer import PRODUCER, ReadPage
 from agents.producer_common import ReadEarlierCall
@@ -18,7 +18,7 @@ from agents.producer_scenes import ReadAd
 from agents.see import See
 from chat import messages
 from chat.models import Attachment, Message, Session
-from jobs import work
+from jobs import plan_edits, work
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.picture_rules import (
     BEFORE_FILM_FACT,
@@ -239,6 +239,25 @@ def test_a_new_starting_picture_of_a_filmed_scene_says_it_isnt_in_the_chat(
         show_pictures.not_in_chat(f"Starting picture {made.pk}") + f"\n\n{BEFORE_FILM_FACT}"
     )
     assert not posted(session)
+
+
+@pytest.mark.usefixtures("no_wake")
+def test_a_picture_finished_after_a_reorder_uses_its_moved_hands_box(session: Session) -> None:
+    job = an_ad(session)
+    scene = a_scene(job)
+    scene.kind = Scene.Kind.SILENT
+    scene.save(update_fields=["kind"])
+    a_scene(job, 2)
+    job.chosen_plan = {PLAN_DETAIL: {"scenes": [{"hands": "A hand holds the mug"}, {"hands": ""}]}}
+    job.save(update_fields=["chosen_plan"])
+    step = a_step(scene, session, SceneStep.Status.RUNNING)
+    made = a_picture(scene, step=step)
+    plan_edits.reorder(job, [2, 1])
+
+    result = finish(step, made, filmed=False)
+
+    assert result.startswith("Scene 2's starting picture is ready.")
+    assert result.endswith(PEOPLE_FILM_FACT)
 
 
 @pytest.mark.parametrize(

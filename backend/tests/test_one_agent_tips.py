@@ -23,7 +23,6 @@ from jobs.models import Job, ProducedItem, Scene
 from jobs.picture_rules import (
     BEFORE_IDEAS,
     PEOPLE_BEFORE_IDEAS,
-    PEOPLE_BEFORE_PICTURES,
     PRODUCT_BEFORE_IDEAS,
     split_picture_answer,
 )
@@ -33,6 +32,7 @@ from .conftest import ScriptedProducer, results_of, shop_owner
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
+from .test_people_picture_rules import people_scenes_in
 from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card
 from .test_producer_append_only_chat import as_sent
 from .test_write_plan import write_through_chat
@@ -216,13 +216,9 @@ def test_the_page_delivers_scene_tips_and_the_ideas_card_delivers_sound_before_t
     assert_ends_with_books(given_card.result, "sound")
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved")
-    body, closing = split_picture_answer(saved)
+    body, _ = split_picture_answer(saved)
     assert_ends_with_books(body, *PRODUCT)
-    assert closing == (
-        f"Before you make the pictures. Scene 1 shows a person. {PEOPLE_BEFORE_PICTURES}"
-        if not spoken_lines
-        else ""
-    )
+    assert people_scenes_in(saved) == ([1] if not spoken_lines else [])
 
 
 def test_the_ideas_card_requires_a_spoken_line_count(
