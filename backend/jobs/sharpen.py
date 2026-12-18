@@ -1,5 +1,5 @@
-"""Enlarge a small shop photo to twice its size with a sharpening model, so a close frame cut
-from it holds enough pixels to stay sharp in the clip.
+"""Enlarge a small shop picture to twice its size for fitting and close frames. A video
+frame gets a plain resize and unsharp mask to preserve its own detail.
 
 The model is Real-ESRGAN's `RealESRGAN_x2plus` (BSD 3-Clause, github.com/xinntao/Real-ESRGAN),
 run on CPU in tiles. Its weights file is downloaded when the backend image is built and checked
@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import PIL.Image
+import PIL.ImageFilter
 from django.conf import settings
 
 from adforge import file_store
@@ -36,6 +37,10 @@ MOST_PIXELS = 2_100_000
 # What the Producer is told whenever code sharpened a shop photo for it.
 LOSES_DETAIL = "Sharpening can make the product lose some of its details."
 SHARPENED = f"Code sharpened this shop photo. {LOSES_DETAIL}"
+PLAIN_SHARPENED = (
+    "Code sharpened this video frame plainly (enlarged with an unsharp mask, no sharpening "
+    "model), so every detail is the frame's own; it stays a little soft."
+)
 
 _running = threading.Lock()
 
@@ -44,14 +49,15 @@ class SharpeningFailed(Exception):
     """The photo could not be enlarged; the message says why."""
 
 
-def doubled(key: str) -> str:
-    """The stored file of the photo at `key`, upright and enlarged to exactly twice its width
-    and height by the sharpening model. Made on first use; asking again finds the same copy."""
+def doubled(key: str, *, plain: bool = False) -> str:
+    """Store an upright copy at twice the width and height, using plain sharpening for a
+    video frame. Repeat calls use the copy made with the same sharpening method."""
     try:
         data = file_store.read(key)
     except OSError as error:
         raise SharpeningFailed(f"the photo can't be read ({error})") from error
-    name = f"sharpened-x{SCALE}/{hashlib.sha256(data).hexdigest()}.png"
+    folder = "plain-sharpened" if plain else "sharpened"
+    name = f"{folder}-x{SCALE}/{hashlib.sha256(data).hexdigest()}.png"
 
     def make() -> bytes:
         try:
@@ -63,13 +69,15 @@ def doubled(key: str) -> str:
                 f"the photo is {photo.width} x {photo.height}, too big to sharpen quickly"
             )
         try:
-            big = enlarge(photo)
+            big = plain_enlarge(photo) if plain else enlarge(photo)
         except SharpeningFailed:
             raise
-        except Exception as error:  # Any model failure falls back the same way.
-            raise SharpeningFailed(f"the sharpening model failed ({error!r})") from error
+        except Exception as error:
+            method = "plain sharpening" if plain else "the sharpening model"
+            raise SharpeningFailed(f"{method} failed ({error!r})") from error
         if big.size != (photo.width * SCALE, photo.height * SCALE):
-            raise SharpeningFailed(f"the sharpening model gave {big.size}, not twice {photo.size}")
+            method = "plain sharpening" if plain else "the sharpening model"
+            raise SharpeningFailed(f"{method} gave {big.size}, expected twice {photo.size}")
         out = io.BytesIO()
         big.save(out, format="PNG")
         return out.getvalue()
@@ -78,6 +86,14 @@ def doubled(key: str) -> str:
         return file_store.save_once(name, make, whole=file_store.whole_picture)
     except OSError as error:
         raise SharpeningFailed(f"the enlarged copy can't be stored ({error})") from error
+
+
+def plain_enlarge(photo: PIL.Image.Image) -> PIL.Image.Image:
+    """Double a video frame's dimensions and sharpen the resized pixels."""
+    big = photo.convert("RGB").resize(
+        (photo.width * SCALE, photo.height * SCALE), PIL.Image.Resampling.LANCZOS
+    )
+    return big.filter(PIL.ImageFilter.UnsharpMask(radius=2, percent=80, threshold=2))
 
 
 def enlarge(photo: PIL.Image.Image) -> PIL.Image.Image:

@@ -16,6 +16,12 @@ from .models import SystemNote
 
 # How the page begins in a tool's answer, after what the tool itself says.
 PAGE_HEADING = "What the page says (its words, prices, sale and product options):"
+NO_PRODUCT_PHOTO_OWNER = (
+    "I couldn't find a photo of your product on the page. Attach one and I'll make the ad."
+)
+NO_PRODUCT_PHOTO_FACT = (
+    "Every scene is made from a product photo, so ask the shop owner to attach at least one."
+)
 
 
 def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolResult:

@@ -40,6 +40,7 @@ SHARPENED = sharpen.SHARPENED
 SHARPEN_CHOICE = (
     f"On (the default): a shop photo that holds fewer than {PORTRAIT_CLIP_WIDTH} of its own "
     f"pixels across the frame is sharpened first, and the answer says so. {LOSES_DETAIL} "
+    "For a video frame, a resize and unsharp mask preserve the frame's own detail. "
     "When the owner says the product lost detail, pick "
     "one way out and tell the owner which: use the photo unsharpened for that shot (this "
     "choice off: softer, but every detail is the real one); stay wider, so the photo's own "
@@ -244,6 +245,7 @@ class PhotoFit(BaseModel):
         x, y = self.focus()
         method = self.fit_used(original)
         photo, sharpened = original.file, False
+        plain = isinstance(original.source, library.LookFrame)
         with step_lines.showing(
             scene.job,
             step_lines.MAKING_STARTING_PICTURE,
@@ -252,7 +254,7 @@ class PhotoFit(BaseModel):
         ):
             if self.sharpens(scene.job, original):
                 try:
-                    photo, sharpened = sharpen.doubled(original.file), True
+                    photo, sharpened = sharpen.doubled(original.file, plain=plain), True
                 except sharpen.SharpeningFailed as error:
                     notices.post_notice(
                         scene.job,
@@ -358,12 +360,13 @@ class PhotoFit(BaseModel):
                 "focus_y": y,
                 "sharpen": self.sharpen,
                 "sharpened": sharpened,
+                **({"plain_sharpen": True} if plain else {}),
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=(SHARPENED,) if sharpened else (),
+            code_changes=(sharpen.PLAIN_SHARPENED if plain else SHARPENED,) if sharpened else (),
         )
 
     def _in_new_place(

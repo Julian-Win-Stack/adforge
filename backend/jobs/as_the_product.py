@@ -1,15 +1,15 @@
 """Which photos go to the picture model as the ad's product, and in what form (#1556).
 
-Only the shop's real photos go as the product: a photo from the page or one the owner sent
-as a product photo, as it came, or a true crop of one. Never a video frame, a face-swapped
-copy or a picture the app drew: the picture model mixes every picture marked as the product,
-so a redrawn copy drags the drawn product away from the real one."""
+Only the shop's real pictures go as the product: a page photo, an original product photo
+sent by the owner, a cut from a page graphic, a look frame, or a true crop. The picture
+model mixes every picture marked as the product, so a redrawn copy drags it away from
+the real one."""
 
 from collections.abc import Iterable, Set
 from dataclasses import dataclass
 
 from . import library_items, notices, side_photos
-from .library import GraphicCut, LibraryEntry, OwnerPhoto, PagePhoto, TrueCrop
+from .library import GraphicCut, LibraryEntry, LookFrame, OwnerPhoto, PagePhoto, TrueCrop
 from .models import Job
 
 # When none of the planned product photos is real, this many of the ad's real photos go.
@@ -124,9 +124,7 @@ def sent_as(job: Job, item: LibraryEntry) -> LibraryEntry:
 
 
 def real_photos(job: Job) -> list[LibraryEntry]:
-    """The ad's real photos of the product, close-ups first: page photos, and photos the owner
-    sent as product photos, as they came, and real photos cut out of page graphics. How-to
-    photos are left out."""
+    """The ad's real pictures, close-ups first, excluding how-to pictures."""
     owner_files = set(job.product.photos.values_list("file", flat=True))
     return _close_ups_first(
         item
@@ -146,6 +144,12 @@ def has_face(job: Job, item: LibraryEntry) -> bool:
         return photos.filter(position=item.source.photo, has_face=True).exists()
     if isinstance(item.source, OwnerPhoto):
         return photos.filter(file=item.source.original, has_face=True).exists()
+    if isinstance(item.source, LookFrame):
+        return photos.filter(
+            from_video__position=item.source.video,
+            at_second=item.source.second,
+            has_face=True,
+        ).exists()
     return False
 
 

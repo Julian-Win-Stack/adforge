@@ -562,7 +562,7 @@ def _photo_problems(
             )
         )
     if not _shows_the_product(photo) or (
-        not real_start and not (original or isinstance(photo.source, OwnerPhoto | LookFrame))
+        not real_start and not (original or isinstance(photo.source, OwnerPhoto))
     ):
         problems.append(_Finding(f"Library picture {number} does not show the actual product."))
     if real_start and ad_colour and photo.colour not in (colours.NONE, ad_colour):

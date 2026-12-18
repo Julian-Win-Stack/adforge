@@ -313,18 +313,23 @@ def test_a_small_plain_photo_laid_narrower_passes_the_400_line(
     assert starting_picture().sent["form"]["own_pixels"] == 429  # type: ignore[index]
 
 
+@pytest.mark.parametrize("from_video", [False, True], ids=["photo", "video-frame"])
 def test_a_plain_photo_narrower_than_where_it_is_laid_is_sharpened_first(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     sharpening: StandInSharpening,
+    from_video: bool,
 ) -> None:
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(800))
+    if from_video:
+        source = library.LookFrame(video=1, second=2)
+        Job.objects.get().product.library.filter(number=2).update(source=source.model_dump())
 
     _, answer = made(producer, fake_model, place_and_light=PLACE)
 
-    assert sharpening.enlarged == [(800, 800)]
-    assert sharpen.SHARPENED in answer
+    assert sharpening.enlarged == ([] if from_video else [(800, 800)])
+    assert (sharpen.PLAIN_SHARPENED if from_video else sharpen.SHARPENED) in answer
     form = starting_picture().sent["form"]  # type: ignore[index]
     assert form["sharpened"] is True
     # Counted on the original photo, before sharpening.

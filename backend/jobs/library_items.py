@@ -26,8 +26,8 @@ handed back, and the labelling call pays once per photo. Each holds the job's li
 while it checks, labels and adds, so two steps adding the same photo at once add it once.
 
 The video pictures cut from page videos are not library items: the watcher's look frames
-take their place (#221). An owner part's picture enters as an OwnerPart item (#234), not
-here."""
+take their place (#221) and count as real pictures. An owner part's picture enters as an
+OwnerPart item (#234), not here."""
 
 import logging
 from collections.abc import Sequence
@@ -306,17 +306,16 @@ LOOK_KINDS = ("side", "state")
 
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
-    return isinstance(item.source, PagePhoto | GraphicCut) or (
+    """Whether the item is a page photo, original owner photo, graphic cut, or look frame."""
+    return isinstance(item.source, PagePhoto | GraphicCut | LookFrame) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
 
 
 def needs_product_only(item: LibraryEntry) -> bool:
     """Whether `item` gets a product-only version, decided from its fields: a look photo
-    (kind side or state) that isn't the product alone, or any line-up. Only photos do: a page
-    photo or a photo the shop owner sent as it was sent. A clean picture of an owner's photo
-    is a cut-out already, and a look frame (a still of a page video), an owner part's picture
-    and an item's versions are none of them a photo."""
+    (kind side or state) that isn't the product alone, or any line-up. This applies to page
+    photos, original owner photos, graphic cuts and video look frames."""
     if not is_original_shop_photo(item):
         return False
     return item.kind == "line-up" or (item.kind in LOOK_KINDS and item.alone == "no")
@@ -483,7 +482,7 @@ def came_from(source: Source) -> str:
         case OwnerPhoto(original=original):
             return f"the shop owner's photo {original}"
         case LookFrame(video=video, second=second):
-            return f"page video {video} at {second:g} s"
+            return f"the shop's page video {video} at {second:g} s"
         case OwnerPart(part=part):
             return f"the owner part {part}"
         case ProductOnly(of=of):

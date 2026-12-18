@@ -32,7 +32,7 @@ from . import (
     product_options,
     tiny_product,
 )
-from .library import LibraryEntry, library_of
+from .library import LibraryEntry, LookFrame, library_of
 from .models import Job, PlanCard, ProducedItem, Product, SceneStep
 from .threads import closing_its_connection
 
@@ -234,16 +234,23 @@ def joined(parts: LookParts) -> str:
 
 
 def real_photos(job: Job) -> list[LibraryEntry]:
-    """The product's real photos of every option, as they came (page photos and owner photos,
-    never a video frame, a face-swapped copy or a drawn picture), how-to photos left out: the
-    product alone first, then side photos, then by library number."""
+    """The real pictures of every option, excluding how-to pictures. Photos come before
+    frames, then the product alone first, then side views, then by library number."""
     items = [
         item
         # Every option's photos: the look line is one per product, shared by ads of any option.
         for item in library_items.originals_in(job, library_of(job), option="")
         if library_items.is_original_shop_photo(item) and item.kind != "how-to"
     ]
-    return sorted(items, key=lambda item: (item.alone != "yes", item.kind != "side", item.number))
+    return sorted(
+        items,
+        key=lambda item: (
+            isinstance(item.source, LookFrame),
+            item.alone != "yes",
+            item.kind != "side",
+            item.number,
+        ),
+    )
 
 
 def look_of(product: Product) -> str:
@@ -335,11 +342,13 @@ def older_look_line(older: list[str]) -> str:
 
 
 def start(job: Job) -> None:
-    """Write the look line in the background once the page's photos are in the library. A
-    product read before the look line existed (blank) or left pending by a worker restart is
-    started again; one already ready or failed is not."""
+    """Write the look line in the background once the page's photos and look frames are in
+    the library. The page watch starts the write when it finishes. A blank or pending look
+    can be started again; one already ready or failed is not."""
+    from agents.page_video_watch import in_progress
+
     product = Product.objects.get(pk=job.product_id)
-    if product.product_look_status in (READY, FAILED) or not real_photos(job):
+    if product.product_look_status in (READY, FAILED) or in_progress(job) or not real_photos(job):
         return
     Product.objects.filter(pk=product.pk, product_look_status="").update(
         product_look_status=PENDING
@@ -367,13 +376,17 @@ def _write_in_background(job: Job) -> None:
 
 
 def ensure(job: Job) -> str:
-    """The look line, written now when it isn't yet, one writer at a time per product, and kept
-    as ready from its first writing. A failure never blocks: with nothing written the status is
-    failed, a developer notice says why, and drawings go without it."""
+    """The look line, written once per product after the page video watch settles. A caller
+    during the watch can carry on without a look line. A failure sets the status to failed
+    with a developer notice, and drawings go without a look line."""
+    from agents.page_video_watch import in_progress
+
     with job_locks.one_at_a_time(job_locks.PRODUCT_LOOK_LOCK, str(job.product_id)):
         product = Product.objects.get(pk=job.product_id)
         if product.product_look_status in (READY, FAILED):
             return look_of(product)
+        if in_progress(job):
+            return ""
         product = _after_the_card(product)
         if product.product_card_status == product_card.PENDING:
             notices.post_notice(

@@ -152,6 +152,34 @@ def test_a_small_shop_photo_is_sharpened_for_the_close_frame_that_is_filmed(
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
 
 
+def test_a_page_video_frame_starts_the_shot_and_uses_plain_sharpening(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(640, 640, PHOTO_COLOUR))
+    source = library.LookFrame(video=1, second=2)
+    Job.objects.get().product.library.filter(number=2).update(source=source.model_dump())
+    sharpening.colour = SHARPENED_COLOUR
+
+    answer = _fitted(producer, fake_model)
+
+    plain_sharpened = (
+        "Code sharpened this video frame plainly (enlarged with an unsharp mask, no sharpening "
+        "model), so every detail is the frame's own; it stays a little soft."
+    )
+    assert plain_sharpened in answer
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert _middle(made.file) == PHOTO_COLOUR
+
+    preview_answer, close = _previewed(producer, fake_model, 1.6)
+
+    assert plain_sharpened in preview_answer
+    assert _middle(close.key) == PHOTO_COLOUR
+    assert not sharpening.enlarged
+
+
 def test_a_big_shop_photo_is_not_sharpened(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -425,6 +453,14 @@ def test_the_real_model_enlarges_a_photo_to_exactly_twice_its_size(settings: Set
         back = opened.convert("L").resize(drawn.size, PIL.Image.Resampling.BOX)
     difference = PIL.ImageChops.difference(back, drawn.convert("L"))
     assert PIL.ImageStat.Stat(difference).mean[0] < 8
+
+
+def test_plain_sharpening_doubles_width_and_height() -> None:
+    frame = PIL.Image.new("RGB", (301, 263), PHOTO_COLOUR)
+
+    enlarged = sharpen.plain_enlarge(frame)
+
+    assert enlarged.size == (602, 526)
 
 
 def test_a_photo_too_big_to_sharpen_quickly_is_cut_from_its_own_pixels(

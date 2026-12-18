@@ -260,7 +260,7 @@ A scene whose sound choice is music. Its clip can start from a **real photo** or
 _Avoid_: Product shot, hero shot, B-roll
 
 **Real photo** (of a silent scene):
-The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. A plain photo (the product alone on a plain background) is put in a **new place**: the product stays where the photo has it, the picture model draws the place and light the Producer writes around it, and code pastes the photo's own product pixels back. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
+The shop's own product photo or look frame used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. A plain photo (the product alone on a plain background) is put in a **new place**: the product stays where the photo has it, the picture model draws the place and light the Producer writes around it, and code pastes the photo's own product pixels back. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
 _Avoid_: Hero photo, original
 
 **Talking scene**:
@@ -427,8 +427,8 @@ _Avoid_: Look review
 **Writer** (of the look line):
 The model call that writes the look line. It is not the Producer.
 
-**Real photo** (of the product):
-A product photo from the shop's page or sent by the owner, as it came, or a crop of its original pixels. A real photo cut from a page graphic is its own library picture. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
+**Real photo** (of the product), or **real picture**:
+A product photo from the shop's page or sent by the owner, as it came, a look frame, or a crop of the original pixels. A real photo cut from a page graphic is its own library picture. The look line reads photos before look frames. Both the look line and the picture model's product references leave out how-to pictures. The picture model sees the real product pixels in these references.
 _Avoid_: Reference (for these), source photo
 
 **Measuring photo**:
@@ -527,7 +527,7 @@ The model that watches a page or owner video. It says whether the video shows th
 _Avoid_: Video reader (the old one)
 
 **Look frame**:
-A frame of a page video the watcher named as the best view of one product state, kept in the library.
+A frame of a page video the watcher named as the best view of one product state, kept in the library. It can start a shot or guide a drawing. When a fit or close frame needs sharpening, code uses a resize and an unsharp mask to preserve its detail.
 _Avoid_: Video picture (its product-photo copy)
 
 **Sent list**:

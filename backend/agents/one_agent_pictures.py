@@ -49,7 +49,7 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
-        "Start the scene from an original shop photo. "
+        "Start the scene from an original shop photo or a frame of a page video. "
         f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT} A plain photo whose product "
         "reaches its top or bottom edge is cut to the tall frame instead. Any other photo is "
         "cropped around a focus or its background extended to fit the tall frame: choose which "
@@ -59,7 +59,9 @@ class UseShopPhoto(AdTool, PhotoFit):
 
     name = "use_shop_photo"
     scene: int
-    library_item: int = Field(description="The number of an original shop photo in this ad.")
+    library_item: int = Field(
+        description="The number of an original shop photo or a page-video frame in this ad."
+    )
     owner_photo_quote: str | None = Field(
         default=None,
         description=(
@@ -87,7 +89,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         if not library_items.is_original_shop_photo(original):
             raise Refused(
                 f"Library item {self.library_item} is not an original shop photo for this ad. "
-                "Choose a photo from the shop page or supplied by the owner, or draw a picture."
+                "Choose a page photo, a page-video frame, or a photo supplied by the owner. "
+                "Or draw a picture."
             )
         if scene_references.excluded_among(scene, [self.library_item]):
             raise Refused("Choose another shop photo because the owner excluded this one.")
