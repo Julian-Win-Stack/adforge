@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Card, CardPage, MoreAdsAsk
-from activity.models import PostAnswer
+from activity.models import FixPointerEnd, PostAnswer
 from activity.models import Row as ActivityRow
 from agents.models import ReadProgress, ToolCall
 from chat import messages, session_copy
@@ -373,7 +373,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
     # are a Stripe card page, which names the chat it returns to, and its card. What a page
     # read has found so far only tells the original's ideas wait. A staff note stays with
     # the chat it was written on. What a person did stays with the chat it was done in, and
-    # so does what they answered under its ads.
+    # so does what they answered under its ads, and where its pointer at Mark a fix ended.
     assert set(session_copy.MODELS) == belongs - {
         StepLine,
         ReadProgress,
@@ -385,6 +385,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         StaffNote,
         ActivityRow,
         PostAnswer,
+        FixPointerEnd,
     }
 
 
