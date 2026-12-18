@@ -32,8 +32,8 @@ named afterwards out of view. Oldest first took a current drawing out 11 and 17 
 
 A step is saved (`PictureLeft`, one row per place), so every later request renders the same
 conversation until the next step. A picture shown again later is shown at its new place.
-The step moves `Session.producer_thinking_left_through` forward, so the thinking written
-before it is left out from then on and the request is sent once. The turn after a step writes
+The step saves the pictures that left and moves `Session.producer_thinking_left_through`
+forward in the same transaction. A retried request uses both changes. The turn after a step writes
 Claude's cache again and is not reported as an unexpected miss. Summaries are made from the
 same conversation with the same pictures gone.
 

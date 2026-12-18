@@ -2,15 +2,18 @@
 pictures on GPT or too many picture bytes on Bedrock."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 from pytest_django import Settings
 
 from adforge import file_store
 from agents import picture_budget, picture_room
-from agents.models import PictureLeft, ProducerSummary, SystemNote
+from agents.models import PictureLeft, ProducerSummary, SystemNote, ToolCall
+from agents.producer_common import ReadEarlierCall
 from agents.producer_summary import with_summaries
 from chat.models import Message, Session
 from gateway import anthropic_adapter, gateway
@@ -317,7 +320,8 @@ def test_gpt_counts_pictures_and_leaves_in_one_step(
     )
     old = [f"old-{i}" for i in range(48)]
     first = _see(1, *old, reasoning=True)
-    history: list[Happened] = [photos, first, _see(2, old[0])]
+    repeated = _see(2, old[0])
+    history: list[Happened] = [photos, first, repeated]
     made, sent = _turn(session, history)
     assert not made
     assert len(_keys(sent)) == 50
@@ -327,9 +331,10 @@ def test_gpt_counts_pictures_and_leaves_in_one_step(
     assert made
     assert _keys(sent) == ["owner.jpg", sheet.key, *old[26:], "new"]
     assert isinstance(line := sent[1], ToolUse)
-    assert "have left the conversation" in line.result
-    assert picture_budget.recovery_hint(first) in line.result
-    assert isinstance(repeat := sent[2], ToolUse) and "has left" in repeat.result
+    assert "Picture old-0" in line.result and picture_budget.recovery_hint(first) in line.result
+    assert isinstance(repeat := sent[2], ToolUse)
+    assert "Picture old-0" in repeat.result
+    assert picture_budget.recovery_hint(repeated) in repeat.result
     assert Session.objects.get(pk=session.pk).producer_thinking_left_through == 3
     assert recorded_kinds(session) == [notices.PICTURES_LEFT_FOR_ROOM.name]
 
@@ -372,37 +377,80 @@ def test_gpt_last_net_keeps_the_request_within_the_picture_limit(
     assert "7 pictures before, 5 pictures after" in warnings[0]["text"]
 
 
-def test_gpt_last_net_can_leave_pictures_from_a_summarys_recovery_note(
-    session: Session, settings: Settings
+@pytest.mark.parametrize("in_summary", [False, True], ids=["ordinary-note", "summary-note"])
+def test_gpt_last_net_leaves_note_pictures_with_a_call_to_show_them_again(
+    session: Session, settings: Settings, in_summary: bool
 ) -> None:
     settings.PRODUCER_MODEL = "gpt-6.3-astra"
     settings.PRODUCER_PICTURES_MOST_COUNT = 5
     photos = [f"product/sheets/{i}.jpg" for i in range(6)]
+    pictures = [Shown(label=f"Library pictures {i + 1}", key=key) for i, key in enumerate(photos)]
     note = session.system_notes.create(
-        kind=SystemNote.Kind.SUMMARY_RECOVERY,
+        kind=SystemNote.Kind.SUMMARY_RECOVERY if in_summary else SystemNote.Kind.PAGE_PASTED,
         text="The photos in use follow.",
-        pictures=[
-            {"label": f"Library pictures {i + 1}", "key": key} for i, key in enumerate(photos)
-        ],
+        pictures=[picture.model_dump() for picture in pictures],
+        read_at=timezone.now(),
     )
-    session.producer_summaries.create(
-        reason=ProducerSummary.Reason.SAFETY_LINE,
-        outcome=ProducerSummary.Outcome.SAVED,
-        input_tokens_before=800_000,
-        cut_source={"tool": 2},
-        end_source={"tool": 2},
-        block={},
-        recovery_note=note,
-        saved_at=timezone.now(),
-    )
-    history: list[Happened] = [_see(1), _see(2), _see(3, "new")]
+    history: list[Happened] = [_see(1), _see(2)]
+    if in_summary:
+        session.producer_summaries.create(
+            reason=ProducerSummary.Reason.SAFETY_LINE,
+            outcome=ProducerSummary.Outcome.SAVED,
+            input_tokens_before=800_000,
+            cut_source={"tool": 2},
+            end_source={"tool": 2},
+            block={},
+            recovery_note=note,
+            saved_at=timezone.now(),
+        )
+    else:
+        history.append(
+            StepFinished(
+                text=note.text,
+                source_id=f"note:{note.pk}",
+                system_note_id=note.pk,
+                pictures=pictures,
+            )
+        )
+    history.append(_see(3, "new"))
 
     made, sent = _turn(session, history)
 
     assert made
     assert _keys(sent) == photos[1:]
     assert isinstance(recovery := sent[2], StepFinished)
-    assert f"Call read_earlier_call with call id system_note_{note.pk}" in recovery.text
+    note_call = f"{picture_budget.SYSTEM_NOTE_PICTURES}{note.pk}"
+    assert picture_budget.saved_pictures_hint(note_call) in recovery.text
+    answer = ReadEarlierCall(call_id=note_call).run(ToolCall(session=session, agent="producer"))
+    assert [picture.key for picture in answer.pictures] == photos
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["over-the-limit", "missing-file"])
+@pytest.mark.django_db(transaction=True)
+def test_pictures_stay_on_replay_if_saving_the_thinking_boundary_fails(
+    session: Session, settings: Settings, missing: bool
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.PRODUCER_PICTURES_MOST_COUNT = 1
+    settings.PRODUCER_PICTURES_LEFT_COUNT = 1
+    old = "gone-old" if missing else "old"
+    history: list[Happened] = [_see(1, old, reasoning=True), _see(2, "new")]
+    _answered(session, history[:1])
+
+    def fail_the_boundary(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+        if sql.startswith('UPDATE "chat_session"') and '"producer_thinking_left_through"' in sql:
+            raise RuntimeError("Worker stopped while keeping the reasoning boundary")
+        return execute(sql, *args)
+
+    with (
+        connection.execute_wrapper(fail_the_boundary),
+        pytest.raises(RuntimeError, match="Worker stopped"),
+    ):
+        picture_room.make_room(session, history, with_summaries(session, history))
+
+    assert with_summaries(session, history) == history
+    session.refresh_from_db()
+    assert session.producer_thinking_left_through == 0
 
 
 @pytest.mark.usefixtures("inline")

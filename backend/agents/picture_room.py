@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from django.conf import settings
+from django.db import transaction
 
 from adforge import file_store
 from chat import messages
@@ -165,7 +166,6 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
     left: the caller renders the request again. Thinking written before the step is left out
     from then on, since the conversation it was written after has changed. First, by file
     too, pictures whose file was deleted leave."""
-    from .loop import _leave_thinking_through
     from .producer import PRODUCER
     from .producer_summary import with_summaries
 
@@ -174,8 +174,6 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
         rendered = with_summaries(session, history)
     by_count = gateway.producer_model(session).startswith("gpt-")
     if not by_count and not sends_pictures_inline():
-        if made:
-            _leave_thinking_through(session, history)
         return made
 
     # The pictures the Producer is about to read: those its previous turn wasn't shown.
@@ -195,7 +193,7 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
         kinds = Kinds.of(history, rendered, seen=seen, owner_photos=owner_photos, scene_of=scene_of)
         step = choose_step(rendered, kinds, weigh=weigh_picture, by_count=by_count)
         if step is not None:
-            _save(session, history, rendered, step.keys)
+            _save(session, history, rendered, step.keys, by_count=by_count)
             _record(session, notices.PICTURES_LEFT_FOR_ROOM, step, Message.Level.INFO, by_count)
             rendered = with_summaries(session, history)
             made = True
@@ -218,11 +216,9 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
         group=kinds.group,
     )
     if net is not None:
-        _save(session, history, rendered, net.keys)
+        _save(session, history, rendered, net.keys, by_count=by_count)
         _record(session, notices.PICTURES_LEFT_AT_THE_NET, net, Message.Level.PROBLEM, by_count)
         made = True
-    if made:
-        _leave_thinking_through(session, history)
     return made
 
 
@@ -306,9 +302,14 @@ _LABEL_MOST = PictureLeft._meta.get_field("label").max_length or 500
 
 
 def _save(
-    session: Session, history: Sequence[Happened], rendered: Sequence[Happened], keys: list[str]
+    session: Session,
+    history: Sequence[Happened],
+    rendered: Sequence[Happened],
+    keys: list[str],
+    *,
+    by_count: bool = False,
 ) -> None:
-    from .loop import _as_given
+    from .loop import _as_given, _leave_thinking_through
 
     # Summary recovery notes join the rendered request outside the raw history. Use their
     # original pictures too, so a duplicate on a note cannot take a removed picture's place.
@@ -325,18 +326,22 @@ def _save(
         history = [*history, *(_as_given(note) for note in notes)]
     places = places_left(history, rendered, keys)
     drawings = _drawings(session, {picture.key for _, picture in places})
-    PictureLeft.objects.bulk_create(
+    rows = [
         PictureLeft(
             session=session,
             source={kind: int(pk)},
             # A label is only kept for reading by people; a long one must not stop the chat.
             label=picture.label[:_LABEL_MOST],
             key=picture.key,
-            again=drawings.get(picture.key) or _how_to_see_again(item, recovery),
+            again=drawings.get(picture.key) or _how_to_see_again(item, recovery, by_count),
         )
         for item, picture in places
         for kind, pk in [str(item.source_id).split(":")]
-    )
+    ]
+    # Later workers must replay the picture removals and the reasoning boundary together.
+    with transaction.atomic():
+        PictureLeft.objects.bulk_create(rows)
+        _leave_thinking_through(session, history)
 
 
 def _drawings(session: Session, keys: set[str]) -> dict[str, str]:
@@ -466,13 +471,13 @@ def left_line(labels: Sequence[str], again: str) -> str:
     )
 
 
-def _how_to_see_again(item: Happened, recovery: set[int]) -> str:
+def _how_to_see_again(item: Happened, recovery: set[int], by_count: bool) -> str:
     if isinstance(item, ToolUse):
         return picture_budget.recovery_hint(item)
     if isinstance(item, StepFinished):
         if item.scene_step_id is not None:
             return picture_budget.step_recovery_hint(item.scene_step_id)
-        if item.system_note_id in recovery:
+        if item.system_note_id is not None and (by_count or item.system_note_id in recovery):
             call_id = f"{picture_budget.SYSTEM_NOTE_PICTURES}{item.system_note_id}"
             return picture_budget.saved_pictures_hint(call_id)
     return SEE_AGAIN
