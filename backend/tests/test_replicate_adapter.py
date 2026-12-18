@@ -22,7 +22,7 @@ def test_replicate_waits_out_busy_answers_and_uses_the_requested_images(
     client = httpx.Client(
         base_url="https://replicate.test/v1/", transport=httpx.MockTransport(reply)
     )
-    monkeypatch.setattr(replicate_adapter.time, "sleep", pauses.append)
+    monkeypatch.setattr("gateway.replicate_adapter.time.sleep", pauses.append)
     monkeypatch.setattr(replicate_adapter, "_download", lambda url: url.encode())
 
     made = replicate_adapter.ReplicateProvider(client).swap_face(
@@ -57,7 +57,7 @@ def test_replicate_stops_after_six_busy_attempts(monkeypatch: pytest.MonkeyPatch
     client = httpx.Client(
         base_url="https://replicate.test/v1/", transport=httpx.MockTransport(busy)
     )
-    monkeypatch.setattr(replicate_adapter.time, "sleep", lambda _: None)
+    monkeypatch.setattr("gateway.replicate_adapter.time.sleep", lambda _: None)
     with pytest.raises(FaceSwapFailed, match="429"):
         replicate_adapter.ReplicateProvider(client).swap_face(
             model="ideogram-ai/ideogram-character",
