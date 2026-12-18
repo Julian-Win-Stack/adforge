@@ -45,10 +45,10 @@ HEAD_INSTRUCTIONS = """You are shown one photo of a shop's product in use. The p
 named in product_name. Find the person who uses, holds or wears the product, and give the box \
 of that person's whole head: face, hair, ears and any hat, with nothing cut off. Give each side \
 in percent of the photo's width (left, right) or height (top, bottom), 0 at the top left. \
-found is false when no such person's head is in the photo. Also give one box around \
-everything that lies in front of that head: the product or any part of it, a hand, or \
-anything held, such as a microphone (front_left, front_top, front_right, front_bottom, the \
-same way); in_front is false when nothing is in front of the head."""
+found is false when no such person's head is in the photo. Also give the box of every part of \
+the product that lies on or in front of that head's box (product_left, product_top, \
+product_right, product_bottom, the same way); product_over_head is false when no part of the \
+product is there."""
 
 # The by-hand sentence that ends the tool's prompt (Dec 17 2026, Julian: "all's good"), and
 # the head's direction (design thread, Dec 17 2026: the boxer's head turned to the camera).
@@ -75,13 +75,13 @@ class _Head(BaseModel):
     top: float = Field(ge=0, le=100)
     right: float = Field(ge=0, le=100)
     bottom: float = Field(ge=0, le=100)
-    in_front: bool = Field(
-        description="Whether the product, a hand or anything held lies in front of the head."
+    product_over_head: bool = Field(
+        description="Whether any part of the product lies on or in front of the head's box."
     )
-    front_left: float = Field(ge=0, le=100)
-    front_top: float = Field(ge=0, le=100)
-    front_right: float = Field(ge=0, le=100)
-    front_bottom: float = Field(ge=0, le=100)
+    product_left: float = Field(ge=0, le=100)
+    product_top: float = Field(ge=0, le=100)
+    product_right: float = Field(ge=0, le=100)
+    product_bottom: float = Field(ge=0, le=100)
 
 
 @dataclass(frozen=True)
@@ -127,12 +127,12 @@ def head_box(job: Job, item: LibraryEntry) -> tuple[Box, Box | None] | None:
     head = pixels(answer.left, answer.top, answer.right, answer.bottom)
     product = None
     if (
-        answer.in_front
-        and answer.front_right > answer.front_left
-        and answer.front_bottom > answer.front_top
+        answer.product_over_head
+        and answer.product_right > answer.product_left
+        and answer.product_bottom > answer.product_top
     ):
         product = pixels(
-            answer.front_left, answer.front_top, answer.front_right, answer.front_bottom
+            answer.product_left, answer.product_top, answer.product_right, answer.product_bottom
         )
     return head, product
 
