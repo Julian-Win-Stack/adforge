@@ -40,10 +40,14 @@ INSTRUCTIONS = (
     "shows between the product and every edge of the photo. When you are not sure, answer false."
 )
 LIST_FACT = (
-    "The picture model paints around a real picture only when it shows the whole product: "
-    "beside an edge where the product leaves the picture it would have to make the product up. "
-    "A picture that cuts the product off can start a shot only as it is (use_shop_photo with "
-    "crop), filmed as a push in."
+    "A picture that cuts the product off can still be kept as the shot. The picture model and "
+    "the video model make up whatever a picture does not hold, so each side is told apart: on "
+    "the sides where the product is whole, the picture can be widened or drawn around "
+    "(use_shop_photo with extend or draw_around); beside an edge where the product leaves the "
+    "picture, a wider picture or a move that shows past that edge (a pull back, a pan or tilt "
+    "toward it, a person stepping back, the product moving so the missing part comes into "
+    "view) gets a made-up part of the product. Movement that stays inside the picture keeps "
+    "the product as photographed."
 )
 
 

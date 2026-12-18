@@ -46,7 +46,7 @@ from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
-from .scene_agent import lifecycle, page_views, product_redraw
+from .scene_agent import lifecycle, page_views, product_flags, product_redraw
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -319,6 +319,8 @@ class DrawProductShots(AdTool):
                 real_source = planned_item is not None and library_items.is_original_shop_photo(
                     planned_item.model_copy(update={"words": None})
                 )
+                if keep is None:
+                    product_flags.refuse_another_drawing(call, locked, self.name)
                 if planned is not None and real_source:
                     around_photos[each.scene] = planned
                     if keep is None:

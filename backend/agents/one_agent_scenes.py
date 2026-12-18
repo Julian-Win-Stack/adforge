@@ -70,7 +70,7 @@ from .models import AskedChangeFiling, ToolCall
 from .on_screen_gate import screened
 from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_scenes import _start_step
-from .scene_agent import lifecycle, page_views
+from .scene_agent import lifecycle, page_views, product_flags
 from .scene_agent.draw_starting_picture import (
     BARE_FIRST_FACT,
     DRAW_PURPOSE,
@@ -742,6 +742,7 @@ class DrawScenePicture(AdTool):
                 keep, _ = around_picture(locked, number, around_person(locked, named))
                 if keep is None:
                     refuse_unexplained_draw(locked, self.drawn_because)
+                    product_flags.refuse_another_drawing(call, locked, self.name)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)

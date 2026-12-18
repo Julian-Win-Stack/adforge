@@ -1220,6 +1220,9 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bo
                     check_readable(picture)
         return ToolAnswer.handed_back(result)
     except Refused as refused:
+        # A refusal that records a notice does so here, after the call's transaction rolled back.
+        if (record := getattr(refused, "after_rollback", None)) is not None:
+            record()
         return ToolAnswer.cant(f"{REFUSED} {refused} Nothing was done.")
     except Failed as failed:
         return ToolAnswer.cant(f"{FAILED} {failed}")

@@ -219,6 +219,10 @@ def test_no_close_frame_is_shown_when_even_the_least_closeness_is_under_400(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     _starts_from_shop_photo(producer, fake_model, product_page_url, 560)
+    producer.told("Push in.", film(move=PUSH_IN), "On it.")
+    before = results_of("film")[-1]
+    print("\nPUSH IN BEFORE ANY PREVIEW:", before)
+    assert "Use show_close_frame" in before
 
     producer.told(
         "Show how close we could get.",
@@ -235,6 +239,17 @@ def test_no_close_frame_is_shown_when_even_the_least_closeness_is_under_400(
     (whole,) = preview.pictures
     start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert whole["key"] == start.file
+    print("NO CLOSE FRAME ANSWER:", answer)
+    assert "A push in can still be filmed without a close frame number" in answer
+
+    producer.told("Push in, no close frame.", film(move=PUSH_IN), "On it.")
+    started = results_of("film")[-1]
+    print("PUSH IN AFTER NO CLOSE FRAME:", started)
+    assert started.startswith("Started filming")
+    producer.steps.run_next()
+    (clip,) = fake_model.broll_clips_asked
+    print("CLIP REQUEST:", {k: v for k, v in clip.items() if not isinstance(v, bytes)})
+    assert "Push In" in str(clip)
 
 
 def test_a_close_frame_with_sharpening_off_is_cut_from_the_photos_own_pixels(

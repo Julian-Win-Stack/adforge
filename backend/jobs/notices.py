@@ -267,6 +267,21 @@ REAL_PRODUCT_NOT_MEASURED = _developer("real_product_not_measured")
 # A film call refused for a tiny product small in its starting picture with no pinned last frame
 # (#1630, ADR 0033): a record of the rule working, so the shots it stopped can be listed.
 TINY_FILM_BLOCKED = _developer("tiny_film_blocked", failure=False)
+# A film call from a kept real picture that cuts the product off asked for a pull back or gave an
+# end picture, after the Producer was told that shows made-up product (not refused).
+CUT_PHOTO_FILMED_PAST_EDGE = _developer("cut_photo_filmed_past_edge", failure=False)
+# A push in filmed from the starting picture alone because show_close_frame found no close frame
+# that keeps the shop photo's own pixels over the detail line.
+PUSH_IN_WITHOUT_CLOSE_FRAME = _developer("push_in_without_close_frame", failure=False)
+# A starting picture failed the check on the product (product_same) for the first time on a shot
+# since its plan last changed: the Producer was told to try a more exact way next.
+FIRST_PRODUCT_FLAG = _developer("first_product_flag", failure=False)
+# A call to draw or edit the product again for a shot whose pictures failed the check on the
+# product twice since its plan last changed was refused before anything was paid.
+THIRD_PRODUCT_DRAWING_REFUSED = _developer("third_product_drawing_refused", failure=False)
+# A picture of a shot flagged on the product twice was filmed, with the library photo the
+# Producer says proves the check wrong.
+FLAGGED_PICTURE_FILMED_WITH_PROOF = _developer("flagged_picture_filmed_with_proof", failure=False)
 # The look line was written without the Product card's real size, still pending.
 PRODUCT_LOOK_WITHOUT_CARD = _developer(
     "product_look_without_card", failure=False, product_wide=True

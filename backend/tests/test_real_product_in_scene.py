@@ -658,35 +658,26 @@ def unlike(fake_model: FakeModel, *, physics: bool = True) -> None:
     )
 
 
-def test_a_pasted_product_is_not_failed_for_looking_unlike_its_photos(
+def test_a_pasted_product_flag_counts_and_the_producer_hears_it(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
+    """Prototype fix 6: code no longer passes a product flag on a pasted picture."""
+    from agents.scene_agent import product_flags
+
     in_chat(producer, fake_model, product_page_url, plain_photo())
     unlike(fake_model)
 
-    made(producer, fake_model, place_and_light=NECK, **ON)
-
-    ruling = ruling_of()
-    assert ruling["status"] == "passed"
-    assert ruling["answers"]["product_same"] == {
-        "passes": True,
-        "says": "Passed by code: the product is the shop photo's own pixels pasted over the "
-        "model's copy. The check had said: The clasp is a different shape.",
-    }
-
-
-def test_another_failing_answer_still_fails_a_pasted_picture(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    in_chat(producer, fake_model, product_page_url, plain_photo())
-    unlike(fake_model, physics=False)
-
-    made(producer, fake_model, place_and_light=NECK, **ON)
+    _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
+    print("\nPASTED PICTURE ANSWER:", answer)
 
     ruling = ruling_of()
     assert ruling["status"] == "failed"
-    assert ruling["answers"]["product_same"]["passes"] is True
-    assert ruling["answers"]["physics"]["passes"] is False
+    assert ruling["answers"]["product_same"] == {
+        "passes": False,
+        "says": "The clasp is a different shape.",
+    }
+    assert "Passed by code" not in answer
+    assert product_flags.FIRST_FLAG_FACT in answer
 
 
 # --- notices -----------------------------------------------------------------------------

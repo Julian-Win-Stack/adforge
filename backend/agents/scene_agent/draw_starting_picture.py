@@ -39,7 +39,7 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame
+from . import lifecycle, page_views, product_flags, product_logo, product_redraw, small_in_frame
 from .photos import SelectedPhoto, edit_photos, evidence_photos
 from .picture_check import check, told
 
@@ -718,6 +718,7 @@ def result(made: ProducedItem) -> ToolResult:
             + (f" {changes}" if changes else "")
             + unused_starts(made)
             + (f" {DRAW_NEXT_FACT}" if failed_on_the_product(made) else "")
+            + product_flags.told(made)
         ),
         pictures=pictures,
     )

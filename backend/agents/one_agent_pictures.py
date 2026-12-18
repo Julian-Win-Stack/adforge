@@ -43,7 +43,7 @@ from .loop import Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import note_failed_start, screened
 from .producer_common import AdTool
-from .scene_agent import lifecycle, make_end_picture, new_place_photo
+from .scene_agent import lifecycle, make_end_picture, new_place_photo, product_flags
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
 from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
@@ -621,6 +621,7 @@ class EditScenePicture(ChangeScenePicture):
                 )
                 one_agent_changes.refuse_until_look_checked(scene)
                 picture = self.source(scene)
+                product_flags.refuse_another_drawing(call, scene, self.name)
                 one_agent_scenes.require_idle_scene(scene)
                 run, filing = one_agent_scenes.run_for_making(call, scene)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
@@ -744,6 +745,25 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
             f"{frame.advice}{changed}",
             frame.images,
         )
+
+
+NO_CLOSE_FRAME_ANSWER = "No close frame:"
+
+
+def no_close_frame(call: ToolCall, picture: ProducedItem) -> bool:
+    """Whether show_close_frame answered, before this call, that the app can't make a close
+    frame for this starting picture (its crop would hold under the detail line of the shop
+    photo's own pixels at every closeness)."""
+    return any(
+        len(preview.pictures) == 1 and preview.pictures[0].get("key") == picture.file
+        for preview in call.session.tool_calls.filter(
+            job=picture.job,
+            agent=call.agent,
+            tool=ShowSceneCloseFrame.name,
+            result__startswith=NO_CLOSE_FRAME_ANSWER,
+            finished_at__lte=call.created_at,
+        )
+    )
 
 
 def previewed_frame(call: ToolCall, picture: ProducedItem, number: int) -> str:

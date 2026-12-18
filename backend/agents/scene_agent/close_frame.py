@@ -32,6 +32,12 @@ from .still_shot import (
     photo_width,
 )
 
+NO_CLOSE_FRAME_PUSH_IN = (
+    "A push in can still be filmed without a close frame number: film with move push in and "
+    "no close_frame, and the clip is a small, slow push in on the starting picture with no "
+    "last frame."
+)
+
 
 class ShowCloseFrame(Tool):
     """Show the exact close frame for a pinned product zoom without a paid call. Look at
@@ -120,7 +126,7 @@ def close_frame_images(
                 f"No close frame: even {MIN_CLOSENESS:g} times closer keeps "
                 f"{round(least / enlargement)} of library photo {photo.number}'s own pixels "
                 f"across, under the {MIN_REAL_PIXELS} line. Film this shot from the starting "
-                "picture alone.",
+                f"picture alone. {NO_CLOSE_FRAME_PUSH_IN}",
                 has_close_frame=False,
             )
         if closest < asked:
@@ -164,7 +170,7 @@ def _new_place_close_frame(
                 f"No close frame: even {MIN_CLOSENESS:g} times closer keeps "
                 f"{round(own / MIN_CLOSENESS)} of library photo {number}'s own pixels across, "
                 f"under the {MIN_REAL_PIXELS} line. Film this shot from the starting picture "
-                "alone.",
+                f"alone. {NO_CLOSE_FRAME_PUSH_IN}",
                 has_close_frame=False,
             )
         closest = math.floor(own * 100 / MIN_REAL_PIXELS) / 100

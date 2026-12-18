@@ -73,7 +73,7 @@ from .loop import Refused, ToolResult
 from .models import PLAN_DETAIL, ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
-from .scene_agent import lifecycle, small_in_frame
+from .scene_agent import lifecycle, product_flags, small_in_frame
 from .scene_agent.film import (
     judge_picture_references,
     note_a_judge_failed_pair,
@@ -381,6 +381,12 @@ class FilmScene(AdTool):
         default=None,
         description="Optional reason for an exact last frame.",
     )
+    check_wrong_proof: str | None = Field(
+        default=None,
+        description="Only to film a picture the check failed on the product when this shot's "
+        "pictures were failed on the product twice since its plan last changed: which library "
+        "photo proves the check wrong, and why.",
+    )
     move: ClipMove = Field(
         default="action", description="Use a previewed frame for a push in or pull back."
     )
@@ -512,8 +518,19 @@ class FilmScene(AdTool):
                     raise Refused(FILM_WORDS_SHOT_BLANK)
                 source = None
                 if picture is not None:
-                    self._refuse_non_push_in_from_cut_photo(call, scene, picture)
+                    self._note_a_move_past_a_cut_edge(call, scene, picture)
                     _, _, end = self.frames(call, picture)
+                    if self.move == PUSH_IN and self.close_frame is None:
+                        notices.post_notice(
+                            scene.job,
+                            notices.PUSH_IN_WITHOUT_CLOSE_FRAME,
+                            f"Scene {scene.number}: film call {call.pk} films a small push in "
+                            f"on starting picture {picture.pk} alone, no close frame could be "
+                            "made.",
+                            Message.Level.INFO,
+                            scene=scene.number,
+                        )
+                    product_flags.require_proof_line(call, scene, picture, self.check_wrong_proof)
                     self._refuse_an_unpinned_clip(call, scene, picture, end)
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
@@ -562,22 +579,31 @@ class FilmScene(AdTool):
             call.save(update_fields=["result", "answer"])
             return answer
 
-    def _refuse_non_push_in_from_cut_photo(
+    def _note_a_move_past_a_cut_edge(
         self, call: ToolCall, scene: Scene, picture: ProducedItem
     ) -> None:
-        """Do not film a move that asks the video model to make up a missing part."""
-        if self.move == PUSH_IN or key_moment.replaying_archived_clip():
+        """Count a film call from a kept real picture that cuts the product off which asks for
+        a pull back or gives an end picture: the Producer was told such a clip shows made-up
+        product past the cut edge. Not refused."""
+        if key_moment.replaying_archived_clip():
+            return
+        if self.move != PULL_BACK and self.end_picture is None:
             return
         form = (picture.sent or {}).get("form") or {}
         cut = (picture.ruling or {}).get(small_in_frame.CUT_EDGES) or form.get(
             small_in_frame.CUT_EDGES
         )
-        if cut:
-            raise TinyFilmBlocked(
-                small_in_frame.CUT_REFUSAL,
-                f"Chat {call.session_id}, scene {scene.number}: film call refused, the starting "
-                f"picture {picture.pk} cuts off the real product ({cut}), move {self.move}.",
-            )
+        if not cut:
+            return
+        asked = "a pull back" if self.move == PULL_BACK else f"end picture {self.end_picture}"
+        notices.post_notice(
+            scene.job,
+            notices.CUT_PHOTO_FILMED_PAST_EDGE,
+            f"Scene {scene.number}: film call {call.pk} asks for {asked} from starting picture "
+            f"{picture.pk}, a kept real picture that cuts the product off ({cut}).",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
 
     def _refuse_an_unpinned_clip(
         self, call: ToolCall, scene: Scene, picture: ProducedItem, end: ProducedItem | None
@@ -617,6 +643,12 @@ class FilmScene(AdTool):
     def camera_words(self) -> str:
         camera = self.camera
         if self.move != "action":
+            if self.move == PUSH_IN and self.close_frame is None:
+                # Filmed from the starting picture alone (no close frame could be made).
+                start = camera.start_framing if camera is not None else ""
+                return pinned_camera(
+                    PUSH_IN, start, "a slightly closer view of the same scene", "small"
+                )
             if camera is None:
                 return pinned_camera(self.move)
             return pinned_camera(self.move, camera.start_framing, camera.end_framing, camera.size)
@@ -713,6 +745,10 @@ class FilmScene(AdTool):
                     "Use a camera move with a previewed crop or an end picture, one at a time."
                 )
             if self.close_frame is None:
+                if self.move == PUSH_IN and one_agent_pictures.no_close_frame(call, picture):
+                    # The app can't make a close frame for this picture: a small, slow push in
+                    # from the starting picture alone, no last frame.
+                    return picture.file, None, None
                 raise Refused("Use show_close_frame and give its close frame number for this move.")
             close = one_agent_pictures.previewed_frame(call, picture, self.close_frame)
             if self.move == PULL_BACK:

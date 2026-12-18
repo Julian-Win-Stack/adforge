@@ -44,11 +44,12 @@ REAL_PRODUCT_FILM_FACT = (
 REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
 CUT_EDGES = product_edges.CUT_EDGES
 CUT_FILM_FACT = (
-    "This picture is a real picture that cuts the product off, kept as it is: film it only as "
-    "a push in toward a closer cut of it. Any other move, or an end picture drawn wider, "
-    "would show product the picture does not hold, which the video model makes up."
+    "This picture is a real picture that cuts the product off at the {edges}. The video model "
+    "makes up whatever the picture does not hold, so a move that shows past that edge (a pull "
+    "back, a pan or tilt toward it, a person stepping back, the product moving so the missing "
+    "part comes into view) or an end picture drawn wider shows a made-up part of the product. "
+    "Movement that stays inside the picture keeps it as photographed."
 )
-CUT_REFUSAL = f"Not filmed, nothing was charged. {CUT_FILM_FACT}"
 # What the drawn-product finder is told it is looking for in a fitted shop photo.
 SEARCHING_REAL_PRODUCT = "the shop's real product in a fitted shop photo"
 
@@ -149,11 +150,26 @@ def cut_off(ruling: Mapping[str, object] | None) -> bool:
     return bool((ruling or {}).get(CUT_EDGES))
 
 
+def cut_film_fact(ruling: Mapping[str, object] | None) -> str:
+    """What the Producer is told before filming a kept real picture that cuts the product off,
+    naming the edges code marked."""
+    marked = (ruling or {}).get(CUT_EDGES)
+    listed = marked if isinstance(marked, list) else []
+    edges = [str(edge) for edge in listed if edge != "unknown"]
+    if not edges:
+        named = "edge or edges it touches"
+    elif len(edges) == 1:
+        named = f"{edges[0]} edge"
+    else:
+        named = f"{', '.join(edges[:-1])} and {edges[-1]} edges"
+    return CUT_FILM_FACT.format(edges=named)
+
+
 def line(job: Job, ruling: dict[str, object] | None) -> str:
     """What the starting picture's answer adds when it holds the shop's real product, else when
     its tiny product is small in the frame."""
     if cut_off(ruling):
-        return f" {CUT_FILM_FACT}"
+        return f" {cut_film_fact(ruling)} {REAL_PRODUCT_FILM_FACT}"
     if holds_real_product(ruling):
         return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)

@@ -10,7 +10,6 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.models import ToolCall
 from agents.scene_agent import picture_check, small_in_frame
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
@@ -108,7 +107,11 @@ def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     session_id: str,
     fit: dict[str, Any],
 ) -> None:
-    fact = small_in_frame.CUT_FILM_FACT if fit is EXTEND else FACT
+    fact = (
+        small_in_frame.cut_film_fact({small_in_frame.CUT_EDGES: ["left"]})
+        if fit is EXTEND
+        else FACT
+    )
     if fit is EXTEND:
         # The left edge is cut, but this wide photo only needs bands above and below.
         fake_model.answer_unscripted(
@@ -130,16 +133,13 @@ def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     refused = filmed(producer, move="action")
 
     assert refused.startswith("Refused")
-    assert f"Not filmed, nothing was charged. {fact}" in refused
+    assert small_in_frame.REAL_PRODUCT_REFUSAL in refused
     assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
     assert fake_model.broll_clips_asked == []
     [(_, text)] = blocks()
     assert f"Chat {session_id}, scene 1:" in text
-    if fit is EXTEND:
-        assert f"starting picture {made.pk} cuts off the real product (['left'])" in text
-    else:
-        assert "holds the shop's real product" in text
-        assert f"768 of 1920 px tall in starting picture {made.pk}" in text
+    assert "holds the shop's real product" in text
+    assert f"768 of 1920 px tall in starting picture {made.pk}" in text
     assert "move action" in text
 
 
@@ -202,11 +202,13 @@ def test_a_real_product_picture_with_an_end_picture_is_filmed(
     assert not blocks()
 
 
-def test_a_cut_off_crop_is_kept_and_filmed_only_as_a_push_in(
+def test_a_cut_off_crop_is_told_not_refused_and_a_move_past_its_edge_is_counted(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     blocks: Any,
+    api: APIClient,
+    session_id: str,
 ) -> None:
     def edges(request: Any) -> dict[str, Any]:
         selected = Job.objects.get().product.library.get(number=2)
@@ -215,21 +217,26 @@ def test_a_cut_off_crop_is_kept_and_filmed_only_as_a_push_in(
 
     fake_model.answer_unscripted("mark_product_edges", edges)
     made, answer = fitted(producer, fake_model, product_page_url, found=NOT_FOUND)
+    print("\nPICTURE ANSWER:", answer)
 
     assert (made.sent or {})["form"][small_in_frame.CUT_EDGES] == ["top", "left"]
-    assert small_in_frame.holds_real_product(made.ruling)
-    assert small_in_frame.CUT_FILM_FACT in answer
-    assert small_in_frame.CUT_EDGES not in answer
-    assert small_in_frame.CUT_REFUSAL in filmed(producer, move="action")
-    assert small_in_frame.CUT_REFUSAL in filmed(producer, move="pull back")
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
-    assert not fake_model.broll_clips_asked
+    assert small_in_frame.cut_film_fact(made.ruling) in answer
+    assert "top and left edges" in answer
+    # An unpinned action clip is still refused by the real-product rule, not the cut rule.
+    action = filmed(producer, move="action")
+    print("ACTION, NO END:", action)
+    assert small_in_frame.REAL_PRODUCT_REFUSAL in action
 
-    producer.told("Preview a close frame.", ("show_close_frame", {"scene": 1, "closeness": 2}), "")
-    frame = ToolCall.objects.filter(tool="show_close_frame").latest("pk").pk
-
-    assert filmed(producer, move="push in", close_frame=frame).startswith("Started filming")
-    assert len(blocks()) == 2
+    fake_model.draws("make_end_picture", lambda *_: picture(1080, 1920, (90, 110, 130)))
+    producer.told("Make the end picture.", end_picture(), "Started.")
+    producer.steps.run_next()
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    with_end = filmed(producer, end_picture=end.pk)
+    print("ACTION WITH END PICTURE:", with_end)
+    assert with_end.startswith("Started filming")
+    counted = recorded(api, session_id, kind=notices.CUT_PHOTO_FILMED_PAST_EDGE.name)
+    print("NOTICES:", counted)
+    assert len(counted) == 1
 
 
 def test_with_the_setting_off_it_is_filmed_and_the_fact_still_told(
