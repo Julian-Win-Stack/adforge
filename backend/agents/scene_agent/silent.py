@@ -502,8 +502,8 @@ class PhotoFit(BaseModel):
         if self.person and faces != "keep":
             found = ad_cast.portrait(job, self.person)
             portrait = found.file if found is not None else None
-        # A customer's face: only the face changes, by a face-swap model, before anything is
-        # laid (spec #1806 Piece 11).
+        # A customer's face: the head, face and hair, becomes the cast member's by an
+        # inpainting tool before anything is laid (spec #1806 Piece 15).
         faced = None
         swap_note = ""
         if faces == "swap" and self.person and portrait is not None:
@@ -511,8 +511,9 @@ class PhotoFit(BaseModel):
                 faced = customer_face.for_draw_around(job, original, self.person)
             except (FaceSwapFailed, BlockedBySafetyFilter) as error:
                 swap_note = (
-                    f"Code could not change only the face in library item {number} ({error}), "
-                    f"so the picture model was asked to redraw the face as {self.person}."
+                    f"Code could not replace the customer's head in library item {number} "
+                    f"({error}), so the picture model was asked to redraw the face as "
+                    f"{self.person}."
                 )
                 notices.post_notice(
                     job,
@@ -523,7 +524,7 @@ class PhotoFit(BaseModel):
                 )
         laid_file = faced.file if faced is not None else original.file
         redraw_head = faces == "swap" and portrait is not None
-        if faced is not None and faced.how != "again":
+        if faced is not None:
             redraw_head = False
             portrait = None
         prompt, colour_number, portrait_number = draw_around.request(
@@ -596,11 +597,8 @@ class PhotoFit(BaseModel):
         if swap_note:
             told.append(swap_note)
         if faced is not None:
-            swapped_number = (
-                job.product.library.filter(file=faced.file).values_list("number", flat=True).first()
-            )
-            told.append(customer_face.told(faced, self.person or "", number, swapped_number))
-        elif faces == "swap" and portrait is not None:
+            told.append(customer_face.told(self.person or "", number, faced.library_number))
+        elif faces == "swap" and portrait is not None and not swap_note:
             told.append(f"The customer's face in the picture was redrawn as {self.person}.")
         photos = [
             SelectedPhoto(
@@ -638,7 +636,7 @@ class PhotoFit(BaseModel):
                 "colour_changed_to": change.new if change is not None else None,
                 "person": self.person if portrait is not None or faced is not None else None,
                 "faces": faces,
-                "face_swap": faced.how if faced is not None else None,
+                "face_swap": "head" if faced is not None else None,
                 "laid_file": laid_file if faced is not None else None,
                 "by_default": by_default,
             },
@@ -647,6 +645,4 @@ class PhotoFit(BaseModel):
             step=step,
             code_changes=(*told, *tail),
         )
-        if faced is not None and faced.new_portrait is not None and self.person:
-            customer_face.after_new_look(call, step, self.person, faced.new_portrait)
         return kept
