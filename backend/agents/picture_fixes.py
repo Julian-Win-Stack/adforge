@@ -111,9 +111,9 @@ def note_waiting(locked: Session) -> None:
         locked.jobs.filter(number__in=ad_numbers).select_related("product").order_by("number")
     )
     lines.append(PICTURE_FIX_FACTS)
-    for ad in ads:
-        if listed := real_pictures.list_for(ad):
-            lines.append(f"Ad {ad.number}. {listed}" if len(ads) > 1 else listed)
+    for job in ads:
+        if listed := real_pictures.list_for(job):
+            lines.append(f"Ad {job.number}. {listed}" if len(ads) > 1 else listed)
     text = "\n\n".join(lines)
     if waiting is None:
         SystemNote.objects.create(session=locked, kind=SystemNote.Kind.PICTURE_FIX, text=text)
