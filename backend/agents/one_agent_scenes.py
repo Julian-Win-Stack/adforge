@@ -23,6 +23,7 @@ from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
     cut_and_send,
+    draw_around,
     library_items,
     notices,
     owner_parts,
@@ -511,6 +512,7 @@ _CUT = "cut-off: "
 _PLANNED_PHOTO = "planned_draw_around_photo"
 _NOT_LAID = "draw_around_fallback"
 _FALLBACK_PICK = "Start from this picture of the product and keep the moment it shows."
+_FALLBACK_PICK_LIMIT = "Code left out a reference to make room for planned picture {photo}."
 
 
 def planned_photo(scene: Scene) -> int | None:
@@ -555,14 +557,9 @@ def around_picture(
 def fallback_photo(scene: Scene, number: int) -> LibraryEntry | None:
     """The planned photo can guide a drawing when it remains an allowed reference."""
     item = _library_item(scene, number)
-    if item is None or scene_references.excluded_among(scene, [number]):
-        return None
-    try:
-        hard_list.refuse_part_picture_elsewhere(scene, [number])
-        hard_list.refuse_how_to_photo(scene.job, [number])
-    except Refused:
-        return None
-    return item
+    return (
+        item if item is not None and not real_pictures.picture_reference_why(scene, item) else None
+    )
 
 
 def _record_not_laid(step: SceneStep, number: int, why: str) -> str:
@@ -610,6 +607,16 @@ def draw_around_by_default(
     old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
     if old is not None:
         return old
+    requests = call.model_calls.filter(purpose=draw_around.PURPOSE)
+    filtered_why = "the picture model's filter refused it"
+    if (
+        step.prompt
+        and requests.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exists()
+        and not requests.filter(
+            outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
+        ).exists()
+    ):
+        return _record_not_laid(step, number, filtered_why)
     person = around_person(scene, named)
     item, why = around_picture(scene, number, person)
     if item is None:
@@ -626,7 +633,7 @@ def draw_around_by_default(
         filtered = isinstance(refusal.__cause__, BlockedBySafetyFilter)
         if not (isinstance(refusal, PhotoFitRefused) or filtered):
             raise
-        why = "the picture model's filter refused it" if filtered else str(refusal)
+        why = filtered_why if filtered else str(refusal)
     return _record_not_laid(step, number, why)
 
 
@@ -733,7 +740,7 @@ class DrawScenePicture(AdTool):
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 if keep is None:
-                    _, earlier, changes = self.references(locked)
+                    _, earlier, changes = self.references(locked, fallback=number)
                     prior_notes = reusable_media.failed_picture_notes(
                         picture for picture, _ in earlier
                     )
@@ -767,7 +774,7 @@ class DrawScenePicture(AdTool):
         return call.result
 
     def references(
-        self, scene: Scene, *, check_limit: bool = True
+        self, scene: Scene, *, check_limit: bool = True, fallback: int | None = None
     ) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...], list[str]]:
         changes: list[str] = []
         originals = {item.number: item for item in library_items.originals(scene.job)}
@@ -883,11 +890,33 @@ class DrawScenePicture(AdTool):
             identity = f" ({member.identity()})" if member is not None else ""
             label = f"Match the face and appearance of cast member {name}{identity}. {PERSON_ONLY} "
             carried.append((item, label + directions.get(name, "")))
-        if (
-            check_limit
-            and len(picks) + len(carried) + pending_part_slot(scene, part_missing=part is None)
-            > page_views.MOST_PICTURES
-        ):
+        room = page_views.MOST_PICTURES - pending_part_slot(scene, part_missing=part is None)
+        if fallback is not None and fallback_photo(scene, fallback):
+            picked = next((pick for pick in picks if pick.item == fallback), None)
+            if picked is not None:
+                picks = [picked, *(pick for pick in picks if pick.item != fallback)]
+            else:
+                if len(picks) + len(carried) == room:
+                    optional = next(
+                        (
+                            pick
+                            for pick in reversed(picks)
+                            if not pick.as_product and (part is None or pick.item != part.number)
+                        ),
+                        None,
+                    )
+                    if optional is not None:
+                        picks.remove(optional)
+                    elif earlier_picks:
+                        del carried[len(earlier_picks) - 1]
+                    else:
+                        optional = next((pick for pick in reversed(picks) if pick.as_product), None)
+                        if optional is not None:
+                            picks.remove(optional)
+                    if len(picks) + len(carried) < room:
+                        changes.append(_FALLBACK_PICK_LIMIT.format(photo=fallback))
+                picks.insert(0, Pick(item=fallback, take=_FALLBACK_PICK))
+        if check_limit and len(picks) + len(carried) > room:
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
                 "including the product photos, cast portraits and place. Remove some of your picks."
@@ -930,17 +959,12 @@ def draw(step: SceneStep) -> ProducedItem:
         .exists()
     ):
         raise DrawRequestInterrupted
-    tool.references(step.scene)
+    fallback = number if not_laid and isinstance(number, int) else None
+    tool.references(step.scene, fallback=fallback)
     prepare_owner_part(step.scene)
-    picks, earlier, changes = tool.references(step.scene)
+    picks, earlier, changes = tool.references(step.scene, fallback=fallback)
     if not_laid:
         changes.append(not_laid)
-        if isinstance(number, int) and fallback_photo(step.scene, number):
-            picked = next((pick for pick in picks if pick.item == number), None)
-            if picked is not None:
-                picks = [picked, *(pick for pick in picks if pick.item != number)]
-            elif len(picks) + len(earlier) < page_views.MOST_PICTURES:
-                picks = [Pick(item=number, take=_FALLBACK_PICK), *picks]
     description = tool.description
     if tool.real_size.strip():
         description += "\n" + REAL_SIZE_LINE.format(size=tool.real_size.strip())

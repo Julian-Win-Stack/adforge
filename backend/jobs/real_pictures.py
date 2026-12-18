@@ -28,6 +28,14 @@ UNDER_DETAIL_LINE = (
 )
 MORE_PICTURES = "and {count} more in the library"
 DRAW_AROUND_COLOUR = "The ad's colour is {colour}: draw_around changes only the colour."
+EXACT_SHOT = "real picture {number} is the shot. use_shop_photo, library_item {number}."
+KEEP_SHOT = (
+    "real picture {number} shows the product this way. Code keeps picture {number} "
+    "and draws the scene around it when you draw this scene, so write the shot as a "
+    "wider view of that picture's own moment. To draw this shot new instead, change "
+    "the scene's plan first."
+)
+GUESS_SHOT = "no real picture shows the product this way, so the picture model will guess it."
 
 
 def detail_line() -> int:
@@ -112,17 +120,31 @@ def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
     """Why the real pixels are unavailable before checking the product's edges and its face."""
     if item is None:
         return "it is not a real picture"
+    if why := picture_reference_why(scene, item):
+        return why
     if frame_words.not_real(item):
         return frame_words.note(item) or "it has burned-in words code can't take off"
     if not library_items.is_original_shop_photo(item):
         return "it is not a real picture"
-    if scene_references.excluded_among(scene, [item.number]):
-        return "the owner excluded it for this scene"
     width = real_width(scene.job, item)
     if width is None:
         return "its real width could not be measured"
     if width < detail_line():
         return f"under the {detail_line()} pixel detail line"
+    return ""
+
+
+def picture_reference_why(scene: Scene, item: LibraryEntry) -> str:
+    from agents import hard_list
+    from agents.loop import Refused
+
+    if scene_references.excluded_among(scene, [item.number]):
+        return "the owner excluded it for this scene"
+    try:
+        hard_list.refuse_part_picture_elsewhere(scene, [item.number])
+        hard_list.refuse_how_to_photo(scene.job, [item.number])
+    except Refused as refusal:
+        return str(refusal)
     return ""
 
 
@@ -172,7 +194,7 @@ def before_pictures(job: Job, scenes: Iterable[Scene]) -> str:
 
 def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, bool]:
     if (number := scene.start_photo) is not None:
-        return f"real picture {number} is the shot. use_shop_photo, library_item {number}.", False
+        return EXACT_SHOT.format(number=number), False
     if (number := photo_number(scene.photo_this_way)) is not None:
         item = library.get(number)
         why = not_kept_why(scene, item)
@@ -195,13 +217,7 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
             if not people or all(customer_face_why(scene, item, name) for name in people):
                 why = customer_face_why(scene, item, None)
                 return _unavailable_plan_line(number, why), False
-        return (
-            f"real picture {number} shows the product this way. Code keeps picture {number} "
-            "and draws the scene around it when you draw this scene, so write the shot as a "
-            "wider view of that picture's own moment. To draw this shot new instead, change "
-            "the scene's plan first.",
-            False,
-        )
+        return KEEP_SHOT.format(number=number), False
     if (number := photo_number(scene.photo_showing_shot)) is not None:
         from agents.one_agent_note import is_people_shot
 
@@ -215,7 +231,7 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
             "with real_product_in_scene.",
             False,
         )
-    return "no real picture shows the product this way, so the picture model will guess it.", True
+    return GUESS_SHOT, True
 
 
 def _unavailable_plan_line(number: int, why: str) -> str:

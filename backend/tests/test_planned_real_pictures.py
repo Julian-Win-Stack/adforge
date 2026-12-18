@@ -8,7 +8,7 @@ from adforge import file_store
 from agents.one_agent_scenes import around_person, around_picture
 from gateway.fake import FakeModel
 from jobs import picture_rules, product_edges, real_pictures
-from jobs.library import LookFrame, Made, PagePhoto, library_of
+from jobs.library import LookFrame, Made, OwnerPart, PagePhoto, library_of
 from jobs.models import Job, Product, Scene
 
 from .conftest import MUG_SIDE, picture
@@ -29,6 +29,7 @@ def scene() -> Scene:
 
 
 def add_picture(scene: Scene, **record: Any) -> None:
+    number = record.pop("number", 1)
     file = file_store.save("side.png", record.pop("content", MUG_SIDE))
     label = {
         "kind": "side",
@@ -37,8 +38,8 @@ def add_picture(scene: Scene, **record: Any) -> None:
         "colour": "green",
         "label": "The product from the front.",
     }
-    fields = {"source": PagePhoto(photo=1).model_dump(), **label, **record}
-    scene.job.product.library.create(number=1, file=file, **fields)
+    fields = {"source": PagePhoto(photo=number).model_dump(), **label, **record}
+    scene.job.product.library.create(number=number, file=file, **fields)
 
 
 def test_the_plan_can_keep_an_original_picture(scene: Scene, fake_model: FakeModel) -> None:
@@ -50,7 +51,9 @@ def test_the_plan_can_keep_an_original_picture(scene: Scene, fake_model: FakeMod
 @pytest.mark.parametrize(
     ("record", "why"),
     [
-        ({"source": Made(references=[1]).model_dump()}, "not a real picture"),
+        ({"number": 2, "source": Made(references=[1]).model_dump()}, "not a real picture"),
+        ({"kind": "how-to"}, "is a how-to photo"),
+        ({"source": OwnerPart(part="The lid.").model_dump()}, "doesn't hold it"),
         ({"content": picture(320, 280, (100, 120, 140))}, "under the 400 pixel detail line"),
         ({"source": LookFrame(video=1, second=0, customer=True).model_dump()}, "customer's face"),
     ],
@@ -58,8 +61,11 @@ def test_the_plan_can_keep_an_original_picture(scene: Scene, fake_model: FakeMod
 def test_the_drawing_can_leave_a_picture_that_cannot_be_laid(
     scene: Scene, fake_model: FakeModel, record: dict[str, Any], why: str
 ) -> None:
+    number = record.get("number", 1)
+    if number != 1:
+        add_picture(scene)
     add_picture(scene, **record)
-    photo, reason = around_picture(scene, 1, None)
+    photo, reason = around_picture(scene, number, None)
     assert photo is None and why in reason
 
 

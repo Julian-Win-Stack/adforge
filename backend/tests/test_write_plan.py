@@ -14,8 +14,9 @@ from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
+from jobs import real_pictures
 from jobs.models import Job, Scene
-from jobs.picture_rules import LAST_RESORT_FACT, split_picture_answer
+from jobs.picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT, split_picture_answer
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
@@ -225,11 +226,14 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     )
     assert people_scenes_in(results_of("write_plan")[-1]) == [2, 3]
     answer = results_of("write_plan")[-1]
-    before = "Before you make the pictures. From your plan's boxes:"
-    guidance = answer.split(before)[-1]
-    assert "Code keeps picture 2 and draws the scene around it" in guidance
-    assert "Scene 2: no real picture shows the product this way" in guidance
-    assert "Scene 3: real picture 2 is the shot." in guidance
+    _, closing = split_picture_answer(answer)
+    _, _, shots = closing.partition(BEFORE_PICTURES)
+    assert shots.strip().splitlines() == [
+        f"Scene 1: {real_pictures.KEEP_SHOT.format(number=2)}",
+        f"Scene 2: {real_pictures.GUESS_SHOT}",
+        f"Scene 3: {real_pictures.EXACT_SHOT.format(number=2)}",
+        LAST_RESORT_FACT,
+    ]
     assert answer.endswith(LAST_RESORT_FACT)
     assert answer.count(LAST_RESORT_FACT) == 1
 
@@ -576,6 +580,7 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     # The worker stopped after the plan committed, before the loop finished the checkpoint.
     saved = OneAgentWritePlan.model_validate(checkpoint.arguments).run(checkpoint)
     assert not checkpoint.finished
+    assert BEFORE_PICTURES not in saved
     job = Job.objects.get()
     scenes_before = list(job.scenes.values_list("pk", flat=True))
     assert job.chosen_plan is not None

@@ -301,12 +301,16 @@ def test_call_one_sends_the_product_photos_then_the_owners_photo_with_no_panel_b
     )
     assert form(starting_pictures()[3])["start_from"] == 2
     assert Scene.objects.get(number=3).photo_this_way == "2"
+    sent = sent_record(starting_pictures()[3])
+    fallback = one_agent_scenes.CUT_NOT_LAID.format(
+        scene=3, photo=2, why="cuts the product off (right)", whole=""
+    )
+    assert fallback in sent["code_changes"]
     assert any(
-        warning["kind"] == notices.CUT_OFF_NOT_DRAWN_AROUND.name
-        and "Scene 3: real picture 2 cuts the product off" in warning["text"]
+        warning["kind"] == notices.CUT_OFF_NOT_DRAWN_AROUND.name and warning["text"] == fallback
         for warning in notices.warnings_for_ad(Job.objects.get())
     )
-    assert sent_record(starting_pictures()[3])["photos"][0]["file"] == side
+    assert sent["photos"][0]["file"] == side
     assert len(handoffs(body_measure.PURPOSE)) == 2
     assert (
         product_shots.START_PHOTO_LEFT_OUT.format(

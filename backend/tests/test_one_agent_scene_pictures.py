@@ -12,8 +12,10 @@ from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.one_agent_scenes import (
     DRAWN_BECAUSE_BOX,
+    KEPT_AROUND,
     MATCH_FACT,
     NONE_IN_VIEW,
+    NOT_LAID,
     PRODUCT_WORDS_BOX,
     PRODUCT_WORDS_LINE,
     PRODUCT_WORDS_REMINDER,
@@ -21,12 +23,13 @@ from agents.one_agent_scenes import (
     REAL_SIZE_LINE,
 )
 from agents.plan_words import ROOM_CHECK
-from agents.scene_agent import draw_starting_picture
+from agents.scene_agent import draw_starting_picture, page_views
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.types import StepFinished
-from jobs import library_items, notices, on_screen_check, plan_form, product_look
+from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter, StepFinished
+from jobs import draw_around, library_items, notices, on_screen_check, plan_form, product_look
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import BEFORE_FILM_FACT
@@ -175,7 +178,7 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
         if isinstance(event, StepFinished) and event.pictures and "scene 2" in event.text.lower()
     )
     assert '"status": "passed"' in second.text
-    assert "code kept real picture 2 (your photo_this_way)" in second.text
+    assert KEPT_AROUND.format(scene=2, photo=2) in second.text
     assert len(handoffs("draw_around_real_photo")) == 1
     assert SECOND_DESCRIPTION in handoffs("draw_around_real_photo")[0]["prompt"]
     assert fake_model.left("produce") == 0
@@ -435,6 +438,45 @@ def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
     [result] = recent_results(fake_model)
     assert "starting pictures 1 of 6" in result.text
     assert result.pictures
+
+
+def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_references(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = Job.objects.get()
+    job.scenes.filter(number=1).update(photo_this_way="2")
+    monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("produce", turn(calls=[draw(picks=[{"library_item": 1, "take": "Angle."}])]))
+    say("Draw the first scene.")
+
+    step = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
+    step.prompt = "The exact request recorded before the worker stopped."
+    step.save(update_fields=["prompt"])
+    step.tool_call.model_calls.create(
+        purpose=draw_around.PURPOSE,
+        provider="fake",
+        model="fake",
+        attempt=1,
+        handoff={},
+        outcome=ModelCall.Outcome.FAILED,
+        error=f"{BlockedBySafetyFilter.__name__}: filtered",
+    )
+    steps.run_held()
+
+    assert step.tool_call.model_calls.filter(purpose=draw_around.PURPOSE).count() == 1
+    [ordinary] = handoffs("draw_scene_picture")
+    assert ordinary["pictures"] == [job.product.library.get(number=2).file]
+    expected = NOT_LAID.format(scene=1, photo=2, why="the picture model's filter refused it")
+    assert expected in recent_results(fake_model)[0].text
+    assert [
+        warning["text"]
+        for warning in notices.warnings_for_ad(job)
+        if warning["kind"] == notices.DRAWN_AROUND_NOT_LAID.name
+    ] == [expected]
 
 
 def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
