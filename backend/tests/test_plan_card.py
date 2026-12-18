@@ -1230,6 +1230,12 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
     assert ("agent", "I'll make “Morning commute”, about 30 seconds.") in chat(api, session_id)
     assert Job.objects.get().scenes.count() == 3
     assert "Someone drinking it on the morning train" in str(given_to_the_producer(3))
+    [taken] = results_of("take_owners_idea")
+    assert (
+        taken.index(plan_card.BEFORE_PLAN)
+        < taken.index("Real pictures of this product, by library number:")
+        < taken.index(plan_card.CLOSEST_PHOTO_SHOT)
+    )
 
 
 def test_an_idea_that_cant_be_made_gets_a_reason_and_a_new_card(
@@ -1453,6 +1459,16 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     )
     job.refresh_from_db()
     assert _chosen()["product_option"] == "Jade"
+    heading = "Real pictures of this product, by library number:"
+    *before_answer, after_answer = handoffs("produce")
+    assert all(heading not in told_text(handoff) for handoff in before_answer)
+    before_plan, separator, guidance = told_text(after_answer).partition(heading)
+    assert separator and plan_card.BEFORE_PLAN in before_plan
+    listing, separator, _ = guidance.partition(plan_card.CLOSEST_PHOTO_SHOT)
+    assert separator
+    assert "The jade pendant from the front." in listing
+    assert "Both pendants side by side." in listing
+    assert "rose quartz" not in listing
     # The planner's and scene agents' list, the senders' originals, the side picker's photos
     # and the end card: only jade and both stones, never rose quartz.
     offered = ["The jade pendant from the front.", "Both pendants side by side."]

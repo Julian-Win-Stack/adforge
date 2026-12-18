@@ -29,8 +29,8 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_look, product_options
-from jobs.models import Job, PlanCard, ProducedItem, Product, Scene
+from jobs import notices, pace, product_look, product_options, real_pictures
+from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import PEOPLE_BEFORE_PLAN, UNSEEN_STATE_FACT
 
 from . import free_ads
@@ -1579,9 +1579,7 @@ def answer(
             selected_ideas = [
                 chosen(card, idea_index=index)["idea"] for index in _plan_indexes(picked["plan"])
             ]
-            picked[_PLAN_GUIDANCE] = _plan_guidance(
-                job.product if job is not None else None, selected_ideas
-            )
+            picked[_PLAN_GUIDANCE] = _plan_guidance(job, selected_ideas)
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2214,17 +2212,20 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return visible
 
 
-def _plan_guidance(product: Product | None, ideas: Sequence[dict[str, Any] | None]) -> str:
+def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> str:
     first = BEFORE_PLAN
-    parts = product_look.saved_parts(product) if product is not None else None
+    parts = product_look.saved_parts(job.product) if job is not None else None
     if parts is not None and (sides := parts.sides.strip()):
         first += " " + PRODUCT_PHOTO_SIDES.format(
             label=product_look.PART_LABELS["sides"], sides=sides
         )
-    guidance = f"{first}\n{CLOSEST_PHOTO_SHOT}"
+    guidance = [first]
+    if job is not None and (pictures := real_pictures.list_for(job)):
+        guidance.append(pictures)
+    guidance.append(CLOSEST_PHOTO_SHOT)
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
-        guidance += f"\n{PEOPLE_BEFORE_PLAN}"
-    return guidance
+        guidance.append(PEOPLE_BEFORE_PLAN)
+    return "\n".join(guidance)
 
 
 def for_producer(card: PlanCard) -> str:
@@ -2793,7 +2794,7 @@ def _taken(
         lines.append(line)
     if left_out:
         lines.append(free_ads.not_started(session, left_out))
-    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0].product, selected_ideas)
+    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0], selected_ideas)
 
 
 def _owner_idea(selection: dict[str, Any]) -> str:
