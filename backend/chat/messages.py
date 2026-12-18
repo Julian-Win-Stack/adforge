@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
 from django.db import transaction
-from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet, Sum
 from django.utils.text import Truncator
 
 from gateway.types import Handoff
@@ -334,17 +334,19 @@ def page_panel_wanted(session: Session) -> bool:
     )
 
 
-def page_panel_wanted_in(session: OuterRef) -> Exists:
-    """page_panel_wanted inside a query over sessions, `session` naming the session's id: a
-    notice asked for the panel, and no later notice about it nor a kept paste came after."""
+def page_panel_asks() -> QuerySet[Message]:
+    """The notices asking for the page panel that nothing settled: no later notice about it
+    nor a kept paste came after."""
     settled_later = Message.objects.filter(
         session_id=OuterRef("session_id"), seq__gt=OuterRef("seq")
     ).filter(Q(wants_pasted_page__isnull=False) | Q(pasted_page_result=PASTE_ACCEPTED))
-    return Exists(
-        Message.objects.filter(session_id=session, wants_pasted_page=True).exclude(
-            Exists(settled_later)
-        )
-    )
+    return Message.objects.filter(wants_pasted_page=True).exclude(Exists(settled_later))
+
+
+def page_panel_wanted_in(session: OuterRef) -> Exists:
+    """page_panel_wanted inside a query over sessions, `session` naming the session's id: a
+    notice asked for the panel, and no later notice about it nor a kept paste came after."""
+    return Exists(page_panel_asks().filter(session_id=session))
 
 
 def _owner_files_before(message: Message, kind: str) -> int:
