@@ -43,8 +43,7 @@ def test_the_answer_reports_the_observed_placement(
 
 def test_unchanged_picture_gets_no_additional_references() -> None:
     prompt, references = draw_around.request("A mug beside a book", "more of the table")
-    assert "Change nothing inside the photo" in prompt
-    assert "Keep every mark, logo and letter on the product exactly as in the photo." in prompt
+    assert draw_around.KEEP_INSIDE in prompt
     assert not references
 
 
@@ -54,7 +53,7 @@ def test_colour_only_edit_without_a_reference() -> None:
         "more of the table",
         colour=draw_around.ColourChange("mug", "green", "blue", None),
     )
-    assert "the mug is green instead of blue. Change only that colour." in prompt
+    assert draw_around.COLOUR_INSIDE.format(product="mug", new="green", old="blue") in prompt
     assert not references
 
 
@@ -65,8 +64,8 @@ def test_reference_and_portrait_follow_the_canvas_in_prompt_order() -> None:
         colour=draw_around.ColourChange("mug", "green", "blue", "green.png"),
         portrait="sam.png",
     )
-    assert "The second picture shows the same product in that colour" in prompt
-    assert "The third picture is a portrait of this same person" in prompt
+    assert draw_around.COLOUR_REFERENCE in prompt
+    assert draw_around.PORTRAIT_NO_FACE.format(nth="third") in prompt
     assert references == ["green.png", "sam.png"]
 
 

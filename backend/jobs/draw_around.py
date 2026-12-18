@@ -103,8 +103,12 @@ def request(
     portrait: str | None = None,
 ) -> tuple[str, list[str]]:
     """Build the edit words and ordered images after the canvas."""
-    label = " ".join(label.split()).rstrip(".!?") or "the shop's product"
-    around = " ".join(around.split()).rstrip(".!?")
+    label = " ".join(label.split()) or "the shop's product"
+    around = " ".join(around.split())
+    if not label.endswith((".", "!", "?")):
+        label += "."
+    if not around.endswith((".", "!", "?")):
+        around += "."
     inside = KEEP_INSIDE
     lines, references = [], []
     if colour is not None:
@@ -115,7 +119,7 @@ def request(
     if portrait:
         lines.append(PORTRAIT_NO_FACE.format(nth="third" if references else "second"))
         references.append(portrait)
-    prompt = REQUEST.format(label=label + ".", around=around + ".", inside=inside)
+    prompt = REQUEST.format(label=label, around=around, inside=inside)
     return " ".join([prompt, *lines]), references
 
 
