@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { apiFetch } from "./api";
 import { App } from "./App";
 import { DownloadVideo } from "./DownloadVideo";
+import { LimitStop } from "./FreeAdsStop";
 import { OfferBox } from "./OfferBox";
 import {
   forgetForTests,
@@ -226,6 +227,65 @@ test("a failed apiFetch call sends a failed_call with the server's words", async
       path: "/api/sessions/",
       status: 0,
     }),
+  ]);
+});
+
+test("a refusal's code rides on its failed_call", async () => {
+  const sent: Sent[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/seen/") {
+      sent.push({ url, body: JSON.parse(init!.body as string) as SeenBody });
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(
+      { detail: "You've used all your ads.", code: "ad_limit" },
+      { status: 403 },
+    );
+  });
+  stop = startRecording();
+
+  await apiFetch("/api/sessions/chat-1/messages/", { method: "POST" });
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({ kind: "failed_call", status: 403, code: "ad_limit" }),
+  ]);
+});
+
+test("one of our videos failing to load sends video_failed once; another site's none", async () => {
+  const sent = serve();
+  render(
+    <>
+      <video aria-label="Ad" src="/media/sessions/s1/ad.mp4" />
+      <video aria-label="Elsewhere" src="https://example.com/clip.mp4" />
+    </>,
+  );
+  stop = startRecording();
+
+  fireEvent(screen.getByLabelText("Ad"), new Event("error"));
+  fireEvent(screen.getByLabelText("Ad"), new Event("error"));
+  fireEvent(screen.getByLabelText("Elsewhere"), new Event("error"));
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "video_failed")).toEqual([
+    expect.objectContaining({ video: "/media/sessions/s1/ad.mp4" }),
+  ]);
+});
+
+test("the out-of-ads stop box sends out_of_ads_shown once per chat", async () => {
+  const sent = serve();
+  const limit = { left: 0, free_left: 0, asked: false, paused: false };
+  showChat("chat-1");
+  stop = startRecording();
+
+  const { rerender } = render(<LimitStop limit={limit} />);
+  rerender(<LimitStop limit={{ ...limit }} />);
+  cleanup();
+  render(<LimitStop limit={limit} />);
+  await flush();
+
+  expect(rows(sent).filter((row) => row.kind === "out_of_ads_shown")).toEqual([
+    expect.objectContaining({ session: "chat-1" }),
   ]);
 });
 

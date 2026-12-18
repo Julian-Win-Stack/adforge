@@ -2,20 +2,44 @@
 task with rows made in the database and Django's test mailbox; no chat around them."""
 
 import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
+import anthropic
+import httpx
+import httpx2
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.cache import cache
+from django.db.models import Value
+from django.db.models.functions import Concat
+from django.test import Client
+from django.utils import timezone
 from pytest_django import Settings
 
+from accounts import emails
 from accounts.auth import MACHINE_USERNAME
-from activity import stuck_alerts, tasks
-from activity.models import Mailed
+from accounts.models import AdAllowance, MoreAdsAsk
+from activity import health, stuck_alerts, tasks
+from activity.models import Mailed, Row
+from agents import loop
+from agents import tasks as agent_tasks
 from chat import messages
 from chat.models import Message, Session
-from jobs import notices
+from gateway import gateway
+from gateway.anthropic_adapter import AnthropicProvider
+from gateway.types import (
+    ModelRequestFailed,
+    RefusedForMoney,
+    Said,
+    TurnHandoff,
+    TurnRequest,
+)
+from jobs import firecrawl, notices
 from jobs.models import Job, PlanCard, ProducedItem, Product, ProductPhoto
 
 pytestmark = pytest.mark.django_db
@@ -63,7 +87,7 @@ def chat(owner: User | None = None, name: str = "Mug") -> Session:
     return session
 
 
-def say(session: Session, role: str, text: str, minutes: float, **more: Any) -> Message:
+def say(session: Session, role: Message.Role, text: str, minutes: float, **more: Any) -> Message:
     message = messages.add(session, role=role, text=text, **more)
     Message.objects.filter(pk=message.pk).update(created_at=at(minutes))
     message.refresh_from_db()
@@ -266,7 +290,10 @@ def picked(session: Session, minutes: float, count: int = 1) -> list[Job]:
     first = Job.objects.filter(session=session).count() + 1
     return [
         Job.objects.create(
-            session=session, number=number, product=product, chosen_plan=IDEA,
+            session=session,
+            number=number,
+            product=product,
+            chosen_plan=IDEA,
             picked_at=at(minutes),
         )
         for number in range(first, first + count)
@@ -318,7 +345,10 @@ def test_the_page_panel_still_wanted_after_10_minutes_mails_once() -> None:
     shipped()
     session = chat()
     say(
-        session, Message.Role.NOTICE, "I couldn't read your page. Paste it here.", 0,
+        session,
+        Message.Role.NOTICE,
+        "I couldn't read your page. Paste it here.",
+        0,
         wants_pasted_page=True,
     )
 
@@ -355,3 +385,378 @@ def test_a_read_page_without_a_product_photo_mails_after_10_minutes() -> None:
     Product.objects.filter(session=fixed).update(page_text="A mug.")
     ProductPhoto.objects.create(product=fixed.product, source_url="https://x/1.jpg", position=1)
     assert run(30) == []
+
+
+# A4: our paid account out of money.
+
+
+def claude_says(status: int, body: dict[str, Any]) -> Callable[[httpx2.Request], httpx2.Response]:
+    return lambda sent: httpx2.Response(status, json=body)
+
+
+def refused(message: str, **details: str) -> dict[str, Any]:
+    error: dict[str, Any] = {"type": "invalid_request_error", "message": message}
+    if details:
+        error["details"] = details
+    return {"type": "error", "error": error}
+
+
+CLAUDE_MONEY = [
+    refused(
+        "Your credit balance is too low to access the Anthropic API. Please go to Plans & "
+        "Billing to upgrade or purchase credits."
+    ),
+    refused(
+        "You have reached your specified API usage limits. You will regain access on "
+        "2027-01-01 at 00:00 UTC.",
+        error_code="enforced_spend_limit_reached",
+    ),
+    refused("You have reached your specified workspace API usage limits."),
+    refused("You have reached your API usage limits."),
+    refused("Over budget.", error_code="enforced_spend_limit_reached"),
+]
+
+
+def claude_answering(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, body: dict[str, Any]
+) -> httpx2.Client:
+    settings.CLAUDE_API_KEY = "test-key"
+    settings.CLAUDE_BEDROCK_API_KEY = ""
+    transport = httpx2.Client(transport=httpx2.MockTransport(claude_says(400, body)))
+    sdk = anthropic.Anthropic
+    monkeypatch.setattr(
+        anthropic, "Anthropic", lambda **options: sdk(http_client=transport, **options)
+    )
+    return transport
+
+
+def turn() -> TurnRequest:
+    return TurnRequest(
+        "produce",
+        "claude-opus-5-5",
+        "Make the ad.",
+        TurnHandoff(conversation=[Said(by="user", text="Hi")], tools=[]),
+        (),
+    )
+
+
+@pytest.mark.parametrize("body", CLAUDE_MONEY)
+def test_claudes_money_answers_are_refused_for_money_in_turns_and_summaries(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, body: dict[str, Any]
+) -> None:
+    with claude_answering(monkeypatch, settings, body):
+        with pytest.raises(RefusedForMoney) as in_turn:
+            AnthropicProvider().take_turn(turn())
+        with pytest.raises(RefusedForMoney) as in_summary:
+            AnthropicProvider().summarize(turn(), "Summarize")
+
+    assert in_turn.value.service == in_summary.value.service == "Claude"
+
+
+def test_another_400_from_claude_still_fails_the_request(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    with claude_answering(monkeypatch, settings, refused("messages: field required")):
+        with pytest.raises(ModelRequestFailed):
+            AnthropicProvider().take_turn(turn())
+
+
+def test_a_producer_refused_for_money_says_why_and_the_shop_sees_the_usual_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = chat()
+
+    def out_of_money(*_: object) -> None:
+        raise RefusedForMoney("Your credit balance is too low", service="Claude")
+
+    monkeypatch.setattr(agent_tasks, "_work_until_it_stops", out_of_money)
+    Session.objects.filter(pk=session.pk).update(producer_running=True)
+    agent_tasks.run_producer(str(session.pk))
+
+    warnings = Product.objects.get(session=session).warnings
+    assert [w["text"] for w in warnings if w["kind"] == notices.PRODUCER_GAVE_UP.name] == [
+        "The producer stopped: our Claude account refused for money "
+        "(Your credit balance is too low)."
+    ]
+    assert session.messages.get(role=Message.Role.NOTICE).text == loop.STOPPED
+
+
+def money(
+    service: str,
+    session: Session | None = None,
+    provider: str = "",
+    capture: Any = None,
+) -> list[mail.EmailMessage]:
+    before = len(mail.outbox)
+    with capture(execute=True):
+        gateway._say_out_of_money(
+            None,
+            session,
+            service,
+            RefusedForMoney(f"{service} said no", service=service),
+            provider,
+        )
+    return list(mail.outbox[before:])
+
+
+def test_out_of_money_mails_once_a_pacific_day_per_account(
+    django_capture_on_commit_callbacks: Any,
+) -> None:
+    session = chat(User.objects.get(username="owner@example.com"))  # Staff chats count.
+
+    sent = money("Claude", session, capture=django_capture_on_commit_callbacks)
+    assert subjects(sent) == ["Out of money: Claude"]
+    body = sent[0].body
+    assert "Claude said: Claude said no" in body
+    assert "Every chat that needs Claude stops until it is topped up." in body
+    assert f"https://app.example.com/chats/{session.pk}" in body
+
+    assert money("Claude", capture=django_capture_on_commit_callbacks) == []
+    assert subjects(money("fal", capture=django_capture_on_commit_callbacks)) == [
+        "Out of money: fal"
+    ]
+    # The next Pacific day's key is a new one: shown by moving today's out of the way.
+    Mailed.objects.filter(kind=stuck_alerts.OUT_OF_MONEY).update(key=Concat("key", Value("-x")))
+    assert subjects(money("Claude", capture=django_capture_on_commit_callbacks)) == [
+        "Out of money: Claude"
+    ]
+
+
+def test_azure_openai_and_openai_are_named_apart(django_capture_on_commit_callbacks: Any) -> None:
+    on_azure = money(
+        "OpenAI", provider=gateway.AZURE_TEXT, capture=django_capture_on_commit_callbacks
+    )
+    on_openai = money("OpenAI", provider="openai", capture=django_capture_on_commit_callbacks)
+
+    assert subjects(on_azure) == ["Out of money: Azure OpenAI"]
+    assert subjects(on_openai) == ["Out of money: OpenAI"]
+
+
+def test_a_firecrawl_402_alerts_and_the_page_read_still_fails(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, django_capture_on_commit_callbacks: Any
+) -> None:
+    settings.FIRECRAWL_API_KEY = "test-key"
+    monkeypatch.setattr(
+        "jobs.firecrawl.httpx.post",
+        lambda *_, **__: httpx.Response(
+            402,
+            json={"error": "Insufficient credits to perform this request."},
+            request=httpx.Request("POST", "https://api.firecrawl.dev/v2/scrape"),
+        ),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(firecrawl.FirecrawlFailed):
+            firecrawl.scrape({"url": "https://shop.example.com/mug"})
+
+    assert subjects(mail.outbox) == ["Out of money: Firecrawl"]
+    assert "Insufficient credits" in mail.outbox[0].body
+
+
+# A6: a click, send or video failed.
+
+
+def failed(user: User, minutes: float, *, status: int = 500, **more: Any) -> Row:
+    kind = more.pop("kind", Row.Kind.FAILED_CALL)
+    details = (
+        {"method": "POST", "path": "/api/sessions/x/messages/", "status": status, "said": "Boom"}
+        if kind == Row.Kind.FAILED_CALL
+        else {"video": "/media/ads/ad1.mp4", "error": 4}
+    )
+    return Row.objects.create(user=user, kind=kind, at=at(minutes), details=details | more)
+
+
+def test_a_failed_send_mails_at_once_then_at_most_hourly_listing_the_rest() -> None:
+    shipped()
+    ring = shop()
+    failed(ring, 0)
+
+    sent = run(1)
+    assert subjects(sent) == ["Stuck: shop@example.com, something failed in the app"]
+    assert "Dec 16, 1:00 AM PT: The app answered 500 to" in sent[0].body
+    assert "“Boom”" in sent[0].body
+    assert f"https://app.example.com/activity/{ring.pk}" in sent[0].body
+
+    failed(ring, 10)
+    failed(ring, 20)
+    failed(ring, 30, kind=Row.Kind.VIDEO_FAILED)
+    assert run(31) == []
+    assert run(60) == []
+    later = run(61)
+    assert len(later) == 1
+    assert later[0].body.count("Dec 16,") == 3
+    assert "A video wouldn't load" in later[0].body
+    assert run(200) == []
+
+
+def test_no_answer_signed_out_and_ad_limit_refusals_never_mail() -> None:
+    shipped()
+    ring = shop()
+    failed(ring, 0, status=0)
+    failed(ring, 0, status=401)
+    failed(ring, 0, status=403, code="ad_limit")
+    failed(ring, 0, status=403, code="account_paused")
+    staff = User.objects.get(username="owner@example.com")
+    failed(staff, 0)
+
+    assert run(5) == []
+
+
+# A7: the out-of-ads box seen.
+
+
+def saw_stop(user: User, minutes: float) -> Row:
+    return Row.objects.create(user=user, kind=Row.Kind.OUT_OF_ADS_SHOWN, at=at(minutes))
+
+
+def test_the_out_of_ads_box_mails_once_per_allowance() -> None:
+    shipped()
+    ring = shop()
+    saw_stop(ring, 0)
+    saw_stop(ring, 1)  # The page reloaded.
+
+    sent = run(2)
+    assert subjects(sent) == ["Stuck: shop@example.com, out of ads"]
+    assert "Ads started: 0 of 3 allowed, on free ads." in sent[0].body
+    assert "https://app.example.com/people" in sent[0].body
+    assert run(3) == []
+
+    AdAllowance.objects.create(user=ring, added=2)
+    saw_stop(ring, 30)
+    assert subjects(run(31)) == ["Stuck: shop@example.com, out of ads"]
+
+
+def test_no_out_of_ads_mail_with_an_open_ask_or_for_staff() -> None:
+    shipped()
+    ring = shop()
+    MoreAdsAsk.objects.create(user=ring)
+    saw_stop(ring, 0)
+    saw_stop(User.objects.get(username="owner@example.com"), 0)
+
+    assert run(2) == []
+
+
+# A8: a sign-up email couldn't be sent.
+
+
+def test_a_sign_up_email_that_cant_go_mails_staff_once_a_day(
+    monkeypatch: pytest.MonkeyPatch, django_capture_on_commit_callbacks: Any
+) -> None:
+    cache.clear()
+    user = shop("new@example.com")
+
+    def fails_once() -> None:
+        def refuse(*_: object, **__: object) -> None:
+            raise ConnectionError("mail server down")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(emails, "send_mail", refuse)
+            with django_capture_on_commit_callbacks() as callbacks:
+                with pytest.raises(emails.CouldNotSend):
+                    emails.send_reset_email("https://app.example.com", user)
+        for callback in callbacks:  # The staff email goes once the mail server works again.
+            callback()
+        cache.clear()
+
+    fails_once()
+    assert subjects(mail.outbox) == ["Stuck: a sign-up email couldn't be sent"]
+    body = mail.outbox[0].body
+    assert "A password reset email to new@example.com couldn't be sent" in body
+    assert "the mail server failed: mail server down" in body
+
+    fails_once()
+    assert len(mail.outbox) == 1
+
+
+def test_the_daily_limit_spent_names_the_reason(django_capture_on_commit_callbacks: Any) -> None:
+    cache.clear()
+    day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
+    cache.set(day, emails.DAILY_LIMIT)
+    user = shop("forgot@example.com")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(emails.CouldNotSend):
+            emails.send_reset_email("https://app.example.com", user)
+
+    assert subjects(mail.outbox) == ["Stuck: a sign-up email couldn't be sent"]
+    assert "A password reset email to forgot@example.com" in mail.outbox[0].body
+    assert "today's limit of 90 emails is spent" in mail.outbox[0].body
+    cache.clear()
+
+
+# A9: the health page.
+
+
+@pytest.fixture
+def roomy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "activity.health.shutil.disk_usage", lambda _: SimpleNamespace(total=100, used=50, free=50)
+    )
+
+
+def test_the_health_page_is_ok_without_signing_in(client: Client, roomy_disk: None) -> None:
+    cache.clear()
+    health.checked_in()
+
+    answer = client.get("/api/health/")
+
+    assert answer.status_code == 200
+    assert answer.content == b"OK"
+    assert "no-store" in answer["Cache-Control"]
+
+
+def test_the_health_page_names_each_failed_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache.clear()
+    now = timezone.now()
+    health.checked_in(now - timedelta(minutes=7))
+    monkeypatch.setattr(
+        "activity.health.shutil.disk_usage", lambda _: SimpleNamespace(total=100, used=91, free=9)
+    )
+    cache.set(emails.LAST_SENT, (now - timedelta(minutes=30)).isoformat())
+    cache.set(emails.LAST_FAILED, (now - timedelta(minutes=12)).isoformat())
+
+    assert health.problems(now) == [
+        "worker: last check-in 7 minutes ago",
+        "disk: 9% free",
+        "email: the last send failed 12 minutes ago",
+    ]
+    cache.clear()
+
+
+def test_the_health_page_allows_a_fresh_start_and_a_mended_mail_server(roomy_disk: None) -> None:
+    cache.clear()
+    now = timezone.now()
+    assert health.problems(now, started=time.monotonic()) == []
+    assert health.problems(now, started=time.monotonic() - 400) == ["worker: no check-in yet"]
+
+    health.checked_in(now)
+    cache.set(emails.LAST_FAILED, (now - timedelta(minutes=12)).isoformat())
+    cache.set(emails.LAST_SENT, (now - timedelta(minutes=2)).isoformat())
+    assert health.problems(now) == []
+    cache.set(emails.LAST_SENT, (now - timedelta(minutes=70)).isoformat())
+    cache.set(emails.LAST_FAILED, (now - timedelta(minutes=61)).isoformat())
+    assert health.problems(now) == []
+    cache.clear()
+
+
+def test_the_minute_check_in_refreshes_the_worker_time(roomy_disk: None) -> None:
+    cache.clear()
+    tasks.check_in()
+    assert health.problems() == []
+    cache.clear()
+
+
+def test_a_failed_staff_email_counts_as_the_last_send_failing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cache.clear()
+
+    def refuse(*_: object, **__: object) -> None:
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(emails, "send_mail", refuse)
+    emails.send_to_staff(subject="s", lines=["l"])
+
+    assert cache.get(emails.LAST_FAILED) is not None
+    assert cache.get(emails.LAST_SENT) is None
+    cache.clear()

@@ -18,6 +18,9 @@ A staff account's private text on one session, for faults to fix later. Shop own
 **Activity**:
 Everything one account did in the app, as rows with a time: what the app already saves (messages, ads, cards) and, from spec #1766 on, visits, clicks, plays, downloads, offer views, sign-ins and link opens. Staff and `machine` are never recorded. Only staff read it.
 
+**Stuck alert**:
+One email to staff when a shop owner gets stuck and can't go on alone: the agent stopped, no answer, picked ads very late, the page or product photo not fixed, a failed click or video, the out-of-ads box, our paid account out of money, or a sign-up email that couldn't go (spec #1830). One email per incident, at most 20 a Pacific day. The app being down is told by an outside checker opening the health page instead.
+
 **Visit**:
 One unbroken stretch of the app's page being on the person's screen (tab visible). Hiding the tab, closing it or locking the phone ends it; coming back starts a new one.
 

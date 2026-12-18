@@ -227,6 +227,20 @@ def test_over_long_strings_are_cut() -> None:
     assert click_row.details["name"] == "n" * 80
 
 
+def test_a_refusals_code_a_failed_video_and_the_out_of_ads_box_are_kept() -> None:
+    failed = {"kind": "failed_call", "ago_ms": 0, "method": "POST", "status": 403}
+    video = {"kind": "video_failed", "ago_ms": 0, "video": "/media/ads/ad1.mp4", "error": 4}
+
+    ping(
+        signed_in_client(),
+        rows=[{**failed, "code": "ad_limit"}, video, {"kind": "out_of_ads_shown", "ago_ms": 0}],
+    )
+
+    assert Row.objects.get(kind="failed_call").details["code"] == "ad_limit"
+    assert Row.objects.get(kind="video_failed").details["error"] == 4
+    assert Row.objects.filter(kind="out_of_ads_shown").count() == 1
+
+
 def test_unknown_kinds_and_kinds_only_the_server_records_are_skipped() -> None:
     rows = [{"kind": "hovered", "ago_ms": 0}, {"kind": "signed_in", "ago_ms": 0}]
 

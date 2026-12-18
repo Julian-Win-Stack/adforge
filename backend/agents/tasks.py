@@ -27,6 +27,7 @@ from gateway.types import (
     ChatTooLong,
     ClipFailed,
     Image,
+    RefusedForMoney,
     Shown,
     UnusableReply,
 )
@@ -142,6 +143,8 @@ def run_producer(session_id: str) -> None:
         why = f"its AI model's answer couldn't be used ({error})"
     except OutsideServiceDown as error:
         why = f"the AI service stayed down after several tries ({error})"
+    except RefusedForMoney as error:
+        why = f"our {error.service or 'AI'} account refused for money ({error})"
     except Exception as error:
         logger.exception("The producer stopped in session %s", session_id)
         why = f"an unexpected error happened ({type(error).__name__}: {error})"

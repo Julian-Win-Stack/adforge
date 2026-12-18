@@ -71,6 +71,10 @@ class Row(models.Model):
         SHARED_PLAY = "shared_play"
         SHARED_DOWNLOAD = "shared_download"
         LINK_OPENED = "link_opened"
+        # Stuck alerts (spec #1830): one of our videos failed to load in the shop's browser,
+        # and the out-of-ads stop box came on the shop's screen.
+        VIDEO_FAILED = "video_failed"
+        OUT_OF_ADS_SHOWN = "out_of_ads_shown"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

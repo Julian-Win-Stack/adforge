@@ -298,6 +298,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "activity.tasks.mail_staff_about_shops",
         "schedule": 60.0,
     },
+    # The worker's check-in for the health page (spec #1830 A9, activity/health.py).
+    "health-check-in": {
+        "task": "activity.tasks.check_in",
+        "schedule": 60.0,
+    },
     # The stuck alerts (spec #1830): the agent stopped, no answer, ads late, and the rest.
     "mail-staff-when-shops-get-stuck": {
         "task": "activity.tasks.mail_staff_when_shops_get_stuck",

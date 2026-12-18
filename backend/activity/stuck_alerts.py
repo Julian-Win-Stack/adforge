@@ -12,17 +12,17 @@ could not go (A8, `mail_not_sent`) are sent where they happen. The app being dow
 health page's (activity/health.py), which an outside checker opens."""
 
 import logging
-import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from accounts.emails import send_to_staff
@@ -160,7 +160,7 @@ class Incident:
     """One stuck incident the minute check found due: whose, which, since when, and how to
     write its email (only called when it is mailed)."""
 
-    user: User
+    user: User | None
     kind: str
     key: str
     began: datetime
@@ -254,7 +254,7 @@ def chat_lines(session: Session, what: list[str]) -> list[str]:
         for role in (Message.Role.USER, Message.Role.AGENT)
     }
 
-    def last(role: str, who: str) -> str:
+    def last(role: Message.Role, who: str) -> str:
         found = said[role]
         if found is None:
             return f"{who} last said: (none)"
@@ -289,7 +289,7 @@ def _stopped(now: datetime) -> list[Incident]:
         began = stops[0][0]
         found.append(
             Incident(
-                session.owner,  # type: ignore[arg-type]
+                session.owner,
                 STOPPED,
                 f"{session.pk}:{began:%Y%m%dT%H%M%S}",
                 began,
@@ -330,9 +330,7 @@ def _no_answer(now: datetime) -> list[Incident]:
     found: list[Incident] = []
     for session in _shop_chats(now).filter(paused_at=None):
         message = (
-            session.messages.filter(
-                role=Message.Role.USER, pasted_page=False, created_at__lte=now
-            )
+            session.messages.filter(role=Message.Role.USER, pasted_page=False, created_at__lte=now)
             .order_by("-seq")
             .first()
         )
@@ -346,7 +344,7 @@ def _no_answer(now: datetime) -> list[Incident]:
             continue
         found.append(
             Incident(
-                session.owner,  # type: ignore[arg-type]
+                session.owner,
                 NO_ANSWER,
                 str(message.pk),
                 message.created_at,
@@ -407,7 +405,7 @@ def _late(now: datetime) -> list[Incident]:
             continue
         found.append(
             Incident(
-                session.owner,  # type: ignore[arg-type]
+                session.owner,
                 LATE,
                 f"{session.pk}:{round_.since:%Y%m%dT%H%M%S}",
                 round_.since,
@@ -480,7 +478,7 @@ def _page_incident(
         )
 
     return Incident(
-        session.owner,  # type: ignore[arg-type]
+        session.owner,
         PAGE,
         f"{session.pk}:{which}:{began:%Y%m%dT%H%M%S}",
         began,
@@ -488,5 +486,195 @@ def _page_incident(
     )
 
 
-_FINDERS: list[Callable[[datetime], list[Incident]]] = [_stopped, _no_answer, _late, _page]
+def out_of_money(service: str, words: str, session: Session | None = None) -> None:
+    """A4: our `service` account refused a call for money. Emails staff once a Pacific day per
+    account, any chat or none, after the caller's transaction commits."""
+    now = timezone.now()
+    key = f"{service}:{pacific_day(now)}"
+    if handled(None, OUT_OF_MONEY, key):
+        return
+    lines = [
+        f"Our {service} account refused a call for money at {pacific(now)}.",
+        f"{service} said: {cut(words)}",
+        f"Every chat that needs {service} stops until it is topped up.",
+    ]
+    owner = session.owner if session is not None else None
+    if session is not None and owner is not None:
+        base = settings.PUBLIC_APP_URL.rstrip("/")
+        lines += [
+            f"First seen in: {session.name or 'New chat'} ({owner.email or owner.username})",
+            f"The chat: {base}/chats/{session.pk}",
+        ]
+    lines.append("Later refusals today are not emailed.")
+    transaction.on_commit(
+        partial(
+            send, None, OUT_OF_MONEY, key, subject=f"Out of money: {service}", lines=lines, now=now
+        ),
+        robust=True,
+    )
 
+
+_WHICH_MAIL = {"confirm": "sign-up confirm", "reset": "password reset"}
+
+
+def mail_not_sent(which: str, to: str, why: str) -> None:
+    """A8: a sign-up confirm or password reset email couldn't be sent (accounts/emails.py).
+    Emails staff once a Pacific day, after the caller's transaction commits. If the mail
+    server itself fails this fails too; the health page covers that."""
+    now = timezone.now()
+    key = f"mail:{pacific_day(now)}"
+    if handled(None, MAIL, key):
+        return
+    what = _WHICH_MAIL.get(which, which)
+    lines = [
+        f"A {what} email to {to} couldn't be sent at {pacific(now)}.",
+        f"Why: {cut(why)}",
+        "They may not be able to get in. Later failures today are not emailed.",
+    ]
+    transaction.on_commit(
+        partial(
+            send,
+            None,
+            MAIL,
+            key,
+            subject="Stuck: a sign-up email couldn't be sent",
+            lines=lines,
+            now=now,
+        ),
+        robust=True,
+    )
+
+
+# Failed calls that never reach staff: no answer at all (mostly a sleeping tablet with the
+# page hidden), signed out, and the ad limit's refusals (A7 and ad_limit.mail_staff tell those).
+_QUIET_STATUSES = {0, 401}
+_QUIET_CODES = {"ad_limit", "account_paused"}
+
+
+def _failed(now: datetime) -> list[Incident]:
+    """A6: a shop's click or send failed, or one of our videos wouldn't load. The first at
+    once, then at most one email per shop each FAILED_EVERY, listing every failure since the
+    last one."""
+    rows = (
+        Row.objects.filter(
+            user__in=timeline.shops(),
+            kind__in=[Row.Kind.FAILED_CALL, Row.Kind.VIDEO_FAILED],
+            at__lte=now,
+            at__gt=now - LOOK_BACK,
+        )
+        .select_related("user", "session")
+        .order_by("at", "pk")
+    )
+    by_shop: dict[int, list[Row]] = {}
+    for row in rows:
+        said = row.details
+        if row.kind == Row.Kind.FAILED_CALL and (
+            said.get("status") in _QUIET_STATUSES or said.get("code") in _QUIET_CODES
+        ):
+            continue
+        by_shop.setdefault(row.user_id, []).append(row)  # type: ignore[arg-type]
+    found: list[Incident] = []
+    for listed in by_shop.values():
+        user = listed[0].user
+        assert user is not None
+        last = Mailed.objects.filter(user=user, kind=FAILED).order_by("-at").first()
+        if last is not None:
+            if last.at > now - FAILED_EVERY:
+                continue
+            after = _at({"at": last.key})
+            listed = [row for row in listed if after is None or row.at > after]
+        if not listed:
+            continue
+        found.append(
+            Incident(
+                user, FAILED, listed[-1].at.isoformat(), listed[0].at, _failed_email(user, listed)
+            )
+        )
+    return found
+
+
+def _failed_email(user: User, rows: list[Row]) -> Callable[[], tuple[str, list[str]]]:
+    def write() -> tuple[str, list[str]]:
+        base = settings.PUBLIC_APP_URL.rstrip("/")
+        email = user.email or user.username
+        lines = [f"{email} hit {len(rows)} failure{'s' if len(rows) != 1 else ''} in the app:"]
+        for row in rows:
+            line = f"{pacific(row.at)}: {cut(timeline.row_words(row), 400)}"
+            if row.session is not None:
+                line += f" (chat {row.session.name or 'New chat'}: {base}/chats/{row.session_id})"
+            lines.append(line)
+        lines.append(f"Their activity: {base}/activity/{user.pk}")
+        return f"Stuck: {email}, something failed in the app", lines
+
+    return write
+
+
+def _out_of_ads(now: datetime) -> list[Incident]:
+    """A7: a shop's page showed the out-of-ads stop box. Once per shop per allowance (the ads
+    it was allowed then), not while it has an open ask for more ads or is paused for money:
+    those email staff already."""
+    from accounts import ad_limit
+    from accounts.models import MoreAdsAsk
+
+    shown = (
+        Row.objects.filter(
+            user__in=timeline.shops(),
+            kind=Row.Kind.OUT_OF_ADS_SHOWN,
+            at__lte=now,
+            at__gt=now - LOOK_BACK,
+        )
+        .select_related("user", "session")
+        .order_by("at", "pk")
+    )
+    first: dict[int, Row] = {}
+    for row in shown:
+        first.setdefault(row.user_id, row)  # type: ignore[arg-type]
+    found: list[Incident] = []
+    for row in first.values():
+        user = row.user
+        assert user is not None
+        if MoreAdsAsk.objects.filter(user=user, answered_at=None).exists():
+            continue
+        if ad_limit.paused(user):
+            continue
+        allowed = ad_limit.allowed(user)
+        found.append(
+            Incident(user, OUT_OF_ADS, str(allowed), row.at, _out_of_ads_email(user, row, allowed))
+        )
+    return found
+
+
+def _out_of_ads_email(user: User, row: Row, allowed: int) -> Callable[[], tuple[str, list[str]]]:
+    def write() -> tuple[str, list[str]]:
+        from accounts import ad_limit, founding_offer
+
+        base = settings.PUBLIC_APP_URL.rstrip("/")
+        email = user.email or user.username
+        month = founding_offer.month(user)
+        plan = (
+            "on free ads" if month is None else f"on a month of the founding offer ({month.kind})"
+        )
+        what = [
+            f"{email} saw the out-of-ads box at {pacific(row.at)} and didn't ask for more.",
+            f"Ads started: {ad_limit.ads_started(user)} of {allowed} allowed, {plan}.",
+            f"Spent: ${ad_limit.spent(user):.2f}",
+            f"Add ads on People: {base}/people",
+        ]
+        session = row.session
+        if session is not None and session.owner_id == user.pk and session.deleted_at is None:
+            lines = chat_lines(session, what)
+        else:
+            lines = [*what, f"Their activity: {base}/activity/{user.pk}"]
+        return f"Stuck: {email}, out of ads", lines
+
+    return write
+
+
+_FINDERS: list[Callable[[datetime], list[Incident]]] = [
+    _stopped,
+    _no_answer,
+    _late,
+    _page,
+    _failed,
+    _out_of_ads,
+]

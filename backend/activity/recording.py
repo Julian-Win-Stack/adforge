@@ -48,6 +48,8 @@ _FROM_THE_APP = {
     Row.Kind.FAILED_CALL,
     Row.Kind.PLAY,
     Row.Kind.OFFER_SEEN,
+    Row.Kind.VIDEO_FAILED,
+    Row.Kind.OUT_OF_ADS_SHOWN,
 }
 # What a shared video's page may report, and the kind each is stored as.
 _FROM_A_SHARED_PAGE = {"play": Row.Kind.SHARED_PLAY, "click": Row.Kind.SHARED_DOWNLOAD}
@@ -251,7 +253,16 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 "path": _text(raw.get("path"), ADDRESS_LIMIT).split("?", 1)[0],
                 "status": int(status) if status is not None else 0,
                 "said": _text(raw.get("said"), SAID_LIMIT),
+                "code": _text(raw.get("code"), WORD_LIMIT),
             }
+        case "video_failed":
+            error = _number(raw.get("error"))
+            details |= {
+                "video": _text(raw.get("video"), ADDRESS_LIMIT),
+                "error": int(error) if error is not None else None,
+            }
+        case "out_of_ads_shown":
+            pass
         case "play":
             play = _text(raw.get("play"), ID_LIMIT)
             if not play:

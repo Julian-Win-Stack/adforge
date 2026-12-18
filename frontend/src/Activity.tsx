@@ -571,7 +571,8 @@ function TimelineRow({
   const gap = row.gap;
   const longGap = gap !== null && gap.seconds >= GAP_LINE_SECONDS;
   const replay = row.kind === "visit_started" ? row.details.replay : undefined;
-  const warn = row.kind === "failed_call" || row.kind === "problem_shown";
+  const warn =
+    row.kind === "failed_call" || row.kind === "video_failed" || row.kind === "problem_shown";
   const session = row.session;
 
   function openChat(event: MouseEvent<HTMLAnchorElement>, id: string) {

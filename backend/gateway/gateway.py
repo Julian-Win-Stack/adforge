@@ -1566,13 +1566,25 @@ def _say_pictures_moved_to_azure(
 
 
 def _say_out_of_money(
-    job: Job | None, session: Session | None, service: str, refused: RefusedForMoney
+    job: Job | None,
+    session: Session | None,
+    service: str,
+    refused: RefusedForMoney,
+    provider: str = "",
 ) -> None:
     """Record for the developer, once per ad and service, that `service` refused a call
-    because our account there is out of money, and say it in the server log."""
+    because our account there is out of money, say it in the server log, and email staff
+    (activity/stuck_alerts.py, at most once a Pacific day per account). OpenAI's refusal on
+    our Azure copy (`provider` AZURE_TEXT) is named Azure OpenAI."""
+    from activity import stuck_alerts
     from jobs.notices import post_out_of_money, product_for
 
+    if service == "OpenAI" and provider == AZURE_TEXT:
+        service = "Azure OpenAI"
     logger.warning("%s refused a call for money: %s", service, refused)
+    if session is None and job is not None:
+        session = job.session
+    stuck_alerts.out_of_money(service, str(refused), session)
     told = job if job is not None else product_for(session) if session else None
     if told is not None:
         post_out_of_money(told, service)
@@ -2318,7 +2330,7 @@ def _recorded[Result](
                 _send_to_trace(traced, failed_call)
                 # A picture refused for money has its own notice, and may move to Azure.
                 if isinstance(error, RefusedForMoney) and error.service:
-                    _say_out_of_money(job, session, error.service, error)
+                    _say_out_of_money(job, session, error.service, error, provider)
                 tell_observers(failed_call)
                 raise
             # A worker can stop as soon as the paid answer is visible for replay. Save

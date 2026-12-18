@@ -765,6 +765,11 @@ def _recorded_lines(user: User, visits: list[Visit]) -> list[_Line]:
     return lines
 
 
+def row_words(row: Row) -> str:
+    """What a recorded row says happened, as the Activity page words it."""
+    return _recorded_label(row)[0]
+
+
 def _recorded_label(row: Row) -> tuple[str, str | None]:
     """The sentence a recorded row reads as, and the control's name or what was said."""
     said = row.details
@@ -795,6 +800,10 @@ def _recorded_label(row: Row) -> tuple[str, str | None]:
             return f"Played {_recorded_video(said)} to {_played(said)}", None
         case Row.Kind.DOWNLOAD:
             return f"Downloaded {_recorded_video(said)}", name or None
+        case Row.Kind.VIDEO_FAILED:
+            return f"{_recorded_video(said).capitalize()} wouldn't load", None
+        case Row.Kind.OUT_OF_ADS_SHOWN:
+            return "Saw the out-of-ads box", None
         case Row.Kind.OFFER_SEEN:
             where = {"stop": " in the out-of-ads stop", "meter": " in the usage meter"}.get(
                 str(said.get("where")), ""
