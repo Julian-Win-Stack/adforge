@@ -62,10 +62,12 @@ _OLD_RECOVERY_INSTRUCTION = (
     " Give this scene one different idea through pass_note, owner_asked false; "
     "after its one extra run, finish with the clip or the automatic talking recovery."
 )
+CUSTOMER_VIDEO_WORDS_HEADING = "What people say in videos from customer sections:"
 _SALE_FACT_SECTION = re.compile(
     r"(\nRating:\n[^\n]*)\nSale price ends:\n.*?"
     r"(?=\n(?:Shop logo:|Reviews \(buyers' words,|The page's videos are still being watched\."
     r"|Moments in the product videos:|What the shop says in its product videos:"
+    rf"|{re.escape(CUSTOMER_VIDEO_WORDS_HEADING)}"
     r"|The product library is shown on sheets\.|No library pictures at or after number "
     r"|Library pictures that couldn't be loaded:|There are \d+ more library pictures\.)|\Z)",
     re.DOTALL,

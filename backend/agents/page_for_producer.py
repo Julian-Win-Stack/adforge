@@ -7,12 +7,13 @@ from gateway.types import Happened, Image, ToolUse
 from jobs import library_sheets, page, selling_facts
 from jobs.library import LookFrame, library_of
 from jobs.library_items import library_line
-from jobs.models import Job, Product
+from jobs.models import Job, Product, ProductVideo
 from jobs.watcher import MUSIC_ONLY
 
 from . import picture_budget
 from .loop import ToolResult
 from .models import SystemNote
+from .producer_history import CUSTOMER_VIDEO_WORDS_HEADING
 
 # How the page begins in a tool's answer, after what the tool itself says.
 PAGE_HEADING = "What the page says (its words, prices, sale and product options):"
@@ -155,14 +156,17 @@ def _video_words(job: Job, *, positions: set[int] | None = None) -> list[str]:
     videos = job.product.videos.exclude(transcript__in=("", MUSIC_ONLY))
     if positions is not None:
         videos = videos.filter(position__in=positions)
-    said = [
-        f"Video {position}: {transcript}"
-        for position, transcript in videos.order_by("position").values_list(
-            "position", "transcript"
-        )
-    ]
-    if said:
-        parts += ["What the shop says in its product videos:", *said]
+    shop_words = []
+    customer_words = []
+    for position, transcript, place in videos.order_by("position").values_list(
+        "position", "transcript", "place"
+    ):
+        words = customer_words if place == ProductVideo.Place.CUSTOMER else shop_words
+        words.append(f"Video {position}: {transcript}")
+    if shop_words:
+        parts += ["What the shop says in its product videos:", *shop_words]
+    if customer_words:
+        parts += [CUSTOMER_VIDEO_WORDS_HEADING, *customer_words]
     return parts
 
 
