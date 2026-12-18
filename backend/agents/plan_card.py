@@ -139,6 +139,15 @@ class Shot(BaseModel):
         "for the first one. Two shots of the same thing from the same view read as one shot "
         "filmed twice."
     )
+    starts_from_photo: str = Field(
+        description="The library number of the real picture this shot starts from: the "
+        "picture kept as the shot, or kept with the scene drawn around it. Write none when the "
+        "shot starts from no real picture."
+    )
+    no_photo_because: str = Field(
+        description="Only when starts_from_photo is none: why no real picture starts this "
+        "shot. For a shot that does not show the product, write no product."
+    )
     spoken_words: int = Field(
         description="How many words are said over this shot. 0 when no one speaks."
     )
@@ -157,6 +166,41 @@ class Shot(BaseModel):
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",
     )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _resume_older_shot(
+        cls, value: Any, validate: ModelWrapValidatorHandler[Self], info: ValidationInfo
+    ) -> Self:
+        # A call saved before spec #1806 piece 16 has no photo boxes: it still runs.
+        if info.context and info.context.get("restarted") and isinstance(value, dict):
+            missing = {box: "" for box in _SHOT_PHOTO_BOXES if box not in value}
+            shot = validate(value | missing)
+            shot.model_fields_set.difference_update(missing)
+            return shot
+        return validate(value)
+
+
+_SHOT_PHOTO_BOXES = ("starts_from_photo", "no_photo_because")
+_NO_PHOTO = "none"
+
+
+def _photo_number(written: str) -> int | None:
+    words = written.strip().removeprefix("picture").strip()
+    return int(words) if words.isdecimal() else None
+
+
+def _not_real_lines(job: Job | None, ideas: Sequence[tuple[int, Any]]) -> list[str]:
+    """One fact line per shot whose starts_from_photo names no real picture. Never refuses."""
+    if job is None:
+        return []
+    real = {item.number for item in real_pictures.real_pictures(job)}
+    return [
+        f"Idea {number}, shot {shot_number}: picture {photo} is not a real picture of this product."
+        for number, idea in ideas
+        for shot_number, shot in enumerate(getattr(idea, "shots", []), start=1)
+        if (photo := _photo_number(shot.starts_from_photo)) is not None and photo not in real
+    ]
 
 
 OWNER_LENGTH = pace.OWNER_LENGTH
@@ -413,6 +457,8 @@ class ShowPlanCard(Tool):
         result = _CARD_SHOWN
         if changed:
             result += f" Code changed: {'; '.join(changed)}."
+        if facts := _not_real_lines(job, list(enumerate(card_tool.ideas, start=1))):
+            result += "\n" + "\n".join(facts)
         with transaction.atomic():
             session = Session.objects.select_for_update().get(pk=call.session_id)
             call = ToolCall.objects.select_for_update().get(pk=call.pk)
@@ -764,6 +810,18 @@ def _ideas_problem(ideas: list[tuple[int, OneAgentIdea]], given: int | None) -> 
                     return (
                         f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {box} box."
                     )
+            if "starts_from_photo" not in shot.model_fields_set:
+                continue  # The saved call predates the photo boxes.
+            blank = ""
+            if not shot.starts_from_photo.strip():
+                blank = "starts_from_photo"
+            elif (
+                shot.starts_from_photo.strip().lower() == _NO_PHOTO
+                and not shot.no_photo_because.strip()
+            ):
+                blank = "no_photo_because"
+            if blank:
+                return f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {blank} box."
     for number, idea in ideas:
         if problem := _shots_problem(idea, given):
             return f"idea {number}, {idea.title!r}, {problem}"
@@ -944,6 +1002,8 @@ class ChangeIdeas(Tool):
             )
             if changed:
                 call.result += f" Code changed: {'; '.join(changed)}."
+            if facts := _not_real_lines(session.jobs.first(), ideas):
+                call.result += "\n" + "\n".join(facts)
             call.job_id = None
             call.save(update_fields=["job", "result"])
             shown_card = PlanCard.objects.create(session=session, tool_call=call, card=new)
@@ -1580,7 +1640,11 @@ def answer(
             picked["ads"] = started.answer["ads"]
         if not option and not owner_idea and first_pick.get("idea") is not None:
             # This text is part of the owner's message from now on (ADR 0026).
-            picked[_PLAN_GUIDANCE] = _plan_guidance(job)
+            card_ideas = card.card["questions"][0].get("choices") or []
+            picked_ideas = [card_ideas[index] for index in ideas or [] if index < len(card_ideas)]
+            if not picked_ideas and isinstance(first_pick.get("idea"), dict):
+                picked_ideas = [first_pick["idea"]]
+            picked[_PLAN_GUIDANCE] = _plan_guidance(job, picked_ideas)
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2213,7 +2277,33 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return visible
 
 
-def _plan_guidance(job: Job | None) -> str:
+IDEA_PHOTOS = (
+    "The idea you are planning starts its shots from these real pictures: {shots} Give each "
+    "shot its picture in the plan's photo boxes. A shot kept from a real picture shows that "
+    "picture's own people and place, so plan each of those scenes as its picture's own moment."
+)
+
+
+def _idea_photos(idea: dict[str, Any], *, titled: bool) -> str:
+    """Spec #1806 piece 16: the picked idea's starts_from_photo boxes, shot by shot. "" for an
+    idea saved before the boxes."""
+    shots = idea.get("shots") or []
+    if not any("starts_from_photo" in shot for shot in shots):
+        return ""
+    said = []
+    for number, shot in enumerate(shots, start=1):
+        written = " ".join(str(shot.get("starts_from_photo", "")).split())
+        photo = _photo_number(written)
+        if photo is not None:
+            said.append(f"shot {number}: picture {photo}.")
+        else:
+            why = " ".join(str(shot.get("no_photo_because", "")).split()).rstrip(".")
+            said.append(f"shot {number}: none ({why})." if why else f"shot {number}: none.")
+    block = IDEA_PHOTOS.format(shots=" ".join(said))
+    return f"“{idea.get('title', '')}”: {block}" if titled else block
+
+
+def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any]] = ()) -> str:
     """Spec #1806 moment 2: the facts, the real-picture list and the order, before the plan."""
     first = BEFORE_PLAN
     product = job.product if job is not None else None
@@ -2223,10 +2313,14 @@ def _plan_guidance(job: Job | None) -> str:
             label=product_look.PART_LABELS["sides"], sides=sides
         )
     listed = real_pictures.list_for(job) if job is not None else ""
+    photos = "\n".join(
+        block for idea in ideas if (block := _idea_photos(idea, titled=len(ideas) > 1))
+    )
     return "\n".join(
         part
         for part in (
             first,
+            photos,
             listed,
             REAL_PICTURE_ORDER,
             REAL_PICTURE_FACTS,

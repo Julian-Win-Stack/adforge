@@ -13,8 +13,7 @@ from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
     BEFORE_IDEAS,
-    OLD_BEFORE_IDEAS,
-    ROUND_3_BEFORE_IDEAS,
+    OLD_BEFORE_IDEAS_ALL,
     split_picture_answer,
 )
 
@@ -228,7 +227,7 @@ def for_summary(
     if restoring_page and not any(
         closing in words
         for words in (*tool_texts, *recovery_texts)
-        for closing in (BEFORE_IDEAS, ROUND_3_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
+        for closing in (BEFORE_IDEAS, *OLD_BEFORE_IDEAS_ALL)
     ):
         final_guidance = BEFORE_IDEAS
     return pages, recovery_pages, final_guidance

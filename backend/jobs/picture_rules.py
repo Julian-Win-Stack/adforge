@@ -27,7 +27,21 @@ ONE_SHOOT_FACT = (
     "twice. So give each product shot its own look: a real picture that shows another view, or "
     "a wider scene drawn around the same picture (draw_around)."
 )
-BEFORE_IDEAS = f"{ROUND_3_BEFORE_IDEAS} {ONE_SHOOT_FACT}"
+# d298db8's closing line (round 3 + the one-shoot fact): still recognised on replay.
+ROUND_3B_BEFORE_IDEAS = f"{ROUND_3_BEFORE_IDEAS} {ONE_SHOOT_FACT}"
+# Spec #1806 round 4, piece 16: the story starts from the photos.
+BEFORE_IDEAS = (
+    f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
+    "library above and any the owner sends. A shot kept from a real picture, or drawn around "
+    "one, shows the shop's exact product. A shot the picture model draws new often changes the "
+    "product's details, even when it starts from a photo. A shot kept from a real picture also "
+    "shows that picture's own people and place. So write each idea from the real pictures: "
+    "look at who is in them, where they are and what the product is doing there, make those "
+    "the idea's product shots, and write the story that joins them, with its people and places "
+    "taken from those pictures. On each shot, starts_from_photo names the real picture the "
+    f"shot starts from. {ONE_SHOOT_FACT}"
+)
+OLD_BEFORE_IDEAS_ALL = (ROUND_3B_BEFORE_IDEAS, ROUND_3_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
 # Spec #1806 piece 1: the order of ways to make a product shot, told and never enforced.
 REAL_PICTURE_ORDER = (
     "The picture model copies what a picture shows and guesses what no picture shows. A real "
@@ -118,8 +132,7 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     # already given present their text and pictures in the same order on replay.
     if separator and closing in (
         BEFORE_IDEAS,
-        ROUND_3_BEFORE_IDEAS,
-        OLD_BEFORE_IDEAS,
+        *OLD_BEFORE_IDEAS_ALL,
         BEFORE_FILM_FACT,
     ):
         return body, closing
