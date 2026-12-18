@@ -106,8 +106,8 @@ class Session(models.Model):
     gpt_producer_settings = models.JSONField(
         null=True,
         blank=True,
-        help_text="The settings reported on the first successful GPT Producer turn. Empty "
-        "when it reported neither. Null until the first response.",
+        help_text="The settings reported on the first GPT Producer response. Empty when it "
+        "reported neither. Null until the first response.",
     )
     # Both are only changed while holding the session row's lock, as messages are added.
     producer_running = models.BooleanField(

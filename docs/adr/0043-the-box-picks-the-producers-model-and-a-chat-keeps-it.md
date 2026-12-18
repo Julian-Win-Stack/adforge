@@ -22,10 +22,10 @@ removed old pictures, or a change of answering service accounts for a cold cache
 keeps its existing 270-second window. Astra's published context is 1,050,000 tokens, up
 to 922,000 of them input. [Astra model card](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
 
-The first successful GPT Producer response fixes the chat's reasoning effort and image
-context compression. Later turns send back the values the service reported, whichever
-service answers them. The chat leaves a setting to the service when the first response
-omitted it. [Ticket #1822](https://github.com/Julian-Win-Stack/adforge/issues/1822)
+The first GPT Producer response fixes the chat's reasoning effort and image context
+compression, even if the service stopped the answer. Later turns and retries send back
+the values the service reported, whichever service answers them. The chat leaves a setting
+to the service when the first response omitted it. [Ticket #1822](https://github.com/Julian-Win-Stack/adforge/issues/1822)
 
 `GPT_PRODUCER_CACHE_MARKS=1` adds an explicit mark to the end of each GPT Producer request
 and to the previous request's end when it still appears exactly once. It keeps automatic

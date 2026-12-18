@@ -260,7 +260,11 @@ class OpenAIProvider:
         details = (usage.get("input_tokens_details") or {}) if request.purpose == "produce" else {}
         cached = int(details.get("cached_tokens") or 0)
         written = int(details.get("cache_write_tokens") or 0)
-        _raise_if_filtered(answer, request.model, request.purpose, input_tokens, output_tokens)
+        if request.on_gpt_settings is not None:
+            request.on_gpt_settings(_reported_gpt_settings(answer))
+        _raise_if_filtered(
+            answer, request.model, request.purpose, input_tokens, output_tokens, cache_end=cache_end
+        )
 
         def unusable(why: str) -> UnusableReply:
             return UnusableReply(
@@ -320,7 +324,6 @@ class OpenAIProvider:
             cache_write_tokens=written,
             reasoning="\n\n".join(reasoning),
             cache_end=cache_end,
-            gpt_settings=_reported_gpt_settings(answer) if request.purpose == "produce" else None,
         )
 
     def draw(
@@ -766,7 +769,13 @@ def _blocked_or(error: openai.BadRequestError) -> Exception:
 
 
 def _raise_if_filtered(
-    answer: dict[str, Any], model: str, purpose: str, input_tokens: int, output_tokens: int
+    answer: dict[str, Any],
+    model: str,
+    purpose: str,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cache_end: str = "",
 ) -> None:
     """Raise the safety filter's refusal of what the model wrote, billed as it was, when the
     filter stopped the `answer` before the end."""
@@ -781,4 +790,5 @@ def _raise_if_filtered(
             output_tokens=output_tokens,
             cached_tokens=int(tokens.get("cached_tokens") or 0),
             cache_write_tokens=int(tokens.get("cache_write_tokens") or 0),
+            cache_end=cache_end,
         )

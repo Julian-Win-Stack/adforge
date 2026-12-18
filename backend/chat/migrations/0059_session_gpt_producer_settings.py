@@ -14,8 +14,8 @@ class Migration(migrations.Migration):
             name="gpt_producer_settings",
             field=models.JSONField(
                 blank=True,
-                help_text="The settings reported on the first successful GPT Producer turn. Empty "
-                "when it reported neither. Null until the first response.",
+                help_text="The settings reported on the first GPT Producer response. Empty when it "
+                "reported neither. Null until the first response.",
                 null=True,
             ),
         ),

@@ -10,7 +10,7 @@ from chat.models import Session
 from gateway import gateway
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
-from gateway.types import Said, StepFinished, ToolUse, TurnHandoff, TurnRequest
+from gateway.types import Said, StepFinished, ToolUse, TurnHandoff, TurnRequest, UnusableReply
 
 from .conftest import openai_turn
 
@@ -112,6 +112,81 @@ def test_gpt_keeps_its_original_wire_format_when_marks_do_not_apply(
     ]
     assert "prompt_cache_options" not in sent
     assert reply.cache_end == ""
+
+
+@pytest.mark.django_db
+def test_gpt_keeps_the_settings_from_a_filtered_response_on_its_retry(
+    settings: Settings, httpserver: HTTPServer, openai_server: Callable[..., None]
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.OPENAI_TEXT_ON_AZURE = False
+    settings.OPENAI_REASONING_SUMMARY = "auto"
+    settings.GPT_PRODUCER_CACHE_MARKS = True
+    chat = Session.objects.create()
+    blocked = {
+        **openai_turn(),
+        "status": "incomplete",
+        "incomplete_details": {"reason": "content_filter"},
+        "reasoning": {"effort": "high"},
+        "image": {"context_compression": "enabled"},
+    }
+    openai_server(blocked, openai_turn("I'll make the ad."))
+
+    reply = gateway.take_turn(
+        session=chat,
+        purpose="produce",
+        instructions="Make the ad.",
+        conversation=[Said(by="user", text="Make an ad.")],
+        tools=[],
+    )
+
+    assert reply.says == "I'll make the ad."
+    opening, retry = _sent(httpserver)
+    assert opening["reasoning"] == {"summary": "auto"}
+    assert "image" not in opening
+    assert retry["reasoning"] == {"summary": "auto", "effort": "high"}
+    assert retry["image"] == {"context_compression": "enabled"}
+    chat.refresh_from_db()
+    assert chat.gpt_producer_settings == {
+        "reasoning_effort": "high",
+        "context_compression": "enabled",
+    }
+    first_call, second_call = ModelCall.objects.filter(session=chat, purpose="produce")
+    assert first_call.outcome == ModelCall.Outcome.FAILED
+    assert first_call.cache_end and first_call.cache_end == second_call.cache_end
+
+
+@pytest.mark.django_db
+def test_gpt_marks_the_most_recent_billed_request_even_if_its_reply_was_unusable(
+    settings: Settings, httpserver: HTTPServer, openai_server: Callable[..., None]
+) -> None:
+    settings.PRODUCER_MODEL = "gpt-6.3-astra"
+    settings.GPT_PRODUCER_CACHE_MARKS = True
+    chat = Session.objects.create()
+    incomplete = {
+        **openai_turn(),
+        "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+    }
+    openai_server(openai_turn("First."), incomplete, openai_turn("Third."))
+    history = [Said(by="user", text="Make an ad.", source_id="message:1")]
+    gateway.take_turn(
+        session=chat, purpose="produce", instructions="", conversation=history, tools=[]
+    )
+    history.append(StepFinished(text="The product photos are ready.", source_id="note:1"))
+    with pytest.raises(UnusableReply, match="max_output_tokens"):
+        gateway.take_turn(
+            session=chat, purpose="produce", instructions="", conversation=history, tools=[]
+        )
+    history.append(Said(by="user", text="Make it bright.", source_id="message:2"))
+    gateway.take_turn(
+        session=chat, purpose="produce", instructions="", conversation=history, tools=[]
+    )
+
+    sent = _sent(httpserver)[-1]["input"]
+    assert "prompt_cache_breakpoint" not in sent[-3]["content"][-1]
+    assert sent[-2]["content"][-1]["prompt_cache_breakpoint"] == {"mode": "explicit"}
+    assert sent[-1]["content"][-1]["prompt_cache_breakpoint"] == {"mode": "explicit"}
 
 
 @pytest.mark.django_db
