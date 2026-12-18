@@ -40,11 +40,11 @@ NOTES = "Scene 2: show the lid on, like in my photo"
 
 
 @pytest.mark.parametrize(
-    ("tool", "box"),
-    [("use_shop_photo", "library_item"), (PRODUCT_SHOT_TOOL, "photo_this_way")],
+    ("tool", "box", "number"),
+    [("use_shop_photo", "library_item", "3"), (PRODUCT_SHOT_TOOL, "photo_this_way", 3)],
 )
 def test_a_note_photo_used_to_start_the_scenes_picture_needs_no_reminder(
-    session_id: str, tool: str, box: str
+    session_id: str, tool: str, box: str, number: int | str
 ) -> None:
     session = Session.objects.get(pk=session_id)
     job = Job.start(session)
@@ -66,7 +66,7 @@ def test_a_note_photo_used_to_start_the_scenes_picture_needs_no_reminder(
     session.producer_read_up_to = message.seq
     session.save(update_fields=["producer_read_up_to"])
     call = session.tool_calls.create(
-        job=job, tool=tool, arguments={box: 3}, answer="made", finished_at=timezone.now()
+        job=job, tool=tool, arguments={box: number}, answer="made", finished_at=timezone.now()
     )
     scene.steps.create(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, tool_call=call)
 

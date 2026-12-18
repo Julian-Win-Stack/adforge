@@ -8,6 +8,7 @@ used also settles it, so no attachment is quietly dropped at the end of a produc
 from django.db import transaction
 from django.db.models import F, QuerySet
 from django.utils import timezone
+from pydantic import TypeAdapter, ValidationError
 
 from chat import messages, waiting_messages
 from chat.models import Attachment, Message, Session
@@ -22,6 +23,7 @@ from .models import SystemNote, ToolCall
 # How many times code holds the producer's turn open for the same attachments before it
 # lets the turn end and tells the shop owner they weren't used.
 MOST_REMINDERS = 2
+_PHOTO_NUMBER = TypeAdapter(int)
 
 
 def hold_the_turn(session: Session) -> bool:
@@ -149,8 +151,13 @@ def _picked_for_draw(scene: Scene, photo: Attachment) -> bool:
         if tool == "draw_scene_picture":
             if any(pick.get("library_item") in numbers for pick in arguments.get("picks", [])):
                 return True
-        elif tool == "use_shop_photo" and arguments.get("library_item") in numbers:
-            return True
+        elif tool == "use_shop_photo":
+            try:
+                number = _PHOTO_NUMBER.validate_python(arguments.get("library_item"))
+            except ValidationError:
+                continue
+            if number in numbers:
+                return True
         elif tool == PRODUCT_SHOT_TOOL and arguments.get("photo_this_way") in numbers:
             return True
     return False

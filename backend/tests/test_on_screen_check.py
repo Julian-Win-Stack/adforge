@@ -9,12 +9,13 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.on_screen_gate import note_failed_start
 from agents.producer_words import WORDS_PAGE_RULES
 from agents.shop_photo_detail import owner_asked_for_shot
 from chat.models import Message, Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from gateway.types import ModelRequestFailed
+from gateway.types import ModelRequestFailed, RefusedForMoney
 from jobs import ad_words, end_card_example, library, library_items, on_screen_check, words_page
 from jobs.models import Job, LibraryItem, ProducedItem
 from jobs.notices import (
@@ -199,6 +200,43 @@ def test_the_owners_exact_ask_for_a_small_photo_can_come_from_an_earlier_message
 
     assert owner_asked_for_shot(call, scene, 2, ask)
     assert not owner_asked_for_shot(call, scene, 2, unread)
+
+
+@pytest.mark.parametrize("available", [True, False], ids=["failed-verdict", "provider-refusal"])
+def test_an_unchecked_start_records_the_outcome_of_its_screen_check(
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    available: bool,
+) -> None:
+    monkeypatch.setattr(on_screen_check.check_unchecked, "apply_async", lambda *_, **__: None)
+    job = Job.start(Session.objects.get(pk=session_id))
+    scene = job.scenes.create(number=1)
+    photo = _buyer_photo(job)
+    assert photo.on_screen == ""
+
+    def answer(**_: Any) -> on_screen_check.OnScreenAnswer:
+        if not available:
+            raise RefusedForMoney("The account reached its limit.")
+        return on_screen_check.OnScreenAnswer(
+            taken_by="buyer", problems=[], on_screen="no", reason=BUYER_REASON
+        )
+
+    monkeypatch.setattr(on_screen_check, "call_model", answer)
+    note_failed_start(scene, photo)
+
+    saved = job.product.library.get(number=photo.number)
+    starts = recorded(api, session_id, kind=ON_SCREEN_FAILED_STARTS_SHOT.name)
+    failures = recorded(api, session_id, kind=ON_SCREEN_CHECK_FAILED.name)
+    if available:
+        assert saved.on_screen == on_screen_check.FAILS
+        ((_, text),) = starts
+        assert BUYER_REASON in text
+        assert not failures
+    else:
+        assert saved.on_screen == ""
+        assert not starts
+        assert len(failures) == 1
 
 
 @pytest.mark.real_words_page
