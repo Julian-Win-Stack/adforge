@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("
 
 CAPTION = WordBlock(left=10, top=82, right=90, bottom=92, on_product=False, text="SO COMFY")
 ON_PRODUCT = WordBlock(left=30, top=40, right=70, bottom=55, on_product=True, text="50% OFF")
-NOTHING_LEFT = {"stills": [{"still": 1, "overlays": [], "split_screen": False}]}
+NOTHING_LEFT = {"stills": [{"still": 1, "overlays": [], "split_screen": False, "product_seen": "clear", "product_width": 70}]}
 
 
 def _frame(width: int, height: int) -> bytes:
@@ -138,7 +138,7 @@ def test_free_run_erase_crop_and_not_real(
                             "on_product": False,
                         }
                     ],
-                    "split_screen": False,
+                    "split_screen": False, "product_seen": "clear", "product_width": 70,
                 }
             ]
         },
@@ -173,9 +173,9 @@ def test_free_run_watcher_keeps_a_clean_frame(
                 "on_product": False,
             }
         ],
-        "split_screen": False,
+        "split_screen": False, "product_seen": "clear", "product_width": 70,
     }
-    clean = {"still": 1, "overlays": [], "split_screen": False}
+    clean = {"still": 1, "overlays": [], "split_screen": False, "product_seen": "clear", "product_width": 70}
     fake_model.respond(
         frame_words.PURPOSE,
         {"stills": [clean]},  # frame at 1 s: clean

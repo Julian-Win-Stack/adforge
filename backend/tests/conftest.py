@@ -887,7 +887,22 @@ def fake_model(
     # A product video's watcher sees the product and nothing else in it, unless a test says.
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     # No burned-in caption words on a page video's frames, unless a test says (jobs.frame_words).
-    fake.answer_unscripted("find_frame_words", lambda _: {"stills": []})
+    # Every frame shows the product clearly and wide (spec #1806 Piece 10), unless a test says.
+    fake.answer_unscripted(
+        "find_frame_words",
+        lambda request: {
+            "stills": [
+                {
+                    "still": number,
+                    "overlays": [],
+                    "split_screen": False,
+                    "product_seen": "clear",
+                    "product_width": 70,
+                }
+                for number in range(1, request.handoff.stills + 1)
+            ]
+        },
+    )
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)

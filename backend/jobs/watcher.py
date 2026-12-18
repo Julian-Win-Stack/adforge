@@ -22,6 +22,7 @@ can be retried without the transcript. Refused pictures are found by halving the
 with at most MOST_PROBES probes per video. The seconds left out are kept with the watch."""
 
 import contextvars
+import io
 import logging
 import math
 import tempfile
@@ -34,6 +35,8 @@ from pathlib import Path
 from typing import Annotated, Any, Self
 from uuid import UUID
 
+import numpy as np
+import PIL.Image
 from django.conf import settings
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
@@ -67,6 +70,7 @@ from jobs.library import (
     VIDEO_API_MOST_PIECE_SECONDS,
     Colour,
     FilterRefusal,
+    FrameWords,
     LookFrame,
     PictureLabel,
     Span,
@@ -90,6 +94,15 @@ from jobs.threads import closing_its_connection
 from jobs.work import _paid_for_before, prepare_video_pictures, save_prepared_photo
 
 logger = logging.getLogger(__name__)
+
+# Which page-video frames are kept as real pictures (spec #1806 Piece 10): only a frame that
+# can start a shot. The product is seen clearly (frame_words' product_seen "clear") and is at
+# least this wide, in percent of the frame's width (Julian graded the list this keeps on one
+# shop, Dec 17 2026: "this list is good").
+LEAST_PRODUCT_WIDTH = 50.0
+# At most this many video frames a product, the best ranked kept (Claude's number; the graded
+# list had 15).
+MOST_VIDEO_FRAMES_A_PRODUCT = 20
 
 PURPOSE = "watch_video"
 FRAME_SHORT_SIDE = 480
@@ -326,6 +339,7 @@ def _watch_videos(job: Job, page_text: str, waiting: Sequence[ProductVideo]) -> 
         ]
         # Kept in the videos' order, so the library numbers its look frames the same way
         # however the answers came.
+        pending: list[_Pending] = []
         for video, each in zip(to_watch, asked, strict=True):
             try:
                 watched = each.result()
@@ -336,7 +350,10 @@ def _watch_videos(job: Job, page_text: str, waiting: Sequence[ProductVideo]) -> 
                     video.thrown_out = _refused_all(watched.refused)
                     video.save(update_fields=["thrown_out"])
                 else:
-                    told += _keep(job, video, watched)
+                    kept_told, waiting_to_keep = _keep(job, video, watched)
+                    told += kept_told
+                    if waiting_to_keep is not None:
+                        pending.append(waiting_to_keep)
                 # Tell the owner what was actually kept, once keeping has succeeded. A
                 # rejection with no usable purpose already explained why it was left out.
                 if (
@@ -346,32 +363,44 @@ def _watch_videos(job: Job, page_text: str, waiting: Sequence[ProductVideo]) -> 
                 ):
                     told.append(_refused(job, video, watched.refused, watched.omitted_words))
             except Exception as error:
-                # Whatever stops one video's watch, the page is read and the ad planned
-                # without it: never quietly.
-                logger.exception("Product video %s couldn't be watched", video.pk)
-                attachment = _owner_attachment(video)
-                text = (
-                    f"{owner_video_name(attachment)} couldn't be watched, so nothing from it "
-                    "was kept. I'm carrying on without it."
-                    if attachment is not None
-                    else f"Your page's video {video.position} couldn't be watched, so the ad "
-                    "is planned without it."
-                )
-                if attachment is not None:
-                    video.thrown_out = "It couldn't be watched, so nothing from it was kept."
-                    video.save(update_fields=["thrown_out"])
-                post_notice(
-                    job,
-                    notices.OWNER_VIDEO_FAILURE if attachment is not None else notices.PAGE_VIDEO,
-                    text,
-                    Message.Level.PROBLEM,
-                )
-                told.append(
-                    f"Owner notice: {text}"
-                    if attachment is not None
-                    else f"The product's video {video.position} couldn't be watched ({error}), so "
-                    "the ad is planned without it."
-                )
+                told += _not_watched(job, video, error)
+        # Every video's candidates are in: keep the best frames across all of them (Piece 10).
+        for waiting_to_keep in _chosen(job, pending):
+            try:
+                _store(job, waiting_to_keep)
+            except Exception as error:
+                told += _not_watched(job, waiting_to_keep.video, error)
+    return told
+
+
+def _not_watched(job: Job, video: ProductVideo, error: Exception) -> list[str]:
+    """Whatever stops one video's watch, the page is read and the ad planned without it:
+    never quietly."""
+    told: list[str] = []
+    logger.exception("Product video %s couldn't be watched", video.pk)
+    attachment = _owner_attachment(video)
+    text = (
+        f"{owner_video_name(attachment)} couldn't be watched, so nothing from it "
+        "was kept. I'm carrying on without it."
+        if attachment is not None
+        else f"Your page's video {video.position} couldn't be watched, so the ad "
+        "is planned without it."
+    )
+    if attachment is not None:
+        video.thrown_out = "It couldn't be watched, so nothing from it was kept."
+        video.save(update_fields=["thrown_out"])
+    post_notice(
+        job,
+        notices.OWNER_VIDEO_FAILURE if attachment is not None else notices.PAGE_VIDEO,
+        text,
+        Message.Level.PROBLEM,
+    )
+    told.append(
+        f"Owner notice: {text}"
+        if attachment is not None
+        else f"The product's video {video.position} couldn't be watched ({error}), so "
+        "the ad is planned without it."
+    )
     return told
 
 
@@ -878,13 +907,12 @@ def _keep(
     job: Job,
     video: ProductVideo,
     watched: _Watched,
-) -> list[str]:
-    """Keep what the watcher saw in `video`: its moments and transcript on it, its look frames
-    in the library and as video pictures. A video that doesn't show this product is thrown
-    out instead. Gives back what the producer is told."""
+) -> tuple[list[str], _Pending | None]:
+    """What the watcher saw in `video`, with its candidate frames judged, waiting for every
+    video's candidates before frames are kept (spec #1806 Piece 10). A video that doesn't
+    show this product is thrown out instead (None). Gives back what the producer is told."""
     answer = watched.seen
     assert answer is not None
-    transcript = watched.transcript
     attachment = _owner_attachment(video)
     has_owner_note = attachment is not None and bool(attachment.message.text.strip())
     if not answer.shows_this_product and not has_owner_note:
@@ -904,27 +932,199 @@ def _keep(
             Message.Level.INFO,
         )
         if attachment is not None:
-            return [f"Owner notice: {text}"]
-        return [f"The product's video {video.position} doesn't show this product: left out."]
+            return [f"Owner notice: {text}"], None
+        return [f"The product's video {video.position} doesn't show this product: left out."], None
     seconds = float(video.duration or 0)
     # Every frame is pulled before anything is kept, so a video whose frames can't be pulled
     # keeps nothing, and is watched again on the next read of the page.
-    kept_frames = _frames_to_keep(job, video, answer, watched, seconds)
-    customer = getattr(video, "place", "gallery") == "customer"
-    # Burned-in caption words (spec #1806 Piece 4): a frame with words is swapped for a clean,
-    # sharp one of the same moment when there is one, else kept with its word boxes. None
-    # looks for no candidates: the safety filter let through only the watcher's samples.
-    clean = frame_words.keep_clean(
-        job,
-        video.position,
-        [(second, picture) for second, _, picture in kept_frames],
-        None if watched.look_pictures is not None else partial(_candidates, video, seconds),
+    frames = _candidate_frames(video, answer, watched, seconds)
+    candidates_for = (
+        None if watched.look_pictures is not None else partial(_candidates, video, seconds)
     )
-    pulled_at = [kept.second for kept in clean]
+    if attachment is not None:
+        # The owner's own video keeps what the watcher chose for the owner's words, as before
+        # (Piece 3's limit a video; the product rule is for page videos).
+        clean = frame_words.keep_clean(
+            job,
+            video.position,
+            [(second, picture) for second, _, picture in frames[:MOST_FRAMES_A_VIDEO]],
+            candidates_for,
+        )
+        judged = [
+            _Frame(kept, label, owner=True)
+            for (_, label, _), kept in zip(frames[:MOST_FRAMES_A_VIDEO], clean, strict=True)
+        ]
+    else:
+        judged = _judged(job, video.position, frames, candidates_for)
+    return [], _Pending(video, answer, watched, seconds, judged)
+
+
+@dataclass(frozen=True)
+class _Frame:
+    """A candidate frame, judged: the frame (maybe swapped for a clean one of the same
+    moment), its label, how sharp it is, and whether it came from the owner's own video."""
+
+    kept: frame_words.Kept
+    label: PictureLabel
+    owner: bool = False
+    sharpness: float = 0.0
+
+
+@dataclass(frozen=True)
+class _Pending:
+    """A watched video waiting to keep its frames until every video's candidates are in."""
+
+    video: ProductVideo
+    answer: WatcherAnswer
+    watched: _Watched
+    seconds: float
+    frames: list[_Frame]
+
+
+def can_start_a_shot(words: FrameWords) -> bool:
+    """Whether a judged frame can start a shot (spec #1806 Piece 10): the product is seen
+    clearly, at least LEAST_PRODUCT_WIDTH percent of the frame wide, not a split screen, looked
+    at, and no burned-in words on the product."""
+    return (
+        words.product_seen == "clear"
+        and words.product_width >= LEAST_PRODUCT_WIDTH
+        and not words.split_screen
+        and not words.unchecked
+        and not words.remain
+        and not any(block.on_product for block in words.blocks)
+    )
+
+
+def _judged(
+    job: Job,
+    position: int,
+    frames: Sequence[tuple[float, PictureLabel, bytes]],
+    candidates_for: Callable[[float], list[tuple[float, bytes]]] | None,
+) -> list[_Frame]:
+    """The candidates of one video that can start a shot, judged by the words call; one with
+    burned-in words off the product is swapped for a clean frame of the same moment that can
+    start a shot too, when there is one (Piece 4)."""
+    looked = frame_words.judge(job, [picture for _, _, picture in frames])
+    seen: dict[str, int] = {}
+    good = []
+    for (second, label, picture), words in zip(frames, looked, strict=True):
+        how = "refused" if words.unchecked else words.product_seen or "not answered"
+        seen[how] = seen.get(how, 0) + 1
+        if not can_start_a_shot(words):
+            continue
+        kept = frame_words.Kept(second, picture, words)
+        if words.blocks and candidates_for is not None:
+            kept = (
+                frame_words.swap_for_clean(job, second, candidates_for(second), can_start_a_shot)
+                or kept
+            )
+        good.append(_Frame(kept, label, sharpness=_sharpness(kept.picture)))
+    counts = ", ".join(f"{how} {count}" for how, count in sorted(seen.items()))
+    post_notice(
+        job,
+        notices.FRAME_WORDS,
+        f"Video {position}: {len(good)} of {len(frames)} candidate frames can start a shot "
+        f"({counts}).",
+        Message.Level.INFO,
+    )
+    return good
+
+
+def _sharpness(picture: bytes) -> float:
+    """The variance of a Laplacian of the grey picture: higher is sharper."""
+    try:
+        with PIL.Image.open(io.BytesIO(picture)) as opened:
+            grey = np.asarray(opened.convert("L"), dtype=np.float32)
+    except OSError, ValueError:
+        return 0.0
+    if grey.shape[0] < 3 or grey.shape[1] < 3:
+        return 0.0
+    laplacian = (
+        grey[:-2, 1:-1] + grey[2:, 1:-1] + grey[1:-1, :-2] + grey[1:-1, 2:] - 4 * grey[1:-1, 1:-1]
+    )
+    return float(laplacian.var())
+
+
+def _chosen(job: Job, pending: Sequence[_Pending]) -> list[_Pending]:
+    """`pending` with only the frames kept across all of the product's videos: look-alikes
+    skipped (against the library's video frames too), ranked (no burned-in words first, then
+    the product wider, then sharper), at most MOST_VIDEO_FRAMES_A_PRODUCT video frames a
+    product, each video's frames in time order. The owner's own videos keep theirs."""
+    earlier = [
+        item
+        for item in library_of(job)
+        if isinstance(item.source, LookFrame)
+        and item.source.video not in {each.video.position for each in pending}
+    ]
+    seen = [
+        fingerprint
+        for item in earlier
+        if (fingerprint := photos.fingerprint_of(file_store.read(item.file))) is not None
+    ]
+    room = max(0, MOST_VIDEO_FRAMES_A_PRODUCT - len(earlier))
+    ranked = sorted(
+        (
+            (index, frame)
+            for index, each in enumerate(pending)
+            for frame in each.frames
+            if not frame.owner
+        ),
+        key=lambda pair: (
+            bool(pair[1].kept.words.blocks),
+            -pair[1].kept.words.product_width,
+            -pair[1].sharpness,
+        ),
+    )
+    keep: set[int] = set()
+    for _, frame in ranked:
+        if len(keep) >= room:
+            break
+        fingerprint = photos.fingerprint_of(frame.kept.picture)
+        if fingerprint is not None:
+            if any(photos.alike(fingerprint, other) for other in seen):
+                continue
+            seen.append(fingerprint)
+        keep.add(id(frame))
+    left = len(ranked) - len(keep)
+    if ranked:
+        post_notice(
+            job,
+            notices.FRAME_WORDS,
+            f"{len(keep)} video frames kept as real pictures across {len(pending)} video(s); "
+            f"{left} look-alike or past the limit of {MOST_VIDEO_FRAMES_A_PRODUCT}.",
+            Message.Level.INFO,
+        )
+    return [
+        _Pending(
+            each.video,
+            each.answer,
+            each.watched,
+            each.seconds,
+            sorted(
+                (frame for frame in each.frames if frame.owner or id(frame) in keep),
+                key=lambda frame: frame.kept.second,
+            ),
+        )
+        for each in pending
+    ]
+
+
+def _store(job: Job, waiting: _Pending) -> None:
+    """Keep what the watcher saw in a video: its moments and transcript on it, its kept frames
+    in the library and as video pictures."""
+    video, answer, watched, seconds = (
+        waiting.video,
+        waiting.answer,
+        waiting.watched,
+        waiting.seconds,
+    )
+    transcript = watched.transcript
+    customer = getattr(video, "place", "gallery") == "customer"
+    pulled_at = [frame.kept.second for frame in waiting.frames]
     pulled = []
     look_frames = []
-    for number, ((_, label, _), kept) in enumerate(zip(kept_frames, clean, strict=True), 1):
-        second, picture = kept.second, kept.picture
+    for number, frame in enumerate(waiting.frames, 1):
+        second, picture, label = frame.kept.second, frame.kept.picture, frame.label
         key = file_store.save(f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture)
         pixel_note = photo_quality.pixel_note(job, key, picture)
         look_frames.append(
@@ -933,14 +1133,14 @@ def _keep(
                 label,
                 LookFrame(video=video.position, second=second, customer=customer),
                 pixel_note,
-                kept.words,
+                frame.kept.words,
             )
         )
         pulled.append(
             {"key": key, "second": second, "shows": label.label, "pixel_note": pixel_note}
         )
     # Face notes may call a provider. Prepare them before locking photo and library positions.
-    photos = prepare_video_pictures(job, video, pulled, pulled)
+    photos_made = prepare_video_pictures(job, video, pulled, pulled)
     with transaction.atomic():
         for key, label, source, pixel_note, words in look_frames:
             add_to_library(
@@ -949,9 +1149,9 @@ def _keep(
                 label,
                 source,
                 pixel_note=pixel_note,
-                words=words if words.found else None,
+                words=words if words.found or words.product_seen else None,
             )
-        for photo in photos:
+        for photo in photos_made:
             save_prepared_photo(photo)
         video.transcript = transcript.text.strip() if transcript is not None else ""
         video.save(update_fields=["transcript"])
@@ -972,34 +1172,21 @@ def _keep(
                 refused=watched.refused,
             ),
         )
-    return []
 
 
-# Frames kept from page videos (spec #1806, Piece 3; Claude's numbers): at most this many a
-# video, and this many video frames a product. The watcher's look frames come first, then one
-# frame per moment in time order; videos are kept in the page's order, so the shop's own
-# videos (listed first) fill the product's frames before customers' videos.
+# The owner's own video keeps at most this many frames (spec #1806 Piece 3; Claude's number).
 MOST_FRAMES_A_VIDEO = 12
-MOST_VIDEO_FRAMES_A_PRODUCT = 40
 # The sharpest frame is taken within this many seconds of the second asked for.
 SHARPEST_WITHIN_SECONDS = 0.5
 
 
-def _frames_to_keep(
-    job: Job, video: ProductVideo, answer: WatcherAnswer, watched: _Watched, seconds: float
+def _candidate_frames(
+    video: ProductVideo, answer: WatcherAnswer, watched: _Watched, seconds: float
 ) -> list[tuple[float, PictureLabel, bytes]]:
-    """The frames `video` keeps, each with the second it was pulled at, its label and its
-    picture: the watcher's look frames, then one frame per moment (taken inside the moment)
-    that doesn't look like a frame already kept. Each is the sharpest full-size frame near
-    its second. Capped per video and per product."""
-    already = sum(
-        1
-        for item in library_of(job)
-        if isinstance(item.source, LookFrame) and item.source.video != video.position
-    )
-    room = max(0, min(MOST_FRAMES_A_VIDEO, MOST_VIDEO_FRAMES_A_PRODUCT - already))
-    if room == 0:
-        return []
+    """Every candidate frame of `video`, each with the second it was pulled at, its label and
+    its picture: the watcher's look frames, then one frame per moment (taken inside the
+    moment) that doesn't look like a frame already taken. Each is the sharpest full-size frame
+    near its second. No limit here: Piece 10 keeps the best across all videos."""
     labels = [
         PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
         for frame in answer.look_frames
@@ -1024,9 +1211,9 @@ def _frames_to_keep(
         # the very second of the sample the watcher was shown, never searching around it.
         at = [frame.second for frame in answer.look_frames]
         look = list(zip(at, labels, frames_of(video, at), strict=True))
-    kept = look[:room]
+    kept = look
     moments = sorted(answer.moments, key=lambda moment: moment.start)
-    if len(kept) >= room or not moments:
+    if not moments:
         return kept
     windows = []
     for moment in moments:
@@ -1045,8 +1232,6 @@ def _frames_to_keep(
         if (fingerprint := photos.fingerprint_of(picture)) is not None
     ]
     for moment, (second, picture) in zip(moments, sharpest_frames_of(video, windows), strict=True):
-        if len(kept) >= room:
-            break
         fingerprint = photos.fingerprint_of(picture)
         if fingerprint is not None:
             if any(photos.alike(fingerprint, other) for other in seen):
