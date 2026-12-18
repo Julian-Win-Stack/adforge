@@ -137,8 +137,9 @@ class PhotoFit(BaseModel):
     )
     photo_middle: int | None = Field(
         default=None,
-        description="For a plain photo, real_product_in_scene or draw_around: where the "
-        "photo's middle sits, in percent of the frame's height from the top (default 50).",
+        description="For a plain photo or real_product_in_scene: where the photo's middle "
+        "sits, in percent of the frame's height from the top (default 50). For draw_around, "
+        "this box places the middle of the whole photo the same way.",
     )
 
     def focus(self) -> tuple[int, int]:
