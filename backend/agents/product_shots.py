@@ -26,7 +26,6 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     as_the_product,
-    customer_face,
     cut_and_send,
     drawn_size,
     library_items,
@@ -682,50 +681,6 @@ def _shot_lines(each: dict[str, Any]) -> list[str]:
     ]
 
 
-# Spec #1806 Piece 11 seam, prototype: how long a shot waits for the shots of its own call
-# that change the cast member's look (a customer's picture with a face) before it is made.
-NEW_LOOK_WAIT_SECONDS = 600
-NEW_LOOK_POLL_SECONDS = 3
-
-
-def _changes_the_look(scene: Scene, arguments: dict[str, Any]) -> bool:
-    number = arguments.get("around_photo")
-    return isinstance(number, int) and customer_face.changes_the_look(scene.job, number)
-
-
-def _wait_for_new_looks(call: ToolCall, tool: ShotPicture, scene: Scene) -> None:
-    """In one draw_product_shots call, the shots kept on a customer's picture with a face are
-    made first (each after the ones before it), so every later shot reads the portrait drawn
-    again from the face-swapped picture (spec #1806 Piece 11). Shots wait for those of their
-    own call; a wait that runs out goes on with the portrait as it is."""
-    parent, sep, _ = call.call_id.rpartition("~")
-    if not sep:
-        return
-    mine = _changes_the_look(scene, call.arguments)
-    first: list[int] = []
-    for sibling in ToolCall.objects.filter(
-        session=call.session, tool=SHOT_TOOL, call_id__startswith=f"{parent}~"
-    ).exclude(pk=call.pk):
-        if sibling.arguments.get("wide", {}).get("group") != tool.wide.get("group"):
-            continue
-        if not _changes_the_look(scene, sibling.arguments):
-            continue
-        if mine and int(sibling.arguments.get("index", 0)) > tool.index:
-            continue
-        first.append(sibling.pk)
-    if not first:
-        return
-    deadline = monotonic() + NEW_LOOK_WAIT_SECONDS
-    while monotonic() < deadline:
-        busy = SceneStep.objects.filter(
-            tool_call_id__in=first,
-            status=SceneStep.Status.RUNNING,
-        ).exists()
-        if not busy:
-            return
-        sleep(NEW_LOOK_POLL_SECONDS)
-
-
 def draw_shot(step: SceneStep) -> ProducedItem:
     """Draw a shot from the planned moment or from the bare product, then check and keep it."""
     old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
@@ -739,7 +694,6 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
     tool = ShotPicture.model_validate(call.arguments)
     not_laid = ""
-    _wait_for_new_looks(call, tool, scene)
     if tool.around_photo is not None and not call.model_calls.filter(purpose=SHOT_PURPOSE).exists():
         around = one_agent_scenes.draw_around_by_default(
             step, tool.around_photo, tool.around, tool.around_person, tool.around_ignored

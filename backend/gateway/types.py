@@ -788,6 +788,9 @@ class FaceSwapHandoff(Handoff):
 
     face: str = Field(min_length=1)
     picture: str = Field(min_length=1)
+    # The part of the picture to redraw (black) and what the picture shows (Piece 15).
+    mask: str = Field(min_length=1)
+    prompt: str = Field(min_length=1)
 
 
 class FaceSwapFailed(Exception):
@@ -806,8 +809,11 @@ class FaceSwapper(Protocol):
 
     name: str
 
-    def swap_face(self, *, model: str, face: bytes, picture: bytes) -> bytes:
-        """Return `picture` with its face replaced by the face in `face`."""
+    def swap_face(
+        self, *, model: str, face: bytes, picture: bytes, mask: bytes, prompt: str
+    ) -> bytes:
+        """Return `picture` with the part `mask` blacks out redrawn as the person in `face`,
+        as `prompt` says."""
         ...
 
 

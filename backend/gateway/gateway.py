@@ -1586,12 +1586,15 @@ def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str)
     )
 
 
-def swap_face(*, job: Job | None, purpose: str, face: str, picture: str) -> str:
-    """Put the face of the picture whose key in the file store is `face` into the picture at
-    `picture`, changing nothing else (spec #1806 Piece 11). Asked once: a failure is not asked
-    again. Returns the new picture's key in the file store."""
+def swap_face(
+    *, job: Job | None, purpose: str, face: str, picture: str, mask: str, prompt: str
+) -> str:
+    """Redraw the part of the picture at `picture` that `mask` blacks out as the person in the
+    portrait at `face`, as `prompt` says (spec #1806 Piece 15); all are keys in the file
+    store. Asked once here (the provider waits out busy answers): a failure is not asked again.
+    Returns the tool's whole picture's key in the file store."""
     before_paying(purpose)
-    handoff = FaceSwapHandoff(face=face, picture=picture)
+    handoff = FaceSwapHandoff(face=face, picture=picture, mask=mask, prompt=prompt)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _face_swapper()
 
@@ -1600,6 +1603,8 @@ def swap_face(*, job: Job | None, purpose: str, face: str, picture: str) -> str:
             model=model,
             face=file_store.read(handoff.face),
             picture=file_store.read(handoff.picture),
+            mask=file_store.read(handoff.mask),
+            prompt=handoff.prompt,
         )
         key = file_store.save("face-swapped.png", swapped)
         return _Made(

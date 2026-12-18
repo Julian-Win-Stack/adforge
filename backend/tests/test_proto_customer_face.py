@@ -1,18 +1,21 @@
-"""PROTOTYPE free fake run for spec #1806 Piece 11 (a customer's face). Throwaway: this branch
-is never merged. A customer's picture with a face is drawn around three times: first (only the
-face changes, the portrait is drawn again from it), the same picture again (laid as swapped,
-nothing redrawn), and another customer's picture (swapped from the new portrait, the head
-redrawn by the words). Prints what each step sent and what the Producer is told."""
+"""PROTOTYPE free fake run for spec #1806 Piece 15 (a customer's head becomes the ad's
+person's). Throwaway: this branch is never merged. Two customer pictures with a face are drawn
+around, both changed from the same portrait; then a picture whose head the vision model can't
+find falls back to Piece 6's words. Also: Replicate's busy answers are waited out. Prints what
+each step sent and what the Producer is told."""
 
 import io
 from collections.abc import Sequence
 
+import httpx
 import numpy as np
 import PIL.Image
 import pytest
 
 from adforge import file_store
+from gateway import replicate_adapter
 from gateway.fake import FACE_SWAP, FakeModel
+from gateway.types import FaceSwapFailed
 from jobs import as_the_product, customer_face, draw_around, library_items, scene_pictures
 from jobs import cast as ad_cast
 from jobs.library import FaceSwapped, library_of
@@ -30,16 +33,16 @@ pytestmark = [
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 OUT = "/tmp/claude-0/proto-customer-face.txt"
+HEAD = {"found": True, "left": 30.0, "top": 10.0, "right": 55.0, "bottom": 35.0}
 
 
 def swaps(pictures: Sequence[bytes]) -> bytes:
-    """A face swap that marks a square where the face is, and changes nothing else."""
+    """A head tool that paints its whole picture red, at another size: only the ellipse may
+    reach the laid-back picture."""
     with PIL.Image.open(io.BytesIO(pictures[0])) as opened:
-        pixels = np.asarray(opened.convert("RGB")).copy()
-    h, w = pixels.shape[:2]
-    pixels[h // 8 : h // 4, w // 3 : w // 2] = (200, 40, 40)
+        size = (opened.width // 2, opened.height // 2)
     out = io.BytesIO()
-    PIL.Image.fromarray(pixels).save(out, format="PNG")
+    PIL.Image.new("RGB", size, (200, 40, 40)).save(out, format="PNG")
     return out.getvalue()
 
 
@@ -74,18 +77,22 @@ def test_customer_face(
     plain_photo_in_chat(producer, fake_model, product_page_url, real_picture(), alone="no")
     fake_model.draws(draw_around.PURPOSE, keeps_in_place)
     fake_model.draws(FACE_SWAP, swaps)
+    heads = {"answer": HEAD}
+    fake_model.answer_unscripted(customer_face.HEAD_PURPOSE, lambda _: heads["answer"])
     monkeypatch.setattr(library_items, "from_customer", lambda item: item.number in (1, 2))
     monkeypatch.setattr(as_the_product, "has_face", lambda job, item: True)
     job = Job.objects.get()
     job.cast = [
         CastMember(
-            name="Sam", looks="a man in his thirties with short dark hair", gender="man", voice="calm"
+            name="Sam",
+            looks="a man in his thirties with short dark hair",
+            gender="man",
+            voice="calm",
         ).model_dump(exclude_defaults=True)
     ]
     job.save(update_fields=["cast"])
     job.scenes.filter(number=1).update(people=["Sam"])
-    first_portrait = keep_cast_portrait(job, "Sam", file_store.save("sam.png", real_picture()))
-    # Library picture 1 becomes a second customer's picture.
+    portrait = keep_cast_portrait(job, "Sam", file_store.save("sam.png", real_picture()))
     second = file_store.save("c2.png", real_picture())
     one = next(item.source for item in library_of(job) if item.number == 1)
     job.product.library.filter(number=1).update(file=second, alone="no")
@@ -101,39 +108,59 @@ def test_customer_face(
         made = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).last()
         assert made is not None
         out.append(f"FORM: {(made.sent or {}).get('form')}")
-        out.append(f"PORTRAIT NOW: {ad_cast.portrait(job, 'Sam').file}")
         scene = job.scenes.get(number=1)
         out.append(f"SCENE 1 PICTURE CURRENT: {scene_pictures.current(scene)}")
-        out.append(f"MISMATCH: {scene_pictures.mismatch(made, scene)!r}")
 
-    step("1. first customer picture (library 2)", 2)
-    portrait = ad_cast.portrait(job, "Sam")
-    assert portrait is not None and portrait.file != first_portrait.file
-    behind = customer_face.drawn_from(job, portrait.file)
-    assert behind is not None
-    swapped_pictures = [i for i in library_of(job) if isinstance(i.source, FaceSwapped)]
-    out.append(f"SWAPPED LIBRARY ITEMS: {[(i.number, i.source) for i in swapped_pictures]}")
-    out.append(f"FACE SWAPS SENT: {len(fake_model.faces_swapped)}")
-    portrait_calls = handoffs(customer_face.PORTRAIT_PURPOSE)
-    out.append(f"PORTRAIT REDRAW WORDS: {portrait_calls[-1]['prompt']}")
-    out.append(f"PORTRAIT REDRAW SIZE: {portrait_calls[-1].get('size')}")
-    with PIL.Image.open(io.BytesIO(file_store.read(behind))) as picture:
+    step("1. a customer's picture (library 2)", 2)
+    step("2. another customer's picture (library 1)", 1)
+    assert [face for face, _ in fake_model.faces_swapped] == [file_store.read(portrait.file)] * 2
+    assert ad_cast.portrait(job, "Sam").file == portrait.file  # type: ignore[union-attr]
+    out.append(f"TOOL PROMPTS: {fake_model.face_swap_prompts}")
+    swapped = [i for i in library_of(job) if isinstance(i.source, FaceSwapped)]
+    out.append(f"SWAPPED LIBRARY ITEMS: {[(i.number, i.source) for i in swapped]}")
+    # Outside the grown ellipse every pixel is the customer's own.
+    with PIL.Image.open(io.BytesIO(file_store.read(swapped[0].file))) as laid:
+        laid_pixels = np.asarray(laid.convert("RGB"), np.int16)
+    with PIL.Image.open(io.BytesIO(real_picture())) as before:
+        own = np.asarray(before.convert("RGB"), np.int16)
+    h, w = own.shape[:2]
+    outside = np.ones((h, w), bool)
+    outside[int(h * 0.05) : int(h * 0.40), int(w * 0.25) : int(w * 0.60)] = False
+    changed = np.abs(laid_pixels - own).max(axis=2) > 2
+    out.append(f"CHANGED OUTSIDE THE HEAD: {int((changed & outside).sum())} pixels")
+    out.append(f"CHANGED INSIDE THE HEAD: {int((changed & ~outside).sum())} pixels")
+    assert not (changed & outside).any()
+    with PIL.Image.open(io.BytesIO(file_store.read(swapped[0].file))) as picture:
         picture.save("/tmp/claude-0/proto-customer-face-swapped.png")
 
-    step("2. the same picture again (as a redo would)", 2)
-    assert len(fake_model.faces_swapped) == 1
-    assert len(handoffs(customer_face.PORTRAIT_PURPOSE)) == 1
-
-    step("3. another customer's picture (library 1)", 1)
-    assert len(fake_model.faces_swapped) == 2
-    assert fake_model.faces_swapped[-1][0] == file_store.read(portrait.file)
-    assert len(handoffs(customer_face.PORTRAIT_PURPOSE)) == 1
-    out.append(f"PORTRAIT STILL THE FIRST REDRAW: {ad_cast.portrait(job, 'Sam').file}")
-    chat_pictures = [
-        a.file
-        for m in job.session.messages.all()
-        for a in m.attachments.all()
-        if a.file == portrait.file
-    ]
-    out.append(f"NEW PORTRAIT SHOWN IN CHAT: {bool(chat_pictures)}")
+    job.product.library.filter(source__came_from="face_swapped").delete()
+    fake_model.respond(FACE_SWAP, FaceSwapFailed("Replicate's head redraw failed: flagged"))
+    step("3. the tool fails (library 2 again, swap removed)", 2)
+    assert len(fake_model.faces_swapped) == 3
     open(OUT, "w").write("\n".join(map(str, out)))
+
+
+def test_busy_answers_are_waited_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = iter([429, 429, 201])
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if request.url.path.endswith("/predictions"):
+            status = next(answers)
+            if status == 429:
+                return httpx.Response(429, headers={"retry-after": "1"}, json={})
+            return httpx.Response(201, json={"id": "p1", "status": "succeeded", "output": "x"})
+        return httpx.Response(200)
+
+    monkeypatch.setattr(replicate_adapter.time, "sleep", lambda _: None)
+    monkeypatch.setattr(replicate_adapter, "_download", lambda url: b"picture")
+    provider = replicate_adapter.ReplicateProvider()
+    provider._client = httpx.Client(
+        base_url="https://r.test", transport=httpx.MockTransport(answer)
+    )
+    made = provider.swap_face(model="m/n", face=b"f", picture=b"p", mask=b"m", prompt="words")
+    assert made == b"picture" and len(asked) == 3
+    answers = iter([429] * 10)
+    with pytest.raises(FaceSwapFailed, match="stayed busy"):
+        provider.swap_face(model="m/n", face=b"f", picture=b"p", mask=b"m", prompt="words")
