@@ -53,6 +53,7 @@ from . import frame_words, notices, on_screen_check, photo_quality, photos, prod
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
+    GraphicCut,
     LibraryEntry,
     LookFrame,
     Made,
@@ -150,6 +151,10 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
                             job, photo.file, label, kept.source, pixel_note=photo.pixel_note
                         )
                     )
+    # Real photos cut out of the page's graphics (spec #1806 Piece 5), under its own lock.
+    from .graphic_cuts import cut_graphics
+
+    added.extend(cut_graphics(job, product_text=product_text))
     if relabelled:
         post_notice(
             job,
@@ -303,12 +308,12 @@ LOOK_KINDS = ("side", "state")
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
     """Whether `item` is a real picture: a page photo, a photo the owner sent as it was sent,
-    or a look frame (a full-size frame of a page or owner video, spec #1806 Piece 3)."""
+    a cut out of a page graphic (Piece 5), or a look frame (a full-size frame of a page or owner video, spec #1806 Piece 3)."""
     # A frame whose burned-in words lie on the product, or stayed after an erase, is not a
     # real picture (spec #1806 Piece 4): it can start a drawing, not be kept as the shot.
     if frame_words.not_real(item):
         return False
-    return isinstance(item.source, PagePhoto | LookFrame) or (
+    return isinstance(item.source, PagePhoto | LookFrame | GraphicCut) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
 
@@ -501,6 +506,8 @@ def came_from(source: Source) -> str:
             return f"item {of}, recoloured {colour}"
         case FaceSwapped(of=of):
             return f"item {of}, with the presenter's face"
+        case GraphicCut(of=of):
+            return f"a photo cut out of page picture {of}"
         case Made(references=references, chat_pictures=chat_pictures):
             sources = []
             if references:

@@ -10,7 +10,7 @@ from chat.models import Message
 from . import colours, library_items, notices, product_options
 from .assembly import FRAME_RATE
 from .cast import plan_findings
-from .library import LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
+from .library import GraphicCut, LibraryEntry, LookFrame, OwnerPhoto, PagePhoto
 from .models import Job, Scene
 from .pace import (
     END_CARD_SECONDS,
@@ -588,7 +588,7 @@ def _photo_options(plan: PlanForm, library: Mapping[int, LibraryEntry]) -> set[s
         if (item := library.get(number)) is not None
         and item.option
         and _shows_the_product(item)
-        and isinstance(item.source, (PagePhoto, OwnerPhoto, LookFrame))
+        and isinstance(item.source, (PagePhoto, OwnerPhoto, LookFrame, GraphicCut))
     }
 
 

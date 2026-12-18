@@ -126,6 +126,11 @@ CUT_OUT_TRIED_AGAIN = _developer("cut_out_tried_again")
 SIDE_PICKER_FAILED = _developer("side_picker_failed", product_wide=True)
 # A scene agent's pick sent whole for want of a usable true crop (#524).
 NO_TRUE_CROP = _developer("no_true_crop")
+# The call that boxes the real photos inside a page graphic failed: the graphic gives no cuts
+# this time (jobs.graphic_cuts, spec #1806 Piece 5).
+GRAPHIC_CUT_FAILED = _developer("graphic_cut_failed", product_wide=True)
+# What the page's graphics gave: cuts kept and dropped, with why (spec #1806 Piece 5).
+GRAPHIC_CUTS_MADE = _developer("graphic_cuts_made", failure=False, product_wide=True)
 # A side the picker found whose first ranked photo couldn't be sent as a page view (crop too
 # small, no box, excluded, file gone), so a later one went, or none (#525).
 SIDE_PHOTO_PASSED_OVER = _developer("side_photo_passed_over")

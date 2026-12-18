@@ -876,6 +876,8 @@ def fake_model(
     fake.answer_unscripted("check_cut_out", lambda _: CUT_OUT_OK)
     fake.answer_unscripted("pick_cut_out_helpers", lambda _: NOTHING_COVERED)
     fake.answer_unscripted("pick_side_photos", every_photo_whole)
+    # A page graphic holds no real photo to cut out, unless a test says (spec #1806 Piece 5).
+    fake.answer_unscripted("cut_graphic", lambda _: {"photos": []})
     fake.answer_unscripted("check_part_picture", lambda _: PART_PICTURE_OK)
     fake.answer_unscripted("plan_before_picture", lambda _: BEFORE_PICTURE_PLAN)
     fake.answer_unscripted(

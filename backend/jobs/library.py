@@ -223,6 +223,15 @@ class FaceSwapped(_Shape):
     portrait: Key
 
 
+class GraphicCut(_Shape):
+    """A real photo code cut out of a page picture that is a graphic (a photo laid out with
+    words, badges or other photos; spec #1806 Piece 5): that page picture's library number.
+    Not a version: it is a real picture of its own."""
+
+    came_from: Literal["graphic_cut"] = "graphic_cut"
+    of: int = Field(ge=1)
+
+
 class Made(_Shape):
     """A picture the producer made with the picture model (spec #247 point 5): from its own
     prompt, with these numbered library and chat pictures as references."""
@@ -243,6 +252,7 @@ Source = Annotated[
     | TrueCrop
     | Recoloured
     | FaceSwapped
+    | GraphicCut
     | Made,
     Field(discriminator="came_from"),
 ]
