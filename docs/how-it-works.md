@@ -391,13 +391,18 @@ already doing (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`). If a summary cuts a
 advice during planning, the closing goes at the end of the recovery note, after the restored
 tips.
 
-The owner's approval carries the unseen-state fact again, followed by any sides the
-saved product description says the photos show and how to plan the closest shot when a
-requested view is missing. The Producer keeps the owner's other directions, makes the ad
-without waiting, and tells the owner which photo would add their shot. When any chosen idea
-may show people, the closing ends with how to plan what they are doing and where they look
-(`jobs/picture_rules.py:PEOPLE_BEFORE_PLAN`). The Ideas card saves this text with the owner's
-answer. `take_owners_idea` includes it in the saved tool answer.
+The owner's approval carries the unseen-state fact again, followed by any sides in the
+saved product description and the ad's usable real pictures. Next come the five ways to make
+a product shot, in order of how exactly they show the product. The Producer can keep the
+picture as the shot, draw around it, draw around it with a colour change, paste the photographed
+product or redraw it from a matching view, or draw a view no real picture shows. The guidance
+explains what each way keeps and why. The Producer chooses the way that tells the story. When
+no real picture shows the requested shot, it can choose another view, tell the beat without
+the product, or draw it and tell the owner which photo would let it remake that shot.
+The Producer makes the ad now. The closest-shot guidance follows, and when any chosen idea
+may show people, the closing ends with how to plan what they are doing and where they look.
+The Ideas card saves this text with the owner's answer, and `take_owners_idea` includes it in
+its saved tool answer. [ADR 0044](adr/0044-plan-product-shots-from-real-pictures.md)
 
 | Moment | Tool | Tip files |
 | --- | --- | --- |
@@ -428,8 +433,9 @@ Once the chat has a starting picture, the Producer reads picture-fix guidance wi
 scene note, a Whole ad note, or marked video fixes. The note names the starting picture
 for each scene the owner names, with its source library photo when known. For a fix
 typed in the chat, the same guidance comes back when the Producer files the change for
-a scene that has a starting picture. The shop's real pictures follow the picture-fix facts,
-with a list for each ad named in the fix.
+a scene that has a starting picture. The guidance explains why words alone rarely fix the
+same starting picture, and helps the Producer find a real picture showing the needed view.
+The shop's real pictures follow the facts, with a list for each ad named in the fix.
 [Picture-fix guidance](../backend/agents/picture_fixes.py)
 
 ## Asked changes

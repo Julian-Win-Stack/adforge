@@ -37,6 +37,47 @@ PEOPLE_BEFORE_PLAN = (
     "movement in it and films as a still pose, so give them something visible to do."
 )
 
+REAL_PICTURE_ORDER = (
+    "The picture model copies what a picture shows and guesses what no picture shows. A real "
+    "picture (a shop photo, a photo the owner sent, a frame of a video on the shop's page, a "
+    "photo cut out of a page graphic) shows the shop's exact product. So from most exact to "
+    "least, a shot that shows the product can be made five ways. 1: a real picture kept as "
+    "the shot (use_shop_photo with crop or extend): the product is the shop's own pixels. 2: "
+    "the scene drawn around a real picture (use_shop_photo with method draw_around): the "
+    "picture model gets the picture inside the frame and draws only the rest, so the "
+    "product, the hand or body it sits on and its size stay as photographed. 3: way 2 with "
+    "only the product's colour changed, when the ad's colour is another one: code asks for "
+    "that one change. 4: the real product pasted into a drawn scene (real_product_in_scene), "
+    "or a new picture drawn starting from the real picture that shows the product this way "
+    "(photo_this_way with draw_product_shots): the model redraws the product from a picture "
+    "that shows it. 5: a shot no real picture shows: the model guesses the product. Plan "
+    "each shot from the top of this list down. You choose."
+)
+ONE_SHOOT_FACT = (
+    "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
+    "picture to a viewer, so two shots that start from them read as the same picture shown "
+    "twice. So give each product shot its own look: a real picture that shows another view, "
+    "or a wider scene drawn around the same picture (draw_around)."
+)
+REAL_PICTURE_FACTS = (
+    "A real picture kept as the shot keeps its own background and light, and draw_around "
+    "continues them, so the shot happens where the picture was taken. One real picture is "
+    "one pose from one view: a second shot from the same picture needs another crop or "
+    f"another width, or it repeats the first. {ONE_SHOOT_FACT} In the shop's own picture the "
+    "person stays as photographed. A recognisable face in a customer's picture is redrawn as "
+    "the ad's cast member, and a picture that shows no face gets the cast member's face "
+    "wherever the drawn area shows one."
+)
+LAST_RESORT_FACT = (
+    "When no real picture shows the product the way a shot needs it: first look for a view a "
+    "real picture does show that tells the same beat, and plan that shot. Or tell the beat "
+    "without the product in the frame. If the story still needs the shot, a guessed product "
+    "shows its faults less when it is small in the frame or on screen briefly. Then tell the "
+    "owner in one line, when you tell them the plan, which shot is drawn without a photo of "
+    "the product that way, and that sending such a photo lets you remake that one shot with "
+    "their real product. Do not wait for the photo: make the ad now."
+)
+
 # Round 11 clip 4250: a sealed stick pack was "poured" without being opened.
 OPEN_RULE = (
     "The product is shown ready for its action (a pack torn, a cap off) only when a page "
@@ -107,11 +148,15 @@ PACKAGING_FACT = (
     "shop's own packaging."
 )
 PICTURE_FIX_FACTS = (
-    "A fault in how the product or a shot looks is mostly in the starting picture. "
-    "The same picture mostly gives the same result, and new words alone mostly don't fix it. "
-    "Three ways to change the pictures: a new starting picture (from another photo or with "
-    "another description), new start and end pictures, or change the shot itself in the plan "
-    "with edit_scene. You choose which."
+    "A fault in how the product or a shot looks is mostly in the starting picture. The same "
+    "picture mostly gives the same result, and new words alone mostly don't fix it. The "
+    "picture model copies what a picture shows and guesses the rest, so look first for a "
+    "real picture that shows the product the way this shot needs it: keep it as the shot, "
+    "draw the scene around it (use_shop_photo with method draw_around), or start a new "
+    "drawing from it. When none shows it, changing the shot in the plan with edit_scene to a "
+    "view a real picture shows comes before drawing it again from words. Other ways: a new "
+    "starting picture with another description, or new start and end pictures. You choose "
+    "which."
 )
 # Ticket #477: what a page's how-to photo (a guide, steps, a recipe card) is followed for, by
 # the planner and the scene agent alike.

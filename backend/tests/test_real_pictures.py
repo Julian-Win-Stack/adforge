@@ -155,3 +155,36 @@ def test_draw_around_colour_note_only_describes_a_different_colour(job: Job) -> 
     assert "draw_around" in other
     assert "green" in other
     assert not_for_on_screen_use(other_colour.on_screen, other_colour.on_screen_note) in other
+
+
+@pytest.mark.parametrize("face", ["face_in_view", "no_one"])
+def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: str) -> None:
+    from agents import plan_card
+    from jobs.picture_rules import (
+        LAST_RESORT_FACT,
+        PEOPLE_BEFORE_PLAN,
+        REAL_PICTURE_FACTS,
+        REAL_PICTURE_ORDER,
+    )
+    from jobs.real_pictures import LIST_HEADING, list_for
+
+    _keep(job, 1, file=file_store.save("front.png", MUG_FRONT), label="The front of the mug.")
+
+    guidance = plan_card._plan_guidance(job, [{"face_on_screen": face}])
+
+    lines = guidance.splitlines()
+    before_plan, heading, photo = lines[:3]
+    assert before_plan == plan_card.BEFORE_PLAN
+    assert heading == LIST_HEADING
+    assert "The front of the mug." in photo
+    expected = [
+        before_plan,
+        *list_for(job).splitlines(),
+        REAL_PICTURE_ORDER,
+        REAL_PICTURE_FACTS,
+        LAST_RESORT_FACT,
+        plan_card.CLOSEST_PHOTO_SHOT,
+    ]
+    if face == "face_in_view":
+        expected.append(PEOPLE_BEFORE_PLAN)
+    assert lines == expected

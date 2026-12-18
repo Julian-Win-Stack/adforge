@@ -329,7 +329,9 @@ def test_the_plan_asks_which_photo_shows_the_product_this_way() -> None:
         "that shows how the product sits on a hand, a body or a thing in use counts even when "
         "its person, room, angle and colour differ. Code starts this shot's picture FROM that "
         "photo (keeping how the product is used, where it sits and how big it is) and repaints "
-        "the person, room, light and the product's colour. A picture drawn from product-alone "
+        "the person, room, light and the product's colour. With use_shop_photo's method "
+        "draw_around the photo itself stays in the frame and only the scene around it is drawn. "
+        "A picture drawn from product-alone "
         "photos and words makes the picture model guess how the product is used, how big it is "
         'next to a person and its thin parts. "none" when no photo shows it this way. Null for '
         "a shot that does not show the product."

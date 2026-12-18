@@ -79,7 +79,7 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
-        "Start the scene from an original shop photo or a frame of a page video. "
+        "Start the scene from a real picture. "
         f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT} A plain photo whose product "
         "reaches its top or bottom edge is cut to the tall frame instead. Any other photo is "
         "cropped around a focus, extended to the tall frame, or widened by drawing around the "
@@ -90,9 +90,7 @@ class UseShopPhoto(AdTool, PhotoFit):
 
     name = "use_shop_photo"
     scene: int
-    library_item: int = Field(
-        description="The number of an original shop photo or a page-video frame in this ad."
-    )
+    library_item: int = Field(description="The number of a real picture in this ad.")
     owner_photo_quote: str | None = Field(
         default=None,
         description=(
