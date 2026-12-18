@@ -111,6 +111,12 @@ def report(chat: str) -> str:
         kind = (
             "film" if call["tool"] == FILM else "picture" if call["tool"] in PICTURE_TOOLS else ""
         )
+        if call["tool"] == "write_plan":
+            arguments = json.loads(call["arguments"] or "{}")
+            job_id = call["job_id"] or by_number.get(str(arguments.get("ad") or 1))
+            for n, planned in enumerate(arguments.get("scenes") or [], start=1):
+                last[("plan", job_id, n)] = planned
+            continue
         if not kind:
             continue
         arguments = json.loads(call["arguments"] or "{}")
@@ -139,6 +145,8 @@ def report(chat: str) -> str:
                     ("line", "line"),
                 )
             )
+            written = last.get(("plan", job_id, number)) or {}
+            plan += _box("hands", written.get("hands")) + _box("carries", written.get("carries"))
             out.append("PLAN\n" + plan.rstrip("\n"))
             picture = last.get(("picture", job_id, number))
             if picture:
