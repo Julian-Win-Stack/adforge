@@ -33,6 +33,8 @@ CLAUDE_FILE_LOCK = 16
 PRODUCT_LOOK_LOCK = 17
 # A tiny product's enlarged guides (jobs.product_guides): made once per product's photos.
 PRODUCT_GUIDES_LOCK = 19
+# A saved GPT compaction is rebuilt on the other service at most once at a time.
+GPT_COMPACTION_LOCK = 20
 
 
 @contextmanager

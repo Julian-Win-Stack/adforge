@@ -120,6 +120,11 @@ IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
         (("conversation", "*", "summary_id"), ProducerSummary),
         (("conversation", "*", "system_note_id"), SystemNote),
     ],
+    (ProducerSummary, "compaction_input"): [
+        (("handoff", "conversation", "*", "summary_id"), ProducerSummary),
+        (("handoff", "conversation", "*", "system_note_id"), SystemNote),
+        (("handoff", "conversation", "*", "scene_step_id"), SceneStep),
+    ],
     (ProducerSummary, "cut_source"): _SUMMARY_SOURCE,
     (ProducerSummary, "end_source"): _SUMMARY_SOURCE,
     (PictureLeft, "source"): _SUMMARY_SOURCE,

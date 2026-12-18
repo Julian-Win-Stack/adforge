@@ -71,6 +71,7 @@ def choose(
     most: int,
     floors: Mapping[int, int],
     group: Callable[[Happened, Shown], int],
+    fixed_weight: int = 0,
 ) -> Leaving | None:
     """Which pictures of `conversation`, a request as it would be sent, leave so that it
     carries at most `most` picture weight: none while it fits, otherwise group by group in
@@ -83,7 +84,7 @@ def choose(
         for picture in item.pictures:
             shown.setdefault(picture.key, (item, picture))
     weights = {key: weigh(picture) for key, (_, picture) in shown.items()}
-    before = sum(weights.values())
+    before = fixed_weight + sum(weights.values())
     if before <= most:
         return None
     groups = {key: group(item, picture) for key, (item, picture) in shown.items()}
@@ -214,6 +215,7 @@ def make_room(session: Session, history: Sequence[Happened], rendered: Sequence[
         most=room,
         floors=floors,
         group=kinds.group,
+        fixed_weight=_compaction_weight(rendered) if by_count else 0,
     )
     if net is not None:
         _save(session, history, rendered, net.keys, by_count=by_count)
@@ -226,9 +228,38 @@ def _missing_leave(
     session: Session, history: Sequence[Happened], rendered: Sequence[Happened]
 ) -> bool:
     """The pictures of `rendered` whose file is no longer kept leave it; says whether any did."""
-    keys = list(dict.fromkeys(picture.key for item in rendered for picture in item.pictures))
+    gone = _missing_keys(rendered)
+    if not gone:
+        return False
+    _save(session, history, rendered, gone)
+    _notice_missing(session, gone)
+    return True
+
+
+def without_missing_compaction_pictures(
+    session: Session, history: Sequence[Happened]
+) -> Sequence[Happened]:
+    """Keep the cut of a saved compaction input when a picture file has since expired."""
+    gone = _missing_keys(history)
+    if not gone:
+        return history
+    removed = set(gone)
+    rendered: list[Happened] = []
+    for item in history:
+        if not isinstance(item, Summary) and (
+            labels := [picture.label for picture in item.pictures if picture.key in removed]
+        ):
+            stay = [picture for picture in item.pictures if picture.key not in removed]
+            item = _with_line(item, stay, labels, [_how_to_see_again(item, set(), by_count=True)])
+        rendered.append(item)
+    _notice_missing(session, gone)
+    return without_thinking(rendered)
+
+
+def _missing_keys(history: Sequence[Happened]) -> list[str]:
+    keys = dict.fromkeys(picture.key for item in history for picture in item.pictures)
     # A snapshot still shown is marked used, so the nightly clean-up doesn't take it mid-turn.
-    gone = [
+    return [
         key
         for key in keys
         if not (
@@ -237,9 +268,9 @@ def _missing_leave(
             else file_store.exists(key)
         )
     ]
-    if not gone:
-        return False
-    _save(session, history, rendered, gone)
+
+
+def _notice_missing(session: Session, gone: Sequence[str]) -> None:
     notices.record(
         session,
         notices.PICTURE_FILE_MISSING,
@@ -247,7 +278,10 @@ def _missing_leave(
         f"deleted: {', '.join(gone)}.",
         Message.Level.INFO,
     )
-    return True
+
+
+def _compaction_weight(rendered: Sequence[Happened]) -> int:
+    return sum(item.compaction_picture_count for item in rendered if isinstance(item, Summary))
 
 
 def choose_step(
@@ -279,6 +313,7 @@ def choose_step(
             CURRENT: most,
         },
         group=kinds.group,
+        fixed_weight=_compaction_weight(rendered) if by_count else 0,
     )
 
 

@@ -53,6 +53,7 @@ from .types import (
     TRANSCRIBING_FOR,
     AnswerBrokeItsRules,
     ClipStatus,
+    CompactionReply,
     LoadedPiece,
     ModelReply,
     ModelRequest,
@@ -271,6 +272,7 @@ class FakeModel:
         self.relights_sent: list[tuple[str, bytes]] = []
         # Every turn an agent was asked to take, as it was sent, pictures and all.
         self.turns_taken: list[TurnRequest] = []
+        self.compactions_asked: list[TurnRequest] = []
         # The summary of its reasoning every agent's turn comes with, as a real model gives
         # one when asked: none unless a test sets it.
         self.reasoning = ""
@@ -367,6 +369,19 @@ class FakeModel:
             input_tokens=self.INPUT_TOKENS,
             output_tokens=self.OUTPUT_TOKENS,
             reasoning=self.reasoning,
+        )
+
+    def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply:
+        self.compactions_asked.append(request)
+        provider = self._text_provider(on_openai)
+        answer = self._next(request.purpose, provider)
+        assert isinstance(answer, dict), f"{request.purpose!r} was scripted a turn"
+        return CompactionReply(
+            items=answer["items"],
+            input_tokens=self.INPUT_TOKENS,
+            output_tokens=self.OUTPUT_TOKENS,
+            cached_tokens=answer.get("cached_tokens", 0),
+            cache_write_tokens=answer.get("cache_write_tokens", 0),
         )
 
     def _script(self, purpose: str, provider: TextProvider | None) -> deque[Outcome]:

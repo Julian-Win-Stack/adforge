@@ -45,6 +45,7 @@ from jobs.picture_rules import split_picture_answer
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .claude_files import file_ids_for
 from .types import (
+    OPENAI_COMPACTION,
     ChatTooLong,
     Happened,
     Image,
@@ -1001,6 +1002,8 @@ def _messages(
 
     for _index, each in enumerate(history):
         if isinstance(each, Summary):
+            if each.block.get("type") == OPENAI_COMPACTION:
+                raise ModelRequestFailed("A GPT summary can only be replayed through OpenAI.")
             assert not messages and not pending_results
             messages.append({"role": "assistant", "content": [each.block.copy()]})
             continue
