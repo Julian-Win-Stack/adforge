@@ -87,12 +87,19 @@ def test_change_idea_after_the_answer_shows_a_card_of_the_ideas_not_made_and_mak
     _first_idea_made(producer, product_page_url, api, session_id)
     before = list(Job.objects.filter(session_id=session_id).values_list("pk", "chosen_plan"))
     said = f"Change idea 2 ({IDEAS[1]['title']}): make it at night."
+    rewrite_idea = {
+        **FROST_AT_NIGHT,
+        "shots": [
+            {**FROST_AT_NIGHT["shots"][0], "starts_from_photo": "999"},
+            *FROST_AT_NIGHT["shots"][1:],
+        ],
+    }
     rewrite = turn(
         calls=[
             (
                 "change_ideas",
                 {
-                    "ideas": [{**FROST_AT_NIGHT, "replaces": 2}],
+                    "ideas": [{**rewrite_idea, "replaces": 2}],
                     "ideas_pick": None,
                     "pick_why": "",
                     "why": "The owner asked to change idea 2.",
@@ -121,6 +128,7 @@ def test_change_idea_after_the_answer_shows_a_card_of_the_ideas_not_made_and_mak
     )
     told = results_of("change_ideas")[0]
     assert "idea 1 was idea 2" in told and "idea 2 was idea 3" in told
+    assert "Idea 1, shot 1: picture 999 is not a real picture of this product." in told
     assert PlanCard.objects.filter(session_id=session_id, answered_at=None).count() == 1
 
 

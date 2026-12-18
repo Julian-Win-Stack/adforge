@@ -29,7 +29,8 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_look, product_options, real_pictures
+from jobs import library_items, notices, pace, product_look, product_options, real_pictures
+from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
     LAST_RESORT_FACT,
@@ -846,7 +847,7 @@ def _not_real_lines(job: Job | None, ideas: Sequence[tuple[int, Idea]]) -> list[
     ]
     if not picked:
         return []
-    real = {item.number for item in real_pictures.real_pictures(job)}
+    real = {item.number for item in library_of(job) if library_items.is_original_shop_photo(item)}
     return [
         f"Idea {number}, shot {shot_number}: picture {photo} is not a real picture of this product."
         for number, shot_number, photo in picked
@@ -1131,7 +1132,8 @@ class ChangeIdeas(Tool):
         )
         if changed:
             call.result += f" Code changed: {'; '.join(changed)}."
-        if facts := _not_real_lines(session.jobs.first(), ideas):
+        renumbered = [(left.index(number - 1) + 1, idea) for number, idea in ideas]
+        if facts := _not_real_lines(session.jobs.first(), renumbered):
             call.result = "\n".join([call.result, *facts])
         call.job_id = None
         call.save(update_fields=["job", "result"])
@@ -2552,6 +2554,7 @@ class TakeOwnersIdea(AdTool):
             elif self.changed_ideas:
                 raise Refused("give either their own new idea or changes to the card's ideas.")
             changed = list(fixed)
+            photo_facts: list[str] = []
             job: Job | None
             if reused is not None:
                 if self.ad is not None and self.ad != reused.number:
@@ -2645,7 +2648,9 @@ class TakeOwnersIdea(AdTool):
                         words_option = ""
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
-                    kept[CHANGED_IDEAS] = self._changed_ideas(card, changed, left_out)
+                    kept[CHANGED_IDEAS], photo_facts = self._changed_ideas(
+                        card, changed, left_out, job=job
+                    )
                 if seconds is not None and length is not None and seconds in length["seconds"]:
                     seconds = None
                 if has_option_answer:
@@ -2713,15 +2718,8 @@ class TakeOwnersIdea(AdTool):
                     or LENGTH_TARGET in selected
                     and selected.get("idea") is None,
                 )
-                if facts := _not_real_lines(
-                    job,
-                    [
-                        (change.replaces, change)
-                        for change in self.changed_ideas
-                        if change.replaces not in left_out
-                    ],
-                ):
-                    result = "\n".join([*facts, result])
+                if photo_facts:
+                    result = "\n".join([*photo_facts, result])
             changed.extend(
                 f"idea {number} was named twice, so it is made once" for number in repeats
             )
@@ -2735,15 +2733,16 @@ class TakeOwnersIdea(AdTool):
         return result
 
     def _changed_ideas(
-        self, card: PlanCard, notes: list[str], left_out: Collection[int] = ()
-    ) -> dict[str, dict[str, Any]]:
-        """Each changed idea, tidied and checked as an idea on the card, by its card index,
+        self, card: PlanCard, notes: list[str], left_out: Collection[int], *, job: Job
+    ) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """The saved rewrites, by their card indexes, and facts about their chosen pictures.
         leaving out the ideas in `left_out`, which aren't started. `_with_changes_fixed`
         already made each one a chosen idea, changed once."""
         if not card.card.get(WHOLE_AD):
             raise Refused("this card's ideas can't be changed here. Show a new card instead.")
         given = card.card.get(LENGTH_TARGET)
         kept: dict[str, dict[str, Any]] = {}
+        checked: list[tuple[int, OneAgentIdea]] = []
         for change in self.changed_ideas:
             if change.replaces in left_out:
                 continue
@@ -2752,8 +2751,9 @@ class TakeOwnersIdea(AdTool):
             )
             if problem := _ideas_problem([(change.replaces, idea)], given):
                 raise _ChangeNotKept(problem)
+            checked.append((change.replaces, idea))
             kept[str(change.replaces - 1)] = _saved_idea(idea, given)
-        return kept
+        return kept, _not_real_lines(job, checked)
 
     def _choices(
         self, card: PlanCard, *, length: dict[str, Any] | None, seconds: int | None

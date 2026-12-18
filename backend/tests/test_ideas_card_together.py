@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
-from .conftest import ScriptedProducer, chat, given_to_the_producer, producer_turns
+from .conftest import ScriptedProducer, chat, given_to_the_producer, producer_turns, results_of
 from .test_ideas_card_change import FROST_AT_NIGHT, _change, _rewrites
 from .test_ideas_card_look import IDEAS, LOOK_CARD
 from .test_plan_card import IDEAS as CARD_IDEAS
@@ -91,9 +91,18 @@ def test_ticks_and_own_words_changing_one_make_one_ad_per_tick_with_the_change(
     _card_shown(producer, product_page_url)
     draft = Job.objects.get(session_id=session_id)
     card = PlanCard.objects.get()
+    changed = {
+        **CHANGED,
+        "replaces": 2,
+        "shots": [
+            {**CHANGED["shots"][0], "shows": " ", "starts_from_photo": "998"},
+            {**CHANGED["shots"][0], "starts_from_photo": "999"},
+            *CHANGED["shots"][1:],
+        ],
+    }
     producer.fake_model.respond(
         "produce",
-        turn(calls=[_take(idea_numbers=[1, 2, 3], changed_ideas=[{**CHANGED, "replaces": 2}])]),
+        turn(calls=[_take(idea_numbers=[1, 2, 3], changed_ideas=[changed])]),
         turn(says="Planning them now."),
     )
 
@@ -113,3 +122,6 @@ def test_ticks_and_own_words_changing_one_make_one_ad_per_tick_with_the_change(
         "Ad 2",
         "Ad 3",
     ]
+    [told] = results_of("take_owners_idea")
+    assert "Idea 2, shot 1: picture 999 is not a real picture of this product." in told
+    assert "picture 998" not in told

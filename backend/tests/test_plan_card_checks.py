@@ -429,6 +429,19 @@ def test_a_card_names_an_ineligible_picture_and_shows_the_idea(ad: Job) -> None:
     assert "starts_from_photo" not in _owner_view(ad)["questions"][0]["choices"][0]["shots"][0]
 
 
+def test_a_real_picture_for_another_option_is_still_a_real_picture(ad: Job) -> None:
+    _sells(ad, STONES, photographed={"Jade": 1, "Rose quartz": 2})
+    ad.product_option = "Jade"
+    ad.save(update_fields=["product_option"])
+    card = deepcopy(CARD)
+    card["ideas"][0]["shots"][0]["starts_from_photo"] = "2"
+
+    told = _shown(ad, card)
+
+    assert "The Ideas card is shown." in told
+    assert "picture 2 is not a real picture" not in told
+
+
 def test_a_card_names_blank_special_shots_before_other_ideas_reasons_or_shots(ad: Job) -> None:
     card = deepcopy(CARD)
     card["ideas"][0]["reason_seen"] = " "
