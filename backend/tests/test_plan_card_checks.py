@@ -431,6 +431,9 @@ def test_a_card_names_an_ineligible_picture_and_shows_the_idea(ad: Job) -> None:
 
 def test_a_real_picture_for_another_option_is_still_a_real_picture(ad: Job) -> None:
     _sells(ad, STONES, photographed={"Jade": 1, "Rose quartz": 2})
+    ad.product.library.update(
+        kind="side", side="front", alone="yes", colour="green", label="A mug."
+    )
     ad.product_option = "Jade"
     ad.save(update_fields=["product_option"])
     card = deepcopy(CARD)
