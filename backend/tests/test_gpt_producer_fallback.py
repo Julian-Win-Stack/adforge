@@ -13,7 +13,7 @@ from adforge import file_store, retry
 from agents.loop import back_to_azure_when_done, take_a_turn
 from agents.models import RefusedPicture
 from chat.models import Session
-from gateway import gateway
+from gateway import call_observer, gateway
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Said, Shown, Turn
@@ -120,6 +120,40 @@ def test_a_second_outage_after_azure_resumes_is_a_new_move_and_email(
 
     first, second = mail.outbox
     assert "First outage" in first.body and "Second outage" in second.body
+
+
+def test_replaying_a_paid_backup_turn_keeps_the_route_and_staff_notice(
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    User.objects.create(username="julian", email="staff@example.com", is_staff=True)
+    session = Session.objects.create()
+    fake_model.respond(
+        "produce",
+        *[retry.OutsideServiceDown("Azure stopped") for _ in range(3)],
+        turn("Should still be on OpenAI."),
+        provider="azure",
+    )
+    fake_model.respond("produce", turn("On it."), turn("Still on OpenAI."), provider="openai")
+
+    def stop_after_recording(call: ModelCall) -> None:
+        if call.provider == "openai" and call.outcome == ModelCall.Outcome.SUCCEEDED:
+            raise SystemExit("worker stopped after recording the paid turn")
+
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        monkeypatch.context() as interrupted,
+        pytest.raises(SystemExit, match="worker stopped"),
+    ):
+        interrupted.setattr(call_observer, "recorded", stop_after_recording)
+        ask(session, "Make an ad.")
+
+    assert ask(session, "Make an ad.").says == "On it."
+    assert ask(session, "Carry on.").says == "Still on OpenAI."
+    assert len(mail.outbox) == 1
+    [warning] = notices.warnings_for(session)
+    assert warning["kind"] == notices.AZURE_OPENAI_DOWN.name
 
 
 @pytest.mark.parametrize("keep_working", [running_step, page_video_watched])
@@ -321,3 +355,31 @@ def test_a_text_or_answer_refusal_keeps_the_existing_per_turn_fallback(
     [warning] = notices.warnings_for(session)
     assert warning["kind"] == notices.TEXT_ON_OPENAI.name
     assert mailoutbox == []
+
+
+def test_an_output_refusal_is_retried_on_openai_even_with_the_picture_error_wording(
+    fake_model: FakeModel,
+) -> None:
+    session = Session.objects.create()
+    fake_model.respond(
+        "produce",
+        BlockedBySafetyFilter(PICTURE_REFUSED, of_what_was_made=True),
+        turn("Should still be on OpenAI for this retry."),
+        provider="azure",
+    )
+    fake_model.respond(
+        "produce",
+        BlockedBySafetyFilter("Input refused"),
+        turn("Retried on OpenAI."),
+        provider="openai",
+    )
+
+    with pytest.raises(BlockedBySafetyFilter, match="Input refused"):
+        ask(session, "Make an ad.")
+
+    assert ask(session, "Make an ad.").says == "Retried on OpenAI."
+    assert list(ModelCall.objects.values_list("provider", flat=True)) == [
+        "azure-openai",
+        "openai",
+        "openai",
+    ]

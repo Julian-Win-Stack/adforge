@@ -119,6 +119,7 @@ _text_routes: ContextVar[set[str] | None] = ContextVar("text_routes", default=No
 AZURE_TEXT = "azure-openai"
 _AZURE_PRODUCER_RETRY_DELAYS = (5.0, 20.0)
 _AZURE_PICTURE_REFUSAL = "image processing blocked due to content policy violation"
+_AZURE_INPUT_PICTURE_FLAG = "azure_input_picture_refused"
 
 
 @contextmanager
@@ -1702,6 +1703,14 @@ def _system_prompt(session_id: Any, purpose: str, told: _Told | None) -> SystemP
     return kept
 
 
+def _gpt_producer_call(purpose: str, model: str) -> bool:
+    return purpose in {"produce", "summarize_producer"} and model.startswith("gpt-")
+
+
+def _azure_refused_input_picture(error: BlockedBySafetyFilter) -> bool:
+    return not error.of_what_was_made and _AZURE_PICTURE_REFUSAL in str(error).lower()
+
+
 def _text_recorded[Result](
     job: Job | None,
     purpose: str,
@@ -1731,18 +1740,15 @@ def _text_recorded[Result](
         routes = set()
     on_azure = settings.OPENAI_TEXT_ON_AZURE
     producer = (
-        session
-        if not single_attempt
-        and on_azure
-        and purpose in {"produce", "summarize_producer"}
-        and model.startswith("gpt-")
-        else None
+        session if not single_attempt and on_azure and _gpt_producer_call(purpose, model) else None
     )
     has_backup = bool(
         producer is not None and settings.OPENAI_FALLBACK_TO_DIRECT and settings.OPENAI_PICTURES_KEY
     )
 
-    def ask(direct: bool, *, once: bool = False) -> Result:
+    def ask(
+        direct: bool, *, once: bool = False, save_on_success: Callable[[], None] | None = None
+    ) -> Result:
         return _recorded(
             job,
             purpose,
@@ -1760,6 +1766,7 @@ def _text_recorded[Result](
             save_intent=save_intent,
             on_recorded=on_recorded,
             retry_delays=_AZURE_PRODUCER_RETRY_DELAYS if has_backup and not direct else None,
+            save_on_success=save_on_success,
         )
 
     if producer is not None:
@@ -1787,27 +1794,26 @@ def _text_recorded[Result](
         if producer is None or not has_backup:
             raise
         try:
-            answer = ask(True, once=True)
+            return ask(
+                True,
+                once=True,
+                save_on_success=partial(_move_during_azure_outage, producer, azure_error),
+            )
         except Exception as direct_error:
             logger.warning("OpenAI's backup failed for chat %s", producer.pk, exc_info=direct_error)
             raise azure_error from azure_error.__cause__
-        if _keep_openai_route(producer, Session.OpenAIProducerRoute.AZURE_DOWN):
-            _say_azure_openai_down(producer, azure_error)
-        return answer
     except BlockedBySafetyFilter as error:
         if not can_retry_refusal:
             raise
-        if (
-            producer is not None
-            and not error.of_what_was_made
-            and _AZURE_PICTURE_REFUSAL in str(error).lower()
-        ):
+        if producer is not None and _azure_refused_input_picture(error):
             if _staff_chat(producer):
                 raise  # The Producer's ordinary picture retry leaves it out on Azure.
-            answer = ask(True)
-            if _keep_openai_route(producer, Session.OpenAIProducerRoute.AZURE_PICTURE):
-                _say_text_on_openai(job, producer, purpose, handoff, error, moved_chat=True)
-            return answer
+            return ask(
+                True,
+                save_on_success=partial(
+                    _move_after_azure_picture_refusal, producer, job, purpose, handoff, error
+                ),
+            )
         routes.add(purpose)
         _say_text_on_openai(job, session, purpose, handoff, error)
         return ask(True)
@@ -1826,11 +1832,13 @@ def _keep_openai_route(session: Session, route: Session.OpenAIProducerRoute) -> 
     return bool(eligible.update(openai_producer_route=route))
 
 
-def _say_azure_openai_down(session: Session, error: OutsideServiceDown) -> None:
+def _move_during_azure_outage(session: Session, error: OutsideServiceDown) -> None:
     from accounts.emails import send_to_staff
-    from chat.models import Message
+    from chat.models import Message, Session
     from jobs import notices
 
+    if not _keep_openai_route(session, Session.OpenAIProducerRoute.AZURE_DOWN):
+        return
     notices.record(
         session,
         notices.AZURE_OPENAI_DOWN,
@@ -1851,6 +1859,15 @@ def _say_azure_openai_down(session: Session, error: OutsideServiceDown) -> None:
         ),
         robust=True,
     )
+
+
+def _move_after_azure_picture_refusal(
+    session: Session, job: Job | None, purpose: str, handoff: Handoff, error: BlockedBySafetyFilter
+) -> None:
+    from chat.models import Session
+
+    if _keep_openai_route(session, Session.OpenAIProducerRoute.AZURE_PICTURE):
+        _say_text_on_openai(job, session, purpose, handoff, error, moved_chat=True)
 
 
 def _text_already_fell_back(
@@ -1890,7 +1907,7 @@ def _text_already_fell_back(
     if ignore_azure_picture_refusals:
         # A picture refusal may still need the staff picture retry. For a shop, the
         # persistent route claims the move only after an answer from OpenAI.
-        refused = refused.exclude(error__icontains=_AZURE_PICTURE_REFUSAL)
+        refused = refused.exclude(output__contains={_AZURE_INPUT_PICTURE_FLAG: True})
     return refused.exists()
 
 
@@ -1956,11 +1973,13 @@ def _recorded[Result](
     paid_work: bool = False,
     on_recorded: Callable[[ModelCall], None] | None = None,
     retry_delays: Sequence[float] | None = None,
+    save_on_success: Callable[[], None] | None = None,
 ) -> Result:
     """Run `make` with retries, recording every attempt: what was called, what it cost, how
     long it took, whether it worked, and any judgement, and what the model was `told` beside
     its handoff, by the session's stored system prompt. Each is recorded against the session
-    it was for: the one given, or else the tool call's or the job's."""
+    it was for: the one given, or else the tool call's or the job's. `save_on_success`
+    saves any linked work in the successful call's transaction, after the provider returns."""
     tool_call = _running_tool.get()
     if session is None and tool_call is not None:
         session = tool_call.session
@@ -2047,8 +2066,7 @@ def _recorded[Result](
                 elif (
                     isinstance(error, BlockedBySafetyFilter)
                     and billed is not None
-                    and purpose in {"produce", "summarize_producer"}
-                    and model.startswith("gpt-")
+                    and _gpt_producer_call(purpose, model)
                 ):
                     cost = catalog.cost_usd(
                         model,
@@ -2061,6 +2079,13 @@ def _recorded[Result](
                     )
                 else:
                     cost = catalog.cost_usd(model, *billed) if billed else None
+                if (
+                    provider == AZURE_TEXT
+                    and _gpt_producer_call(purpose, model)
+                    and isinstance(error, BlockedBySafetyFilter)
+                    and _azure_refused_input_picture(error)
+                ):
+                    failed_output = {"output": {_AZURE_INPUT_PICTURE_FLAG: True}}
                 if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
                     cost = catalog.music_cost_usd(model) * error.billable_units
                 if isinstance(error, RelightFailed) and error.billable_units is not None:
@@ -2081,26 +2106,31 @@ def _recorded[Result](
                     _say_out_of_money(job, session, error.service, error)
                 tell_observers(failed_call)
                 raise
-            kept_call = keep_attempt(
-                output=made.output,
-                outcome=ModelCall.Outcome.SUCCEEDED,
-                input_tokens=made.bill.input_tokens,
-                output_tokens=made.bill.output_tokens,
-                characters=made.bill.characters,
-                audio_seconds=made.bill.audio_seconds,
-                video_seconds=made.bill.video_seconds,
-                cost_usd=made.bill.cost_usd,
-                duration_ms=_elapsed_ms(started),
-                decision=made.decision,
-                reason=made.reason,
-                **_producer_usage(
-                    purpose,
-                    made.bill.input_tokens,
-                    made.bill.cached_tokens,
-                    made.bill.cache_write_tokens,
-                    made.bill.cache_end,
-                ),
-            )
+            # A worker can stop as soon as the paid answer is visible for replay. Save
+            # the route change with that answer so a replay also has the right next route.
+            with transaction.atomic() if save_on_success is not None else nullcontext():
+                kept_call = keep_attempt(
+                    output=made.output,
+                    outcome=ModelCall.Outcome.SUCCEEDED,
+                    input_tokens=made.bill.input_tokens,
+                    output_tokens=made.bill.output_tokens,
+                    characters=made.bill.characters,
+                    audio_seconds=made.bill.audio_seconds,
+                    video_seconds=made.bill.video_seconds,
+                    cost_usd=made.bill.cost_usd,
+                    duration_ms=_elapsed_ms(started),
+                    decision=made.decision,
+                    reason=made.reason,
+                    **_producer_usage(
+                        purpose,
+                        made.bill.input_tokens,
+                        made.bill.cached_tokens,
+                        made.bill.cache_write_tokens,
+                        made.bill.cache_end,
+                    ),
+                )
+                if save_on_success is not None:
+                    save_on_success()
             _send_to_trace(traced, kept_call)
             tell_observers(kept_call)
             return made.result
