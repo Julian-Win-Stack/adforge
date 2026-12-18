@@ -20,7 +20,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs import work
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
-from jobs.picture_rules import BEFORE_FILM_FACT, BEFORE_IDEAS
+from jobs.picture_rules import BEFORE_FILM_FACT, BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
 
 pytestmark = pytest.mark.django_db
 
@@ -308,7 +308,11 @@ def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(session: S
         result=f"Read the page.\n\n{BEFORE_IDEAS}",
         finished_at=timezone.now(),
     )
-    assert ReadEarlierCall(call_id=page.call_id).run(caller).text.endswith(BEFORE_IDEAS)
+    for closing in (BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS):
+        page.result = f"Read the page.\n\n{closing}"
+        page.save(update_fields=["result"])
+
+        assert ReadEarlierCall(call_id=page.call_id).run(caller).text.endswith(closing)
 
 
 @pytest.mark.usefixtures("no_wake")

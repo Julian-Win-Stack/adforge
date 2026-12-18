@@ -31,7 +31,7 @@ from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import notices, pace, product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Product, Scene
-from jobs.picture_rules import UNSEEN_STATE_FACT
+from jobs.picture_rules import PEOPLE_BEFORE_PLAN, UNSEEN_STATE_FACT
 
 from . import free_ads
 from .loop import Refused, Tool
@@ -1575,7 +1575,12 @@ def answer(
             picked["ads"] = started.answer["ads"]
         if not option and not owner_idea and first_pick.get("idea") is not None:
             # This text is part of the owner's message from now on (ADR 0026).
-            picked[_PLAN_GUIDANCE] = _plan_guidance(job.product if job is not None else None)
+            selected_ideas = [
+                chosen(card, idea_index=index)["idea"] for index in _plan_indexes(picked["plan"])
+            ]
+            picked[_PLAN_GUIDANCE] = _plan_guidance(
+                job.product if job is not None else None, selected_ideas
+            )
         _save_answer(card, picked, option)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
@@ -2208,14 +2213,17 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
     return visible
 
 
-def _plan_guidance(product: Product | None) -> str:
+def _plan_guidance(product: Product | None, ideas: Sequence[dict[str, Any] | None]) -> str:
     first = BEFORE_PLAN
     parts = product_look.saved_parts(product) if product is not None else None
     if parts is not None and (sides := parts.sides.strip()):
         first += " " + PRODUCT_PHOTO_SIDES.format(
             label=product_look.PART_LABELS["sides"], sides=sides
         )
-    return f"{first}\n{CLOSEST_PHOTO_SHOT}"
+    guidance = f"{first}\n{CLOSEST_PHOTO_SHOT}"
+    if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
+        guidance += f"\n{PEOPLE_BEFORE_PLAN}"
+    return guidance
 
 
 def for_producer(card: PlanCard) -> str:
@@ -2767,21 +2775,24 @@ def _taken(
     """Acknowledge the ad lengths and give the Producer the saved direction for each ad."""
     numbered = len(ads) > 1 or session.jobs.exclude(pk=ads[0].pk).exists()
     lines = []
+    selected_ideas = []
     for ad in ads:
         saved = ad.chosen_plan or {}
+        idea = saved["idea"]
+        selected_ideas.append(idea)
         option = saved.get("product_option")
         which = f" for {option}" if option and option != "all" else ""
         if acknowledge:
             _acknowledge(session, card, ad)
         target = f"ad {ad.number}" if numbered else "the ad"
         prefix = f"Ad {ad.number}: " if len(ads) > 1 else ""
-        line = f"{prefix}I kept {_detail(card, saved['idea'])}{which}. Plan {target} from it now."
+        line = f"{prefix}I kept {_detail(card, idea)}{which}. Plan {target} from it now."
         if answers := saved.get("answers"):
             line += " " + " ".join(answers)
         lines.append(line)
     if left_out:
         lines.append(free_ads.not_started(session, left_out))
-    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0].product)
+    return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0].product, selected_ideas)
 
 
 def _owner_idea(selection: dict[str, Any]) -> str:

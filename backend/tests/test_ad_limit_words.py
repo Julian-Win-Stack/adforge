@@ -16,6 +16,7 @@ from agents import free_ads, plan_card
 from chat.models import Session
 from gateway.fake import turn
 from jobs.models import Job
+from jobs.picture_rules import PEOPLE_BEFORE_PLAN
 
 from .conftest import ScriptedProducer, paid_for, recorded, results_of, shop_owner
 from .test_ad_limit import LIMIT_3, _counted, _limit
@@ -86,7 +87,7 @@ def test_an_owners_typed_idea_uses_their_last_ad(
     [taken] = results_of("take_owners_idea")
     direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
     assert direction.endswith("from it now.\n\n")
-    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert guidance.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
     assert _limit(api, session_id) == {**LIMIT_3, "left": 0, "free_left": 0}
     assert _counted() == 3
 
@@ -138,6 +139,7 @@ def test_typed_words_choosing_more_ideas_than_are_left_start_what_is_left_in_ord
     assert last.startswith("Idea 3 ")
     assert free_ads.NONE_LEFT in last
     assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert PEOPLE_BEFORE_PLAN not in guidance
     assert Job.with_dropped.filter(session_id=session_id).count() == 3
     assert _counted() == 3
     assert len(_stop_notices(api, session_id)) == 1

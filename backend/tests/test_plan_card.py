@@ -17,6 +17,7 @@ from gateway.types import ModelRequest
 from jobs import product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
+from jobs.picture_rules import PEOPLE_BEFORE_PLAN
 
 from .conftest import (
     LABELLED,
@@ -448,7 +449,15 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     ]
     card = {
         **CARD,
-        "ideas": [_card_idea(idea) for idea in ideas],
+        "ideas": [
+            _card_idea(ideas[0]),
+            _card_idea(ideas[1]),
+            {
+                **_card_idea(ideas[2]),
+                "face_on_screen": "people_without_face",
+                "who_is_on_screen": "A hand wraps the mug.",
+            },
+        ],
         "questions": [
             {"asks": "Show a hand?", "choices": ["Yes", "No"], "pick": 2, "product_options": None}
         ],
@@ -477,7 +486,7 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     for number, idea in enumerate(ideas, start=1):
         assert f"Ad {number}: “{idea['title']}”" in given
     told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
-    assert told.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert told.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
     # A card takes one answer: a second one changes nothing.
     assert _answer(api, session_id, card_id, ideas=[0, 1, 2]).status_code == 409
     assert _answer(api, session_id, card_id, choices={"plan": 1}).status_code == 409
@@ -757,6 +766,28 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert all(each["special_shot"] not in go for each in IDEAS if each is not idea)
 
 
+@pytest.mark.parametrize(
+    ("ideas", "people"),
+    [
+        ([{"face_on_screen": "face_in_view"}], True),
+        ([{"face_on_screen": "people_without_face"}], True),
+        ([{}], True),
+        ([{"face_on_screen": "no_one"}], False),
+        ([{"face_on_screen": "no_one"}, {"face_on_screen": "face_in_view"}], True),
+        ([None], True),
+    ],
+    ids=["face", "no face", "unspecified", "product only", "mixed ads", "no saved idea"],
+)
+def test_plan_guidance_covers_people_when_a_chosen_idea_may_show_them(
+    ideas: list[dict[str, Any] | None], people: bool
+) -> None:
+    expected = f"{plan_card.BEFORE_PLAN}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    if people:
+        expected += f"\n{PEOPLE_BEFORE_PLAN}"
+
+    assert plan_card._plan_guidance(None, ideas) == expected
+
+
 @pytest.mark.django_db()
 @pytest.mark.parametrize("sides", ["", "A front view and the outside of the handle."])
 def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides: str) -> None:
@@ -787,7 +818,7 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
         expected += " " + plan_card.PRODUCT_PHOTO_SIDES.format(
             label="Sides the photos show", sides=sides
         )
-    assert guidance == f"{expected}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    assert guidance == f"{expected}\n{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}"
     assert plan_card.answer_shown(card) == {"plan": 0}
 
     new_sides = "A view from the back."
@@ -812,7 +843,7 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
     result = tool.run(call)
 
     assert new_sides in result
-    assert result.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert result.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
     card.refresh_from_db()
     assert plan_card.for_producer(card) == first
 

@@ -29,7 +29,7 @@ from agents import loop
 from agents.models import PictureLeft
 from chat.models import Session
 from gateway import catalog, gateway
-from gateway.anthropic_adapter import AnthropicProvider
+from gateway.anthropic_adapter import AnthropicProvider, _messages
 from gateway.gateway import _load, take_turn
 from gateway.models import ClaudeFile, ModelCall
 from gateway.types import (
@@ -48,7 +48,7 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs import notices
-from jobs.picture_rules import BEFORE_FILM_FACT
+from jobs.picture_rules import BEFORE_FILM_FACT, BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS
 
 from .conftest import chat, picture, recorded, shop_owner
 from .traced import Traces
@@ -449,6 +449,28 @@ def test_the_starting_picture_and_its_label_reach_claude_before_the_film_fact(
         assert [block["type"] for block in blocks] == ["text", "text", "image", "text"]
         assert blocks[1]["text"] == photo.label
         assert blocks[-1]["text"] == BEFORE_FILM_FACT
+
+
+@pytest.mark.parametrize("closing", [PRODUCT_BEFORE_IDEAS, BEFORE_IDEAS], ids=["saved", "new"])
+def test_the_page_picture_reaches_claude_before_ideas_guidance(closing: str) -> None:
+    photo = Shown(label="Shop photo", key="shop.png")
+    page = ToolUse(
+        tool="read_page",
+        call_id="read-page",
+        arguments={},
+        result=f"Read the page.\n\n{closing}",
+        pictures=[photo],
+    )
+    source = {"type": "file", "file_id": "file_shop"}
+
+    messages, _ = _messages([page], {photo.key: source})
+
+    assert messages[-1]["content"][0]["content"] == [
+        {"type": "text", "text": "Read the page."},
+        {"type": "text", "text": photo.label},
+        {"type": "image", "source": source},
+        {"type": "text", "text": closing},
+    ]
 
 
 def status_error(

@@ -11,7 +11,7 @@ from chat.models import Attachment, Message, Session
 from gateway.types import Happened, StepFinished, ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
-from jobs.picture_rules import BEFORE_IDEAS, split_picture_answer
+from jobs.picture_rules import BEFORE_IDEAS, PRODUCT_BEFORE_IDEAS, split_picture_answer
 
 from . import one_agent_note, plan_card, playbooks
 from .loop import NO_WHY
@@ -220,8 +220,9 @@ def for_summary(
     already = _pages_in(tool_texts, wanted)
     pages = [page for page in wanted if page not in already and page not in recovery_pages]
     final_guidance = ""
+    # The product fact starts both the old and new ideas closings.
     if restoring_page and not any(
-        BEFORE_IDEAS in words for words in (*tool_texts, *recovery_texts)
+        PRODUCT_BEFORE_IDEAS in words for words in (*tool_texts, *recovery_texts)
     ):
         final_guidance = BEFORE_IDEAS
     return pages, recovery_pages, final_guidance
