@@ -10,7 +10,15 @@ from chat.models import Session
 from gateway import gateway
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
-from gateway.types import Said, StepFinished, ToolUse, TurnHandoff, TurnRequest, UnusableReply
+from gateway.types import (
+    Happened,
+    Said,
+    StepFinished,
+    ToolUse,
+    TurnHandoff,
+    TurnRequest,
+    UnusableReply,
+)
 
 from .conftest import openai_turn
 
@@ -169,7 +177,7 @@ def test_gpt_marks_the_most_recent_billed_request_even_if_its_reply_was_unusable
         "incomplete_details": {"reason": "max_output_tokens"},
     }
     openai_server(openai_turn("First."), incomplete, openai_turn("Third."))
-    history = [Said(by="user", text="Make an ad.", source_id="message:1")]
+    history: list[Happened] = [Said(by="user", text="Make an ad.", source_id="message:1")]
     gateway.take_turn(
         session=chat, purpose="produce", instructions="", conversation=history, tools=[]
     )
