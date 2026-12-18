@@ -16,7 +16,7 @@ from django.db import connection
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_safe
 
 from accounts.emails import LAST_FAILED, LAST_SENT
 
@@ -87,7 +87,7 @@ def problems(now: datetime | None = None, *, started: float | None = None) -> li
 
 
 @never_cache
-@require_GET
+@require_safe
 def health(request: HttpRequest) -> HttpResponse:
     found = problems()
     if not found:

@@ -456,7 +456,9 @@ def _page(now: datetime) -> list[Incident]:
     for product in photoless:
         session = product.session
         assert session is not None
-        told = _warnings(session, [notices.NO_PRODUCT_PHOTO.name])
+        # A read page says so in NO_PRODUCT_PHOTO; a pasted page without photos asks for
+        # them in PASTE_WANTS_PHOTOS.
+        told = _warnings(session, [notices.NO_PRODUCT_PHOTO.name, notices.PASTE_WANTS_PHOTOS.name])
         began, text = (told[-1][0], told[-1][1].get("text")) if told else (session.created_at, "")
         if now - began >= UNFIXED_FOR:
             found.append(_page_incident(session, "photo", began, text, now))
@@ -610,9 +612,9 @@ def _failed_email(user: User, rows: list[Row]) -> Callable[[], tuple[str, list[s
 
 
 def _out_of_ads(now: datetime) -> list[Incident]:
-    """A7: a shop's page showed the out-of-ads stop box. Once per shop per allowance (the ads
-    it was allowed then), not while it has an open ask for more ads or is paused for money:
-    those email staff already."""
+    """A7: a shop's page showed the out-of-ads stop box since the last such email, and the
+    shop still can start no ad. Once per shop per allowance (the ads it is allowed), not while
+    it has an open ask for more ads or is paused for money: those email staff already."""
     from accounts import ad_limit
     from accounts.models import MoreAdsAsk
 
@@ -626,16 +628,21 @@ def _out_of_ads(now: datetime) -> list[Incident]:
         .select_related("user", "session")
         .order_by("at", "pk")
     )
-    first: dict[int, Row] = {}
+    newest: dict[int, Row] = {}
     for row in shown:
-        first.setdefault(row.user_id, row)  # type: ignore[arg-type]
+        newest[row.user_id] = row  # type: ignore[index]
     found: list[Incident] = []
-    for row in first.values():
+    for row in newest.values():
         user = row.user
         assert user is not None
+        last = Mailed.objects.filter(user=user, kind=OUT_OF_ADS).order_by("-at").first()
+        if last is not None and row.at <= last.at:
+            continue
         if MoreAdsAsk.objects.filter(user=user, answered_at=None).exists():
             continue
-        if ad_limit.paused(user):
+        state = ad_limit.for_account(user)
+        # Staff added ads since, or a month began: the shop isn't stuck any more.
+        if state is None or state.paused or state.left > 0:
             continue
         allowed = ad_limit.allowed(user)
         found.append(

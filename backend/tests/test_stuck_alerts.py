@@ -379,6 +379,14 @@ def test_a_read_page_without_a_product_photo_mails_after_10_minutes() -> None:
     assert run(11) == []
     assert subjects(run(12)) == ["Stuck: shop@example.com, no product photo"]
 
+    pasted = chat(shop("pasted@example.com"))
+    say(pasted, Message.Role.USER, "the page", 20, pasted_page=True)
+    say(pasted, Message.Role.AGENT, "Thanks.", 20)
+    Product.objects.filter(session=pasted).update(page_text="A mug.")
+    warn(pasted, notices.PASTE_WANTS_PHOTOS, "Attach a photo of your product.", 20)
+    assert run(29) == []
+    assert subjects(run(30)) == ["Stuck: pasted@example.com, no product photo"]
+
     fixed = chat(shop("fixed@example.com"))
     say(fixed, Message.Role.USER, "https://shop.example.com/mug", 0)
     say(fixed, Message.Role.AGENT, "Reading it.", 1)
@@ -609,26 +617,46 @@ def saw_stop(user: User, minutes: float) -> Row:
     return Row.objects.create(user=user, kind=Row.Kind.OUT_OF_ADS_SHOWN, at=at(minutes))
 
 
-def test_the_out_of_ads_box_mails_once_per_allowance() -> None:
+@pytest.fixture
+def ad_limit_on(settings: Settings) -> None:
+    settings.AD_LIMIT_FROM = (START - timedelta(days=1)).isoformat()
+
+
+def used_up(user: User, count: int) -> None:
+    session = chat(user)
+    product = Product.objects.get(session=session)
+    for number in range(1, count + 1):
+        Job.objects.create(session=session, number=number, product=product, counted_at=at(-10))
+
+
+def test_the_out_of_ads_box_mails_once_per_allowance(ad_limit_on: None) -> None:
     shipped()
     ring = shop()
+    used_up(ring, 3)
     saw_stop(ring, 0)
     saw_stop(ring, 1)  # The page reloaded.
 
     sent = run(2)
     assert subjects(sent) == ["Stuck: shop@example.com, out of ads"]
-    assert "Ads started: 0 of 3 allowed, on free ads." in sent[0].body
+    assert "Ads started: 3 of 3 allowed, on free ads." in sent[0].body
     assert "https://app.example.com/people" in sent[0].body
     assert run(3) == []
 
+    # Staff add ads: the old box is no news, and nothing goes while ads are left.
     AdAllowance.objects.create(user=ring, added=2)
+    assert run(10) == []
+    saw_stop(ring, 20)  # A stale box on another tab, ads still left.
+    assert run(21) == []
+
+    used_up(ring, 2)
     saw_stop(ring, 30)
     assert subjects(run(31)) == ["Stuck: shop@example.com, out of ads"]
 
 
-def test_no_out_of_ads_mail_with_an_open_ask_or_for_staff() -> None:
+def test_no_out_of_ads_mail_with_an_open_ask_or_for_staff(ad_limit_on: None) -> None:
     shipped()
     ring = shop()
+    used_up(ring, 3)
     MoreAdsAsk.objects.create(user=ring)
     saw_stop(ring, 0)
     saw_stop(User.objects.get(username="owner@example.com"), 0)
@@ -703,6 +731,7 @@ def test_the_health_page_is_ok_without_signing_in(client: Client, roomy_disk: No
     assert answer.status_code == 200
     assert answer.content == b"OK"
     assert "no-store" in answer["Cache-Control"]
+    assert client.head("/api/health/").status_code == 200
 
 
 def test_the_health_page_names_each_failed_check(monkeypatch: pytest.MonkeyPatch) -> None:
