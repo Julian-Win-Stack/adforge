@@ -132,13 +132,17 @@ def needs_extension(photo: str, method: FitChoice) -> bool:
     return width / height > TALL
 
 
-def extension_edges(photo: str) -> tuple[Literal["top", "bottom"], ...]:
+def extension_edges(photo: str) -> tuple[Edge, ...]:
     """Edges beside which the tall frame leaves room for an extension band."""
     try:
         picture = opened(photo)
     except OSError, PIL.Image.DecompressionBombError:
         return ()
-    missing = FRAME_HEIGHT - _shown_height(picture)
+    return _band_edges(_shown_height(picture))
+
+
+def _band_edges(height: int) -> tuple[Edge, ...]:
+    missing = FRAME_HEIGHT - height
     if missing > 1:
         return ("top", "bottom")
     return ("bottom",) if missing == 1 else ()
@@ -284,7 +288,11 @@ def _extended(
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     drawn, unaligned = _lined_up(drawn, shown, top)
     drawn.paste(shown, (0, top), _feathered(shown.height))
-    return save_picture(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key), unaligned
+    visible = _band_edges(shown.height)
+    return (
+        save_picture(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key),
+        tuple(edge for edge in unaligned if edge in visible),
+    )
 
 
 @dataclass(frozen=True)
@@ -580,15 +588,16 @@ def _mirrored(picture: PIL.Image.Image, margin: int) -> PIL.Image.Image:
 
 
 def _feathered(height: int) -> PIL.Image.Image:
-    """The paste mask of a photo `height` rows tall: whole, fading over its top and bottom
-    rows."""
+    """Fade the source photo only at edges that meet a drawn band."""
     mask = PIL.Image.new("L", (FRAME_WIDTH, height), 255)
     feather = feather_rows(height)
+    edges = _band_edges(height)
     for row in range(feather):
         progress = row / feather
         # Ease into and out of the blend so both ends of the fade are soft.
         value = round(255 * progress**2 * (3 - 2 * progress))
-        for y in (row, height - 1 - row):
+        for edge in edges:
+            y = row if edge == "top" else height - 1 - row
             mask.paste(value, (0, y, FRAME_WIDTH, y + 1))
     return mask
 

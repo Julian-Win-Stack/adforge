@@ -139,7 +139,7 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
 
 
 def cut_edges(mark: product_edges.Mark) -> dict[str, object]:
-    """Ruling keys for a kept crop of a picture that cuts the product off."""
+    """Ruling keys for a fitted photo that still cuts off the product."""
     if mark.whole:
         return {}
     return {REAL_PRODUCT: True, CUT_EDGES: list(mark.edges_cut) or ["unknown"]}

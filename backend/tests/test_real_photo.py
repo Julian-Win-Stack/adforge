@@ -88,6 +88,22 @@ def test_the_pasted_photo_fades_softly_into_each_band_over_four_percent() -> Non
     assert alpha[4] - alpha[0] < alpha[22] - alpha[18]
 
 
+def test_an_extension_preserves_the_edge_with_no_band(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo = saved(PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT - 1), "red"))
+    drawn = saved(PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), "blue"))
+    monkeypatch.setattr(real_photo, "edit_picture", lambda **_: drawn)
+
+    fitted = real_photo.fit(None, photo, method="extend")  # type: ignore[arg-type]
+
+    assert real_photo.extension_edges(photo) == ("bottom",)
+    assert fitted.how == "extended"
+    result = opened(fitted.file)
+    assert result.getpixel((FRAME_WIDTH // 2, 0)) == (255, 0, 0)
+    assert result.getpixel((FRAME_WIDTH // 2, FRAME_HEIGHT - 1)) == (0, 0, 255)
+
+
 def test_close_frames_respect_the_feather_used_when_a_photo_was_saved() -> None:
     photo = PIL.Image.new("RGB", (1800, 1800), "red")
     old = real_photo.DetailSource(photo, "extended", 50, 50)

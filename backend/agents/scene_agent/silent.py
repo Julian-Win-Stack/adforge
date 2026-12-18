@@ -385,11 +385,7 @@ class PhotoFit(BaseModel):
             starting=scene,
             making="starting picture",
         )
-        cut = (
-            small_in_frame.cut_edges(product_edges.mark(scene.job, original))
-            if (fitted.how == "cropped")
-            else {}
-        )
+        cut = small_in_frame.cut_edges(product_edges.mark(scene.job, original))
         # The fitted picture holds the shop's own product: marked and measured for the film
         # rule (#1646), when the finder finds it.
         ruling = {
