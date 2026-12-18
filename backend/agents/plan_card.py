@@ -31,7 +31,13 @@ from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import notices, pace, product_look, product_options, real_pictures
 from jobs.models import Job, PlanCard, ProducedItem, Scene
-from jobs.picture_rules import PEOPLE_BEFORE_PLAN, UNSEEN_STATE_FACT
+from jobs.picture_rules import (
+    LAST_RESORT_FACT,
+    PEOPLE_BEFORE_PLAN,
+    REAL_PICTURE_FACTS,
+    REAL_PICTURE_ORDER,
+    UNSEEN_STATE_FACT,
+)
 
 from . import free_ads
 from .loop import Refused, Tool
@@ -2220,9 +2226,10 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
             label=product_look.PART_LABELS["sides"], sides=sides
         )
     guidance = [first]
+    # The picked idea's picture choices go before the library list.
     if job is not None and (pictures := real_pictures.list_for(job)):
         guidance.append(pictures)
-    guidance.append(CLOSEST_PHOTO_SHOT)
+    guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
         guidance.append(PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)

@@ -17,7 +17,12 @@ from gateway.types import ModelRequest
 from jobs import product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
-from jobs.picture_rules import PEOPLE_BEFORE_PLAN
+from jobs.picture_rules import (
+    LAST_RESORT_FACT,
+    PEOPLE_BEFORE_PLAN,
+    REAL_PICTURE_FACTS,
+    REAL_PICTURE_ORDER,
+)
 from jobs.real_pictures import LIST_HEADING
 
 from .conftest import (
@@ -782,11 +787,17 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
 def test_plan_guidance_covers_people_when_a_chosen_idea_may_show_them(
     ideas: list[dict[str, Any] | None], people: bool
 ) -> None:
-    expected = f"{plan_card.BEFORE_PLAN}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    parts = [
+        plan_card.BEFORE_PLAN,
+        REAL_PICTURE_ORDER,
+        REAL_PICTURE_FACTS,
+        LAST_RESORT_FACT,
+        plan_card.CLOSEST_PHOTO_SHOT,
+    ]
     if people:
-        expected += f"\n{PEOPLE_BEFORE_PLAN}"
+        parts.append(PEOPLE_BEFORE_PLAN)
 
-    assert plan_card._plan_guidance(None, ideas) == expected
+    assert plan_card._plan_guidance(None, ideas).splitlines() == parts
 
 
 @pytest.mark.django_db()
@@ -819,7 +830,14 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
         expected += " " + plan_card.PRODUCT_PHOTO_SIDES.format(
             label="Sides the photos show", sides=sides
         )
-    assert guidance == f"{expected}\n{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}"
+    assert guidance.splitlines() == [
+        expected,
+        REAL_PICTURE_ORDER,
+        REAL_PICTURE_FACTS,
+        LAST_RESORT_FACT,
+        plan_card.CLOSEST_PHOTO_SHOT,
+        PEOPLE_BEFORE_PLAN,
+    ]
     assert plan_card.answer_shown(card) == {"plan": 0}
 
     new_sides = "A view from the back."
@@ -1235,6 +1253,7 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
     assert (
         taken.index(plan_card.BEFORE_PLAN)
         < taken.index(LIST_HEADING)
+        < taken.index(REAL_PICTURE_ORDER)
         < taken.index(plan_card.CLOSEST_PHOTO_SHOT)
     )
 
@@ -1464,8 +1483,11 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert all(LIST_HEADING not in told_text(handoff) for handoff in before_answer)
     before_plan, separator, guidance = told_text(after_answer).partition(LIST_HEADING)
     assert separator and plan_card.BEFORE_PLAN in before_plan
-    listing, separator, _ = guidance.partition(plan_card.CLOSEST_PHOTO_SHOT)
+    listing, separator, after_list = guidance.partition(REAL_PICTURE_ORDER)
     assert separator
+    assert after_list.startswith(
+        f"\n{REAL_PICTURE_FACTS}\n{LAST_RESORT_FACT}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    )
     assert "The jade pendant from the front." in listing
     assert "Both pendants side by side." in listing
     assert "rose quartz" not in listing

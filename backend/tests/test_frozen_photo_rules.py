@@ -46,3 +46,23 @@ def test_a_table_is_a_chart_and_a_line_up_shows_the_product_itself(words: str) -
     assert CHART_KIND in words
     assert LINE_UP_KIND in words
     assert "comparison of versions" not in words
+
+
+def test_the_plan_box_explains_which_real_picture_to_start_from() -> None:
+    from jobs.plan_form import PHOTO_THIS_WAY_BOX
+
+    assert PHOTO_THIS_WAY_BOX == (
+        "For a shot that shows the product: the library number of the photo that shows the "
+        "product THIS way: used, worn, held, open, or next to a person or thing at its real "
+        "size, the way this shot shows it. A shop photo, a frame of a page video, or a "
+        "picture the owner sent in this chat. Another colour of the product is fine. It is "
+        "not a photo of this exact shot: a photo that shows how the product sits on a hand, a "
+        "body or a thing in use counts even when its person, room, angle and colour differ. "
+        "Code starts this shot's picture FROM that photo (keeping how the product is used, "
+        "where it sits and how big it is) and repaints the person, room, light and the "
+        "product's colour. With use_shop_photo's method draw_around the photo itself stays in "
+        "the frame and only the scene around it is drawn. A picture drawn from product-alone "
+        "photos and words makes the picture model guess how the product is used, how big it "
+        'is next to a person and its thin parts. "none" when no photo shows it this way. Null '
+        "for a shot that does not show the product."
+    )

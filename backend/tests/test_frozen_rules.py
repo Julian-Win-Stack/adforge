@@ -187,3 +187,25 @@ A video is in gallery_videos or customer_videos, never both."""
 
 def test_the_photo_picker_is_told_of_the_pictures_beside_the_screenshot_as_tested() -> None:
     assert PICK_INSTRUCTIONS.endswith("\n\n" + PICKER_SHOWN_BESIDE_AS_TESTED)
+
+
+def test_the_product_shot_order_matches_the_agreed_text() -> None:
+    from jobs.picture_rules import REAL_PICTURE_ORDER
+
+    assert REAL_PICTURE_ORDER == (
+        "The picture model copies what a picture shows and guesses what no picture shows. A "
+        "real picture (a shop photo, a photo the owner sent, a frame of a video on the shop's "
+        "page, a photo cut out of a page graphic) shows the shop's exact product. So from "
+        "most exact to least, a shot that shows the product can be made five ways. 1: a real "
+        "picture kept as the shot (use_shop_photo with crop or extend): the product is the "
+        "shop's own pixels. 2: the scene drawn around a real picture (use_shop_photo with "
+        "method draw_around): the picture model gets the picture inside the frame and draws "
+        "only the rest, so the product, the hand or body it sits on and its size stay as "
+        "photographed. 3: way 2 with only the product's colour changed, when the ad's colour "
+        "is another one: code asks for that one change. 4: the real product pasted into a "
+        "drawn scene (real_product_in_scene), or a new picture drawn starting from the real "
+        "picture that shows the product this way (photo_this_way with draw_product_shots): "
+        "the model redraws the product from a picture that shows it. 5: a shot no real "
+        "picture shows: the model guesses the product. Plan each shot from the top of this "
+        "list down. You choose."
+    )

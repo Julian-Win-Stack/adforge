@@ -26,3 +26,37 @@ def test_a_saved_ideas_closing_is_replayed_and_other_endings_are_left_in_the_bod
 
     expected = (body, ending) if ending == PRODUCT_BEFORE_IDEAS else (answer, "")
     assert split_picture_answer(answer) == expected
+
+
+def test_the_real_picture_facts_match_the_agreed_text() -> None:
+    from jobs.picture_rules import LAST_RESORT_FACT, ONE_SHOOT_FACT, REAL_PICTURE_FACTS
+
+    assert ONE_SHOOT_FACT == (
+        "Real pictures from one shoot (the same person, clothes, pose and place) look like "
+        "one picture to a viewer, so two shots that start from them read as the same picture "
+        "shown twice. So give each product shot its own look: a real picture that shows "
+        "another view, or a wider scene drawn around the same picture (draw_around)."
+    )
+    assert REAL_PICTURE_FACTS == (
+        "A real picture kept as the shot keeps its own background and light, and draw_around "
+        "continues them, so the shot happens where the picture was taken. One real picture is "
+        "one pose from one view: a second shot from the same picture needs another crop or "
+        "another width, or it repeats the first. Real pictures from one shoot (the same "
+        "person, clothes, pose and place) look like one picture to a viewer, so two shots "
+        "that start from them read as the same picture shown twice. So give each product shot "
+        "its own look: a real picture that shows another view, or a wider scene drawn around "
+        "the same picture (draw_around). In the shop's own picture the person stays as "
+        "photographed. A recognisable face in a customer's picture is redrawn as the ad's "
+        "cast member, and a picture that shows no face gets the cast member's face wherever "
+        "the drawn area shows one."
+    )
+    assert LAST_RESORT_FACT == (
+        "When no real picture shows the product the way a shot needs it: first look for a "
+        "view a real picture does show that tells the same beat, and plan that shot. Or tell "
+        "the beat without the product in the frame. If the story still needs the shot, a "
+        "guessed product shows its faults less when it is small in the frame or on screen "
+        "briefly. Then tell the owner in one line, when you tell them the plan, which shot is "
+        "drawn without a photo of the product that way, and that sending such a photo lets "
+        "you remake that one shot with their real product. Do not wait for the photo: make "
+        "the ad now."
+    )
