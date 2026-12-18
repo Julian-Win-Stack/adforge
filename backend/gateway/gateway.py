@@ -351,6 +351,10 @@ def take_turn(
             on_reasoning_dropped()
 
     model = catalog.MODEL_FOR_PURPOSE[purpose]
+    if purpose == "produce" and session.name.startswith("Opus"):
+        # TEST ONLY: on a box set to the Astra Producer, a chat named "Opus..." (a typed
+        # name the app never overwrites) keeps the Producer that users have.
+        model = "claude-opus-5-5"
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"
     request = TurnRequest(
