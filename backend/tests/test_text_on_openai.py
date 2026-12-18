@@ -21,6 +21,7 @@ from .conftest import (
     ScriptedProducer,
     chat,
     openai_turn,
+    openai_turn_response,
 )
 from .test_one_agent_recovery import _approved_plan
 from .test_one_agent_scene_pictures import draw
@@ -170,7 +171,9 @@ def test_the_real_adapter_resends_the_identical_turn_with_openais_own_key(
     )
     httpserver.expect_oneshot_request(
         "/v1/responses", method="POST", headers={"Authorization": "Bearer openai-test-key"}
-    ).respond_with_json(openai_turn("What product shall we make an ad for?"))
+    ).respond_with_handler(
+        openai_turn_response(openai_turn("What product shall we make an ad for?"))
+    )
 
     with use_model(OpenAIText()):
         say("Hello")

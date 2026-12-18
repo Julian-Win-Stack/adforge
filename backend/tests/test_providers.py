@@ -66,7 +66,7 @@ from jobs import page
 from jobs.models import Job
 from jobs.notices import warnings_for_ad
 
-from .conftest import openai_turn, picture, shop_owner
+from .conftest import openai_turn, openai_turn_response, picture, shop_owner
 from .test_assembly import generate
 
 pytestmark = pytest.mark.django_db
@@ -148,7 +148,9 @@ def test_openai_text_says_how_long_to_wait_when_busy(
         status=429,
         headers={"Retry-After": "9"},
     )
-    httpserver.expect_ordered_request("/v1/responses").respond_with_json(openai_turn("Hello!"))
+    httpserver.expect_ordered_request("/v1/responses").respond_with_handler(
+        openai_turn_response(openai_turn("Hello!"))
+    )
 
     with use_model(OpenAIProvider()):
         said = take_turn(
@@ -1409,7 +1411,7 @@ def test_a_model_the_second_azure_account_serves_is_asked_of_it(
         "/second/openai/v1/responses",
         method="POST",
         headers={"Authorization": "Bearer second-key"},
-    ).respond_with_json(openai_turn("Hello!"))
+    ).respond_with_handler(openai_turn_response(openai_turn("Hello!")))
     provider = _second_azure_account_answers(
         httpserver, settings, f" gpt-5-mini , {catalog.PRODUCER_MODEL} "
     )
@@ -1423,7 +1425,7 @@ def test_a_model_the_second_azure_account_does_not_serve_stays_on_the_main_one(
 ) -> None:
     httpserver.expect_oneshot_request(
         "/main/openai/v1/responses", method="POST", headers={"Authorization": "Bearer main-key"}
-    ).respond_with_json(openai_turn("Hello!"))
+    ).respond_with_handler(openai_turn_response(openai_turn("Hello!")))
     provider = _second_azure_account_answers(httpserver, settings, "gpt-5-mini")
 
     assert _producer_turn(provider) == "Hello!"
@@ -1435,7 +1437,7 @@ def test_without_the_main_azure_account_the_second_one_is_not_used(
 ) -> None:
     httpserver.expect_oneshot_request(
         "/main/openai/v1/responses", method="POST", headers={"Authorization": "Bearer main-key"}
-    ).respond_with_json(openai_turn("Hello!"))
+    ).respond_with_handler(openai_turn_response(openai_turn("Hello!")))
     provider = _second_azure_account_answers(httpserver, settings, catalog.PRODUCER_MODEL)
     settings.OPENAI_TEXT_ON_AZURE = False
     provider = OpenAIProvider()

@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from typing import Any, cast
 
+import jiter
 import openai
 import PIL.Image
 from django.conf import settings
@@ -14,11 +15,13 @@ from openai.lib._pydantic import to_strict_json_schema
 from openai.types import ImagesResponse
 from openai.types.responses import (
     FunctionToolParam,
+    Response,
     ResponseFunctionCallOutputItemListParam,
     ResponseInputImageContentParam,
     ResponseInputImageParam,
     ResponseInputMessageContentListParam,
     ResponseInputParam,
+    ResponseStreamEvent,
 )
 from pydantic import BaseModel
 
@@ -41,6 +44,7 @@ from .types import (
     Shown,
     StepFinished,
     Summary,
+    ToolInputSoFar,
     ToolRequest,
     ToolSpec,
     ToolUse,
@@ -205,7 +209,9 @@ class OpenAIProvider:
         if request.purpose == "produce":
             options.update(store=False, include=["reasoning.encrypted_content"])
         create = partial(
-            self._text_client(on_openai, request.model).responses.with_raw_response.create,
+            _turn_response,
+            self._text_client(on_openai, request.model),
+            request,
             model=request.model,
             instructions=request.instructions,
             tools=[_tool(spec) for spec in request.tools],
@@ -213,7 +219,7 @@ class OpenAIProvider:
         )
         try:
             try:
-                raw = create(input=items)
+                answer, read_response = create(input=items)
             except openai.BadRequestError as error:
                 saved = [each for each in items if each.get("type") == "reasoning"]
                 detail = _bad_request_detail(error)
@@ -227,13 +233,14 @@ class OpenAIProvider:
                 logger.warning("%s", dropped)
                 if request.on_reasoning_dropped is not None:
                     request.on_reasoning_dropped(dropped)
-                raw = create(input=[each for each in items if each.get("type") != "reasoning"])
+                answer, read_response = create(
+                    input=[each for each in items if each.get("type") != "reasoning"]
+                )
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
             raise _blocked_or(error) from error
         # Read what we were billed before reading the answer, which can fail after billing.
-        answer = json.loads(raw.text)
         usage = answer.get("usage") or {}
         input_tokens = int(usage.get("input_tokens") or 0)
         output_tokens = int(usage.get("output_tokens") or 0)
@@ -246,7 +253,7 @@ class OpenAIProvider:
                 output_tokens=output_tokens,
             )
 
-        response = raw.parse()
+        response = read_response() if callable(read_response) else read_response
         if response.status != "completed":
             details = response.incomplete_details
             raise unusable(f"it stopped before the end ({details.reason if details else '?'})")
@@ -356,6 +363,62 @@ class OpenAIProvider:
         if self._pictures_client is None:
             raise NotSetUp("Pictures are drawn on OpenAI's own API, and OPENAI_API_KEY is not set")
         return self._pictures_client, model
+
+
+def _turn_response(
+    client: openai.OpenAI, request: TurnRequest, **options: Any
+) -> tuple[dict[str, Any], Response | Callable[[], Response]]:
+    if request.purpose != "produce":
+        raw = client.responses.with_raw_response.create(**options)
+        return json.loads(raw.text), raw.parse
+
+    tell = request.on_tool_input if settings.LIVE_CARD_WORDS else None
+    inputs = _InputsAsWritten(tell) if tell is not None else None
+    # The client's HTTP read timeout applies to a wait for the next bytes. Leaving the
+    # response open lets an active turn run longer than ANSWER_SECONDS in total.
+    with client.responses.create(stream=True, **options) as stream:
+        try:
+            for event in stream:
+                if event.type in ("response.completed", "response.incomplete", "response.failed"):
+                    return event.response.model_dump(), event.response
+                if event.type == "error":
+                    raise OutsideServiceDown(f"{request.model}'s stream failed ({event.code})")
+                if inputs is not None:
+                    inputs.read(event)
+        except _WORTH_RETRYING:
+            raise
+        except (openai.APIError, ValueError) as error:
+            raise OutsideServiceDown(f"{request.model}'s stream could not be read") from error
+    raise OutsideServiceDown(f"{request.model}'s stream ended without a final response")
+
+
+class _InputsAsWritten:
+    def __init__(self, tell: Callable[[ToolInputSoFar], None]) -> None:
+        self._tell = tell
+        self._calls: dict[int, tuple[str, str]] = {}
+
+    def read(self, event: ResponseStreamEvent) -> None:
+        try:
+            if event.type == "response.output_item.added" and event.item.type == "function_call":
+                self._calls[event.output_index] = (event.item.name, event.item.arguments)
+            elif event.type == "response.function_call_arguments.delta":
+                if (call := self._calls.get(event.output_index)) is not None:
+                    name, written = call
+                    written += event.delta
+                    self._calls[event.output_index] = (name, written)
+                    self._tell_so_far(name, written, ended=False)
+            elif event.type == "response.function_call_arguments.done":
+                if (call := self._calls.pop(event.output_index, None)) is not None:
+                    self._tell_so_far(call[0], event.arguments, ended=True)
+        except Exception:
+            logger.warning("Couldn't tell a tool call's input as it arrived", exc_info=True)
+
+    def _tell_so_far(self, tool: str, written: str, *, ended: bool) -> None:
+        arguments = (
+            jiter.from_json(written.encode(), partial_mode="trailing-strings") if written else {}
+        )
+        if isinstance(arguments, dict):
+            self._tell(ToolInputSoFar(tool, arguments, ended=ended))
 
 
 def _asked(ask: Callable[[], ImagesResponse]) -> ImagesResponse:

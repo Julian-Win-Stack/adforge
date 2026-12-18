@@ -1811,6 +1811,20 @@ def openai_turn(
     return reply
 
 
+def openai_turn_response(reply: dict[str, Any]) -> Callable[[Request], Response]:
+    """Serve a scripted response in the format its caller requested."""
+
+    def respond(request: Request) -> Response:
+        if request.get_json().get("stream"):
+            status = reply["status"]
+            event = f"response.{status}"
+            data = json.dumps({"type": event, "response": reply, "sequence_number": 0})
+            return Response(f"event: {event}\ndata: {data}\n\n", mimetype="text/event-stream")
+        return Response(json.dumps(reply), mimetype="application/json")
+
+    return respond
+
+
 @pytest.fixture
 def openai_server(
     httpserver: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
@@ -1824,8 +1838,8 @@ def openai_server(
 
     def reply_with(*replies: dict[str, Any]) -> None:
         for reply in replies:
-            httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
-                reply
+            httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_handler(
+                openai_turn_response(reply)
             )
 
     with use_model(OpenAIText()), _product_card_workers(monkeypatch):
