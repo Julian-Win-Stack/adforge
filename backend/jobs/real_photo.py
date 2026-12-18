@@ -609,6 +609,21 @@ def _start(size: int, kept: int, centre: int) -> int:
     return min(max(start, 0), size - kept)
 
 
+def used_share(
+    photo: str, method: FitChoice | None, focus_x: int, focus_y: int
+) -> tuple[float, float, float, float] | None:
+    """The part a fit uses, as percentages of the original frame. None means all of it."""
+    try:
+        width, height = opened(photo).size
+    except OSError, PIL.Image.DecompressionBombError:
+        return None
+    box = _fit_crop_box((width, height), method, focus_x, focus_y)
+    if box is None:
+        return None
+    left, top, right, bottom = box
+    return (100 * left / width, 100 * top / height, 100 * right / width, 100 * bottom / height)
+
+
 def source_width(
     size: tuple[int, int], method: FitChoice | None, focus_x: int, focus_y: int
 ) -> int:

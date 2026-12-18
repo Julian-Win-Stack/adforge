@@ -24,6 +24,7 @@ from jobs import (
     customer_face,
     cut_and_send,
     draw_around,
+    frame_words,
     library,
     notices,
     photo_quality,
@@ -42,6 +43,7 @@ from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
 
+ERASED_FOR_SHOT = "Code erased the burned-in words from library item {number} before the fit."
 LOSES_DETAIL = sharpen.LOSES_DETAIL
 SHARPENED = sharpen.SHARPENED
 SHARPEN_CHOICE = (
@@ -239,6 +241,24 @@ class PhotoFit(BaseModel):
         )
         return own / measurement.enlargement < PORTRAIT_CLIP_WIDTH
 
+    def used_part(self, original: library.LibraryEntry) -> frame_words.Box | None:
+        """The part of a frame the planned crop or extension will keep."""
+        if self.method == "draw_around" or original.words is None or not original.words.blocks:
+            return None
+        return real_photo.used_share(original.file, self.fit_used(original), *self.focus())
+
+    def _words_ready(
+        self, scene: Scene, original: library.LibraryEntry, used_part: frame_words.Box | None
+    ) -> str:
+        try:
+            return frame_words.ready_file(scene.job, original, used_part)
+        except frame_words.WordsRemain as error:
+            raise PhotoFitRefused(
+                scene,
+                f"Library item {original.number} can't start the scene because {error}. "
+                "It can start a drawing instead.",
+            ) from error
+
     def fit_photo(
         self,
         call: ToolCall,
@@ -259,7 +279,8 @@ class PhotoFit(BaseModel):
         below = " ".join((self.continues_below or "").split())
         x, y = self.focus()
         method = self.fit_used(original)
-        photo, sharpened = original.file, False
+        cleaned = photo = self._words_ready(scene, original, self.used_part(original))
+        sharpened = False
         plain = isinstance(original.source, library.LookFrame)
         with step_lines.showing(
             scene.job,
@@ -269,7 +290,7 @@ class PhotoFit(BaseModel):
         ):
             if self.sharpens(scene.job, original):
                 try:
-                    photo, sharpened = sharpen.doubled(original.file, plain=plain), True
+                    photo, sharpened = sharpen.doubled(cleaned, plain=plain), True
                 except sharpen.SharpeningFailed as error:
                     notices.post_notice(
                         scene.job,
@@ -337,7 +358,7 @@ class PhotoFit(BaseModel):
             )
         photos = [
             SelectedPhoto(
-                file=original.file,
+                file=cleaned,
                 line="Image 1: the shop's own product photo",
                 library_number=original.number,
                 original_file=original.file,
@@ -357,10 +378,13 @@ class PhotoFit(BaseModel):
         # rule (#1646), when the finder finds it.
         ruling = {
             **ruling,
-            **small_in_frame.measured_real_product(
-                scene.job, fitted.file, original.file, scene.number
-            ),
+            **small_in_frame.measured_real_product(scene.job, fitted.file, cleaned, scene.number),
         }
+        changes = []
+        if cleaned != original.file:
+            changes.append(ERASED_FOR_SHOT.format(number=number))
+        if sharpened:
+            changes.append(sharpen.PLAIN_SHARPENED if plain else SHARPENED)
         return keep_picture(
             call,
             fitted.file,
@@ -381,7 +405,7 @@ class PhotoFit(BaseModel):
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=(sharpen.PLAIN_SHARPENED if plain else SHARPENED,) if sharpened else (),
+            code_changes=tuple(changes),
         )
 
     def _in_new_place(
@@ -433,24 +457,17 @@ class PhotoFit(BaseModel):
         job = scene.job
         number = original.number
         width = draw_around.width_share(self.photo_width)
-        try:
-            size = real_photo.opened_or_raise(
-                original.file, draw_around.PictureUnavailable, "the photo file"
-            ).size
-        except draw_around.PictureUnavailable as error:
-            raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
-        box = draw_around.laid_box(size, width, self.photo_middle)
-        colour = cut_and_send.planned_colour(scene)
         earlier = recover_picture(step, draw_around.PURPOSE)
+        colour = cut_and_send.planned_colour(scene)
         if earlier is not None and earlier.output:
             drawn_before = str(earlier.output["file"])
             prompt = str(earlier.handoff["prompt"])
             details = earlier.handoff.get("details", {})
             laid_photo = details.get("laid_photo") or original.file
+            caption_photo = details.get("caption_photo") or original.file
             references: list[str] = []
         else:
             drawn_before = None
-            laid_photo = original.file
             face_note = None
             fallback = False
             hidden_photo = False
@@ -461,15 +478,18 @@ class PhotoFit(BaseModel):
                 if customer or not as_the_product.has_face(job, original)
                 else None
             )
-            if customer:
-                if portrait is None:
-                    raise PhotoFitRefused(
-                        scene,
-                        "This customer picture needs a cast member's saved portrait in person "
-                        "before draw_around can replace their face. Nothing was charged.",
-                    )
+            if customer and portrait is None:
+                raise PhotoFitRefused(
+                    scene,
+                    "This customer picture needs a cast member's saved portrait in person "
+                    "before draw_around can replace their face. Nothing was charged.",
+                )
+            caption_photo = self._words_ready(scene, original, None)
+            laid_photo = caption_photo
+            if customer and portrait is not None:
+                editable = original.model_copy(update={"file": caption_photo})
                 try:
-                    version = customer_face.swapped(job, original, portrait.file)
+                    version = customer_face.swapped(job, editable, portrait.file)
                 except FaceSwapFailed as error:
                     if not file_store.used(portrait.file):
                         raise PhotoFitRefused(
@@ -477,7 +497,15 @@ class PhotoFit(BaseModel):
                             "The cast member's saved portrait is missing. Save a portrait for "
                             "this person before trying draw_around again.",
                         ) from error
-                    safe = customer_face.safe_fallback(original, size, error)
+                    try:
+                        source_size = real_photo.opened_or_raise(
+                            caption_photo, draw_around.PictureUnavailable, "the photo file"
+                        ).size
+                    except draw_around.PictureUnavailable as open_error:
+                        raise PhotoFitRefused(
+                            scene, f"Library item {number}: {open_error}."
+                        ) from open_error
+                    safe = customer_face.safe_fallback(editable, source_size, error)
                     laid_photo = safe.file
                     hidden_photo = not safe.has_scene_pixels
                     fallback = True
@@ -509,9 +537,17 @@ class PhotoFit(BaseModel):
             details = {
                 "colour_changed_to": change.new if change else None,
                 "person": person if portrait else None,
+                "laid_photo": laid_photo,
+                "caption_photo": caption_photo,
+                "customer_face_note": face_note,
             }
-            if customer:
-                details.update(laid_photo=laid_photo, customer_face_note=face_note)
+        try:
+            size = real_photo.opened_or_raise(
+                laid_photo, draw_around.PictureUnavailable, "the photo file"
+            ).size
+        except draw_around.PictureUnavailable as error:
+            raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
+        box = draw_around.laid_box(size, width, self.photo_middle)
         visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
         with step_lines.showing(
             job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
@@ -544,6 +580,11 @@ class PhotoFit(BaseModel):
             except draw_around.PictureUnavailable as error:
                 raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
         fact = draw_around.place_fact(placement, number)
+        changes = [fact]
+        if face_note := details.get("customer_face_note"):
+            changes.insert(0, face_note)
+        if caption_photo != original.file:
+            changes.append(ERASED_FOR_SHOT.format(number=number))
         if placement is None or not placement.stayed_in_place:
             notices.post_notice(
                 job,
@@ -554,7 +595,7 @@ class PhotoFit(BaseModel):
             )
         photos = [
             SelectedPhoto(
-                file=original.file,
+                file=caption_photo,
                 line="Image 1: the shop's own product photo",
                 library_number=number,
                 original_file=original.file,
@@ -589,5 +630,5 @@ class PhotoFit(BaseModel):
             previous_picture=current_picture(call),
             window=window,
             step=step,
-            code_changes=tuple(filter(None, (details.get("customer_face_note"), fact))),
+            code_changes=tuple(changes),
         )

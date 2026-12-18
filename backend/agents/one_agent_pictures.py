@@ -14,6 +14,7 @@ from jobs import (
     as_the_product,
     customer_face,
     draw_around,
+    frame_words,
     library,
     library_items,
     notices,
@@ -115,6 +116,11 @@ class UseShopPhoto(AdTool, PhotoFit):
                 library_items.outside_ad_library(
                     scene.job, [self.library_item], shop_photos_only=True
                 )
+            )
+        if reason := frame_words.rejected_reason(original):
+            raise Refused(
+                f"Library item {original.number} can't start the scene because {reason}. "
+                "It can start a drawing instead."
             )
         if not library_items.is_original_shop_photo(original):
             raise Refused(
@@ -283,6 +289,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             and not settings.QUALITY_CHECKS
             and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))
+            and not frame_words.needs_erase(original, self.used_part(original))
             and not self.sharpens(scene.job, original)
         )
         step = one_agent_scenes.start_making_step(

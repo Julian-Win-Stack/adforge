@@ -1,6 +1,6 @@
 """The shop's usable pictures, as the Producer reads them before planning or a fix."""
 
-from . import customer_face, cut_and_send, library_items, photo_quality, product_options
+from . import customer_face, cut_and_send, frame_words, library_items, photo_quality, product_options
 from .library import LibraryEntry, library_of
 from .models import Job
 
@@ -72,4 +72,6 @@ def _line(job: Job, item: LibraryEntry) -> str:
         facts.append(DRAW_AROUND_COLOUR.format(colour=colour))
     if library_items.from_customer(item):
         facts.append(customer_face.SOURCE_FACT)
+    if words := frame_words.note(item):
+        facts.append(f"{words}.")
     return " ".join(facts)

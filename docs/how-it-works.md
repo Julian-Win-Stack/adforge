@@ -140,7 +140,12 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    The answer leads with which product the picture holds: the photo's own pixels, or the picture model's copy and why. Then come what was off and covered, what was done about size and light. The picture's ruling gets `real_product`, so it is filmed only pinned (see Film and decide). A picture is never lost: each failed step keeps what came before it, at worst the drawing as drawn, with a developer notice (`new_place_not_lined_up`, `new_place_stand_in`, `new_place_step_failed`, `person_measure_failed`, `new_place_relight_dropped`). An edit or end picture of a picture holding the real product gets it pasted again over the model's new copy, brought to the same true size; when that copy can't be found, the model's drawing is kept and the Producer is told the product is the model's copy and why (`agents/scene_agent/real_product_again.py`). Its closer cut pastes the real product again at its known place (`agents/scene_agent/close_frame.py:_pasted_again`). The whole flow is proven by the chat tests in `backend/tests/test_real_product_whole_flow.py`.
 
    Any other photo needs crop or extend in `method`. A look frame from a page video can be
-   used wherever a shop photo can start a shot. When the fitted frame holds fewer of the photo's own pixels
+   used wherever a shop photo can start a shot. If a crop keeps burned-in words, or the whole
+   frame is extended or drawn around, the picture model erases the captions and only the
+   caption boxes' pixels are replaced. A second look checks the erase, and the same cleaned
+   file is used again. A crop that already leaves the words out uses the frame as it is.
+   A frame whose words could not be cleaned can still guide a drawing.
+   When the fitted frame holds fewer of the photo's own pixels
    across than the clip is wide (768), the fit is made in the background from a copy enlarged
    twice by a sharpening model (Real-ESRGAN x2plus, BSD 3-Clause) and the answer says sharpening
    can lose some of the product's details. For a look frame, fitting and close crops enlarge it

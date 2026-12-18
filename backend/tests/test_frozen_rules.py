@@ -187,3 +187,18 @@ A video is in gallery_videos or customer_videos, never both."""
 
 def test_the_photo_picker_is_told_of_the_pictures_beside_the_screenshot_as_tested() -> None:
     assert PICK_INSTRUCTIONS.endswith("\n\n" + PICKER_SHOWN_BESIDE_AS_TESTED)
+
+
+def test_frame_words_notes_offer_a_drawing_if_the_frame_cannot_start_a_shot() -> None:
+    from jobs import frame_words
+
+    assert frame_words.NOT_REAL_NOTE == (
+        "burned-in words on the product: it can start a drawing, it can't be kept as the shot"
+    )
+    assert frame_words.LEFT_NOTE == (
+        "burned-in words code could not erase: it can start a drawing, it can't be kept as the shot"
+    )
+    assert frame_words.NOT_CHECKED_NOTE == (
+        "not checked for burned-in words (the vision model's filter refused it): "
+        "it can start a drawing, it can't be kept as the shot"
+    )

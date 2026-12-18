@@ -37,6 +37,8 @@ PRODUCT_GUIDES_LOCK = 19
 GPT_COMPACTION_LOCK = 20
 # A page's graphic cuts, shared by all its ads.
 GRAPHIC_CUTS_LOCK = 21
+# One caption erase and recheck for a library frame shared by multiple ads.
+ERASE_FRAME_WORDS_LOCK = 24
 
 
 @contextmanager
