@@ -33,7 +33,18 @@ pytestmark = [
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 OUT = "/tmp/claude-0/proto-customer-face.txt"
-HEAD = {"found": True, "left": 30.0, "top": 10.0, "right": 55.0, "bottom": 35.0}
+HEAD = {
+    "found": True,
+    "left": 30.0,
+    "top": 10.0,
+    "right": 55.0,
+    "bottom": 35.0,
+    "product_over_head": True,
+    "product_left": 40.0,
+    "product_top": 28.0,
+    "product_right": 46.0,
+    "product_bottom": 35.0,
+}
 
 
 def swaps(pictures: Sequence[bytes]) -> bytes:
@@ -129,6 +140,10 @@ def test_customer_face(
     changed = np.abs(laid_pixels - own).max(axis=2) > 2
     out.append(f"CHANGED OUTSIDE THE HEAD: {int((changed & outside).sum())} pixels")
     out.append(f"CHANGED INSIDE THE HEAD: {int((changed & ~outside).sum())} pixels")
+    product = np.zeros((h, w), bool)
+    product[int(h * 0.28) : int(h * 0.35), int(w * 0.40) : int(w * 0.46)] = True
+    out.append(f"CHANGED ON THE PRODUCT: {int((changed & product).sum())} pixels")
+    assert not (changed & product).any()
     assert not (changed & outside).any()
     with PIL.Image.open(io.BytesIO(file_store.read(swapped[0].file))) as picture:
         picture.save("/tmp/claude-0/proto-customer-face-swapped.png")
