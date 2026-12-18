@@ -440,18 +440,26 @@ def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
     assert result.pictures
 
 
+@pytest.mark.parametrize("already_product_ref", [False, True])
 def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_references(
     fake_model: FakeModel,
     say: Callable[..., None],
     steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
+    already_product_ref: bool,
 ) -> None:
     job = Job.objects.get()
     job.scenes.filter(number=1).update(photo_this_way="2")
     monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
-    fake_model.respond("produce", turn(calls=[draw(picks=[{"library_item": 1, "take": "Angle."}])]))
+    picks = []
+    if already_product_ref:
+        job.product_photos = [2]
+        job.save(update_fields=["product_photos"])
+    else:
+        picks = [{"library_item": 1, "take": "Angle."}]
+    fake_model.respond("produce", turn(calls=[draw(picks=picks)]))
     say("Draw the first scene.")
 
     step = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
@@ -472,6 +480,7 @@ def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_reference
     assert step.tool_call.model_calls.filter(purpose=draw_around.PURPOSE).count() == 1
     [ordinary] = handoffs("draw_scene_picture")
     assert ordinary["pictures"] == [job.product.library.get(number=2).file]
+    assert "Image 1: Start from this picture of the product" in ordinary["prompt"]
     expected = NOT_LAID.format(scene=1, photo=2, why="the picture model's filter refused it")
     assert expected in recent_results(fake_model)[0].text
     job.refresh_from_db()
