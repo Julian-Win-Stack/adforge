@@ -452,6 +452,11 @@ FAL_STORAGE_URL = os.environ.get("FAL_STORAGE_URL", "https://rest.fal.ai")
 # fal answers once the music is made, which takes longer the longer the music.
 FAL_TIMEOUT_SECONDS = 300.0
 
+# A customer's head redrawn from a cast portrait through a mask.
+REPLICATE_API_TOKEN = os.environ.get("REPLICATE_API_TOKEN", "")
+REPLICATE_BASE_URL = os.environ.get("REPLICATE_BASE_URL", "https://api.replicate.com/v1")
+REPLICATE_TIMEOUT_SECONDS = float(os.environ.get("REPLICATE_TIMEOUT_SECONDS", "120"))
+
 CREATIFY_API_ID = os.environ.get("CREATIFY_API_ID", "")
 CREATIFY_API_KEY = os.environ.get("CREATIFY_API_KEY", "")
 # Where B-roll clips are made, by Boreal-H3. Tests point it at a local stand-in.

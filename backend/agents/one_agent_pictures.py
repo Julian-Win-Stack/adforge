@@ -12,7 +12,7 @@ from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
     as_the_product,
-    cast,
+    customer_face,
     draw_around,
     library,
     library_items,
@@ -48,6 +48,14 @@ from .scene_prompts import PictureEdit
 AROUND_BLANK = (
     "Write in around what the picture becomes when widened: the rest of the person or thing "
     "it cuts off and the place around it. Nothing was charged."
+)
+CUSTOMER_FACE = (
+    "Library picture {number} is a customer's and shows their face, so it can't be kept as it "
+    "is. draw_around with person redraws the face as a cast member."
+)
+CUSTOMER_FACE_PERSON = (
+    "Library picture {number} is a customer's and shows their face, which the ad can't use. "
+    "Name in person the cast member whose face it gets: draw_around redraws it as them."
 )
 AROUND_IGNORED = (
     "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."
@@ -137,13 +145,26 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = library_photo = self.photo(scene)
+        customer = customer_face.must_replace(scene.job, original)
+        if customer:
+            reason = ""
+            if self.method in ("crop", "extend"):
+                reason = CUSTOMER_FACE.format(number=original.number)
+            elif self.method == "draw_around" and self.around_portrait(scene.job) is None:
+                reason = CUSTOMER_FACE_PERSON.format(number=original.number)
+                if (self.person or "").strip():
+                    reason += " Choose a cast member with a saved portrait."
+            if reason:
+                refusal = PhotoFitRefused(scene, f"{reason} Nothing was charged.")
+                refusal.record()
+                return refusal
         laid = None
         if self.method == "draw_around":
             if not (self.around or "").strip():
                 refusal = PhotoFitRefused(scene, AROUND_BLANK)
                 refusal.record()
                 return refusal
-            changes = self._around_changes(scene, original)
+            changes = self._around_changes(scene, original, customer=customer)
         else:
             asked = self.real_product_in_scene
             if asked:
@@ -177,6 +198,13 @@ class UseShopPhoto(AdTool, PhotoFit):
                     "in method."
                 )
             else:
+                if customer:
+                    refusal = PhotoFitRefused(
+                        scene,
+                        CUSTOMER_FACE.format(number=original.number) + " Nothing was charged.",
+                    )
+                    refusal.record()
+                    return refusal
                 changes = [self.focus_note(), self.fit_note(original)]
         one_agent_scenes.require_idle_scene(scene)
         override = self._check_detail(call, scene, original, laid)
@@ -194,7 +222,9 @@ class UseShopPhoto(AdTool, PhotoFit):
             refusal.record()
             return refusal
 
-    def _around_changes(self, scene: Scene, original: library.LibraryEntry) -> list[str]:
+    def _around_changes(
+        self, scene: Scene, original: library.LibraryEntry, *, customer: bool
+    ) -> list[str]:
         changes = []
         ignored = [
             name
@@ -203,16 +233,15 @@ class UseShopPhoto(AdTool, PhotoFit):
         ]
         if ignored:
             changes.append(AROUND_IGNORED.format(boxes=", ".join(ignored), scene=self.scene))
-        if person := (self.person or "").strip():
+        person = (self.person or "").strip()
+        if person and not customer:
             job = scene.job
             if as_the_product.has_face(job, original):
                 changes.append(
                     f"Code ignored person: library photo {original.number} already shows "
                     "the shop's person, who stays as photographed."
                 )
-            elif not any(member.name == person for member in cast.members(job)) or not (
-                cast.portrait(job, person)
-            ):
+            elif self.around_portrait(job) is None:
                 reason = (
                     f"Code ignored person: {person} needs a cast portrait before the picture "
                     "model can draw their face around the photo."

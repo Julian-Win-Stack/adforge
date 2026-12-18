@@ -31,7 +31,9 @@ AROUND_FACT = (
 )
 PERSON_FACT = (
     "For draw_around: the cast member whose face the drawn area gets; their portrait is sent "
-    "to the picture model. In the shop's own picture the person stays as photographed."
+    "to the picture model. Required when the picture is a customer's and shows a face: code "
+    "replaces that person's head, face and hair, with this person's, and the body, product and "
+    "place stay as photographed. In the shop's own picture the person stays as photographed."
 )
 REQUEST = (
     "This picture has a real photo in the middle and empty grey around it. The photo shows: "
@@ -45,10 +47,23 @@ COLOUR_INSIDE = (
     "One change inside the photo, and only this one: the {product} is {new} instead of {old}. "
     "Change only that colour. Its shape, size, seams, buttons and every mark, logo and letter on "
     "it stay exactly as in the photo, and nothing else in the photo changes: "
-    "not the people, not the other colours."
+    "{unchanged}."
 )
 COLOUR_REFERENCE = (
     "The second picture shows the same product in that colour: take only the colour from it."
+)
+COLOUR_UNCHANGED_FACE = "not the body, the pose, the clothes, the other colours"
+FACE_SWAP = (
+    "The {nth} picture is a portrait of another person. The face in the photo is redrawn as "
+    "the person in the portrait: the same face, hair and skin. Nothing else in the photo changes: "
+    "not the body, the pose, the clothes, the product or the colours."
+)
+FACE_SWAP_WITH_COLOUR = (
+    "The {nth} picture is a portrait of another person. The face in the photo is redrawn as "
+    "the person in the portrait: the same face, hair and skin."
+)
+FACE_SWAP_END = (
+    "The portrait only says who the person is: do not copy its pose, clothes or background."
 )
 PORTRAIT_NO_FACE = (
     "The {nth} picture is a portrait of this same person. Wherever the drawn area shows their "
@@ -101,6 +116,7 @@ def request(
     *,
     colour: ColourChange | None = None,
     portrait: str | None = None,
+    replace_customer: bool = False,
 ) -> tuple[str, list[str]]:
     """Build the edit words and ordered images after the canvas."""
     label = " ".join(label.split()) or "the shop's product"
@@ -112,12 +128,27 @@ def request(
     inside = KEEP_INSIDE
     lines, references = [], []
     if colour is not None:
-        inside = COLOUR_INSIDE.format(product=colour.product, new=colour.new, old=colour.old)
+        inside = COLOUR_INSIDE.format(
+            product=colour.product,
+            new=colour.new,
+            old=colour.old,
+            unchanged=COLOUR_UNCHANGED_FACE
+            if replace_customer
+            else "not the people, not the other colours",
+        )
         if colour.reference:
             lines.append(COLOUR_REFERENCE)
             references.append(colour.reference)
     if portrait:
-        lines.append(PORTRAIT_NO_FACE.format(nth="third" if references else "second"))
+        nth = "third" if references else "second"
+        if replace_customer:
+            if colour is None:
+                inside = FACE_SWAP.format(nth=nth)
+            else:
+                inside += " " + FACE_SWAP_WITH_COLOUR.format(nth=nth)
+            lines.append(FACE_SWAP_END)
+        else:
+            lines.append(PORTRAIT_NO_FACE.format(nth=nth))
         references.append(portrait)
     prompt = REQUEST.format(label=label, around=around, inside=inside)
     return " ".join([prompt, *lines]), references

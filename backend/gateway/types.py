@@ -843,6 +843,33 @@ class RelightFailed(Exception):
         self.billable_units = billable_units
 
 
+class FaceSwapHandoff(Handoff):
+    """A masked head edit using a cast portrait. The images are file-store keys."""
+
+    face: str = Field(min_length=1)
+    picture: str = Field(min_length=1)
+    mask: str = Field(min_length=1)
+    prompt: str = Field(min_length=1)
+
+
+class FaceSwapFailed(Exception):
+    """A masked head edit did not return a usable picture."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
+class FaceSwapper(Protocol):
+    name: str
+
+    def swap_face(
+        self, *, model: str, face: bytes, picture: bytes, mask: bytes, prompt: str
+    ) -> bytes:
+        """Redraw the black area of the mask as the person in the cast portrait."""
+        ...
+
+
 class PictureRelighter(Protocol):
     """Relights a picture as its prompt says. Raises OutsideServiceDown when the service
     can't be reached or answers that it is busy or down."""

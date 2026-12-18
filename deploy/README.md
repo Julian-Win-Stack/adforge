@@ -40,6 +40,7 @@ DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS names>,localhost,127.0.0.1,backend   commas o
 ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop's ask for more ads to every staff email (see Email below); unset, they are only printed to the log
 # APIFY_TOKEN=<Apify API token>   YouTube download fallback for product-page videos; empty is off
+# REPLICATE_API_TOKEN=<Replicate API token>   masked customer-head edits; unset, the picture model redraws the face instead
 # DEFAULT_FROM_EMAIL="AdForge <hello@adforge.media>"   its domain must be verified in Resend
 # AD_LIMIT_FROM=2026-12-12T00:00:00Z   turns the free ad limit on from that time (UTC); empty is off. Never on the prototype box
 # STOP_BEFORE_FILMING=1   pictures-only tests: the agent's film tool films nothing and pays nothing. Never on the live machine
