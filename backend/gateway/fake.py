@@ -269,6 +269,7 @@ class FakeModel:
         self.music: list[bytes] = []
         # The prompt and the picture of every picture asked to be relit, in turn.
         self.relights_sent: list[tuple[str, bytes]] = []
+        self.faces_swapped: list[tuple[bytes, bytes]] = []
         # Every turn an agent was asked to take, as it was sent, pictures and all.
         self.turns_taken: list[TurnRequest] = []
         # The summary of its reasoning every agent's turn comes with, as a real model gives
@@ -552,6 +553,14 @@ class FakeModel:
         drawing = self._drawings.get(RELIGHT)
         return drawing([picture]) if drawing is not None else picture
 
+    def swap_face(self, *, model: str, face: bytes, picture: bytes) -> bytes:
+        """The picture as it was sent, or as a test's drawing for "swap_customer_face" makes it
+        from the picture and the face (see `draws`)."""
+        self.faces_swapped.append((face, picture))
+        self._fail_if_scripted(FACE_SWAP)
+        drawing = self._drawings.get(FACE_SWAP)
+        return drawing([picture, face]) if drawing is not None else picture
+
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         self._fail_if_scripted("make_music")
         # A low hum, so a test can hear it under the voice's higher tone, but for its first
@@ -589,6 +598,8 @@ class FakeModel:
 
 # The purpose of relighting a pasted product (jobs/paste_relight.py).
 RELIGHT = "relight_pasted_product"
+# The purpose of swapping a customer's face (jobs/customer_face.py).
+FACE_SWAP = "swap_customer_face"
 
 
 # The colour of each clip made, in turn, so a test can see which clip plays where.
