@@ -338,11 +338,14 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
     assert PEOPLE_BEFORE_PICTURES not in answer
     assert job.target_seconds == 16
     assert not set(job.scenes.values_list("pk", flat=True)) & {row[0] for row in original}
+    assert (
+        job.chosen_plan is not None and job.chosen_plan["plan_detail"]["scenes"][1]["hands"] is None
+    )
     latest = list(job.scenes.values_list("pk", flat=True))
 
     producer.told(
         "Keep these two shots as they are.",
-        ("write_plan", _plan(scenes=[_kept(1), _kept(2)])),
+        ("write_plan", _plan(scenes=[_kept(1), _kept(2, hands="")])),
         "I kept both shots.",
     )
     assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
@@ -686,7 +689,7 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
         [
             _kept(1, seconds=seconds, hands="", words_on_screen=" ", carries=""),
             free_scene_from(NEW_MIDDLE) | {"hands": "A hand turns the mug by its handle."},
-            _kept(3, carries="A different description for the same shot."),
+            _kept(3, hands="", carries="A different description for the same shot."),
         ],
     )
 
