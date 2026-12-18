@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 import pytest
+from django.db import transaction
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
@@ -53,7 +54,7 @@ def test_polish_uses_the_fitted_photo_when_its_side_has_no_guide() -> None:
     assert photo_polish.request("mug", 0) == photo_polish.REQUEST.format(product="mug")
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(("verdict", "expected"), [("missing", 0), ("failed", None)])
 def test_absence_and_an_unavailable_finder_have_different_eligibility(
     verdict: str, expected: int | None, fake_model: FakeModel
@@ -68,13 +69,19 @@ def test_absence_and_an_unavailable_finder_have_different_eligibility(
     else:
         fake_model.respond(product_look.BOX_PURPOSE, ModelRequestFailed("finder unavailable"))
 
+    calls = ModelCall.objects.filter(job=job, purpose=product_look.BOX_PURPOSE)
+    with transaction.atomic():
+        assert photo_polish.too_few(job, item) is None
+        assert not calls.exists()
     assert photo_polish.too_few(job, item) == expected
-    assert photo_polish.list_line(job, item) == (
-        photo_polish.TOO_SMALL_LINE if verdict == "missing" else photo_polish.KEPT_LINE
-    )
+    with transaction.atomic():
+        assert photo_polish.list_line(job, item) == (
+            photo_polish.TOO_SMALL_LINE if verdict == "missing" else photo_polish.KEPT_LINE
+        )
+        assert calls.count() == 1
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_the_polish_vision_and_edit_use_the_capped_ranked_references(
     session_id: str, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -169,7 +176,7 @@ def _step(job: Job, session: Session) -> SceneStep:
     return scene.steps.create(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, tool_call=call)
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "failure",
     [BlockedBySafetyFilter("polish refused", of_what_was_made=True), OutsideServiceDown("503")],

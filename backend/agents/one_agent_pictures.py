@@ -18,6 +18,7 @@ from jobs import (
     library,
     library_items,
     notices,
+    on_screen_check,
     photo_polish,
     photo_quality,
     product_edges,
@@ -87,6 +88,12 @@ DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
 END = SceneStep.Kind.END_SCENE_PICTURE
 
 
+class _MeasureKeptPhoto(Exception):
+    def __init__(self, scene: Scene, item: library.LibraryEntry) -> None:
+        self.scene = scene
+        self.item = item
+
+
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
         "Start the scene from a real picture. "
@@ -141,13 +148,24 @@ class UseShopPhoto(AdTool, PhotoFit):
         return original
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        with transaction.atomic():
-            answer = self._run(call)
+        measured = None
+        while True:
+            try:
+                with transaction.atomic():
+                    answer = self._run(call, measured)
+                break
+            except _MeasureKeptPhoto as pending:
+                # Give the shared finder a committed receipt before locking the fit again.
+                checked = screened(pending.scene, pending.item)
+                photo_polish.product_pixels(pending.scene.job, checked)
+                measured = (pending.scene.pk, checked.file, checked.on_screen)
         if isinstance(answer, Refused):
             raise answer
         return answer
 
-    def _run(self, call: ToolCall) -> str | ToolResult | Refused:
+    def _run(
+        self, call: ToolCall, measured: tuple[int, str, str] | None
+    ) -> str | ToolResult | Refused:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
@@ -245,7 +263,12 @@ class UseShopPhoto(AdTool, PhotoFit):
         )
         polish_required = False
         if kept:
-            original = library_photo = screened(scene, library_photo)
+            if library_photo.on_screen != on_screen_check.PASSES and measured != (
+                scene.pk,
+                library_photo.file,
+                library_photo.on_screen,
+            ):
+                raise _MeasureKeptPhoto(scene, library_photo)
             pixels = photo_polish.too_few(scene.job, original)
             if pixels is not None and not shop_photo_detail.owner_asked_for_shot(
                 call, scene, self.library_item, self.owner_photo_quote

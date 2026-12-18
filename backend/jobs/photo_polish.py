@@ -1,8 +1,10 @@
 """Polish a real starting picture while keeping its fitted source on record."""
 
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass
 
+from django.db import connection
 from PIL import Image as PILImage
 from pydantic import BaseModel
 
@@ -133,8 +135,12 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
     measured = photo_quality.measure_file(job, item.file)
     if measured is None:
         return None
+    # A caller holding a fit or plan transaction can read the receipt. Only an
+    # autocommit caller can publish a reservation before releasing the shared lock.
+    durable = connection.get_autocommit()
+    reserved = one_at_a_time(POLISH_MEASURE_LOCK, f"{job.product_id}:{item.file}")
     try:
-        with one_at_a_time(POLISH_MEASURE_LOCK, f"{job.product_id}:{item.file}"):
+        with reserved if durable else nullcontext():
             receipt = ModelCall.objects.filter(
                 job__product_id=job.product_id,
                 purpose=product_look.BOX_PURPOSE,
@@ -147,6 +153,8 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
                 box = product_redraw.found_box(
                     product_look.Found.model_validate(receipt.output).box
                 )
+            elif not durable:
+                return None
             else:
                 guides = [
                     each for each in as_the_product.real_photos(job) if each.file != item.file
