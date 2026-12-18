@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("jobs", "0165_product_video_place")]
+    dependencies = [("jobs", "0166_product_video_place")]
 
     operations = [
         migrations.AddField(
