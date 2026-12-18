@@ -8,10 +8,16 @@ from jobs import picture_rules
 
 
 def people_scenes_in(answer: str) -> list[int]:
-    _, closing = picture_rules.split_picture_answer(answer)
-    if not closing.startswith(picture_rules.BEFORE_PICTURES_PREFIX):
+    # On the prototype the real-pictures lines (spec #1806 moment 3) follow this closing.
+    closings = [
+        block
+        for block in answer.split("\n\n")
+        if block.startswith(picture_rules.BEFORE_PICTURES_PREFIX)
+        and block.endswith(f" {picture_rules.PEOPLE_BEFORE_PICTURES}")
+    ]
+    if not closings:
         return []
-    scenes = closing.removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
+    scenes = closings[-1].removesuffix(picture_rules.PEOPLE_BEFORE_PICTURES)
     return [int(number) for number in re.findall(r"\d+", scenes)]
 
 

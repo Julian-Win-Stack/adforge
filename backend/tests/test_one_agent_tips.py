@@ -23,7 +23,7 @@ from jobs.models import Job, ProducedItem, Scene
 from jobs.picture_rules import (
     BEFORE_IDEAS,
     PEOPLE_BEFORE_IDEAS,
-    PRODUCT_BEFORE_IDEAS,
+    ROUND_4_BEFORE_IDEAS,
     split_picture_answer,
 )
 from jobs.plan_form import EARLIER_PRESENTER
@@ -78,7 +78,7 @@ def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
 def assert_page_advice(answer: str) -> None:
     advice, before_ideas = answer.rsplit("\n\n", 1)
     assert_ends_with_books(advice, *PAGE)
-    assert before_ideas.splitlines() == [PRODUCT_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
+    assert before_ideas.splitlines() == [ROUND_4_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
 
 
 def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_actions(
