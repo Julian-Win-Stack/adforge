@@ -128,6 +128,10 @@ const brandMarks = new Set([
   ".mark-fix-dot", // a saved fix on the timeline
   '.mark-fix-part[data-active="true"]', // the current scene's text and underline
   ".mark-fix-box", // the owner's box on a video
+  ".results-panel-mark-fix.fix-pointer-lit", // Mark a fix lit on a shop's first ads
+  ".fix-pointer", // the bubble pointing at it
+  ".fix-pointer::before", // its arrow
+  ".fix-pointer-words em", // “Fixes are free.” in it
   ".notice.needs-you", // the left edge of a notice that needs the owner
   ".scene-none-passed", // the same edge on a scene's choice
   ".passage-mark", // the soft ground on words picked to reply to
@@ -171,6 +175,7 @@ const raisedBoxes = new Set([
 ]);
 const emberShadows = new Map([
   [".brand-mark", "var(--shadow-ember-small)"],
+  [".results-panel-mark-fix.fix-pointer-lit", "var(--shadow-ember-small)"],
   [".picture-progress-fill::before", "var(--shadow-ember-picture-edge)"],
   ['.send[data-look="send"]:not(:disabled)', "var(--shadow-ember)"],
   ['.send[data-look="queue"]:not(:disabled)', "var(--shadow-ember)"],

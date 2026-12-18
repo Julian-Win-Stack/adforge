@@ -1795,6 +1795,26 @@ export async function removeStaffStatus(id: number): Promise<void> {
   if (!response.ok) await refused(response);
 }
 
+/** How the owner ended the pointer at Mark a fix on an ad (ticket #1807). */
+export type FixPointerEnd = "marked_fix" | "closed";
+
+/** The chat's finished ads that still show the pointer at Mark a fix to its signed-in owner;
+ * none for anyone else. */
+export async function readFixPointer(sessionId: string): Promise<number[]> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/fix-pointer/`);
+  const said = await readJson<{ ads?: number[] }>(response);
+  return Array.isArray(said?.ads) ? said.ads : [];
+}
+
+/** Ends the pointer on one ad for good, on every device. */
+export async function endFixPointer(
+  sessionId: string,
+  ad: number,
+  how: FixPointerEnd,
+): Promise<void> {
+  await apiFetch(`/api/sessions/${sessionId}/fix-pointer/`, jsonRequest("POST", { ad, how }));
+}
+
 /** An ad of the chat still to be asked “Would you post this ad?” (ticket #1774), and whether
  * a recorded play of its finished video already reached half. */
 export type PostQuestionAd = { ad: number; watched: boolean };
