@@ -152,6 +152,9 @@ PRODUCT_EDGES_NOT_MARKED = _developer("product_edges_not_marked")
 CUT_OFF_NOT_DRAWN_AROUND = _developer("cut_off_not_drawn_around", failure=False)
 # use_shop_photo refused to paint beside an edge where the product leaves the picture.
 CUT_OFF_PAINT_REFUSED = _developer("cut_off_paint_refused", failure=False)
+# A drawing around a real picture kept its colour because the colour look (jobs.colour_look,
+# spec #1806 Piece 14) was not sure or failed.
+COLOUR_KEPT_UNSURE = _developer("colour_kept_unsure", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
 # could be made (jobs.as_the_product, #1556).
 REAL_PHOTO_WITH_A_FACE_WHOLE = _developer("real_photo_with_a_face_whole")

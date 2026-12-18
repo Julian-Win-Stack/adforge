@@ -18,6 +18,7 @@ from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.types import BlockedBySafetyFilter, FaceSwapFailed
 from jobs import (
     as_the_product,
+    colour_look,
     customer_face,
     cut_and_send,
     draw_around,
@@ -495,9 +496,11 @@ class PhotoFit(BaseModel):
                     ),
                     None,
                 )
-            change = draw_around.ColourChange(
-                job.product.product_name or "product", colour, original.colour, reference_file
-            )
+            # Spec #1806 Piece 14: repaint only when a vision model sees another colour.
+            if colour_look.repaints(job, original, colour, reference_file, scene.number):
+                change = draw_around.ColourChange(
+                    job.product.product_name or "product", colour, original.colour, reference_file
+                )
         portrait = None
         if self.person and faces != "keep":
             found = ad_cast.portrait(job, self.person)

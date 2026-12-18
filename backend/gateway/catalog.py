@@ -58,6 +58,9 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # Whether a real picture shows the whole product (jobs.product_edges, spec #1806 Piece 13):
     # the model of the by-hand test.
     "mark_product_edges": "gpt-6.2-sol",
+    # Whether a real picture's product already has the ad's colour (jobs.colour_look, spec
+    # #1806 Piece 14): the edge mark's model.
+    "look_at_product_colour": "gpt-6.2-sol",
     # The side picker (#524) sees the same photos as the labelling call, so the same model.
     "pick_side_photos": "gpt-6.2-sol",
     # The boxes of the real photos inside a page graphic (jobs.graphic_cuts): the labelling
