@@ -22,6 +22,9 @@ class Command(BaseCommand):
         parser.add_argument("--session", required=True, help="The saved chat's session id.")
         parser.add_argument("--ad", type=int, required=True, help="The ad's number.")
         parser.add_argument("--scene", type=int, help="The scene's number; a join needs none.")
+        parser.add_argument(
+            "--item", type=int, help="Prototype: redo this older picture of the scene instead."
+        )
         parser.add_argument("--what", required=True, choices=redo.WHATS, help="The step to redo.")
         parser.add_argument("--label", required=True, help="The run's name, e.g. main or new.")
         parser.add_argument(
@@ -43,6 +46,7 @@ class Command(BaseCommand):
                 options["session"],
                 ad=options["ad"],
                 scene=options["scene"],
+                item=options["item"],
                 what=options["what"],
                 label=options["label"],
                 times=options["times"],

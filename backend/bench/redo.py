@@ -135,6 +135,17 @@ def _require_clips(job: Job) -> None:
         raise Refused(NO_CLIPS)
 
 
+def _named_picture(session: Session, *, ad: int, scene: int, item: int) -> ProducedItem:
+    """Prototype (round 2 of spec #1806): an older picture of the scene, named by its id, so
+    the step that first drew it is redone even when a later edit is the current picture."""
+    picture = ProducedItem.objects.filter(
+        pk=item, job__session=session, job__number=ad, scene__number=scene
+    ).first()
+    if picture is None or picture.step is None:
+        raise Refused(f"Ad {ad}, scene {scene} has no picture {item} made by a step.")
+    return picture
+
+
 def saved_picture(session: Session, *, ad: int, scene: int, what: What) -> ProducedItem:
     """The scene's current starting picture, or the newest end picture made from it."""
     picture = _scene(session, ad, scene).current_picture()
@@ -356,6 +367,7 @@ def redo(
     times: int | None,
     out: Path,
     keep_copies: bool = False,
+    item: int | None = None,
 ) -> tuple[Path, run_folder.Run, list[str]]:
     """Redo ad `ad`, scene `scene`'s `what` step (or the ad's join, which needs no scene)
     `times` times at once (by default DEFAULT_TIMES), each on its own copy of the chat; keep
@@ -386,7 +398,11 @@ def redo(
         saved_request = clip_request.request_of(saved)
     else:
         assert scene is not None
-        saved = saved_picture(session, ad=ad, scene=scene, what=what)
+        saved = (
+            saved_picture(session, ad=ad, scene=scene, what=what)
+            if item is None
+            else _named_picture(session, ad=ad, scene=scene, item=item)
+        )
         try:
             saved_request = request_of(saved_call(saved))
         except Refused:
