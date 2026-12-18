@@ -322,7 +322,7 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
                     },
                     free_scene_from({**MIXED_SCENES[2], "same_as": 3, "start_photo": 1})
                     | PRODUCT_SHOT
-                    | {"hands": ""},
+                    | {"shows": "Only the mug on the sill.", "hands": ""},
                 ],
                 target_seconds=16,
             ),

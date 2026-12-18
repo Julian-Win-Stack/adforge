@@ -86,9 +86,7 @@ EDITABLE = (
     "overlay",
     *QUALITY_FIELDS,
 )
-PICTURE_PLAN_FIELDS = frozenset(
-    ("shows", "kind", "on_screen", "starts_from", "start_photo", "people")
-)
+PICTURE_CONTENT_FIELDS = frozenset(("shows", "kind", "on_screen", "people"))
 # The fields an edit saves.
 _SAVED = [
     "kind",
@@ -266,18 +264,18 @@ def edit_form_scene(
         if "line" in filmed:
             scene.shortened_from = []
             saved.append("shortened_from")
-        changes_picture = bool(PICTURE_PLAN_FIELDS & filmed)
-        if changes_picture:
+        changes_subject = bool(PICTURE_CONTENT_FIELDS & filmed)
+        if changes_subject or {"starts_from", "start_photo"} & filmed:
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
         scene.save(update_fields=saved)
-        words_changed = (overlay is not None or changes_picture) and _plan_words_follow(
+        words_changed = (overlay is not None or changes_subject) and _plan_words_follow(
             job,
             len(scenes),
             range(1, len(scenes) + 1),
             {number: fields["overlay"]} if overlay is not None else None,
-            clear_hands_at=number if changes_picture else None,
+            clear_hands_at=number if changes_subject else None,
         )
         _save_form_choices(job, person, voice)
         if "line" in changed and not new_owner_line and line_change_reason.strip():
@@ -706,8 +704,8 @@ def _plan_words_follow(
     """Keep the plan's per-scene boxes (`PLAN_DETAIL` "scenes", one entry per scene in plan
     order) with their scenes, within the caller's job lock. `scenes` is the scene count before
     the edit; `order` gives, for each scene after the edit, its number before the edit, or None
-    for a new scene. `words` updates the on-screen words by their new number. A replaced
-    picture plan loses the hands box from its former shot. Leave misaligned boxes alone.
+    for a new scene. `words` updates the on-screen words by their new number. When the
+    picture's content changes, the former hands no longer describe it. Leave misaligned boxes alone.
     Return whether any supplied on-screen words changed."""
     plan = job.chosen_plan or {}
     detail = plan.get(PLAN_DETAIL)

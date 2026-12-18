@@ -640,7 +640,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     and (previous := old.get(same_as)) is not None
                     and any(
                         getattr(previous, name) != getattr(by_position[number], name)
-                        for name in plan_edits.PICTURE_PLAN_FIELDS
+                        for name in plan_edits.PICTURE_CONTENT_FIELDS
                     )
                 ):
                     detail["scenes"][number - 1]["hands"] = None

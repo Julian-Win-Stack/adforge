@@ -461,9 +461,9 @@ def test_scene_edits_return_advice_and_keep_the_changes(
         ),
     )
     producer.told(
-        "Leave the opening on screen a second longer.",
-        ("edit_scene", {"scene": 1, "scene_plan": shot | {"seconds": 6}}),
-        "The opening has another second.",
+        "Leave the opening on screen a second longer and start from the other photo.",
+        ("edit_scene", {"scene": 1, "scene_plan": shot | {"seconds": 6, "start_photo": 2}}),
+        "The opening is longer and uses the other photo.",
     )
     assert people_scenes_in(results_of("edit_scene")[-1]) == [1]
     producer.told(
