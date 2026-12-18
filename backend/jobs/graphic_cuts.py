@@ -134,7 +134,7 @@ def cut_graphics(job: Job, *, product_text: str | None) -> list[LibraryEntry]:
             and (look := photos.photo_look(content)) is not None
         ]
 
-        added = []
+        added: list[LibraryEntry] = []
         for cut in sorted(cuts, key=lambda candidate: candidate.box.area, reverse=True):
             result = results[cut.parent]
             if len(added) == room:
