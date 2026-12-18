@@ -243,8 +243,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                         scene=scene.number,
                     )
                     return Refused(reason)
-        if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
-            return Refused(not_on_screen)
+        note_failed_start(scene.job, original, scene)
         try:
             with transaction.atomic():
                 return self._start_fit(

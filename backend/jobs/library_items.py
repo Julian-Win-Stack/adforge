@@ -308,7 +308,8 @@ LOOK_KINDS = ("side", "state")
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
     """Whether `item` is a real picture: a page photo, a photo the owner sent as it was sent,
-    a cut out of a page graphic (Piece 5), or a look frame (a full-size frame of a page or owner video, spec #1806 Piece 3)."""
+    a cut out of a page graphic (spec #1806 Piece 5), or a look frame (a full-size frame of a
+    page or owner video, Piece 3)."""
     # A frame whose burned-in words lie on the product, or stayed after an erase, is not a
     # real picture (spec #1806 Piece 4): it can start a drawing, not be kept as the shot.
     if frame_words.not_real(item):
