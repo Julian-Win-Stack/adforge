@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS
+from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS, PickedPhotos
 
 PICKER_SHOWN_BESIDE_AS_TESTED = """\
 Three more kinds of picture come with the screenshots:
@@ -27,13 +27,35 @@ the product photos, as one of the gallery's slides or thumbnails. Where a video 
 not what its frame shows: the frame only tells the players apart and is not used to judge what \
 the video shows, which a later step does by watching it. The rules above apply only to pictures. \
 Never leave out a gallery video because its frame looks like another product, shade or version. \
-Never a video \
-in a reviews, customer, creator, "shop the look", social or shoppable-video section, and never \
-a muted background banner. Say in video_notes why you left out each video you did not pick."""
+A video in \
+a reviews, customer, buyer, creator, social or shoppable-video section of this product's own \
+page is not a gallery video: answer it in customer_videos. Never a video in a "shop the look" \
+row or any row that sends the shopper to other products, and never a muted background banner. \
+Say in video_notes why you left out each video you did not pick.
+
+customer_videos: the V numbers of every video that sits in a reviews, customer, buyer, creator, \
+social or shoppable-video section of THIS product's own page. Where it sits decides, as for \
+gallery videos; a later step watches it and leaves it out when it doesn't show this product. \
+A video is in gallery_videos or customer_videos, never both."""
 
 
 def test_the_photo_picker_is_told_of_the_pictures_beside_the_screenshot_as_tested() -> None:
     assert PICK_INSTRUCTIONS.endswith("\n\n" + PICKER_SHOWN_BESIDE_AS_TESTED)
+
+
+def test_the_picker_reads_customer_videos_and_accepts_an_older_answer_without_them() -> None:
+    older_answer = {
+        "product": "Mug",
+        "gallery_images": [1],
+        "more_images": [],
+        "notes": "",
+        "face_images": [],
+        "page_blocked": False,
+        "gallery_videos": [2],
+    }
+    assert PickedPhotos.model_validate(older_answer).customer_videos == []
+    answer = PickedPhotos.model_validate({**older_answer, "customer_videos": [1, 3]})
+    assert (answer.gallery_videos, answer.customer_videos) == ([2], [1, 3])
 
 
 @pytest.mark.parametrize(

@@ -1065,10 +1065,17 @@ def _left_out_by_the_filter(tiles: list[str]) -> str:
 
 
 def _picked_videos(picked: photos.PickedPhotos, marks: dict[str, Any]) -> list[dict[str, Any]]:
-    """The video players the picker picked, as the page script found them. Numbers of
-    players it wasn't shown are dropped."""
+    """Keep each picked player once, with gallery players before customer-section players."""
     players = {player["n"]: player for player in picker_grids.videos(marks)}
-    return [players[number] for number in picked.gallery_videos if number in players]
+    kept = []
+    for place, numbers in (
+        (ProductVideo.Place.GALLERY, picked.gallery_videos),
+        (ProductVideo.Place.CUSTOMER, picked.customer_videos),
+    ):
+        for number in numbers:
+            if (player := players.pop(number, None)) is not None:
+                kept.append({**player, "place": place})
+    return kept[: photos.MOST_VIDEOS]
 
 
 # How each part of the screenshot is labelled for the picker, and how one is known.

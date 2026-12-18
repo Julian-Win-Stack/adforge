@@ -908,13 +908,15 @@ def _keep(
         pictures = watched.look_pictures
     pulled = []
     look_frames = []
+    customer = video.place == ProductVideo.Place.CUSTOMER
     for number, (frame, second, picture) in enumerate(
         zip(answer.look_frames, pulled_at, pictures, strict=True), 1
     ):
         key = file_store.save(f"jobs/{job.pk}/videos/{video.position}-look-{number}.jpg", picture)
         label = PictureLabel.model_validate(frame.model_dump(exclude={"second"}))
         pixel_note = photo_quality.pixel_note(job, key, picture)
-        look_frames.append((key, label, LookFrame(video=video.position, second=second), pixel_note))
+        source = LookFrame(video=video.position, second=second, customer=customer)
+        look_frames.append((key, label, source, pixel_note))
         pulled.append(
             {"key": key, "second": second, "shows": frame.label, "pixel_note": pixel_note}
         )

@@ -34,7 +34,7 @@ from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, Turn
-from jobs import product_look, product_videos, step_lines, watcher, work
+from jobs import library_items, product_look, product_videos, step_lines, watcher, work
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product, ProductVideo
 from jobs.notices import NO_PRODUCT_PHOTO, warnings_for_ad
@@ -660,7 +660,12 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     serve(httpserver, "/cdn/videos/how-to.webm", tiny_webm, "video/webm")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
     picks_videos.append(
-        {**player(2, f"{firecrawl.shop}/cdn/videos/how-to.webm"), "box": 7, "controls": True}
+        {
+            **player(2, f"{firecrawl.shop}/cdn/videos/how-to.webm"),
+            "box": 7,
+            "controls": True,
+            "place": "customer",
+        }
     )
     # Neither answer comes until both videos are being watched: they are watched at once.
     both_asked = threading.Barrier(2, timeout=10)
@@ -675,6 +680,7 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
 
     job = Job.objects.get()
     demo, how_to = job.product.videos.order_by("position")
+    assert (demo.place, how_to.place) == ("gallery", "customer")
     assert paid_for().count("watch_video") == 2
     assert "read_video" not in paid_for()
     transcription = ModelCall.objects.get(purpose="transcribe_product_video")
@@ -721,7 +727,12 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     # The page's photos are numbered first, so a page photo is Image 1, then the look frames.
     library = library_of(job)
     assert isinstance(library[0].source, PagePhoto)
+    assert not library_items.from_customer(library[0])
     assert [item.number for item in frames] == [len(library) - 1, len(library)]
+    assert [library_items.from_customer(item) for item in frames] == [False, True]
+    assert "From a customer's video 2 on the shop's page at 2 s." in library_items.library_line(
+        frames[1]
+    )
     assert [
         (item.source.video, item.source.second, item.kind, item.side, item.alone, item.label)
         for item in frames
