@@ -265,7 +265,12 @@ def test_a_photo_whose_product_is_absent_needs_the_owners_exact_ask_to_keep_it(
     assert made.sent is not None
     assert "polished_from" not in made.sent["form"]
     assert not ModelCall.objects.filter(job=job, purpose=photo_polish.PURPOSE).exists()
-    assert ModelCall.objects.filter(job=job, purpose=product_look.BOX_PURPOSE).count() == 1
+    assert (
+        ModelCall.objects.filter(
+            job=job, purpose=product_look.BOX_PURPOSE, handoff__searching=photo_polish.SEARCHING
+        ).count()
+        == 1
+    )
 
 
 def test_the_owners_exact_ask_for_a_small_photo_can_come_from_an_earlier_message(

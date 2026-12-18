@@ -14,7 +14,7 @@ from gateway.fake import FakeModel
 from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequestFailed
-from jobs import photo_polish, product_look
+from jobs import photo_polish, photo_quality, product_look
 from jobs.library import LibraryEntry, PagePhoto, entry
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.photo_quality import PhotoMeasure
@@ -89,7 +89,7 @@ def test_the_polish_vision_and_edit_use_the_capped_ranked_references(
         width = widths[file]
         return PhotoMeasure(width, width, width, width, 1)
 
-    monkeypatch.setattr(photo_polish.photo_quality, "measure_file", measured)
+    monkeypatch.setattr(photo_quality, "measure_file", measured)
     fake_model.respond(
         product_look.BOX_PURPOSE,
         {"box": {"left": 0.2, "right": 0.7, "top": 0.1, "bottom": 0.2}},
@@ -183,7 +183,7 @@ def test_a_refused_polish_keeps_the_fit_without_sending_another_edit(
     job = Job.objects.create(session=session, product=product)
     item = _picture(job, 1, failed=True)
     monkeypatch.setattr(
-        photo_polish.photo_quality, "measure_file", lambda *_: PhotoMeasure(500, 500, 500, 500, 1)
+        photo_quality, "measure_file", lambda *_: PhotoMeasure(500, 500, 500, 500, 1)
     )
     fake_model.respond(
         product_look.BOX_PURPOSE,
