@@ -99,14 +99,17 @@ UNKNOWN = Mark((), False, answered=False)
 
 
 def mark(job: Job, item: LibraryEntry) -> Mark:
-    """Keep the first edge verdict with the ad, including an unsure or failed check."""
+    """Keep the first edge verdict for the product's picture, including an unsure or failed
+    check, so every ad of the product reads it without asking again."""
     with transaction.atomic():
         # The Producer already takes this lock when fitting a photo. Take it in the list and
         # worker paths too, so they cannot both pay to mark the same picture.
         locked = Job.with_dropped.select_for_update().only("ad_warnings").get(pk=job.pk)
         earlier = (
             ModelCall.objects.filter(
-                job=job, purpose=PURPOSE, images__contains=[{"key": item.file}]
+                job__product_id=job.product_id,
+                purpose=PURPOSE,
+                images__contains=[{"key": item.file}],
             )
             .order_by("-pk")
             .first()

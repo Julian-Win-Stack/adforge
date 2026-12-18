@@ -111,3 +111,21 @@ def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(
     assert not scene.steps.exists()
     job.refresh_from_db()
     assert notices.CUT_OFF_PAINT_REFUSED.name in [w["kind"] for w in job.ad_warnings]
+
+
+def test_a_new_ad_of_the_product_reads_the_edge_verdict_without_asking(
+    fake_model: FakeModel,
+) -> None:
+    """A second ad is started inside the owner's plan card answer, so it must find the
+    checks the card already made."""
+    from jobs import product_edges
+
+    first = Job.objects.create(product=Product.objects.create())
+    photo = library.entry(_keep(first, 1, file=file_store.save("shop.png", MUG_FRONT)))
+    fake_model.respond(product_edges.PURPOSE, {"edges_cut": ["bottom"], "whole_product": False})
+    marked = product_edges.mark(first, photo)
+
+    second = Job.objects.create(product=first.product, number=2)
+
+    assert product_edges.mark(second, photo) == marked
+    assert len([each for each in fake_model.asked if each.purpose == product_edges.PURPOSE]) == 1
