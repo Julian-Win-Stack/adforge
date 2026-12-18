@@ -303,7 +303,8 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     assert not recent_results(fake_model)
 
     call = ToolCall.objects.get(tool="use_shop_photo")
-    retry = UseShopPhoto.model_validate(crop).run(call)
+    assert call.arguments == crop
+    retry = UseShopPhoto.model_validate(call.arguments).run(call)
     assert isinstance(retry, ToolResult)
     assert retry.text == call.result
 

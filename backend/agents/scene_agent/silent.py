@@ -5,6 +5,7 @@ The usual scene try (film.py) makes, judges and settles the clip.
 """
 
 from functools import partial
+from typing import Literal
 
 import PIL.Image
 from pydantic import BaseModel, Field
@@ -16,7 +17,11 @@ from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
+    as_the_product,
+    cast,
+    colour_look,
     cut_and_send,
+    draw_around,
     library,
     notices,
     photo_quality,
@@ -73,13 +78,15 @@ WHOLE_PRODUCT_FACT = (
 class PhotoFit(BaseModel):
     """How a shop photo is fitted and checked for a scene."""
 
-    method: real_photo.FitChoice | None = Field(
+    method: real_photo.FitChoice | Literal["draw_around"] | None = Field(
         default=None,
         description=f"For a photo that is not plain: {WHOLE_PRODUCT_FACT} Choose crop if the "
         "tall frame still holds the whole product and everything the shot needs, extend if any "
         "of it would be cut off and the background can continue cleanly. Does not apply to a "
-        "plain photo.",
+        f"plain photo, except draw_around. {draw_around.METHOD_FACT}",
     )
+    around: str | None = Field(default=None, description=draw_around.AROUND_FACT)
+    person: str | None = Field(default=None, description=draw_around.PERSON_FACT)
     focus_x: int = Field(
         default=50, description="Crop centre as a percent (0-100) of the width from the left."
     )
@@ -125,12 +132,14 @@ class PhotoFit(BaseModel):
         "photo's width it takes in the photo. Narrower leaves more room for the place around "
         "the product and holds more of the photo's own pixels across the frame. A photo whose "
         "product reaches its left or right edge takes the full width. "
-        f"{new_place_photo.CUT_WIDTH_FACT} {VIDEO_FACT}",
+        f"{new_place_photo.CUT_WIDTH_FACT} {VIDEO_FACT} For draw_around, the real picture's "
+        "share of the frame's width (40 to 80 percent, default 55).",
     )
     photo_middle: int | None = Field(
         default=None,
         description="For a plain photo or real_product_in_scene: where the photo's middle "
-        "sits, in percent of the frame's height from the top (default 50).",
+        "sits, in percent of the frame's height from the top (default 50). For draw_around, "
+        "this box places the middle of the whole photo the same way.",
     )
 
     def focus(self) -> tuple[int, int]:
@@ -148,6 +157,8 @@ class PhotoFit(BaseModel):
         """The fit code really makes: a plain photo whose product reaches its top or bottom
         edge is cut, because extending would draw more product (and it can't take a new
         place). None for a photo that needs the call's crop or extend and has none."""
+        if self.method == "draw_around":
+            return None
         if self.method == "crop":
             return "crop"
         if original.alone == "yes" and real_photo.touches_top_or_bottom(original.file):
@@ -238,6 +249,8 @@ class PhotoFit(BaseModel):
         photo is put in a new place instead (new_place_photo)."""
         scene = step.scene
         number = original.number
+        if self.method == "draw_around":
+            return self._drawn_around(call, window, original, step=step)
         if new_place_photo.is_new_place(original, scene, self.real_product_in_scene):
             return self._in_new_place(call, window, original, step=step)
         above = " ".join((self.continues_above or "").split())
@@ -399,3 +412,130 @@ class PhotoFit(BaseModel):
             raise PhotoFitRefused(
                 scene, f"Library item {number} can't start the scene because {error}."
             ) from error
+
+    def _drawn_around(
+        self,
+        call: ToolCall,
+        window: SceneAgentRun,
+        original: library.LibraryEntry,
+        *,
+        step: SceneStep,
+    ) -> ProducedItem:
+        scene = step.scene
+        job = scene.job
+        number = original.number
+        width = draw_around.width_share(self.photo_width)
+        try:
+            size = real_photo.opened_or_raise(
+                original.file, draw_around.PictureUnavailable, "the photo file"
+            ).size
+        except draw_around.PictureUnavailable as error:
+            raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
+        box = draw_around.laid_box(size, width, self.photo_middle)
+        colour = cut_and_send.planned_colour(scene)
+        earlier = recover_picture(step, draw_around.PURPOSE)
+        if earlier is not None and earlier.output:
+            drawn_before = str(earlier.output["file"])
+            prompt = str(earlier.handoff["prompt"])
+            details = earlier.handoff.get("details", {})
+            references: list[str] = []
+        else:
+            drawn_before = None
+            change = colour_look.change_for(scene, original, colour)
+            person = (self.person or "").strip()
+            portrait = None
+            if (
+                person
+                and not as_the_product.has_face(job, original)
+                and any(member.name == person for member in cast.members(job))
+            ):
+                portrait = cast.portrait(job, person)
+            prompt, references = draw_around.request(
+                original.label,
+                self.around or "",
+                colour=change,
+                portrait=portrait.file if portrait else None,
+            )
+            details = {
+                "colour_changed_to": change.new if change else None,
+                "person": person if portrait else None,
+            }
+        visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+        with step_lines.showing(
+            job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
+        ):
+            try:
+                picture, placement = draw_around.make(
+                    job,
+                    original.file,
+                    prompt,
+                    box,
+                    references,
+                    checkpoint_key=f"draw-around-step-{step.pk}.png",
+                    details=details,
+                    drawn_before=drawn_before,
+                    before_drawing=partial(mark_picture_request, step),
+                    on_drawing=partial(
+                        picture_progress.start, call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=step
+                    )
+                    if visible
+                    else None,
+                )
+            except BlockedBySafetyFilter as error:
+                notices.post_refused_by_the_filter(
+                    job, f"library item {number}", "the scene around it wasn't drawn"
+                )
+                raise Refused(
+                    f"The picture service's safety filter refused to draw around library item "
+                    f"{number}. Try a different picture or revise around."
+                ) from error
+            except draw_around.PictureUnavailable as error:
+                raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
+        fact = draw_around.place_fact(placement, number)
+        if placement is None or not placement.stayed_in_place:
+            notices.post_notice(
+                job,
+                notices.DRAW_AROUND_NOT_IN_PLACE,
+                f"Scene {scene.number}: {fact}",
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+        photos = [
+            SelectedPhoto(
+                file=original.file,
+                line="Image 1: the shop's own product photo",
+                library_number=number,
+                original_file=original.file,
+            )
+        ]
+        ruling = check(
+            job,
+            picture,
+            photos,
+            scene_step=step,
+            colour=colour,
+            starting=scene,
+            making="starting picture",
+        )
+        return keep_picture(
+            call,
+            picture,
+            prompt=prompt,
+            ruling=ruling,
+            photos=photos,
+            colour=colour,
+            form={
+                "real_photo": number,
+                "how": draw_around.HOW,
+                "photo_width": width,
+                "placed": list(box),
+                "stayed_in_place": placement is not None and placement.stayed_in_place,
+                "found_scale": placement.scale if placement else None,
+                "found_shift": list(placement.shift) if placement else None,
+                **details,
+            },
+            previous_picture=current_picture(call),
+            window=window,
+            step=step,
+            code_changes=(fact,),
+        )

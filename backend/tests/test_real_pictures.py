@@ -135,3 +135,23 @@ def test_the_list_reports_the_screen_check_reason_on_the_failed_pictures_line(jo
     assert first.endswith(not_for_on_screen_use(failed.on_screen, reason) + ".")
     assert "A snapshot in dim light." in first
     assert "A snapshot" not in second
+
+
+def test_draw_around_colour_note_only_describes_a_different_colour(job: Job) -> None:
+    from jobs.real_pictures import list_for
+
+    job.product_colour = "green"
+    file = file_store.save("test.png", MUG_FRONT)
+    _keep(job, 1, file=file)
+    other_colour = _keep(job, 2, file=file)
+    other_colour.colour = "blue"
+    other_colour.on_screen = "no"
+    other_colour.on_screen_note = "A snapshot in dim light"
+    other_colour.save(update_fields=["colour", "on_screen", "on_screen_note"])
+
+    _, ad_colour, other = list_for(job).splitlines()
+
+    assert "draw_around" not in ad_colour
+    assert "draw_around" in other
+    assert "green" in other
+    assert not_for_on_screen_use(other_colour.on_screen, other_colour.on_screen_note) in other

@@ -105,10 +105,13 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    and age.
    A scene's second failed starting picture lists shop photos no other scene starts from and
    explains why a close view keeps small details better as a crop of a real shop photo.
-   `use_shop_photo` fits original shop pixels. A shop photo needs at least 400 real pixels
-   across the fitted frame to start a scene, counted on the original photo before any
+   `use_shop_photo` fits original shop pixels. With `method: draw_around`, code lays the whole
+   photo on a grey canvas and the picture model draws the wider scene. The answer reports
+   whether the photo stayed in place, was redrawn wider, or could not be found. The result is
+   checked against the source photo and filmed as a drawing. A shop photo needs at least 400
+   real pixels across the fitted frame to start a scene, counted on the original photo before any
    sharpening, unless the owner asks for that photo as the shot. A plain photo (the product
-   alone on a plain background) is always put in a new place: it is laid in the tall frame
+   alone on a plain background) with no draw-around method is put in a new place: it is laid in the tall frame
    (`photo_width` 30-100% of the width, full width when its product reaches its left or right
    edge; `photo_middle`), the picture model draws the `place_and_light` the Producer writes
    (blank: the scene's `product_setting`) around it, and code pastes the photo's own pixels of

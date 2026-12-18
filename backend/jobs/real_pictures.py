@@ -1,6 +1,6 @@
 """The shop's usable pictures, as the Producer reads them before planning or a fix."""
 
-from . import library_items, photo_quality, product_options
+from . import cut_and_send, library_items, photo_quality, product_options
 from .library import LibraryEntry, library_of
 from .models import Job
 
@@ -13,6 +13,7 @@ UNDER_DETAIL_LINE = (
     "Under the {minimum} pixel detail line: it can start a drawing, it can't be kept as the shot."
 )
 MORE_PICTURES = "and {count} more in the library"
+DRAW_AROUND_COLOUR = "The ad's colour is {colour}: draw_around changes only the colour."
 
 
 def detail_line() -> int:
@@ -66,4 +67,7 @@ def _line(job: Job, item: LibraryEntry) -> str:
     on_screen = library_items.not_for_on_screen_use(item.on_screen, item.on_screen_note).strip()
     if on_screen:
         facts.append(on_screen if on_screen.endswith((".", "!", "?")) else on_screen + ".")
+    colour = cut_and_send.ad_colour(job)
+    if colour and item.colour not in ("", "none", colour):
+        facts.append(DRAW_AROUND_COLOUR.format(colour=colour))
     return " ".join(facts)

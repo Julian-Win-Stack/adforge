@@ -27,6 +27,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "eval_judge_C14": "gpt-6.2-sol",
     "eval_judge_N1": "gpt-6.2-sol",
     "check_scene_picture": SCENE_PICTURE_VISION_MODEL,
+    "look_at_product_colour": "gpt-6.2-sol",
     "describe_product_logo": SCENE_PICTURE_VISION_MODEL,
     "produce": PRODUCER_MODEL,
     "summarize_producer": PRODUCER_MODEL,
@@ -129,6 +130,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_scene_picture": "gpt-image-2.6-sunburst",
     # A wide real product photo's background extended above and below it (#772).
     "extend_real_photo": "gpt-image-2.6-sunburst",
+    "draw_around_real_photo": "gpt-image-2.6-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.6-sunburst",
     # One product shot drawn alone at full size from the real photos, the product bare and

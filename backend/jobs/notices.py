@@ -166,6 +166,9 @@ SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")
 SCENE_RECOVERY_BLOCKED = _developer("scene_recovery_blocked")
 SCENE_RECOVERED_WITH_WORDS = _developer("scene_recovered_with_words")
 REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
+COLOUR_KEPT_UNSURE = _developer("colour_kept_unsure", failure=False)
+DRAW_AROUND_PORTRAIT_UNAVAILABLE = _developer("draw_around_portrait_unavailable", failure=False)
+DRAW_AROUND_NOT_IN_PLACE = _developer("draw_around_not_in_place", failure=False)
 # The picture model's bands couldn't be lined up under the shop's photo along an edge, so a
 # seam may show there (the starting picture's check still looks at it).
 REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
