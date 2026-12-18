@@ -394,6 +394,7 @@ def take_turn(
     gpt_producer = measure_cache and model.startswith("gpt-")
     if gpt_producer and session.gpt_producer_settings is None:
         session.refresh_from_db(fields=["gpt_producer_settings"])
+    request: TurnRequest
 
     def keep_gpt_settings(reported: GptProducerSettings) -> None:
         nonlocal request
@@ -409,7 +410,9 @@ def take_turn(
             session.refresh_from_db(fields=["gpt_producer_settings"])
         # A filtered response can cause another provider call within this same turn.
         request = dataclasses.replace(
-            request, gpt_settings=session.gpt_producer_settings or {}, on_gpt_settings=None
+            request,
+            gpt_settings=cast(GptProducerSettings, session.gpt_producer_settings or {}),
+            on_gpt_settings=None,
         )
 
     request = TurnRequest(
