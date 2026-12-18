@@ -21,8 +21,10 @@ from gateway.models import ModelCall
 from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs.models import Job, ProducedItem, Scene
 from jobs.picture_rules import PICTURE_FIX_FACTS
+from jobs.real_pictures import LIST_HEADING
 
 from .conftest import MUG_FRONT, recorded
+from .library_photos import label, page_photo
 from .test_marked_fixes import BOX, FIX, OTHER_FIX, attached_video, cut
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
@@ -109,6 +111,7 @@ def test_the_producer_sees_both_marked_moments_and_the_close_up_in_one_turn(
     fake_model: FakeModel,
 ) -> None:
     job, _, video = filmed_ad
+    page_photo(job, label("side", "front", "green", "The mug, seen from the front."))
     clip = job.produced.get(kind=ProducedItem.Kind.CLIP, scene__number=2)
     picture = job.produced.create(
         kind=ProducedItem.Kind.STARTING_PICTURE,
@@ -126,7 +129,7 @@ def test_the_producer_sees_both_marked_moments_and_the_close_up_in_one_turn(
     [note] = [
         item
         for item in conversation
-        if isinstance(item, StepFinished) and item.text.endswith(PICTURE_FIX_FACTS)
+        if isinstance(item, StepFinished) and PICTURE_FIX_FACTS in item.text
     ]
     assert note.passive
     assert conversation.index(note) > conversation.index(heard)
@@ -135,6 +138,8 @@ def test_the_producer_sees_both_marked_moments_and_the_close_up_in_one_turn(
         "which was drawn starting from library photo 7."
     )
     assert "Scene 3's current" not in note.text
+    assert f"{PICTURE_FIX_FACTS}\n\n{LIST_HEADING}" in note.text
+    assert "The mug, seen from the front." in note.text
     assert heard.text == (
         "The owner marked 2 fixes on Ad 2 (the finished video, 0:16 long). "
         "Times are in this video.\n"

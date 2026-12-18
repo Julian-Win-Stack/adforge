@@ -43,6 +43,8 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    Producer names each cast member's gender, age and style.
    The Producer opens each Ideas card idea with a private story. The owner sees its short
    summary and shots, and the Producer reads the full story of the selected idea with the go.
+   The Ideas card answer and `take_owners_idea` give the Producer a numbered list of the shop's
+   real pictures for the chosen product option, with in-use pictures first.
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. The saved plan's reply returns its story.
    A yes/no `product_container` box says whether a gift box, bag, wrapping or other container
@@ -389,7 +391,8 @@ Once the chat has a starting picture, the Producer reads picture-fix guidance wi
 scene note, a Whole ad note, or marked video fixes. The note names the starting picture
 for each scene the owner names, with its source library photo when known. For a fix
 typed in the chat, the same guidance comes back when the Producer files the change for
-a scene that has a starting picture.
+a scene that has a starting picture. The shop's real pictures follow the picture-fix facts,
+with a list for each ad named in the fix.
 [Picture-fix guidance](../backend/agents/picture_fixes.py)
 
 ## Asked changes

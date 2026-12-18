@@ -10,6 +10,9 @@ from agents.one_agent_changes import FileSceneChange
 from chat.models import Attachment, MarkedVideo, Message, Session
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PICTURE_FIX_FACTS
+from jobs.real_pictures import LIST_HEADING
+
+from .library_photos import label, page_photo
 
 pytestmark = pytest.mark.django_db
 
@@ -176,6 +179,25 @@ def test_the_scene_line_names_the_picture_the_clip_used_before_the_newest_draw(
     )
 
 
+def test_each_ad_named_in_a_repair_has_its_own_list(scene: Scene) -> None:
+    session = scene.job.session
+    assert session is not None
+    starting_picture(scene)
+    other = Job.start(session)
+    page_photo(scene.job, label("side", "front", "green", "The front of the mug."))
+    session.messages.create(
+        seq=1,
+        role=Message.Role.USER,
+        text="Scene 1: Keep it centered.\nAd 2, Whole ad: Use gentler light.",
+    )
+
+    picture_fixes.note_waiting(session)
+
+    note = session.system_notes.get(kind=SystemNote.Kind.PICTURE_FIX)
+    assert f"{PICTURE_FIX_FACTS}\n\nAd {scene.job.number}. {LIST_HEADING}" in note.text
+    assert f"\n\nAd {other.number}. {LIST_HEADING}" in note.text
+
+
 @pytest.mark.parametrize(
     ("text", "has_picture", "gets_facts"),
     [
@@ -190,6 +212,7 @@ def test_filing_only_tells_picture_facts_for_a_typed_ask_with_a_picture(
     session = scene.job.session
     assert session is not None
     picture = starting_picture(scene) if has_picture else None
+    page_photo(scene.job, label("side", "front", "green", "The front of the mug."))
     message = session.messages.create(role=Message.Role.USER, seq=1, text=text)
     for number in (1, 2):
         tool = FileSceneChange(
@@ -213,9 +236,11 @@ def test_filing_only_tells_picture_facts_for_a_typed_ask_with_a_picture(
         assert answer.text.startswith("Filed the owner's change")
         if gets_facts:
             assert picture is not None
-            assert answer.text.endswith(
+            assert (
                 f"Scene 1's current starting picture is {picture.pk}.\n\n{PICTURE_FIX_FACTS}"
+                f"\n\n{LIST_HEADING}" in answer.text
             )
+            assert "The front of the mug." in answer.text
         else:
             assert answer.text.endswith(
                 "This message gives one run. Keep the earlier clip if the new takes fall short."

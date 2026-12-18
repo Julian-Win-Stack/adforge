@@ -8,6 +8,12 @@ from jobs.photos import PICK_INSTRUCTIONS
 from .test_frozen_fact_check_rules import FACT_CHECK_VIDEO_WORDS
 
 
+def test_the_real_picture_list_heading_matches_the_agreed_text() -> None:
+    from jobs.real_pictures import LIST_HEADING
+
+    assert LIST_HEADING == "Real pictures of this product, by library number:"
+
+
 @pytest.mark.parametrize(
     "name",
     # The shops and products the video reader was tried on (runs/video-frames-prototype/reader/,

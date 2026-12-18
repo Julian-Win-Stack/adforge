@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from chat.models import Message, Session
-from jobs import card_versions
+from jobs import card_versions, real_pictures
 from jobs.models import ProducedItem, Scene
 from jobs.picture_rules import PICTURE_FIX_FACTS
 
@@ -16,7 +16,7 @@ from .models import SystemNote
 SCENE_NOTE = re.compile(
     r"^(?:Ad ([1-9]\d{0,4}), )?Scene ([1-9]\d{0,4}):", re.MULTILINE | re.IGNORECASE
 )
-_WHOLE_AD_NOTE = re.compile(r"^(?:Ad [1-9]\d*, )?Whole ad:", re.MULTILINE | re.IGNORECASE)
+_WHOLE_AD_NOTE = re.compile(r"^(?:Ad ([1-9]\d*), )?Whole ad:", re.MULTILINE | re.IGNORECASE)
 _CLIP_FROM = "Scene {scene}'s current clip was filmed from starting picture {picture}"
 _STARTING_PICTURE = "Scene {scene}'s current starting picture is {picture}"
 _FROM_PHOTO = ", which was drawn starting from library photo {photo}"
@@ -87,19 +87,34 @@ def note_waiting(locked: Session) -> None:
         return
 
     named = Q(pk__in=[])
+    ad_numbers: set[int] = set()
     for message in boxes:
         for ad, scene in scene_note_numbers(message):
             named |= Q(job__number=ad, number=scene)
+        ad_numbers.update(
+            int(ad or message.step_ad or 1)
+            for ad in _WHOLE_AD_NOTE.findall(message.text)
+            if len(ad) <= 5
+        )
         named |= Q(pk__in=[attachment.note_for_id for attachment in message.attachments.all()])
         if (video := getattr(message, "marked_video", None)) is not None:
             named |= Q(pk__in=[fix.scene_ref_id for fix in video.fixes.all()])
+            ad_numbers.add(video.ad)
     scenes = (
         Scene.objects.filter(named, job__in=locked.jobs.all())
-        .select_related("job__product")
+        .select_related("job")
         .order_by("job__number", "number")
     )
     lines = [line for scene in scenes if (line := scene_line(scene))]
-    text = "\n\n".join([*lines, PICTURE_FIX_FACTS])
+    ad_numbers.update(scene.job.number for scene in scenes)
+    ads = list(
+        locked.jobs.filter(number__in=ad_numbers).select_related("product").order_by("number")
+    )
+    lines.append(PICTURE_FIX_FACTS)
+    for job in ads:
+        if listed := real_pictures.list_for(job):
+            lines.append(f"Ad {job.number}. {listed}" if len(ads) > 1 else listed)
+    text = "\n\n".join(lines)
     if waiting is None:
         SystemNote.objects.create(session=locked, kind=SystemNote.Kind.PICTURE_FIX, text=text)
     else:
