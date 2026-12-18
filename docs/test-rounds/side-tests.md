@@ -23,6 +23,7 @@ Small tests between rounds, one question each. A "no" is a result too: it told J
 | [Lean pictures prototype](#lean-pictures-prototype) | Oct 31 | Right pictures sent per scene? | 2 of 9 right |
 | [Clip judge: hidden parts](#clip-judge-hidden-parts) | Nov 14 | Does a hidden-part rule cut wrong fails? | 6 of 6 wrong fails down to 3 of 6 |
 | [Starting-picture hands](#starting-picture-hands) | Nov 18 | Do new hand wordings look natural? | 63 of 65, then all pass |
+| [Natural people prototype](#natural-people-prototype) | Dec 17 | Do people stop acting for the camera when told right before each step? | 1 of 22 film requests, 3 ads pass |
 
 All dates are 2026. A starting picture is a still image the video model starts from. The clip checker is an AI that watches each clip and passes or fails it.
 
@@ -110,6 +111,18 @@ All dates are 2026. A starting picture is a still image the video model starts f
 - **Attempt 2** (adds "fingers wrapped around its side"): all pass.
 - **Counts:** hands covering in fix steps 33, then 4, then 3. Palm-under orders 28 of 109, then 16 of 104.
 - Built (#716). **Fixed (not tested yet).**
+
+## Natural people prototype
+
+Dec 17 2026. The Producer got advice about natural behaviour right before ideas, plans, pictures and film requests. The three chats started with just the product link. [Spec #1809](https://github.com/Julian-Win-Stack/adforge/issues/1809)
+
+| Gate | What was read | Before (Claude Opus, live code) | Prototype (Producer on `gpt-6.3-astra`) |
+|---|---|---|---|
+| 1 | each people shot of the 9 saved plans (3 gift-ad shops, 3 ads each) | not counted at this step | 22 people shots: 0 smile or nod as the reaction, 0 product held to the camera, 0 looks at the camera; 4 borderline (a person only watching; a point upward; a hand sliding a photo to the centre; parents looking at a baby). Julian let it pass. |
+| 2 | each people shot's last film request, filming off | gift ads 16 of 28; all ads 48 of 182 | 1 of 22: a man lifts a headset "keeping the same side toward the camera", which follows the unchanged `SIDE_RULE` |
+| 3 | three filmed ads, one per shop | the same shops' live ads, which their owners called AI-looking | Julian: "Okay, everything looks great." |
+
+The before requests came from another model on other chats, so the counts cannot isolate the effect of the new advice. Gates 1 and 2 count written words by hand. Julian graded video at gate 3. The round cost $34.12.
 
 ---
 
