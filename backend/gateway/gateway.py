@@ -1103,6 +1103,7 @@ def call_model[Out: BaseModel](
     images_may_move: bool = False,
     single_attempt: bool = False,
     retry_on_safety_filter: bool = True,
+    save_intent: bool = False,
 ) -> Out:
     """Ask a model for `output`. `images` are pictures shown alongside the handoff, read
     here from the file store so the record of which were shown can't disagree with what
@@ -1113,7 +1114,8 @@ def call_model[Out: BaseModel](
     reuse only within the current tool call. A `single_attempt` skips provider fallback
     and retries for an optional call whose absence the caller handles. Set
     `retry_on_safety_filter=False` to keep a first safety refusal even when other retries
-    and corrections to the answer's shape remain available."""
+    and corrections to the answer's shape remain available. With `save_intent`, the call's
+    start is saved before asking the provider, so a caller can observe uncertain work."""
     # Validate again here rather than trusting the caller built the handoff properly.
     handoff = type(handoff).model_validate(handoff.model_dump())
     request = ModelRequest(
@@ -1177,6 +1179,7 @@ def call_model[Out: BaseModel](
             told=_Told(request.instructions),
             single_attempt=single_attempt,
             retry_on_safety_filter=retry_on_safety_filter,
+            save_intent=save_intent,
         )
 
     try:
@@ -1383,6 +1386,7 @@ def edit_picture(
     details: dict[str, Any] | None = None,
     quality: PictureQuality | None = None,
     size: str | None = None,
+    retry_on_safety_filter: bool = True,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -1390,7 +1394,7 @@ def edit_picture(
     `keep_shape`, at the size closest to the first picture's shape (catalog.edit_size): a
     cut-out or a paint of a photo (#273 point 1).
     Returns the new picture's key in the file store. `details` are kept on its model call
-    record for the caller."""
+    record for the caller. Set `retry_on_safety_filter=False` to keep a first refusal."""
     before_paying(purpose)
     handoff = PictureEditHandoff(
         prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality, size=size
@@ -1416,7 +1420,7 @@ def edit_picture(
         finally:
             EDITING_FOR.reset(editing)
 
-    key = _picture_made(job, purpose, model, handoff, edit)
+    key = _picture_made(job, purpose, model, handoff, edit, remake=retry_on_safety_filter)
     _sent_copy_ahead(job, key)
     return key
 
@@ -1454,6 +1458,8 @@ def _picture_made(
     model: str,
     handoff: Handoff,
     make: Callable[[PictureProvider, bool], Picture],
+    *,
+    remake: bool = True,
 ) -> str:
     """A picture `make` made, kept in the file store, its key handed back. It is drawn on
     OpenAI's own servers until OpenAI refuses one of the session's pictures for money; that
@@ -1475,6 +1481,7 @@ def _picture_made(
                 handoff,
                 lambda: _limited_picture(job, purpose, model, provider, make),
                 session=session,
+                remake=remake,
                 save_intent=_save_picture_intent.get(),
                 paid_work=True,
             )
@@ -1498,6 +1505,7 @@ def _picture_made(
             handoff,
             lambda: _kept(purpose, azure_model, make(provider, True)),
             session=session,
+            remake=remake,
             save_intent=_save_picture_intent.get(),
             paid_work=True,
         )

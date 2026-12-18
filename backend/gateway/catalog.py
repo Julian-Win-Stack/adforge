@@ -63,6 +63,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # route (#820).
     "watch_video": CLIP_JUDGE_MODEL,
     "find_frame_words": CLIP_JUDGE_MODEL,
+    "check_erased_frame_words": CLIP_JUDGE_MODEL,
     "label_reference_ad": CLIP_JUDGE_MODEL,
     "probe_video": CLIP_JUDGE_MODEL,
     "fact_check": "gpt-5.6-terra",
@@ -133,6 +134,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # A wide real product photo's background extended above and below it (#772).
     "extend_real_photo": "gpt-image-2.6-sunburst",
     "draw_around_real_photo": "gpt-image-2.6-sunburst",
+    "erase_frame_words": "gpt-image-2.6-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.6-sunburst",
     # One product shot drawn alone at full size from the real photos, the product bare and

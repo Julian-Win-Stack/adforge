@@ -14,6 +14,7 @@ from jobs import (
     as_the_product,
     customer_face,
     draw_around,
+    frame_words,
     library,
     library_items,
     notices,
@@ -116,6 +117,11 @@ class UseShopPhoto(AdTool, PhotoFit):
                     scene.job, [self.library_item], shop_photos_only=True
                 )
             )
+        if reason := frame_words.rejected_reason(original):
+            raise Refused(
+                f"Library item {original.number} can't start the scene because {reason}. "
+                "It can start a drawing instead."
+            )
         if not library_items.is_original_shop_photo(original):
             raise Refused(
                 f"Library item {self.library_item} is not an original shop photo for this ad. "
@@ -163,6 +169,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                 refusal.record()
                 return refusal
         laid = None
+        frame_crop: dict[str, str | real_photo.Box] | None = None
         if self.method == "draw_around":
             if not (self.around or "").strip():
                 refusal = PhotoFitRefused(scene, AROUND_BLANK)
@@ -173,7 +180,9 @@ class UseShopPhoto(AdTool, PhotoFit):
             asked = self.real_product_in_scene
             if asked:
                 # A worn or held photo is used as a cut around the product.
-                original = new_place_photo.in_scene_entry(scene.job, original)
+                original, crop = new_place_photo.in_scene_entry(scene.job, original)
+                if crop is not None and isinstance(original.source, library.LookFrame):
+                    frame_crop = {"file": library_photo.file, "box": crop}
                 if not new_place_photo.is_new_place(original, scene, asked):
                     return Refused(new_place_photo.NOT_IN_SCENE.format(number=self.library_item))
             elif self.match_scenes:
@@ -218,7 +227,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
                 answer = self._start_fit(
-                    call, scene, original, override, " ".join(filter(None, changes)), laid
+                    call,
+                    scene,
+                    original,
+                    override,
+                    " ".join(filter(None, changes)),
+                    laid,
+                    frame_crop=frame_crop,
                 )
                 note_failed_start(scene, library_photo)
                 return answer
@@ -271,6 +286,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         override: float | None,
         changes: str,
         laid: new_place_photo.Laying | None,
+        *,
+        frame_crop: dict[str, str | real_photo.Box] | None = None,
     ) -> str | ToolResult:
         run, filing = one_agent_scenes.run_for_making(call, scene)
         if run is not None and run.starting_pictures >= run.starting_picture_limit:
@@ -283,6 +300,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             and not settings.QUALITY_CHECKS
             and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))
+            and not frame_words.needs_erase(original, self.used_part(original))
             and not self.sharpens(scene.job, original)
         )
         step = one_agent_scenes.start_making_step(
@@ -305,6 +323,8 @@ class UseShopPhoto(AdTool, PhotoFit):
                 scene=scene.number,
             )
         step.pictures_sent = [original.model_dump(mode="json")]
+        if frame_crop is not None:
+            step.pictures_sent.append(frame_crop)
         step.save(update_fields=["pictures_sent"])
         suffix = f" {changes}" if changes else ""
         if free:
@@ -444,7 +464,7 @@ def fit_photo(step: SceneStep) -> ProducedItem:
     if old is not None:
         return old
     tool = UseShopPhoto.model_validate(call.arguments)
-    (source,) = step.pictures_sent
+    source = step.pictures_sent[0]
     original = library.LibraryEntry.model_validate(source)
     scene = step.scene
     if (

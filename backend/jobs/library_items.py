@@ -49,7 +49,7 @@ from gateway.types import (
     UnusableReply,
 )
 
-from . import notices, on_screen_check, photo_quality, photos, product_options
+from . import frame_words, notices, on_screen_check, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
@@ -306,7 +306,9 @@ LOOK_KINDS = ("side", "state")
 
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
-    """Whether the item is a page photo, original owner photo, graphic cut, or look frame."""
+    """Whether the item can supply the shop's real pixels for a shot."""
+    if frame_words.not_real(item):
+        return False
     return isinstance(item.source, PagePhoto | GraphicCut | LookFrame) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
@@ -456,11 +458,12 @@ def library_line(item: LibraryEntry) -> str:
     target = f" ({item.target})" if item.target else ""
     printed_text = f" Printed text: {item.printed_text}." if item.printed_text else ""
     option = f" Option: {item.option}." if item.option else ""
+    words = f" {frame_words.note(item)}." if frame_words.not_real(item) else ""
     return (
         f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
         f"{item.alone}. Colour {item.colour}.{option}{printed_text} From "
         f"{came_from(item.source)}."
-        f"{not_for_on_screen_use(item.on_screen, item.on_screen_note)}"
+        f"{not_for_on_screen_use(item.on_screen, item.on_screen_note)}{words}"
     )
 
 

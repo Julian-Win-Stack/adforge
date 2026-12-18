@@ -281,6 +281,9 @@ class FrameWords(_Shape):
     split_screen: bool = False
     product_seen: ProductSeen | Literal[""] = ""
     product_width: float = Field(default=0.0, ge=0, le=100)
+    erased: Key | Literal[""] = ""
+    remain: bool = False
+    erase_failure: str = ""
 
 
 class LibraryEntry(PictureLabel):
