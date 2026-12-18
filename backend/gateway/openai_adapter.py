@@ -201,6 +201,8 @@ class OpenAIProvider:
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         items = _conversation(request)
+        if request.purpose == "produce":
+            items = _newest_pictures_only(items, AZURE_MOST_PICTURES)
         options = _reasoning()
         if request.purpose == "produce":
             options.update(store=False, include=["reasoning.encrypted_content"])
@@ -532,6 +534,31 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
                 assert (image.label, image.key) == (picture.label, picture.key)
                 output += [{"type": "input_text", "text": image.label}, _output_image(image)]
         items.append({"type": "function_call_output", "call_id": each.call_id, "output": output})
+    return items
+
+
+# TEST ONLY (Astra as the Producer, spec #1809 prototype, never merged): Azure refuses a
+# request with more than 50 pictures ("Exceeded maximum number of images (50)"). Past that,
+# the Producer's request keeps only the newest 50; older pictures leave, all text stays.
+AZURE_MOST_PICTURES = 50
+LEFT_OUT_PICTURE = "(An older picture is left out here: this model takes at most 50 a request.)"
+
+
+def _newest_pictures_only(items: ResponseInputParam, most: int) -> ResponseInputParam:
+    parts: list[tuple[list[Any], int]] = []
+    for item in items:
+        for key in ("content", "output"):
+            held = item.get(key) if isinstance(item, dict) else None
+            if isinstance(held, list):
+                parts += [
+                    (held, n)
+                    for n, part in enumerate(held)
+                    if isinstance(part, dict) and part.get("type") == "input_image"
+                ]
+    for held, n in parts[: max(0, len(parts) - most)]:
+        held[n] = {"type": "input_text", "text": LEFT_OUT_PICTURE}
+    if len(parts) > most:
+        logger.warning("PICTURES_LEFT_OUT %d of %d (Azure's limit)", len(parts) - most, len(parts))
     return items
 
 
