@@ -33,9 +33,9 @@ from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, Turn
-from jobs import product_videos, step_lines
+from jobs import product_videos, step_lines, watcher
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
-from jobs.models import Job, PageVideoWatch, Product
+from jobs.models import Job, PageVideoWatch, Product, ProductVideo
 from jobs.notices import warnings_for_ad
 from jobs.threads import closing_its_connection
 
@@ -794,6 +794,42 @@ def test_a_long_video_is_watched_in_parts_with_their_own_words_and_merged_withou
     assert [word.start for word in see.transcript_words] == [0.5, 39.8, 40.3]
 
 
+def test_a_ten_minute_page_video_is_watched_whole_at_one_still_a_second(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    picks_videos: list[dict[str, Any]],  # noqa: F811
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    film = made_video(
+        tmp_path_factory, "demo.mp4", "color=size=32x32:rate=1", "-t", "600", "-pix_fmt", "yuv420p"
+    )
+    serve(httpserver, "/cdn/videos/demo.mp4", film, "video/mp4")
+    picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
+    fake_model.respond(
+        "watch_video",
+        watched(),
+        watched(),
+        watched(moments=[moment(196, 200, "Shows the result.")]),
+    )
+
+    read(fake_model, say, shampoo_page_url)
+
+    parts = [request for request in fake_model.asked if request.purpose == "watch_video"]
+    assert [request.handoff.model_dump()["part"] for request in parts] == [
+        {"start": 0.0, "end": 200.0, "of_seconds": 600.0},
+        {"start": 200.0, "end": 400.0, "of_seconds": 600.0},
+        {"start": 400.0, "end": 600.0, "of_seconds": 600.0},
+    ]
+    assert [len(request.images) for request in parts] == [50, 50, 50]
+    assert parts[-1].images[-1].label == "Frames at 196 s, 197 s, 198 s, 199 s, left to right"
+    see = watch_of(Job.objects.get().product.videos.get())
+    assert see is not None
+    assert [(moment.start, moment.end) for moment in see.moments] == [(596, 600)]
+
+
 @pytest.mark.parametrize("transcription_failed", [False, True], ids=["no speech", "provider fails"])
 def test_a_video_without_a_transcript_is_still_watched(
     fake_model: FakeModel,
@@ -1005,7 +1041,20 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     assert "The product's video 1 doesn't show this product: left out." in watch_news()
 
 
-def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
+@pytest.mark.parametrize(
+    ("duration", "page_rate"), [(100, 5), (180, 5), (181, 1), (1_200, 1), (1_201, 1)]
+)
+def test_page_and_owner_video_watch_limits(duration: int, page_rate: int) -> None:
+    page_video = ProductVideo(source_url="https://example.com/demo.mp4", duration=duration)
+    owner_video = ProductVideo(duration=duration)
+
+    assert watcher.most_seconds(page_video) == 1_200
+    assert watcher.most_seconds(owner_video) == 180
+    assert watcher.stills_per_second(page_video, duration) == page_rate
+    assert watcher.stills_per_second(owner_video, duration) == 5
+
+
+def test_a_page_video_over_twenty_minutes_is_left_out_with_the_limit_in_the_notice(
     fake_model: FakeModel,
     api: APIClient,
     session_id: str,
@@ -1015,14 +1064,19 @@ def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
     tiny_mp4: bytes,  # noqa: F811
-    long_mp4: bytes,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    # The cap scaled down so a tiny file stands in for a long video: 3 minutes is 180 s.
-    assert settings.WATCH_VIDEO_MOST_SECONDS == 180
-    monkeypatch.setattr(settings, "WATCH_VIDEO_MOST_SECONDS", 10)
+    over_limit = made_video(
+        tmp_path_factory,
+        "over-limit.mp4",
+        "color=size=32x32:rate=1",
+        "-t",
+        "1201",
+        "-pix_fmt",
+        "yuv420p",
+    )
     serve(httpserver, "/cdn/videos/short.mp4", tiny_mp4, "video/mp4")
-    serve(httpserver, "/cdn/videos/film.mp4", long_mp4, "video/mp4")
+    serve(httpserver, "/cdn/videos/film.mp4", over_limit, "video/mp4")
     film = f"{firecrawl.shop}/cdn/videos/film.mp4"
     picks_videos += [player(1, f"{firecrawl.shop}/cdn/videos/short.mp4"), player(2, film)]
 
@@ -1037,11 +1091,11 @@ def test_a_video_over_three_minutes_isnt_watched_and_the_owner_is_told_which(
     assert told == [
         (
             "info",
-            f"Your page's video 2 ({film}) is 24 s long, over the 10 s the app watches, so it "
-            "is left out of the ad.",
+            f"Your page's video 2 ({film}) is 1201 s long, over the 1200 s the app watches, "
+            "so it is left out of the ad.",
         )
     ]
-    assert "The product's video 2 is 24 s long, over the 10 s" in watch_news()
+    assert "The product's video 2 is 1201 s long, over the 1200 s" in watch_news()
 
 
 @pytest.mark.parametrize("watch_fails", [False, True], ids=["watched", "watch failed"])
