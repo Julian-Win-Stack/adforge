@@ -196,3 +196,16 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
     if face == "face_in_view":
         expected.append(PEOPLE_BEFORE_PLAN)
     assert lines == expected
+
+
+def test_the_list_explains_polish_even_when_the_screen_check_has_no_reason(
+    job: Job, fake_model: FakeModel
+) -> None:
+    from jobs.photo_polish import KEPT_LINE
+    from jobs.real_pictures import list_for
+
+    failed = _keep(job, 1, file=file_store.save("test.png", MUG_FRONT))
+    failed.on_screen = "no"
+    failed.save(update_fields=["on_screen"])
+
+    assert KEPT_LINE in list_for(job).splitlines()[1]

@@ -8,6 +8,7 @@ from . import (
     cut_and_send,
     frame_words,
     library_items,
+    photo_polish,
     photo_quality,
     product_edges,
     product_options,
@@ -92,6 +93,8 @@ def _line(job: Job, item: LibraryEntry) -> str:
     on_screen = library_items.not_for_on_screen_use(item.on_screen, item.on_screen_note).strip()
     if on_screen:
         facts.append(on_screen if on_screen.endswith((".", "!", "?")) else on_screen + ".")
+    if polish := photo_polish.list_line(job, item):
+        facts.append(polish)
     colour = cut_and_send.ad_colour(job)
     if colour and item.colour not in ("", "none", colour):
         facts.append(DRAW_AROUND_COLOUR.format(colour=colour))
@@ -116,7 +119,7 @@ def photo_number(saved: str) -> int | None:
     return int(saved) if saved.isdecimal() else None
 
 
-def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
+def not_kept_why(scene: Scene, item: LibraryEntry | None, *, polish: bool = True) -> str:
     """Why the real pixels are unavailable before checking the product's edges and its face."""
     if item is None:
         return "it is not a real picture"
@@ -131,7 +134,8 @@ def not_kept_why(scene: Scene, item: LibraryEntry | None) -> str:
         return "its real width could not be measured"
     if width < detail_line():
         return f"under the {detail_line()} pixel detail line"
-    return ""
+    pixels = photo_polish.too_few(scene.job, item) if polish else None
+    return photo_polish.not_kept_why(item, pixels) if pixels is not None else ""
 
 
 def picture_reference_why(scene: Scene, item: LibraryEntry) -> str:

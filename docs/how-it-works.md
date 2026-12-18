@@ -297,6 +297,22 @@ Two go where they happen, once a Pacific day each: **A4, out of money** (`gatewa
 
 **A9, the app is down**: `GET /api/health/` (`backend/activity/health.py`, no sign-in, never cached) answers 200 `OK`, or 503 with one line per failed check: the database, the worker's minute check-in (`activity.tasks.check_in`, older than 3 minutes after a 5-minute start grace), the media disk 15% free or less, or the newest email send failed within the hour. An outside checker (UptimeRobot) opens it every 5 minutes and emails staff; see `docs/azure.md`.
 
+## Polishing a real starting picture
+
+A real photo that fails the on-screen check can still start a shot. When crop, extend, or
+draw-around keeps that photo as the shot, the picture model makes one polish edit before the
+Producer sees it. The request keeps the product, people and framing and uses up to six clear
+product photos, with up to four from the same side first. The scene keeps the original fit.
+The Producer gets the reason on the picture list and the result, plus a reminder before
+filming. If the edit fails, the fitted photo becomes the shot and the Producer gets a
+notice. Placing a plain photo in a new place uses its regular fitting path.
+
+The product finder measures the longer side of the product in the original. A failed
+on-screen photo with fewer than 250 real pixels across its product, or with no found product,
+can guide a fresh drawing. The shop owner can still ask for that photo as the shot, which
+keeps it unpolished. When the product finder itself fails, a fitted shot still gets the
+polish. [Polish guidance and requests](../backend/jobs/photo_polish.py)
+
 ## Shared tools and behavior
 
 - **Reading the page.** When the owner sends one link in a chat without a product, the app begins reading it before the Producer takes a turn. Once the full page is back and the page check passes, a fast text model writes the Producer's first reply while the marked screenshot and shop record can still be on the way. The same answer gives the chat a short product name, which replaces the name taken from the owner's first words but never a name the owner typed or a copy's name (`backend/agents/first_reply.py:_finish`, `backend/chat/waiting_messages.py:name_if_automatic`). A pasted page and a chat with an existing product follow their usual paths. The Product card and the page's video watch run separately. A finished watch gives the next Producer turn its moments, transcript and numbered look frames without starting another turn. If the owner says to go first, planning waits up to the watcher's answer limit and carries on with the material available if the watch fails (`backend/agents/page_video_watch.py`). ElevenLabs transcribes page and owner videos with word times. The watcher sees time-labelled sheets at five frames per second, or one frame per second for page videos over three minutes, and gets each part's transcript on the clip judge's GPT route (`backend/jobs/watcher.py`). The watcher can carry on when transcription fails and records the failure for the developer. A page that can't be read can be pasted in the page panel. ([why](why/read-the-page.md))

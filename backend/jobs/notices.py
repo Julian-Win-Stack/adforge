@@ -379,6 +379,11 @@ PICTURE_REDRAW_WITHOUT_FILING = _developer("picture_redraw_without_filing", fail
 # The on-screen check (jobs.on_screen_check) and where a picture that failed it was used.
 ON_SCREEN_CHECK_FAILED = _developer("on_screen_check_failed", product_wide=True)
 ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
+PHOTO_POLISHED = _developer("photo_polished", failure=False)
+POLISH_NOT_MADE = _developer("polish_not_made")
+POLISH_SIDE_NOT_LOOKED = _developer("polish_side_not_looked")
+POLISH_PRODUCT_NOT_MEASURED = _developer("polish_product_not_measured")
+POLISH_TOO_FEW_PIXELS_REFUSED = _developer("polish_too_few_pixels_refused", failure=False)
 ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failure=False)
 WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
