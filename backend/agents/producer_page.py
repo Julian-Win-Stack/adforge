@@ -433,13 +433,13 @@ class ReadPage(Tool):
             # job's library: they join it now.
             add_kept_photos(job)
             product_card.resume(job)
-            # A product read before the look line existed, or left pending by a restart.
-            product_look.start(job)
             if page_video_watch.resume(job, retry_failed=True):
                 return (
                     f"{self.link} was already read for this ad. "
                     "Its video watch is being tried again in the background."
                 )
+            # A product read before the look line existed, or left pending by a restart.
+            product_look.start(job)
             return (
                 f"{self.link} was already read for this ad, so it was not read again. The ad has "
                 f"{_photos(job.product.photos.filter(from_video=None).count())}."
@@ -612,12 +612,12 @@ class ReadPage(Tool):
             )
         # The pictures cut from its videos are the planner's, not news to the owner.
         kept = job.product.photos.filter(from_video=None).count()
-        if kept == 0:
+        missing = kept == 0 and not picked.videos
+        if missing:
             post_notice(
                 job,
                 notices.NO_PRODUCT_PHOTO,
-                "I couldn't find a photo of your product on the page. Attach one and I'll make "
-                "the ad.",
+                page_for_producer.NO_PRODUCT_PHOTO_OWNER,
                 Message.Level.PROBLEM,
             )
         told = [f"Started job {job.pk} and read {download.final_url}. {check.reason}"]
@@ -630,11 +630,8 @@ class ReadPage(Tool):
         if skipped:
             told.append(f"Skipped {len(skipped)} photo{'s' if len(skipped) != 1 else ''}:")
             told += [f"- {photo.url}: {photo.reason}" for photo in skipped]
-        if kept == 0:
-            told.append(
-                "Every scene is made from a product photo, so ask the shop owner to attach "
-                "at least one."
-            )
+        if missing:
+            told.append(page_for_producer.NO_PRODUCT_PHOTO_FACT)
         job.product.photo_worry = _doubtful(picked.blocked, declared, kept) if kept else ""
         job.product.save(update_fields=["photo_worry"])
         if job.product.photo_worry:

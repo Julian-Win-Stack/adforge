@@ -558,12 +558,13 @@ def make(
     scene = step.scene
     number = original.number
     photo, sharpened = original.file, False
+    plain = isinstance(original.source, library.LookFrame)
     with step_lines.showing(
         scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
     ):
         if laid.sharpens(asked_sharpen):
             try:
-                photo, sharpened = sharpen.doubled(original.file), True
+                photo, sharpened = sharpen.doubled(original.file, plain=plain), True
                 if (box := product_cut_out.saved_box(original.file)) is not None:
                     # The sharpened copy of a worn or held photo's cut keeps its box.
                     product_cut_out.remember_box(photo, box)
@@ -577,7 +578,7 @@ def make(
                     scene=scene.number,
                 )
         made = _drawn(call, step, original, photo, place_and_light, laid, in_scene, matching)
-    told = [sharpen.SHARPENED] if sharpened else []
+    told = [sharpen.PLAIN_SHARPENED if plain else sharpen.SHARPENED] if sharpened else []
     if made.lined_up and made.note:
         told.append(
             f"In this picture {made.note}, where the photo's pixels differed widely from it."

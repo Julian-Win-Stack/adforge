@@ -4,6 +4,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from time import monotonic, sleep
 from typing import Any
 
@@ -14,8 +15,9 @@ from django.utils import timezone
 
 from chat.models import Attachment, Message, Session, StepLine
 from gateway.catalog import SLOW_ANSWER_SECONDS
-from jobs import notices, watcher
+from jobs import notices, plan_checks, product_look, watcher
 from jobs.job_locks import PAGE_VIDEO_WATCH_LOCK, one_at_a_time, try_one_at_a_time
+from jobs.library import library_of
 from jobs.models import Job, PageVideoWatch
 from jobs.notices import post_notice
 
@@ -113,11 +115,12 @@ def in_progress(job: Job) -> bool:
 
 
 def resume_for_session(session: Session) -> None:
-    """Requeue a watch that had to wait for the owner to unpause."""
-    for watch in accepted_watches().filter(
-        product__session=session, status=PageVideoWatch.Status.QUEUED
-    ):
-        _submit_if_ready(watch)
+    """Resume a queued watch or handle the result of one that finished during the pause."""
+    for watch in accepted_watches().filter(product__session=session):
+        if watch.status in _ACTIVE:
+            _submit_if_ready(watch)
+        else:
+            transaction.on_commit(partial(_after_watch, watch.job), robust=True)
 
 
 def _submit_if_ready(watch: PageVideoWatch) -> None:
@@ -195,14 +198,16 @@ def _claim(watch_id: int) -> PageVideoWatch | None:
 
 def _finished(watch: PageVideoWatch, told: list[str]) -> None:
     words, pictures = page_for_producer.page_video_view(watch.job)
-    text = "\n".join(["Finished watching the page's videos.", *told, *words])
     with transaction.atomic():
+        lines = ["Finished watching the page's videos.", *told, *words]
+        if _missing_product_photo(watch.job):
+            lines.append(page_for_producer.NO_PRODUCT_PHOTO_FACT)
         note = None
         if watch.product.session_id is not None:
             note = SystemNote.objects.create(
                 session_id=watch.product.session_id,
                 kind=SystemNote.Kind.PAGE_VIDEOS,
-                text=text,
+                text="\n".join(lines),
                 pictures=[{"label": image.label, "key": image.key} for image in pictures],
             )
         unfinished = (
@@ -216,6 +221,7 @@ def _finished(watch: PageVideoWatch, told: list[str]) -> None:
         )
         watch.evidence = note if words or pictures else None
         watch.save(update_fields=["status", "evidence"])
+        transaction.on_commit(lambda: _after_watch(watch.job), robust=True)
 
 
 def _failed(watch: PageVideoWatch, reason: str) -> None:
@@ -229,13 +235,34 @@ def _failed(watch: PageVideoWatch, reason: str) -> None:
             f"The page video watch stopped before it finished. {reason}",
             Message.Level.PROBLEM,
         )
+        text = (
+            "The page video watch stopped. Plan with the material already kept. "
+            "Read the same page again if its videos still need watching."
+        )
+        if _missing_product_photo(watch.job):
+            text += "\n" + page_for_producer.NO_PRODUCT_PHOTO_FACT
         if watch.product.session_id is not None:
             SystemNote.objects.create(
                 session_id=watch.product.session_id,
                 kind=SystemNote.Kind.PAGE_VIDEOS,
-                text="The page video watch stopped. Plan with the material already kept. "
-                "Read the same page again if its videos still need watching.",
+                text=text,
             )
+        transaction.on_commit(lambda: _after_watch(watch.job), robust=True)
+
+
+def _missing_product_photo(job: Job) -> bool:
+    """Whether neither the page nor its videos gave a usable picture."""
+    return not job.product.photos.filter(
+        from_video=None
+    ).exists() and not plan_checks.usable_shop_photos(library_of(job))
+
+
+def _after_watch(job: Job) -> None:
+    if Session.objects.filter(pk=job.session_id, paused_at__isnull=False).exists():
+        return
+    if _missing_product_photo(job):
+        notices.post_once(job, notices.NO_PRODUCT_PHOTO, page_for_producer.NO_PRODUCT_PHOTO_OWNER)
+    product_look.start(job)
 
 
 def recover(*, worker_started: bool = False) -> None:

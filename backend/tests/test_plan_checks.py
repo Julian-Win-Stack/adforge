@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobs.library import LibraryEntry, Made, OwnerPhoto, PagePhoto
+from jobs.library import LibraryEntry, LookFrame, Made, OwnerPhoto, PagePhoto
 from jobs.plan_checks import (
     check_plan,
     photo_this_way_problem,
@@ -98,6 +98,20 @@ def test_a_real_photo_start_requires_an_original_shop_picture() -> None:
     ]
     [problem] = checked.problems
     assert problem.startswith("Scene 3: Library picture 2 is not an original shop photo.")
+
+
+def test_a_plan_can_name_a_page_video_frame_as_the_shot_and_a_product_reference() -> None:
+    frame = photo(2, "green").model_copy(update={"source": LookFrame(video=1, second=2)})
+    scene = _shot(start_photo=2, photo_showing_shot=2, photo_this_way=2)
+    form = PlanForm.model_validate(plan(product_photos=[2])).model_copy(update={"scenes": [scene]})
+
+    checked = check_plan(form, [frame])
+
+    assert not checked.problems
+    assert not checked.needs_product_photo
+    assert not any("Library picture 2" in warning for warning in checked.warnings)
+    assert not real_photo_first_problems([scene], checking=(1,))
+    assert not photo_this_way_problem(scene, 1)
 
 
 def test_free_scene_checks_separate_source_length_from_the_planned_cut() -> None:
@@ -309,7 +323,8 @@ def test_the_plan_asks_which_photo_shows_the_product_this_way() -> None:
     assert box["description"] == (
         "For a shot that shows the product: the library number of the photo that shows the "
         "product THIS way: used, worn, held, open, or next to a person or thing at its real size, "
-        "the way this shot shows it. A shop photo, or a picture the owner sent in this chat. "
+        "the way this shot shows it. A shop photo, a frame of a page video, or a picture the "
+        "owner sent in this chat. "
         "Another colour of the product is fine. It is not a photo of this exact shot: a photo "
         "that shows how the product sits on a hand, a body or a thing in use counts even when "
         "its person, room, angle and colour differ. Code starts this shot's picture FROM that "

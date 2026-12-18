@@ -1,7 +1,5 @@
-"""Only the shop's real photos go as the product in a drawing (#1556): never a video frame, a
-face-swapped copy or a drawn picture; faceless ones when any exist; photos that all show a
-face go cut to the product, never redrawn; a cast member's saved picture is for the person
-only."""
+"""Photos and page-video frames go as the product in a drawing. Faceless pictures go first,
+and pictures that all show a face go cut to the product. Cast pictures go as the person."""
 
 from typing import Any
 
@@ -10,11 +8,20 @@ import pytest
 from adforge import file_store
 from agents.one_agent_scenes import PERSON_ONLY
 from gateway.fake import FakeModel
-from jobs.as_the_product import ALL_FACES, NOT_IN_COLOUR
+from jobs.as_the_product import ALL_FACES, NOT_IN_COLOUR, has_face
 from jobs.as_the_product import LINE as PRODUCT_LINE
 from jobs.cut_and_send import ad_colour
-from jobs.library import LookFrame, Made, OwnerPhoto, PagePhoto, TrueCrop, add_to_library
-from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
+from jobs.library import (
+    LookFrame,
+    Made,
+    OwnerPhoto,
+    PagePhoto,
+    TrueCrop,
+    add_to_library,
+    library_of,
+)
+from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, ProductVideo, Scene
+from jobs.product_look import real_photos as look_photos
 
 from .conftest import ScriptedProducer, handoffs, photo, results_of
 from .library_photos import label
@@ -47,11 +54,11 @@ def real_photo(
     return add_to_library(job, file, picture, PagePhoto(photo=position)).number
 
 
-def video_frame() -> int:
+def video_frame(*, second: float = 2, alone: str = "no") -> int:
     job = Job.objects.get()
     file = file_store.save(f"jobs/{job.pk}/frame.png", photo(90))
-    picture = label("side", "front", "sage-green", "A frame of the page video.", alone="no")
-    return add_to_library(job, file, picture, LookFrame(video=1, second=2.0)).number
+    picture = label("side", "front", ad_colour(job), "A frame of the page video.", alone=alone)
+    return add_to_library(job, file, picture, LookFrame(video=1, second=second)).number
 
 
 def drawn_picture() -> int:
@@ -80,7 +87,7 @@ def draw_with_no_picks(producer: ScriptedProducer, scene: int = 2) -> None:
     producer.steps.run_held()
 
 
-def test_only_the_real_close_up_goes_as_the_product(producer: ScriptedProducer) -> None:
+def test_a_close_up_and_a_page_video_frame_go_as_the_product(producer: ScriptedProducer) -> None:
     close_up = LibraryItem.objects.get(number=1).number
     worn = real_photo(alone="no", face=True)
     frame = video_frame()
@@ -88,10 +95,50 @@ def test_only_the_real_close_up_goes_as_the_product(producer: ScriptedProducer) 
 
     draw_with_no_picks(producer)
 
-    assert as_the_product() == [close_up]
+    assert as_the_product() == [close_up, frame]
     assert not handoffs("swap_face")
     [draw] = handoffs("draw_scene_picture")
-    assert LibraryItem.objects.get(number=frame).file not in draw["pictures"]
+    assert LibraryItem.objects.get(number=frame).file in draw["pictures"]
+
+
+def test_look_line_takes_photos_before_frames_and_orders_each_by_product_alone_and_side() -> None:
+    a_frame = video_frame()
+    seen_alone_in_video = video_frame(second=3, alone="yes")
+    held_photo = real_photo(alone="no")
+    alone_in_state_photo = real_photo(kind="state")
+    alone_in_side_photo = real_photo()
+
+    pictures = [item.number for item in look_photos(Job.objects.get())]
+
+    assert pictures[-2:] == [seen_alone_in_video, a_frame]
+    assert [
+        number
+        for number in pictures
+        if number in (held_photo, alone_in_state_photo, alone_in_side_photo)
+    ] == [alone_in_side_photo, alone_in_state_photo, held_photo]
+
+
+def test_a_frames_face_note_matches_the_video_and_second() -> None:
+    number = video_frame()
+    job = Job.objects.get()
+    frame = next(item for item in library_of(job) if item.number == number)
+    original = job.product.videos.create(position=1, kind=ProductVideo.Kind.VIDEO)
+    other = job.product.videos.create(position=2, kind=ProductVideo.Kind.VIDEO)
+    last_photo = job.product.photos.latest("position").position
+    job.product.photos.create(
+        position=last_photo + 1, from_video=original, at_second=3, has_face=True
+    )
+    job.product.photos.create(position=last_photo + 2, from_video=other, at_second=2, has_face=True)
+    matching = job.product.photos.create(
+        position=last_photo + 3, from_video=original, at_second=2, has_face=False
+    )
+
+    assert not has_face(job, frame)
+
+    matching.has_face = True
+    matching.save(update_fields=["has_face"])
+
+    assert has_face(job, frame)
 
 
 def test_with_no_real_photo_planned_three_real_photos_go_close_ups_first(
@@ -102,7 +149,7 @@ def test_with_no_real_photo_planned_three_real_photos_go_close_ups_first(
     held = real_photo(alone="no")
     alone = real_photo()
     state = real_photo(alone="no", kind="state")
-    planned(video_frame(), drawn_picture())
+    planned(drawn_picture())
 
     draw_with_no_picks(producer)
 
@@ -179,7 +226,7 @@ def test_with_no_real_photo_planned_faceless_real_photos_go_before_those_with_a_
     LibraryItem.objects.update(kind="state", alone="no")
     worn = [real_photo(face=True) for _ in range(3)]
     held = real_photo(alone="no")
-    planned(video_frame())
+    planned(drawn_picture())
 
     draw_with_no_picks(producer)
 
@@ -244,7 +291,7 @@ def test_an_owner_photo_kept_for_something_else_never_goes_as_the_product(
     file = file_store.save(f"jobs/{job.pk}/gift-box.png", photo(93))
     box = label("side", "front", "sage-green", "The shop's own gift box.")
     gift = add_to_library(job, file, box, OwnerPhoto(original=file)).number
-    planned(video_frame())
+    planned(drawn_picture())
 
     draw_with_no_picks(producer)
 
@@ -253,7 +300,8 @@ def test_an_owner_photo_kept_for_something_else_never_goes_as_the_product(
 
 def test_an_edit_sends_only_real_photos_as_the_product(producer: ScriptedProducer) -> None:
     worn = real_photo(alone="no", face=True)
-    planned(1, worn, video_frame())
+    frame = video_frame()
+    planned(1, worn, frame, drawn_picture())
     draw_with_no_picks(producer)
 
     producer.told(
@@ -263,7 +311,7 @@ def test_an_edit_sends_only_real_photos_as_the_product(producer: ScriptedProduce
     producer.steps.run_held()
 
     assert ProducedItem.objects.filter(kind="starting_picture").count() == 2
-    assert as_the_product() == [1]
+    assert as_the_product() == [1, frame]
     assert not handoffs("swap_face")
 
 

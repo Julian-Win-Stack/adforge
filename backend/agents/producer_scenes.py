@@ -436,7 +436,8 @@ class SetReferences(AdTool):
     piece: ScenePiece | None = Field(
         default=None,
         description="A watched moment of a video the owner sent; null keeps its current "
-        "moment. The shop's page videos are for watching only: code drops one sent here.",
+        "moment. Code drops moments from the shop's page videos here. A single frame of a page "
+        "video can start a shot through use_shop_photo.",
     )
     no_piece: bool = Field(
         default=False, description="True removes the video moment; otherwise piece can replace it."

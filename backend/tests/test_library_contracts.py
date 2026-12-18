@@ -11,6 +11,8 @@ from pydantic import ValidationError
 
 from jobs import scene_references
 from jobs.library import (
+    FaceSwapped,
+    LibraryEntry,
     LookFrame,
     Made,
     OwnerPart,
@@ -21,6 +23,7 @@ from jobs.library import (
     Recoloured,
     SentList,
     Source,
+    TrueCrop,
     VideoWatch,
     WatchedMoment,
     add_to_library,
@@ -31,6 +34,7 @@ from jobs.library import (
     sent_list_of,
     watch_of,
 )
+from jobs.library_items import came_from, is_original_shop_photo, needs_product_only
 from jobs.models import Job, LibraryItem, ProducedItem, Product, ProductVideo
 
 pytestmark = pytest.mark.django_db
@@ -136,6 +140,41 @@ def test_every_source_comes_back_as_it_went_in() -> None:
         add_to_library(job, f"jobs/x/item-{number}.jpg", label, source)
 
     assert [item.source for item in library_of(job)] == [source for _, source in sources]
+
+
+@pytest.mark.parametrize(
+    ("source", "real"),
+    [
+        (PagePhoto(photo=1), True),
+        (OwnerPhoto(original="frame.png"), True),
+        (OwnerPhoto(original="original.png"), False),
+        (LookFrame(video=2, second=3.5), True),
+        (OwnerPart(part="the underside"), False),
+        (ProductOnly(of=1), False),
+        (TrueCrop(of=1), False),
+        (Recoloured(of=1, colour="green"), False),
+        (FaceSwapped(of=1, portrait="portrait.png"), False),
+        (Made(references=[]), False),
+    ],
+)
+def test_real_pictures_are_unaltered_shop_photos_or_look_frames(source: Source, real: bool) -> None:
+    item = LibraryEntry(
+        number=2,
+        file="frame.png",
+        kind="state",
+        side="front",
+        alone="no",
+        colour="green",
+        label="Product in use",
+        source=source,
+    )
+
+    assert is_original_shop_photo(item) is real
+    assert needs_product_only(item) is real
+
+
+def test_a_look_frame_names_its_source_video_and_second() -> None:
+    assert came_from(LookFrame(video=2, second=3.5)) == "the shop's page video 2 at 3.5 s"
 
 
 @pytest.mark.parametrize(

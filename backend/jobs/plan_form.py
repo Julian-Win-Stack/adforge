@@ -198,7 +198,8 @@ type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["no
 PHOTO_THIS_WAY_BOX = (
     "For a shot that shows the product: the library number of the photo that shows the "
     "product THIS way: used, worn, held, open, or next to a person or thing at its real size, "
-    "the way this shot shows it. A shop photo, or a picture the owner sent in this chat. "
+    "the way this shot shows it. A shop photo, a frame of a page video, or a picture the "
+    "owner sent in this chat. "
     "Another colour of the product is fine. It is not a photo of this exact shot: a photo "
     "that shows how the product sits on a hand, a body or a thing in use counts even when "
     "its person, room, angle and colour differ. Code starts this shot's picture FROM that "
@@ -238,7 +239,8 @@ class ProductShotChoices(BaseModel):
     )
     photo_showing_shot: PhotoShowingShot | None = Field(
         default=None,
-        description="For a product shot with no person and no hand: the library number of the "
+        description="A shop photo can be a frame of a page video. "
+        "For a product shot with no person and no hand: the library number of the "
         'shop photo that already shows this shot, or "none" when no shop photo shows it. '
         "For a shot with people that shows the product: the library number of the shop photo "
         "whose real product goes into it (made with use_shop_photo and real_product_in_scene), "
@@ -309,8 +311,8 @@ class FreeScenePlan(ProductShotChoices):
     )
     start_photo: int | None = Field(
         default=None,
-        description="The library number of an original shop photo of this ad's product option, "
-        "or null to draw.",
+        description="The library number of an original shop photo or a page-video frame "
+        "of this ad's product option, or null to draw.",
     )
     text_only: bool = Field(
         description="True only for a words-page scene the owner asked to have no clip."

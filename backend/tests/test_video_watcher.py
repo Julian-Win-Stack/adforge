@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -33,10 +34,10 @@ from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ModelRequest, Turn
-from jobs import product_videos, step_lines, watcher
+from jobs import product_look, product_videos, step_lines, watcher, work
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product, ProductVideo
-from jobs.notices import warnings_for_ad
+from jobs.notices import NO_PRODUCT_PHOTO, warnings_for_ad
 from jobs.threads import closing_its_connection
 
 from .conftest import (
@@ -166,6 +167,7 @@ def picture_of(key: str) -> PIL.Image.Image:
         return shown
 
 
+@pytest.mark.parametrize("page_photo", [True, False], ids=["with-photo", "video-only"])
 def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
     fake_model: FakeModel,
     api: APIClient,
@@ -176,7 +178,10 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
+    page_photo: bool,
 ) -> None:
+    if not page_photo:
+        _pick_only_videos(monkeypatch)
     serve(httpserver, "/cdn/videos/demo.mp4", a_video(64, 96, sound=True, seconds=2), "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/demo.mp4"))
     watching = threading.Event()
@@ -205,6 +210,9 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
             first.result(timeout=30)
             assert ("agent", "Done.") in chat(api, session_id)
             assert page_video_watch.WATCHING in given_tool("read_page")[0]["result"]
+            assert "ask the shop owner to attach" not in given_tool("read_page")[0]["result"]
+            assert not ModelCall.objects.filter(purpose=product_look.PURPOSE).exists()
+            assert not recorded(api, session_id, kind=NO_PRODUCT_PHOTO.name)
             before = chat(api, session_id)
             turns = producer_turns()
             assert _line(api, session_id) == _step(step_lines.WATCHING_PAGE_VIDEOS)
@@ -239,6 +247,10 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
     assert shared is not None and shared.pk == shared_watch.pk and shared.evidence_id is not None
     assert second_ad.product.videos.count() == 1
     assert times_paid_for("watch_video") == 1
+    [written] = ModelCall.objects.filter(purpose=product_look.PURPOSE)
+    pictures = library_of(second_ad)
+    assert [item["key"] for item in written.images[:-1]] == [item.file for item in pictures]
+    assert isinstance(pictures[-1].source, LookFrame)
     the_producer_died(session_id)
     tasks.restart_dead_producers()
     assert chat(api, session_id) == before
@@ -255,6 +267,15 @@ def test_the_owner_gets_the_first_reply_while_the_page_video_is_still_watching(
     }
     saved_note.refresh_from_db()
     assert saved_note.read_at is not None
+
+
+def _pick_only_videos(monkeypatch: pytest.MonkeyPatch) -> None:
+    pick = work.pick_photos
+
+    def picked(job: Job, read: work.PageRead) -> work.Picked:
+        return replace(pick(job, read), urls=[])
+
+    monkeypatch.setattr(work, "pick_photos", picked)
 
 
 def _assert_video_evidence(given: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1008,6 +1029,7 @@ def test_a_video_the_watcher_cant_answer_for_twice_is_told_in_red_and_the_page_i
     assert any("video 1 couldn't be watched" in warning["text"] for warning in warnings_for_ad(job))
 
 
+@pytest.mark.parametrize("page_photo", [True, False], ids=["with-photo", "video-only"])
 def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     fake_model: FakeModel,
     api: APIClient,
@@ -1018,7 +1040,11 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     say: Callable[..., None],
     picks_videos: list[dict[str, Any]],  # noqa: F811
     tiny_mp4: bytes,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    page_photo: bool,
 ) -> None:
+    if not page_photo:
+        _pick_only_videos(monkeypatch)
     serve(httpserver, "/cdn/videos/other.mp4", tiny_mp4, "video/mp4")
     picks_videos.append(player(1, f"{firecrawl.shop}/cdn/videos/other.mp4"))
     fake_model.respond(
@@ -1044,6 +1070,9 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
         ("info", "Your page's video 1 doesn't show this product, so it is left out of the ad.")
     ]
     assert "The product's video 1 doesn't show this product: left out." in watch_news()
+    asked = recorded(api, session_id, kind=NO_PRODUCT_PHOTO.name)
+    assert len(asked) == (0 if page_photo else 1)
+    assert ("ask the shop owner to attach" in watch_news()) is not page_photo
 
 
 @pytest.mark.parametrize(
