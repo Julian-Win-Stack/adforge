@@ -1222,9 +1222,10 @@ def test_a_page_read_again_reuses_its_videos_transcripts(
     ]
     assert seconds == saved.look_frames
     assert len(items) == len(set(seconds))
-    assert set(job.product.photos.exclude(from_video=None).values_list("file", flat=True)) == {
-        item.file for item in items
-    }
+    saved_photos = job.product.photos.exclude(from_video=None).order_by("at_second")
+    assert [(photo.at_second, file_store.read(photo.file)) for photo in saved_photos] == [
+        (second, file_store.read(item.file)) for second, item in zip(seconds, items, strict=True)
+    ]
 
 
 def test_replacing_a_page_without_a_photo_leaves_its_video_evidence_behind(
