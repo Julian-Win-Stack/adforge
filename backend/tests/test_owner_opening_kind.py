@@ -4,7 +4,7 @@ import pytest
 
 from agents import tasks
 from gateway.fake import FakeModel
-from jobs import stale
+from jobs import frame_words, stale
 from jobs.models import ProducedItem, Scene
 from jobs.pace import h3_clip_seconds
 
@@ -88,7 +88,7 @@ def test_a_later_producer_action_edit_keeps_the_owner_chosen_opening_kind(
     before = paid_for()
     choose_product_opening(producer)
     adjust_the_action(producer)
-    assert paid_for() == before
+    assert paid_for() == [*before, frame_words.PHOTO_PURPOSE]
     assert not producer.steps.held
 
 
