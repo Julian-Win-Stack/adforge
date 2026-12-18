@@ -4,6 +4,7 @@ Through the chat, with the picker's picked players set by the test."""
 
 import dataclasses
 import io
+import json
 import logging
 import subprocess
 import threading
@@ -12,10 +13,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import PIL.Image
 import pytest
 import yt_dlp
 from django.conf import settings
+from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
@@ -513,7 +516,9 @@ class FakeYtDlp:
             return {"requested_downloads": [{"filepath": str(file)}]}
 
 
-def test_an_embedded_player_is_downloaded_unless_it_is_youtube_or_wont_download(
+@pytest.mark.parametrize("fallback_enabled", [False, True])
+def test_an_embedded_player_is_downloaded_or_kept_as_its_link(
+    fallback_enabled: bool,
     fake_model: FakeModel,
     httpserver: HTTPServer,
     firecrawl: FakeFirecrawl,
@@ -525,7 +530,18 @@ def test_an_embedded_player_is_downloaded_unless_it_is_youtube_or_wont_download(
     dns: FakeDns,
     caplog: pytest.LogCaptureFixture,
     sentry_events: list[dict[str, Any]],
+    apify: Callable[[Callable[[httpx.Request], httpx.Response]], None],
+    settings: Settings,
 ) -> None:
+    settings.APIFY_TOKEN = ""
+    failed: list[httpx.Request] = []
+
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        failed.append(request)
+        return httpx.Response(503)
+
+    if fallback_enabled:
+        apify(unavailable)
     for host in ("localhost", "player.vimeo.com", "fast.wistia.net"):
         dns.records[host] = PUBLIC_ADDRESS
     shop = firecrawl.shop
@@ -576,24 +592,32 @@ def test_an_embedded_player_is_downloaded_unless_it_is_youtube_or_wont_download(
         assert {"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"} in options["postprocessors"]
         # yt-dlp merges the picture and the sound with the app's ffmpeg, found as a file.
         assert Path(options["ffmpeg_location"]).is_file()
-    told = [text for text in warnings() if "video" in text]
-    assert sorted(told) == sorted(
-        [
-            f"Your page's video 2 ({wistia}) couldn't be downloaded from its player, so it is "
-            "kept as its link: ERROR: [Wistia] abc123: This video is private",
-            f"Your page's video 3 ({youtube}) is a YouTube player, which isn't downloaded, so "
-            "it is kept as its link and thumbnail.",
-        ]
+    assert len(failed) == int(fallback_enabled)
+    if fallback_enabled:
+        assert failed[0].url.path == "/v2/acts/streamers~youtube-scraper/runs"
+    wistia_failure = (
+        f"Your page's video 2 ({wistia}) couldn't be downloaded from its player, so it is "
+        "kept as its link: ERROR: [Wistia] abc123: This video is private"
+    )
+    youtube_notice = (
+        f"Your page's video 3 ({youtube}) wasn't fetched by the download service: "
+        "streamers~youtube-scraper answered HTTP 503. It is kept as its link."
+        if fallback_enabled
+        else f"Your page's video 3 ({youtube}) is a YouTube player, which isn't downloaded, so "
+        "it is kept as its link and thumbnail."
+    )
+    assert sorted(text for text in warnings() if "video" in text) == sorted(
+        [wistia_failure, youtube_notice]
     )
     # The notice is the failure's one report: yt-dlp's own error line is no error of the
     # app's, so isn't sent to Sentry a second time.
     assert not [line for line in caplog.records if line.levelno >= logging.ERROR]
-    # Wistia's failure reaches Sentry; YouTube, left out on purpose, isn't a failure.
+    # An unavailable fallback reaches Sentry alongside Wistia's failure.
     sent = [event.get("message") or event["logentry"]["message"] for event in sentry_events]
-    assert [text for text in sent if "video" in text] == [
-        f"page_video: Your page's video 2 ({wistia}) couldn't be downloaded from its player, "
-        "so it is kept as its link: ERROR: [Wistia] abc123: This video is private"
-    ]
+    expected = [f"page_video: {wistia_failure}"]
+    if fallback_enabled:
+        expected.append(f"video_fallback_failed: {youtube_notice}")
+    assert sorted(text for text in sent if "video" in text) == sorted(expected)
 
 
 def test_a_player_that_takes_too_long_to_download_is_kept_as_its_link_and_told(
@@ -904,6 +928,138 @@ def test_a_player_whose_stream_misses_a_piece_is_kept_as_its_link_and_told(
 @pytest.fixture
 def job(db: None) -> Job:
     return Job.start(Session.objects.create(owner=shop_owner()))
+
+
+@pytest.fixture
+def apify(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> Callable[[Callable[[httpx.Request], httpx.Response]], None]:
+    def install(answer: Callable[[httpx.Request], httpx.Response]) -> None:
+        settings.APIFY_TOKEN = "fake-apify-token"
+        client = httpx.Client
+
+        def mocked_client(**kwargs: Any) -> httpx.Client:
+            if kwargs.get("headers", {}).get("Authorization") == "Bearer fake-apify-token":
+                kwargs["transport"] = httpx.MockTransport(answer)
+            return client(**kwargs)
+
+        monkeypatch.setattr(httpx, "Client", mocked_client)
+
+    return install
+
+
+def test_youtube_fallback_keeps_a_video_for_the_watcher(
+    job: Job,
+    tiny_mp4: bytes,
+    httpserver: HTTPServer,
+    apify: Callable[[Callable[[httpx.Request], httpx.Response]], None],
+) -> None:
+    src = "https://www.youtube-nocookie.com/embed/AbCd1234_xyz"
+    watch_url = "https://www.youtube.com/watch?v=AbCd1234_xyz"
+    requests: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "POST" and request.url.path.endswith("/runs"):
+            dataset = "length" if "youtube-scraper" in request.url.path else "video"
+            return httpx.Response(
+                201, json={"data": {"status": "SUCCEEDED", "defaultDatasetId": dataset}}
+            )
+        if request.url.path == "/v2/datasets/length/items":
+            return httpx.Response(200, json=[{"duration": "0:02"}])
+        if request.url.path == "/v2/datasets/video/items":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "downloadedFileUrl": "https://api.apify.com/v2/key-value-stores/abc/records/video"
+                    }
+                ],
+            )
+        if request.url.path == "/v2/key-value-stores/abc/records/video":
+            return httpx.Response(200, content=tiny_mp4)
+        raise AssertionError(request.url)
+
+    apify(answer)
+    httpserver.expect_request("/poster.jpg").respond_with_data(POSTER, content_type="image/jpeg")
+    video = product_videos.keep_video(
+        job,
+        1,
+        player(1, src, kind="iframe", poster=httpserver.url_for("/poster.jpg")),
+        "https://shop.example/p",
+    )
+
+    assert video.file.endswith(".mp4")
+    assert video.duration == pytest.approx(2.0, abs=0.2)
+    assert file_store.read(video.file) == tiny_mp4
+    assert len(video.frames) == product_videos.FRAMES
+    length, download = [request for request in requests if request.method == "POST"]
+    assert length.url.path == "/v2/acts/streamers~youtube-scraper/runs"
+    assert download.url.path == "/v2/acts/streamers~youtube-video-downloader/runs"
+    assert float(length.url.params["maxTotalChargeUsd"]) == 0.05
+    assert float(download.url.params["maxTotalChargeUsd"]) == 0.06
+    assert json.loads(length.content) == {"startUrls": [{"url": watch_url}], "maxResults": 1}
+    assert json.loads(download.content) == {
+        "videos": [{"url": watch_url}],
+        "preferredQuality": "720p",
+        "preferredFormat": "mp4",
+        "storeInKVStore": True,
+    }
+    assert [notice["kind"] for notice in warnings_for_ad(job)] == ["video_fallback_used"]
+
+
+def test_youtube_fallback_caps_parallel_downloads_and_skips_videos_past_the_watch_limit(
+    job: Job,
+    httpserver: HTTPServer,
+    settings: Settings,
+    apify: Callable[[Callable[[httpx.Request], httpx.Response]], None],
+) -> None:
+    settings.WATCH_PAGE_VIDEO_MOST_SECONDS = 1_200
+    starts: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v2/acts/streamers~youtube-scraper/runs":
+            video = json.loads(request.content)["startUrls"][0]["url"]
+            dataset = "long" if "toolong" in video else "short"
+            return httpx.Response(
+                201, json={"data": {"status": "SUCCEEDED", "defaultDatasetId": dataset}}
+            )
+        if request.url.path == "/v2/datasets/short/items":
+            return httpx.Response(200, json=[{"duration": "12:00"}])
+        if request.url.path == "/v2/datasets/long/items":
+            return httpx.Response(200, json=[{"duration": "20:01"}])
+        if request.url.path == "/v2/acts/streamers~youtube-video-downloader/runs":
+            starts.append(request)
+            # The actor may have billed before giving an error. The cap is still reserved.
+            return httpx.Response(503)
+        raise AssertionError(request.url)
+
+    apify(answer)
+    httpserver.expect_request("/poster.jpg").respond_with_data(POSTER, content_type="image/jpeg")
+    picked = [
+        player(
+            position,
+            f"https://www.youtube.com/embed/{video_id}",
+            kind="iframe",
+            poster=httpserver.url_for("/poster.jpg"),
+        )
+        for position, video_id in enumerate(
+            ("toolong", "justfine01", "justfine02", "justfine03"), 1
+        )
+    ]
+    videos = product_videos.save_videos(job, picked, page_url="https://shop.example/p")
+
+    assert [video.file for video in videos] == ["", "", "", ""]
+    assert all(video.first_frame for video in videos)
+    assert [request.url.params["maxTotalChargeUsd"] for request in starts] == ["0.95", "0.95"]
+    assert all(
+        "toolong" not in json.loads(request.content)["videos"][0]["url"] for request in starts
+    )
+    told = warnings_for_ad(Job.objects.get(pk=job.pk))
+    left_out = [notice["text"] for notice in told if notice["kind"] == "video_fallback_left_out"]
+    assert len(left_out) == 2
+    assert any("1201 s long, over the 1200 s" in message for message in left_out)
+    assert any("would exceed the $2 page allowance" in message for message in left_out)
 
 
 @pytest.mark.real_ffmpeg

@@ -34,6 +34,11 @@ class Product(models.Model):
         help_text="Blank for products of ads started before sessions existed.",
     )
     product_url = models.URLField(max_length=2000)
+    video_download_reserved_cents = models.PositiveSmallIntegerField(
+        default=0,
+        db_default=0,
+        help_text="Sum of the charge caps sent for this page's Apify video downloads, in cents.",
+    )
     page_text = models.TextField(
         blank=True,
         help_text="The product page's words in page order with distractions and buyers' words "

@@ -2,9 +2,9 @@
 gallery, as the photo picker picks them off the page. Each is kept with the job as a file
 with its first frame, frames spread over it and its length; or, when no file can be had, as
 its link with the page's poster or the player's thumbnail as its first frame. A video in an
-embedded player (Vimeo, Wistia, Vidyard...) is downloaded from it with yt-dlp, except a
-YouTube one: YouTube refuses cloud machines (docs/limitations.md). So is a video player's
-stream of pieces (an HLS playlist, `.m3u8`), which is no file itself. A page's videos are
+embedded player (Vimeo, Wistia, Vidyard...) is downloaded from it with yt-dlp. A YouTube
+player our own download can't fetch can go through Apify when configured. A video player's
+stream of pieces (an HLS playlist, `.m3u8`) also goes through yt-dlp. A page's videos are
 fetched all at once. The watcher (jobs.watcher) watches each file."""
 
 import contextvars
@@ -32,7 +32,7 @@ from adforge.retry import OutsideServiceDown
 from chat.models import Message
 from gateway.gateway import IMAGE_TYPES
 from gateway.types import LEAST_PIECE_SECONDS, MOST_PIECE_SECONDS, PieceTrim, ReferenceVideo
-from jobs import notices, page, page_source
+from jobs import notices, page, page_source, video_fallback
 from jobs.job_locks import VIDEO_SAVE_LOCK, one_at_a_time
 from jobs.models import Job, ProductVideo
 from jobs.notices import post_notice
@@ -197,6 +197,52 @@ def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
 def _fetched(
     job: Job, position: int, kind: ProductVideo.Kind, src: str, page_url: str, folder: Path
 ) -> Path | None:
+    fallback_url = (
+        video_fallback.watch_url(src)
+        if settings.APIFY_TOKEN and page_source.current_source() is None
+        else None
+    )
+    file = _own_fetch(
+        job, position, kind, src, page_url, folder, use_fallback=fallback_url is not None
+    )
+    if file is not None or fallback_url is None:
+        return file
+    try:
+        file = video_fallback.fetch(fallback_url, folder, product_id=job.product_id)
+    except video_fallback.NotFetched as error:
+        notice = notices.VIDEO_FALLBACK_FAILED if error.failure else notices.VIDEO_FALLBACK_LEFT_OUT
+        reason = str(error)
+    except Exception as error:
+        notice = notices.VIDEO_FALLBACK_FAILED
+        reason = f"an unexpected {type(error).__name__} stopped it"
+    else:
+        post_notice(
+            job,
+            notices.VIDEO_FALLBACK_USED,
+            f"Your page's video {position} ({src}) was fetched by the download service.",
+            Message.Level.INFO,
+        )
+        return file
+    post_notice(
+        job,
+        notice,
+        f"Your page's video {position} ({src}) wasn't fetched by the download service: "
+        f"{reason}. It is kept as its link.",
+        Message.Level.INFO,
+    )
+    return None
+
+
+def _own_fetch(
+    job: Job,
+    position: int,
+    kind: ProductVideo.Kind,
+    src: str,
+    page_url: str,
+    folder: Path,
+    *,
+    use_fallback: bool,
+) -> Path | None:
     """The video's file, fetched into `folder`: a video player's from its link, or with
     yt-dlp when its link is a stream's playlist; an embedded player's with yt-dlp. None when
     there is none to keep."""
@@ -216,13 +262,14 @@ def _fetched(
             return _player_file(job, position, src, page_url, folder)
         return None
     if YOUTUBE_ID.search(src):
-        post_notice(
-            job,
-            notices.YOUTUBE_NOT_DOWNLOADED,
-            f"Your page's video {position} ({src}) is a YouTube player, which isn't downloaded, "
-            "so it is kept as its link and thumbnail.",
-            Message.Level.INFO,
-        )
+        if not use_fallback:
+            post_notice(
+                job,
+                notices.YOUTUBE_NOT_DOWNLOADED,
+                f"Your page's video {position} ({src}) is a YouTube player, which isn't "
+                "downloaded, so it is kept as its link and thumbnail.",
+                Message.Level.INFO,
+            )
         return None
     # A player drawn inside the page has no link of its own to download from: kept as it
     # was, its own design not yet made (#300, "not in this ticket").
