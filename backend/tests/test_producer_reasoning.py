@@ -317,7 +317,10 @@ def test_paid_turn_recovers_with_its_reasoning_without_another_provider_call(
             post_save,
             ModelCall,
             when=lambda call: (
-                call.purpose == "produce" and call.output["calls"][0]["call_id"] == "call_b"
+                call.purpose == "produce"
+                and call.outcome == ModelCall.Outcome.SUCCEEDED
+                and call.output is not None
+                and any(request["call_id"] == "call_b" for request in call.output.get("calls", ()))
             ),
         ),
         pytest.raises(WorkerStopped),
