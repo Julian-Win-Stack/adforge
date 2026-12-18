@@ -461,6 +461,7 @@ def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_reference
         provider="fake",
         model="fake",
         attempt=1,
+        duration_ms=0,
         handoff={},
         outcome=ModelCall.Outcome.FAILED,
         error=f"{BlockedBySafetyFilter.__name__}: filtered",
