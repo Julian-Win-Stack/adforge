@@ -291,20 +291,20 @@ def safe_fallback(
 
 def faceless_reference(job: Job, original: LibraryEntry, colour: str) -> str | None:
     """A separate shop photo usable as product evidence when the source frame is hidden."""
-    candidates = [
-        item
-        for item in library_items.originals(job)
-        if item.file != original.file
-        and isinstance(item.source, (PagePhoto, OwnerPhoto))
-        and item.alone == "yes"
-        and item.kind not in ("chart", "how-to")
-        and not as_the_product.has_face(job, item)
-    ]
-    return next(
-        (
-            item.file
-            for item in sorted(candidates, key=lambda item: item.colour != colour)
-            if file_store.used(item.file)
-        ),
-        None,
-    )
+    candidates = library_items.originals(job)
+    original_bytes = file_store.read_if_kept(original.file)
+    for item in sorted(candidates, key=lambda item: item.colour != colour):
+        if item.file == original.file or item.alone != "yes" or item.kind in ("chart", "how-to"):
+            continue
+        if isinstance(item.source, PagePhoto):
+            recorded = job.product.photos.filter(position=item.source.photo, file=item.file)
+        elif isinstance(item.source, OwnerPhoto):
+            recorded = job.product.photos.filter(file=item.source.original)
+        else:
+            continue
+        if not recorded.filter(has_face=False).exists() or recorded.filter(has_face=True).exists():
+            continue
+        content = file_store.read_if_kept(item.file)
+        if content is not None and content != original_bytes:
+            return item.file
+    return None
