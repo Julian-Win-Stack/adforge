@@ -6,6 +6,7 @@ from . import (
     frame_words,
     library_items,
     photo_quality,
+    product_edges,
     product_options,
 )
 from .library import LibraryEntry, library_of
@@ -57,6 +58,7 @@ def list_for(job: Job) -> str:
     lines = [LIST_HEADING, *(_line(job, item) for item in items[:MOST_LINES])]
     if len(items) > MOST_LINES:
         lines.append(MORE_PICTURES.format(count=len(items) - MOST_LINES))
+    lines.append(product_edges.LIST_FACT)
     return "\n".join(lines)
 
 
@@ -83,4 +85,5 @@ def _line(job: Job, item: LibraryEntry) -> str:
         facts.append(customer_face.SOURCE_FACT)
     if words := frame_words.note(item):
         facts.append(words if words.endswith(".") else f"{words}.")
+    facts.append(product_edges.mark(job, item).line())
     return " ".join(facts)

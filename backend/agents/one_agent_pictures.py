@@ -19,7 +19,9 @@ from jobs import (
     library_items,
     notices,
     photo_quality,
+    product_edges,
     real_photo,
+    real_pictures,
     scene_references,
     step_lines,
 )
@@ -45,6 +47,13 @@ from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
 from .scene_agent.silent import PhotoFit, PhotoFitRefused
 from .scene_prompts import PictureEdit
+
+CUT_OFF_PAINT = (
+    "Nothing was drawn or charged. Library item {number} {why}, so it can't be {way}: "
+    "beside an edge where the product leaves the picture the picture model would have to "
+    "make the product up.{whole} Picture {number} can start the shot as it is: use_shop_photo "
+    "with method crop, filmed as a push in."
+)
 
 AROUND_BLANK = (
     "Write in around what the picture becomes when widened: the rest of the person or thing "
@@ -168,11 +177,13 @@ class UseShopPhoto(AdTool, PhotoFit):
                 return refusal
         laid = None
         source_crop: dict[str, str | real_photo.Box] | None = None
+        painted: tuple[product_edges.Edge, ...] = ()
         if self.method == "draw_around":
             if not (self.around or "").strip():
                 refusal = PhotoFitRefused(scene, AROUND_BLANK)
                 refusal.record()
                 return refusal
+            painted = product_edges.EDGES
             changes = self._around_changes(scene, original, customer=customer)
         else:
             asked = self.real_product_in_scene
@@ -220,10 +231,14 @@ class UseShopPhoto(AdTool, PhotoFit):
                     refusal.record()
                     return refusal
                 changes = [self.focus_note(), self.fit_note(original)]
+                if self.fit_used(original) == "extend":
+                    painted = real_photo.extension_edges(original.file)
         one_agent_scenes.require_idle_scene(scene)
         override = self._check_detail(call, scene, original, laid)
         if isinstance(override, Refused):
             return override
+        if painted and (refusal := self._cut_edge_refusal(scene, original, painted)):
+            return refusal
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
@@ -241,6 +256,39 @@ class UseShopPhoto(AdTool, PhotoFit):
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal
+
+    def _cut_edge_refusal(
+        self, scene: Scene, item: library.LibraryEntry, painted: tuple[product_edges.Edge, ...]
+    ) -> Refused | None:
+        mark = product_edges.mark(scene.job, item)
+        if not mark.paints_cut_edge(painted):
+            return None
+        excluded = scene_references.excluded(scene) | {item.number}
+        whole = [
+            candidate.number
+            for candidate in real_pictures.real_pictures(scene.job)
+            if candidate.number not in excluded and product_edges.mark(scene.job, candidate).whole
+        ]
+        if whole:
+            shows = "shows" if len(whole) == 1 else "show"
+            alternatives = f" Library {'picture' if len(whole) == 1 else 'pictures'} "
+            alternatives += f"{', '.join(map(str, whole))} {shows} the whole product."
+        else:
+            alternatives = " No other real picture shows the whole product."
+        refusal = CUT_OFF_PAINT.format(
+            number=item.number,
+            why=mark.why().removeprefix("it "),
+            way="drawn around" if self.method == "draw_around" else "extended",
+            whole=alternatives,
+        )
+        notices.post_notice(
+            scene.job,
+            notices.CUT_OFF_PAINT_REFUSED,
+            f"Scene {scene.number}: {refusal}",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
+        return Refused(refusal)
 
     def _around_changes(
         self, scene: Scene, original: library.LibraryEntry, *, customer: bool

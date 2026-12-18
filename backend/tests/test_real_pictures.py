@@ -3,6 +3,7 @@
 import pytest
 
 from adforge import file_store
+from gateway.fake import FakeModel
 from jobs.library import Made, OwnerPhoto, PagePhoto, Source
 from jobs.library_items import came_from, not_for_on_screen_use
 from jobs.models import Job, LibraryItem, Product
@@ -63,7 +64,7 @@ def test_only_usable_real_pictures_are_listed_in_use_first(job: Job) -> None:
     assert [item.number for item in real_pictures(job)] == [7, 8, 1]
 
 
-def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
+def test_a_list_line_gives_detail_and_origin_when_known(job: Job, fake_model: FakeModel) -> None:
     from jobs.real_pictures import (
         IN_USE,
         LIST_HEADING,
@@ -82,7 +83,7 @@ def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
     _keep(job, 2, file=small, source=owner_source)
     _keep(job, 3, file=bad)
 
-    heading, in_use, alone, unmeasured = list_for(job).splitlines()
+    heading, in_use, alone, unmeasured, _fact = list_for(job).splitlines()
     assert heading == LIST_HEADING
     assert in_use.startswith(f"1. {IN_USE}.")
     assert all(part in in_use for part in ("Photo 1.", "green", came_from(page_source)))
@@ -95,7 +96,7 @@ def test_a_list_line_gives_detail_and_origin_when_known(job: Job) -> None:
     assert UNDER_DETAIL_LINE.format(minimum=400) not in unmeasured
 
 
-def test_the_list_gives_at_most_40_pictures(job: Job) -> None:
+def test_the_list_gives_at_most_40_pictures(job: Job, fake_model: FakeModel) -> None:
     from jobs.real_pictures import MORE_PICTURES, PRODUCT_ALONE, list_for
 
     file = file_store.save("test.png", MUG_FRONT)
@@ -103,19 +104,19 @@ def test_the_list_gives_at_most_40_pictures(job: Job) -> None:
         _keep(job, number, file=file)
 
     lines = list_for(job).splitlines()
-    assert len(lines) == 42
+    assert len(lines) == 43
     assert lines[40].startswith(f"40. {PRODUCT_ALONE}.")
-    assert lines[-1] == MORE_PICTURES.format(count=1)
+    assert lines[-2] == MORE_PICTURES.format(count=1)
 
 
-def test_a_multiline_label_keeps_one_line_per_picture(job: Job) -> None:
+def test_a_multiline_label_keeps_one_line_per_picture(job: Job, fake_model: FakeModel) -> None:
     from jobs.real_pictures import list_for
 
     file = file_store.save("multi-line.png", MUG_FRONT)
     _keep(job, 1, file=file, label="A mug.\r\n\n Its handle is on the left.")
     _keep(job, 2, file=file)
 
-    _, first, second = list_for(job).splitlines()
+    _, first, second, _fact = list_for(job).splitlines()
     assert "A mug. Its handle is on the left." in first
     assert second.startswith("2. ")
 

@@ -132,6 +132,18 @@ def needs_extension(photo: str, method: FitChoice) -> bool:
     return width / height > TALL
 
 
+def extension_edges(photo: str) -> tuple[Literal["top", "bottom"], ...]:
+    """Edges beside which the tall frame leaves room for an extension band."""
+    try:
+        picture = opened(photo)
+    except OSError, PIL.Image.DecompressionBombError:
+        return ()
+    missing = FRAME_HEIGHT - _shown_height(picture)
+    if missing > 1:
+        return ("top", "bottom")
+    return ("bottom",) if missing == 1 else ()
+
+
 def detail_source(
     key: str, how: FitMethod, focus_x: int, focus_y: int, *, feather: int | None = None
 ) -> DetailSource:
