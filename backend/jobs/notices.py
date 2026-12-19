@@ -269,6 +269,8 @@ PART_FIX_SIZE_STILL_OFF = _developer("part_fix_size_still_off")
 PART_FIX_STILL_FLAGGED = _developer("part_fix_still_flagged")
 PART_FIX_NOT_FOUND = _developer("part_fix_not_found")
 PART_FIX_FAILED = _developer("part_fix_failed")
+# OpenAI refused a zoom step 3 times and the Azure picture deployment drew it.
+PART_FIX_DRAWN_ON_AZURE = _developer("part_fix_drawn_on_azure", failure=False)
 # A tiny product's picture check ran as before, unmeasured and without the enlarged cut: its
 # main part was not found in the picture, or finding or cutting it failed
 # (agents/scene_agent/picture_check.py).

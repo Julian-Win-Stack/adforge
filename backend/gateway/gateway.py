@@ -73,6 +73,7 @@ from .types import (
     MusicHandoff,
     MusicProvider,
     MusicRequestFailed,
+    NotSetUp,
     Picture,
     PictureEditHandoff,
     PictureProvider,
@@ -1402,6 +1403,7 @@ def edit_picture(
     retry_on_safety_filter: bool = True,
     single_attempt: bool = False,
     moderation: str | None = None,
+    on_azure_only: bool = False,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -1452,6 +1454,7 @@ def edit_picture(
         edit,
         remake=retry_on_safety_filter,
         single_attempt=single_attempt,
+        on_azure_only=on_azure_only,
     )
     _sent_copy_ahead(job, key)
     return key
@@ -1493,6 +1496,7 @@ def _picture_made(
     *,
     remake: bool = True,
     single_attempt: bool = False,
+    on_azure_only: bool = False,
 ) -> str:
     """A picture `make` made, kept in the file store, its key handed back. It is drawn on
     OpenAI's own servers until OpenAI refuses one of the session's pictures for money; that
@@ -1504,7 +1508,9 @@ def _picture_made(
     tool_call = _running_tool.get()
     session = tool_call.session if tool_call is not None else job.session if job else None
     azure_set_up = bool(settings.AZURE_PICTURES_KEY)
-    if not (azure_set_up and _refused_for_money_before(session)):
+    if on_azure_only and not azure_set_up:
+        raise NotSetUp("A picture was asked of Azure, and its picture account is not set")
+    if not on_azure_only and not (azure_set_up and _refused_for_money_before(session)):
         try:
             return _recorded(
                 job,

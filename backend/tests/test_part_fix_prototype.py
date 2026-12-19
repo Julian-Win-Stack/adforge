@@ -197,3 +197,58 @@ def test_not_found(fake_model: FakeModel, say: Callable[..., None], steps: HeldS
     fix = part_fix.fix_part(Job.objects.get(), key, part="the strap", what="thin")
 
     assert fix.reason == part_fix.NOT_FOUND and fix.key == ""
+
+
+@pytest.fixture
+def azure(settings: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from gateway import gateway
+
+    settings.AZURE_PICTURES_KEY = "azure-key"
+    settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
+    monkeypatch.setattr(gateway, "_wait", lambda _: None)
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "azure")
+def test_zoom_refused_on_openai_is_drawn_on_azure(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    key = drawn_picture(fake_model, say, steps)
+    finder(fake_model, SMALL)
+    picked(fake_model, lambda numbers: numbers[0])
+    fake_model.respond(part_fix.ZOOM_PURPOSE, *[BlockedBySafetyFilter("no")] * 3)
+    drawn_before = len(fake_model.pictures_drawn_on)
+
+    fix = part_fix.fix_part(Job.objects.get(), key, part="the clasp", what="round")
+    show(fix)
+
+    assert fix.way == part_fix.ZOOM and fix.reason == "" and fix.record["refused"] == 3
+    assert fix.record["drawn_on"] == {
+        part_fix.ZOOM_PURPOSE: "azure",
+        part_fix.PUT_BACK_PURPOSE: "openai",
+    }
+    assert fake_model.pictures_drawn_on[drawn_before:] == ["openai"] * 3 + ["azure", "openai"]
+    assert not handoffs(part_fix.WHOLE_PURPOSE)
+    assert any(
+        notices.PART_FIX_DRAWN_ON_AZURE.name == warning.get("kind")
+        for warning in notices.warnings_for_ad(Job.objects.get())
+    )
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "azure")
+def test_zoom_refused_on_both_falls_back_to_whole(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    key = drawn_picture(fake_model, say, steps)
+    finder(fake_model, SMALL)
+    picked(fake_model, lambda numbers: numbers[0])
+    fake_model.respond(part_fix.ZOOM_PURPOSE, *[BlockedBySafetyFilter("no")] * 6)
+    drawn_before = len(fake_model.pictures_drawn_on)
+
+    fix = part_fix.fix_part(Job.objects.get(), key, part="the clasp", what="round")
+    show(fix)
+
+    assert fix.way == part_fix.WHOLE and fix.reason == "" and fix.record["refused"] == 6
+    assert fake_model.pictures_drawn_on[drawn_before:] == ["openai"] * 3 + ["azure"] * 3 + [
+        "openai"
+    ]
+    assert fix.record["drawn_on"] == {part_fix.WHOLE_PURPOSE: "openai"}

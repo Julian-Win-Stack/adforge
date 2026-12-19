@@ -17,6 +17,7 @@ from typing import Any
 
 import PIL.Image
 import PIL.ImageDraw
+from django.conf import settings
 from pydantic import BaseModel
 
 from adforge import file_store
@@ -53,6 +54,8 @@ RED_LINE = 6
 MOST_SENDS = 3
 SIZE_SLACK = product_redraw.SIZE_SLACK
 
+OPENAI = "openai"
+AZURE = "azure"
 WHOLE = "whole"
 ZOOM = "zoom"
 NO_PHOTO = "no_photo"
@@ -173,16 +176,26 @@ def fix_part(
         record.update(box=box.model_dump(), across=round(across))
         way = ZOOM if across < ZOOM_LINE else WHOLE
         name = f"part-fix/{job.pk}/{uuid.uuid4().hex[:12]}"
-        made, refusals, fell_back = _made(
+        made, refusals, fell_back, drawn_on = _made(
             job, key, picture, box, photo, part, what, way, name, size_first=None
         )
-        record.update(refused=refusals)
+        record.update(refused=refusals, drawn_on=drawn_on)
+        if AZURE in drawn_on.values():
+            notices.post_notice(
+                job,
+                notices.PART_FIX_DRAWN_ON_AZURE,
+                f"Part fix: OpenAI's safety filter refused the zoom; Azure drew "
+                f"{', '.join(step for step, on in drawn_on.items() if on == AZURE)}.",
+                Message.Level.INFO,
+                scene=scene,
+            )
         if fell_back:
             notices.post_notice(
                 job,
                 notices.PART_FIX_ZOOM_REFUSED,
-                f"Part fix: the safety filter refused the zoom {refusals} times; {part} was "
-                "redrawn in the whole picture.",
+                f"Part fix: the safety filter refused the zoom {refusals} times"
+                + (" (OpenAI, then Azure)" if settings.AZURE_PICTURES_KEY else "")
+                + f"; {part} was redrawn in the whole picture.",
                 Message.Level.PROBLEM,
                 scene=scene,
             )
@@ -200,10 +213,11 @@ def fix_part(
                 scene=scene,
             )
             try:
-                again, more, _ = _made(
+                again, more, _, again_on = _made(
                     job, key, picture, box, photo, part, what, way, name, size_first=box
                 )
                 refusals += more
+                record["size_net_drawn_on"] = again_on
                 tries.append(again)
                 offs.append(_off(job, again, photo, box))
             except _Refused:
@@ -338,10 +352,11 @@ def _made(
     name: str,
     *,
     size_first: product_look.Box | None,
-) -> tuple[str, int, bool]:
-    """(the new picture's key, refusals, fell back to the whole way). Raises _Refused when
-    every send was refused."""
+) -> tuple[str, int, bool, dict[str, str]]:
+    """(the new picture's key, refusals, fell back to the whole way, which service drew each
+    step). Raises _Refused when every send was refused."""
     refusals = 0
+    drawn_on: dict[str, str] = {}
     if way == ZOOM:
         left, top, side = cut(picture.size, box)
         patch = picture.crop((left, top, left + side, top + side)).resize(
@@ -367,6 +382,7 @@ def _made(
                 [patch_key, photo],
                 f"{PATCH_SIDE}x{PATCH_SIDE}",
                 keep_shape=False,
+                drawn_on=drawn_on,
             )
             refusals += refused
             put_back, refused = _sent(
@@ -376,9 +392,10 @@ def _made(
                 [boxed_key, piece],
                 None,
                 keep_shape=True,
+                drawn_on=drawn_on,
             )
             refusals += refused
-            return _own_size(put_back, picture.size, name), refusals, False
+            return _own_size(put_back, picture.size, name), refusals, False, drawn_on
         except _Refused as refused_all:
             refusals += refused_all.args[0]
     made, refused = _sent(
@@ -388,8 +405,9 @@ def _made(
         [key, photo],
         None,
         keep_shape=True,
+        drawn_on=drawn_on,
     )
-    return _own_size(made, picture.size, name), refusals + refused, way == ZOOM
+    return _own_size(made, picture.size, name), refusals + refused, way == ZOOM, drawn_on
 
 
 def _size_line(box: product_look.Box | None, picture: PIL.Image.Image) -> str:
@@ -410,13 +428,21 @@ def _sent(
     size: str | None,
     *,
     keep_shape: bool,
+    drawn_on: dict[str, str],
 ) -> tuple[str, int]:
     """The picture made, and how many sends the safety filter refused first; _Refused(count)
-    after MOST_SENDS refusals."""
-    for refused in range(MOST_SENDS):
-        try:
-            return (
-                edit_picture(
+    after every send was refused. A zoom step refused MOST_SENDS times on OpenAI goes to the
+    Azure picture deployment, up to MOST_SENDS more sends, when one is set (Julian, Dec 18
+    9:00 PM PT: a necklace cut OpenAI refused 3 of 3 passed 3 of 3 on Azure). `drawn_on`
+    gets which service drew it."""
+    services = [OPENAI]
+    if purpose in (ZOOM_PURPOSE, PUT_BACK_PURPOSE) and settings.AZURE_PICTURES_KEY:
+        services.append(AZURE)
+    refused = 0
+    for service in services:
+        for _ in range(MOST_SENDS):
+            try:
+                made = edit_picture(
                     job=job,
                     purpose=purpose,
                     prompt=prompt,
@@ -425,12 +451,13 @@ def _sent(
                     keep_shape=keep_shape,
                     retry_on_safety_filter=False,
                     moderation=MODERATION,
-                ),
-                refused,
-            )
-        except BlockedBySafetyFilter:
-            continue
-    raise _Refused(MOST_SENDS)
+                    on_azure_only=service == AZURE,
+                )
+                drawn_on[purpose] = service
+                return made, refused
+            except BlockedBySafetyFilter:
+                refused += 1
+    raise _Refused(refused)
 
 
 def _own_size(key: str, size: tuple[int, int], name: str) -> str:
