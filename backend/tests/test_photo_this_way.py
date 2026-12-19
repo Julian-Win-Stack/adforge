@@ -1,15 +1,20 @@
 """The plan tools save the photo showing how the product is used."""
 
+import io
 from typing import Any
 
+import PIL.Image
 import pytest
 
+from adforge import file_store
 from agents.loop import Refused, settle
 from agents.models import ToolCall
 from agents.plan_tools import OneAgentWritePlan
 from agents.producer import PRODUCER
 from agents.producer_scenes import OneAgentAddScene, OneAgentEditScene
 from chat.models import Session
+from gateway.fake import FakeModel
+from gateway.models import ModelCall
 from jobs.models import Job, Product
 from jobs.plan_edits import scene_plan
 from jobs.plan_form import SceneWithPurpose
@@ -55,6 +60,10 @@ def photographed_ad() -> Job:
     )
     ad = Job.start(session)
     ad.product.photos.create(position=1, file="photos/mug.png")
+    # The side question at the plan reads the photo a drawn shot names.
+    picture = io.BytesIO()
+    PIL.Image.new("RGB", (8, 8), "green").save(picture, "PNG")
+    file_store.keep_as("library/1.png", picture.getvalue())
     for number, source in (
         (1, {"came_from": "page_photo", "photo": 1}),
         (2, {"came_from": "product_only", "of": 1}),
@@ -159,3 +168,42 @@ def test_photo_choice_metadata_does_not_invalidate_a_paused_step(photographed_ad
     after = job.scenes.get()
     assert after.photo_this_way == "1"
     assert after.plan_print() == fingerprint
+
+
+def test_plan_and_scene_edits_refuse_a_side_the_photo_does_not_show(
+    photographed_ad: Job, fake_model: FakeModel
+) -> None:
+    """Fix 9 item 6 at the plan: write_plan and edit_scene ask the side question of a drawn
+    shot's photo_this_way photo and send back only a side it doesn't show at all."""
+    fake_model.answer_unscripted(
+        "shot_side_check",
+        lambda request: {
+            "photo_shows": "the front",
+            "shot_needs": "the back"
+            if "behind" in request.handoff.model_dump()["shot"]
+            else "the front",
+            "unseen_side": "behind" in request.handoff.model_dump()["shot"],
+            "why": "The back is not in the photo.",
+        },
+    )
+    job = photographed_ad
+    back = free_scene(photo_this_way=1, shows="The mug seen from behind on a shelf.")
+    with pytest.raises(Refused) as refused:
+        _run(job, OneAgentWritePlan, free_plan(back, product_photos=[1]))
+    assert "Scene 1: the shot's camera sees the back, and library photo 1 shows the front" in str(
+        refused.value
+    )
+    assert "real photos by side: front: 1." in str(refused.value)
+
+    _run(job, OneAgentWritePlan, free_plan(free_scene(photo_this_way=1), product_photos=[1]))
+    with pytest.raises(Refused, match="library photo 1 shows the front"):
+        _run(job, OneAgentEditScene, {"scene": 1, "scene_plan": back})
+    with pytest.raises(Refused, match="Scene 2: the shot's camera sees the back"):
+        _run(job, OneAgentAddScene, {"at": 2, "scene_plan": back})
+    asked = ModelCall.objects.filter(job=job, purpose="shot_side_check")
+    # The front shot asked once; the same photo and words again (write_plan's back shot,
+    # edit_scene, add_scene) reuse the first answer.
+    assert sorted(call.handoff["shot"] for call in asked) == [
+        "The mug seen from behind on a shelf.",
+        "The product is used by a window in morning light.",
+    ]

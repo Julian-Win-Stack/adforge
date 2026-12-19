@@ -45,6 +45,7 @@ from . import (
     dropped_ads,
     hard_list,
     loop,
+    plan_tools,
     plan_words,
     snapshot,
     step_signals,
@@ -243,6 +244,8 @@ class OneAgentEditScene(_FreeSceneChanges):
             unknown := unknown_owner_videos(call, {self.scene: self.scene_plan.owner_video})
         ):
             raise Refused(" ".join(unknown))
+        if self.scene_plan is not None:
+            _refuse_unseen_side(scene.job, self.scene, self.scene_plan, scene.photo_this_way)
 
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
@@ -285,6 +288,17 @@ class OneAgentEditScene(_FreeSceneChanges):
             overlay=self.overlay,
             planned_scene=self.scene if self.scene_plan is not None else None,
         )
+
+
+def _refuse_unseen_side(job: Job, number: int, plan: FreeScenePlan, saved: str = "") -> None:
+    """Fix 9 item 6 when a scene edit sets or changes a drawn shot's photo or words: asked
+    before the ad is locked, and free when the photo and words were asked about before. A
+    blank photo box keeps the saved photo."""
+    scene = plan.for_storage()
+    if scene.photo_this_way is None and saved.isdecimal():
+        scene = scene.model_copy(update={"photo_this_way": int(saved)})
+    if problems := plan_tools.unseen_side_problems(job, {number: scene}):
+        raise Refused(" ".join(problems))
 
 
 def _run_form_edit(
@@ -351,6 +365,7 @@ class OneAgentAddScene(_FreeSceneChanges):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
         if unknown := unknown_owner_videos(call, {self.at: self.scene_plan.owner_video}):
             raise Refused(" ".join(unknown))
+        _refuse_unseen_side(job, self.at, self.scene_plan)
         return _run_form_edit(
             call,
             job,
