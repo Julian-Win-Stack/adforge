@@ -13,13 +13,12 @@ from agents.scene_agent import page_views
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs.models import Scene, SceneStep
+from jobs.models import SceneStep
 
 from .conftest import HeldSteps, handoffs, recorded, results_of
 from .test_draw_product_shots import (
     HAND,
     LEMON,
-    bare_key,
     drawn,
     sent_record,
     shots,
@@ -60,7 +59,7 @@ def matched(request: dict[str, Any], picture: str) -> bool:
     number = len(request["pictures"])
     return (
         request["pictures"][-1] == picture
-        and product_shots.MATCH_LINE.format(number=number) in request["prompt"].splitlines()
+        and product_shots.ONE_PHOTO_MATCH.format(number=number) in request["prompt"].splitlines()
     )
 
 
@@ -69,7 +68,7 @@ def no_match_line(request: dict[str, Any]) -> bool:
 
 
 @pytest.mark.usefixtures("six_scenes", "sleeps")
-def test_later_shots_send_the_first_shots_bare_picture_last_when_nothing_is_added(
+def test_later_shots_send_the_first_shots_picture_last(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     drawn(fake_model, say, steps, touched("nothing", HAND, LEMON))
@@ -84,32 +83,13 @@ def test_later_shots_send_the_first_shots_bare_picture_last_when_nothing_is_adde
 
 
 @pytest.mark.usefixtures("six_scenes", "sleeps")
-def test_the_first_shots_added_picture_is_the_one_matched_when_something_is_added(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    drawn(fake_model, say, steps, touched(HAND, "nothing", LEMON))
-
-    calls = first_calls()
-    added = final_of(1, product_shots.ADD_PURPOSE)
-    assert added == starting_pictures()[1].file
-    assert added != bare_key(starting_pictures()[1])
-    assert matched(calls[2], added)
-    assert matched(calls[3], added)
-
-
-@pytest.mark.usefixtures("six_scenes", "sleeps")
-def test_the_match_is_never_a_sent_photo_and_never_goes_to_the_add_call(
+def test_the_match_is_never_a_saved_reference(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     drawn(fake_model, say, steps, touched("nothing", HAND, LEMON))
-
     first = final_of(1, product_shots.SHOT_PURPOSE)
-    for add in handoffs(product_shots.ADD_PURPOSE):
-        assert first not in add["pictures"]
-        assert no_match_line(add)
-    pictures = starting_pictures()
     for scene in (2, 3):
-        sent = {photo["file"] for photo in sent_record(pictures[scene])["photos"]}
+        sent = {photo["file"] for photo in sent_record(starting_pictures()[scene])["photos"]}
         assert first not in sent
 
 
@@ -219,14 +199,11 @@ def test_with_the_reference_limit_reached_the_match_is_left_out(
     steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """One product photo and the owner's photo fill a limit of two: shot 2 is still drawn,
-    without the first shot's picture, and nothing is refused."""
-    monkeypatch.setattr(page_views, "MOST_PICTURES", 2)
-    Scene.objects.filter(number=2).update(scene_pictures=[{"number": 2, "for": "content"}])
+    monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
     drawn(fake_model, say, steps, shots(1, 2))
 
     second = first_calls()[2]
-    assert len(second["pictures"]) == 2
+    assert len(second["pictures"]) == 1
     assert no_match_line(second)
     assert sorted(starting_pictures()) == [1, 2]
 

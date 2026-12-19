@@ -22,7 +22,7 @@ from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
-from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
+from jobs.models import Job, LibraryItem, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, LOOK_WRITTEN, HeldSteps, handoffs, recorded
 from .test_draw_product_shots import drawn, shot, shots, six_scenes, start_shots  # noqa: F401
@@ -333,36 +333,41 @@ def test_a_flagged_end_picture_is_redrawn_and_its_answer_says_so(
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing", "tiny_unguided")
-@pytest.mark.parametrize("source", [None, 2])
-def test_a_flagged_tiny_product_shot_is_redrawn_only_without_a_source(
-    fake_model: FakeModel, steps: HeldSteps, source: int | None
+@pytest.mark.parametrize("source", [1, 2])
+def test_a_flagged_tiny_product_shot_redraws_from_its_one_photo(
+    fake_model: FakeModel, steps: HeldSteps, source: int
 ) -> None:
-    fake_model.respond("check_scene_picture", FLAGGED)
-    if source is None:
-        fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    if source == 2:
+        fake_model.answer_unscripted(product_guides.PURPOSE, lambda _: FOUND_IN_PHOTO)
+    fake_model.respond("check_scene_picture", FLAGGED, PICTURE_PASSES)
     start_shots(
         shots(shots=[shot(1, on_product="A hand holds the mug.", photo_this_way=source)])[1]
     )
     steps.run_held()
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
-    if source is not None:
-        assert not handoffs(product_redraw.PURPOSE)
-        assert not handoffs(product_shots.ADD_PURPOSE)
-        ruling = picture.ruling
-        assert ruling is not None
-        assert ruling["answers"]["product_same"] == FLAGGED["product_same"]
-        assert (picture.sent or {})["form"]["start_from"] == source
-        return
-    # The check and the redraw act on the add call's picture, not the bare one.
-    [added] = ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE)
-    assert isinstance(added.output, dict)
+    drawn_call = ModelCall.objects.get(purpose=product_shots.SHOT_PURPOSE)
+    assert isinstance(drawn_call.output, dict)
+    photo = LibraryItem.objects.get(number=source).file
+    checks = ModelCall.objects.filter(purpose="check_scene_picture").order_by("created_at")
+    real = set(LibraryItem.objects.values_list("file", flat=True))
+    assert [[image["key"] for image in call.images if image["key"] in real] for call in checks] == [
+        [photo],
+        [photo],
+    ]
     [request] = handoffs(product_redraw.PURPOSE)
     record = redraw_record(picture)
-    assert record["first_file"] == added.output["file"]
-    assert record["patch"] == request["pictures"][0]
+    assert record["first_file"] == drawn_call.output["file"]
+    guide = next(
+        (guide for guide in product_guides.of_job(picture.job) if guide.photo == source), None
+    )
+    assert (guide is not None) == (source == 2)
+    assert request["pictures"] == [record["patch"], guide.file if guide else photo]
+    assert product_look.DRAWING_LINE.split("{look}")[0] not in request["prompt"]
     assert picture.file == record["file"]
-    assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES}
+    assert picture.ruling is not None
+    assert picture.ruling["status"] == "passed"
+    assert picture.ruling["answers"] == PICTURE_PASSES
     assert product_redraw.FLAGGED_LINE.format(says=SAYS) in (picture.sent or {})["code_changes"]
 
 

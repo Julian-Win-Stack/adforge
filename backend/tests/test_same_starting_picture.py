@@ -274,13 +274,13 @@ def test_one_reused_photo_leaves_the_entire_draw_and_filing_unstarted(
     assert filing.runs.get().agent_fix.step.tool_call.arguments["photo_this_way"] == original
 
 
-@pytest.mark.parametrize("case", ["first make", "another photo", "none", "old photo"])
+@pytest.mark.parametrize("case", ["first make", "another photo", "old photo"])
 def test_drawing_only_asks_about_the_source_of_the_latest_picture(
     scene: Scene, steps: HeldSteps, case: str
 ) -> None:
     original = page_photo(scene.job, label("side", "front", "blue", "Blue mug from the front"))
     other = page_photo(scene.job, label("side", "back", "blue", "Blue mug from the back"))
-    scene.photo_this_way = {"none": "none", "another photo": str(other)}.get(case, str(original))
+    scene.photo_this_way = {"another photo": str(other)}.get(case, str(original))
     scene.save(update_fields=["photo_this_way"])
     _starting_picture(scene, start_from=original)
     if case == "old photo":
@@ -292,7 +292,7 @@ def test_drawing_only_asks_about_the_source_of_the_latest_picture(
 
     assert DrawProductShots.model_validate(call.arguments).run(call).startswith("Started scenes 1")
     child = ToolCall.objects.get(session=call.session, call_id=f"{call.call_id}~1")
-    expected = {"another photo": other, "none": None}.get(case, original)
+    expected = {"another photo": original}.get(case, original)
     assert child.arguments.get("photo_this_way") == expected
 
 

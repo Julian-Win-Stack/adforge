@@ -50,10 +50,10 @@ DRAW_PURPOSE = "draw_scene_picture"
 # draw_scene_picture's description, a starting picture failed on the product, and the owner's
 # product fix (agents.look_check). Told, never forced (Julian, Dec 14 2026).
 BARE_FIRST_FACT = (
-    "The picture model redraws a product wrong when something covers it or a hand holds it as "
-    "it is first drawn. draw_product_shots draws the product bare and whole first and adds what "
-    "touches it in a second step, so the product keeps the look of the shop's photos. "
-    "draw_scene_picture draws the whole picture in one step."
+    "The picture model copies the product from the photo it is given and mixes photos when "
+    "given several. draw_product_shots draws each product shot from ONE real shop photo that "
+    "shows the side the shot sees, so the product keeps that photo's look. draw_scene_picture "
+    "draws the whole picture in one step from several photos and words."
 )
 DRAW_NEXT_FACT = f"If you draw this scene's product next: {BARE_FIRST_FACT}"
 # The calls a starting picture can come from (agents.one_agent_scenes, agents.one_agent_pictures).

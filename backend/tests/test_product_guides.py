@@ -321,7 +321,7 @@ def test_a_new_photo_from_the_owner_makes_the_guides_again(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_a_product_shots_bare_call_carries_the_guides_last_and_its_add_call_none(
+def test_a_one_photo_shot_does_not_send_enlarged_guides_to_the_drawing_model(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     sized(fake_model, 9)
@@ -331,19 +331,12 @@ def test_a_product_shots_bare_call_carries_the_guides_last_and_its_add_call_none
 
     made = product_guides.of_job(Job.objects.get())
     files = [guide.file for guide in made]
-    adds = handoffs(product_shots.ADD_PURPOSE)
-    assert len(adds) == 2
-    for add in adds:
-        assert set(files).isdisjoint(add["pictures"])
-        assert SHAPE not in add["prompt"]
-    for index, request in enumerate(handoffs(product_shots.SHOT_PURPOSE)):
-        # A later shot sends the first shot's final picture after the guides (part 16.7).
-        count = len(request["pictures"]) - (1 if index else 0)
-        assert request["pictures"][count - 2 : count] == files
-        assert guide_lines(request["prompt"]) == [
-            f"Image {count - 1}: {SHAPE}",
-            f"Image {count}: {COLOUR}",
-        ]
+    assert not handoffs(product_shots.ADD_PURPOSE)
+    requests = handoffs(product_shots.SHOT_PURPOSE)
+    assert len(requests) == 2
+    for request in requests:
+        assert set(files).isdisjoint(request["pictures"])
+        assert SHAPE not in request["prompt"]
 
 
 def test_the_guide_is_a_square_four_times_the_part_kept_inside_the_photo() -> None:

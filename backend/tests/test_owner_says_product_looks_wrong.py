@@ -109,7 +109,12 @@ def test_with_the_box_at_no_the_filing_is_as_before_and_nothing_waits(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     scene_2_drawn_and_filed(fake_model, say, steps, product_looks_wrong=False)
-    told(fake_model, say, "Go on.", redo((2, "Lift it.")))
+    told(
+        fake_model,
+        say,
+        "Go on.",
+        redo((2, "Lift it."), same_picture_reason="The saved photo shows this side."),
+    )
     steps.run_held()
 
     [answer] = results_of("file_scene_change")
@@ -182,7 +187,7 @@ def test_until_the_look_is_checked_the_scenes_picture_tools_are_refused_and_othe
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_bare_from_its_saved_shot(
+def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_from_its_photo(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     scene_2_drawn_and_filed(fake_model, say, steps)
@@ -194,28 +199,33 @@ def test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_bare_from_its
     assert after == {**before, "parts": NEW_PARTS}
     look = Product.objects.get().product_look
     assert "Parts: " + NEW_PARTS in look
-    # One new starting picture for scene 2, from its saved shot, drawn bare.
+    # One new starting picture for scene 2, from its saved shot and photo.
     first, second, again = shot_requests()
     assert again["details"]["scene"] == second["details"]["scene"] == 2
-    assert product_shots.BARE_LINE in again["prompt"]
-    assert product_look.DRAWING_LINE.format(look=look) in again["prompt"]
+    assert product_shots.ONE_PHOTO_LINE in again["prompt"]
+    assert product_look.DRAWING_LINE.format(look=look) not in again["prompt"]
     assert again["pictures"][0] == LibraryItem.objects.get(number=1).file
     old, new = pictures_of(2)
     assert new.sent["form"]["wide"]["index"] == old.sent["form"]["wide"]["index"]  # type: ignore[index]
     [answer] = results_of("check_product_look")
     assert "Changed the look line's parts; every other part is as it was." in answer
-    assert "from its saved shot, with the product bare first" in answer
+    assert "from its saved shot and its one shop photo" in answer
     assert look_check.OUT_OF_DATE in answer
     # The other scenes drawn with the older look line are listed, not redone.
-    assert product_look.older_look_line(["scene 1", "scene 3"]) in answer
+    assert product_look.older_look_line(["scene 3"]) in answer
     assert len(pictures_of(1)) == len(pictures_of(3)) == 1
     # The tools work again for scene 2.
-    told(fake_model, say, "Lift it.", redo((2, "Lift it.")))
+    told(
+        fake_model,
+        say,
+        "Lift it.",
+        redo((2, "Lift it."), same_picture_reason="The saved photo shows this side."),
+    )
     assert results_of("draw_product_shots")[-1].startswith("Started scenes 2")
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_the_look_checks_redo_of_a_shot_with_something_on_the_product_makes_both_calls(
+def test_the_look_checks_redo_keeps_what_touches_the_product_in_the_same_call(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     hand = "A hand holds the mug by its handle."
@@ -232,13 +242,11 @@ def test_the_look_checks_redo_of_a_shot_with_something_on_the_product_makes_both
 
     *_, again = shot_requests()
     assert again["details"]["scene"] == 2
-    assert product_shots.REDO_CHANGE_LINE.format(change="Draw one handle only.") in again["prompt"]
-    first_add, second_add = handoffs(product_shots.ADD_PURPOSE)
-    assert f"Add only this: {hand}" in second_add["prompt"]
-    assert second_add["pictures"][0] != first_add["pictures"][0]
-    old, new = pictures_of(2)
-    assert new.sent["form"]["bare_first"]["bare_key"] == second_add["pictures"][0]  # type: ignore[index]
-    assert new.file != second_add["pictures"][0]
+    assert f"What touches, holds or lies on the product: {hand}" in again["prompt"]
+    assert not handoffs(product_shots.ADD_PURPOSE)
+    assert again["pictures"][0] == LibraryItem.objects.get(number=1).file
+    assert "Draw one handle only." in again["prompt"]
+    assert len(pictures_of(2)) == 2
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -414,10 +422,8 @@ def test_correcting_the_look_line_without_a_scene_lists_the_scenes_drawn_with_th
     )
 
     [answer] = results_of("correct_product_card")
-    assert product_look.older_look_line(["scene 1", "scene 2", "scene 3"]) in answer
+    assert product_look.older_look_line(["scene 3"]) in answer
     assert product_look.drawn_with_an_older_look(Session.objects.get(pk=session_id)) == [
-        "scene 1",
-        "scene 2",
         "scene 3",
     ]
 
@@ -442,7 +448,7 @@ def test_an_edited_picture_is_redrawn_from_its_drawing_with_the_edits_change(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_a_scene_already_drawn_with_the_current_look_line_is_not_listed(
+def test_one_photo_shots_are_not_listed_when_the_look_line_changes(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, session_id: str
 ) -> None:
     drawn(fake_model, say, steps, shots(1, 2))
@@ -452,10 +458,15 @@ def test_a_scene_already_drawn_with_the_current_look_line_is_not_listed(
         "The mug has one handle.",
         ("correct_product_card", {"line": "look", "look_parts": one_part_wrong()}),
     )
-    drawn(fake_model, say, steps, redo((1, "Lift it.")))
+    drawn(
+        fake_model,
+        say,
+        steps,
+        redo((1, "Lift it."), same_picture_reason="The saved photo shows this side."),
+    )
 
     session = Session.objects.get(pk=session_id)
-    assert product_look.drawn_with_an_older_look(session) == ["scene 2"]
+    assert product_look.drawn_with_an_older_look(session) == []
 
 
 @pytest.mark.usefixtures("six_scenes")
