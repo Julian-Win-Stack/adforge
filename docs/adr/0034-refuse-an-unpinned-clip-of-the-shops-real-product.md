@@ -1,5 +1,7 @@
 # An unpinned clip of a picture holding the shop's real product is refused
 
+Superseded by [ADR 0046](0046-advise-a-fixed-last-frame-for-the-real-product.md).
+
 Decided by Julian on Dec 11, 2026, as part of the go to build the real product in scenes.
 [Spec #1640](https://github.com/Julian-Win-Stack/adforge/issues/1640) (part 9),
 [ticket #1646](https://github.com/Julian-Win-Stack/adforge/issues/1646). Widens

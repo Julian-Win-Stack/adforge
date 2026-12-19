@@ -267,8 +267,8 @@ PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
 # (agents/scene_agent/picture_check.py).
 ENLARGED_CHECK_SKIPPED = _developer("enlarged_check_skipped")
 # A shop photo fitted to the frame couldn't be measured for the real product: the finder failed
-# (agents/scene_agent/small_in_frame.py:measured_real_product, #1646). Unmarked, the picture is
-# not refused an unpinned clip.
+# (agents/scene_agent/small_in_frame.py:measured_real_product, #1646). The tiny-product gate
+# has no size measurement to apply to that picture.
 REAL_PRODUCT_NOT_MEASURED = _developer("real_product_not_measured")
 # A film call refused for a tiny product small in its starting picture with no pinned last frame
 # (#1630, ADR 0033): a record of the rule working, so the shots it stopped can be listed.
