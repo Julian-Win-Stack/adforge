@@ -24,12 +24,13 @@ from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import StepFinished
-from jobs import notices, product_edges
-from jobs.library import PagePhoto, PictureLabel, Side, add_to_library
+from jobs import notices, on_screen_check, product_edges
+from jobs.library import LookFrame, OwnerPhoto, PagePhoto, PictureLabel, Side, add_to_library
 from jobs.models import (
     Job,
     LibraryItem,
     ProducedItem,
+    ReferencePhoto,
     Scene,
     SceneAgentRun,
     SceneStep,
@@ -42,6 +43,7 @@ from .conftest import (
     HeldSteps,
     WorkerStopped,
     handoffs,
+    recorded,
     results_of,
 )
 from .test_one_agent_film import film
@@ -233,7 +235,13 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
     [(2, "1", True, 2), (None, "1", True, 1), (None, "2", False, 2), (999, "1", True, 1)],
 )
 def test_the_source_is_resolved_before_any_picture_request(
-    asked: int | None, saved: str, shows_product: bool, number: int
+    api: APIClient,
+    session_id: str,
+    steps: HeldSteps,
+    asked: int | None,
+    saved: str,
+    shows_product: bool,
+    number: int,
 ) -> None:
     scene = Scene.objects.get(number=1)
     scene.photo_this_way = saved
@@ -246,13 +254,17 @@ def test_the_source_is_resolved_before_any_picture_request(
     scene.refresh_from_db()
     assert scene.photo_this_way == str(number)
     assert scene.steps.get().tool_call.arguments["photo_this_way"] == number
+    assert len(steps.held) == 1
     assert not handoffs(product_shots.SHOT_PURPOSE)
     if asked == 999:
         assert "Code ignored library photo 999 for scene 1's photo_this_way." in answer
-        assert any(
-            warning["kind"] == notices.SHOT_START_PHOTO_LEFT_OUT.name
-            for warning in notices.warnings_for_ad(scene.job)
-        )
+        assert recorded(api, session_id, kind=notices.SHOT_START_PHOTO_LEFT_OUT.name) == [
+            (
+                "info",
+                "Code ignored library photo 999 for scene 1's photo_this_way. "
+                "It is not among the ad's original library items.",
+            )
+        ]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -296,6 +308,30 @@ def test_a_different_planned_colour_sends_one_colour_only_photo() -> None:
     assert lines[-3] == "Draw the product in blue."
     checked = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in checked.images][1:] == [source]
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_product_sources_cannot_return_as_extra_scene_references() -> None:
+    scene = Scene.objects.get(number=1)
+    label = PictureLabel(kind="side", side="front", alone="yes", colour="green", label="A photo.")
+    own = file_store.save("owner-product.png", MUG_FRONT)
+    owner_product = add_to_library(scene.job, own, label, OwnerPhoto(original=own)).number
+    prop = file_store.save("owner-prop.png", MUG_SIDE)
+    ReferencePhoto.objects.create(scene=scene, file=prop, thing="A table", use="picture")
+    owner_prop = add_to_library(scene.job, prop, label, OwnerPhoto(original=prop)).number
+    frame = file_store.save("rejected-frame.png", MUG_SIDE)
+    rejected = add_to_library(scene.job, frame, label, LookFrame(video=1, second=1)).number
+    LibraryItem.objects.filter(number=rejected).update(on_screen=on_screen_check.FAILS)
+    scene.scene_pictures = [
+        {"number": number, "for": "content"} for number in (owner_product, owner_prop, rejected)
+    ]
+    scene.save(update_fields=["scene_pictures"])
+
+    start_shots(shots(1)[1])
+    tasks.run_scene_step(SceneStep.objects.get().pk)
+
+    (draw,) = handoffs(product_shots.SHOT_PURPOSE)
+    assert draw["pictures"] == [LibraryItem.objects.get(number=1).file, prop]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -360,8 +396,14 @@ def test_anything_else_on_the_product_is_added(words: str) -> None:
 def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    keepable = LibraryItem.objects.get(number=2).file
     fake_model.answer_unscripted(
-        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+        product_edges.PURPOSE,
+        lambda request: (
+            {"edges_cut": [], "whole_product": True}
+            if request.images[0].key == keepable
+            else {"edges_cut": ["right"], "whole_product": False}
+        ),
     )
     Scene.objects.filter(number=1).update(photo_this_way="2")
     drawn(
@@ -438,6 +480,15 @@ def test_a_redo_draws_only_that_shot_again_with_its_photo_and_change(
 ) -> None:
     drawn(fake_model, say, steps, touched("nothing", HAND))
     before = starting_pictures()
+    photo = LibraryItem.objects.get(number=2).file
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE,
+        lambda request: (
+            {"edges_cut": [], "whole_product": True}
+            if request.images[0].key == photo
+            else {"edges_cut": ["right"], "whole_product": False}
+        ),
+    )
     drawn(
         fake_model,
         say,
@@ -463,7 +514,6 @@ def test_a_redo_draws_only_that_shot_again_with_its_photo_and_change(
         ),
     )
     *_, replacement, again = handoffs(product_shots.SHOT_PURPOSE)
-    photo = LibraryItem.objects.get(number=2).file
     assert replacement["pictures"][0] == again["pictures"][0] == photo
     assert replacement["details"]["scene"] == again["details"]["scene"] == 2
     assert "Change: Turn it." in again["prompt"].splitlines()
@@ -471,7 +521,26 @@ def test_a_redo_draws_only_that_shot_again_with_its_photo_and_change(
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert starting_pictures()[1].pk == before[1].pk
     assert form(starting_pictures()[2])["start_from"] == 2
-    assert Scene.objects.get(number=2).photo_this_way == "2"
+    scene = Scene.objects.get(number=2)
+    assert scene.photo_this_way == "2"
+    assert scene.planned_product_photo == "1"
+    assert not handoffs("draw_around_real_photo")
+
+    drawn(
+        fake_model,
+        say,
+        steps,
+        (
+            "draw_product_shots",
+            {
+                "redo": [
+                    {"scene": 2, "change": "Put it down.", "photo_this_way": 1},
+                ]
+            },
+        ),
+    )
+    assert form(starting_pictures()[2])["start_from"] == 1
+    assert Scene.objects.get(number=2).planned_product_photo == "1"
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -584,6 +653,45 @@ def test_a_run_picked_up_after_the_draw_checks_the_paid_picture_once(
     assert len(handoffs("check_scene_picture")) == 1
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert form(starting_pictures()[1])["start_from"] == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_paid_legacy_bare_draw_resumes_with_its_saved_references(
+    steps: HeldSteps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start_shots(shots(shots=[shot(1, on_product=HAND)])[1])
+    step = SceneStep.objects.get()
+    paid = file_store.save("legacy-bare.png", MUG_FRONT)
+    refs = list(LibraryItem.objects.order_by("number").values_list("file", flat=True))
+    ModelCall.objects.create(
+        job=step.scene.job,
+        tool_call=step.tool_call,
+        purpose=product_shots.SHOT_PURPOSE,
+        provider="fake",
+        model="fake",
+        attempt=1,
+        duration_ms=1,
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        handoff={
+            "pictures": refs,
+            "prompt": (
+                "Image 1: The ad's product, a real photo of it.\n"
+                "Image 2: The ad's product, a real photo of it.\n"
+                "Draw this one shot as one complete, sharp vertical phone photo."
+            ),
+        },
+        output={"file": paid},
+    )
+    Job.objects.update(product_photos=[2])
+    LibraryItem.objects.filter(number=1).update(file=refs[1])
+    monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
+
+    steps.run_held()
+
+    (added,) = handoffs(product_shots.ADD_PURPOSE)
+    assert added["pictures"] == [paid, *refs]
+    checked = ModelCall.objects.get(purpose="check_scene_picture")
+    assert [image["key"] for image in checked.images][1:] == refs
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -800,6 +908,7 @@ def test_a_redo_of_a_shot_whose_plan_names_a_photo_needs_its_reason_too(
                         "scene": 2,
                         "change": "Turn the handle to the left.",
                         "drawn_because": "The handle side is not in any photo.",
+                        "same_picture_reason": "The saved photo shows the handle.",
                     }
                 ],
             },
@@ -812,7 +921,8 @@ def test_a_redo_of_a_shot_whose_plan_names_a_photo_needs_its_reason_too(
 def test_the_shots_tool_tells_how_shots_stay_matched_and_asks_why_a_named_photo_is_drawn() -> None:
     tools = {tool.name: tool for tool in PRODUCER.tools}
     told = str(tools["draw_product_shots"].__doc__)
-    assert f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}" in told
+    assert one_agent_scenes.MATCH_FACT in told
+    assert "leave what it looks like to the photo" in told
     schema = product_shots.DrawProductShots.model_json_schema()["$defs"]
     for model in ("Shot", "Redo"):
         because = schema[model]["properties"]["drawn_because"]["description"]

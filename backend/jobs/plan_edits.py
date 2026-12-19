@@ -213,6 +213,10 @@ def edit_form_scene(
             warnings = checked.warnings
             if replacement is not None:
                 fields.update(scene_fields(replacement, checked.paths[index]))
+                if keeps_photo_this_way:
+                    fields.pop("photo_this_way", None)
+                elif "photo_this_way" in fields:
+                    fields["plan_photo_this_way"] = None
                 if changed_view:
                     fields["reused_product_view"] = False
         elif overlay is not None and scene.product_motion == "moved":
@@ -225,6 +229,7 @@ def edit_form_scene(
         metadata = {
             "photo_showing_shot",
             "photo_this_way",
+            "plan_photo_this_way",
             "draw_reason",
             "owner_shot_quote",
             "owner_shot_permissions",
@@ -435,7 +440,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "product_setting": scene.product_setting,
                 "distance": scene.distance or None,
                 "photo_showing_shot": photo_showing_shot_saved(scene.photo_showing_shot),
-                "photo_this_way": photo_showing_shot_saved(scene.photo_this_way),
+                "photo_this_way": photo_showing_shot_saved(scene.planned_product_photo),
                 "draw_reason": scene.draw_reason,
                 "owner_shot_quote": scene.owner_shot_quote,
                 "owner_shot_permissions": scene.owner_shot_permissions,

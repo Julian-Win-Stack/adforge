@@ -152,6 +152,7 @@ def test_a_later_shot_waits_while_the_first_is_drawn_then_matches_it(
             steps.held.insert(0, first_step)
             steps.run_next()
 
+    monkeypatch.setattr(product_shots, "MATCH_WAIT_SECONDS", 30)
     monkeypatch.setattr("agents.product_shots.sleep", first_drawn_meanwhile)
     steps.run_held()
 
@@ -257,6 +258,7 @@ def test_a_failed_attempt_of_the_first_shot_keeps_the_wait_and_its_picture_is_ta
             steps.held.insert(0, first_step.pk)
             steps.run_next()
 
+    monkeypatch.setattr(product_shots, "MATCH_WAIT_SECONDS", 30)
     monkeypatch.setattr("agents.product_shots.sleep", first_drawn_meanwhile)
     steps.run_held()
 

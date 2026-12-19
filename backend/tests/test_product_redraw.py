@@ -616,7 +616,9 @@ def test_a_flagged_product_shot_of_a_product_not_tiny_is_kept_as_drawn(
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert_kept_as_drawn(picture, "draw_product_shot", FLAGGED)
-    assert "code_changes" not in (picture.sent or {})
+    changes = (picture.sent or {})["code_changes"]
+    assert "Drawn starting from library photo 1." in changes
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) not in changes
 
 
 @pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")

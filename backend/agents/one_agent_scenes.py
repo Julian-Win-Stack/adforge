@@ -518,7 +518,7 @@ _FALLBACK_PICK_LIMIT = "Code left out a reference to make room for planned pictu
 
 def planned_photo(scene: Scene) -> int | None:
     if real_pictures.shows_the_product(scene):
-        return real_pictures.photo_number(scene.photo_this_way)
+        return real_pictures.photo_number(scene.planned_product_photo)
     return None
 
 
