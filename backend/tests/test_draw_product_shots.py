@@ -1324,9 +1324,12 @@ def test_a_draw_around_fallback_checks_the_side_only_on_a_fresh_step(
         }
 
     fake_model.answer_unscripted("shot_side_check", unseen)
-    monkeypatch.setattr(
-        one_agent_scenes, "draw_around_by_default", lambda *args: "Could not keep it."
-    )
+
+    def keep_failed(*_args: object, match_cast: bool) -> str:
+        assert match_cast
+        return "Could not keep it."
+
+    monkeypatch.setattr(one_agent_scenes, "draw_around_by_default", keep_failed)
     start_shots(shots(shots=[shot(1, description="See only the back.")])[1])
     assert not handoffs("shot_side_check")
     step = SceneStep.objects.get()
