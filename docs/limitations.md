@@ -69,8 +69,9 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   relight that moved nothing when the product has a busy print and is about 270 px or more tall
   (edges inside the print fit a slightly smaller outline better); found Dec 13, held for
   Julian's call. Clips pinned to a close picture
-  made from the real product held it in 8 of 10, not 10 of 10. A product used, bent, worn as
-  cloth or held in a closed hand stays drawn. (Spec #1640, ADR 0035, 2026-12-13.)
+  made from the real product held it in 8 of 10. When a fixed last frame does not fit, a 2 to
+  4 second clip helps if the product stays large and unobstructed, facing the same way. A product
+  used, bent, worn as cloth or held in a closed hand stays drawn. (Spec #1640, ADR 0035 and ADR 0046.)
 
 - **A checked take can still have findings.** The Producer can keep an imperfect clip and
   report the finding with the clean seconds. Each direct run has six starting pictures,
