@@ -84,16 +84,13 @@ NO_WIDE = (
 )
 ON_PRODUCT_BOX = (
     "What touches, holds or lies on the product in this shot: a hand holding it, food on it, "
-    'wool on its pins, a lid on it; or "nothing". A shot starting from photo_this_way draws '
-    "this in the same request. Without that photo, the model redraws a product wrong when "
-    "something covers or holds it as it is first drawn, so code draws it bare and whole "
-    "first, then adds this in a second step that keeps the product as drawn."
+    'wool on its pins, a lid on it; or "nothing". It is drawn in the same request as the shot, '
+    "from the shot's one photo."
 )
 DESCRIPTION_BOX = (
-    "This shot's own picture: framing, pose, where the product is and how big it is in the "
-    "frame. When no photo_this_way shows that moment, describe the product bare and whole, "
-    "with hands and people clear of it. What touches, holds or lies on it goes in on_product. "
-    "Not what the product looks like."
+    "This shot's own picture: framing, pose, which side of the product the camera sees, where "
+    "the product is and how big it is in the frame. What touches, holds or lies on it goes in "
+    "on_product. Not what the product looks like: that comes from the one photo."
 )
 BLANK_ON_PRODUCT = (
     "Scene {scene}'s on_product is empty. Write what touches, holds or lies on the product "
@@ -210,6 +207,11 @@ MATCH_LINE = (
 # A later shot looks for the first shot's final picture every MATCH_LOOK_SECONDS, at most
 # MATCH_WAIT_SECONDS, then draws without it. All shots start together; the worker runs many
 # steps at once, so a waiting shot does not hold the first one back.
+MATCH_ONE_PHOTO_LINE = (
+    "Image {number}: an earlier shot of this same ad. Match its table, background props, "
+    "cloth, loose things and light only. The product comes from image 1 alone, not from this "
+    "picture."
+)
 MATCH_LOOK_SECONDS = 3
 MATCH_WAIT_SECONDS = 420
 PIECE_PHOTO_LINE = "{line} It is the piece in library photo {number}."
@@ -217,20 +219,17 @@ PIECE_LINE = " This {what} shows the piece in library photo {number}."
 
 TOLD = (
     "Draw an ad's product shots, the shots whose starting picture shows the product, in one "
-    "call. Code draws each shot alone at full size from the shop's real product photos, the "
-    "cast pictures and your words. When photo_this_way shows the moment, code starts there, "
-    "using the pose, placement and scale in that photo and drawing on_product in one request. "
-    "Otherwise it draws the product bare and whole, then adds what on_product names to that "
-    "picture, keeping the product as drawn. "
-    "The picture model redraws a product wrong when something covers it or a hand holds it "
-    "as it is first drawn, and when it copies a small drawn copy of it, so no wide guide "
-    "picture is sent. People, clothes, room and light stay matched from shot to shot through "
+    "call. Code draws each shot alone at full size from ONE real shop photo, named in "
+    "photo_this_way, plus the cast pictures and your words; no other product photo is sent. "
+    f"{ONE_PHOTO_FACT} "
+    "When the plan's photo can be kept as it is, code draws the scene around it instead. "
+    "People, clothes, room and light stay matched from shot to shot through "
     "people_place_light, written once for all the shots, and the cast pictures. Each "
-    "full-size picture is checked and arrives like a drawn picture, ready to film. Shots in "
-    "different places can be listed together, each with its place in its own description. A "
-    "shot that does not show the product is drawn with draw_scene_picture. A bad shot is "
-    "redone alone with redo in place of shots: code draws only that shot again, with your "
-    "change; the other shots stay as they are. "
+    "full-size picture is checked against its one photo and arrives like a drawn picture, "
+    "ready to film. Shots in different places can be listed together, each with its place in "
+    "its own description. A shot that does not show the product is drawn with "
+    "draw_scene_picture. A bad shot is redone alone with redo in place of shots: code draws "
+    "only that shot again, with your change; the other shots stay as they are. "
     f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT} "
     f"{one_agent_scenes.AROUND_TOOL_FACT}"
 )
@@ -383,12 +382,17 @@ class DrawProductShots(AdTool):
                 # the plan's photo can't lay it): the call's box, else the plan's, else the
                 # scene's saved one. None is refused; the bare-first way is not reached.
                 saved = int(locked.photo_this_way) if locked.photo_this_way.isdecimal() else None
-                number = override
-                if number is None:
-                    number = planned if planned is not None and real_source else saved
+                fallback = planned if planned is not None and real_source else saved
+                number = override if override is not None else fallback
                 if number is None:
                     raise Refused(PHOTO_BLANK.format(scene=each.scene))
-                if why := _start_photo_problem(locked, number, originals.get(number)):
+                why = _start_photo_problem(locked, number, originals.get(number))
+                if why and number == override and fallback is not None and fallback != override:
+                    # A slip in the box is harmless: the plan's photo is used, and said so.
+                    changes.append(_record_left_out(locked, override, why))
+                    number = fallback
+                    why = _start_photo_problem(locked, number, originals.get(number))
+                if why:
                     raise Refused(PHOTO_UNUSABLE.format(scene=each.scene, photo=number, why=why))
                 if number != saved and keep is None:
                     locked.photo_this_way = str(number)
@@ -934,7 +938,11 @@ def draw_shot(step: SceneStep) -> ProducedItem:
             match = _first_shot_picture(call, group)
             if match is not None:
                 files.append(match)
-                lines.append(MATCH_LINE.format(number=len(files)))
+                lines.append(
+                    (MATCH_ONE_PHOTO_LINE if start is not None else MATCH_LINE).format(
+                        number=len(files)
+                    )
+                )
         description, *rest = _shot_lines(each)
         redo_line = START_PHOTO_REDO_CHANGE if start is not None else REDO_CHANGE_LINE
         recolour = other_colour(scene, start) if start is not None else ""

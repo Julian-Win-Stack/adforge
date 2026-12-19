@@ -51,7 +51,7 @@ FIX_FACTS = (
     f'Everything else in the picture stays. "{WHOLE}": the whole picture is drawn new. Use it '
     "when the size or the place is wrong, or when something else in the picture must change. "
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
-    "draw_product_shots is drawn new with the product bare first. "
+    "draw_product_shots is drawn new from its one shop photo. "
     f'"{SELF}": code draws nothing and you draw the scene\'s starting picture with the tool you '
     f"choose. {BARE_FIRST_FACT} "
     f'"{PART}" (with part and what): {part_fix_tool.PART_FIX_FACT} It is for a product that is '
@@ -489,9 +489,7 @@ class CheckProductLook(AdTool):
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
-                    how = "from its saved shot"
-                    if root.arguments.get("photo_this_way") is None:
-                        how += ", with the product bare first"
+                    how = "from its saved shot and its one shop photo"
                     earlier = str(root.arguments.get("change") or "").strip()
                     _shot(call, self.ad, root, " ".join(filter(None, [earlier, change])))
                 else:

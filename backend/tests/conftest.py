@@ -170,6 +170,13 @@ RETIRED_BY_FIX_9 = frozenset(
         "test_with_the_box_at_no_the_filing_is_as_before_and_nothing_waits",
         "test_correcting_the_look_line_without_a_scene_lists_the_scenes_drawn_with_the_older_one",
         "test_i_draw_it_myself_saves_the_look_line_draws_nothing_and_lifts_the_block",
+        # The call's photo box now wins over the plan's, and a "none" plan photo is refused.
+        "test_drawing_only_asks_about_the_source_of_the_latest_picture",
+        # Pinned wording that fix 9 replaces (approved Dec 18 10:40 PM PT).
+        "test_the_plan_box_explains_which_real_picture_to_start_from",
+        "test_the_real_picture_list_comes_before_the_shot_guidance",
+        "test_the_plan_asks_which_photo_shows_the_product_this_way",
+        "test_the_look_checks_third_choice_reads_as_approved",
     }
 )
 

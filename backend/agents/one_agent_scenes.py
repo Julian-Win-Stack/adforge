@@ -466,7 +466,7 @@ DRAWN_BECAUSE_BOX = (
 # written is read by no code (Julian, Dec 14 2026: told, not forced).
 ONE_STEP_BOX = (
     "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
-    'the product bare first. Write "no product" when this picture does not show the product. '
+    'the product from one real shop photo. Write "no product" when this picture does not show the product. '
     "Any reason is taken as written."
 )
 ONE_STEP_BLANK = (
@@ -668,8 +668,8 @@ class DrawScenePicture(AdTool):
         f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that sees the product's main part from "
         "the same side as a shop photo does (whole, nothing in front of it), people too, can "
         f"hold the real product: use_shop_photo with real_product_in_scene. {MATCH_FACT} "
-        f"{BARE_FIRST_FACT} A picture that does not show the product has no product to draw "
-        f"bare first. {AROUND_TOOL_FACT}"
+        f"{BARE_FIRST_FACT} A picture that does not show the product has no product photo to "
+        f"draw from. {AROUND_TOOL_FACT}"
     )
 
     name = DRAW_PURPOSE
