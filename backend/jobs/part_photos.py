@@ -31,6 +31,11 @@ class _Selection(Handoff):
     part: str
     owner_message: int | None
     numbers: list[int]
+    retry_call: int | None = None
+
+    def around_images(self) -> tuple[str, str | None]:
+        # The retry key belongs to the saved receipt, not to the picture question.
+        return self.model_dump_json(exclude={"retry_call"}), None
 
 
 class _Answer(BaseModel):
@@ -52,7 +57,12 @@ def pick(
 
 
 def pick_or_raise(
-    job: Job, picture: str, part: str, owner_message: Message | None = None
+    job: Job,
+    picture: str,
+    part: str,
+    owner_message: Message | None = None,
+    *,
+    retry_call: int | None = None,
 ) -> LibraryEntry | None:
     """Return the exact selected file, with None reserved for a confirmed no-match."""
     from agents.pause import StoppedByPause
@@ -62,7 +72,7 @@ def pick_or_raise(
         if len(attached) == 1:
             return attached[0]
         message_id = owner_message.pk if attached and owner_message is not None else None
-        selected = _ask(job, picture, part.strip(), message_id, attached)
+        selected = _ask(job, picture, part.strip(), message_id, attached, retry_call)
     except StoppedByPause:
         raise
     except Exception as error:
@@ -90,18 +100,33 @@ def _shop_photos(job: Job) -> list[LibraryEntry]:
 
 
 def _ask(
-    job: Job, picture: str, part: str, message_id: int | None, attached: list[LibraryEntry]
+    job: Job,
+    picture: str,
+    part: str,
+    message_id: int | None,
+    attached: list[LibraryEntry],
+    retry_call: int | None,
 ) -> LibraryEntry | None:
     key = f"{job.pk}:{picture}:{message_id}:{part}"
     with one_at_a_time(PART_PHOTO_PICK_LOCK, key):
-        earlier = job.model_calls.filter(
-            purpose=PURPOSE,
-            handoff__picture=picture,
-            handoff__part=part,
-            handoff__owner_message=message_id,
-        ).first()
+        earlier = (
+            job.model_calls.filter(
+                purpose=PURPOSE,
+                handoff__picture=picture,
+                handoff__part=part,
+                handoff__owner_message=message_id,
+            )
+            .order_by("-pk")
+            .first()
+        )
         if earlier is not None:
-            return _saved_pick(job, earlier)
+            retry_failed = (
+                retry_call is not None
+                and earlier.outcome == ModelCall.Outcome.FAILED
+                and earlier.handoff.get("retry_call") != retry_call
+            )
+            if not retry_failed:
+                return _saved_pick(job, earlier)
 
         photos = {photo.number: photo for photo in attached or _shop_photos(job)}
         if not photos:
@@ -111,7 +136,11 @@ def _ask(
             purpose=PURPOSE,
             instructions=INSTRUCTIONS,
             handoff=_Selection(
-                picture=picture, part=part, owner_message=message_id, numbers=list(photos)
+                picture=picture,
+                part=part,
+                owner_message=message_id,
+                numbers=list(photos),
+                retry_call=retry_call,
             ),
             output=_Answer,
             images=[

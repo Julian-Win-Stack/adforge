@@ -291,30 +291,25 @@ def test_the_more_exact_ways_match_the_agreed_text() -> None:
 
 def test_the_first_product_flag_matches_the_agreed_text() -> None:
     from agents.scene_agent.product_flags import FIRST_FLAG_FACT
-    from jobs.picture_rules import MORE_EXACT_WAYS
+    from jobs.picture_rules import MORE_EXACT_WAYS, PART_FIX_ORDER
 
     assert FIRST_FLAG_FACT == (
         "The check failed this picture on the product. Drawing or editing the same way again "
-        "mostly gives the same fault, so the next try for this shot goes by a more exact way when "
-        f"the shot has one, not another edit of this drawing. {MORE_EXACT_WAYS}"
+        f"mostly gives the same fault. {PART_FIX_ORDER} {MORE_EXACT_WAYS}"
     )
 
 
 def test_picture_fix_facts_match_the_agreed_text() -> None:
-    from jobs.picture_rules import PICTURE_FIX_FACTS
+    from jobs.picture_rules import MORE_EXACT_WAYS, PART_FIX_ORDER, PICTURE_FIX_FACTS
 
     assert PICTURE_FIX_FACTS == (
-        "A fault in how the product or a shot looks is mostly in the starting picture. "
-        "The same picture mostly gives the same result, and new words alone mostly don't fix it. "
-        "The picture model copies what a picture shows and guesses the rest, so look first for a "
-        "real picture that shows the product the way this shot needs it: keep it as the shot, draw "
-        "the scene around it (use_shop_photo with method draw_around), paste the real product "
-        "into a drawn scene (use_shop_photo with real_product_in_scene, when the product is "
-        "seen whole and on its own, not worn, held or bent), or start a new drawing from it. "
-        "When none shows it, changing the shot in the plan with edit_scene to a view "
-        "a real picture shows comes before drawing it again from words. Other ways: a new "
-        "starting picture with another description, or new start and end pictures. You choose "
-        "which."
+        "A fault in how the product or a shot looks is mostly in the starting picture. The same "
+        "picture mostly gives the same result, and new words alone mostly don't fix it. "
+        f"{PART_FIX_ORDER} "
+        "When a new starting picture is needed, the picture model copies what a real picture "
+        f"shows and guesses the rest. {MORE_EXACT_WAYS} When no photo shows the view needed, "
+        "change the shot in the plan with edit_scene to a view a real picture shows before "
+        "drawing it again from words."
     )
 
 

@@ -143,7 +143,7 @@ def flagged(scene: Scene, up_to: ProducedItem | None = None) -> list[ProducedIte
     ]
 
 
-def told(made: ProducedItem) -> str:
+def told(made: ProducedItem, *, after_part_repair: bool = False) -> str:
     """The words appended to the answer for a shot's counted flag."""
     if made.scene_id is None or not _counted(made):
         return ""
@@ -160,12 +160,19 @@ def told(made: ProducedItem) -> str:
             if restoring_archived_plan() or key_moment.replaying_archived_clip():
                 return ""
             return f"\n\n{SECOND_FLAG_FACT.format(count=len(pictures))}"
+        next_step = (
+            "told to change the shot after the part repair."
+            if after_part_repair
+            else "told to try a more exact way next."
+        )
         notices.post_once(
             job,
             notices.FIRST_PRODUCT_FLAG,
             f"Starting picture {made.pk} is its shot's first product flag "
-            "under its current plan; told to try a more exact way next.",
+            f"under its current plan; {next_step}",
         )
+        if after_part_repair:
+            return ""
 
         listing = real_pictures.list_for(job, saved_only=True)
     return f"\n\n{FIRST_FLAG_FACT}" + (f"\n{listing}" if listing else "")

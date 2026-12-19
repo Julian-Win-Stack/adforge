@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any
 
 from PIL import Image
@@ -76,6 +77,7 @@ def fix_part(
     edit: Callable[..., str] = edit_picture,
 ) -> PartFix:
     """Fix the part from the supplied photo, retaining the closer edit if it runs twice."""
+    from agents.loop import Refused
     from agents.pause import StoppedByPause
 
     calls: list[dict[str, Any]] = []
@@ -104,7 +106,7 @@ def fix_part(
         size = picture.size
         cut, way_reason = part_fix_zoom.cut_for(size, before)
         sources = part_fix_zoom.prepare(picture, cut) if cut is not None else None
-    except StoppedByPause:
+    except Refused, StoppedByPause:
         raise
     except Exception as error:
         _failed(job, scene, error)
@@ -192,7 +194,7 @@ def fix_part(
                     Message.Level.INFO,
                     scene=scene,
                 )
-        except StoppedByPause:
+        except Refused, StoppedByPause:
             raise
         except BlockedBySafetyFilter as error:
             call["refused"] = "output" if error.of_what_was_made else "input"
@@ -250,6 +252,7 @@ def _size_of(box: product_look.Box | None) -> dict[str, float] | None:
 
 
 def _find_after(job: Job, key: str, photo: str, scene: int | None) -> product_look.Box | None:
+    from agents.loop import Refused
     from agents.pause import StoppedByPause
 
     try:
@@ -257,7 +260,7 @@ def _find_after(job: Job, key: str, photo: str, scene: int | None) -> product_lo
         if box is not None:
             return box
         why = "the product was not found in the edited picture"
-    except StoppedByPause:
+    except Refused, StoppedByPause:
         raise
     except Exception as error:
         why = f"the size check failed ({error})"
@@ -278,7 +281,11 @@ def _own_size(key: str, size: tuple[int, int]) -> tuple[str, str]:
         return key, output_size
     data = io.BytesIO()
     picture.resize(size, Image.Resampling.LANCZOS).save(data, format="PNG")
-    return file_store.save("part-fix-sized.png", data.getvalue()), output_size
+    payload = data.getvalue()
+    name = f"part-fix-sized-{sha256(payload).hexdigest()}.png"
+    if not file_store.exists(name):
+        file_store.keep_as(name, payload)
+    return name, output_size
 
 
 def _failed(job: Job, scene: int | None, error: Exception) -> None:
