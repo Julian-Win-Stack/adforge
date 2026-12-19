@@ -276,6 +276,24 @@ def test_the_more_exact_ways_match_the_agreed_text() -> None:
     )
 
 
+def test_picture_fix_facts_match_the_agreed_text() -> None:
+    from jobs.picture_rules import PICTURE_FIX_FACTS
+
+    assert PICTURE_FIX_FACTS == (
+        "A fault in how the product or a shot looks is mostly in the starting picture. "
+        "The same picture mostly gives the same result, and new words alone mostly don't fix it. "
+        "The picture model copies what a picture shows and guesses the rest, so look first for a "
+        "real picture that shows the product the way this shot needs it: keep it as the shot, draw "
+        "the scene around it (use_shop_photo with method draw_around), paste the real product "
+        "into a drawn scene (use_shop_photo with real_product_in_scene, when the product is "
+        "seen whole and on its own, not worn, held or bent), or start a new drawing from it. "
+        "When none shows it, changing the shot in the plan with edit_scene to a view "
+        "a real picture shows comes before drawing it again from words. Other ways: a new "
+        "starting picture with another description, or new start and end pictures. You choose "
+        "which."
+    )
+
+
 def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
     from agents.plan_card import IDEA_PHOTOS
     from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, ROUND_4_BEFORE_IDEAS
