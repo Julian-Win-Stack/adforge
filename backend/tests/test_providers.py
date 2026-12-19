@@ -14,12 +14,14 @@ from decimal import Decimal
 from email.utils import format_datetime
 from pathlib import Path
 from typing import Any, Literal
+from unittest.mock import Mock
 
 import httpx
 import PIL.Image
 import pytest
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
+from rest_framework.test import APIClient
 from werkzeug import Request, Response
 
 from adforge import file_store, retry
@@ -66,7 +68,7 @@ from jobs import page
 from jobs.models import Job, Product
 from jobs.notices import warnings_for_ad
 
-from .conftest import openai_turn, openai_turn_response, picture, shop_owner
+from .conftest import openai_turn, openai_turn_response, picture, recorded, shop_owner
 from .test_assembly import generate
 
 pytestmark = pytest.mark.django_db
@@ -1545,13 +1547,18 @@ def test_an_edit_with_low_moderation_preserves_the_refusal_stage(
 
 
 def test_an_edit_keeps_azures_moderation_default_and_records_why(
-    httpserver: HTTPServer, settings: Settings
+    httpserver: HTTPServer,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+    session_id: str,
 ) -> None:
     settings.OPENAI_PICTURES_KEY = "sk-test"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = httpserver.url_for("/azure/openai/v1/")
-    job = Job.objects.create(product=Product.objects.create())
+    session = Session.objects.get(pk=session_id)
+    job = Job.objects.create(session=session, product=Product.objects.create(session=session))
     start = file_store.save("start.png", picture(72, 128, (180, 150, 120)))
     made = picture(72, 128, (200, 180, 160))
 
@@ -1569,7 +1576,10 @@ def test_an_edit_keeps_azures_moderation_default_and_records_why(
     httpserver.expect_oneshot_request(
         "/azure/openai/v1/images/edits", method="POST"
     ).respond_with_handler(reply)
-    with use_model(OpenAIProvider()):
+    provider = OpenAIProvider()
+    dispatch = Mock(wraps=provider.edit)
+    monkeypatch.setattr(provider, "edit", dispatch)
+    with use_model(provider):
         key = edit_picture(
             job=job,
             purpose="make_starting_picture",
@@ -1579,15 +1589,14 @@ def test_an_edit_keeps_azures_moderation_default_and_records_why(
         )
 
     assert file_store.read(key) == made
+    assert [
+        (asked.kwargs["on_azure"], asked.kwargs["moderation"]) for asked in dispatch.call_args_list
+    ] == [(False, "low"), (True, None)]
     assert ModelCall.objects.get(provider="openai").handoff["moderation"] == "low"
     assert "moderation" not in ModelCall.objects.get(provider="azure").handoff
-    job.refresh_from_db()
-    [notice] = [
-        warning
-        for warning in warnings_for_ad(job)
-        if warning["kind"] == "azure_picture_moderation_default"
-    ]
-    assert "Azure OpenAI" in notice["text"] and "deployment's moderation setting" in notice["text"]
+    [(level, notice)] = recorded(api, session_id, kind="azure_picture_moderation_default")
+    assert level == "info"
+    assert "Azure OpenAI" in notice and "deployment's moderation setting" in notice
 
 
 def test_a_picture_the_filter_refuses_once_drawn_is_drawn_again_and_kept(

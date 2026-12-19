@@ -1426,7 +1426,7 @@ def edit_picture(
                 size=size,
                 quality=quality or "high",
                 on_azure=on_azure,
-                moderation=handoff.moderation,
+                moderation=None if on_azure else handoff.moderation,
             )
         finally:
             EDITING_FOR.reset(editing)
