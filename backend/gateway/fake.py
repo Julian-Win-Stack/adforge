@@ -59,6 +59,7 @@ from .types import (
     ModelRequest,
     ModelRequestFailed,
     Picture,
+    PictureModeration,
     PictureQuality,
     ToolInputSoFar,
     ToolRequest,
@@ -441,6 +442,7 @@ class FakeModel:
         size: str,
         quality: PictureQuality = "high",
         on_azure: bool = False,
+        moderation: PictureModeration | None = None,
     ) -> Picture:
         self.pictures_drawn_on.append("azure" if on_azure else "openai")
         self.picture_qualities.append(quality)

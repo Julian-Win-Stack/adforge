@@ -336,6 +336,7 @@ EVAL_JUDGE_UNAVAILABLE = _developer("eval_judge_unavailable")
 # A page read again, fresh, because its first read couldn't be used, as a shop's bot check.
 PAGE_READ_AGAIN = _developer("page_read_again", product_wide=True)
 PICTURES_ON_AZURE = _developer("pictures_on_azure")
+AZURE_PICTURE_MODERATION_DEFAULT = _developer("azure_picture_moderation_default", failure=False)
 TEXT_ON_OPENAI = _developer("text_on_openai")
 AZURE_OPENAI_DOWN = _developer("azure_openai_down")
 REASONING_DROPPED = _developer("reasoning_dropped")

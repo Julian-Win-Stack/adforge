@@ -31,6 +31,7 @@ from gateway.types import (
     ModelReply,
     ModelRequest,
     Picture,
+    PictureModeration,
     PictureQuality,
     Transcription,
     TurnReply,
@@ -257,6 +258,7 @@ class OwnerNotesProvider:
         size: str,
         quality: PictureQuality = "high",
         on_azure: bool = False,
+        moderation: PictureModeration | None = None,
     ) -> Picture:
         if self.phase == "first":
             call = gateway.running_tool()
@@ -280,6 +282,7 @@ class OwnerNotesProvider:
                 size=size,
                 quality=quality,
                 on_azure=on_azure,
+                moderation=moderation,
             )
             return picture
 

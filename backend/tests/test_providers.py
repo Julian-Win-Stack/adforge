@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import PIL.Image
@@ -63,7 +63,7 @@ from gateway.types import (
     Word,
 )
 from jobs import page
-from jobs.models import Job
+from jobs.models import Job, Product
 from jobs.notices import warnings_for_ad
 
 from .conftest import openai_turn, openai_turn_response, picture, shop_owner
@@ -165,8 +165,9 @@ def test_openai_text_says_how_long_to_wait_when_busy(
     assert slept == [9.0]
 
 
+@pytest.mark.parametrize("moderation", [None, "low"], ids=["default", "low"])
 def test_a_picture_is_made_from_other_pictures_through_openai(
-    httpserver: HTTPServer, settings: Settings
+    httpserver: HTTPServer, settings: Settings, moderation: Literal["low"] | None
 ) -> None:
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
@@ -207,6 +208,7 @@ def test_a_picture_is_made_from_other_pictures_through_openai(
             purpose="make_starting_picture",
             prompt="She holds the mug up beside her face.",
             pictures=[portrait, photo],
+            moderation=moderation,
         )
 
     (request,) = sent
@@ -215,6 +217,7 @@ def test_a_picture_is_made_from_other_pictures_through_openai(
         "prompt": "She holds the mug up beside her face.",
         "size": "1152x2048",
         "quality": "high",
+        **({"moderation": "low"} if moderation else {}),
     }
     assert [file.read() for file in request.files.getlist("image[]")] == [
         file_store.read(portrait),
@@ -230,6 +233,7 @@ def test_a_picture_is_made_from_other_pictures_through_openai(
     assert edited.handoff == {
         "prompt": "She holds the mug up beside her face.",
         "pictures": [portrait, photo],
+        **({"moderation": "low"} if moderation else {}),
     }
     # 60 text tokens at $5 a million, 1,000 picture tokens in at $8 and 2,000 out at $30.
     assert (edited.input_tokens, edited.output_tokens, edited.cost_usd) == (
@@ -1516,6 +1520,74 @@ def openai_pictures(httpserver: HTTPServer, settings: Settings) -> OpenAIProvide
     settings.OPENAI_PICTURES_KEY = "sk-test"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
     return OpenAIProvider()
+
+
+@pytest.mark.parametrize("stage", ["input", "output"])
+def test_an_edit_with_low_moderation_preserves_the_refusal_stage(
+    httpserver: HTTPServer, openai_pictures: OpenAIProvider, stage: str
+) -> None:
+    start = file_store.save("start.png", picture(72, 128, (180, 150, 120)))
+    httpserver.expect_oneshot_request("/v1/images/edits", method="POST").respond_with_json(
+        moderation_blocked(stage), status=400
+    )
+
+    with use_model(openai_pictures), pytest.raises(BlockedBySafetyFilter) as refusal:
+        edit_picture(
+            job=None,
+            purpose="make_starting_picture",
+            prompt="Make the plain background lighter.",
+            pictures=[start],
+            moderation="low",
+            retry_on_safety_filter=False,
+        )
+
+    assert refusal.value.of_what_was_made is (stage == "output")
+
+
+def test_an_edit_keeps_azures_moderation_default_and_records_why(
+    httpserver: HTTPServer, settings: Settings
+) -> None:
+    settings.OPENAI_PICTURES_KEY = "sk-test"
+    settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
+    settings.AZURE_PICTURES_KEY = "azure-key"
+    settings.AZURE_PICTURES_BASE_URL = httpserver.url_for("/azure/openai/v1/")
+    job = Job.objects.create(product=Product.objects.create())
+    start = file_store.save("start.png", picture(72, 128, (180, 150, 120)))
+    made = picture(72, 128, (200, 180, 160))
+
+    httpserver.expect_oneshot_request("/v1/images/edits", method="POST").respond_with_json(
+        OUT_OF_MONEY, status=429
+    )
+
+    def reply(request: Request) -> Response:
+        assert "moderation" not in request.form
+        return Response(
+            json.dumps({"created": 1, "data": [{"b64_json": base64.b64encode(made).decode()}]}),
+            content_type="application/json",
+        )
+
+    httpserver.expect_oneshot_request(
+        "/azure/openai/v1/images/edits", method="POST"
+    ).respond_with_handler(reply)
+    with use_model(OpenAIProvider()):
+        key = edit_picture(
+            job=job,
+            purpose="make_starting_picture",
+            prompt="Make the plain background lighter.",
+            pictures=[start],
+            moderation="low",
+        )
+
+    assert file_store.read(key) == made
+    assert ModelCall.objects.get(provider="openai").handoff["moderation"] == "low"
+    assert "moderation" not in ModelCall.objects.get(provider="azure").handoff
+    job.refresh_from_db()
+    [notice] = [
+        warning
+        for warning in warnings_for_ad(job)
+        if warning["kind"] == "azure_picture_moderation_default"
+    ]
+    assert "Azure OpenAI" in notice["text"] and "deployment's moderation setting" in notice["text"]
 
 
 def test_a_picture_the_filter_refuses_once_drawn_is_drawn_again_and_kept(
