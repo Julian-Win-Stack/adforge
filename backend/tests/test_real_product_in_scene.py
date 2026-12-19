@@ -20,7 +20,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.one_agent_pictures import UseShopPhoto
-from agents.scene_agent import new_place_photo, small_in_frame
+from agents.scene_agent import draw_starting_picture, new_place_photo, small_in_frame
 from agents.scene_agent.picture_check import REAL_PRODUCT
 from agents.scene_agent.silent import PhotoFit
 from gateway.fake import FakeModel
@@ -658,21 +658,22 @@ def unlike(fake_model: FakeModel, *, physics: bool = True) -> None:
     )
 
 
-def test_a_pasted_product_is_not_failed_for_looking_unlike_its_photos(
+def test_a_pasted_picture_keeps_the_product_flag_and_tells_the_producer(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     in_chat(producer, fake_model, product_page_url, plain_photo())
     unlike(fake_model)
 
-    made(producer, fake_model, place_and_light=NECK, **ON)
+    _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
     ruling = ruling_of()
-    assert ruling["status"] == "passed"
+    assert ruling["status"] == "failed"
     assert ruling["answers"]["product_same"] == {
-        "passes": True,
-        "says": "Passed by code: the product is the shop photo's own pixels pasted over the "
-        "model's copy. The check had said: The clasp is a different shape.",
+        "passes": False,
+        "says": "The clasp is a different shape.",
     }
+    assert '"product_same": {"passes": false, "says": "The clasp is a different shape."}' in answer
+    assert draw_starting_picture.DRAW_NEXT_FACT in answer
 
 
 def test_another_failing_answer_still_fails_a_pasted_picture(
@@ -685,7 +686,7 @@ def test_another_failing_answer_still_fails_a_pasted_picture(
 
     ruling = ruling_of()
     assert ruling["status"] == "failed"
-    assert ruling["answers"]["product_same"]["passes"] is True
+    assert ruling["answers"]["product_same"]["passes"] is False
     assert ruling["answers"]["physics"]["passes"] is False
 
 
