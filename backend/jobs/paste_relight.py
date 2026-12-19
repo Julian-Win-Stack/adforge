@@ -345,8 +345,12 @@ def take_back(
     shifted = relit.astype(np.float32)
     drift = 0.0
     if ring.any():
-        shift = crop[ring].astype(np.float32).mean(0) - shifted[ring].mean(0)
-        drift = float(np.linalg.norm(shift))
+        original_ring, relit_ring = crop[ring], relit[ring]
+        # Sum integer levels before dividing so float32 accumulation cannot make an
+        # exact 25-level drift fail. Keep the existing float32 correction for the pixels.
+        difference = original_ring.sum(0, dtype=np.int64) - relit_ring.sum(0, dtype=np.int64)
+        drift = float(np.linalg.norm(difference / len(original_ring)))
+        shift = original_ring.astype(np.float32).mean(0) - relit_ring.astype(np.float32).mean(0)
         shifted += shift
     relit = np.clip(shifted, 0, 255).astype(np.uint8)
     alpha = cv2.GaussianBlur(grown.astype(np.float32) / 255, (0, 0), max(1.0, FEATHER * margin))

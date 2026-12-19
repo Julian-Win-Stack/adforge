@@ -362,7 +362,9 @@ def test_a_sunset_answer_does_not_turn_the_dark_product_blue(
 @pytest.mark.parametrize(("drift", "kept"), [(24, True), (25, True), (26, False)])
 def test_take_back_matches_the_scene_up_to_25_levels_of_drift(drift: int, kept: bool) -> None:
     picture, mask = pasted_picture(), laid_mask()
-    picture[mask == 0] = SKIN
+    bare = mask == 0
+    rng = np.random.default_rng(2)
+    picture[bare] = SKIN + rng.integers(-3, 4, (int(bare.sum()), 3))
     x0, y0, x1, y1 = box = paste_relight.crop_for(mask, None)
     answer = picture[y0:y1, x0:x1].copy()
     answer[..., 0] += drift
@@ -377,6 +379,7 @@ def test_take_back_matches_the_scene_up_to_25_levels_of_drift(drift: int, kept: 
 
 def test_take_back_has_zero_drift_when_there_is_no_ring() -> None:
     picture = np.full((48, 32, 3), 120, np.uint8)
+    picture[:, 16:] = 180
     mask = np.full(picture.shape[:2], 255, np.uint8)
     answer = picture.copy()
     answer[..., 0] += 35
