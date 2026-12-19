@@ -875,6 +875,7 @@ def fake_model(
     fake.answer_unscripted("cut_graphic", lambda _: {"photos": []})
     fake.answer_unscripted("check_on_screen", lambda _: ON_SCREEN)
     fake.answer_unscripted("check_starting_picture", lambda _: PICTURE_OK)
+    fake.answer_unscripted("pose_fit", lambda _: {"fits": True, "why": "The pose fits."})
     fake.answer_unscripted(
         "describe_product_logo",
         lambda _: {"shown": False, "description": "", "image": 0, "box": []},

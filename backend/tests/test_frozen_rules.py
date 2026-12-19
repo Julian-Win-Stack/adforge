@@ -338,3 +338,31 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         "moment."
     )
     assert BEFORE_IDEAS == f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+
+
+def test_paste_pose_check_matches_the_agreed_words() -> None:
+    from agents.one_agent_pictures import POSE_DOES_NOT_FIT
+    from agents.scene_agent.new_place_photo import PASTE_POSE_FACT
+    from jobs.pose_fit import PHOTO_LABEL, QUESTION
+
+    assert PASTE_POSE_FACT == (
+        "The wearer and chain length can change. The product keeps its photographed pose and "
+        "must appear from the same side, whole and unobstructed. Before pasting into a new place, "
+        "code checks whether the photographed pose fits the scene."
+    )
+    assert PHOTO_LABEL == "The shop photo"
+    assert QUESTION == (
+        "This is a shop photo of a product. It will be cut out and placed into a new picture pixel "
+        "for pixel: same tilt, same shape, nothing bent, turned or opened. "
+        "The new picture: {shot}\n"
+        'Can the product be in that picture exactly as it is in this photo? Answer "fits" true or '
+        "false and one line why. It does not fit when the photo shows it floating or leaning with "
+        "nothing holding it and the new picture rests it on a surface, or when the new picture "
+        "needs it worn, held, bent or opened in another way than the photo shows."
+    )
+    assert POSE_DOES_NOT_FIT == (
+        "Not pasted, nothing was charged: library photo {number} shows the product posed in a way "
+        "that can't sit in this scene without being turned or reshaped ({why}). Draw the shot from "
+        "that same photo instead (draw_product_shots with photo_this_way {number}), or paste from "
+        "a photo that shows the product posed as this scene needs it."
+    )

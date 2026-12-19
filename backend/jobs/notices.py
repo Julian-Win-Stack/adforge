@@ -197,6 +197,8 @@ REAL_PRODUCT_NOT_PASTED_AGAIN = _developer("real_product_not_pasted_again")
 # With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
 # or the product couldn't be found in a worn or held photo (so the whole photo was used).
 IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")
+POSE_FIT_UNANSWERED = _developer("pose_fit_unanswered")
+PASTE_POSE_DOES_NOT_FIT = _developer("paste_pose_does_not_fit", failure=False)
 # The pasted product was relit to the picture's light (jobs/paste_relight.py), with the outline
 # and tint tests' numbers; or the relight failed or was refused and the plain paste was kept.
 NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
