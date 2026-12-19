@@ -63,8 +63,10 @@ def scene(session_id: str) -> Scene:
 
 
 def _part_call(scene: Scene, **values: Any) -> ToolCall:
+    session = scene.job.session
+    assert session is not None
     return ToolCall.objects.create(
-        session=scene.job.session,
+        session=session,
         job=scene.job,
         agent=PRODUCER.name,
         tool=look_check.CheckProductLook.name,
@@ -201,8 +203,10 @@ def test_the_part_fix_does_not_replace_a_picture_after_the_shot_changes(
 
 def test_a_saved_look_check_without_part_boxes_still_runs(scene: Scene) -> None:
     tool = look_check.CheckProductLook
+    session = scene.job.session
+    assert session is not None
     call = ToolCall.objects.create(
-        session=scene.job.session,
+        session=session,
         job=scene.job,
         agent=PRODUCER.name,
         tool=tool.name,
@@ -275,6 +279,7 @@ def test_part_repair_resumes_a_paid_picture_after_the_worker_stops(
     answer = run_tool(PRODUCER, call, tool, restarted=True)
 
     assert answer.kind == "made"
+    assert isinstance(paid.output, dict)
     assert scene.produced.latest("version").file == paid.output["file"]
     assert fake_model.edits_asked == [(part_fix.WHOLE_PURPOSE, "1152x2048")]
     assert scene.asked_changes.get().filings.get().look_checked == call
