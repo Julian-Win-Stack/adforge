@@ -18,7 +18,7 @@ from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import StepFinished, UnusableReply
 from jobs import notices, product_look
-from jobs.models import LibraryItem, ProducedItem, Product, SceneAgentRun, SceneStep
+from jobs.models import LibraryItem, ProducedItem, Product, Scene, SceneAgentRun, SceneStep
 
 from .conftest import LOOK_WRITTEN, HeldSteps, handoffs, recorded, results_of
 from .test_draw_product_shots import drawn, redo, shot, shots, six_scenes  # noqa: F401
@@ -253,6 +253,8 @@ def test_the_look_checks_redo_keeps_what_touches_the_product_in_the_same_call(
 def test_the_look_line_is_right_keeps_every_part_and_redraws_a_drawn_picture_with_the_change(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    # Unlike the batched product shots, this scene's generic draw has no planned photo.
+    Scene.objects.filter(number=3).update(photo_this_way="")
     drawn(fake_model, say, steps, shots(1, 2), draw(3))
     told(
         fake_model,
