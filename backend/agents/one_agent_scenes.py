@@ -538,7 +538,12 @@ def _library_item(scene: Scene, number: int) -> LibraryEntry | None:
 
 
 def around_picture(
-    scene: Scene, number: int | None, person: str | None, *, polish: bool = True
+    scene: Scene,
+    number: int | None,
+    person: str | None,
+    *,
+    polish: bool = True,
+    saved_only: bool = False,
 ) -> tuple[LibraryEntry | None, str]:
     """The planned photo the drawing can keep, or the reason it can't be laid."""
     if number is None or not real_pictures.shows_the_product(scene):
@@ -547,8 +552,12 @@ def around_picture(
     if why := real_pictures.not_kept_why(scene, item, polish=polish):
         return None, why
     assert item is not None
-    mark = product_edges.mark(scene.job, item)
-    if mark.cut_off:
+    mark = (
+        product_edges.saved_mark(scene.job, item)
+        if saved_only
+        else product_edges.mark(scene.job, item)
+    )
+    if mark is not None and mark.cut_off:
         return None, _CUT + mark.why()
     if why := real_pictures.customer_face_why(scene, item, person):
         return None, why
@@ -738,8 +747,15 @@ class DrawScenePicture(AdTool):
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 number = planned_photo(locked) if call.form_version >= self.form_version else None
                 named = [pick.person for pick in self.picks if isinstance(pick, CastPick)]
-                keep, _ = around_picture(locked, number, around_person(locked, named))
+                flags = product_flags.drawing_limit(locked)
+                keep, _ = around_picture(
+                    locked,
+                    number,
+                    around_person(locked, named),
+                    saved_only=flags >= product_flags.SECOND_FLAG,
+                )
                 if keep is None:
+                    product_flags.refuse_another_drawing(call, locked, flags)
                     refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
@@ -963,6 +979,10 @@ def draw(step: SceneStep) -> ProducedItem:
         result = draw_around_by_default(step, number, tool.description, named, ignored)
         if isinstance(result, ProducedItem):
             return result
+        if not step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE).exists():
+            product_flags.refuse_another_drawing(
+                step.tool_call, step.scene, product_flags.drawing_limit(step.scene)
+            )
         not_laid = result
     if (
         step.prompt

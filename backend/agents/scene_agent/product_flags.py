@@ -5,11 +5,95 @@ from datetime import datetime
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
 
-from jobs import draw_around, notices
+from agents.loop import Refused
+from agents.models import ToolCall
+from chat.models import Message
+from jobs import draw_around, key_moment, notices
 from jobs.models import Job, ProducedItem, Scene
 from jobs.picture_rules import FIRST_FLAG_FACT as FIRST_FLAG_FACT
+from jobs.picture_rules import SECOND_FLAG_FACT as SECOND_FLAG_FACT
+from jobs.picture_rules import TWO_WAYS as TWO_WAYS
+from jobs.plan_form import restoring_archived_plan
 
 from .product_redraw import is_product_flag
+
+SECOND_FLAG = 2
+REFUSAL = (
+    "Not drawn, nothing was charged. This shot's pictures were failed on the product "
+    "{count} times since its plan last changed, and another drawing mostly repeats the fault. "
+    f"{TWO_WAYS}"
+)
+PROOF_BLANK = (
+    "Not filmed, nothing was charged. Starting picture {picture} was failed on the product, "
+    "and this shot's pictures were failed on the product {count} times. To film it, give "
+    "check_wrong_proof: the library photo that proves the check wrong, and why."
+)
+PROOF_BOX = (
+    "Only to film a picture the check failed on the product when this shot's pictures were "
+    "failed on the product twice since its plan last changed: which library photo proves "
+    "the check wrong, and why."
+)
+
+
+class ProductFlagRefused(Refused):
+    def __init__(self, scene: Scene, text: str, kind: notices.Kind, record: str) -> None:
+        self.scene = scene
+        self.kind = kind
+        self.record = record
+        super().__init__(text)
+
+    def record_after_rollback(self) -> None:
+        notices.post_notice(
+            self.scene.job,
+            self.kind,
+            self.record,
+            Message.Level.INFO,
+            scene=self.scene.number,
+        )
+
+
+def drawing_limit(scene: Scene) -> int:
+    if restoring_archived_plan() or key_moment.replaying_archived_clip():
+        return 0
+    return len(flagged(scene))
+
+
+def refuse_another_drawing(call: ToolCall, scene: Scene, count: int) -> None:
+    if count >= SECOND_FLAG:
+        raise ProductFlagRefused(
+            scene,
+            REFUSAL.format(count=count),
+            notices.THIRD_PRODUCT_DRAWING_REFUSED,
+            f"Scene {scene.number}: {call.tool} call {call.pk} refused, the shot's pictures "
+            f"were failed on the product {count} times.",
+        )
+
+
+def require_proof_line(
+    call: ToolCall, scene: Scene, picture: ProducedItem, proof: str | None
+) -> None:
+    if not is_product_flag(picture.ruling):
+        return
+    count = drawing_limit(scene)
+    if count < SECOND_FLAG:
+        return
+    written = (proof or "").strip()
+    if not written:
+        raise ProductFlagRefused(
+            scene,
+            PROOF_BLANK.format(picture=picture.pk, count=count),
+            notices.FLAGGED_PICTURE_PROOF_BLANK,
+            f"Scene {scene.number}: film call {call.pk} gave no proof for flagged picture "
+            f"{picture.pk} after {count} product flags.",
+        )
+    notices.post_notice(
+        scene.job,
+        notices.FLAGGED_PICTURE_FILMED_WITH_PROOF,
+        f"Scene {scene.number}: film call {call.pk} uses flagged picture {picture.pk} "
+        f"after {count} product flags. Proof given: {written}",
+        Message.Level.INFO,
+        scene=scene.number,
+    )
 
 
 def _started_at(picture: ProducedItem) -> datetime:
@@ -28,6 +112,8 @@ def _counted(picture: ProducedItem) -> bool:
     sent = picture.sent or {}
     if sent.get("redrawn_from"):
         return True
+    if sent.get("reused_from"):
+        return False
     how = (sent.get("form") or {}).get("how")
     if how == PASTED:
         return True
@@ -58,7 +144,7 @@ def flagged(scene: Scene, up_to: ProducedItem | None = None) -> list[ProducedIte
 
 
 def told(made: ProducedItem) -> str:
-    """The words appended to the answer for a shot's first counted flag."""
+    """The words appended to the answer for a shot's counted flag."""
     if made.scene_id is None or not _counted(made):
         return ""
 
@@ -67,8 +153,13 @@ def told(made: ProducedItem) -> str:
     with transaction.atomic():
         job = Job.with_dropped.select_for_update().get(pk=made.job_id)
         scene = Scene.objects.get(pk=made.scene_id)
-        if flagged(scene, made) != [made]:
+        pictures = flagged(scene, made)
+        if not pictures or pictures[-1] != made:
             return ""
+        if len(pictures) >= SECOND_FLAG:
+            if restoring_archived_plan() or key_moment.replaying_archived_clip():
+                return ""
+            return f"\n\n{SECOND_FLAG_FACT.format(count=len(pictures))}"
         notices.post_once(
             job,
             notices.FIRST_PRODUCT_FLAG,

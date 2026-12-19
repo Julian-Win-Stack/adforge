@@ -44,7 +44,7 @@ from .loop import Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import note_failed_start, screened
 from .producer_common import AdTool
-from .scene_agent import lifecycle, make_end_picture, new_place_photo
+from .scene_agent import lifecycle, make_end_picture, new_place_photo, product_flags
 from .scene_agent.close_frame import (
     NO_CLOSE_FRAME_PREFIX,
     WHOLE_STARTING_PICTURE,
@@ -626,6 +626,9 @@ class EditScenePicture(ChangeScenePicture):
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
                 one_agent_changes.refuse_until_look_checked(scene)
+                product_flags.refuse_another_drawing(
+                    call, scene, product_flags.drawing_limit(scene)
+                )
                 picture = self.source(scene)
                 one_agent_scenes.require_idle_scene(scene)
                 run, filing = one_agent_scenes.run_for_making(call, scene)
