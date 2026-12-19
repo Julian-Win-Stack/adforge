@@ -13,7 +13,7 @@ from adforge import file_store
 from agents import one_agent_scenes, product_shots, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
-from agents.one_agent_pictures import SHOP_PERSON_KEPT, UseShopPhoto
+from agents.one_agent_pictures import UseShopPhoto
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
@@ -25,8 +25,8 @@ from chat.models import Session
 from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import StepFinished
-from jobs import notices, on_screen_check, product_edges, real_pictures
+from gateway.types import BlockedBySafetyFilter, StepFinished
+from jobs import frame_words, notices, on_screen_check, product_edges, real_pictures
 from jobs.library import (
     FrameWords,
     LookFrame,
@@ -57,6 +57,7 @@ from .conftest import (
     recorded,
     results_of,
 )
+from .test_erase_frame_words import OVERLAY, look_with
 from .test_one_agent_film import film
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -250,7 +251,8 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
     job.save(update_fields=["cast"])
     scene.people = ["Mia"]
     scene.photo_this_way = "2"
-    scene.save(update_fields=["people", "photo_this_way"])
+    scene.photo_showing_shot = "2"
+    scene.save(update_fields=["people", "photo_this_way", "photo_showing_shot"])
     portrait = file_store.save("cast-mia.png", MUG_SIDE)
     job.produced.create(kind=ProducedItem.Kind.PORTRAIT, cast_name="Mia", file=portrait)
     cleaned = file_store.save("shop-photo-without-caption.png", MUG_SIDE)
@@ -273,9 +275,62 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
     assert [image["key"] for image in checked.images][1:] == [cleaned]
     picture = starting_pictures()[1]
     assert form(picture)["start_from"] == 2
+    sent = sent_record(picture)["photos"][0]
+    assert sent["file"] == cleaned
+    assert sent["original_file"] == LibraryItem.objects.get(number=2).file
     assert any(
         real_pictures.SHOP_PERSON_WHY in line for line in sent_record(picture)["code_changes"]
     )
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_an_unchecked_page_photo_is_checked_and_cleaned_before_the_draw(
+    fake_model: FakeModel,
+) -> None:
+    scene = Scene.objects.get(number=1)
+    photo = scene.job.product.library.get(number=2)
+    assert photo.words is None
+    fake_model.respond(frame_words.PHOTO_PURPOSE, look_with(OVERLAY))
+    fake_model.draws(frame_words.ERASE_PURPOSE, lambda _: MUG_SIDE)
+    fake_model.respond(frame_words.PHOTO_ERASE_CHECK_PURPOSE, look_with())
+
+    selected, reason = product_shots._starting_photo(scene, 2, clean=True)
+
+    assert not reason and selected is not None
+    photo.refresh_from_db()
+    assert photo.words is not None
+    assert selected.file == photo.words["erased"] != photo.file
+    assert selected.original_file == photo.file
+    assert len(handoffs(frame_words.PHOTO_PURPOSE)) == len(handoffs(frame_words.ERASE_PURPOSE)) == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("over_product", [True, False])
+def test_a_known_caption_never_falls_through_to_the_draw(
+    fake_model: FakeModel, api: APIClient, session_id: str, over_product: bool
+) -> None:
+    scene = Scene.objects.get(number=1)
+    overlay = OVERLAY.model_copy(update={"on_product": over_product})
+    LibraryItem.objects.filter(number=2).update(
+        words=FrameWords(blocks=[overlay]).model_dump(mode="json")
+    )
+
+    def refuse(_pictures: Any) -> bytes:
+        raise BlockedBySafetyFilter("The edit was refused.")
+
+    fake_model.draws(frame_words.ERASE_PURPOSE, refuse)
+    selected, reason = product_shots._starting_photo(scene, 2, clean=True)
+
+    assert selected is None
+    expected = (
+        product_shots.PHOTO_CAPTIONS_ON_PRODUCT
+        if over_product
+        else product_shots.PHOTO_CAPTIONS_NOT_ERASED
+    )
+    assert reason == expected
+    assert recorded(api, session_id, kind=notices.SHOT_PHOTO_CAPTIONS_UNAVAILABLE.name) == [
+        ("info", product_shots.PHOTO_CAPTION_FAILURE.format(scene=1, photo=2, why=expected))
+    ]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -1021,8 +1076,14 @@ def test_the_shots_tool_tells_how_shots_stay_matched_and_asks_why_a_named_photo_
 
 @pytest.mark.usefixtures("six_scenes")
 @pytest.mark.parametrize(
-    ("method", "cast_members"),
-    [("crop", True), ("extend", True), ("draw_around", True), ("crop", False)],
+    ("method", "cast_members", "fit_refused"),
+    [
+        ("crop", True, False),
+        ("extend", True, False),
+        ("draw_around", True, False),
+        ("crop", False, False),
+        ("draw_around", True, True),
+    ],
 )
 def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
     fake_model: FakeModel,
@@ -1031,6 +1092,7 @@ def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
     session_id: str,
     method: str,
     cast_members: bool,
+    fit_refused: bool,
 ) -> None:
     job = Job.objects.get()
     job.product.library.filter(number=2).update(person="body", alone="no", on_screen="yes")
@@ -1043,6 +1105,12 @@ def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
     args = {"scene": 1, "library_item": 2, "method": method}
     if method == "draw_around":
         args["around"] = PEOPLE
+    if fit_refused:
+
+        def refuse(_pictures: Any) -> bytes:
+            raise BlockedBySafetyFilter("The picture was refused.")
+
+        fake_model.draws("draw_around_real_photo", refuse)
     call = ToolCall.objects.create(
         session=job.session,
         job=job,
@@ -1056,8 +1124,15 @@ def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
 
     assert isinstance(answer, str) and answer.startswith("Started fitting")
     assert len(steps.held) == 1
-    advice = SHOP_PERSON_KEPT.format(number=2)
-    assert (advice in answer) is cast_members
+    advice = real_pictures.SHOP_PERSON_KEPT.format(number=2)
+    assert advice not in answer
+    assert not recorded(api, session_id, kind=notices.SHOP_PERSON_KEPT.name)
+    steps.run_held()
+    if fit_refused:
+        assert not starting_pictures()
+        assert not recorded(api, session_id, kind=notices.SHOP_PERSON_KEPT.name)
+        return
+    assert (advice in sent_record(starting_pictures()[1]).get("code_changes", [])) is cast_members
     assert recorded(api, session_id, kind=notices.SHOP_PERSON_KEPT.name) == (
         [("info", advice)] if cast_members else []
     )

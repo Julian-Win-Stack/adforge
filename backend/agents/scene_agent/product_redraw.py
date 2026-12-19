@@ -265,7 +265,7 @@ def redraw_product(
     try:
         if source is None:
             guides = _guides_in(job, colour)
-        else:
+        elif source.original_file == source.file:
             guide = next(
                 (
                     guide
@@ -275,6 +275,8 @@ def redraw_product(
                 None,
             )
             guides = [guide] if guide is not None else []
+        else:
+            guides = []
         if guides:
             references = [guide.file for guide in guides]
             record["guides"] = references

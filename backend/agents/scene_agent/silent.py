@@ -32,6 +32,7 @@ from jobs import (
     photo_quality,
     product_edges,
     real_photo,
+    real_pictures,
     sharpen,
     step_lines,
 )
@@ -270,6 +271,18 @@ class PhotoFit(BaseModel):
                 "It can start a drawing instead.",
             ) from error
 
+    def _shop_person_kept(
+        self, call: ToolCall, scene: Scene, original: library.LibraryEntry
+    ) -> str:
+        if (
+            call.tool == "use_shop_photo"
+            and not self.real_product_in_scene
+            and self.method in ("crop", "extend", "draw_around")
+            and real_pictures.shop_person_why(scene.job, original)
+        ):
+            return real_pictures.SHOP_PERSON_KEPT.format(number=original.number)
+        return ""
+
     def fit_photo(
         self,
         call: ToolCall,
@@ -428,6 +441,7 @@ class PhotoFit(BaseModel):
             window=window,
             step=step,
             code_changes=tuple(changes),
+            shop_person_kept=self._shop_person_kept(call, scene, original),
         )
 
     def _in_new_place(
@@ -723,4 +737,9 @@ class PhotoFit(BaseModel):
             window=window,
             step=step,
             code_changes=(*default_changes, *changes),
+            shop_person_kept=(
+                self._shop_person_kept(call, scene, original)
+                if placement is not None and placement.stayed_in_place
+                else ""
+            ),
         )

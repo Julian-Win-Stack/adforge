@@ -138,6 +138,7 @@ PAGE_VIEWS_EVERY_ALONE = _developer("page_views_every_alone")
 # product instead (jobs.as_the_product, #1556).
 UNPLANNED_REAL_PHOTOS = _developer("unplanned_real_photos")
 PLAN_PHOTO_THIS_WAY_UNAVAILABLE = _developer("plan_photo_this_way_unavailable", failure=False)
+SHOT_PHOTO_CAPTIONS_UNAVAILABLE = _developer("shot_photo_captions_unavailable", failure=False)
 SHOT_START_PHOTO_LEFT_OUT = _developer("shot_start_photo_left_out", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
 # could be made (jobs.as_the_product, #1556).

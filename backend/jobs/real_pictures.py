@@ -32,6 +32,11 @@ PLAN_GUIDANCE_VERSION = 2
 IN_USE = "In use"
 PRODUCT_ALONE = "Product alone"
 SHOWS_SHOP_PERSON = "Shows the shop's own person."
+SHOP_PERSON_KEPT = (
+    "Library picture {number} shows the shop's own person, who is not this ad's cast. It was "
+    "kept as asked. To show the ad's person instead, draw the shot from this same picture: "
+    "draw_product_shots with photo_this_way {number}."
+)
 SHOP_PERSON_WHY = "it shows the shop's own person and this ad has its own cast"
 SHOP_PERSON_SHOT = (
     "real picture {number} shows the product this way, but {why}. "

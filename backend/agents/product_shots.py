@@ -116,6 +116,10 @@ PHOTO_BLANK = (
     "Scene {scene}: photo_this_way is blank. Name the library number of the one shop "
     "photo this shot is drawn from. Nothing was drawn."
 )
+PHOTO_CAPTIONS_UNCHECKED = "Its burned-in words could not be checked."
+PHOTO_CAPTIONS_ON_PRODUCT = "It has burned-in words over the product."
+PHOTO_CAPTIONS_NOT_ERASED = "Its burned-in words could not be erased."
+PHOTO_CAPTION_FAILURE = "Scene {scene}: library photo {photo} was left out of the shot. {why}"
 PHOTO_UNUSABLE = (
     "Scene {scene}: library photo {photo} can't start this shot. {why} Name another shop "
     "photo in photo_this_way. Nothing was drawn."
@@ -360,6 +364,7 @@ class DrawProductShots(AdTool):
             for each in named:
                 locked = locked_scenes[each.scene]
                 override = each.photo_this_way
+                drawn_because = each.drawn_because
                 saved_redo = isinstance(each, Redo) and locked.plan_photo_this_way is not None
                 if saved_redo and override is None and locked.photo_this_way.isdecimal():
                     override = int(locked.photo_this_way)
@@ -389,8 +394,9 @@ class DrawProductShots(AdTool):
                         continue
                     if why == real_pictures.SHOP_PERSON_WHY:
                         override = planned
+                        drawn_because = drawn_because.strip() or why
                 product_flags.refuse_another_drawing(call, locked, flags)
-                one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
+                one_agent_scenes.refuse_unexplained_draw(locked, drawn_because)
                 number = _resolve_one_photo(locked, override, planned, originals, changes)
                 if number != planned:
                     around_photos.pop(each.scene, None)
@@ -677,6 +683,38 @@ def _start_photo_problem(scene: Scene, number: int, photo: LibraryEntry | None) 
     return ""
 
 
+def _captionless_file(scene: Scene, photo: LibraryEntry) -> str:
+    """Prepare an actual drawing input outside the ad lock without changing its library identity."""
+    photo = frame_words.draw_source_words(scene.job, photo)
+    words = photo.words
+    if words is None:
+        if frame_words.is_photo(photo) or isinstance(photo.source, LookFrame):
+            raise frame_words.WordsRemain(PHOTO_CAPTIONS_UNCHECKED)
+        return photo.file
+    if words.unchecked:
+        raise frame_words.WordsRemain(PHOTO_CAPTIONS_UNCHECKED)
+    if any(block.on_product for block in words.blocks):
+        raise frame_words.WordsRemain(PHOTO_CAPTIONS_ON_PRODUCT)
+    if words.remain:
+        raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
+    if not words.blocks:
+        return photo.file
+    file = frame_words.ready_file(scene.job, photo, None)
+    if file == photo.file:
+        raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
+    return file
+
+
+def _caption_failure(scene: Scene, photo: int, why: str) -> None:
+    notices.post_notice(
+        scene.job,
+        notices.SHOT_PHOTO_CAPTIONS_UNAVAILABLE,
+        PHOTO_CAPTION_FAILURE.format(scene=scene.number, photo=photo, why=why),
+        Message.Level.INFO,
+        scene=scene.number,
+    )
+
+
 def _starting_photo(
     scene: Scene, number: int | None, *, clean: bool = False
 ) -> tuple[SelectedPhoto | None, str]:
@@ -691,8 +729,9 @@ def _starting_photo(
     file = photo.file
     if clean:
         try:
-            file = frame_words.ready_file(scene.job, photo, None)
+            file = _captionless_file(scene, photo)
         except frame_words.WordsRemain as error:
+            _caption_failure(scene, number, str(error))
             return None, str(error)
     return SelectedPhoto(
         file=file, line=ONE_PHOTO_LINE, library_number=number, original_file=photo.file
@@ -818,14 +857,20 @@ def _draw_one_photo(
         sent = [source]
         extra = _colour_photo(scene, source, colour)
         if extra is not None:
-            sent.append(
-                SelectedPhoto(
-                    file=extra.file,
-                    line=f"Image 2: {COLOUR_PHOTO_LINE.format(colour=colour)}",
-                    library_number=extra.number,
-                    original_file=extra.file,
+            try:
+                colour_file = _captionless_file(scene, extra)
+            except frame_words.WordsRemain as error:
+                _caption_failure(scene, extra.number, str(error))
+                extra = None
+            else:
+                sent.append(
+                    SelectedPhoto(
+                        file=colour_file,
+                        line=f"Image 2: {COLOUR_PHOTO_LINE.format(colour=colour)}",
+                        library_number=extra.number,
+                        original_file=extra.file,
+                    )
                 )
-            )
         sent.extend(_scene_photos(scene, others, len(sent) + 1))
         sent.extend(_cast(cast_picks, len(sent) + 1))
         records = [photo.model_dump(exclude_none=True) for photo in sent]

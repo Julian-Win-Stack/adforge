@@ -1,6 +1,6 @@
 """Pin the shop-photo person labels and plan wording."""
 
-from agents.one_agent_pictures import SHOP_PERSON_KEPT
+from agents import product_shots
 from jobs import real_pictures
 from jobs.photos import LABEL_INSTRUCTIONS
 from jobs.watcher import INSTRUCTIONS as WATCH_INSTRUCTIONS
@@ -35,8 +35,17 @@ def test_shop_person_retention_wording_reads_as_approved() -> None:
         "ad has its own cast. draw_product_shots draws from it so the picture shows the ad's "
         "person."
     )
-    assert SHOP_PERSON_KEPT.format(number=2) == (
+    assert real_pictures.SHOP_PERSON_KEPT.format(number=2) == (
         "Library picture 2 shows the shop's own person, who is not this ad's cast. It was kept as "
         "asked. To show the ad's person instead, draw the shot from this same picture: "
         "draw_product_shots with photo_this_way 2."
+    )
+
+
+def test_the_caption_refusals_explain_why_the_photo_was_left_out() -> None:
+    assert product_shots.PHOTO_CAPTIONS_UNCHECKED == "Its burned-in words could not be checked."
+    assert product_shots.PHOTO_CAPTIONS_ON_PRODUCT == "It has burned-in words over the product."
+    assert product_shots.PHOTO_CAPTIONS_NOT_ERASED == "Its burned-in words could not be erased."
+    assert product_shots.PHOTO_CAPTION_FAILURE.format(scene=1, photo=2, why="Cause.") == (
+        "Scene 1: library photo 2 was left out of the shot. Cause."
     )

@@ -478,6 +478,7 @@ def keep_picture(
     shop_model_redraw: bool = False,
     code_changes: tuple[str, ...] = (),
     packaging_left_out: str = "",
+    shop_person_kept: str = "",
     product_redraw: dict[str, Any] | None = None,
 ) -> ProducedItem:
     """Keep this run's next starting picture and the evidence it was made from, and the
@@ -506,6 +507,15 @@ def keep_picture(
                 scene=scene.number,
             )
             code_changes += (packaging_left_out,)
+        if shop_person_kept:
+            notices.post_notice(
+                scene.job,
+                notices.SHOP_PERSON_KEPT,
+                shop_person_kept,
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+            code_changes += (shop_person_kept,)
         made = ProducedItem.objects.create(
             job=scene.job,
             scene=scene,
