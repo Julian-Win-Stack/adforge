@@ -137,6 +137,7 @@ def draw(
         picture_size=picture_size,
         scene=scene,
         record=record,
+        edit=edit,
     )
 
 
@@ -150,6 +151,7 @@ def draw_pair(
     picture_size: str,
     scene: int | None,
     record: dict[str, Any],
+    edit: Callable[..., str] = edit_picture,
 ) -> str:
     """Run the crop edit and put-back with the same provider policy for both uses."""
     zoom_prompt, back_prompt = prompts
@@ -189,9 +191,12 @@ def put_back(
     size: str,
     scene: int | None,
     steps: dict[str, Any],
+    edit: Callable[..., str] = edit_picture,
 ) -> str:
     """Put an already drawn repair piece back using the same image routes."""
-    return _send(job, purpose, prompt, [outlined, corrected], size=size, scene=scene, steps=steps)
+    return _send(
+        job, purpose, prompt, [outlined, corrected], size=size, scene=scene, steps=steps, edit=edit
+    )
 
 
 def _size_first(prompt: str, sentence: str) -> str:
