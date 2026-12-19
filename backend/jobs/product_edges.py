@@ -102,25 +102,33 @@ class Mark:
 UNKNOWN = Mark((), False, answered=False)
 
 
+def saved_mark(job: Job, item: LibraryEntry) -> Mark | None:
+    """The saved verdict, including an answered check that could not mark the edges."""
+    earlier = (
+        ModelCall.objects.filter(
+            job__product_id=job.product_id,
+            purpose=PURPOSE,
+            images__contains=[{"key": item.file}],
+        )
+        .order_by("-pk")
+        .first()
+    )
+    if earlier is not None:
+        if earlier.outcome == ModelCall.Outcome.SUCCEEDED and earlier.output is not None:
+            return _mark_from(_Answer.model_validate(earlier.output))
+        return UNKNOWN
+    return None
+
+
 def mark(job: Job, item: LibraryEntry) -> Mark:
     """Keep the first edge verdict for the product's picture, including an unsure or failed
     check, so every ad of the product reads it without asking again."""
     # Keyed by the picture, not the ad, so the checks of one ad run side by side and never
     # wait on a step that holds the ad.
     with one_at_a_time(PRODUCT_EDGES_LOCK, f"{job.product_id}:{item.file}"):
-        earlier = (
-            ModelCall.objects.filter(
-                job__product_id=job.product_id,
-                purpose=PURPOSE,
-                images__contains=[{"key": item.file}],
-            )
-            .order_by("-pk")
-            .first()
-        )
+        earlier = saved_mark(job, item)
         if earlier is not None:
-            if earlier.outcome == ModelCall.Outcome.SUCCEEDED and earlier.output is not None:
-                return _mark_from(_Answer.model_validate(earlier.output))
-            return UNKNOWN
+            return earlier
         warnings = Job.with_dropped.values_list("ad_warnings", flat=True).get(pk=job.pk)
         if any(
             warning.get("kind") == notices.PRODUCT_EDGES_NOT_MARKED.name

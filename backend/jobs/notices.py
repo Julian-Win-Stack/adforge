@@ -213,6 +213,7 @@ END_PICTURE_UNCHECKED = _developer("end_picture_unchecked")
 END_PICTURE_CLIP_REFUSED = _developer("end_picture_clip_refused")
 FAILED_END_PICTURE_FILMED = _developer("failed_end_picture_filmed")
 FILM_ARGUMENTS_FITTED = _developer("film_arguments_fitted", failure=False)
+FIRST_PRODUCT_FLAG = _developer("first_product_flag", failure=False)
 CLIP_SELECTION_FITTED = _developer("clip_selection_fitted", failure=False)
 CUT_WINDOWS_FITTED = _developer("cut_windows_fitted", failure=False)
 # The clip judge could not answer its pass-through question.

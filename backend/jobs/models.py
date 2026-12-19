@@ -979,6 +979,9 @@ class Scene(models.Model):
         help_text="Library number of an original photo showing the product as used in this shot, "
         '"none" when no photo does, or blank when not asked.',
     )
+    last_shot_edit_at = models.DateTimeField(
+        null=True, blank=True, help_text="When edit_scene last changed this shot's plan."
+    )
     draw_reason = models.TextField(
         blank=True,
         default="",
