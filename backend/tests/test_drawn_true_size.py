@@ -309,11 +309,10 @@ def test_a_product_shot_drawn_too_big_next_to_a_person_is_shrunk(
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     [shot_call] = ModelCall.objects.filter(purpose="draw_product_shot")
-    [added] = ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE)
-    assert isinstance(shot_call.output, dict) and isinstance(added.output, dict)
-    assert picture.file not in (shot_call.output["file"], added.output["file"])
-    # Sized after the add call: the kept request holds both calls' words.
-    assert product_shots.THEN_EDITED in picture.text
+    assert isinstance(shot_call.output, dict)
+    assert picture.file != shot_call.output["file"]
+    assert not ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE).exists()
+    assert "What touches, holds or lies on the product:" in picture.text
     record = body_size(picture)
     assert record is not None and record["s_done"] == 0.6
     line = f"In this picture {true_size.resized_line(2.0, 0.5 / true_size.WARP_LEAST, BESIDE)}."

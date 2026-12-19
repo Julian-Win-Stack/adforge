@@ -5,10 +5,10 @@ from agents import look_check, one_agent_pictures, one_agent_scenes
 from agents.scene_agent import draw_starting_picture, silent
 
 FACT = (
-    "The picture model redraws a product wrong when something covers it or a hand holds it as "
-    "it is first drawn. draw_product_shots draws the product bare and whole first and adds what "
-    "touches it in a second step, so the product keeps the look of the shop's photos. "
-    "draw_scene_picture draws the whole picture in one step."
+    "The picture model copies the product from the photo it is given and mixes photos when "
+    "given several. draw_product_shots draws each product shot from ONE real shop photo that "
+    "shows the side the shot sees, so the product keeps that photo's look. draw_scene_picture "
+    "draws the whole picture in one step from several photos and words."
 )
 
 
@@ -22,7 +22,7 @@ def test_the_fact_reads_as_approved_and_is_one_constant() -> None:
 def test_draw_scene_picture_keeps_the_bare_first_fact_before_the_plan_guidance() -> None:
     described = one_agent_scenes.DrawScenePicture.__doc__ or ""
     assert described.endswith(
-        f" {FACT} A picture that does not show the product has no product to draw bare first."
+        f" {FACT} Use this tool for a picture that does not show the product."
         f" {one_agent_scenes.AROUND_TOOL_FACT}"
     )
     assert described.startswith("Draw a scene's starting picture in the background.")
@@ -31,8 +31,8 @@ def test_draw_scene_picture_keeps_the_bare_first_fact_before_the_plan_guidance()
 def test_the_one_step_box_and_its_refusal_read_as_approved() -> None:
     assert one_agent_scenes.ONE_STEP_BOX == (
         "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
-        'the product bare first. Write "no product" when this picture does not show the product. '
-        "Any reason is taken as written."
+        'the product from one real shop photo. Write "no product" when this picture does not show '
+        "the product. Any reason is taken as written."
     )
     assert one_agent_scenes.ONE_STEP_BLANK == (
         "one_step_because is empty. Write why this picture is drawn in one step and not with "
@@ -55,7 +55,8 @@ def test_the_look_checks_third_choice_reads_as_approved() -> None:
         '"draw the picture again": the whole picture is drawn new. Use it when the size or the '
         "place is wrong, or when something else in the picture must change. A picture from "
         "draw_scene_picture is drawn new in one step; a picture from draw_product_shots is drawn "
-        'new with the product bare first. "I draw it myself": code draws nothing and you draw '
+        'from its saved shot and its one shop photo. "I draw it myself": code draws nothing '
+        "and you draw "
         f"the scene's starting picture with the tool you choose. {FACT}"
     )
     assert look_check.FIX_BLANK == f"fix is blank. Choose one: {look_check.FIX_FACTS}"

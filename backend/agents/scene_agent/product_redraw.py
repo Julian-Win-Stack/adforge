@@ -28,6 +28,8 @@ from jobs import as_the_product, notices, product_guides, product_look, tiny_pro
 from jobs.library import LibraryEntry
 from jobs.models import Job, ProducedItem
 
+from .photos import SelectedPhoto
+
 logger = logging.getLogger(__name__)
 
 PURPOSE = "redraw_product_patch"
@@ -147,6 +149,7 @@ def on_product_flag(
     recheck: Callable[[str], dict[str, Any]],
     colour: str = "",
     scene: int | None = None,
+    source: SelectedPhoto | None = None,
 ) -> Redrawn:
     """The picture `key` with its product redrawn when `ruling` is a product flag on a tiny
     product; else as it is, with its ruling, at no cost (#1643: on a product that is not tiny
@@ -154,10 +157,12 @@ def on_product_flag(
     Producer decides what to do with the flag)."""
     if not is_product_flag(ruling) or not tiny_product.job_is_tiny(job):
         return Redrawn(key, ruling)
-    first = redraw_product(job, key, ruling, recheck=recheck, colour=colour, scene=scene)
+    first = redraw_product(
+        job, key, ruling, recheck=recheck, colour=colour, scene=scene, source=source
+    )
     if not is_product_flag(first.ruling) or "skipped" in (first.record or {}):
         return first
-    return _repeat(job, first, recheck=recheck, colour=colour, scene=scene)
+    return _repeat(job, first, recheck=recheck, colour=colour, scene=scene, source=source)
 
 
 def _repeat(
@@ -167,6 +172,7 @@ def _repeat(
     recheck: Callable[[str], dict[str, Any]],
     colour: str,
     scene: int | None,
+    source: SelectedPhoto | None,
 ) -> Redrawn:
     """A tiny product still flagged after `first`: redrawn again from the picture just kept,
     with the kept check's own words, while the check flags it, up to MOST_TINY_REDRAWS."""
@@ -181,6 +187,7 @@ def _repeat(
             wrong=_says(kept.ruling),
             scene=scene,
             after=len(chain),
+            source=source,
         )
         if "skipped" in (again.record or {}):
             # The reason is in the skip's developer notice.
@@ -242,6 +249,7 @@ def redraw_product(
     wrong: str = "",
     scene: int | None = None,
     after: int = 0,
+    source: SelectedPhoto | None = None,
 ) -> Redrawn:
     """Redraw the product in the picture `key` once: its patch, enlarged, beside the product's
     guides when it has them (jobs/product_guides.py), else up to MOST_PHOTOS real photos,
@@ -255,10 +263,24 @@ def redraw_product(
     name = f"product-redraw/{job.pk}/{uuid.uuid4().hex[:12]}"
     record: dict[str, Any] = {"first_file": key, "first_ruling": ruling}
     try:
-        guides = _guides_in(job, colour)
+        if source is None:
+            guides = _guides_in(job, colour)
+        else:
+            guide = next(
+                (
+                    guide
+                    for guide in product_guides.of_job(job)
+                    if guide.photo == source.library_number
+                ),
+                None,
+            )
+            guides = [guide] if guide is not None else []
         if guides:
             references = [guide.file for guide in guides]
             record["guides"] = references
+        elif source is not None:
+            references = [source.file]
+            record["photos"] = [source.library_number]
         else:
             photos = real_photos(job, colour)
             if not photos:
@@ -266,7 +288,10 @@ def redraw_product(
             references = [photo.file for photo in photos]
             record["photos"] = [photo.number for photo in photos]
         asked = Asked(
-            look=product_look.drawing_line(job), words=words, wrong=wrong, guided=bool(guides)
+            look=product_look.drawing_line(job) if source is None else "",
+            words=words,
+            wrong=wrong,
+            guided=bool(guides),
         )
         box = find(job, key, references, DRAWN)
         if box is None:

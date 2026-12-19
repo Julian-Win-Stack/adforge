@@ -6,10 +6,8 @@ from agents import one_agent_scenes, product_shots
 def test_the_on_product_box_reads_as_approved() -> None:
     assert product_shots.ON_PRODUCT_BOX == (
         "What touches, holds or lies on the product in this shot: a hand holding it, food on it, "
-        'wool on its pins, a lid on it; or "nothing". A shot starting from photo_this_way draws '
-        "this in the same request. Without that photo, the model redraws a product wrong when "
-        "something covers or holds it as it is first drawn, so code draws it bare and whole "
-        "first, then adds this in a second step that keeps the product as drawn."
+        'wool on its pins, a lid on it; or "nothing". It is drawn in the same request as the shot, '
+        "from the shot's one photo."
     )
     fields = product_shots.Shot.model_fields
     assert fields["on_product"].description == product_shots.ON_PRODUCT_BOX
@@ -20,10 +18,9 @@ def test_the_on_product_box_reads_as_approved() -> None:
 
 def test_the_shots_description_box_reads_as_approved() -> None:
     assert product_shots.Shot.model_fields["description"].description == (
-        "This shot's own picture: framing, pose, where the product is and how big it is in the "
-        "frame. When no photo_this_way shows that moment, describe the product bare and whole, "
-        "with hands and people clear of it. What touches, holds or lies on it goes in on_product. "
-        "Not what the product looks like."
+        "This shot's own picture: framing, pose, which side of the product the camera sees, where "
+        "the product is and how big it is in the frame. What touches, holds or lies on it goes in "
+        "on_product. Not what the product looks like: that comes from the one photo."
     )
 
 
@@ -44,10 +41,6 @@ def test_the_refusals_read_as_approved() -> None:
 
 
 def test_the_picture_lines_read_as_approved() -> None:
-    assert product_shots.BARE_LINE == (
-        "The product is bare and whole in this picture: nothing lies on it, no hand touches or "
-        "holds it, and every part of it is in clear view."
-    )
     assert product_shots.ADD_KEEP_LINE == (
         "Edit image 1. Keep the product exactly as drawn in image 1: the same size, place, "
         "angle, outline, proportions and every detail, redrawn nowhere except where the new "
@@ -59,46 +52,106 @@ def test_the_picture_lines_read_as_approved() -> None:
         "Image 2: The ad's product, a real photo of it. The product in image 1 already matches "
         "it; keep it so."
     )
-    assert product_shots.REDO_CHANGE_LINE.format(change="Lift it.") == (
-        "Change: Lift it. Anything that touches or lies on the product is added in a later "
-        "step, not here."
-    )
     assert product_shots.THEN_EDITED == "--- then, as an edit of that picture ---"
 
 
 def test_what_the_producer_is_told_reads_as_approved() -> None:
     assert product_shots.TOLD == (
         "Draw an ad's product shots, the shots whose starting picture shows the product, in one "
-        "call. Code draws each shot alone at full size from the shop's real product photos, the "
-        "cast pictures and your words. When photo_this_way shows the moment, code starts there, "
-        "using the pose, placement and scale in that photo and drawing on_product in one request. "
-        "Otherwise it draws the product bare and whole, then adds what on_product names to that "
-        "picture, keeping the product as drawn. "
-        "The picture model redraws a product wrong when something covers it or a hand holds it "
-        "as it is first drawn, and when it copies a small drawn copy of it, so no wide guide "
-        "picture is sent. People, clothes, room and light stay matched from shot to shot through "
-        "people_place_light, written once for all the shots, and the cast pictures. Each "
-        "full-size picture is checked and arrives like a drawn picture, ready to film. Shots in "
-        "different places can be listed together, each with its place in its own description. A "
-        "shot that does not show the product is drawn with draw_scene_picture. A bad shot is "
-        "redone alone with redo in place of shots: code draws only that shot again, with your "
+        "call. Code draws each shot alone at full size from ONE real shop photo, named in "
+        "photo_this_way, plus the cast pictures and your words; no other product photo is sent. "
+        "The picture model copies the product from the one photo it is given and mixes photos "
+        "when given several, so every product shot it draws is drawn from ONE real shop photo, "
+        "and only that product photo is sent. It can change the person, the pose, the place and "
+        "the distance, but it draws only what that photo shows of the product: a side the photo "
+        "does not show gets made up. A graphic with printed words gets its words copied. "
+        "Pick the photo that shows the product from the side the shot's camera sees and in "
+        "the same "
+        "state (worn, held, standing, lying), the one that shows the most of what the "
+        "camera will see. "
+        "When no photo shows that side, turning the camera or changing the action to a side "
+        "a photo "
+        "shows keeps the product right. When the plan's photo can be kept as it is, code draws the "
+        "scene around it instead. People, clothes, room and light stay matched from shot to shot "
+        "through people_place_light, written once for all the shots, and the cast pictures. Each "
+        "full-size picture is checked against its one photo and arrives like a drawn "
+        "picture, ready to "
+        "film. Shots in different places can be listed together, each with its place in its own "
+        "description. A shot that does not show the product is drawn with "
+        "draw_scene_picture. A bad "
+        "shot is redone alone with redo in place of shots: code draws only that shot again, "
+        "with your "
         "change; the other shots stay as they are. "
-        f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT} "
+        f"{one_agent_scenes.MATCH_FACT} "
+        "Write where the product is, how it is held or worn and how big it is in the frame, and "
+        "leave what it looks like to the photo: a look written in words gives the picture model a "
+        "second description to choose from. "
         "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
         "code keeps that picture and draws the scene around it. To draw the shot new instead, "
         "change the scene's plan first (edit_scene)."
     )
     assert product_shots.STARTED.format(scenes="1, 2") == (
-        "Started scenes 1, 2. Each starting picture is drawn alone at full size from the real "
-        "photos with the product bare, then what touches it is added, checked, and arrives on "
-        "its own."
+        "Started scenes 1, 2. Each drawn starting picture uses one shop photo, is checked "
+        "against it and arrives on its own."
     )
 
 
 def test_the_first_shot_match_line_reads_as_approved() -> None:
-    assert product_shots.MATCH_LINE.format(number=4) == (
+    assert product_shots.ONE_PHOTO_MATCH.format(number=4) == (
         "Image 4: an earlier shot of this same ad. Match its table, background props, cloth, "
-        "loose things and light only. The product comes from the shop's real photos and the "
-        "written look, not from this picture."
+        "loose things and light only. The product comes from image 1 alone, not from this picture."
     )
     assert (product_shots.MATCH_LOOK_SECONDS, product_shots.MATCH_WAIT_SECONDS) == (3, 420)
+
+
+def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
+    box = product_shots.Shot.model_fields["photo_this_way"]
+    assert box.is_required()
+    assert box.description == (
+        "The library number of the ONE shop photo this shot is drawn from: the photo that shows "
+        "the product from the side the shot's camera sees and in the same state (worn, held, "
+        "standing, lying), the one that shows the most of what the camera will see. Null takes "
+        "the photo the plan names for the scene."
+    )
+    redo = product_shots.Redo.model_fields["photo_this_way"]
+    assert redo.default is None
+    assert redo.description == (
+        "Leave null to draw again from the shot's photo. A library number here replaces it: "
+        "the photo that shows the product from the side the shot's camera sees, the one that "
+        "shows the most of what the camera will see."
+    )
+    assert product_shots.ONE_PHOTO_LINE == "Image 1: the shop's real photo of the product."
+    assert product_shots.ONE_PHOTO_DESCRIPTION == "Draw one new photo: {description}"
+    assert product_shots.PEOPLE_PLACE_LIGHT == "People, place and light: {words}"
+    assert (
+        product_shots.ON_PRODUCT_LINE == "What touches, holds or lies on the product: {on_product}"
+    )
+    assert product_shots.ONE_PHOTO_PRODUCT == (
+        "The product is exactly the one in image 1, seen from the same side: every part, "
+        "mark, zip, "
+        "strip and piece of lettering keeps its shape, its size and its place on the product. "
+        "Draw no part of the product that image 1 does not show. Add no logo, text or part."
+    )
+    assert product_shots.ONE_PHOTO_COLOUR.format(colour="blue") == "Draw the product in blue."
+    assert product_shots.COLOUR_PHOTO_LINE.format(colour="blue") == (
+        "The same product in the ad's colour, blue. Take only its colour from this photo."
+    )
+    assert product_shots.ONE_PHOTO_SCENE == (
+        "Take the person, the place and the light from this shot's words and the other images. "
+        "Do not copy image 1's background or person."
+    )
+    assert product_shots.ONE_PHOTO_END == "One complete, sharp vertical photo. No text added."
+    assert product_shots.PHOTO_BLANK.format(scene=2) == (
+        "Scene 2: photo_this_way is blank. Name the library number of the one shop photo this "
+        "shot is drawn from. Nothing was drawn."
+    )
+    assert product_shots.PHOTO_UNUSABLE.format(scene=2, photo=5, why="Not usable.") == (
+        "Scene 2: library photo 5 can't start this shot. Not usable. Name another shop photo "
+        "in photo_this_way. Nothing was drawn."
+    )
+    assert product_shots.START_PHOTO_LEFT_OUT == (
+        "Code ignored library photo {photo} for scene {scene}'s photo_this_way. {why}"
+    )
+    assert product_shots.START_PHOTO_OWNER_REFERENCE == (
+        "This owner photo is a scene reference, not a photo of the product."
+    )

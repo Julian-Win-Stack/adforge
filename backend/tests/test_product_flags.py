@@ -235,6 +235,7 @@ def test_the_limit_also_refuses_edits_and_product_shot_drawings(scene: Scene) ->
                     "on_product": "nothing",
                     "real_size": "A mug",
                     "product_words": "none in view",
+                    "photo_this_way": None,
                 }
             ],
         },
@@ -245,7 +246,8 @@ def test_the_limit_also_refuses_edits_and_product_shot_drawings(scene: Scene) ->
     assert scene.steps.count() == 2
 
 
-def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene) -> None:
+@pytest.mark.parametrize("use_batch", [False, True], ids=["one scene", "product shots"])
+def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene, use_batch: bool) -> None:
     _picture(scene, 1)
     _picture(scene, 2)
     add_picture(scene)
@@ -254,16 +256,24 @@ def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene) -> None:
     scene.photo_this_way = "1"
     scene.save(update_fields=["on_screen", "product_motion", "photo_this_way"])
 
-    answer = _run(
-        scene,
-        DrawScenePicture,
-        {
-            "real_size": "Mug",
-            "product_words": "none in view",
-            "description": "A wider view",
-            "one_step_because": "Use the real picture",
-        },
-    )
+    shot = {
+        "real_size": "Mug",
+        "product_words": "none in view",
+        "description": "A wider view",
+    }
+    if use_batch:
+        answer = _run(
+            scene,
+            DrawProductShots,
+            {
+                "people_place_light": "A table in daylight",
+                "shots": [
+                    {**shot, "scene": scene.number, "on_product": "nothing", "photo_this_way": None}
+                ],
+            },
+        )
+    else:
+        answer = _run(scene, DrawScenePicture, {**shot, "one_step_because": "Use the real picture"})
     assert answer.kind == "made", answer.text
 
 

@@ -882,6 +882,7 @@ NOT_THE_SCENES_PLAN = {
     # steps have a fingerprint calculated before the column existed.
     "photo_this_way",
     "last_shot_edit_at",
+    "plan_photo_this_way",
 }
 
 
@@ -982,6 +983,14 @@ class Scene(models.Model):
     )
     last_shot_edit_at = models.DateTimeField(
         null=True, blank=True, help_text="When edit_scene last changed this shot's plan."
+    )
+    # Null is a legacy scene whose photo_this_way is still its plan. A blank snapshot
+    # preserves a plan that named no photo when a draw saves its chosen source.
+    plan_photo_this_way = models.CharField(  # noqa: DJ001
+        max_length=8,
+        null=True,
+        blank=True,
+        help_text="Original plan choice when photo_this_way holds a draw's source.",
     )
     draw_reason = models.TextField(
         blank=True,
@@ -1213,6 +1222,12 @@ class Scene(models.Model):
 
     def __str__(self) -> str:
         return f"Scene {self.number}: {self.line}"
+
+    @property
+    def planned_product_photo(self) -> str:
+        if self.plan_photo_this_way is not None:
+            return self.plan_photo_this_way
+        return self.photo_this_way
 
     def plan_again(self) -> bool:
         """Plan the scene again if it is finished, as when it gets a new starting picture: its

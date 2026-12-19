@@ -516,7 +516,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 if requested.distance and requested.distance != previous.distance:
                     changed.append("the shot distance")
                 if requested.photo_this_way is not None and (
-                    requested.photo_this_way != photo_showing_shot_saved(previous.photo_this_way)
+                    requested.photo_this_way
+                    != photo_showing_shot_saved(previous.planned_product_photo)
                 ):
                     changed.append("the photo showing the product this way")
             if cast is not None and isinstance(requested, _StoredReplannedScene):
@@ -1151,7 +1152,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "product_setting": previous.product_setting,
             "distance": previous.distance or None,
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
-            "photo_this_way": photo_showing_shot_saved(previous.photo_this_way),
+            "photo_this_way": photo_showing_shot_saved(previous.planned_product_photo),
             "draw_reason": previous.draw_reason,
             "owner_video": previous.owner_video,
         }
