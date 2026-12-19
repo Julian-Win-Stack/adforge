@@ -95,15 +95,19 @@ def _corner(start: int, end: int, side: int, span: int) -> int:
 
 def prepare(picture: Image.Image, cut: tuple[int, int, int, int]) -> Sources:
     patch = picture.crop(cut).resize((PATCH_SIDE, PATCH_SIDE), Image.Resampling.LANCZOS)
+    return Sources(
+        product_redraw._save(patch, "part-fix-crop.png"),
+        outlined_picture(picture, cut),
+    )
+
+
+def outlined_picture(picture: Image.Image, cut: tuple[int, int, int, int]) -> str:
     outlined = picture.copy()
     left, top, right, bottom = cut
     ImageDraw.Draw(outlined).rectangle(
         (left, top, right - 1, bottom - 1), outline=RED, width=RED_LINE
     )
-    return Sources(
-        product_redraw._save(patch, "part-fix-crop.png"),
-        product_redraw._save(outlined, "part-fix-outline.png"),
-    )
+    return product_redraw._save(outlined, "part-fix-outline.png")
 
 
 def draw(
@@ -162,16 +166,32 @@ def draw_pair(
         steps=steps,
         edit=edit,
     )
-    return _send(
+    return put_back(
         job,
-        back_purpose,
-        back_prompt,
-        [sources.outlined, corrected],
+        sources.outlined,
+        corrected,
+        purpose=back_purpose,
+        prompt=back_prompt,
         size=picture_size,
         scene=scene,
         steps=steps,
         edit=edit,
     )
+
+
+def put_back(
+    job: Job,
+    outlined: str,
+    corrected: str,
+    *,
+    purpose: str,
+    prompt: str,
+    size: str,
+    scene: int | None,
+    steps: dict[str, Any],
+) -> str:
+    """Put an already drawn repair piece back using the same image routes."""
+    return _send(job, purpose, prompt, [outlined, corrected], size=size, scene=scene, steps=steps)
 
 
 def _size_first(prompt: str, sentence: str) -> str:

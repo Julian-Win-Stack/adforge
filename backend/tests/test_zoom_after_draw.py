@@ -8,9 +8,10 @@ from adforge import file_store
 from agents.pause import StoppedByPause
 from agents.scene_agent import zoom_after_draw
 from gateway.fake import FakeModel
-from gateway.gateway import charged_to
+from gateway.gateway import charged_to, checked_before_paid_work
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
+from jobs import product_look
 from jobs.models import Job
 
 from .conftest import handoffs, picture, recorded
@@ -175,3 +176,106 @@ def test_an_uncertain_paid_zoom_is_not_submitted_again(
     else:
         assert result.file == shot[1] and result.record["reason"] == "interrupted"
         assert recorded(api, session_id, kind="small_product_zoom_dropped")
+
+
+@pytest.mark.django_db
+def test_a_paid_crop_resumes_only_its_put_back_and_keeps_the_resized_file_on_replay(
+    fake_model: FakeModel, shot: tuple[Job, str, str], api: APIClient, session_id: str
+) -> None:
+    from agents.models import ToolCall
+
+    job = shot[0]
+    call = ToolCall.objects.create(
+        session_id=session_id, job=job, agent="producer", tool="draw_product_shots", arguments={}
+    )
+    piece = file_store.save("paid-piece.png", picture(1024, 1024, (90, 110, 140)))
+    ModelCall.objects.create(
+        tool_call=call,
+        job=job,
+        model="gpt-image-2.6-sunburst",
+        provider="openai",
+        purpose=ZOOM,
+        attempt=1,
+        handoff={},
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        output={"file": piece},
+        duration_ms=0,
+    )
+    found(fake_model, BEFORE, BEFORE)
+    fake_model.draws(PUT_BACK, lambda _: picture(1024, 1024, (80, 100, 120)))
+
+    with charged_to(call, save_picture_intent=True):
+        result = run(shot)
+        replay = run(shot)
+
+    assert result.file != shot[1] and result.record["kept"] is True
+    assert result == replay
+    assert result.record["output_size"] == "1024x1024"
+    assert fake_model.edits_asked == [(PUT_BACK, "1152x2048")]
+    [put_back] = handoffs(PUT_BACK)
+    assert put_back["pictures"][1] == piece
+    assert len(recorded(api, session_id, kind="small_product_zoomed")) == 1
+    assert len(recorded(api, session_id, kind="part_fix_image_rescaled")) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [("BlockedBySafetyFilter: refused", "refused"), ("RuntimeError: broken", "failed")],
+)
+def test_resume_keeps_a_definitive_fault_distinct_from_an_uncertain_send(
+    fake_model: FakeModel,
+    shot: tuple[Job, str, str],
+    api: APIClient,
+    session_id: str,
+    error: str,
+    reason: str,
+) -> None:
+    from agents.models import ToolCall
+
+    job = shot[0]
+    call = ToolCall.objects.create(
+        session_id=session_id, job=job, agent="producer", tool="draw_product_shots", arguments={}
+    )
+    ModelCall.objects.create(
+        tool_call=call,
+        job=job,
+        model="gpt-image-2.6-sunburst",
+        provider="openai",
+        purpose=ZOOM,
+        attempt=1,
+        handoff={},
+        outcome=ModelCall.Outcome.FAILED,
+        error=error,
+        duration_ms=0,
+    )
+    found(fake_model, BEFORE)
+
+    with charged_to(call):
+        result = run(shot)
+        assert run(shot) == result
+
+    assert result.file == shot[1] and result.record["reason"] == reason
+    assert not fake_model.edits_asked
+    assert len(recorded(api, session_id, kind="small_product_zoom_dropped")) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stopping_at", [1, 2])
+def test_a_pause_stops_before_the_next_zoom_measurement(
+    fake_model: FakeModel, shot: tuple[Job, str, str], stopping_at: int
+) -> None:
+    checked = 0
+
+    def check(purpose: str) -> None:
+        nonlocal checked
+        if purpose == product_look.BOX_PURPOSE:
+            checked += 1
+            if checked == stopping_at:
+                raise StoppedByPause("The next measurement was not sent.")
+
+    found(fake_model, BEFORE, BEFORE)
+    with checked_before_paid_work(check), pytest.raises(StoppedByPause):
+        run(shot)
+
+    assert len(handoffs(product_look.BOX_PURPOSE)) == stopping_at - 1
