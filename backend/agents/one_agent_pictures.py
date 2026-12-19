@@ -54,7 +54,7 @@ CUT_OFF_PAINT = (
     "Nothing was drawn or charged. Library item {number} {why}, so it can't be {way}: "
     "beside an edge where the product leaves the picture the picture model would have to "
     "make the product up.{whole} Picture {number} can start the shot as it is: use_shop_photo "
-    "with method crop, filmed as a push in."
+    "with method crop."
 )
 
 AROUND_BLANK = (

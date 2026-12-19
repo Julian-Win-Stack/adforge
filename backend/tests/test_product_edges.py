@@ -206,7 +206,7 @@ def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(
 
     assert "Nothing was drawn or charged." in str(refused.value)
     assert "Library picture 2 shows the whole product." in str(refused.value)
-    assert "method crop, filmed as a push in" in str(refused.value)
+    assert str(refused.value).endswith("with method crop.")
     assert not scene.steps.exists()
     job.refresh_from_db()
     assert notices.CUT_OFF_PAINT_REFUSED.name in [w["kind"] for w in job.ad_warnings]

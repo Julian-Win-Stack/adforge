@@ -120,7 +120,7 @@ def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     assert ruling["product_height_px"] == round(0.4 * 1920)
     if fit is EXTEND:
         assert (made.sent or {})["form"][small_in_frame.CUT_EDGES] == ["left"]
-        assert "cuts the product off at the left edge" in answer
+        assert small_in_frame.CUT_FILM_FACT.format(edges="left edge") in answer
     # Told once, in words only: the mark and the heights stay out of the ruling it reads.
     assert answer.count(FACT) == 1
     assert '"real_product"' not in answer and "product_height_px" not in answer
@@ -220,8 +220,8 @@ def test_a_cut_off_crop_can_film_an_action_within_the_picture(
 
     assert (made.sent or {})["form"][small_in_frame.CUT_EDGES] == ["top", "left"]
     assert small_in_frame.holds_real_product(made.ruling)
-    assert "cuts the product off at the top and left edges" in answer
-    assert answer.index("top and left edges") < answer.index(FACT)
+    cut_fact = small_in_frame.CUT_FILM_FACT.format(edges="top and left edges")
+    assert answer.index(cut_fact) < answer.index(FACT)
     assert small_in_frame.CUT_EDGES not in answer
 
     assert filmed(producer, move="action").startswith("Started filming")
