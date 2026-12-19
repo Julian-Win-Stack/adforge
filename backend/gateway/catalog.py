@@ -156,6 +156,12 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "measure_person_in_picture": "gpt-6.2-sol",
     # A drawn picture's product patch redrawn, enlarged, after a product flag (ADR 0032).
     "redraw_product_patch": "gpt-image-2.6-sunburst",
+    # The part fix (agents/scene_agent/part_fix.py): the ONE real photo that shows the wrong
+    # part picked, then the part redrawn in the whole picture, or zoomed in and put back.
+    "pick_part_photo": "gpt-6.2-sol",
+    "fix_part_whole": "gpt-image-2.6-sunburst",
+    "fix_part_zoom": "gpt-image-2.6-sunburst",
+    "fix_part_put_back": "gpt-image-2.6-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

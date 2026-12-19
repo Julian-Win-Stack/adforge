@@ -259,6 +259,16 @@ PERSON_MEASURE_FAILED = _developer("person_measure_failed")
 # A picture flagged on the product was kept as drawn: its product redraw was skipped or failed
 # (agents/scene_agent/product_redraw.py).
 PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
+# The part fix (agents/scene_agent/part_fix.py, prototype fix 8): only the named wrong part of
+# a drawn product redrawn from ONE real photo. Counted by the test round.
+PART_FIX_RAN = _developer("part_fix_ran", failure=False)
+PART_FIX_NO_PHOTO = _developer("part_fix_no_photo", failure=False)
+PART_FIX_ZOOM_REFUSED = _developer("part_fix_zoom_refused")
+PART_FIX_SIZE_REDRAWN = _developer("part_fix_size_redrawn", failure=False)
+PART_FIX_SIZE_STILL_OFF = _developer("part_fix_size_still_off")
+PART_FIX_STILL_FLAGGED = _developer("part_fix_still_flagged")
+PART_FIX_NOT_FOUND = _developer("part_fix_not_found")
+PART_FIX_FAILED = _developer("part_fix_failed")
 # A tiny product's picture check ran as before, unmeasured and without the enlarged cut: its
 # main part was not found in the picture, or finding or cutting it failed
 # (agents/scene_agent/picture_check.py).

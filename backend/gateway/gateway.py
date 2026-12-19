@@ -42,6 +42,7 @@ from .models import ModelCall, SystemPrompt
 from .types import (
     EDITING_FOR,
     FREE_EXAMPLE_PICTURES,
+    MODERATION_FOR,
     OPENAI_COMPACTION,
     TRANSCRIBING_FOR,
     AgentProvider,
@@ -1388,6 +1389,7 @@ def edit_picture(
     size: str | None = None,
     retry_on_safety_filter: bool = True,
     single_attempt: bool = False,
+    moderation: str | None = None,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -1396,10 +1398,16 @@ def edit_picture(
     cut-out or a paint of a photo (#273 point 1).
     Returns the new picture's key in the file store. `details` are kept on its model call
     record for the caller. Set `retry_on_safety_filter=False` to keep a first refusal, or
-    `single_attempt=True` to submit only one edit across all providers."""
+    `single_attempt=True` to submit only one edit across all providers. `moderation="low"`
+    asks OpenAI's less strict safety filter (not sent to Azure)."""
     before_paying(purpose)
     handoff = PictureEditHandoff(
-        prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality, size=size
+        prompt=prompt,
+        pictures=list(pictures),
+        details=details or {},
+        quality=quality,
+        size=size,
+        moderation=moderation,
     )
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
@@ -1410,6 +1418,7 @@ def edit_picture(
             with PIL.Image.open(io.BytesIO(given[0])) as first:
                 size = catalog.edit_size(*first.size)
         editing = EDITING_FOR.set(purpose)
+        strictness = MODERATION_FOR.set(moderation)
         try:
             return provider.edit(
                 model=model,
@@ -1420,6 +1429,7 @@ def edit_picture(
                 on_azure=on_azure,
             )
         finally:
+            MODERATION_FOR.reset(strictness)
             EDITING_FOR.reset(editing)
 
     key = _picture_made(

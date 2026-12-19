@@ -527,6 +527,9 @@ class PortraitHandoff(Handoff):
 # The purpose a picture is being made from other pictures for, while the provider makes it:
 # what a stand-in provider for tests knows the picture by.
 EDITING_FOR: ContextVar[str | None] = ContextVar("editing_for", default=None)
+# The safety filter's strictness an edit asks OpenAI for ("low" or "auto"); None sends nothing,
+# so the strict default holds. Set only by edit_picture(moderation=...), read by the adapter.
+MODERATION_FOR: ContextVar[str | None] = ContextVar("moderation_for", default=None)
 
 
 class PictureEditHandoff(Handoff):
@@ -539,6 +542,8 @@ class PictureEditHandoff(Handoff):
     # The size to draw at, "<width>x<height>", when not the usual tall picture: a wide picture
     # of an ad's product shots side by side (agents.product_shots).
     size: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The safety filter's strictness asked for ("low"), when not OpenAI's strict default.
+    moderation: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # Caller context kept with the drawing request, never sent to the picture model.
     details: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
