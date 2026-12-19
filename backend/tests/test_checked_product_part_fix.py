@@ -1,5 +1,7 @@
 """A Producer's repair of the current drawn product, independent of an owner filing."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -12,6 +14,7 @@ from agents.loop import _run as run_tool
 from agents.models import ToolCall
 from agents.producer import PRODUCER
 from agents.scene_agent import part_fix, product_flags
+from agents.scene_agent.photos import ONE_PHOTO_LINE, one_photo
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import UnusableReply
@@ -47,15 +50,78 @@ def _call(scene: Scene, **values: Any) -> ToolCall:
     )
 
 
-def _fix(scene: Scene, **values: Any) -> ToolAnswer:
-    return run_tool(PRODUCER, _call(scene, **values), look_check.FixProductPart, restarted=False)
+def _fix(scene: Scene, *, restarted: bool = False, **values: Any) -> ToolAnswer:
+    return run_tool(
+        PRODUCER, _call(scene, **values), look_check.FixProductPart, restarted=restarted
+    )
+
+
+def _one_photo_start(scene: Scene) -> tuple[str, str, str]:
+    add_picture(scene, number=1)
+    add_picture(scene, number=2)
+    first = scene.job.product.library.get(number=1).file
+    second = scene.job.product.library.get(number=2).file
+    old = _picture(scene, 1, tool="draw_product_shot")
+    old.file = file_store.save("old.png", picture(1152, 2048, (200, 200, 200)))
+    old.ruling = {"status": "passed"}
+    old.sent = {
+        "form": {"start_from": 1},
+        "photos": [{"file": first, "library_number": 1, "line": ONE_PHOTO_LINE}],
+    }
+    old.save(update_fields=["file", "ruling", "sent"])
+    return old.file, first, second
+
+
+@pytest.mark.parametrize("named", [None, 2])
+def test_one_photo_repairs_use_the_saved_or_explicit_reference_without_a_vision_pick(
+    scene: Scene, fake_model: FakeModel, api: APIClient, session_id: str, named: int | None
+) -> None:
+    old, first, second = _one_photo_start(scene)
+    measurements(fake_model, 0.6, 0.6, 0.6, 0.6)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES, PICTURE_PASSES)
+
+    answer = _fix(scene, photo=named)
+
+    chosen, source = (
+        (second, "named by the Producer") if named else (first, "saved as the shot's photo")
+    )
+    assert answer.kind == "made" and source in answer.text
+    assert handoffs(part_fix.WHOLE_PURPOSE)[0]["pictures"] == [old, chosen]
+    assert not handoffs(part_photos.PURPOSE)
+    repaired = scene.produced.latest("version")
+    saved = one_photo(repaired)
+    assert saved is not None and saved.source.file == chosen
+    checked = scene.job.model_calls.filter(purpose="check_scene_picture").latest("pk")
+    assert [each["key"] for each in checked.images] == [repaired.file, chosen]
+    [(_, notice)] = recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
+    assert source in notice
+
+    # Replay a saved form that predates the optional photo field. Its repaired ancestor
+    # supplies the chosen photo, with no new pick even if the scene plan still names photo 1.
+    again = _fix(scene, restarted=True)
+    assert again.kind == "made"
+    assert handoffs(part_fix.WHOLE_PURPOSE)[-1]["pictures"] == [repaired.file, chosen]
+    assert not handoffs(part_photos.PURPOSE)
+
+
+def test_an_explicit_number_outside_the_shop_library_is_refused_before_spending(
+    scene: Scene,
+) -> None:
+    _one_photo_start(scene)
+
+    answer = _fix(scene, photo=999)
+
+    assert answer.kind == "cant"
+    assert "The library has no picture 999." in answer.text
+    assert not scene.job.model_calls.exists()
 
 
 @pytest.mark.parametrize(
-    ("box", "reason"), [("part", look_check.PART_BLANK), ("what", look_check.WHAT_BLANK)]
+    ("part", "what", "reason"),
+    [(" ", "Only one handle.", look_check.PART_BLANK), ("handle", " ", look_check.WHAT_BLANK)],
 )
-def test_both_boxes_have_to_be_written(scene: Scene, box: str, reason: str) -> None:
-    answer = _fix(scene, **{box: " "})
+def test_both_boxes_have_to_be_written(scene: Scene, part: str, what: str, reason: str) -> None:
+    answer = _fix(scene, part=part, what=what)
 
     assert answer.kind == "cant" and reason in answer.text
     assert not scene.job.model_calls.exists()
@@ -114,6 +180,7 @@ def test_the_producer_can_repair_a_picture_that_passed_the_check(
         assert request["pictures"] == [old.file, photo.file]
         repaired = scene.produced.latest("version")
         assert repaired.pk != old.pk
+        assert one_photo(repaired) is None
         assert (repaired.sent or {})["part_fix"]["moment"] == "check"
         [(_, record)] = recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
         assert "the check step" in record
@@ -250,3 +317,43 @@ def test_after_a_part_repair_still_fails_the_answer_ends_with_changing_the_shot(
         "Picture ready.",
         f"{film}\n\n{flag}\n\n{change}",
     )
+
+
+@pytest.mark.parametrize("restriction", ["excluded", "how-to"])
+def test_named_photo_must_be_allowed_in_the_scene(
+    scene: Scene, api: APIClient, session_id: str, restriction: str
+) -> None:
+    _one_photo_start(scene)
+    if restriction == "excluded":
+        scene.excluded = [2]
+        scene.save(update_fields=["excluded"])
+    else:
+        scene.job.product.library.filter(number=2).update(kind="how-to")
+
+    answer = _fix(scene, photo=2)
+
+    assert answer.kind == "cant" and restriction in answer.text
+    assert not scene.job.model_calls.exists()
+    [(_, notice)] = recorded(api, session_id, kind=notices.PART_FIX_PHOTO_UNAVAILABLE.name)
+    assert restriction in notice
+
+
+def test_named_photo_is_revalidated_inside_the_repair_lease(
+    scene: Scene, api: APIClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _one_photo_start(scene)
+    changed = file_store.save("new-library-file.png", picture(1152, 2048, (100, 100, 100)))
+
+    @contextmanager
+    def photo_changed_before_lease(*args: str) -> Iterator[None]:
+        scene.job.product.library.filter(number=2).update(file=changed)
+        yield
+
+    monkeypatch.setattr(look_check, "one_at_a_time", photo_changed_before_lease)
+
+    answer = _fix(scene, photo=2)
+
+    assert answer.kind == "cant" and "changed before the part fix" in answer.text
+    assert not scene.job.model_calls.exists()
+    [(_, notice)] = recorded(api, session_id, kind=notices.PART_FIX_PHOTO_UNAVAILABLE.name)
+    assert "changed before the part fix" in notice

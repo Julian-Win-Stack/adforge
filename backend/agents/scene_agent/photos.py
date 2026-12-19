@@ -11,6 +11,7 @@ from jobs.models import ProducedItem
 
 # The picture model takes 16 pictures at most: the picture being edited, then the photos.
 MOST_EDIT_PHOTOS = 15
+REPLACEMENT_PHOTO = "replacement_photo"
 ONE_PHOTO_LINE = "Image 1: the shop's real photo of the product."
 COLOUR_PHOTO_LINE = (
     "The same product in the ad's colour, {colour}. Take only its colour from this photo."
@@ -43,6 +44,7 @@ class SelectedPhoto(BaseModel):
 class ShotPhoto:
     source: SelectedPhoto
     colour: SelectedPhoto | None
+    replaced: bool = False
 
 
 def one_photo(picture: ProducedItem) -> ShotPhoto | None:
@@ -50,15 +52,26 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
     if picture.scene_id is None:
         return None
     seen: set[int] = set()
+    replacement: SelectedPhoto | None = None
     current: ProducedItem | None = picture
     while current is not None:
         seen.add(current.pk)
         saved = _saved_record(current)
+        fix = saved.get("part_fix")
+        if replacement is None and isinstance(fix, dict) and fix.get("check_photo"):
+            try:
+                replacement = SelectedPhoto.model_validate(fix["check_photo"])
+            except ValidationError:
+                _incomplete(current, "the saved repair photo is invalid")
         form = saved.get("form")
         if form is not None and not isinstance(form, dict):
             _incomplete(current, "the saved draw form is invalid")
         number = form.get("start_from") if isinstance(form, dict) else None
-        if number is not None:
+        if (
+            current.kind == ProducedItem.Kind.STARTING_PICTURE
+            and number is not None
+            and not saved.get("redrawn_from")
+        ):
             if (source_number := _positive_id(number)) is None:
                 _incomplete(current, "the saved source photo number is invalid")
             else:
@@ -82,10 +95,20 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
                         ),
                         None,
                     )
-                    return ShotPhoto(source, colour)
+                    chosen = replacement or source
+                    assert isinstance(form, dict)
+                    if colour is not None and colour.file == chosen.file:
+                        colour = None
+                    return ShotPhoto(
+                        chosen, colour, replacement is not None or bool(form.get(REPLACEMENT_PHOTO))
+                    )
                 # Older multi-photo shots sometimes named a starting photo too.
-        current = _previous_picture(current, saved, seen, "redrawn_from", "edited_from")
-    return None
+        if current.kind == ProducedItem.Kind.END_PICTURE and current.made_from_id:
+            saved = {**saved, "made_from": current.made_from_id}
+        current = _previous_picture(
+            current, saved, seen, "made_from", "redrawn_from", "edited_from"
+        )
+    return ShotPhoto(replacement, None, replaced=True) if replacement is not None else None
 
 
 def _positive_id(raw: object) -> int | None:

@@ -40,7 +40,7 @@ from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame
-from .photos import SelectedPhoto, edit_photos, evidence_photos, one_photo
+from .photos import REPLACEMENT_PHOTO, SelectedPhoto, edit_photos, evidence_photos, one_photo
 from .picture_check import check, told
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
@@ -148,6 +148,7 @@ def draw_starting_picture(
     step: SceneStep,
     earlier: tuple[tuple[ProducedItem, str], ...] = (),
     code_changes: tuple[str, ...] = (),
+    replacement: SelectedPhoto | None = None,
 ) -> ProducedItem:
     """Draw or edit a starting picture using this Producer step's saved inputs."""
     window = call.scene_run
@@ -165,9 +166,9 @@ def draw_starting_picture(
     previous_picture = editing or current_picture(call)
     shot = one_photo(editing) if editing is not None else None
     originals = {item.number: item for item in library_items.originals(scene.job)}
-    photos: list[SelectedPhoto] = []
+    photos = [replacement] if replacement is not None else []
     pick_limit = page_views.MOST_PICTURES
-    used = int(editing is not None) + len(picks) + len(earlier)
+    used = int(editing is not None) + len(photos) + len(picks) + len(earlier)
     if used > pick_limit:
         raise Refused(f"{pick_limit} at most, {used - pick_limit} left to remove from your picks.")
     if scene_references.excluded_among(scene, (pick.item for pick in picks)):
@@ -204,9 +205,9 @@ def draw_starting_picture(
             "person, can carry it.",
         )
     shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
-    if editing is None:
+    if editing is None and replacement is None:
         _note_missing_product_photos(scene, originals)
-    packaging = _packaging_photo(scene, originals, picks)
+    packaging = _packaging_photo(scene, originals, picks) if replacement is None else None
     packaging_left_out = ""
     if packaging is not None and used >= pick_limit:
         packaging_left_out = (
@@ -214,7 +215,7 @@ def draw_starting_picture(
             f"{pick_limit} references were full. Drop one pick and draw again to send it."
         )
         packaging = None
-    for number, pick in enumerate(picks, 2 if editing else 1):
+    for number, pick in enumerate(picks, 1 + int(editing is not None) + len(photos)):
         original = originals[pick.item]
         item = (
             original
@@ -271,12 +272,17 @@ def draw_starting_picture(
             making="edited picture" if editing else "starting picture",
             refused_models=refused_models,
         )
-        if shot is None
+        if shot is None and replacement is None
         else []
     )
     product_photos = [*photos, *views]
     photos = product_photos.copy()
-    evidence = [shot.source] if shot else photos.copy() if editing is None else [*evidence, *views]
+    if replacement is not None:
+        evidence = [replacement]
+    elif shot is not None:
+        evidence = [shot.source]
+    else:
+        evidence = photos.copy() if editing is None else [*evidence, *views]
     for picture, take in earlier:
         photos.append(
             SelectedPhoto(
@@ -419,6 +425,8 @@ def draw_starting_picture(
         )
 
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
+    if replacement is not None:
+        kept_form = {**kept_form, "start_from": replacement.library_number, REPLACEMENT_PHOTO: True}
     # Imported here: real_product_again imports new_place_photo, which imports this module.
     from . import real_product_again
 
