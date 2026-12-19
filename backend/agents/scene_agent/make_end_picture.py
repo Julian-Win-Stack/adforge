@@ -18,7 +18,7 @@ from jobs.scene_look import with_ad_look
 from . import lifecycle, new_place_photo, page_views, product_redraw, real_product_again
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
-from .photos import check_photos, edit_photos, evidence_photos
+from .photos import check_photos, edit_photos, evidence_photos, one_photo_evidence
 from .picture_check import check, told
 
 # The end picture's record of the real product pasted again: its keys, or why it failed.
@@ -41,15 +41,22 @@ def make_end_picture(
         return old
     previous = recover_picture(step, purpose)
     photos = evidence_photos(picture)
+    # Prototype fix 9: the end picture of a one-photo product shot sends only that photo.
+    one = one_photo_evidence(picture, photos, keep=set())
+    photos = photos if one is None else one
     sent = edit_photos(picture, photos, making="end picture")
     # Code adds every page view the picks leave out, to the image model and the check.
-    views = page_views.added(
-        scene,
-        (photo.library_number for photo in photos),
-        room=page_views.MOST_PICTURES - 1 - len(sent),
-        first=len(sent) + 2,
-        making="end picture",
-        refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
+    views = (
+        []
+        if one is not None
+        else page_views.added(
+            scene,
+            (photo.library_number for photo in photos),
+            room=page_views.MOST_PICTURES - 1 - len(sent),
+            first=len(sent) + 2,
+            making="end picture",
+            refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
+        )
     )
     sent = [*sent, *views]
     photos = [*photos, *views]

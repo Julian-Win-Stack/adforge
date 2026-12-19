@@ -40,7 +40,13 @@ from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import lifecycle, page_views, product_flags, product_logo, product_redraw, small_in_frame
-from .photos import SelectedPhoto, check_photos, edit_photos, evidence_photos
+from .photos import (
+    SelectedPhoto,
+    check_photos,
+    edit_photos,
+    evidence_photos,
+    one_photo_evidence,
+)
 from .picture_check import check, told
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
@@ -250,17 +256,29 @@ def draw_starting_picture(
         evidence = evidence_photos(editing, adding=photos)
         if any(photo.library_number in refused_models for photo in evidence):
             raise Refused("Draw a fresh starting picture without the refused shop model photo.")
+        # Prototype fix 9: an edit of a one-photo product shot sends that photo as its only
+        # product photo, so the model can't mix in another side; people and place stay.
+        one = one_photo_evidence(
+            editing, evidence, keep={pick.item for pick in picks if pick.whole_shop_model}
+        )
+        evidence = evidence if one is None else one
         # An edit sends its chain's earlier product photos again (image 1 has the room).
         photos = edit_photos(editing, evidence, adding=photos, making="edited picture")
+    else:
+        one = None
     # Code adds every page view the picks leave out, to the image model and the check alike.
     first = len(photos) + (2 if editing else 1)
-    views = page_views.added(
-        scene,
-        (photo.library_number for photo in evidence),
-        room=page_views.MOST_PICTURES - (first - 1) - len(earlier),
-        first=first,
-        making="edited picture" if editing else "starting picture",
-        refused_models=refused_models,
+    views = (
+        []
+        if one is not None
+        else page_views.added(
+            scene,
+            (photo.library_number for photo in evidence),
+            room=page_views.MOST_PICTURES - (first - 1) - len(earlier),
+            first=first,
+            making="edited picture" if editing else "starting picture",
+            refused_models=refused_models,
+        )
     )
     product_photos = [*photos, *views]
     photos = product_photos.copy()

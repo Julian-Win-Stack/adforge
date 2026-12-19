@@ -84,6 +84,7 @@ def ask(job: Job, photo: str, product: str, shot: str, *, scene: int) -> Side:
         UnreadableImage,
         AnswerTookTooLong,
         OutsideServiceDown,
+        FileNotFoundError,
     ) as error:
         notices.post_notice(
             job,

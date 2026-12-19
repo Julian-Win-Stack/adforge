@@ -5,7 +5,7 @@ import re
 from pydantic import BaseModel, Field, field_validator
 
 from chat.models import Message
-from jobs import notices
+from jobs import as_the_product, notices, owner_parts
 from jobs.models import ProducedItem
 
 # The picture model takes 16 pictures at most: the picture being edited, then the photos.
@@ -138,6 +138,14 @@ def one_photo(picture: ProducedItem) -> SelectedPhoto | None:
     """Prototype fix 9: the ONE shop photo a picture was made from, for its check: the photo a
     part fix was told to use, else the photo a product shot was drawn from (`form.start_from`),
     following part fixes and edits back. None for a picture not drawn from one photo."""
+    drawn = one_photo_sent(picture)
+    return None if drawn is None else drawn[0]
+
+
+def one_photo_sent(picture: ProducedItem) -> list[SelectedPhoto] | None:
+    """Prototype fix 9: the product photos a one-photo picture was made from, its one photo
+    first, then what its draw sent beside it (the colour-only photo); page views left out.
+    None for a picture not drawn from one photo."""
     if picture.scene_id is None:
         return None
     seen: set[int] = set()
@@ -147,12 +155,17 @@ def one_photo(picture: ProducedItem) -> SelectedPhoto | None:
         record = current.sent or {}
         fixed = record.get("part_fix") or {}
         if isinstance(fixed, dict) and fixed.get("check_photo"):
-            return SelectedPhoto.model_validate(fixed["check_photo"])
+            return [SelectedPhoto.model_validate(fixed["check_photo"])]
         number = (record.get("form") or {}).get("start_from")
         if number is not None:
-            for photo in map(SelectedPhoto.model_validate, record.get("photos", [])):
-                if photo.library_number == number:
-                    return photo
+            sent = [
+                photo
+                for photo in map(SelectedPhoto.model_validate, record.get("photos", []))
+                if photo.library_number is not None and not photo.page_view
+            ]
+            start = [photo for photo in sent if photo.library_number == number]
+            if start:
+                return [*start[:1], *(p for p in sent if p.library_number != number)]
         source = record.get("redrawn_from") or record.get("edited_from")
         if not source:
             return None
@@ -160,6 +173,37 @@ def one_photo(picture: ProducedItem) -> SelectedPhoto | None:
             pk=source, scene_id=picture.scene_id, kind=ProducedItem.Kind.STARTING_PICTURE
         ).first()
     return None
+
+
+def one_photo_evidence(
+    picture: ProducedItem, evidence: list[SelectedPhoto], *, keep: set[int]
+) -> list[SelectedPhoto] | None:
+    """Prototype fix 9: the photos an edit (or end picture) of a one-photo picture sends: its
+    one photo (and the draw's colour-only photo) as the only product photos, then the rest of
+    `evidence` that is not a real product photo (people, place, the owner part's picture, and
+    the library numbers in `keep`). None for a picture not drawn from one photo."""
+    drawn = one_photo_sent(picture)
+    if drawn is None:
+        return None
+    assert picture.scene is not None
+    real = {item.number for item in as_the_product.real_photos(picture.scene.job)}
+    part = owner_parts.part_picture(picture.scene)
+    if part is not None:
+        keep = keep | {part.number}
+    taken = {photo.library_number for photo in drawn}
+    return [
+        *drawn,
+        *(
+            photo
+            for photo in evidence
+            if photo.library_number not in taken
+            and (
+                photo.library_number is None
+                or photo.library_number in keep
+                or photo.library_number not in real
+            )
+        ),
+    ]
 
 
 def check_photos(picture: ProducedItem, evidence: list[SelectedPhoto]) -> list[SelectedPhoto]:

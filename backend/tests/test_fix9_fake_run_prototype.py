@@ -11,7 +11,7 @@ import pytest
 from django.test import override_settings
 
 from agents import part_fix_tool, product_shots
-from agents.scene_agent import part_fix
+from agents.scene_agent import draw_starting_picture, part_fix
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import side_check
@@ -87,6 +87,23 @@ def test_fix9_fake_run(fake_model: FakeModel, say: Callable[..., None], steps: H
             "small_zoom:",
             {k: form.get("small_zoom", {}).get(k) for k in ("across", "kept", "size_off")},
         )
+
+    # The edit hole: an edit of a drawn shot sends its one photo as the only product photo.
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    drawn(
+        fake_model,
+        say,
+        steps,
+        ("edit_scene_picture", {"scene": 2, "change": "Move it closer.", "keep": ["sill"]}),
+    )
+    edits = show(draw_starting_picture.DRAW_PURPOSE)
+    assert edits, results_of("edit_scene_picture")[-1]
+    sent = edits[-1].handoff["pictures"]
+    assert [p for p in sent[1:] if p.startswith("mug-")] == ["mug-side.png"], sent
+    edited = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("pk")
+    products = [p for p in edited.sent["photos"] if p.get("library_number") is not None]
+    assert [p["library_number"] for p in products] == [2], edited.sent["photos"]
+    assert len(show("check_scene_picture")[-1].handoff["photos"]) == 1
 
     # Item 3: the part fix redraws from the shot's own photo, short words, checked on it.
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
