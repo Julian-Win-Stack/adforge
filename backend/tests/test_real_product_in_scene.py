@@ -16,6 +16,7 @@ from typing import Any, cast
 import numpy as np
 import PIL.Image
 import pytest
+from django.db import connection
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -25,6 +26,7 @@ from agents.scene_agent.picture_check import REAL_PRODUCT
 from agents.scene_agent.silent import PhotoFit
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
+from gateway.types import ModelRequest
 from jobs import (
     body_measure,
     frame_words,
@@ -187,8 +189,22 @@ def test_the_real_product_is_pasted_into_a_scene_with_a_person(
     cut_out.answer = block_mask
     job = in_chat(producer, fake_model, product_page_url, busy_photo(), mm=20)
 
+    requests: list[ModelRequest[Any]] = []
+
+    def pose_fits(request: ModelRequest[Any]) -> dict[str, object]:
+        assert not connection.in_atomic_block
+        requests.append(request)
+        return {"fits": True, "why": "The product hangs at the same angle."}
+
+    fake_model.answer_unscripted("pose_fit", pose_fits)
+
     told, answer = made(producer, fake_model, place_and_light=NECK, frame_shows_cm=5, **ON)
 
+    (pose,) = requests
+    assert job.scenes.get(number=1).shows in pose.handoff.model_dump()["shot"]
+    assert NECK in pose.handoff.model_dump()["shot"]
+    photo = next(item for item in library.library_of(job) if item.number == 2)
+    assert [image.key for image in pose.images] == [photo.file]
     assert told.startswith("Started fitting")
     assert "Code laid the product 432 px long: its real 20 mm in a frame showing 5 cm." in told
     (drawing,) = handoffs(new_place.PURPOSE)

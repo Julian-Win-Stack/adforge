@@ -27,6 +27,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "eval_judge_C14": "gpt-6.2-sol",
     "eval_judge_N1": "gpt-6.2-sol",
     "check_scene_picture": SCENE_PICTURE_VISION_MODEL,
+    "pose_fit": SCENE_PICTURE_VISION_MODEL,
     "look_at_product_colour": "gpt-6.2-sol",
     "mark_product_edges": "gpt-6.2-sol",
     "describe_product_logo": SCENE_PICTURE_VISION_MODEL,

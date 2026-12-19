@@ -197,6 +197,8 @@ REAL_PRODUCT_NOT_PASTED_AGAIN = _developer("real_product_not_pasted_again")
 # With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
 # or the product couldn't be found in a worn or held photo (so the whole photo was used).
 IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")
+POSE_FIT_UNANSWERED = _developer("pose_fit_unanswered")
+PASTE_POSE_DOES_NOT_FIT = _developer("paste_pose_does_not_fit", failure=False)
 # The pasted product was relit to the picture's light (jobs/paste_relight.py), with the outline
 # and tint tests' numbers; or the relight failed or was refused and the plain paste was kept.
 NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
@@ -495,13 +497,13 @@ def product_for(session: Session) -> Product:
     return product
 
 
-def post_once(source: Job | Product, kind: Kind, text: str) -> None:
+def post_once(source: Job | Product, kind: Kind, text: str, *, scene: int | None = None) -> None:
     """Post `text` in red unless the ad or Product was told exactly that."""
     fields = ["ad_warnings", "product"] if isinstance(source, Job) else ["warnings"]
     source.refresh_from_db(fields=fields)
     warnings = warnings_for_ad(source) if isinstance(source, Job) else source.warnings
     if all(warning["text"] != text for warning in warnings):
-        post_notice(source, kind, text, Message.Level.PROBLEM)
+        post_notice(source, kind, text, Message.Level.PROBLEM, scene=scene)
 
 
 def post_notice(
