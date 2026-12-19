@@ -54,7 +54,7 @@ from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
-from .scene_agent import lifecycle, page_views, product_redraw
+from .scene_agent import lifecycle, page_views, product_flags, product_redraw
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -356,6 +356,7 @@ class DrawProductShots(AdTool):
                 if saved_redo and override is None and locked.photo_this_way.isdecimal():
                     override = int(locked.photo_this_way)
                 planned = one_agent_scenes.planned_photo(locked) if draw_around_plan else None
+                flags = product_flags.drawing_limit(locked)
                 planned_item = originals.get(planned) if planned is not None else None
                 if (
                     planned is not None
@@ -364,7 +365,9 @@ class DrawProductShots(AdTool):
                 ):
                     around_photos[each.scene] = planned
                     person = one_agent_scenes.around_person(locked, cast_names.get(each.scene, []))
-                    keep, _ = one_agent_scenes.around_picture(locked, planned, person)
+                    keep, _ = one_agent_scenes.around_picture(
+                        locked, planned, person, saved_only=flags >= product_flags.SECOND_FLAG
+                    )
                     if keep is not None:
                         start_photos[each.scene] = planned
                         if override is not None and override != planned:
@@ -372,6 +375,7 @@ class DrawProductShots(AdTool):
                                 one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
                             )
                         continue
+                product_flags.refuse_another_drawing(call, locked, flags)
                 one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 number = _resolve_one_photo(locked, override, planned, originals, changes)
                 if number != planned:
@@ -520,8 +524,12 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 pick.person for pick in self.picks if isinstance(pick, one_agent_scenes.CastPick)
             ]
             person = one_agent_scenes.around_person(scene, named)
-            keep, _ = one_agent_scenes.around_picture(scene, self.around_photo, person)
+            flags = product_flags.drawing_limit(scene)
+            keep, _ = one_agent_scenes.around_picture(
+                scene, self.around_photo, person, saved_only=flags >= product_flags.SECOND_FLAG
+            )
             if keep is None:
+                product_flags.refuse_another_drawing(call, scene, flags)
                 start, _ = _starting_photo(scene, self.photo_this_way)
                 _one_photo_rows(scene, self, start)
             one_agent_scenes.start_making_step(
@@ -962,6 +970,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         if isinstance(made, ProducedItem):
             return made
         not_laid = made
+    if not call.model_calls.filter(purpose=SHOT_PURPOSE).exists():
+        product_flags.refuse_another_drawing(call, scene, product_flags.drawing_limit(scene))
     colour = cut_and_send.planned_colour(scene)
     previous = (
         call.model_calls.filter(

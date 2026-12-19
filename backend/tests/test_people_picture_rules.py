@@ -7,6 +7,15 @@ import pytest
 from jobs import picture_rules
 
 
+def test_a_later_product_flag_stays_after_the_picture_on_replay() -> None:
+    flag = picture_rules.SECOND_FLAG_FACT.format(count=3)
+    film = picture_rules.BEFORE_FILM_FACT
+    answer = f"Picture ready.\n\n{film}\n\n{flag}"
+
+    assert picture_rules.split_picture_answer(answer) == ("Picture ready.", f"{film}\n\n{flag}")
+    assert picture_rules.without_film_closing(answer) == f"Picture ready.\n\n{flag}"
+
+
 def people_scenes_in(answer: str) -> list[int]:
     _, closing = picture_rules.split_picture_answer(answer)
     people = closing.partition("\n\n")[0]

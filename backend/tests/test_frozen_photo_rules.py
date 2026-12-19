@@ -11,6 +11,44 @@ from jobs.product_edges import LIST_FACT
 from jobs.real_pictures import CUT_SHOT
 
 
+def test_the_second_product_flag_rules_match_the_agreed_text() -> None:
+    from agents.scene_agent import product_flags
+
+    ways = (
+        "Two ways on: 1. change the shot in the plan with edit_scene: a view a real picture "
+        "shows, the product smaller or shorter on screen, or the moment told without the "
+        "product; 2. film the best picture so far, with check_wrong_proof on film naming "
+        "the library photo that proves the check wrong, and why. Ways that keep the shop's "
+        "real pixels stay open: use_shop_photo with crop, extend or draw_around, and the "
+        "real product pasted into a scene (real_product_in_scene)."
+    )
+    assert product_flags.TWO_WAYS == ways
+    assert product_flags.SECOND_FLAG_FACT == (
+        "This shot's pictures have now been failed on the product {count} times since its "
+        "plan last changed. A new drawing, a drawing started from a photo or an edit that "
+        "has the picture model draw the product for this shot again is refused before "
+        "anything is paid."
+        f" {ways}"
+    )
+    assert product_flags.REFUSAL == (
+        "Not drawn, nothing was charged. This shot's pictures were failed on the product "
+        "{count} times since its plan last changed, and another drawing mostly repeats the "
+        "fault."
+        f" {ways}"
+    )
+    assert product_flags.PROOF_BLANK == (
+        "Not filmed, nothing was charged. Starting picture {picture} was failed on the "
+        "product, and this shot's pictures were failed on the product {count} times. To "
+        "film it, give check_wrong_proof: the library photo that proves the check wrong, "
+        "and why."
+    )
+    assert product_flags.PROOF_BOX == (
+        "Only to film a picture the check failed on the product when this shot's pictures "
+        "were failed on the product twice since its plan last changed: which library photo "
+        "proves the check wrong, and why."
+    )
+
+
 def test_the_picker_reads_customer_videos_and_accepts_an_older_answer_without_them() -> None:
     older_answer = {
         "product": "Mug",

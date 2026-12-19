@@ -106,6 +106,9 @@ class Refused(Exception):
     """A tool won't do what it was asked, and has done nothing: it would break one of the
     rules, or what it works on doesn't exist yet. Says why, for the agent."""
 
+    def record_after_rollback(self) -> None:
+        """Record any notice that must survive the refusal's rollback."""
+
 
 class Failed(Exception):
     """A tool tried what it was asked, and it failed: says why, for the agent. What the tool
@@ -1220,6 +1223,7 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bo
                     check_readable(picture)
         return ToolAnswer.handed_back(result)
     except Refused as refused:
+        refused.record_after_rollback()
         return ToolAnswer.cant(f"{REFUSED} {refused} Nothing was done.")
     except Failed as failed:
         return ToolAnswer.cant(f"{FAILED} {failed}")
