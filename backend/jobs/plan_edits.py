@@ -255,6 +255,9 @@ def edit_form_scene(
         for name in changed:
             setattr(scene, name, fields[name])
         saved = [*changed, "owner_words"]
+        if replacement is not None and set(changed) - {"overlay", "purpose"}:
+            scene.last_shot_edit_at = timezone.now()
+            saved.append("last_shot_edit_at")
         text_only = scene.kind == Scene.Kind.TEXT
         if was_text != text_only:
             scene.status = Scene.Status.FINISHED if text_only else Scene.Status.PLANNED

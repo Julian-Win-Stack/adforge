@@ -2,8 +2,8 @@
 holding the shop's real product (#1646). The picture check keeps a tiny product's measured
 height and the picture's on the ruling (`picture_check.enlarged`). Under SMALL_IN_FRAME of the
 height, the Producer is told the size and the video fact with the picture, and `film` refuses a
-clip of it with no pinned last frame (ADR 0033). A picture whose ruling has `real_product` is
-told and refused the same way whatever the product's size, with its own fact."""
+clip of it with no pinned last frame (ADR 0033). A picture whose ruling has `real_product` adds
+advice about when to use a fixed last frame and how to film without one (ADR 0046)."""
 
 from __future__ import annotations
 
@@ -36,12 +36,17 @@ HOW_TO_PIN = (
 # picture holding the shop's real product kept it in 0 of 2; clips pinned to a close last frame
 # made from it kept it in 6 of 6, then 8 of 10. Word for word from the spec.
 REAL_PRODUCT_FILM_FACT = (
-    "This picture holds the shop's real product. The video model redraws the product's small "
-    "parts within a second unless the clip's last frame is pinned to a close picture made from "
-    "the real product, so film it pinned: with end_picture, or with show_close_frame, its "
-    "close_frame and a push in, the action kept small."
+    "This picture holds the shop's real product. The video model redraws a product's small "
+    "parts within about a second, and a fixed last frame made from the real product holds "
+    "them best, so when the shot allows it (a zoom in or out, a slide, a small movement), end "
+    "on one: end_picture, or show_close_frame with its close_frame and a push in. When the "
+    "shot can't end on a fixed picture (a worn product turning with the body, a big or fast "
+    "action, a talking shot), four things help the product last: a short clip, 2 to 4 seconds, "
+    "because the redraw grows with every second; the product keeps facing the same way, "
+    "because a side the picture doesn't show is made up; nothing passes in front of it, "
+    "because what comes back after being covered is redrawn; and the product large in the "
+    "frame, because the fewer pixels a part has, the sooner it is redrawn."
 )
-REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
 CUT_EDGES = product_edges.CUT_EDGES
 CUT_FILM_FACT = (
     "This picture is a real picture that cuts the product off at the {edges}. The video "
@@ -127,8 +132,7 @@ def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dic
         notices.post_notice(
             job,
             notices.REAL_PRODUCT_NOT_MEASURED,
-            f"Scene {scene}'s fitted shop photo wasn't measured for the real product, so it is "
-            f"not refused an unpinned clip: {error}.",
+            f"Scene {scene}'s fitted shop photo wasn't measured for the real product: {error}.",
             Message.Level.PROBLEM,
             scene=scene,
         )
@@ -163,16 +167,15 @@ def cut_film_fact(ruling: Mapping[str, object] | None) -> str:
 
 
 def line(job: Job, ruling: dict[str, object] | None) -> str:
-    """What the starting picture's answer adds when it holds the shop's real product, else when
-    its tiny product is small in the frame."""
+    """The applicable filming advice added to the starting picture's answer."""
+    advice = []
     if cut_fact := cut_film_fact(ruling):
-        return f" {cut_fact} {REAL_PRODUCT_FILM_FACT}"
+        advice.append(cut_fact)
     if holds_real_product(ruling):
-        return f" {REAL_PRODUCT_FILM_FACT}"
-    small = of_tiny(job, ruling)
-    if small is None:
-        return ""
-    return f" {small.told()} {VIDEO_FACT} {HOW_TO_PIN}"
+        advice.append(REAL_PRODUCT_FILM_FACT)
+    if small := of_tiny(job, ruling):
+        advice.extend((small.told(), VIDEO_FACT, HOW_TO_PIN))
+    return "".join(f" {fact}" for fact in advice)
 
 
 def refusal(small: Small) -> str:

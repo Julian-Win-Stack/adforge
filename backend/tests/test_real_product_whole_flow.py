@@ -309,7 +309,7 @@ def filmed(producer: ScriptedProducer, **details: Any) -> str:
     return results_of("film")[-1]
 
 
-def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed_pinned(
+def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed(
     producer: ScriptedProducer,
     relighting: FakeModel,
     product_page_url: str,
@@ -355,11 +355,11 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     asked, done = form["body_size"]["s_asked"], form["body_size"]["s_done"]
     assert form["sized"] == resized_line(1 / asked, asked / done, beside_person(rough=False))
 
-    # Filmed unpinned: refused, nothing charged.
-    refused = filmed(producer, move="action")
-    assert refused.startswith("Refused")
-    assert f"Not filmed, nothing was charged. {small_in_frame.REAL_PRODUCT_FILM_FACT}" in refused
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
+    # The real product can be filmed without a fixed last frame.
+    assert filmed(producer, move="action").startswith("Started filming")
+    producer.steps.run_next()
+    [request] = fake_model.broll_clips_asked
+    assert "end_picture" not in request
 
     # An end picture: the model redraws the scene, code pastes the real product again.
     fake_model.draws("make_end_picture", redrawn)
@@ -375,7 +375,7 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
 
     # Filmed pinned to the end picture: started.
     assert filmed(producer, move="action", end_picture=end.pk).startswith("Started filming")
-    assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).count() == 1
+    assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).count() == 2
 
 
 # --- flow 2: the copy is drawn stretched ------------------------------------------------------

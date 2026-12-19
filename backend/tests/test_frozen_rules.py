@@ -289,6 +289,17 @@ def test_the_more_exact_ways_match_the_agreed_text() -> None:
     )
 
 
+def test_the_first_product_flag_matches_the_agreed_text() -> None:
+    from agents.scene_agent.product_flags import FIRST_FLAG_FACT
+    from jobs.picture_rules import MORE_EXACT_WAYS
+
+    assert FIRST_FLAG_FACT == (
+        "The check failed this picture on the product. Drawing or editing the same way again "
+        "mostly gives the same fault, so the next try for this shot goes by a more exact way when "
+        f"the shot has one, not another edit of this drawing. {MORE_EXACT_WAYS}"
+    )
+
+
 def test_picture_fix_facts_match_the_agreed_text() -> None:
     from jobs.picture_rules import PICTURE_FIX_FACTS
 
@@ -365,4 +376,21 @@ def test_paste_pose_check_matches_the_agreed_words() -> None:
         "that can't sit in this scene without being turned or reshaped ({why}). Draw the shot from "
         "that same photo instead (draw_product_shots with photo_this_way {number}), or paste from "
         "a photo that shows the product posed as this scene needs it."
+    )
+
+
+def test_filming_the_real_product_keeps_the_agreed_advice() -> None:
+    from agents.scene_agent.small_in_frame import REAL_PRODUCT_FILM_FACT
+
+    assert REAL_PRODUCT_FILM_FACT == (
+        "This picture holds the shop's real product. The video model redraws a product's small "
+        "parts within about a second, and a fixed last frame made from the real product holds "
+        "them best, so when the shot allows it (a zoom in or out, a slide, a small movement), end "
+        "on one: end_picture, or show_close_frame with its close_frame and a push in. When the "
+        "shot can't end on a fixed picture (a worn product turning with the body, a big or fast "
+        "action, a talking shot), four things help the product last: a short clip, 2 to 4 seconds, "
+        "because the redraw grows with every second; the product keeps facing the same way, "
+        "because a side the picture doesn't show is made up; nothing passes in front of it, "
+        "because what comes back after being covered is redrawn; and the product large in the "
+        "frame, because the fewer pixels a part has, the sooner it is redrawn."
     )

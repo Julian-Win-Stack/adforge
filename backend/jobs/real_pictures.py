@@ -104,20 +104,24 @@ def _prepare_one(job: Job, item: LibraryEntry) -> None:
     photo_polish.product_pixels(job, item)
 
 
-def list_for(job: Job) -> str:
+def list_for(job: Job, *, saved_only: bool = False) -> str:
+    """List usable photos. A caller holding an ad lock uses saved visual checks only."""
     items = real_pictures(job)
-    if frame_words.look_at_photos(job, items[:MOST_LINES]):
+    if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
         items = real_pictures(job)
     if not items:
         return ""
-    lines = [LIST_HEADING, *(_line(job, item) for item in items[:MOST_LINES])]
+    lines = [
+        LIST_HEADING,
+        *(_line(job, item, saved_only=saved_only) for item in items[:MOST_LINES]),
+    ]
     if len(items) > MOST_LINES:
         lines.append(MORE_PICTURES.format(count=len(items) - MOST_LINES))
     lines.append(product_edges.LIST_FACT)
     return "\n".join(lines)
 
 
-def _line(job: Job, item: LibraryEntry) -> str:
+def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
     use = IN_USE if item.alone == "no" else PRODUCT_ALONE
     label = " ".join(item.label.split())
     facts = [f"{item.number}. {use}. {label}"]
@@ -145,7 +149,9 @@ def _line(job: Job, item: LibraryEntry) -> str:
         facts.append(customer_face.SOURCE_FACT)
     if words := frame_words.note(item):
         facts.append(words if words.endswith(".") else f"{words}.")
-    facts.append(product_edges.mark(job, item).line())
+    mark = product_edges.saved_mark(job, item) if saved_only else product_edges.mark(job, item)
+    if mark is not None:
+        facts.append(mark.line())
     return " ".join(facts)
 
 

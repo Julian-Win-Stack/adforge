@@ -50,6 +50,18 @@ def test_unrelated_paragraphs_and_ideas_are_left_on_a_reread() -> None:
     assert picture_rules.without_film_closing(ideas) == ideas
 
 
+def test_first_product_flag_stays_last_when_pictures_are_replayed_or_hidden() -> None:
+    flag = f"{picture_rules.FIRST_FLAG_FACT}\nReal picture list\n1. Mug."
+    closing = f"{picture_rules.PEOPLE_FILM_FACT}\n\n{flag}"
+    answer = f"Picture ready.\n\n{closing}"
+
+    assert picture_rules.split_picture_answer(answer) == ("Picture ready.", closing)
+    assert picture_rules.without_film_closing(answer) == f"Picture ready.\n\n{flag}"
+    assert picture_rules.with_picture_answer_detail(answer, "Picture hidden.") == (
+        f"Picture ready.\nPicture hidden.\n\n{closing}"
+    )
+
+
 def test_later_plan_guidance_keeps_both_closings_below_tool_advice() -> None:
     people = (
         f"{picture_rules.BEFORE_PICTURES_PREFIX}Scene 1 shows a person. "

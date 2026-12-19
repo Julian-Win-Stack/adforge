@@ -40,8 +40,8 @@ The flow is one function with four seams, each its own module, each built and te
 Every later picture made from a pasted one keeps the real product: an edit and an end picture get
 it pasted again over the model's new copy (`new_place.find_and_paste`,
 `agents/scene_agent/real_product_again.py`), and a closer cut pastes it again at its known place
-(`close_frame._pasted_again`). A picture holding the real product is filmed only pinned
-([ADR 0034](0034-refuse-an-unpinned-clip-of-the-shops-real-product.md)).
+(`close_frame._pasted_again`). The Producer is advised to pin the last frame when the shot
+allows it ([ADR 0046](0046-advise-a-fixed-last-frame-for-the-real-product.md)).
 
 **A picture is never lost.** Every branch ends in a saved picture, at worst the drawing as the
 model drew it, and the Producer is told which product the picture holds before anything else:

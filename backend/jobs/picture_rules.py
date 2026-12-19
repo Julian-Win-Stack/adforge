@@ -86,6 +86,11 @@ MORE_EXACT_WAYS = (
     "when the product is seen whole and on its own as a photo shows it, then start a new "
     "drawing from a photo that shows the product this way."
 )
+FIRST_FLAG_FACT = (
+    "The check failed this picture on the product. Drawing or editing the same way again "
+    "mostly gives the same fault, so the next try for this shot goes by a more exact way when "
+    f"the shot has one, not another edit of this drawing. {MORE_EXACT_WAYS}"
+)
 ONE_SHOOT_FACT = (
     "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
     "picture to a viewer, so two shots that start from them read as the same picture shown "
@@ -217,6 +222,9 @@ HOW_TO_METHOD_ONLY = (
 def split_picture_answer(answer: str) -> tuple[str, str]:
     """Keep closing guidance after the pictures when replaying a saved answer."""
     body, separator, closing = answer.rpartition("\n\n")
+    if separator and (closing == FIRST_FLAG_FACT or closing.startswith(f"{FIRST_FLAG_FACT}\n")):
+        body, earlier = split_picture_answer(body)
+        return body, f"{earlier}\n\n{closing}" if earlier else closing
     if separator and closing.startswith(f"{BEFORE_PICTURES}\n"):
         body, people = split_picture_answer(body)
         return body, f"{people}\n\n{closing}" if people else closing
@@ -236,7 +244,10 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
 def without_film_closing(answer: str) -> str:
     """Reading an old picture answer should not prompt another film request."""
     body, closing = split_picture_answer(answer)
-    return body if closing in FILM_CLOSINGS else answer
+    first, separator, rest = closing.partition("\n\n")
+    if first in FILM_CLOSINGS:
+        return f"{body}{separator}{rest}"
+    return answer
 
 
 def with_picture_answer_detail(answer: str, detail: str, *, separator: str = "\n") -> str:
