@@ -1,7 +1,7 @@
 """Ask whether a shot needs a side its one source photo never shows."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -13,6 +13,7 @@ from gateway.types import Handoff, Image
 
 from . import notices, product_card, real_pictures
 from .job_locks import SHOT_SIDE_CHECK_LOCK, one_at_a_time
+from .library import LibraryEntry
 from .models import Job
 
 PURPOSE = "shot_side_check"
@@ -140,10 +141,12 @@ def refusal_line(scene: int, photo: int, answer: SideAnswer) -> str:
     )
 
 
-def sides_line(job: Job) -> str:
+def sides_line(job: Job, *, inventory: Iterable[LibraryEntry] | None = None) -> str:
     """The ad's usable original real photos, grouped by their library side label."""
     sides: dict[str, list[str]] = {}
-    for photo in sorted(real_pictures.real_pictures(job), key=lambda item: item.number):
+    for photo in sorted(
+        real_pictures.real_pictures(job, inventory=inventory), key=lambda item: item.number
+    ):
         side = photo.side if photo.side and photo.side != "none" else UNLABELLED
         sides.setdefault(side, []).append(str(photo.number))
     return (
@@ -155,8 +158,8 @@ def sides_line(job: Job) -> str:
     )
 
 
-def refusal(job: Job, lines: list[str]) -> str:
-    return "\n".join([*lines, WAYS.format(sides=sides_line(job))])
+def refusal(job: Job, lines: list[str], *, inventory: Iterable[LibraryEntry] | None = None) -> str:
+    return "\n".join([*lines, WAYS.format(sides=sides_line(job, inventory=inventory))])
 
 
 def fallback_refusal(job: Job, line: str) -> str:

@@ -16,7 +16,7 @@ from django.utils import timezone
 from agents.models import PLAN_DETAIL, PLAN_SCENE_BOXES
 from chat.models import Attachment, Message
 
-from . import pace, product_options, stale
+from . import library_items, pace, product_options, stale
 from .cast import members
 from .library import library_of
 from .models import (
@@ -57,6 +57,7 @@ from .plan_form import (
     photo_showing_shot_saved,
     restoring_archived_plan,
 )
+from .plan_side_check import SideReview
 from .work import _estimated_scene_seconds, person_shown_for
 
 
@@ -127,6 +128,7 @@ def edit_form_scene(
     voice: str | None,
     through: int | None = None,
     saved_without_photo_this_way: bool = False,
+    side_review: SideReview | None = None,
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
@@ -167,19 +169,19 @@ def edit_form_scene(
                     }
                 )
             keeps_photo_this_way = False
+            saved_photo = photo_showing_shot_saved(scene.planned_product_photo)
             if (
                 isinstance(replacement, SceneWithPurpose)
-                and isinstance(old_plan, SceneWithPurpose)
-                and not changed_view
                 and old_plan.product_motion != "not shown"
-                and old_plan.owner_video is None
+                and scene.owner_video is None
+                and replacement.on_screen != "text"
+                and replacement.product_motion != "not shown"
+                and replacement.owner_video is None
                 and replacement.photo_this_way is None
+                and (saved_photo is not None or not changed_view)
             ):
                 keeps_photo_this_way = True
-                if old_plan.photo_this_way is not None:
-                    replacement = replacement.model_copy(
-                        update={"photo_this_way": old_plan.photo_this_way}
-                    )
+                replacement = replacement.model_copy(update={"photo_this_way": saved_photo})
             if replacement is not None and not keeps_photo_this_way:
                 replacement, note = _scene_photo_this_way(
                     job,
@@ -256,6 +258,10 @@ def edit_form_scene(
                 "keep the owner's exact script, or give line_change_reason naming the "
                 "unsupported fact or video-model maximum that requires changing it."
             )
+        if replacement is not None and side_review is not None:
+            _check_photo_side(
+                job, number, replacement, side_review, current=scene, previous=old_plan
+            )
         was_text = scene.kind == Scene.Kind.TEXT
         for name in changed:
             setattr(scene, name, fields[name])
@@ -313,6 +319,7 @@ def add_form_scene(
     voice: str | None,
     through: int | None = None,
     saved_without_photo_this_way: bool = False,
+    side_review: SideReview | None = None,
 ) -> Edited:
     """Insert a checked scene without replacing or rechecking its neighbours."""
     with transaction.atomic():
@@ -345,6 +352,8 @@ def add_form_scene(
             reused=reused,
             motion_warning_for=at,
         )
+        if side_review is not None:
+            _check_photo_side(job, at, new, side_review)
         words = " ".join((overlay or "").split())
         added = new_scene(job, len(scenes) + 1, new, checked.paths[at - 1], overlay=words)
         if isinstance(new, SceneWithPurpose) and not new.purpose and new.shows:
@@ -363,6 +372,21 @@ def add_form_scene(
             warnings=checked.warnings,
             code_changes=notes,
         )
+
+
+def _check_photo_side(
+    job: Job,
+    number: int,
+    plan: ScenePlan,
+    side_review: SideReview,
+    *,
+    current: Scene | None = None,
+    previous: ScenePlan | None = None,
+) -> None:
+    if problems := side_review.problems(
+        job, [(number, plan)], library_items.originals(job), current=current, previous=previous
+    ):
+        raise CantEdit("\n".join(problems))
 
 
 def _scene_photo_this_way(

@@ -4,10 +4,13 @@ from collections.abc import Mapping
 from typing import Any
 
 import pytest
+from django.db import connection
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from jobs import side_check
 from jobs.library import LookFrame, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
@@ -90,10 +93,25 @@ def test_a_moving_product_with_small_print_warns_without_refusing_the_plan(
     fake_model.answer_unscripted(
         "label_photo", lambda _: {**LABELLED, "printed_text": "many words or small print"}
     )
+    fake_model.answer_unscripted(
+        "mark_product_edges", lambda _: {"edges_cut": ["right"], "whole_product": False}
+    )
     shot = free_scene(
         shows="A hand turns the product so its printed side faces the camera.",
         product_motion="moved",
+        photo_this_way=1,
     )
+
+    def seen() -> dict[str, object]:
+        assert not connection.in_atomic_block
+        return {
+            "photo_shows": "the front",
+            "shot_needs": "the front",
+            "unseen_side": False,
+            "why": "The photo shows the printed front.",
+        }
+
+    fake_model.respond(side_check.PURPOSE, seen)
     write_through_chat(producer, fake_model, product_page_url, free_plan(shot))
 
     [answer] = results_of("write_plan")
@@ -102,6 +120,8 @@ def test_a_moving_product_with_small_print_warns_without_refusing_the_plan(
     assert "Scene 1:" in answer and "findings are advice" in answer
     assert "keep the product still" in answer.casefold() and "read in another shot" in answer
     assert Job.objects.get().scenes.get().product_motion == "moved"
+    question = ModelCall.objects.get(purpose=side_check.PURPOSE)
+    assert question.handoff["shot"] == shot["shows"]
 
 
 def test_adding_and_changing_a_moving_scene_warns_about_small_print(
