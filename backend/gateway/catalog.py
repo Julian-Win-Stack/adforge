@@ -394,3 +394,34 @@ def edit_size(width: int, height: int) -> str:
         return steps * EDIT_SIDE_STEP
 
     return f"{side(wide)}x{side(high)}"
+
+
+# Small edits still need the provider's minimum pixel count.
+_EDIT_LEAST_PIXELS = 655_360
+
+
+def nearest_standard_edit_size(width: int, height: int) -> str:
+    """Request the original pixel dimensions within the standard edit limits.
+
+    For an unusual original, minimize the squared distance from its width and height among
+    supported sizes. The caller can resize the result back to the original frame.
+    """
+
+    def supported(wide: int, high: int) -> bool:
+        return wide * high >= _EDIT_LEAST_PIXELS and max(wide, high) <= EDIT_MOST_RATIO * min(
+            wide, high
+        )
+
+    if (
+        max(width, height) <= EDIT_LONGEST_SIDE
+        and width % EDIT_SIDE_STEP == height % EDIT_SIDE_STEP == 0
+        and supported(width, height)
+    ):
+        return f"{width}x{height}"
+
+    sides = range(EDIT_SIDE_STEP, EDIT_LONGEST_SIDE + 1, EDIT_SIDE_STEP)
+    wide, high = min(
+        ((wide, high) for wide in sides for high in sides if supported(wide, high)),
+        key=lambda size: (size[0] - width) ** 2 + (size[1] - height) ** 2,
+    )
+    return f"{wide}x{high}"

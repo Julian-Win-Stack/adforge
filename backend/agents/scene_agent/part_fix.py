@@ -11,6 +11,7 @@ from PIL import Image
 
 from adforge import file_store
 from chat.models import Message
+from gateway import catalog
 from gateway.gateway import edit_picture
 from gateway.types import BlockedBySafetyFilter
 from jobs import notices, product_guides, product_look
@@ -57,7 +58,7 @@ class PartFix:
 
 def short_part(part: str) -> str:
     """Keep the first clause and at most eight words after removing photo numbers."""
-    without_numbers = _PHOTO_NUMBER.sub("", part)
+    without_numbers = re.sub(r"^[\s,;:.\-–—]+", "", _PHOTO_NUMBER.sub("", part))
     clause = re.split(r"[,;:.\n]", without_numbers, maxsplit=1)[0].strip()
     return " ".join(clause.split()[:8]) or part
 
@@ -107,12 +108,15 @@ def fix_part(
 
     height, width = before.bottom - before.top, before.right - before.left
     record["size_before"] = {"height": height, "width": width}
+    original_size = f"{size[0]}x{size[1]}"
+    requested_size = catalog.nearest_standard_edit_size(*size)
+    record["original_size"] = original_size
     prompt = WHOLE_WORDS.format(part=short_part(part))
     kept = ""
     best_off = None
     reason = ""
     for attempt in range(2):
-        call: dict[str, Any] = {"size_first": bool(attempt)}
+        call: dict[str, Any] = {"size_first": bool(attempt), "requested_size": requested_size}
         calls.append(call)
         if attempt:
             prompt = f"{SIZE_SENTENCE}\n{prompt.replace(f' {SIZE_SENTENCE}', '', 1)}"
@@ -129,12 +133,22 @@ def fix_part(
                 purpose=WHOLE_PURPOSE,
                 prompt=prompt,
                 pictures=[key, photo],
-                keep_shape=True,
+                size=requested_size,
                 quality="high",
                 moderation="low",
                 retry_on_safety_filter=False,
             )
-            made = _own_size(made, size)
+            made, output_size = _own_size(made, size)
+            call["output_size"] = output_size
+            if output_size != original_size:
+                notices.post_notice(
+                    job,
+                    notices.PART_FIX_IMAGE_RESCALED,
+                    f"Part fix requested {requested_size} and resized the {output_size} edit "
+                    f"to the starting picture's {original_size}.",
+                    Message.Level.INFO,
+                    scene=scene,
+                )
         except StoppedByPause:
             raise
         except BlockedBySafetyFilter as error:
@@ -211,13 +225,14 @@ def _find_after(job: Job, key: str, photo: str, scene: int | None) -> product_lo
     return None
 
 
-def _own_size(key: str, size: tuple[int, int]) -> str:
+def _own_size(key: str, size: tuple[int, int]) -> tuple[str, str]:
     picture = product_guides.open_picture(key)
+    output_size = f"{picture.width}x{picture.height}"
     if picture.size == size:
-        return key
+        return key, output_size
     data = io.BytesIO()
     picture.resize(size, Image.Resampling.LANCZOS).save(data, format="PNG")
-    return file_store.save("part-fix-sized.png", data.getvalue())
+    return file_store.save("part-fix-sized.png", data.getvalue()), output_size
 
 
 def _failed(job: Job, scene: int | None, error: Exception) -> None:

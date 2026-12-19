@@ -10,7 +10,7 @@ from agents.scene_agent import part_fix
 from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.types import BlockedBySafetyFilter
-from jobs import product_look
+from jobs import product_guides, product_look
 from jobs.models import Job, Product
 
 from .conftest import handoffs, picture, recorded
@@ -65,6 +65,32 @@ def test_whole_fix_uses_two_pictures_and_keeps_a_result_within_the_size_limit(
     assert result.record["what"] == WHAT
     assert result.record["size_before"] == {"height": SIZE, "width": SIZE}
     assert result.record["calls"][0]["size"] == {"height": SIZE, "width": width}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("width, height", [(1024, 1536), (1030, 1530)])
+def test_whole_fix_requests_the_nearest_supported_size_and_keeps_the_original_dimensions(
+    fake_model: FakeModel,
+    shot: tuple[Job, str, str],
+    api: APIClient,
+    session_id: str,
+    width: int,
+    height: int,
+) -> None:
+    job, _, photo = shot
+    original = file_store.save("original.png", picture(width, height, (180, 130, 80)))
+    measurements(fake_model, SIZE, SIZE)
+    fake_model.draws("fix_part_whole", lambda _: picture(1024, 1536, (100, 140, 110)))
+
+    result = fix((job, original, photo))
+
+    assert fake_model.edits_asked == [("fix_part_whole", "1024x1536")]
+    assert product_guides.open_picture(result.key).size == (width, height)
+    (attempt,) = result.record["calls"]
+    assert result.record["original_size"] == f"{width}x{height}"
+    assert attempt["requested_size"] == "1024x1536"
+    assert attempt["output_size"] == "1024x1536"
+    assert bool(recorded(api, session_id, kind="part_fix_image_rescaled")) is (width != 1024)
 
 
 @pytest.mark.django_db
@@ -147,6 +173,8 @@ def test_a_filter_refusal_is_recorded_without_losing_an_earlier_picture(
             "the short wide blue arm beside the upper",
         ),
         ("the dial, with scratches on the edge", "the dial"),
+        ("Photo 18: the blue button", "the blue button"),
+        ("Picture 8:", "Picture 8:"),
         ("Picture 8", "Picture 8"),
         ("the strap (image 22) and clasp in library 95", "the strap and clasp"),
     ],
