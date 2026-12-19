@@ -1,0 +1,198 @@
+"""The named part path of the owner's product look check."""
+
+from typing import Any
+
+import pytest
+from rest_framework.test import APIClient
+
+from adforge import file_store
+from agents import look_check
+from agents.loop import ToolAnswer
+from agents.loop import _run as run_tool
+from agents.models import ToolCall
+from agents.producer import PRODUCER
+from agents.scene_agent import part_fix
+from chat.models import Session
+from gateway.fake import FakeModel
+from gateway.models import ModelCall
+from jobs import notices, part_photos, product_look
+from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
+
+from .conftest import handoffs, picture, recorded
+from .test_part_fix import measurements
+from .test_planned_real_pictures import add_picture
+from .test_same_starting_picture import _file_change
+from .test_scene_pictures import PICTURE_PASSES
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def scene(session_id: str) -> Scene:
+    session = Session.objects.get(pk=session_id)
+    job = Job.objects.create(session=session, product=Product.objects.create(session=session))
+    scene = job.scenes.create(number=1, kind=Scene.Kind.SILENT)
+    draw = ToolCall.objects.create(
+        session=session,
+        job=job,
+        agent="producer",
+        tool="draw_scene_picture",
+        call_id="old-draw",
+        arguments={},
+    )
+    step = scene.steps.create(
+        kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
+        status=SceneStep.Status.FINISHED,
+        tool_call=draw,
+    )
+    ProducedItem.objects.create(
+        job=job,
+        scene=scene,
+        step=step,
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        file=file_store.save("start.png", picture(1152, 2048, (0, 70, 90))),
+        version=1,
+        ruling={"status": "passed", "answers": None},
+    )
+    filing = _file_change(scene)
+    filing.product_looks_wrong = True
+    filing.save(update_fields=["product_looks_wrong"])
+    return scene
+
+
+def _check(scene: Scene, **values: Any) -> ToolAnswer:
+    call = ToolCall.objects.create(
+        session=scene.job.session,
+        job=scene.job,
+        agent=PRODUCER.name,
+        tool=look_check.CheckProductLook.name,
+        call_id="check-part",
+        arguments={
+            "scene": scene.number,
+            "look_line": "right",
+            "fix": look_check.PART_ONLY,
+            "part": "second handle",
+            "what": "only the original handle",
+            **values,
+        },
+    )
+    return run_tool(PRODUCER, call, look_check.CheckProductLook, restarted=False)
+
+
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [
+        ("part", look_check.PART_BLANK),
+        ("what", look_check.WHAT_BLANK),
+    ],
+)
+def test_the_part_fix_refuses_an_empty_box(scene: Scene, field: str, reason: str) -> None:
+    answer = _check(scene, **{field: " "})
+
+    assert answer.kind == "cant" and reason in answer.text
+    assert not scene.job.model_calls.exists()
+
+
+@pytest.mark.parametrize("source", ["cropped", "new_place", "tiny"])
+def test_the_part_fix_keeps_ineligible_pictures_waiting(scene: Scene, source: str) -> None:
+    [old] = scene.produced.all()
+    if source == "tiny":
+        scene.job.product.longest_side_mm = 10
+        scene.job.product.save(update_fields=["longest_side_mm"])
+    else:
+        old.sent = {"form": {"how": source}}
+        old.save(update_fields=["sent"])
+
+    answer = _check(scene)
+
+    reason = look_check.PART_TINY if source == "tiny" else look_check.PART_REAL
+    assert answer.kind == "made" and reason in answer.text
+    assert scene.asked_changes.get().filings.get().look_checked is None
+    assert not scene.job.model_calls.exists()
+
+
+@pytest.mark.parametrize("picked", [None, 1])
+def test_the_part_fix_uses_only_the_photo_picked_from_the_shop(
+    scene: Scene,
+    fake_model: FakeModel,
+    picked: int | None,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    add_picture(scene)
+    fake_model.respond(part_photos.PURPOSE, {"number": picked})
+    measurements(fake_model, 0.6, 0.6)
+    fake_model.respond(
+        "check_scene_picture",
+        {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The extra handle remains."}},
+    )
+    [old] = scene.produced.all()
+
+    answer = _check(scene)
+
+    if picked is None:
+        assert look_check.PART_NO_PHOTO in answer.text
+        assert not handoffs(part_fix.WHOLE_PURPOSE)
+        assert recorded(api, session_id, kind=notices.PART_PHOTO_NOT_FOUND.name)
+        assert scene.asked_changes.get().filings.get().look_checked is not None
+    else:
+        [request] = handoffs(part_fix.WHOLE_PURPOSE)
+        ref = scene.job.product.library.get(number=picked).file
+        assert request["pictures"] == [old.file, ref]
+        repaired = scene.produced.latest("version")
+        checked = ModelCall.objects.filter(job=scene.job, purpose="check_scene_picture").latest(
+            "pk"
+        )
+        assert [image["key"] for image in checked.images] == [repaired.file, ref]
+        assert (repaired.sent or {})["part_fix"]["owner_photo"] is False
+        assert recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
+        assert look_check.PART_STILL_FLAGGED in answer.text
+        assert recorded(api, session_id, kind=notices.PART_FIX_STILL_FLAGGED.name)
+
+
+def test_the_part_fix_does_not_replace_a_picture_after_the_shot_changes(
+    scene: Scene,
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    add_picture(scene)
+    fake_model.respond(part_photos.PURPOSE, {"number": 1})
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+
+    def measure(_: Any) -> dict[str, dict[str, float]]:
+        Scene.objects.filter(pk=scene.pk).update(shows="The mug from a different angle.")
+        return {"box": {"left": 0, "top": 0, "right": 0.6, "bottom": 0.6}}
+
+    fake_model.answer_unscripted(product_look.BOX_PURPOSE, measure)
+
+    answer = _check(scene)
+
+    assert look_check.PART_STALE in answer.text
+    assert scene.produced.count() == 1
+    assert scene.asked_changes.get().filings.get().look_checked is None
+    assert recorded(api, session_id, kind=notices.PART_FIX_STALE.name)
+
+
+def test_a_saved_look_check_without_part_boxes_still_runs(scene: Scene) -> None:
+    tool = look_check.CheckProductLook
+    call = ToolCall.objects.create(
+        session=scene.job.session,
+        job=scene.job,
+        agent=PRODUCER.name,
+        tool=tool.name,
+        call_id="saved-check",
+        arguments={
+            "scene": scene.number,
+            "look_line": "right",
+            "fix": look_check.SELF,
+            "picture_change": "Keep only the original handle",
+        },
+        form_version=0,
+    )
+
+    answer = run_tool(PRODUCER, call, tool, restarted=True)
+
+    assert answer.kind == "made"
+    assert look_check.SELF_TOLD.format(scene=scene.number) in answer.text
+    assert scene.asked_changes.get().filings.get().look_checked == call

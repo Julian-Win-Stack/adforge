@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from agents import look_check, one_agent_changes, product_shots
 from agents.models import AskedChangeFiling, ToolCall
+from agents.scene_agent import part_fix
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from chat.models import Session
 from gateway.fake import FakeModel, turn
@@ -20,10 +21,11 @@ from gateway.types import StepFinished, UnusableReply
 from jobs import notices, product_look
 from jobs.models import LibraryItem, ProducedItem, Product, Scene, SceneAgentRun, SceneStep
 
-from .conftest import LOOK_WRITTEN, HeldSteps, handoffs, recorded, results_of
+from .conftest import LOOK_WRITTEN, MUG_SIDE, HeldSteps, handoffs, recorded, results_of
 from .test_draw_product_shots import drawn, redo, shot, shots, six_scenes  # noqa: F401
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
+from .test_part_fix import measurements
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -250,19 +252,46 @@ def test_the_look_checks_redo_keeps_what_touches_the_product_in_the_same_call(
 
 
 @pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("fix_part", [False, True])
 def test_the_look_line_is_right_keeps_every_part_and_redraws_a_drawn_picture_with_the_change(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, fix_part: bool
 ) -> None:
     # Unlike the batched product shots, this scene's generic draw has no planned photo.
     Scene.objects.filter(number=3).update(photo_this_way="")
     drawn(fake_model, say, steps, shots(1, 2), draw(3))
-    told(
-        fake_model,
-        say,
-        "The mug in scene 3 has a second handle.",
-        filed(3, quotes=["The mug in scene 3 has a second handle."]),
-    )
+    owner_words = "The mug in scene 3 has a second handle."
+    fake_model.respond("produce", turn(calls=[filed(3, quotes=[owner_words])]))
+    say(owner_words, *(("owner-mug.png", MUG_SIDE),) if fix_part else ())
     before = Product.objects.get().product_look_parts
+    if fix_part:
+        measurements(fake_model, 0.6, 0.6)
+        old = pictures_of(3)[0]
+        filing = AskedChangeFiling.objects.get()
+        photo = filing.owner_message.attachments.get().file
+        told(
+            fake_model,
+            say,
+            "Fix the handle.",
+            (
+                "check_product_look",
+                {
+                    "scene": 3,
+                    "look_line": "right",
+                    "fix": "fix the named part",
+                    "part": "extra handle",
+                    "what": "The mug only has the original handle.",
+                },
+            ),
+        )
+        [request] = handoffs(part_fix.WHOLE_PURPOSE)
+        assert request["pictures"] == [old.file, photo]
+        current = pictures_of(3)[-1]
+        assert current.pk != old.pk
+        [answer] = results_of("check_product_look")
+        assert look_check.OUT_OF_DATE in answer
+        assert look_check.END_AGAIN in answer
+        return
+
     drawn(fake_model, say, steps, checked("right", "Draw one handle only.", scene=3))
 
     assert Product.objects.get().product_look_parts == before
