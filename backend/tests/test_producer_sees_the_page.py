@@ -89,7 +89,7 @@ def test_after_the_link_is_read_the_producer_holds_the_page_text_and_its_photos(
     assert "24.00" in answer["result"]
     # Each photo's library line, so it can be named by number, and the photo itself.
     for item in library_of(Job.objects.get()):
-        assert library_line(item) in answer["result"]
+        assert library_line(item, show_photo_side=True) in answer["result"]
     assert sheet_labels(answer) == ["Library pictures 1 to 2 (each numbered and labelled under it)"]
     assert developer_told(api, session_id, "producer") == []
 
@@ -207,7 +207,7 @@ def test_a_photo_that_cannot_be_loaded_is_left_out_with_a_developer_notice(
     assert [picture.label for picture in pictures] == [
         "Library picture 2 (numbered and labelled under it)"
     ]
-    assert library_line(spoiled) not in words
+    assert library_line(spoiled, show_photo_side=True) not in words
     (told,) = developer_told(api, session_id, "couldn't be shown to the producer")
     assert told.startswith("Library item 1 couldn't be shown to the producer")
 
@@ -265,7 +265,7 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
     ]
     job = Job.objects.get()
     for item in library_of(job):
-        assert library_line(item) in first["result"]
+        assert library_line(item, show_photo_side=True) in first["result"]
 
     add_to_library(
         job,
