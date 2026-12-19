@@ -217,8 +217,8 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
     photo = LibraryItem.objects.get(number=1).file
     assert draw["pictures"] == [photo]
     assert [image["key"] for image in checked.images][1:] == [photo]
-    assert draw["prompt"].splitlines()[0] == "Image 1: the shop's real photo of the product."
-    assert f"What touches, holds or lies on the product: {HAND}" in draw["prompt"]
+    assert draw["prompt"].splitlines()[0] == product_shots.ONE_PHOTO_LINE
+    assert product_shots.ON_PRODUCT_LINE.format(on_product=HAND) in draw["prompt"]
     assert PRODUCT_DESIGN_LINE not in draw["prompt"]
     assert draw["prompt"].splitlines()[-3:] == [
         product_shots.ONE_PHOTO_PRODUCT,
@@ -302,10 +302,8 @@ def test_a_different_planned_colour_sends_one_colour_only_photo() -> None:
     source, colour = LibraryItem.objects.order_by("number").values_list("file", flat=True)
     assert draw["pictures"] == [source, colour]
     lines = draw["prompt"].splitlines()
-    assert lines[1] == (
-        "Image 2: The same product in the ad's colour, blue. Take only its colour from this photo."
-    )
-    assert lines[-3] == "Draw the product in blue."
+    assert lines[1] == f"Image 2: {product_shots.COLOUR_PHOTO_LINE.format(colour='blue')}"
+    assert lines[-3] == product_shots.ONE_PHOTO_COLOUR.format(colour="blue")
     checked = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in checked.images][1:] == [source]
 
@@ -445,7 +443,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert "Started scenes 1, 2" in call
     assert one_agent_scenes.PLAN_KEPT.format(scene=1, photo=2) in call
 
-    Scene.objects.filter(number=2).update(photo_this_way="2")
+    Scene.objects.filter(number=2).update(photo_this_way="2", plan_photo_this_way=None)
     fake_model.respond("produce", turn(calls=[redo((2, "Leave more space above the mug."))]))
     say("Redo the second shot.")
     # Run only the redo while the first shot's clip is still queued.
@@ -517,7 +515,7 @@ def test_a_redo_draws_only_that_shot_again_with_its_photo_and_change(
     assert replacement["pictures"][0] == again["pictures"][0] == photo
     assert replacement["details"]["scene"] == again["details"]["scene"] == 2
     assert "Change: Turn it." in again["prompt"].splitlines()
-    assert f"What touches, holds or lies on the product: {HAND}" in again["prompt"]
+    assert product_shots.ON_PRODUCT_LINE.format(on_product=HAND) in again["prompt"]
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert starting_pictures()[1].pk == before[1].pk
     assert form(starting_pictures()[2])["start_from"] == 2

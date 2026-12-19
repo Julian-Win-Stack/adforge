@@ -37,7 +37,15 @@ from jobs import (
     scene_references,
     step_lines,
 )
-from jobs.library import GraphicCut, LibraryEntry, LookFrame, OwnerPhoto, PagePhoto, TrueCrop
+from jobs.library import (
+    GraphicCut,
+    LibraryEntry,
+    LookFrame,
+    OwnerPhoto,
+    PagePhoto,
+    TrueCrop,
+    library_of,
+)
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.picture_rules import ONE_PHOTO_FACT, PICTURE_FIX_FACTS
 from jobs.scene_look import with_ad_look
@@ -1046,7 +1054,7 @@ def _legacy_refs(
     scene: Scene, previous: ModelCall
 ) -> tuple[list[SelectedPhoto], list[SelectedPhoto]]:
     """Recover the references the paid legacy request actually used, in their saved order."""
-    library = library_items.library_of(scene.job)
+    library = library_of(scene.job)
     by_file = {item.file: item for item in library}
     by_number = {item.number: item for item in library}
     start_from = previous.handoff.get("details", {}).get("start_from")

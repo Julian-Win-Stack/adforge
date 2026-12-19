@@ -121,6 +121,11 @@ def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
         "shows the most of what the camera will see."
     )
     assert product_shots.ONE_PHOTO_LINE == "Image 1: the shop's real photo of the product."
+    assert product_shots.ONE_PHOTO_DESCRIPTION == "Draw one new photo: {description}"
+    assert product_shots.PEOPLE_PLACE_LIGHT == "People, place and light: {words}"
+    assert (
+        product_shots.ON_PRODUCT_LINE == "What touches, holds or lies on the product: {on_product}"
+    )
     assert product_shots.ONE_PHOTO_PRODUCT == (
         "The product is exactly the one in image 1, seen from the same side: every part, "
         "mark, zip, "
@@ -143,4 +148,10 @@ def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
     assert product_shots.PHOTO_UNUSABLE.format(scene=2, photo=5, why="Not usable.") == (
         "Scene 2: library photo 5 can't start this shot. Not usable. Name another shop photo "
         "in photo_this_way. Nothing was drawn."
+    )
+    assert product_shots.START_PHOTO_LEFT_OUT == (
+        "Code ignored library photo {photo} for scene {scene}'s photo_this_way. {why}"
+    )
+    assert product_shots.START_PHOTO_OWNER_REFERENCE == (
+        "This owner photo is a scene reference, not a photo of the product."
     )

@@ -882,6 +882,7 @@ NOT_THE_SCENES_PLAN = {
     # steps have a fingerprint calculated before the column existed.
     "photo_this_way",
     "last_shot_edit_at",
+    "plan_photo_this_way",
 }
 
 
