@@ -410,3 +410,38 @@ def test_the_whole_part_fix_matches_the_agreed_text() -> None:
         "Everything else in picture 1 stays exactly as it is: the people and their faces, "
         "the room, the light, the framing."
     )
+
+
+def test_the_zoom_part_fix_matches_the_agreed_text() -> None:
+    from agents.scene_agent.part_fix_zoom import PUT_BACK_WORDS, ZOOM_WORDS
+    from agents.scene_agent.product_redraw import FIND_WHOLE
+
+    assert ZOOM_WORDS == (
+        "Picture 1 is a close-up cut from a larger photo. Picture 2 is a real photo of "
+        "the product, seen from the same side.\n"
+        "Change only this part of the product in picture 1: {part}. Make it match picture 2.\n"
+        "Keep every other part of the product exactly as it is in picture 1. Keep the product "
+        "at the same place, the same size and the same angle.\n"
+        "Copy only the product from picture 2, not the people, loose items or room around it. "
+        "Write no word or mark that picture 2 does not show.\n"
+        "Everything else in picture 1 stays exactly as it is."
+    )
+    assert PUT_BACK_WORDS == (
+        "Picture 1 is a finished photo with a red box drawn on it. Picture 2 is a corrected "
+        "close-up of the area inside the red box.\n"
+        "Put picture 2 into the red box of picture 1, at the box's size, so everything inside "
+        "the box looks exactly as in picture 2.\n"
+        "Keep the product exactly the size it has in picture 2 at the box's size: "
+        "no bigger and no smaller than it was in picture 1.\n"
+        "Remove the red box line. Blend the border so no edge shows.\n"
+        "Everything outside the box stays exactly as it is: the people and their faces, "
+        "the room, the light, the framing."
+    )
+    assert FIND_WHOLE == (
+        "Find the product shown in the reference photo inside the picture.\n"
+        "Give a tight box around the WHOLE product: every part of it that shows, including any "
+        "chain,\n"
+        "cord, strap or arm. Give it in the picture (left, top, right, bottom as shares of the "
+        "picture's\n"
+        "width and height, 0 to 1). If it is not there, give a box of zero size."
+    )

@@ -20,8 +20,8 @@ WHAT = "The marks must be the shop's original blue."
 SIZE = 0.5
 
 
-@pytest.fixture
-def shot(session_id: str) -> tuple[Job, str, str]:
+@pytest.fixture(name="shot")
+def part_fix_shot(session_id: str) -> tuple[Job, str, str]:
     session = Session.objects.get(pk=session_id)
     job = Job.objects.create(session=session, product=Product.objects.create(session=session))
     drawn = file_store.save("drawn.png", picture(1152, 2048, (180, 130, 80)))

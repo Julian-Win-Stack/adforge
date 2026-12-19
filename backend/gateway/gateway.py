@@ -1394,6 +1394,7 @@ def edit_picture(
     moderation: PictureModeration | None = None,
     retry_on_safety_filter: bool = True,
     single_attempt: bool = False,
+    picture_service: Literal["openai", "azure"] | None = None,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -1403,7 +1404,8 @@ def edit_picture(
     Returns the new picture's key in the file store. `details` are kept on its model call
     record for the caller. `moderation="low"` selects OpenAI's low setting on edits.
     Azure uses its deployment setting. Set `retry_on_safety_filter=False` to keep a first
-    refusal, or `single_attempt=True` to submit only one edit across all providers."""
+    refusal, or `single_attempt=True` to submit only one edit across all providers.
+    `picture_service` selects a route when the caller owns the fallback policy."""
     before_paying(purpose)
     handoff = PictureEditHandoff(
         prompt=prompt,
@@ -1446,6 +1448,7 @@ def edit_picture(
         edit,
         remake=retry_on_safety_filter,
         single_attempt=single_attempt,
+        picture_service=picture_service,
     )
     _sent_copy_ahead(job, key)
     return key
@@ -1478,6 +1481,22 @@ EDIT_SIZE = "1152x2048"
 AZURE_PICTURES = "azure"
 
 
+def picture_service_for(job: Job | None) -> Literal["openai", "azure"]:
+    """The picture route a session already uses, including OpenAI credit exhaustion."""
+    return _default_picture_service(_picture_session(job))
+
+
+def _picture_session(job: Job | None) -> Session | None:
+    tool_call = _running_tool.get()
+    return tool_call.session if tool_call is not None else job.session if job else None
+
+
+def _default_picture_service(session: Session | None) -> Literal["openai", "azure"]:
+    if settings.AZURE_PICTURES_KEY and _refused_for_money_before(session):
+        return "azure"
+    return "openai"
+
+
 def _picture_made(
     job: Job | None,
     purpose: str,
@@ -1487,6 +1506,7 @@ def _picture_made(
     *,
     remake: bool = True,
     single_attempt: bool = False,
+    picture_service: Literal["openai", "azure"] | None = None,
 ) -> str:
     """A picture `make` made, kept in the file store, its key handed back. It is drawn on
     OpenAI's own servers until OpenAI refuses one of the session's pictures for money; that
@@ -1495,10 +1515,8 @@ def _picture_made(
     owner is told once (Julian 2026-10-29). Any other refusal, such as the safety filter's, a
     timeout or an outage, never moves them."""
     provider = _pictures()
-    tool_call = _running_tool.get()
-    session = tool_call.session if tool_call is not None else job.session if job else None
-    azure_set_up = bool(settings.AZURE_PICTURES_KEY)
-    if not (azure_set_up and _refused_for_money_before(session)):
+    session = _picture_session(job)
+    if (picture_service or _default_picture_service(session)) == "openai":
         try:
             return _recorded(
                 job,
@@ -1514,7 +1532,7 @@ def _picture_made(
                 paid_work=True,
             )
         except RefusedForMoney as refused:
-            if not azure_set_up:
+            if not settings.AZURE_PICTURES_KEY:
                 raise
             _say_pictures_moved_to_azure(job, session, refused)
             if single_attempt:
