@@ -27,7 +27,7 @@ from gateway.types import Image
 from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from . import one_agent_changes, one_agent_scenes, product_shots, show_pictures
+from . import one_agent_changes, one_agent_scenes, part_fix_tool, product_shots, show_pictures
 from .loop import Refused, ToolResult, on_hold
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
@@ -44,6 +44,7 @@ RIGHT = "right"
 PRODUCT_ONLY = "fix only the product"
 WHOLE = "draw the picture again"
 SELF = "I draw it myself"
+PART = "redraw the wrong part"
 FIX_FACTS = (
     f'"{PRODUCT_ONLY}": code redraws just the small square around the product. It can change '
     "the product's shape, parts and colour. It cannot change its size or where it sits. "
@@ -52,7 +53,9 @@ FIX_FACTS = (
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
     "draw_product_shots is drawn new with the product bare first. "
     f'"{SELF}": code draws nothing and you draw the scene\'s starting picture with the tool you '
-    f"choose. {BARE_FIRST_FACT}"
+    f"choose. {BARE_FIRST_FACT} "
+    f'"{PART}" (with part and what): {part_fix_tool.PART_FIX_FACT} It is for a product that is '
+    f'not tiny; "{PRODUCT_ONLY}" is the way for a tiny one. {part_fix_tool.PLACE_FIRST_FACT}'
 )
 FIX_BLANK = f"fix is blank. Choose one: {FIX_FACTS}"
 # The redraw's words when the Producer gave none.
@@ -237,8 +240,22 @@ class CheckProductLook(AdTool):
         description="What must change in the picture, in your words. Required when look_line "
         "is right.",
     )
-    fix: Literal["fix only the product", "draw the picture again", "I draw it myself"] | None = (
-        Field(default=None, description=f"How code fixes the picture. {FIX_FACTS}")
+    fix: (
+        Literal[
+            "fix only the product",
+            "draw the picture again",
+            "I draw it myself",
+            "redraw the wrong part",
+        ]
+        | None
+    ) = Field(default=None, description=f"How code fixes the picture. {FIX_FACTS}")
+    part: str = Field(
+        default="",
+        description=f'With fix "{PART}": {part_fix_tool.PART_BOX}',
+    )
+    what: str = Field(
+        default="",
+        description=f'With fix "{PART}": {part_fix_tool.WHAT_BOX}',
     )
 
     def run(self, call: ToolCall) -> str | ToolResult:
@@ -246,11 +263,14 @@ class CheckProductLook(AdTool):
             return ToolResult(call.result, [Image(**each) for each in call.pictures])
         if self.fix is None:
             raise Refused(FIX_BLANK)
+        by_part = self.fix == PART
+        if by_part:
+            part_fix_tool.require_words(self.part, self.what)
         right = self.look_line == RIGHT
         changes: dict[str, str] = {}
         twice: list[str] = []
         if right:
-            if not self.picture_change.strip():
+            if not by_part and not self.picture_change.strip():
                 raise Refused(
                     "picture_change is empty. Say what must change in the picture when the "
                     "look line is right."
@@ -264,9 +284,14 @@ class CheckProductLook(AdTool):
             changes, twice = look_changes(self.look_line)
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
-            if one_agent_changes.waiting_look_check(scene) is None:
+            first_filing = one_agent_changes.waiting_look_check(scene)
+            if first_filing is None:
                 raise Refused(NO_FILING.format(scene=scene.number))
             job = scene.job
+            old_drawn: ProducedItem | None = None
+            if by_part:
+                old_drawn = part_fix_tool.require_drawn(scene)
+                part_fix_tool.refuse_more(call, scene, self.name)
         lines: list[str] = []
         if changes:
             # Out of the ad's lock: a look line still being written is waited for.
@@ -282,6 +307,26 @@ class CheckProductLook(AdTool):
         else:
             lines.append("The look line stays as it is.")
         fixed: Fixed | None = None
+        parted: part_fix_tool.Made | None = None
+        if by_part:
+            assert old_drawn is not None
+            # Out of the ad's lock: the engine and the check make model calls.
+            parted = part_fix_tool.make(
+                scene,
+                old_drawn,
+                part=self.part,
+                what=self.what,
+                photo=part_fix_tool.owner_photo(first_filing),
+                moment=part_fix_tool.OWNER,
+            )
+            if not parted.fix.key and parted.fix.reason != "no_photo":
+                saved = " The look line changes are saved." if changes else ""
+                why = part_fix_tool.why_not(parted)
+                lines.append(NOT_FIXED.format(scene=scene.number, why=why, saved=saved))
+                call.result = "\n".join(lines)
+                call.answer = "made"
+                call.save(update_fields=["result", "answer"])
+                return call.result
         if self.fix == PRODUCT_ONLY:
             # Out of the ad's lock: the redraw makes model calls.
             made = self._fix_product(scene, changes)
@@ -299,7 +344,11 @@ class CheckProductLook(AdTool):
             filing = one_agent_changes.waiting_look_check(scene)
             if filing is None:
                 raise Refused(NO_FILING.format(scene=scene.number))
-            if fixed is not None and (why := _changed_meanwhile(scene, fixed)):
+            if (fixed is not None and (why := _changed_meanwhile(scene, fixed))) or (
+                parted is not None
+                and parted.fix.key
+                and (why := part_fix_tool.changed_meanwhile(scene, parted))
+            ):
                 # The redraw ran out of the lock: a picture made meanwhile is never replaced.
                 saved = " The look line changes are saved." if changes else ""
                 lines.append(NOT_FIXED.format(scene=scene.number, why=why, saved=saved))
@@ -314,6 +363,11 @@ class CheckProductLook(AdTool):
             filing.refresh_from_db()
             if fixed is not None:
                 lines.append(_keep(scene, fixed))
+            elif parted is not None and parted.fix.key:
+                lines.append(part_fix_tool.keep(scene, parted)[0])
+            elif parted is not None:
+                # No real photo shows the part: nothing drawn, the Producer changes the shot.
+                lines.append(part_fix_tool.not_made(scene, parted))
             elif self.fix != SELF:
                 lines.append(self._redo(call, scene, filing))
             if changes and (
@@ -324,10 +378,12 @@ class CheckProductLook(AdTool):
                 # The Producer draws the scene itself, with the tool it chooses: told last.
                 lines.append(SELF_TOLD.format(scene=scene.number))
             call.result = "\n".join(lines)
-            if fixed is not None:
+            if fixed is not None or (parted is not None and parted.fix.key):
                 call.result = one_agent_scenes.with_before_film_fact(scene, call.result)
             call.answer = "made"
             shown = fixed.shown if fixed else []
+            if parted is not None and parted.fix.key:
+                shown = parted.shown
             call.pictures = [{"label": each.label, "key": each.key} for each in shown]
             call.save(update_fields=["result", "answer", "pictures"])
         return ToolResult(call.result, shown)

@@ -98,6 +98,14 @@ def told(made: ProducedItem) -> str:
     if made.scene is None or not product_redraw.is_product_flag(made.ruling):
         return ""
     count = len(flagged(made.scene, made))
+    # Imported here: agents.part_fix_tool imports this module.
+    from agents import part_fix_tool
+
+    if part_fix_tool.is_part_fixed(made):
+        # Fix 8: a product flag after the part fix = the shot changes.
+        if count >= SECOND_FLAG:
+            return f" {part_fix_tool.AFTER_PART_FIX_FLAG}" + SECOND_FLAG_FACT.format(count=count)
+        return f" {part_fix_tool.AFTER_PART_FIX_FLAG}{TWO_WAYS}"
     if count >= SECOND_FLAG:
         return " " + SECOND_FLAG_FACT.format(count=count)
     if count != 1:
@@ -112,7 +120,11 @@ def told(made: ProducedItem) -> str:
     from jobs import real_pictures
 
     listing = real_pictures.list_for(made.job)
-    return f" {FIRST_FLAG_FACT}" + (f"\n{listing}" if listing else "")
+    return (
+        f" {FIRST_FLAG_FACT}"
+        + part_fix_tool.first_flag_line(made)
+        + (f"\n{listing}" if listing else "")
+    )
 
 
 def refuse_another_drawing(call: ToolCall, scene: Scene, tool: str) -> None:
