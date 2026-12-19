@@ -5,14 +5,13 @@ side check refusing a redo (item 6). Prints what each step sent, for reading by 
 
 import json
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 from django.test import override_settings
 
 from agents import part_fix_tool, product_shots
 from agents.scene_agent import draw_starting_picture, part_fix
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import side_check
 from jobs.models import ProducedItem
