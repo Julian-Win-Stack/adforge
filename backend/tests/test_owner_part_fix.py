@@ -157,7 +157,8 @@ def test_the_part_fix_uses_only_the_photo_picked_from_the_shop(
         assert recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
         assert look_check.END_AGAIN not in answer.text
         assert look_check.PART_STILL_FLAGGED in answer.text
-        assert product_flags.FIRST_FLAG_FACT in answer.text
+        assert product_flags.flagged(scene) == [repaired]
+        assert product_flags.FIRST_FLAG_FACT not in answer.text
         assert recorded(api, session_id, kind=notices.PART_FIX_STILL_FLAGGED.name)
 
 
