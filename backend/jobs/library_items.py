@@ -317,7 +317,9 @@ def is_original_shop_photo(item: LibraryEntry) -> bool:
     if frame_words.not_real(item):
         return False
     return isinstance(item.source, PagePhoto | GraphicCut | LookFrame) or (
-        isinstance(item.source, OwnerPhoto) and item.file == item.source.original
+        isinstance(item.source, OwnerPhoto)
+        and not item.source.correction_only
+        and item.file == item.source.original
     )
 
 

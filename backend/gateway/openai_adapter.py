@@ -45,6 +45,7 @@ from .types import (
     ModelRequestFailed,
     NotSetUp,
     Picture,
+    PictureModeration,
     PictureQuality,
     RefusedForMoney,
     Said,
@@ -387,6 +388,7 @@ class OpenAIProvider:
         size: str,
         quality: PictureQuality = "high",
         on_azure: bool = False,
+        moderation: PictureModeration | None = None,
     ) -> Picture:
         client, asked_for = self._picture_client(model, on_azure)
         image = [
@@ -402,6 +404,8 @@ class OpenAIProvider:
                     prompt=prompt,
                     size=size,
                     quality=quality,
+                    # The SDK exposes moderation on generations but not on edits.
+                    extra_body={"moderation": moderation} if moderation and not on_azure else None,
                 )
             ),
         )

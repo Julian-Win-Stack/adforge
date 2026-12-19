@@ -1470,8 +1470,9 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.db import connection
+    from kombu.exceptions import OperationalError
 
-    from jobs import library_items, library_sheets, product_edges
+    from jobs import library_items, library_sheets, notices, photo_people, product_edges, tasks
     from jobs.work import end_card_photo
 
     # The owner's click holds the ad's lock until it returns: no edge check may wait on a
@@ -1517,10 +1518,26 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert checked_in_a_transaction and not any(checked_in_a_transaction)
     checked_before_the_click = len(checked_in_a_transaction)
     producer.fake_model.respond("produce", turn(says="On it."))
+    # Simulate a card that opened before person labels and a broker down at answer time.
+    job.product.library.update(person="")
+    people_calls = job.model_calls.filter(purpose=photo_people.PURPOSE)
+    count_before = people_calls.count()
+    queued: list[str] = []
+
+    def queue(*, args: tuple[str], retry: bool) -> None:
+        assert not retry
+        assert not connection.in_atomic_block
+        queued.extend(args)
+        raise OperationalError("broker down")
+
+    monkeypatch.setattr(tasks.prepare_real_pictures, "apply_async", queue)
 
     answered = _answer(api, session_id, card["id"], choices={"question_1": 0, "plan": 0})
 
     assert answered.status_code == 201, answered.json()
+    assert queued == [str(job.pk)]
+    assert people_calls.count() == count_before
+    assert recorded(api, session_id, kind=notices.REAL_PICTURES_NOT_PREPARED.name)
     assert len(checked_in_a_transaction) == checked_before_the_click
     assert answered.json()["message"]["text"] == (
         "Which idea? “Hot all morning” (Product in use, 15 s)\nWhich stone? Jade"

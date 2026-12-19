@@ -23,7 +23,7 @@ from datetime import datetime
 from decimal import Decimal
 from functools import cache, lru_cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 import PIL.ExifTags
 import PIL.Image
@@ -74,6 +74,7 @@ from .types import (
     MusicRequestFailed,
     Picture,
     PictureEditHandoff,
+    PictureModeration,
     PictureProvider,
     PictureQuality,
     PictureRelighter,
@@ -1376,6 +1377,10 @@ def draw_picture(
     return key
 
 
+class _PictureEditOptions(TypedDict, total=False):
+    moderation: PictureModeration
+
+
 def edit_picture(
     *,
     job: Job | None,
@@ -1386,6 +1391,7 @@ def edit_picture(
     details: dict[str, Any] | None = None,
     quality: PictureQuality | None = None,
     size: str | None = None,
+    moderation: PictureModeration | None = None,
     retry_on_safety_filter: bool = True,
     single_attempt: bool = False,
 ) -> str:
@@ -1395,11 +1401,17 @@ def edit_picture(
     `keep_shape`, at the size closest to the first picture's shape (catalog.edit_size): a
     cut-out or a paint of a photo (#273 point 1).
     Returns the new picture's key in the file store. `details` are kept on its model call
-    record for the caller. Set `retry_on_safety_filter=False` to keep a first refusal, or
-    `single_attempt=True` to submit only one edit across all providers."""
+    record for the caller. `moderation="low"` selects OpenAI's low setting on edits.
+    Azure uses its deployment setting. Set `retry_on_safety_filter=False` to keep a first
+    refusal, or `single_attempt=True` to submit only one edit across all providers."""
     before_paying(purpose)
     handoff = PictureEditHandoff(
-        prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality, size=size
+        prompt=prompt,
+        pictures=list(pictures),
+        details=details or {},
+        quality=quality,
+        size=size,
+        moderation=moderation,
     )
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
@@ -1409,6 +1421,9 @@ def edit_picture(
         if keep_shape:
             with PIL.Image.open(io.BytesIO(given[0])) as first:
                 size = catalog.edit_size(*first.size)
+        options: _PictureEditOptions = {}
+        if not on_azure and handoff.moderation is not None:
+            options["moderation"] = handoff.moderation
         editing = EDITING_FOR.set(purpose)
         try:
             return provider.edit(
@@ -1418,6 +1433,7 @@ def edit_picture(
                 size=size,
                 quality=quality or "high",
                 on_azure=on_azure,
+                **options,
             )
         finally:
             EDITING_FOR.reset(editing)
@@ -1509,6 +1525,9 @@ def _picture_made(
     # outside the call's record, so its time isn't counted as the call's. Azure draws on its
     # own copy of the picture model, so the call is recorded and priced under that one.
     azure_model = catalog.AZURE_PICTURE_MODEL
+    if isinstance(handoff, PictureEditHandoff) and handoff.moderation is not None:
+        _say_azure_picture_moderation_default(job, session, purpose)
+        handoff = handoff.model_copy(update={"moderation": None})
     with _one_azure_picture_at_a_time():
         _wait_for_azures_pace()
         return _recorded(
@@ -1582,6 +1601,24 @@ def _wait_for_azures_pace() -> None:
     gap = 60 / settings.AZURE_PICTURES_PER_MINUTE - (timezone.now() - last).total_seconds()
     if gap > 0:
         _wait(gap)
+
+
+def _say_azure_picture_moderation_default(
+    job: Job | None, session: Session | None, purpose: str
+) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    text = (
+        f"Azure OpenAI does not accept per-request moderation for {purpose}. "
+        "This edit uses the deployment's moderation setting."
+    )
+    logger.info("%s", text)
+    source = job if job is not None else notices.product_for(session) if session else None
+    if source is not None:
+        notices.post_notice(
+            source, notices.AZURE_PICTURE_MODERATION_DEFAULT, text, Message.Level.INFO
+        )
 
 
 def _say_pictures_moved_to_azure(

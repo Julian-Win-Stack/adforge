@@ -613,6 +613,7 @@ class ProductPhoto(models.Model):
         blank=True,
         help_text="yes when it shows the product alone on a plain background, else no.",
     )
+    person = models.CharField(max_length=10, blank=True, default="")
     # Text, not a capped field: a model's answer has no length limit, and a value too long
     # for its column would stop the page read at this photo on every try.
     colour = models.TextField(
@@ -753,6 +754,7 @@ class LibraryItem(models.Model):
     alone = models.CharField(
         max_length=3, help_text="yes: the product alone on a plain background; else no."
     )
+    person = models.CharField(max_length=10, blank=True, default="")
     colour = models.TextField(
         help_text="The product's colour, one word (two joined by a hyphen), as the picker's."
     )
