@@ -331,6 +331,10 @@ limits.
 - **Proof:** On the real-product prototype (spec #1640 part 9): unpinned clips from a starting picture holding the shop's real product kept it in 0 of 2; clips pinned to a close last frame made from the real product kept it in 6 of 6, and in a later round 8 of 10.
 - **Status:** Told to the Producer. The preview can allow a small push in with no last frame (#1877).
 
+The check's verdict and its own words reach the Producer for a pasted starting picture,
+edit or end picture. A product flag on a pasted starting picture also brings the usual
+guidance for drawing the product next (#1879).
+
 ## How to fix a failed clip (Julian, R11)
 
 - The Producer reads the check's findings and can try a simpler action or a different picture. A changed scene still serves the same purpose (`agents/one_agent_filming.py:finished`).
