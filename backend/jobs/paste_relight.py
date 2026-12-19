@@ -4,15 +4,15 @@ A real product pasted into a drawn picture carries its studio light and looks st
 flow (`jobs.new_place`) calls `relit_or_plain` last, on every picture in which it pasted the
 real product at a place it found or chose. One picture-model call relights only the product in a
 crop round it; code takes the answer back only inside the product and a margin round it (for its
-contact shadow), and keeps it only when the product's outline did not move (the outline test)
-and its colour did not shift (the tint test). Otherwise the plain paste is kept. One call, no
-retry: measured on 10 pictures the relight was kept 7 times, and the owner ruled that good
-enough to ship as it is. Nothing here depends on the kind of product.
+contact shadow). The outline, scene colour drift and product tint must pass their tests for the
+relight to be kept. Otherwise the plain paste is kept. One call, no retry: measured on 10
+pictures, the relight was kept 7 times, and the owner ruled that good enough to ship as it is.
+Nothing here depends on the kind of product.
 """
 
 import io
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import httpx
@@ -73,6 +73,9 @@ CAPPED = 10.0
 # rose at 4.8.
 TOP_SHARE = 0.2
 TINT_MOST = 3.7
+# Of seven measured answers (Dec 19 2026), kept relights drifted 2.7 to 18.9 levels. The
+# answer that turned a black product blue drifted 56.4.
+DRIFT_MOST = 25.0
 # The shares of the relight's colour change on the product tried, in order, until the tint is
 # within TINT_MOST; when none is, the last stands and the tint test refuses the relight.
 COLOUR_SHARES = (1.0, 0.75, 0.5, 0.3, 0.15)
@@ -87,9 +90,9 @@ PROMPT = (
     "This photo shows {product}. The {short} was photographed in a studio and pasted into this "
     "photo, so its light does not match the scene and it looks pasted on. Relight ONLY the "
     "{short} so it truly belongs in this photo: the same light as falls on everything around "
-    "it, with reflections of the colours around it where its surface is shiny, and a natural "
-    "soft contact shadow where it rests or touches. Do NOT change the {short}'s shape, outline, "
-    "size, position, angle or design. Do not change anything else in the photo."
+    "it, and a natural soft contact shadow where it rests or touches. Do NOT change the "
+    "{short}'s shape, outline, size, position, angle or design. Do not change anything else in "
+    "the photo."
 )
 
 # The line told with a picture whose pasted product was relit.
@@ -152,6 +155,8 @@ class Relit:
     # share of the relight's colour change kept on the product.
     tint: float
     colour: float
+    # Length of the scene colour shift measured on the ring outside the feathered margin.
+    drift: float
     # The plain paste with only the covered surface taken from the answer, for when the tint
     # test refuses the product's relight; None when nothing was covered.
     cover_only: Pixels | None
@@ -160,15 +165,16 @@ class Relit:
 
     @property
     def kept(self) -> bool:
-        return self.fit.kept and self.tint <= TINT_MOST
+        return self.fit.kept and self.drift <= DRIFT_MOST and self.tint <= TINT_MOST
 
     def said(self, *, cover_taken: bool) -> str:
         """The tests' numbers; `cover_taken` when the picture kept has the covered surface
         taken from the answer."""
         return (
             f"{self.fit.said()}; highlight colour moved {self.tint:.1f} (most {TINT_MOST}) "
-            f"with {self.colour:.0%} of the relight's colour change kept; 1 relight call(s); "
-            f"sent crop and answers: {', '.join(self.saved)}"
+            f"with {self.colour:.0%} of the relight's colour change kept; "
+            f"scene colour drift {self.drift:.1f} (most {DRIFT_MOST:g}); "
+            f"1 relight call(s); sent crop and answers: {', '.join(self.saved)}"
             + ("; the covered surface was taken from the relit crop" if cover_taken else "")
         )
 
@@ -223,6 +229,8 @@ def relit_or_plain(
     if isinstance(made, Relit):
         if not made.fit.kept:
             why = f"refused by the outline test: {made.said(cover_taken=False)}"
+        elif made.drift > DRIFT_MOST:
+            why = f"refused by the drift test: {made.said(cover_taken=False)}"
         else:
             if made.cover_only is not None:
                 kept = made.cover_only
@@ -299,9 +307,7 @@ def _relight(
     with PIL.Image.open(io.BytesIO(file_store.read(answer_key))) as opened:
         answer = np.ascontiguousarray(np.asarray(opened.convert("RGB"))[:, :, ::-1])
     made = take_back(scene, mask, box, answer, covered)
-    return Relit(
-        made.pixels, made.fit, made.tint, made.colour, made.cover_only, (sent_key, answer_key)
-    )
+    return replace(made, saved=(sent_key, answer_key))
 
 
 def _png(pixels: Pixels) -> bytes:
@@ -317,7 +323,8 @@ def take_back(
     only the product (`mask`, frame-sized) grown by its margin, feathered, after the answer's
     colour round it is matched to the scene's; outside the product only shadow, never a colour
     or a brightening; the product's colour change softened until the tint test passes; and
-    where a stand-in covered the model's copy (`covered`, 0 to 1), the answer's surface."""
+    where a stand-in covered the model's copy (`covered`, 0 to 1), the answer's surface.
+    The result records the scene's drift before the colour correction."""
     x0, y0, x1, y1 = box
     crop = scene[y0:y1, x0:x1]
     relit = np.asarray(
@@ -336,8 +343,11 @@ def take_back(
     ring = cv2.dilate(grown, np.ones((2 * margin + 1, 2 * margin + 1), np.uint8)) > 127
     ring &= grown <= 127
     shifted = relit.astype(np.float32)
+    drift = 0.0
     if ring.any():
-        shifted += crop[ring].astype(np.float32).mean(0) - shifted[ring].mean(0)
+        shift = crop[ring].astype(np.float32).mean(0) - shifted[ring].mean(0)
+        drift = float(np.linalg.norm(shift))
+        shifted += shift
     relit = np.clip(shifted, 0, 255).astype(np.uint8)
     alpha = cv2.GaussianBlur(grown.astype(np.float32) / 255, (0, 0), max(1.0, FEATHER * margin))
     alpha = np.maximum(alpha, (product > 127).astype(np.float32))[..., None]
@@ -381,7 +391,7 @@ def take_back(
         cover_only[y0:y1, x0:x1] = np.clip(
             cover * surface + (1 - cover) * crop.astype(np.float32), 0, 255
         ).astype(np.uint8)
-    return Relit(out, fit, moved, colour, cover_only)
+    return Relit(out, fit, moved, colour, drift, cover_only)
 
 
 def _surface(
