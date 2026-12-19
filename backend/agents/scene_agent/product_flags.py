@@ -3,39 +3,21 @@
 from datetime import datetime
 
 from django.db import transaction
+from django.utils.dateparse import parse_datetime
 
-from agents.models import ToolCall
 from jobs import draw_around, notices
 from jobs.models import Job, ProducedItem, Scene
-from jobs.picture_rules import MORE_EXACT_WAYS
+from jobs.picture_rules import FIRST_FLAG_FACT as FIRST_FLAG_FACT
 
 from .product_redraw import is_product_flag
 
-FIRST_FLAG_FACT = (
-    "The check failed this picture on the product. Drawing or editing the same way again "
-    "mostly gives the same fault, so the next try for this shot goes by a more exact way when "
-    f"the shot has one, not another edit of this drawing. {MORE_EXACT_WAYS}"
-)
 
-
-def _last_shot_edit(scene: Scene) -> datetime | None:
-    if scene.last_shot_edit_at is not None:
-        return scene.last_shot_edit_at
-    # Older edits saved the change in the tool answer and only knew the scene by number.
-    return (
-        ToolCall.objects.filter(
-            job_id=scene.job_id,
-            tool="edit_scene",
-            answer="made",
-            result__startswith="Changed the plan: ",
-            arguments__scene=scene.number,
-            finished_at__isnull=False,
-        )
-        .exclude(arguments__scene_plan=None)
-        .order_by("-finished_at")
-        .values_list("finished_at", flat=True)
-        .first()
-    )
+def _started_at(picture: ProducedItem) -> datetime:
+    # The owner's product-only redo is newer work that keeps the step with the original recipe.
+    started = (picture.sent or {}).get("product_flag_started_at")
+    if isinstance(started, str) and (parsed := parse_datetime(started)) is not None:
+        return parsed
+    return picture.step.started_at if picture.step is not None else picture.created_at
 
 
 def _counted(picture: ProducedItem) -> bool:
@@ -61,11 +43,18 @@ def flagged(scene: Scene, up_to: ProducedItem | None = None) -> list[ProducedIte
     pictures = scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).select_related(
         "step__tool_call"
     )
-    if changed := _last_shot_edit(scene):
+    # Before this timestamp was stored, edit_scene answers identified shots only by
+    # their then-current numbers. An insertion or removal can give that number to another shot.
+    changed = scene.last_shot_edit_at
+    if changed is not None:
         pictures = pictures.filter(created_at__gt=changed)
     if up_to is not None:
         pictures = pictures.filter(version__lte=up_to.version)
-    return [picture for picture in pictures.order_by("version", "pk") if _counted(picture)]
+    return [
+        picture
+        for picture in pictures.order_by("version", "pk")
+        if (changed is None or _started_at(picture) > changed) and _counted(picture)
+    ]
 
 
 def told(made: ProducedItem) -> str:

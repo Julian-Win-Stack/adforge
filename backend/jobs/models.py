@@ -881,6 +881,7 @@ NOT_THE_SCENES_PLAN = {
     # This choice is metadata until it is used to draw a new picture. Older paused
     # steps have a fingerprint calculated before the column existed.
     "photo_this_way",
+    "last_shot_edit_at",
 }
 
 

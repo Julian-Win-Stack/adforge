@@ -314,7 +314,7 @@ class CheckProductLook(AdTool):
             filing.refresh_from_db()
             starting = None
             if fixed is not None:
-                kept, starting = _keep(scene, fixed)
+                kept, starting = _keep(scene, fixed, call)
                 lines.append(kept)
             elif self.fix != SELF:
                 lines.append(self._redo(call, scene, filing))
@@ -503,9 +503,14 @@ def _changed_meanwhile(scene: Scene, fixed: Fixed) -> str:
     return ""
 
 
-def _keep(scene: Scene, fixed: Fixed) -> tuple[str, ProducedItem]:
+def _keep(scene: Scene, fixed: Fixed, call: ToolCall) -> tuple[str, ProducedItem]:
     """Keep the redrawn pictures as the scene's newest ones; what the Producer is told."""
-    start = _new_version(fixed.old, fixed.start, made_from=fixed.old.made_from)
+    start = _new_version(
+        fixed.old,
+        fixed.start,
+        made_from=fixed.old.made_from,
+        flag_started_at=(call.started_at or call.created_at).isoformat(),
+    )
     end: ProducedItem | None = None
     told = KEPT.format(scene=scene.number, picture=start.pk, ruling=json.dumps(start.ruling))
     if fixed.end is not None:
@@ -522,7 +527,11 @@ def _keep(scene: Scene, fixed: Fixed) -> tuple[str, ProducedItem]:
 
 
 def _new_version(
-    item: ProducedItem, redrawn: product_redraw.Redrawn, *, made_from: ProducedItem | None
+    item: ProducedItem,
+    redrawn: product_redraw.Redrawn,
+    *,
+    made_from: ProducedItem | None,
+    flag_started_at: str | None = None,
 ) -> ProducedItem:
     """A new version of the picture `item` with the redrawn file, the redraw's record and the
     check on it; it keeps the step that drew `item`, so a later redo finds its drawing."""
@@ -545,7 +554,12 @@ def _new_version(
         text=item.text,
         change=item.change,
         ruling=redrawn.ruling,
-        sent={**(item.sent or {}), "product_redraw": redrawn.record, "redrawn_from": item.pk},
+        sent={
+            **(item.sent or {}),
+            "product_redraw": redrawn.record,
+            "redrawn_from": item.pk,
+            **({"product_flag_started_at": flag_started_at} if flag_started_at is not None else {}),
+        },
     )
 
 
