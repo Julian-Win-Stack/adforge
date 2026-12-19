@@ -88,10 +88,34 @@ MORE_EXACT_WAYS = (
     "when the product is seen whole and on its own as a photo shows it, then start a new "
     "drawing from a photo that shows the product this way."
 )
-FIRST_FLAG_FACT = (
+_OLD_FIRST_FLAG_FACT = (
     "The check failed this picture on the product. Drawing or editing the same way again "
     "mostly gives the same fault, so the next try for this shot goes by a more exact way when "
     f"the shot has one, not another edit of this drawing. {MORE_EXACT_WAYS}"
+)
+_OLD_PART_FIX_ORDER = (
+    "When the product is in the wrong place or used the wrong way, fix that first by drawing "
+    "the shot again by a more exact way. When a drawn product is in the right place and used "
+    "the right way but a part looks wrong, use fix_product_part: the picture model copies "
+    "that part from one real photo and keeps everything else."
+)
+_OLD_FIRST_FLAG_WITH_PART_FIX = f"{_OLD_FIRST_FLAG_FACT} {_OLD_PART_FIX_ORDER}"
+PART_FIX_ORDER = (
+    "When the product is in the wrong place or used the wrong way, fix that first by drawing "
+    "the shot again by a more exact way. If the place and use are right and a part looks wrong "
+    "in a drawn product that is not tiny, use fix_product_part. It copies that part from one "
+    "real photo and keeps everything else. A tiny product keeps its own automatic redraw."
+)
+FIRST_FLAG_FACT = (
+    "The check failed this picture on the product. Drawing or editing the same way again "
+    f"mostly gives the same fault. {PART_FIX_ORDER} {MORE_EXACT_WAYS}"
+)
+PART_STILL_FLAGGED = (
+    "The check still failed the repaired picture on the product. Repeating the same fix mostly "
+    "repeats the fault. Change the shot in edit_scene to show a photographed view, show the "
+    "product smaller or for less time, or tell the moment without it. To film the best picture "
+    "so far when proof is required, give check_wrong_proof on film naming the library photo "
+    "that proves the check wrong, and why."
 )
 ONE_SHOOT_FACT = (
     "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
@@ -203,15 +227,12 @@ PACKAGING_FACT = (
 )
 PICTURE_FIX_FACTS = (
     "A fault in how the product or a shot looks is mostly in the starting picture. The same "
-    "picture mostly gives the same result, and new words alone mostly don't fix it. The "
-    "picture model copies what a picture shows and guesses the rest, so look first for a "
-    "real picture that shows the product the way this shot needs it: keep it as the shot, "
-    "draw the scene around it (use_shop_photo with method draw_around), paste the real "
-    "product into a drawn scene (use_shop_photo with real_product_in_scene, when the product "
-    "is seen whole and on its own, not worn, held or bent), or start a new drawing from it. "
-    "When none shows it, changing the shot in the plan with edit_scene to a view a real "
-    "picture shows comes before drawing it again from words. Other ways: a new starting "
-    "picture with another description, or new start and end pictures. You choose which."
+    "picture mostly gives the same result, and new words alone mostly don't fix it. "
+    f"{PART_FIX_ORDER} "
+    "When a new starting picture is needed, the picture model copies what a real picture "
+    f"shows and guesses the rest. {MORE_EXACT_WAYS} When no photo shows the view needed, "
+    "change the shot in the plan with edit_scene to a view a real picture shows before "
+    "drawing it again from words."
 )
 # Ticket #477: what a page's how-to photo (a guide, steps, a recipe card) is followed for, by
 # the planner and the scene agent alike.
@@ -242,8 +263,15 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     """Keep closing guidance after the pictures when replaying a saved answer."""
     body, separator, closing = answer.rpartition("\n\n")
     if separator and (
-        closing == FIRST_FLAG_FACT
-        or closing.startswith(f"{FIRST_FLAG_FACT}\n")
+        closing == PART_STILL_FLAGGED
+        or closing in (_OLD_FIRST_FLAG_FACT, _OLD_FIRST_FLAG_WITH_PART_FIX, FIRST_FLAG_FACT)
+        or closing.startswith(
+            (
+                f"{_OLD_FIRST_FLAG_FACT}\n",
+                f"{_OLD_FIRST_FLAG_WITH_PART_FIX}\n",
+                f"{FIRST_FLAG_FACT}\n",
+            )
+        )
         or _SECOND_FLAG_CLOSING.fullmatch(closing)
     ):
         body, earlier = split_picture_answer(body)

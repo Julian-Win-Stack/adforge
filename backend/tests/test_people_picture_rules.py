@@ -59,8 +59,19 @@ def test_unrelated_paragraphs_and_ideas_are_left_on_a_reread() -> None:
     assert picture_rules.without_film_closing(ideas) == ideas
 
 
-def test_first_product_flag_stays_last_when_pictures_are_replayed_or_hidden() -> None:
-    flag = f"{picture_rules.FIRST_FLAG_FACT}\nReal picture list\n1. Mug."
+@pytest.mark.parametrize("saved_before_part_fix", [False, True])
+def test_first_product_flag_stays_last_when_pictures_are_replayed_or_hidden(
+    saved_before_part_fix: bool,
+) -> None:
+    first = picture_rules.FIRST_FLAG_FACT
+    if saved_before_part_fix:
+        first = (
+            "The check failed this picture on the product. Drawing or editing the same way again "
+            "mostly gives the same fault, so the next try for this shot goes by a more exact way "
+            "when the shot has one, not another edit of this drawing. "
+            f"{picture_rules.MORE_EXACT_WAYS}"
+        )
+    flag = f"{first}\nReal picture list\n1. Mug."
     closing = f"{picture_rules.PEOPLE_FILM_FACT}\n\n{flag}"
     answer = f"Picture ready.\n\n{closing}"
 
