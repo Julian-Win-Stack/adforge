@@ -6,13 +6,14 @@ rule still applies. Through the chat, outside services faked."""
 from typing import Any
 
 import pytest
+from pytest_django.fixtures import Settings
 from rest_framework.test import APIClient
 
 from agents.scene_agent import picture_check, small_in_frame
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import key_moment, notices, product_look
-from jobs.models import Job, ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem
 from jobs.tiny_product import VIDEO_FACT
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
@@ -92,8 +93,6 @@ def test_a_fitted_shop_photo_is_measured_and_told_with_its_film_guidance(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    blocks: Any,
-    session_id: str,
     fit: dict[str, Any],
 ) -> None:
     if fit is EXTEND:

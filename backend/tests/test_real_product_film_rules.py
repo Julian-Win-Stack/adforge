@@ -58,7 +58,9 @@ def test_pull_back_from_the_real_product_starts_on_the_preview_and_ends_wide(
     first, last, end = film.frames(call, picture)
 
     assert (first, last, end) == ("preview.png", "wide.png", None)
-    film._refuse_an_unpinned_clip(call, Scene(job=job, number=1), picture, end)
+    film._refuse_an_unpinned_clip(
+        call, Scene(job=job, number=1), picture, has_last_frame=last is not None
+    )
 
 
 def test_small_tiny_real_product_gets_both_facts_and_still_requires_a_fixed_last_frame(
@@ -81,6 +83,6 @@ def test_small_tiny_real_product_gets_both_facts_and_still_requires_a_fixed_last
     assert advice.count(small_in_frame.REAL_PRODUCT_FILM_FACT) == 1
     assert small_in_frame.HOW_TO_PIN in advice and VIDEO_FACT in advice
     with pytest.raises(TinyFilmBlocked, match="Not filmed, nothing was charged") as refused:
-        film._refuse_an_unpinned_clip(ToolCall(), scene, picture, None)
+        film._refuse_an_unpinned_clip(ToolCall(), scene, picture, has_last_frame=False)
     assert VIDEO_FACT in str(refused.value)
     assert "product 38 of 1920 px tall" in refused.value.record
