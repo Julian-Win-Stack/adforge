@@ -366,3 +366,19 @@ def test_filming_the_real_product_keeps_the_agreed_advice() -> None:
         "because what comes back after being covered is redrawn; and the product large in the "
         "frame, because the fewer pixels a part has, the sooner it is redrawn."
     )
+
+
+def test_the_whole_part_fix_matches_the_agreed_text() -> None:
+    from agents.scene_agent.part_fix import WHOLE_WORDS
+
+    assert WHOLE_WORDS == (
+        "Picture 1 is a finished photo. Picture 2 is a real photo of the product, "
+        "seen from the same side.\n"
+        "Change only this part of the product in picture 1: {part}. Make it match picture 2.\n"
+        "Keep every other part of the product exactly as it is in picture 1. Keep the product "
+        "at the same place, the same size and the same angle.\n"
+        "Copy only the product from picture 2, not the people, loose items or room around it. "
+        "Write no word or mark that picture 2 does not show.\n"
+        "Everything else in picture 1 stays exactly as it is: the people and their faces, "
+        "the room, the light, the framing."
+    )
