@@ -259,6 +259,10 @@ PERSON_MEASURE_FAILED = _developer("person_measure_failed")
 # A picture flagged on the product was kept as drawn: its product redraw was skipped or failed
 # (agents/scene_agent/product_redraw.py).
 PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
+# TEMP (Builder B stub, replaced by Builder A's lines on merge)
+PART_FIX_RAN = _developer("part_fix_ran", failure=False)
+PART_FIX_NO_PHOTO = _developer("part_fix_no_photo", failure=False)
+PART_FIX_STILL_FLAGGED = _developer("part_fix_still_flagged", failure=False)
 # A tiny product's picture check ran as before, unmeasured and without the enlarged cut: its
 # main part was not found in the picture, or finding or cutting it failed
 # (agents/scene_agent/picture_check.py).
