@@ -20,7 +20,7 @@ from gateway.fake import FakeModel, turn
 from jobs import new_place, notices
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Product, SceneStep
-from jobs.picture_rules import BEFORE_FILM_FACT
+from jobs.picture_rules import BEFORE_FILM_FACT, FIRST_FLAG_FACT
 
 from .conftest import HeldSteps, ScriptedProducer, handoffs, recorded, results_of
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
@@ -165,7 +165,11 @@ def test_a_drawn_picture_failed_on_the_product_includes_the_bare_first_fact(
     fake_model.respond("produce", turn(calls=[draw()]))
     answer = answer_after(fake_model, say, steps)
 
-    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
+    assert (
+        answer.index(DRAW_NEXT_FACT)
+        < answer.index(BEFORE_FILM_FACT)
+        < answer.index(FIRST_FLAG_FACT)
+    )
 
 
 @pytest.mark.usefixtures("saved_plan")
@@ -256,7 +260,11 @@ def test_a_stand_in_failed_on_the_product_includes_the_bare_first_fact(
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
     assert "the picture model's copy of library photo 2" in answer
-    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
+    assert (
+        answer.index(DRAW_NEXT_FACT)
+        < answer.index(BEFORE_FILM_FACT)
+        < answer.index(FIRST_FLAG_FACT)
+    )
 
 
 # --- check_product_look: "I draw it myself" ---------------------------------------------------
