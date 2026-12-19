@@ -604,6 +604,7 @@ def add_to_library(
     *,
     pixel_note: str = "",
     words: FrameWords | None = None,
+    check_on_screen: bool = True,
 ) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
@@ -620,7 +621,8 @@ def add_to_library(
             }
         )
         product.library.create(**item.model_dump())
-    on_screen_check.check_soon(job)
+    if check_on_screen:
+        on_screen_check.check_soon(job)
     return item
 
 
