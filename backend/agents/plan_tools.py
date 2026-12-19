@@ -1,6 +1,6 @@
 """The Producer's tool for saving a checked plan."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from django.db import transaction
@@ -14,8 +14,10 @@ from jobs import (
     library_items,
     pace,
     plan_edits,
+    product_card,
     product_options,
     real_pictures,
+    side_check,
     stale,
     work,
 )
@@ -200,6 +202,12 @@ class _SavedPlan(_PlanTarget, PlanForm):
         needs_watch: bool,
         detail: dict[str, Any] | None,
     ) -> str:
+        # Asked before the ad is locked: a vision call must not hold the lock.
+        unseen_sides = (
+            []
+            if restoring_archived_plan() or replaying_archived_clip()
+            else unseen_side_problems(job, dict(enumerate(self.scenes, 1)))
+        )
         with transaction.atomic():
             old = {scene.number: scene for scene in job.scenes.all()}
             running = (
@@ -333,6 +341,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     for number in sorted(new - self._saved_without_photo_this_way)
                     if (problem := photo_this_way_problem(planned[number - 1], number))
                 )
+            checked.problems.extend(unseen_sides)
             checked.problems.extend(
                 unknown_owner_videos(
                     call,
@@ -1211,3 +1220,49 @@ def _replan_result(kept: dict[int, Scene], new_numbers: list[int], removed: list
         noun = "scene" if len(removed) == 1 else "scenes"
         lines.append(f"Took earlier {noun} {numbers} out of the plan.")
     return "\n".join(lines)
+
+
+def unseen_side_problems(job: Job, scenes: Mapping[int, object]) -> list[str]:
+    """Fix 9 item 6 at the plan: each drawn product shot whose camera sees a side of the
+    product its photo_this_way photo doesn't show at all, as one problem line each, and the
+    ways out once. The same photo and words asked again at the draw reuse this answer free."""
+    lines: list[str] = []
+    originals: dict[int, LibraryEntry] | None = None
+    for number, scene in scenes.items():
+        photo = _drawn_from(scene)
+        if photo is None:
+            continue
+        if originals is None:
+            originals = {item.number: item for item in library_items.originals(job)}
+        item = originals.get(photo)
+        if item is None:
+            continue
+        side = side_check.ask(
+            job,
+            item.file,
+            product_card.card_of(job).name,
+            " ".join(str(getattr(scene, "shows", "")).split()),
+            scene=number,
+        )
+        if side.unseen:
+            lines.append(side_check.refusal(job, number, item.number, side))
+    if lines:
+        lines.append(side_check.WAYS.format(sides=side_check.sides_line(job)))
+    return lines
+
+
+def _drawn_from(scene: object) -> int | None:
+    """The photo a planned shot is drawn from (its photo_this_way box), for a shot that shows
+    the product and is drawn: not words only, not the owner's own footage, not a kept shop
+    photo."""
+    photo = getattr(scene, "photo_this_way", None)
+    if (
+        not isinstance(photo, int)
+        or getattr(scene, "text_only", False)
+        or getattr(scene, "on_screen", None) == "text"
+        or getattr(scene, "product_motion", None) == "not shown"
+        or getattr(scene, "owner_video", None) is not None
+        or getattr(scene, "start_photo", None) is not None
+    ):
+        return None
+    return photo
