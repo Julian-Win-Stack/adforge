@@ -21,6 +21,7 @@ from jobs import (
     on_screen_check,
     photo_polish,
     photo_quality,
+    pose_fit,
     product_edges,
     real_photo,
     real_pictures,
@@ -94,6 +95,24 @@ class _MeasureKeptPhoto(Exception):
         self.item = item
 
 
+class _AskPoseFit(Exception):
+    """Fix 9 item 4: the pose-fit question is asked out of the ad's lock, then the fit runs
+    again with its answer."""
+
+    def __init__(self, scene: Scene, photo: str, shot: str) -> None:
+        self.scene = scene
+        self.photo = photo
+        self.shot = shot
+
+
+POSE_DOES_NOT_FIT = (
+    "Not pasted, nothing was charged: library photo {number} shows the product posed in a way "
+    "that can't sit in this scene without being turned or reshaped ({why}). Draw the shot from "
+    "that same photo instead (draw_product_shots with photo_this_way {number}), or paste from a "
+    "photo that shows the product posed as this scene needs it."
+)
+
+
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
         "Start the scene from a real picture. "
@@ -149,11 +168,16 @@ class UseShopPhoto(AdTool, PhotoFit):
 
     def run(self, call: ToolCall) -> str | ToolResult:
         measured = None
+        posed: dict[tuple[str, str], pose_fit.Fit] = {}
         while True:
             try:
                 with transaction.atomic():
-                    answer = self._run(call, measured)
+                    answer = self._run(call, measured, posed)
                 break
+            except _AskPoseFit as asking:
+                posed[(asking.photo, asking.shot)] = pose_fit.ask(
+                    asking.scene.job, asking.photo, asking.shot, scene=asking.scene.number
+                )
             except _MeasureKeptPhoto as pending:
                 # Give the shared finder a committed receipt before locking the fit again.
                 checked = screened(pending.scene, pending.item)
@@ -164,7 +188,10 @@ class UseShopPhoto(AdTool, PhotoFit):
         return answer
 
     def _run(
-        self, call: ToolCall, measured: tuple[int, str, str] | None
+        self,
+        call: ToolCall,
+        measured: tuple[int, str, str] | None,
+        posed: dict[tuple[str, str], pose_fit.Fit] | None = None,
     ) -> str | ToolResult | Refused:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
@@ -228,6 +255,27 @@ class UseShopPhoto(AdTool, PhotoFit):
                 mm = self.true_size(scene.job)
                 if mm is not None and self.frame_shows_cm is None:
                     return Refused(new_place_photo.FRAME_CM_BLANK.format(mm=mm))
+                if asked and settings.POSE_FIT_BEFORE_PASTE:
+                    shot = " ".join(
+                        part
+                        for part in (scene.shows.strip(), self.place(scene.product_setting))
+                        if part
+                    )
+                    fit = (posed or {}).get((library_photo.file, shot))
+                    if fit is None:
+                        raise _AskPoseFit(scene, library_photo.file, shot)
+                    if not fit.fits:
+                        told = POSE_DOES_NOT_FIT.format(
+                            number=self.library_item, why=fit.why.rstrip(".") or "posed otherwise"
+                        )
+                        notices.post_notice(
+                            scene.job,
+                            notices.PASTE_POSE_DOES_NOT_FIT,
+                            f"Scene {scene.number}, library photo {self.library_item}: {fit.why}",
+                            Message.Level.INFO,
+                            scene=scene.number,
+                        )
+                        return Refused(told)
                 laid = self.laid(original, scene.job)
                 changes = [self.ignored_note(original), *(laid.changed if laid else ())]
             elif self.fit_used(original) is None:

@@ -101,6 +101,8 @@ def shot(scene: int, **details: Any) -> dict[str, Any]:
         "real_size": SIZE,
         "product_words": NONE_IN_VIEW,
         "on_product": "nothing",
+        # Fix 9: every drawn product shot names its one shop photo.
+        "photo_this_way": 1,
         **details,
     }
 

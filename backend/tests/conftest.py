@@ -145,11 +145,42 @@ def _commits(item: pytest.Item) -> bool:
     return marker is not None and bool(marker.kwargs.get("transaction"))
 
 
+# Prototype fix 9 (never main): tests of what it retires for drawn product shots (bare-first
+# drawing, several product photos and the written look sent with a drawing, the part fix's
+# photo pick). Expected to fail on this prototype only.
+RETIRED_BY_FIX_9 = frozenset(
+    {
+        "test_each_shot_is_drawn_bare_then_what_touches_it_is_added_with_no_wide_picture",
+        "test_call_one_sends_the_product_photos_then_the_owners_photo_with_no_panel_between",
+        "test_a_shot_with_nothing_on_the_product_is_drawn_in_one_call",
+        "test_the_first_shots_added_picture_is_the_one_matched_when_something_is_added",
+        "test_the_reference_limit_counts_no_panel",
+        "test_a_scene_already_drawn_with_the_current_look_line_is_not_listed",
+        "test_one_wrong_part_changes_only_that_part_and_redoes_the_shot_bare_from_its_saved_shot",
+        "test_a_sourced_shot_reserves_space_for_its_product_evidence",
+        "test_a_shot_naming_a_pieces_photo_sends_that_photo_as_the_product",
+        "test_a_redo_draws_only_that_shot_again_bare_with_the_change_then_adds_again",
+        "test_with_a_failed_look_line_the_shots_are_drawn_without_it",
+        "test_the_look_checks_redo_of_a_shot_with_something_on_the_product_makes_both_calls",
+        "test_the_started_answer_says_the_product_is_drawn_bare",
+        "test_moment_b_no_photo_settles_the_filing_and_says_change_the_shot_and_tell_the_owner",
+        "test_a_redo_of_a_shot_saved_before_the_box_draws_in_one_call",
+        "test_an_add_call_the_safety_filter_refuses_refuses_the_shot_and_is_asked_once",
+        "test_a_run_picked_up_after_call_one_asks_only_call_two",
+        "test_with_the_box_at_no_the_filing_is_as_before_and_nothing_waits",
+        "test_correcting_the_look_line_without_a_scene_lists_the_scenes_drawn_with_the_older_one",
+        "test_i_draw_it_myself_saves_the_look_line_draws_nothing_and_lifts_the_block",
+    }
+)
+
+
 # First, so `-m "not slow"` sees the marks.
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Mark tests that commit or draw a words page `slow`, then keep this run's shard."""
     for item in items:
+        if item.name.split("[", 1)[0] in RETIRED_BY_FIX_9:
+            item.add_marker(pytest.mark.xfail(reason="retired by prototype fix 9", strict=False))
         if _commits(item) or item.get_closest_marker("real_words_page") is not None:
             item.add_marker(pytest.mark.slow)
         if _commits(item):
@@ -878,6 +909,17 @@ def fake_model(
     fake.answer_unscripted(
         "describe_product_logo",
         lambda _: {"shown": False, "description": "", "image": 0, "box": []},
+    )
+    # Prototype fix 9: the pose-fit question before a paste answers "fits" unless a test says.
+    fake.answer_unscripted("pose_fit", lambda _: {"fits": True, "why": "It already sits that way."})
+    fake.answer_unscripted(
+        "shot_side_check",
+        lambda _: {
+            "photo_shows": "the front",
+            "shot_needs": "the front",
+            "unseen_side": False,
+            "why": "Same side.",
+        },
     )
     fake.answer_unscripted("check_cut_out", lambda _: CUT_OUT_OK)
     fake.answer_unscripted("pick_cut_out_helpers", lambda _: NOTHING_COVERED)

@@ -162,6 +162,14 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "fix_part_whole": "gpt-image-2.6-sunburst",
     "fix_part_zoom": "gpt-image-2.6-sunburst",
     "fix_part_put_back": "gpt-image-2.6-sunburst",
+    # Prototype fix 9: whether a shop photo's product, posed as it is, fits the planned place
+    # before it is pasted there (jobs/pose_fit.py).
+    "pose_fit": "gpt-6.2-sol",
+    # Prototype fix 9 item 6: whether a shot films a side its one photo does not show at all.
+    "shot_side_check": "gpt-6.2-sol",
+    # Prototype fix 9: the zoom redraw of a small product right after its draw.
+    "zoom_small_product": "gpt-image-2.6-sunburst",
+    "zoom_small_put_back": "gpt-image-2.6-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

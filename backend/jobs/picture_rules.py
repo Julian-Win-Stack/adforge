@@ -98,6 +98,24 @@ REAL_PICTURE_FACTS = (
     "the ad's cast member, and a picture that shows no face gets the cast member's face "
     "wherever the drawn area shows one."
 )
+# Prototype fix 9 (Julian, Dec 18 2026 10:26-10:29 PM PT: "the agent should start the plan by
+# knowing this fact and planning around what kind of photos we have"). Told beside the list of
+# real pictures where the shots are first planned, and in short at the photo boxes.
+ONE_PHOTO_FACT = (
+    "The picture model copies the product from the one photo it is given and mixes photos when "
+    "given several, so every product shot it draws is drawn from ONE real shop photo, and only "
+    "that product photo is sent. It can change the person, the pose, the place and the distance, "
+    "but it draws only what that photo shows of the product: a side the photo does not show "
+    "gets made up. A graphic with printed words gets its words copied."
+)
+ONE_PHOTO_PLAN_FACT = (
+    f"{ONE_PHOTO_FACT} So plan each product shot around one real picture's side: the shot's "
+    "camera sees the product from a side a picture above shows (its Side), in the same state "
+    "(worn, held, standing, lying), and that picture's number goes in the shot's photo_this_way. "
+    "Pick the picture that shows the most of what the shot's camera will see. When no picture "
+    "shows the side a shot needs, turning the camera or changing the action to a side a picture "
+    "shows keeps the product right."
+)
 LAST_RESORT_FACT = (
     "When no real picture shows the product the way a shot needs it: first look for a view a "
     "real picture does show that tells the same beat, and plan that shot. Or tell the beat "

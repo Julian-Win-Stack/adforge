@@ -132,3 +132,38 @@ def _numbered(photos: list[SelectedPhoto], first: int) -> list[SelectedPhoto]:
         photo.model_copy(update={"line": re.sub(r"^Image \d+\b", f"Image {number}", photo.line)})
         for number, photo in enumerate(photos, first)
     ]
+
+
+def one_photo(picture: ProducedItem) -> SelectedPhoto | None:
+    """Prototype fix 9: the ONE shop photo a picture was made from, for its check: the photo a
+    part fix was told to use, else the photo a product shot was drawn from (`form.start_from`),
+    following part fixes and edits back. None for a picture not drawn from one photo."""
+    if picture.scene_id is None:
+        return None
+    seen: set[int] = set()
+    current: ProducedItem | None = picture
+    while current is not None and current.pk not in seen:
+        seen.add(current.pk)
+        record = current.sent or {}
+        fixed = record.get("part_fix") or {}
+        if isinstance(fixed, dict) and fixed.get("check_photo"):
+            return SelectedPhoto.model_validate(fixed["check_photo"])
+        number = (record.get("form") or {}).get("start_from")
+        if number is not None:
+            for photo in map(SelectedPhoto.model_validate, record.get("photos", [])):
+                if photo.library_number == number:
+                    return photo
+        source = record.get("redrawn_from") or record.get("edited_from")
+        if not source:
+            return None
+        current = ProducedItem.objects.filter(
+            pk=source, scene_id=picture.scene_id, kind=ProducedItem.Kind.STARTING_PICTURE
+        ).first()
+    return None
+
+
+def check_photos(picture: ProducedItem, evidence: list[SelectedPhoto]) -> list[SelectedPhoto]:
+    """What the check of `picture` (or of a picture made from it) is shown: its one photo when
+    it was drawn from one, else `evidence` as before."""
+    one = one_photo(picture)
+    return [one] if one is not None else evidence

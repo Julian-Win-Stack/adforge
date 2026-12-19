@@ -40,7 +40,7 @@ from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import lifecycle, page_views, product_flags, product_logo, product_redraw, small_in_frame
-from .photos import SelectedPhoto, edit_photos, evidence_photos
+from .photos import SelectedPhoto, check_photos, edit_photos, evidence_photos
 from .picture_check import check, told
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
@@ -391,11 +391,14 @@ def draw_starting_picture(
             )
         raise Refused(refusal) from None
 
+    # Fix 9: an edit of a picture drawn from one shop photo is checked against that photo.
+    checked_with = check_photos(editing, evidence) if editing is not None else evidence
+
     def checked(picture: str) -> dict[str, Any]:
         return check(
             scene.job,
             picture,
-            evidence,
+            checked_with,
             scene_step=step,
             colour=colour,
             starting=scene,

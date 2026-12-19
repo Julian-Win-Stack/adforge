@@ -221,6 +221,16 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 # for no clip and answers that the pictures are the result (agents/one_agent_filming.py). For
 # test machines only; never set where shop owners use the app.
 STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
+# Prototype fix 9 (Dec 19 2026). Item 4: one vision call asks whether a shop photo's pose fits
+# the planned place before its product is pasted there (on unless POSE_FIT_BEFORE_PASTE=0).
+# Item 5: a small product in a freshly drawn product shot is redrawn once the zoom way, from the
+# shot's one photo, before the check. Only partly proven, so it is a switch for the test round:
+# ZOOM_SMALL_AFTER_DRAW=1 turns it on (off by default).
+POSE_FIT_BEFORE_PASTE = os.environ.get("POSE_FIT_BEFORE_PASTE", "1").strip() == "1"
+# Item 6: before a product shot is drawn, one vision call asks whether its camera sees a side
+# its one photo does not show at all; such a shot is refused, free (SIDE_CHECK_BEFORE_DRAW=0 off).
+SIDE_CHECK_BEFORE_DRAW = os.environ.get("SIDE_CHECK_BEFORE_DRAW", "1").strip() == "1"
+ZOOM_SMALL_AFTER_DRAW = os.environ.get("ZOOM_SMALL_AFTER_DRAW", "0").strip() == "1"
 
 # A film call for a tiny product small in its starting picture, with no pinned last frame, is
 # refused before anything is paid (#1630, ADR 0033). On unless TINY_FILM_BLOCK=0; the size fact

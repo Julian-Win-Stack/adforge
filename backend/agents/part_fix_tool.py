@@ -24,7 +24,7 @@ from pydantic import Field
 
 from chat.models import Attachment, Message
 from gateway.types import Image
-from jobs import cut_and_send, notices, product_look, tiny_product
+from jobs import cut_and_send, library_items, notices, product_look, tiny_product
 from jobs.models import ProducedItem, Scene
 
 from . import one_agent_changes, one_agent_scenes, show_pictures
@@ -33,7 +33,7 @@ from .models import AskedChangeFiling, ToolCall
 from .producer_common import AdTool
 from .scene_agent import part_fix, product_flags, product_redraw
 from .scene_agent.make_end_picture import newest_for
-from .scene_agent.photos import evidence_photos
+from .scene_agent.photos import SelectedPhoto, check_photos, evidence_photos, one_photo
 from .scene_agent.picture_check import check
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,15 @@ OWNER = "owner"
 
 PART_BOX = (
     "The one wrong part of the product, in a few words, as the picture shows it (for example "
-    '"the strap behind the ear"). When the whole product is another product, the whole product.'
+    '"the strap behind the ear"). When the whole product is another product, the whole product. '
+    "The picture model reads only this short name beside the cut and the one photo: it cannot "
+    "see library numbers."
+)
+PHOTO_BOX = (
+    "Leave null to redraw the part from the shop photo the shot was drawn from. A library "
+    "number here redraws it from that photo instead, and the shot is checked against that "
+    "photo from then on. The photo shows the product from the same side as the picture; a "
+    "graphic with printed words gets its words copied."
 )
 WHAT_BOX = (
     "What must be true of that part, as the real product has it (for example "
@@ -61,8 +69,8 @@ PLACE_FIRST_FACT = (
     "if only the product's look is still wrong, then fix the part."
 )
 PART_FIX_FACT = (
-    f"{TOOL} redraws only the part of the product you name, from the one real photo that shows "
-    "that part most clearly (code picks it, or takes the owner's photo), and keeps everything "
+    f"{TOOL} redraws only the part of the product you name, from the shot's own shop photo (or "
+    "the owner's photo, or the library photo you name in photo), and keeps everything "
     "else in the picture: the people, the place, the light and the product's place, size and "
     "angle. It works on a picture whose product the picture model drew; a kept shop photo or a "
     "pasted real product already holds the real pixels."
@@ -210,20 +218,56 @@ class Made:
         ]
 
 
-def make(scene: Scene, old: ProducedItem, *, part: str, what: str, photo: str, moment: str) -> Made:
+def shot_photo(scene: Scene, old: ProducedItem, named: int | None) -> SelectedPhoto | None:
+    """Fix 9: the ONE photo the part fix redraws from: the library photo the Producer named,
+    else the photo the shot was drawn from; None when neither (code then picks one)."""
+    if named is not None:
+        item = next(
+            (each for each in library_items.originals(scene.job) if each.number == named), None
+        )
+        if item is None:
+            raise Refused(library_items.outside_ad_library(scene.job, [named]))
+        return SelectedPhoto(
+            file=item.file,
+            line="Image 1: the shop's real photo of the product.",
+            library_number=item.number,
+            original_file=item.file,
+        )
+    return one_photo(old)
+
+
+def make(
+    scene: Scene,
+    old: ProducedItem,
+    *,
+    part: str,
+    what: str,
+    photo: str,
+    moment: str,
+    named: int | None = None,
+) -> Made:
     """Run the engine on `old` and check its new picture. Makes model calls: run it out of the
-    ad's lock. Nothing is kept yet."""
+    ad's lock. Nothing is kept yet. The owner's photo `photo` comes first; else the shot's own
+    photo or the one the Producer `named` (fix 9), which the new picture is then checked
+    against too."""
     job = scene.job
     colour = cut_and_send.planned_colour(scene) or ""
+    own = None if photo else shot_photo(scene, old, named)
     fix = part_fix.fix_part(
         job,
         old.file,
         part=part.strip(),
         what=what.strip(),
         colour=colour,
-        owner_photo=photo,
+        owner_photo=photo or (own.file if own is not None else ""),
+        photo_from="owner" if photo else ("named" if named is not None else "shot"),
         scene=scene.number,
     )
+    if own is not None and fix.record is not None:
+        fix.record["photo"] = {**fix.record.get("photo", {}), "number": own.library_number}
+        if named is not None:
+            # The named photo becomes the shot's photo for every later check.
+            fix.record["check_photo"] = own.model_dump(exclude_none=True)
     if not fix.key:
         if fix.reason == "no_photo":
             notices.post_notice(
@@ -239,7 +283,7 @@ def make(scene: Scene, old: ProducedItem, *, part: str, what: str, photo: str, m
     ruling = check(
         job,
         fix.key,
-        evidence_photos(old),
+        [own] if own is not None else check_photos(old, evidence_photos(old)),
         scene_step=old.step,
         colour=colour,
         starting=scene,
@@ -362,6 +406,7 @@ class FixProductPart(AdTool):
     scene: int
     part: str = Field(description=PART_BOX)
     what: str = Field(description=WHAT_BOX)
+    photo: int | None = Field(default=None, description=PHOTO_BOX)
 
     def run(self, call: ToolCall) -> str | ToolResult:
         if call.answer == "made" and call.result:
@@ -376,7 +421,9 @@ class FixProductPart(AdTool):
                 raise Refused(NOT_FLAGGED.format(picture=old.pk))
             refuse_more(call, scene, self.name)
         # Out of the ad's lock: the engine and the check make model calls.
-        made = make(scene, old, part=self.part, what=self.what, photo="", moment=CHECK)
+        made = make(
+            scene, old, part=self.part, what=self.what, photo="", moment=CHECK, named=self.photo
+        )
         shown: list[Image] = []
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)

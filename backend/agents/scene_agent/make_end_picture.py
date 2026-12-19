@@ -18,7 +18,7 @@ from jobs.scene_look import with_ad_look
 from . import lifecycle, new_place_photo, page_views, product_redraw, real_product_again
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
-from .photos import edit_photos, evidence_photos
+from .photos import check_photos, edit_photos, evidence_photos
 from .picture_check import check, told
 
 # The end picture's record of the real product pasted again: its keys, or why it failed.
@@ -71,11 +71,14 @@ def make_end_picture(
         )
     colour = cut_and_send.planned_colour(scene)
 
+    # Fix 9: an end picture of a shot drawn from one shop photo is checked against that photo.
+    checked_with = check_photos(picture, photos)
+
     def checked(made: str) -> dict[str, Any]:
         return check(
             scene.job,
             made,
-            photos,
+            checked_with,
             scene_step=step,
             colour=colour,
             for_owner=False,

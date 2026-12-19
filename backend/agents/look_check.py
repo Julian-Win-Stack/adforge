@@ -35,7 +35,7 @@ from .producer_page import LookPartChange, look_changes, save_look_changes
 from .scene_agent import lifecycle, product_redraw
 from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
-from .scene_agent.photos import evidence_photos
+from .scene_agent.photos import check_photos, evidence_photos
 from .scene_agent.picture_check import check
 
 logger = logging.getLogger(__name__)
@@ -411,7 +411,7 @@ class CheckProductLook(AdTool):
             or EXACT
         )
         start_step = old.step
-        photos = evidence_photos(old)
+        photos = check_photos(old, evidence_photos(old))
 
         def checked_start(key: str) -> dict[str, Any]:
             return check(
@@ -444,7 +444,7 @@ class CheckProductLook(AdTool):
         end = newest_for(old)
         if end is not None and end.step is not None:
             end_step = end.step
-            end_photos = evidence_photos(end.made_from or old)
+            end_photos = check_photos(end.made_from or old, evidence_photos(end.made_from or old))
             passed = start.file if (start.ruling or {}).get("status") == "passed" else None
 
             def checked_end(key: str) -> dict[str, Any]:

@@ -34,6 +34,7 @@ from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
     LAST_RESORT_FACT,
+    ONE_PHOTO_PLAN_FACT,
     PEOPLE_BEFORE_PLAN,
     REAL_PICTURE_FACTS,
     REAL_PICTURE_ORDER,
@@ -2350,6 +2351,8 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
     )
     if job is not None and (pictures := real_pictures.list_for(job)):
         guidance.append(pictures)
+        # Fix 9: the one-photo fact right beside the list, where the shots are first planned.
+        guidance.append(ONE_PHOTO_PLAN_FACT)
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
         guidance.append(PEOPLE_BEFORE_PLAN)

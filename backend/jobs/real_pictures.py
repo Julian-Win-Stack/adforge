@@ -114,7 +114,8 @@ def list_for(job: Job) -> str:
 def _line(job: Job, item: LibraryEntry) -> str:
     use = IN_USE if item.alone == "no" else PRODUCT_ALONE
     label = " ".join(item.label.split())
-    facts = [f"{item.number}. {use}. {label} Colour {item.colour}."]
+    side = f" Side {item.side}." if item.side and item.side != "none" else ""
+    facts = [f"{item.number}. {use}. {label}{side} Colour {item.colour}."]
     width = real_width(job, item)
     if width is not None:
         minimum = detail_line()

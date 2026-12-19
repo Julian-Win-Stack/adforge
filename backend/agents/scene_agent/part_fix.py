@@ -10,6 +10,7 @@ any new picture. Never raises: `PartFix.reason` says why nothing was made."""
 
 import io
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -35,6 +36,8 @@ PICK_PURPOSE = "pick_part_photo"
 WHOLE_PURPOSE = "fix_part_whole"
 ZOOM_PURPOSE = "fix_part_zoom"
 PUT_BACK_PURPOSE = "fix_part_put_back"
+SMALL_PURPOSE = "zoom_small_product"
+SMALL_PUT_BACK_PURPOSE = "zoom_small_put_back"
 MODERATION = "low"
 
 # A product under this many pixels across (its whole box's longer side, on a 1152-wide
@@ -74,17 +77,39 @@ product, each named by its number.
 Which ONE photo shows that part most clearly, from the same side as the shot shows it? Answer
 its number. Answer 0 when no photo shows that part."""
 
-WHOLE_WORDS = """Picture 1 is a finished photo. Picture 2 is a real photo of the product.
-Change only this part of the product in picture 1: {part}. Make it match picture 2: {what}.
+# Fix 9 (Dec 19 2026): the words tested by hand as WAY S (fix-9 test T3): a short name of the
+# part, the shot's own same-side photo, no library numbers the model cannot see.
+WHOLE_WORDS = """Picture 1 is a finished photo. Picture 2 is a real photo of the product, seen from the same side.
+Change only this part of the product in picture 1: {part}. Make it match picture 2.
 Keep every other part of the product exactly as it is in picture 1. Keep the product at the same place, the same size and the same angle.
-Copy only the product from picture 2, not the people, loose items or room around it.
+Copy only the product from picture 2, not the people, loose items or room around it. Write no word or mark that picture 2 does not show.
 Everything else in picture 1 stays exactly as it is: the people and their faces, the room, the light, the framing."""
 
-ZOOM_WORDS = """Picture 1 is a close-up cut from a larger photo. Picture 2 is a real photo of the product.
-Change only this part of the product in picture 1: {part}. Make it match picture 2: {what}.
+ZOOM_WORDS = """Picture 1 is a close-up cut from a larger photo. Picture 2 is a real photo of the product, seen from the same side.
+Change only this part of the product in picture 1: {part}. Make it match picture 2.
 Keep every other part of the product exactly as it is in picture 1. Keep the product at the same place, the same size and the same angle.
-Copy only the product from picture 2, not the people, loose items or room around it.
+Copy only the product from picture 2, not the people, loose items or room around it. Write no word or mark that picture 2 does not show.
 Everything else in picture 1 stays exactly as it is."""
+
+# The part named to the picture model: at most this many words, photo numbers left out.
+PART_WORDS = 8
+_PHOTO_NUMBER = re.compile(
+    r"\s*\(?\b(?:(?:as in|in|from|as|like|see)\s+)?(?:the\s+)?(?:owner\s+|library\s+|shop\s+)?"
+    r"(?:photo|picture|image|library|item|frame)s?\s*#?\d+(?:\s*(?:,|and|or)\s*\d+)*\)?",
+    re.IGNORECASE,
+)
+
+
+def short_part(part: str) -> str:
+    """The part as the picture model reads it: photo or library numbers it cannot see left
+    out, the first clause only, at most PART_WORDS words."""
+    text = _PHOTO_NUMBER.sub("", part)
+    text = re.split(r"[.;:\n]", text, maxsplit=1)[0].replace("()", "")
+    if len(text.split()) > PART_WORDS:
+        text = text.split(",", 1)[0]
+    words = text.split()
+    return " ".join(words[:PART_WORDS]).strip(" ,") or part.strip()
+
 
 PUT_BACK_WORDS = """Picture 1 is a finished photo with a red box drawn on it. Picture 2 is a corrected close-up of the area inside the red box.
 Put picture 2 into the red box of picture 1, at the box's size, so everything inside the box looks exactly as in picture 2.
@@ -140,10 +165,13 @@ def fix_part(
     what: str,
     colour: str = "",
     owner_photo: str = "",
+    photo_from: str = "owner",
     scene: int | None = None,
 ) -> PartFix:
     """Redraw only `part` of the drawn product in the picture `key` so it matches ONE real
-    photo as `what` says. Never raises."""
+    photo. `owner_photo` is that photo when the caller gives it (`photo_from` says whose: the
+    owner's, the shot's own or the agent's), else a vision call picks one. `what` is kept for
+    the record; the picture model reads only a short name of the part (fix 9). Never raises."""
     from agents.pause import StoppedByPause
 
     started = time.monotonic()
@@ -152,7 +180,7 @@ def fix_part(
     try:
         if owner_photo:
             photo = owner_photo
-            record["photo"] = {"from": "owner", "file": photo}
+            record["photo"] = {"from": photo_from, "file": photo}
         else:
             number, photo, numbers = _pick(job, key, part, colour)
             record["photo"] = {"from": "picked", "number": number, "among": numbers}
@@ -352,9 +380,13 @@ def _made(
     name: str,
     *,
     size_first: product_look.Box | None,
+    zoom_words: str = "",
+    purposes: tuple[str, str] = (ZOOM_PURPOSE, PUT_BACK_PURPOSE),
+    whole_fallback: bool = True,
 ) -> tuple[str, int, bool, dict[str, str]]:
     """(the new picture's key, refusals, fell back to the whole way, which service drew each
-    step). Raises _Refused when every send was refused."""
+    step). Raises _Refused when every send was refused. `zoom_words`, `purposes` and
+    `whole_fallback` let the small-product zoom (fix 9 item 5) reuse the zoom way."""
     refusals = 0
     drawn_on: dict[str, str] = {}
     if way == ZOOM:
@@ -377,8 +409,8 @@ def _made(
         try:
             piece, refused = _sent(
                 job,
-                ZOOM_PURPOSE,
-                _words(ZOOM_WORDS.format(part=part, what=what), size_line),
+                purposes[0],
+                _words(zoom_words or ZOOM_WORDS.format(part=short_part(part)), size_line),
                 [patch_key, photo],
                 f"{PATCH_SIDE}x{PATCH_SIDE}",
                 keep_shape=False,
@@ -387,7 +419,7 @@ def _made(
             refusals += refused
             put_back, refused = _sent(
                 job,
-                PUT_BACK_PURPOSE,
+                purposes[1],
                 _words(PUT_BACK_WORDS, _size_line(size_first, picture)),
                 [boxed_key, piece],
                 None,
@@ -398,10 +430,12 @@ def _made(
             return _own_size(put_back, picture.size, name), refusals, False, drawn_on
         except _Refused as refused_all:
             refusals += refused_all.args[0]
+            if not whole_fallback:
+                raise _Refused(refusals) from None
     made, refused = _sent(
         job,
         WHOLE_PURPOSE,
-        _words(WHOLE_WORDS.format(part=part, what=what), _size_line(size_first, picture)),
+        _words(WHOLE_WORDS.format(part=short_part(part)), _size_line(size_first, picture)),
         [key, photo],
         None,
         keep_shape=True,
@@ -436,7 +470,10 @@ def _sent(
     9:00 PM PT: a necklace cut OpenAI refused 3 of 3 passed 3 of 3 on Azure). `drawn_on`
     gets which service drew it."""
     services = [OPENAI]
-    if purpose in (ZOOM_PURPOSE, PUT_BACK_PURPOSE) and settings.AZURE_PICTURES_KEY:
+    if (
+        purpose in (ZOOM_PURPOSE, PUT_BACK_PURPOSE, SMALL_PURPOSE, SMALL_PUT_BACK_PURPOSE)
+        and settings.AZURE_PICTURES_KEY
+    ):
         services.append(AZURE)
     refused = 0
     for service in services:
@@ -487,3 +524,83 @@ def _save(picture: PIL.Image.Image, name: str) -> str:
     data = io.BytesIO()
     picture.save(data, format="PNG")
     return file_store.save(name, data.getvalue())
+
+
+# Fix 9 item 5: the zoom way on the whole product, tested by hand on the far surf shot (fix-9
+# test T4, C2: the pad the right shape 5 of 5).
+SMALL_WORDS = """Picture 1 is a close-up cut from a larger photo. Picture 2 is a real photo of the product, seen from the same side.
+Redraw the product in picture 1 so it is exactly the product of picture 2: every part, mark, zip, strip and piece of lettering, each at its own place on the product, with the same shape and proportions. Draw no part, mark or word that picture 2 does not show.
+Keep the product where it is in picture 1, at the same size, worn or held or standing the same way, in the same pose. Copy only the product from picture 2, not the people, loose items or room around it.
+Everything else in picture 1 stays exactly as it is."""
+
+
+def zoom_small(job: Job, key: str, photo: str, *, scene: int | None = None) -> PartFix | None:
+    """Fix 9 item 5: when the product in the freshly drawn picture `key` is under ZOOM_LINE px
+    across, the zoom way redraws the whole product once from `photo`, the shot's one photo.
+    A result whose product size moved more than SIZE_SLACK is dropped. None when the product
+    is not small (or not found); a PartFix with an empty key when nothing was kept. Never
+    raises but on a pause."""
+    from agents.pause import StoppedByPause
+
+    record: dict[str, Any] = {"first_file": key, "photo": photo}
+    try:
+        box = _find_whole(job, key, photo)
+        if box is None:
+            return None
+        picture = product_redraw._open(key)
+        across = _across(box, picture.size)
+        record.update(box=box.model_dump(), across=round(across))
+        if across >= ZOOM_LINE:
+            return None
+        name = f"zoom-small/{job.pk}/{uuid.uuid4().hex[:12]}"
+        made, refusals, _, drawn_on = _made(
+            job,
+            key,
+            picture,
+            box,
+            photo,
+            "the whole product",
+            "",
+            ZOOM,
+            name,
+            size_first=None,
+            zoom_words=SMALL_WORDS,
+            purposes=(SMALL_PURPOSE, SMALL_PUT_BACK_PURPOSE),
+            whole_fallback=False,
+        )
+        off = _off(job, made, photo, box)
+        record.update(
+            made=made,
+            refused=refusals,
+            drawn_on=drawn_on,
+            size_off=None if off is None else round(off, 4),
+        )
+        if off is None or off > SIZE_SLACK:
+            record["dropped"] = "size"
+            notices.post_notice(
+                job,
+                notices.SMALL_PRODUCT_ZOOM_DROPPED,
+                f"Small-product zoom: the product came back {_shown(off)} off in size; the "
+                "drawn picture was kept.",
+                Message.Level.INFO,
+                scene=scene,
+            )
+            return PartFix("", ZOOM, photo, "size", record)
+        notices.post_notice(
+            job,
+            notices.SMALL_PRODUCT_ZOOMED,
+            f"Small-product zoom: the product ({round(across)} px across) was redrawn from the "
+            "shot's photo before the check.",
+            Message.Level.INFO,
+            scene=scene,
+        )
+        return PartFix(made, ZOOM, photo, "", record)
+    except StoppedByPause:
+        raise
+    except _Refused as refused:
+        record["refused"] = refused.args[0]
+        return PartFix("", ZOOM, photo, REFUSED, record)
+    except Exception as error:
+        logger.exception("Job %s: small-product zoom failed", job.pk)
+        record["failed"] = f"{type(error).__name__}: {error}"
+        return PartFix("", ZOOM, photo, FAILED, record)
