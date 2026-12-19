@@ -17,6 +17,7 @@ from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
 from agents.scene_agent import page_views
+from agents.scene_agent.picture_check import check
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from bench.redo import redo as redo_on_bench
 from chat.models import Session
@@ -629,7 +630,6 @@ def test_a_run_picked_up_after_the_draw_checks_the_paid_picture_once(
     steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    check = product_shots.check
     stops = [WorkerStopped()]
 
     def stopping(*args: Any, **kwargs: Any) -> dict[str, object]:
