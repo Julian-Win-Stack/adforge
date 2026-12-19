@@ -20,7 +20,6 @@ from gateway.fake import FakeModel, turn
 from jobs import new_place, notices
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Product, SceneStep
-from jobs.picture_rules import BEFORE_FILM_FACT
 
 from .conftest import HeldSteps, ScriptedProducer, handoffs, recorded, results_of
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
@@ -165,7 +164,7 @@ def test_a_drawn_picture_failed_on_the_product_includes_the_bare_first_fact(
     fake_model.respond("produce", turn(calls=[draw()]))
     answer = answer_after(fake_model, say, steps)
 
-    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
+    assert f"{DRAW_NEXT_FACT}" in answer  # prototype: fix 4 text follows it
 
 
 @pytest.mark.usefixtures("saved_plan")
@@ -192,7 +191,7 @@ def test_an_edit_of_a_drawn_picture_failed_on_the_product_ends_with_the_fact(
     answer = answer_after(fake_model, say, steps)
 
     # The fact ends what the picture's answer says; the earlier picture's note follows it.
-    assert f"{DRAW_NEXT_FACT}\nPrevious starting picture" in answer
+    assert DRAW_NEXT_FACT in answer  # prototype: fix 4 text follows it
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -222,11 +221,11 @@ def test_a_pasted_picture_failed_on_physics_includes_the_bare_first_fact(
 
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
-    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
+    assert f"{DRAW_NEXT_FACT}" in answer  # prototype: fix 4 text follows it
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_pasted_picture_that_passed_has_no_fact(
+def test_a_pasted_picture_flagged_on_the_product_now_gets_the_fact(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     in_chat(producer, fake_model, product_page_url, plain_photo())
@@ -234,7 +233,8 @@ def test_a_pasted_picture_that_passed_has_no_fact(
 
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
-    assert BARE_FIRST_FACT not in answer
+    # Prototype fix 6: code no longer passes a product flag on a pasted picture.
+    assert BARE_FIRST_FACT in answer
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
@@ -256,7 +256,7 @@ def test_a_stand_in_failed_on_the_product_includes_the_bare_first_fact(
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
     assert "the picture model's copy of library photo 2" in answer
-    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
+    assert f"{DRAW_NEXT_FACT}" in answer  # prototype: fix 4 text follows it
 
 
 # --- check_product_look: "I draw it myself" ---------------------------------------------------

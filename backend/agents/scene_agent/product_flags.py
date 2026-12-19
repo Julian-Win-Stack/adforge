@@ -78,7 +78,19 @@ def flagged(scene: Scene, up_to: ProducedItem | None = None) -> list[ProducedIte
         pictures = pictures.filter(step__tool_call__created_at__gt=changed)
     if up_to is not None:
         pictures = pictures.filter(pk__lte=up_to.pk)
-    return [picture for picture in pictures if product_redraw.is_product_flag(picture.ruling)]
+    return [
+        picture
+        for picture in pictures
+        if product_redraw.is_product_flag(picture.ruling) and not _kept_photo(picture)
+    ]
+
+
+def _kept_photo(picture: ProducedItem) -> bool:
+    """A shop photo kept as the shot by use_shop_photo (crop, extend, draw around): its product
+    is not drawn, so its flag does not count. A pasted picture's flag counts."""
+    assert picture.step is not None
+    call = picture.step.tool_call
+    return call.tool == "use_shop_photo" and not call.arguments.get("real_product_in_scene")
 
 
 def told(made: ProducedItem) -> str:
