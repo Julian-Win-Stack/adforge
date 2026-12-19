@@ -141,6 +141,9 @@ PLAN_PHOTO_THIS_WAY_UNAVAILABLE = _developer("plan_photo_this_way_unavailable", 
 SHOT_PHOTO_CAPTIONS_UNAVAILABLE = _developer("shot_photo_captions_unavailable", failure=False)
 SHOT_REDO_SOURCE_CHANGED = _developer("shot_redo_source_changed", failure=False)
 SHOT_START_PHOTO_LEFT_OUT = _developer("shot_start_photo_left_out", failure=False)
+SHOT_SIDE_NOT_IN_PHOTO = _developer("shot_side_not_in_photo", failure=False)
+SIDE_CHECK_UNANSWERED = _developer("side_check_unanswered")
+SHOT_SIDE_SOURCE_CHANGED = _developer("shot_side_source_changed", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
 # could be made (jobs.as_the_product, #1556).
 REAL_PHOTO_WITH_A_FACE_WHOLE = _developer("real_photo_with_a_face_whole")

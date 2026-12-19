@@ -2,11 +2,13 @@
 Outside services are faked."""
 
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from django.db.models import F
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -24,6 +26,7 @@ from bench.redo import redo as redo_on_bench
 from chat.models import Session
 from gateway import catalog
 from gateway.fake import FakeModel, turn
+from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, StepFinished
 from jobs import frame_words, notices, on_screen_check, product_edges, real_pictures
@@ -272,13 +275,19 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
     assert not handoffs("draw_around_real_photo")
     (draw,) = handoffs(product_shots.SHOT_PURPOSE)
     assert draw["pictures"] == [cleaned, portrait]
+    original = LibraryItem.objects.get(number=2).file
+    side = ModelCall.objects.get(purpose="shot_side_check")
+    assert [image["key"] for image in side.images] == [original]
+    child = ToolCall.objects.get(tool=product_shots.SHOT_TOOL)
+    assert child.arguments["side_source_file"] == original
+    assert "source_file" not in child.arguments
     checked = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in checked.images][1:] == [cleaned]
     picture = starting_pictures()[1]
     assert form(picture)["start_from"] == 2
     sent = sent_record(picture)["photos"][0]
     assert sent["file"] == cleaned
-    assert sent["original_file"] == LibraryItem.objects.get(number=2).file
+    assert sent["original_file"] == original
     assert any(
         real_pictures.SHOP_PERSON_WHY in line for line in sent_record(picture)["code_changes"]
     )
@@ -566,6 +575,8 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     [widened] = handoffs("draw_around_real_photo")
     assert shot(1)["description"] in widened["prompt"]
     assert PEOPLE in widened["prompt"]
+    [side_question] = handoffs("shot_side_check")
+    assert side_question["shot"] == shot(2)["description"]
     [second] = handoffs(product_shots.SHOT_PURPOSE)
     assert first.file in second["pictures"]
     assert Scene.objects.get(number=1).photo_this_way == "2"
@@ -668,6 +679,9 @@ def test_a_redo_draws_only_that_shot_again_with_its_photo_and_change(
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert starting_pictures()[1].pk == before[1].pk
     assert form(starting_pictures()[2])["start_from"] == 2
+    checks = ModelCall.objects.filter(purpose="shot_side_check")
+    again_check = checks.get(handoff__shot=shot(2)["description"] + "\nChange: Turn it.")
+    assert [image["key"] for image in again_check.images] == [photo]
     scene = Scene.objects.get(number=2)
     assert scene.photo_this_way == "2"
     assert scene.planned_product_photo == "1"
@@ -1142,4 +1156,236 @@ def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
     assert (advice in sent_record(starting_pictures()[1]).get("code_changes", [])) is cast_members
     assert recorded(api, session_id, kind=notices.SHOP_PERSON_KEPT.name) == (
         [("info", advice)] if cast_members else []
+    )
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_an_unseen_side_refuses_the_group_outside_the_ad_lock(
+    fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    from django.db import connection
+
+    def answer(request: Any) -> dict[str, object]:
+        assert not connection.in_atomic_block
+        sees_back = "back" in request.handoff.shot
+        return {
+            "photo_shows": "the front",
+            "shot_needs": "the back" if sees_back else "the front",
+            "unseen_side": sees_back,
+            "why": "The camera is on the opposite side.",
+        }
+
+    fake_model.answer_unscripted("shot_side_check", answer)
+    arguments = shots(shots=[shot(1), shot(2, description="Look directly at its back.")])[1]
+    call = side_check_call("initial-side-check", arguments)
+    with charged_to(call), pytest.raises(Refused) as refused:
+        product_shots.DrawProductShots.model_validate(arguments).run(call)
+    edge = ModelCall.objects.get(purpose=product_edges.PURPOSE)
+    assert edge.tool_call_id is None
+    assert not ModelCall.objects.filter(purpose="shot_side_check", tool_call__isnull=False).exists()
+
+    assert "Scene 2:" in str(refused.value) and "Scene 1:" not in str(refused.value)
+    assert "front: 1; side: 2" in str(refused.value)
+    assert not SceneStep.objects.exists()
+    assert not handoffs(product_shots.SHOT_PURPOSE)
+    assert len(recorded(api, session_id, kind="shot_side_not_in_photo")) == 1
+    assert len(handoffs("shot_side_check")) == 2
+
+    call = side_check_call("retry-side-check", arguments)
+    with pytest.raises(Refused):
+        product_shots.DrawProductShots.model_validate(arguments).run(call)
+    assert len(handoffs("shot_side_check")) == 2
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("bypass", ["disabled", "restarted", "archived", "drawn around"])
+def test_the_side_question_is_only_asked_for_new_draws(
+    bypass: str, fake_model: FakeModel, settings: Any, steps: HeldSteps
+) -> None:
+    from contextlib import nullcontext
+
+    from jobs.key_moment import replay_archived_clip
+
+    arguments = shots(1)[1]
+    if bypass == "disabled":
+        settings.SIDE_CHECK_BEFORE_DRAW = False
+    elif bypass == "drawn around":
+        fake_model.answer_unscripted(
+            product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+        )
+    call = side_check_call("side-check-bypass", arguments)
+    tool = product_shots.DrawProductShots.model_validate(
+        arguments, context={"restarted": bypass == "restarted", "form_version": call.form_version}
+    )
+    with replay_archived_clip() if bypass == "archived" else nullcontext():
+        tool.run(call)
+    assert SceneStep.objects.exists()
+    assert not handoffs("shot_side_check")
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("failure", ["filter", "timeout", "down", "unusable", "schema"])
+def test_an_unanswered_side_check_records_the_failure_and_draws(
+    failure: str, fake_model: FakeModel, api: APIClient, session_id: str, steps: HeldSteps
+) -> None:
+    from adforge.retry import OutsideServiceDown
+    from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, UnusableReply
+
+    answers: dict[str, dict[str, object] | Exception] = {
+        "filter": BlockedBySafetyFilter("input refused"),
+        "timeout": AnswerTookTooLong("no answer"),
+        "down": OutsideServiceDown("service unavailable"),
+        "unusable": UnusableReply("bad reply", input_tokens=0, output_tokens=0),
+        "schema": {"unseen_side": True},
+    }
+    fake_model.respond("shot_side_check", answers[failure])
+    start_shots(shots(1)[1])
+    steps.run_held()
+
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
+    assert len(recorded(api, session_id, kind="side_check_unanswered")) == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_missing_side_check_image_records_the_failure_without_refusing(
+    fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    from jobs import side_check
+
+    job = Job.objects.get()
+    assert side_check.ask(job, "missing.png", "The camera sees the front.", scene=1) is None
+    assert not handoffs("shot_side_check")
+    assert len(recorded(api, session_id, kind="side_check_unanswered")) == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_source_changed_during_the_side_question_is_checked_before_admission(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+) -> None:
+    seen: list[str] = []
+
+    def answer(request: Any) -> dict[str, object]:
+        seen.append(request.images[0].key)
+        if len(seen) == 1:
+            Scene.objects.filter(number=1).update(photo_this_way="2")
+        return {
+            "photo_shows": "the front",
+            "shot_needs": "the front",
+            "unseen_side": False,
+            "why": "The shot uses the side shown.",
+        }
+
+    fake_model.answer_unscripted("shot_side_check", answer)
+    start_shots(shots(1)[1])
+
+    assert seen == list(LibraryItem.objects.order_by("number").values_list("file", flat=True))
+    assert SceneStep.objects.get().tool_call.arguments["photo_this_way"] == 2
+
+
+def side_check_call(call_id: str, arguments: dict[str, Any]) -> ToolCall:
+    job = Job.objects.get()
+    session = job.session
+    assert session is not None
+    return ToolCall.objects.create(
+        session=session,
+        job=job,
+        agent="producer",
+        tool="draw_product_shots",
+        call_id=call_id,
+        arguments=arguments,
+        form_version=product_shots.DrawProductShots.form_version,
+    )
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("resumed", [False, True])
+def test_a_draw_around_fallback_checks_the_side_only_on_a_fresh_step(
+    resumed: bool,
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    from django.db import connection
+
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+
+    def unseen(_: Any) -> dict[str, object]:
+        assert not connection.in_atomic_block
+        return {
+            "photo_shows": "its front",
+            "shot_needs": "its back",
+            "unseen_side": True,
+            "why": "The source only shows its front.",
+        }
+
+    fake_model.answer_unscripted("shot_side_check", unseen)
+    monkeypatch.setattr(
+        one_agent_scenes, "draw_around_by_default", lambda *args: "Could not keep it."
+    )
+    start_shots(shots(shots=[shot(1, description="See only the back.")])[1])
+    assert not handoffs("shot_side_check")
+    step = SceneStep.objects.get()
+    if resumed:
+        SceneStep.objects.filter(pk=step.pk).update(
+            taken_at=timezone.now(), seen_at=timezone.now() - timedelta(days=1)
+        )
+    steps.run_held()
+    step.refresh_from_db()
+
+    assert bool(handoffs(product_shots.SHOT_PURPOSE)) is resumed
+    assert bool(handoffs("shot_side_check")) is not resumed
+    assert bool(recorded(api, session_id, kind="shot_side_not_in_photo")) is not resumed
+    if not resumed:
+        assert "The fallback was not drawn." in step.result
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_redo_group_changed_during_the_question_is_checked_again(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+) -> None:
+    start_shots(shots(1)[1])
+    steps.run_held()
+    previous = ToolCall.objects.get(tool=product_shots.SHOT_TOOL)
+    checked: list[str] = []
+
+    def answer(request: Any) -> dict[str, object]:
+        checked.append(request.handoff.shot)
+        if len(checked) == 1:
+            arguments = dict(previous.arguments)
+            group = dict(arguments["wide"])
+            group["group"] = "newer-group"
+            group["shots"] = [{**group["shots"][0], "description": "Show the front close up."}]
+            arguments["wide"] = group
+            ToolCall.objects.create(
+                session=previous.session,
+                job=previous.job,
+                agent=previous.agent,
+                tool=previous.tool,
+                call_id="newer-product-shot",
+                arguments=arguments,
+            )
+        return {
+            "photo_shows": "the front",
+            "shot_needs": "the front",
+            "unseen_side": False,
+            "why": "The shot uses the front.",
+        }
+
+    fake_model.answer_unscripted("shot_side_check", answer)
+    arguments = redo((1, "Move the camera closer."))[1]
+    call = side_check_call("redo-after-newer-group", arguments)
+    product_shots.DrawProductShots.model_validate(arguments).run(call)
+
+    assert checked == [
+        shot(1)["description"] + "\nChange: Move the camera closer.",
+        "Show the front close up.\nChange: Move the camera closer.",
+    ]
+    assert ToolCall.objects.get(call_id="redo-after-newer-group~1").arguments["wide"]["group"] == (
+        "newer-group"
     )

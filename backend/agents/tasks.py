@@ -31,7 +31,7 @@ from gateway.types import (
     Shown,
     UnusableReply,
 )
-from jobs import customer_face, notices, photo_polish, product_card, step_lines
+from jobs import customer_face, notices, photo_polish, product_card, side_check, step_lines
 from jobs.models import (
     HISTORICAL_SCENE_WORK,
     AgentFix,
@@ -806,12 +806,16 @@ def run_scene_step(step_id: int, *, resume_from: str | None = None) -> None:
                 scene=step.scene.number,
             )
         return
+    resumed = step.taken_at is not None
     step.taken_at = now
     session = step.tool_call.session
     work = STEP_WORK.get(step.kind, RETIRED_STEP)
     # Every failure sent to Sentry while it works names its scene and step.
-    with monitoring.working_on(
-        session=str(session.pk), ad=session.name, scene=step.scene.number, step=step.kind
+    with (
+        monitoring.working_on(
+            session=str(session.pk), ad=session.name, scene=step.scene.number, step=step.kind
+        ),
+        side_check.worker_pickup(resumed),
     ):
         _do_the_work(step, session, work)
 

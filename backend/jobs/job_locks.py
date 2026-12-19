@@ -50,6 +50,8 @@ PRODUCT_EDGES_LOCK = 27
 PART_PHOTO_PICK_LOCK = 28
 # The answer about who appears in a library photo shared by several ads.
 PHOTO_PERSON_LOCK = 29
+# One side check for a shot's exact photo and words, shared by planning and drawing.
+SHOT_SIDE_CHECK_LOCK = 31
 # One owner repair may prepare and save a picture for a scene at a time.
 OWNER_PART_REPAIR_LOCK = 34
 
