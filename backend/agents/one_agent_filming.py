@@ -106,6 +106,8 @@ from .scene_prompts import (
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
 KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
+SMALL_PUSH_IN_END = "a slightly closer view of the same scene"
+SMALL_PUSH_IN_PACE = "The camera pushes in slowly and evenly throughout the clip."
 UNCHANGED_THIRD_TRY = (
     "This third try used the same planned action as try 2. Change the angle, framing or "
     "action for the next try and carry the same purpose."
@@ -510,8 +512,10 @@ class FilmScene(AdTool):
                 ):
                     raise Refused(FILM_WORDS_SHOT_BLANK)
                 source = None
+                push_in_without_close_frame = False
                 if picture is not None:
-                    _, _, end = self.frames(call, picture)
+                    _, last, end = self.frames(call, picture)
+                    push_in_without_close_frame = self.move == PUSH_IN and last is None
                     self._refuse_an_unpinned_clip(call, scene, picture, end)
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
@@ -532,6 +536,15 @@ class FilmScene(AdTool):
                     filing=filing,
                 )
                 scene.plan_again()
+                if push_in_without_close_frame:
+                    notices.post_notice(
+                        scene.job,
+                        notices.PUSH_IN_WITHOUT_CLOSE_FRAME,
+                        f"Scene {scene.number}: filming a small push in from starting picture "
+                        f"{step.picture_id} with no close frame.",
+                        Message.Level.INFO,
+                        scene=scene.number,
+                    )
                 if changes:
                     notices.post_notice(
                         scene.job,
@@ -618,8 +631,13 @@ class FilmScene(AdTool):
     def clip_seconds(self, scene: Scene) -> int:
         return self.seconds_and_note(scene)[0]
 
-    def camera_words(self) -> str:
+    def camera_words(self, *, push_in_without_close_frame: bool = False) -> str:
         camera = self.camera
+        if push_in_without_close_frame:
+            start = "" if camera is None else camera.start_framing
+            return (
+                f"{pinned_camera(PUSH_IN, start, SMALL_PUSH_IN_END, 'small')} {SMALL_PUSH_IN_PACE}"
+            )
         if self.move != "action":
             if camera is None:
                 return pinned_camera(self.move)
@@ -717,6 +735,10 @@ class FilmScene(AdTool):
                     "Use a camera move with a previewed crop or an end picture, one at a time."
                 )
             if self.close_frame is None:
+                if self.move == PUSH_IN and one_agent_pictures.answered_no_close_frame(
+                    call, picture
+                ):
+                    return picture.file, None, None
                 raise Refused("Use show_close_frame and give its close frame number for this move.")
             close = one_agent_pictures.previewed_frame(call, picture, self.close_frame)
             if self.move == PULL_BACK:
@@ -844,8 +866,10 @@ def _film_prompt(
         speaker_description=speaking_person,
         has_end=has_end,
         has_start=has_start,
-        pinned=tool.move != "action",
-        camera=tool.camera_words(),
+        pinned=has_end and tool.move != "action",
+        camera=tool.camera_words(
+            push_in_without_close_frame=has_start and not has_end and tool.move == PUSH_IN
+        ),
         actions=tool.actions,
         keep=" ".join(keep),
         look=str(detail.get("clip_look") or ""),

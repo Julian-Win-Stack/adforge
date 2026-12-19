@@ -4,6 +4,7 @@ import math
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from pydantic import Field
 
@@ -44,7 +45,12 @@ from .models import ToolCall
 from .on_screen_gate import note_failed_start, screened
 from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture, new_place_photo
-from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
+from .scene_agent.close_frame import (
+    NO_CLOSE_FRAME_PREFIX,
+    WHOLE_STARTING_PICTURE,
+    ShowCloseFrame,
+    close_frame_images,
+)
 from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
 from .scene_agent.silent import PhotoFit, PhotoFitRefused
@@ -744,6 +750,21 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
             f"{frame.advice}{changed}",
             frame.images,
         )
+
+
+def answered_no_close_frame(call: ToolCall, picture: ProducedItem) -> bool:
+    """Whether the preview already answered that it cannot crop this starting picture."""
+    label = WHOLE_STARTING_PICTURE.format(number=picture.pk)
+    return call.session.tool_calls.filter(
+        Q(pictures__0__label=label) | Q(pictures__0__label__startswith=f"{label} (chat picture "),
+        job=picture.job,
+        agent=call.agent,
+        tool=ShowSceneCloseFrame.name,
+        answer="made",
+        finished_at__lte=call.created_at,
+        result__startswith=NO_CLOSE_FRAME_PREFIX,
+        pictures__0__key=picture.file,
+    ).exists()
 
 
 def previewed_frame(call: ToolCall, picture: ProducedItem, number: int) -> str:

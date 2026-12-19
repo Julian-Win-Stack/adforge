@@ -14,6 +14,19 @@ def test_the_real_picture_list_heading_matches_the_agreed_text() -> None:
     assert LIST_HEADING == "Real pictures of this product, by library number:"
 
 
+def test_a_push_in_without_a_close_frame_preserves_the_agreed_words() -> None:
+    from agents.one_agent_filming import SMALL_PUSH_IN_END, SMALL_PUSH_IN_PACE
+    from agents.scene_agent.close_frame import NO_CLOSE_FRAME_PUSH_IN
+
+    assert NO_CLOSE_FRAME_PUSH_IN == (
+        "A push in can still be filmed without a close frame number: film with move push in "
+        "and no close_frame, and the clip is a small, slow push in on the starting picture "
+        "with no last frame."
+    )
+    assert SMALL_PUSH_IN_END == "a slightly closer view of the same scene"
+    assert SMALL_PUSH_IN_PACE == "The camera pushes in slowly and evenly throughout the clip."
+
+
 def test_a_failed_screen_verdict_is_told_on_the_library_line_as_a_fact() -> None:
     from jobs.library_items import not_for_on_screen_use
     from jobs.on_screen_check import FAILS, PASSES

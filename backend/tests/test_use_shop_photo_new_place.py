@@ -530,6 +530,7 @@ def test_no_new_place_close_frame_when_even_the_least_closeness_is_under_400(
     assert "No close frame" in answer
     assert "keeps 373 of library photo 2's own pixels" in answer
     assert "Film this shot from the starting picture alone." in answer
+    assert "A push in can still be filmed without a close frame number" in answer
 
 
 def test_use_shop_photo_tells_the_catalogue_page_fact_and_the_one_view() -> None:
