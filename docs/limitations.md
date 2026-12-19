@@ -13,9 +13,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the product whose page was read for the ad. A comparison can advise on other products, and a new product needs a new chat.
 
-- The named part fix keeps the product's starting size. When that size was wrong in
-  the first picture, redraw the shot with the right size. When no real photo shows
-  the part, change the shot to keep it out of view.
+- **Can't do:** Change the product's size with the named part fix. If its size is wrong, redraw the shot at the right size. When no real photo shows the part, change the shot to keep it out of view.
 
 ## Audio across clips
 
