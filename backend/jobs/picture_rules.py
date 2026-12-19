@@ -1,5 +1,7 @@
 """Facts about people and product references shared by the picture and video forms."""
 
+import re
+
 UNSEEN_STATE_FACT = (
     "The picture model and the video model know this product only from the pictures they are "
     "given. A part or state of the product that none of those pictures shows is invented by "
@@ -219,10 +221,31 @@ HOW_TO_METHOD_ONLY = (
 )
 
 
+TWO_WAYS = (
+    "Two ways on: 1. change the shot in the plan with edit_scene: a view a real picture "
+    "shows, the product smaller or shorter on screen, or the moment told without the product; "
+    "2. film the best picture so far, with check_wrong_proof on film naming the library "
+    "photo that proves the check wrong, and why. Ways that keep the shop's real pixels stay "
+    "open: use_shop_photo with crop, extend or draw_around, and the real product pasted into "
+    "a scene (real_product_in_scene)."
+)
+SECOND_FLAG_FACT = (
+    "This shot's pictures have now been failed on the product {count} times since its plan "
+    "last changed. A new drawing, a drawing started from a photo or an edit that has the "
+    "picture model draw the product for this shot again is refused before anything is paid. "
+    f"{TWO_WAYS}"
+)
+_SECOND_FLAG_CLOSING = re.compile(re.escape(SECOND_FLAG_FACT).replace(r"\{count\}", r"[0-9]+"))
+
+
 def split_picture_answer(answer: str) -> tuple[str, str]:
     """Keep closing guidance after the pictures when replaying a saved answer."""
     body, separator, closing = answer.rpartition("\n\n")
-    if separator and (closing == FIRST_FLAG_FACT or closing.startswith(f"{FIRST_FLAG_FACT}\n")):
+    if separator and (
+        closing == FIRST_FLAG_FACT
+        or closing.startswith(f"{FIRST_FLAG_FACT}\n")
+        or _SECOND_FLAG_CLOSING.fullmatch(closing)
+    ):
         body, earlier = split_picture_answer(body)
         return body, f"{earlier}\n\n{closing}" if earlier else closing
     if separator and closing.startswith(f"{BEFORE_PICTURES}\n"):

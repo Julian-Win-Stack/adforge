@@ -1,14 +1,24 @@
+from typing import Any
+
 import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents.loop import Tool, ToolAnswer
+from agents.loop import _run as run_tool
 from agents.models import ToolCall
+from agents.one_agent_filming import FilmScene
+from agents.one_agent_pictures import EditScenePicture
+from agents.one_agent_scenes import DrawScenePicture
+from agents.producer import PRODUCER
+from agents.product_shots import DrawProductShots
 from agents.scene_agent import product_flags
 from chat.models import Session
 from jobs import draw_around, notices, plan_edits
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 
 from .conftest import recorded
+from .test_planned_real_pictures import add_picture
 
 pytestmark = pytest.mark.django_db
 
@@ -74,7 +84,7 @@ def test_only_drawn_edited_and_pasted_product_flags_count(
     assert product_flags.flagged(scene) == [pasted, drawn, edited, older_paste]
     assert product_flags.told(pasted).strip() == product_flags.FIRST_FLAG_FACT
     assert product_flags.told(pasted).strip() == product_flags.FIRST_FLAG_FACT
-    assert not product_flags.told(drawn)
+    assert product_flags.told(drawn).strip() == product_flags.SECOND_FLAG_FACT.format(count=2)
     assert len(recorded(api, session_id, kind=notices.FIRST_PRODUCT_FLAG.name)) == 1
 
 
@@ -96,7 +106,7 @@ def test_only_an_edit_that_changes_the_shot_resets_the_count(
     )
     following = _picture(scene, 2)
     assert product_flags.flagged(scene) == [first, following]
-    assert not product_flags.told(following)
+    assert product_flags.told(following).strip() == product_flags.SECOND_FLAG_FACT.format(count=2)
 
     scene.last_shot_edit_at = timezone.now()
     scene.number = 2
@@ -129,7 +139,7 @@ def test_a_legacy_edit_does_not_reset_another_shot_that_takes_its_number(
     following = _picture(scene, 2)
 
     assert product_flags.flagged(scene) == [first, following]
-    assert not product_flags.told(following)
+    assert product_flags.told(following).strip() == product_flags.SECOND_FLAG_FACT.format(count=2)
 
 
 def test_only_work_started_under_the_current_shot_plan_counts(scene: Scene) -> None:
@@ -165,3 +175,123 @@ def test_a_held_plan_fingerprint_does_not_include_the_flag_reset_timestamp(
 
     scene.last_shot_edit_at = timezone.now()
     assert scene.plan_print() == held_plan
+
+
+def _run(
+    scene: Scene, tool: type[Tool], arguments: dict[str, Any], *, saved: bool = False
+) -> ToolAnswer:
+    call = ToolCall.objects.create(
+        session=scene.job.session,
+        job=scene.job,
+        agent="producer",
+        tool=tool.name,
+        call_id=f"next-{scene.job.tool_calls.count()}",
+        arguments=arguments if tool is DrawProductShots else {"scene": scene.number, **arguments},
+        form_version=1 if saved else tool.form_version,
+    )
+    return run_tool(PRODUCER, call, tool, restarted=saved)
+
+
+def test_the_second_flag_tells_the_producer_and_the_next_drawing_is_refused(scene: Scene) -> None:
+    _picture(scene, 1)
+    second = _picture(scene, 2)
+    assert "failed on the product 2 times" in product_flags.told(second)
+    answer = _run(
+        scene,
+        DrawScenePicture,
+        {
+            "real_size": "Mug",
+            "product_words": "none in view",
+            "description": "A mug",
+            "one_step_because": "No hand touches it",
+        },
+    )
+    assert answer.kind == "cant"
+    assert "Not drawn, nothing was charged." in answer.text
+    assert any(row["kind"] == "third_product_drawing_refused" for row in refreshed_warnings(scene))
+    assert scene.steps.count() == 2
+
+
+def test_the_limit_also_refuses_edits_and_product_shot_drawings(scene: Scene) -> None:
+    _picture(scene, 1)
+    _picture(scene, 2)
+    edit = _run(scene, EditScenePicture, {"change": "Show the handle", "keep": ["Light"]})
+    batch = _run(
+        scene,
+        DrawProductShots,
+        {
+            "people_place_light": "A table in daylight",
+            "shots": [
+                {
+                    "scene": scene.number,
+                    "description": "Mug",
+                    "on_product": "nothing",
+                    "real_size": "A mug",
+                    "product_words": "none in view",
+                }
+            ],
+        },
+    )
+    for outcome in (edit, batch):
+        assert outcome.kind == "cant"
+        assert product_flags.REFUSAL.format(count=2) in outcome.text
+    assert scene.steps.count() == 2
+
+
+def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene) -> None:
+    _picture(scene, 1)
+    _picture(scene, 2)
+    add_picture(scene)
+    scene.on_screen = "product"
+    scene.product_motion = "still"
+    scene.photo_this_way = "1"
+    scene.save(update_fields=["on_screen", "product_motion", "photo_this_way"])
+
+    answer = _run(
+        scene,
+        DrawScenePicture,
+        {
+            "real_size": "Mug",
+            "product_words": "none in view",
+            "description": "A wider view",
+            "one_step_because": "Use the real picture",
+        },
+    )
+    assert answer.kind == "made", answer.text
+
+
+def refreshed_warnings(scene: Scene) -> list[dict[str, Any]]:
+    scene.job.refresh_from_db()
+    return scene.job.ad_warnings
+
+
+@pytest.mark.parametrize(
+    ("proof", "saved", "passing"),
+    [
+        ("", False, False),
+        ("Any written line", False, False),
+        ("", True, False),
+        ("", False, True),
+    ],
+)
+def test_filming_asks_for_a_written_line_only_for_a_flagged_picture(
+    scene: Scene,
+    proof: str,
+    saved: bool,
+    passing: bool,
+) -> None:
+    _picture(scene, 1)
+    current = _picture(scene, 2)
+    if passing:
+        current = _picture(scene, 3, question="physics")
+    args = {"description": "Still camera", "sounds": "Room tone", "picture": current.pk}
+    if not saved:
+        args["check_wrong_proof"] = proof
+    answer = _run(scene, FilmScene, args, saved=saved)
+    if not proof and not saved and not passing:
+        assert answer.kind == "cant"
+        assert "give check_wrong_proof" in answer.text
+    else:
+        assert answer.kind == "made", answer.text
+    notices_found = [row["kind"] for row in refreshed_warnings(scene)]
+    assert ("flagged_picture_filmed_with_proof" in notices_found) == bool(proof)
