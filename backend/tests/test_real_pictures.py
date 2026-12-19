@@ -5,7 +5,7 @@ import pytest
 from adforge import file_store
 from gateway.fake import FakeModel
 from jobs.library import Made, OwnerPhoto, PagePhoto, Source
-from jobs.library_items import came_from, not_for_on_screen_use
+from jobs.library_items import PICTURE_SIDE, came_from, not_for_on_screen_use
 from jobs.models import Job, LibraryItem, Product
 
 from .conftest import MUG_FRONT, picture
@@ -86,7 +86,9 @@ def test_a_list_line_gives_detail_and_origin_when_known(job: Job, fake_model: Fa
 
     heading, in_use, alone, unmeasured, _fact = list_for(job).splitlines()
     assert heading == LIST_HEADING
-    assert in_use.startswith(f"1. {IN_USE}. Photo 1. Side back. Colour green.")
+    assert in_use.startswith(
+        f"1. {IN_USE}. Photo 1. {PICTURE_SIDE.format(side='back')} Colour green."
+    )
     assert came_from(page_source) in in_use
     assert f"400 {REAL_PIXEL_WIDTH}" in in_use
     assert alone.startswith(f"2. {PRODUCT_ALONE}. Photo 2. Colour green.")

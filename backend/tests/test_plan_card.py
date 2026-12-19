@@ -15,6 +15,7 @@ from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
 from jobs import picture_rules, product_look, product_options
+from jobs.library_items import PICTURE_SIDE
 from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
 from jobs.picture_rules import (
@@ -1311,7 +1312,7 @@ def _with_options(options: list[str]) -> dict[str, Any]:
             **label("I101", 2, "side", "back", "The rose quartz pendant from the back."),
             "option": "Rose quartz",
         },
-        {**label("I102", 3, "side", "side", "Both pendants side by side."), "option": "all"},
+        {**label("I102", 3, "side", "none", "Both pendants side by side."), "option": "all"},
     ]
     return {
         **shampoo_picked({"gallery_images": [8, 101, 102], "options": options}),
@@ -1491,7 +1492,14 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
         turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Read."})]),
     )
 
-    assert "The page sells these product options: Jade; Rose quartz." in results_of("read_page")[0]
+    ideas_page = ToolCall.objects.get(tool="read_page").result
+    assert "The page sells these product options: Jade; Rose quartz." in ideas_page
+    jade_line = next(line for line in ideas_page.splitlines() if "The jade pendant" in line)
+    both_line = next(line for line in ideas_page.splitlines() if "Both pendants" in line)
+    front_side = PICTURE_SIDE.format(side="front")
+    assert front_side in jade_line
+    assert "Kind side, alone yes. Colour amber." in both_line
+    assert "side none" not in both_line.lower()
     job = Job.objects.get()
     assert job.product.product_options == ["Jade", "Rose quartz"]
     # Each photo records the option it shows; one of both stones shows no single one.
@@ -1529,7 +1537,7 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert after_list.startswith(
         f"\n{REAL_PICTURE_FACTS}\n{LAST_RESORT_FACT}\n{plan_card.CLOSEST_PHOTO_SHOT}"
     )
-    assert "The jade pendant from the front. Side front." in listing
+    assert f"The jade pendant from the front. {front_side}" in listing
     assert "Both pendants side by side." in listing
     assert "rose quartz" not in listing
     # The planner's and scene agents' list, the senders' originals, the side picker's photos

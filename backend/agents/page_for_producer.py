@@ -177,7 +177,7 @@ def _library_words(
     if sheets.entries:
         parts += [
             "The product library is shown on sheets. Name an item by its library number:",
-            *(library_line(item) for item in sheets.entries.values()),
+            *(library_line(item, show_photo_side=True) for item in sheets.entries.values()),
         ]
     elif not sheets.library_pictures:
         parts.append(f"No library pictures at or after number {from_library_number}.")

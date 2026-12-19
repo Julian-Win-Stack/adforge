@@ -29,7 +29,6 @@ CHECKS_AT_ONCE = 8
 PLAN_GUIDANCE_VERSION = 2
 IN_USE = "In use"
 PRODUCT_ALONE = "Product alone"
-PICTURE_SIDE = "Side {side}."
 REAL_PIXEL_WIDTH = "real pixels across."
 UNDER_DETAIL_LINE = (
     "Under the {minimum} pixel detail line: it can start a drawing, it can't be kept as the shot."
@@ -122,9 +121,8 @@ def _line(job: Job, item: LibraryEntry) -> str:
     use = IN_USE if item.alone == "no" else PRODUCT_ALONE
     label = " ".join(item.label.split())
     facts = [f"{item.number}. {use}. {label}"]
-    side = item.side.strip()
-    if side and side != "none":
-        facts.append(PICTURE_SIDE.format(side=side))
+    if side := library_items.photo_side_label(item.side):
+        facts.append(side)
     facts.append(f"Colour {item.colour}.")
     width = real_width(job, item)
     if width is not None:

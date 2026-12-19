@@ -118,6 +118,12 @@ def test_the_plan_box_explains_which_real_picture_to_start_from() -> None:
     )
 
 
+def test_the_photo_side_matches_the_agreed_text() -> None:
+    from jobs.library_items import PICTURE_SIDE
+
+    assert PICTURE_SIDE == "Side {side}."
+
+
 def test_the_one_photo_facts_match_the_agreed_text() -> None:
     from jobs.picture_rules import ONE_PHOTO_FACT, ONE_PHOTO_PLAN_FACT
 

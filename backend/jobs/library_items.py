@@ -303,6 +303,13 @@ def _relabelled(job: Job, photo: ProductPhoto, product_text: str | None) -> Pict
 # it (spec #210 point 6). A line-up always gets one, keeping only its target. Every other
 # kind (content, in-use, result, chart, how-to) is sent whole.
 LOOK_KINDS = ("side", "state")
+PICTURE_SIDE = "Side {side}."
+
+
+def photo_side_label(side: str) -> str:
+    """Name a known photo side in the Producer's picture lists."""
+    side = side.strip()
+    return PICTURE_SIDE.format(side=side) if side and side != "none" else ""
 
 
 def is_original_shop_photo(item: LibraryEntry) -> bool:
@@ -453,14 +460,20 @@ def library_text(job: Job) -> str:
     return "\n".join(library_line(item) for item in shown_to_pick(usable))
 
 
-def library_line(item: LibraryEntry) -> str:
+def library_line(item: LibraryEntry, *, show_photo_side: bool = False) -> str:
     """One library item as a line of the text list."""
     target = f" ({item.target})" if item.target else ""
     printed_text = f" Printed text: {item.printed_text}." if item.printed_text else ""
     option = f" Option: {item.option}." if item.option else ""
     words = f" {frame_words.note(item)}." if frame_words.not_real(item) else ""
+    label = item.display_label
+    side_detail = f", side {item.side}"
+    if show_photo_side and is_original_shop_photo(item) and item.kind not in ("chart", "how-to"):
+        if side := photo_side_label(item.side):
+            label += f" {side}"
+        side_detail = ""
     return (
-        f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
+        f"{item.number}. {label} Kind {item.kind}{target}{side_detail}, alone "
         f"{item.alone}. Colour {item.colour}.{option}{printed_text} From "
         f"{came_from(item.source)}."
         f"{not_for_on_screen_use(item.on_screen, item.on_screen_note)}{words}"
