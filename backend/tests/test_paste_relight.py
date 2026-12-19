@@ -1,8 +1,8 @@
 """Seam C (spec #1640 part 6): the real product, pasted into a drawn picture, relit once by a
 picture model to the picture's light. Code takes back only the product and a margin round it,
-and keeps the relight only when the product's outline did not move and its colour did not
-shift; otherwise the plain paste stays. The picture model is faked at the gateway: a test's
-drawing gets the crop sent and gives back the answer."""
+and keeps the relight only when the outline, scene colour drift and tint tests pass. The
+picture model is faked at the gateway: a test's drawing gets the crop sent and gives back the
+answer."""
 
 import io
 from collections.abc import Callable, Sequence
@@ -153,6 +153,13 @@ def skin_brightened(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def sunset(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+    """The relight changes the scene to orange and leaves the dark product alone."""
+    out = sent.astype(np.int16)
+    out[~product] += (-60, -13, 42)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def relit(
     picture: np.ndarray,
     *,
@@ -217,6 +224,7 @@ def test_a_relight_that_only_darkens_and_warms_the_product_is_kept(
     assert np.array_equal(out[outside], picture[outside])
     (notice,) = said(job, "new_place_relit")
     assert notice.startswith("starting picture: the pasted product was relit ($0.15): ")
+    assert "scene colour drift 0.0 (most 25)" in notice
     assert "1 relight call(s); sent crop and answers: " in notice
     assert paste_relight.RELIT == (
         "code relit the pasted product to this picture's light with a picture model, and laid "
@@ -244,10 +252,9 @@ def test_one_recorded_paid_call_on_its_own_purpose_with_the_request_word_for_wor
         "This photo shows the shop's product (A round silver pendant, engraved with a wave). "
         "The product was photographed in a studio and pasted into this photo, so its light does "
         "not match the scene and it looks pasted on. Relight ONLY the product so it truly "
-        "belongs in this photo: the same light as falls on everything around it, with "
-        "reflections of the colours around it where its surface is shiny, and a natural soft "
-        "contact shadow where it rests or touches. Do NOT change the product's shape, outline, "
-        "size, position, angle or design. Do not change anything else in the photo."
+        "belongs in this photo: the same light as falls on everything around it, and a natural "
+        "soft contact shadow where it rests or touches. Do NOT change the product's shape, "
+        "outline, size, position, angle or design. Do not change anything else in the photo."
     )
     with PIL.Image.open(io.BytesIO(pictures)) as sent:
         assert (sent.size, sent.format) == ((1024, 1536), "PNG")
@@ -329,7 +336,81 @@ def test_no_brightening_outside_the_product(relighting: FakeModel) -> None:
     assert (out[beside] <= picture[beside]).all()
 
 
-# The outline test (6.4) and the tint test (6.5)
+# The outline, scene colour drift and tint tests
+
+
+def test_a_sunset_answer_does_not_turn_the_dark_product_blue(
+    relighting: FakeModel, job: Job
+) -> None:
+    product = laid_mask() > 0
+    picture = np.empty((FRAME_HEIGHT, FRAME_WIDTH, 3), np.uint8)
+    picture[~product] = (235, 221, 206)
+    picture[product] = (34, 35, 38)
+    answering(relighting, sunset)
+
+    out, words = relit(picture, job=job)
+
+    assert np.array_equal(out, picture), (
+        f"Product median BGR changed from {np.median(picture[product], axis=0)} "
+        f"to {np.median(out[product], axis=0)}"
+    )
+    assert words.startswith(NOT_RELIT + "refused by the drift test: ")
+    (notice,) = said(job, "new_place_relight_dropped")
+    assert "scene colour drift 74.4 (most 25)" in notice
+
+
+@pytest.mark.parametrize(("drift", "kept"), [(24, True), (25, True), (26, False)])
+def test_take_back_matches_the_scene_up_to_25_levels_of_drift(drift: int, kept: bool) -> None:
+    picture, mask = pasted_picture(), laid_mask()
+    bare = mask == 0
+    rng = np.random.default_rng(2)
+    picture[bare] = SKIN + rng.integers(-3, 4, (int(bare.sum()), 3))
+    x0, y0, x1, y1 = box = paste_relight.crop_for(mask, None)
+    answer = picture[y0:y1, x0:x1].copy()
+    answer[..., 0] += drift
+
+    result = paste_relight.take_back(picture, mask, box, answer)
+
+    assert result.drift == pytest.approx(drift)
+    assert result.kept == kept
+    if kept:
+        assert np.median(result.pixels[mask > 0], axis=0) == pytest.approx(SILVER, abs=2)
+
+
+def test_take_back_has_zero_drift_when_there_is_no_ring() -> None:
+    picture = np.full((48, 32, 3), 120, np.uint8)
+    picture[:, 16:] = 180
+    mask = np.full(picture.shape[:2], 255, np.uint8)
+    answer = picture.copy()
+    answer[..., 0] += 35
+
+    result = paste_relight.take_back(picture, mask, (0, 0, 32, 48), answer)
+
+    assert result.drift == 0
+
+
+@pytest.mark.parametrize(("other_failure", "reason"), [("outline", "outline"), ("tint", "drift")])
+def test_a_relight_refused_by_two_tests_tells_the_first_reason(
+    relighting: FakeModel, other_failure: str, reason: str
+) -> None:
+    change = moving() if other_failure == "outline" else tinted(1.0)
+
+    def shifted_answer(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+        out = change(sent, product)
+        out[..., 0] += 36
+        return out
+
+    answering(relighting, shifted_answer)
+    picture = pasted_picture()
+
+    out, words = relit(picture)
+
+    assert np.array_equal(out, picture)
+    assert words.startswith(NOT_RELIT + f"refused by the {reason} test: ")
+    assert "scene colour drift 36.0 (most 25)" in words
+    if other_failure == "tint":
+        moved = words.split("highlight colour moved ", 1)[1].split()[0]
+        assert float(moved) > paste_relight.TINT_MOST
 
 
 def test_an_answer_that_moves_the_product_8_px_is_refused_and_the_plain_paste_kept(
@@ -578,6 +659,24 @@ def test_an_outline_refusal_with_a_cover_map_gives_the_plain_paste_untouched(
     out, words = relit(picture, job=job, covered=covered_map())
 
     assert words.startswith(NOT_RELIT + "refused by the outline test: ")
+    assert np.array_equal(out, picture)
+    (notice,) = said(job, "new_place_relight_dropped")
+    assert "covered surface" not in notice
+
+
+def test_a_drift_refusal_with_a_cover_map_gives_the_plain_paste_untouched(
+    relighting: FakeModel, job: Job
+) -> None:
+    def sunset_and_grain(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
+        return grainy(sunset(sent, product), cover_in_sent() & ~product)
+
+    covered = covered_map()
+    answering(relighting, sunset_and_grain, covered=covered)
+    picture = flat_cover_picture()
+
+    out, words = relit(picture, job=job, covered=covered)
+
+    assert words.startswith(NOT_RELIT + "refused by the drift test: ")
     assert np.array_equal(out, picture)
     (notice,) = said(job, "new_place_relight_dropped")
     assert "covered surface" not in notice

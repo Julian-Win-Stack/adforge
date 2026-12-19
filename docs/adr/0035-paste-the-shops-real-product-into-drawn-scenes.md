@@ -34,8 +34,9 @@ The flow is one function with four seams, each its own module, each built and te
 - **Size** (`jobs/paste_size.py`, `jobs/true_size.py`, `jobs/body_measure.py`): the person in the
   picture, measured by a vision check, sets the true size; the picture is resized smoothly round
   the product, or the stand-in pastes it at that size when a resize would bend something close by.
-- **Light** (`jobs/paste_relight.py`): one relight call, kept only when the product's outline and
-  colour pass their tests; else the plain paste.
+- **Light** (`jobs/paste_relight.py`) makes one relight call. It keeps the relight only when the
+  product's outline, the scene's colour drift and the product's tint pass their tests. Excessive
+  scene drift can make the colour correction tint a product whose original colour the model kept.
 
 Every later picture made from a pasted one keeps the real product: an edit and an end picture get
 it pasted again over the model's new copy (`new_place.find_and_paste`,
