@@ -296,8 +296,9 @@ def redraw_product(
                 raise _Skip("no real photo of the product")
             references = [photo.file for photo in photos]
             record["photos"] = [photo.number for photo in photos]
+        # An owner-requested fix keeps their updated look line alongside their change.
         asked = Asked(
-            look=product_look.drawing_line(job) if source is None else "",
+            look=product_look.drawing_line(job) if source is None or words else "",
             words=words,
             wrong=wrong,
             guided=bool(guides),

@@ -1,15 +1,20 @@
 """Selected drawing inputs and the evidence inherited by an edited picture."""
 
 import re
+from dataclasses import dataclass
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from chat.models import Message
-from jobs import notices
+from jobs import as_the_product, notices, owner_parts
 from jobs.models import ProducedItem
 
 # The picture model takes 16 pictures at most: the picture being edited, then the photos.
 MOST_EDIT_PHOTOS = 15
+ONE_PHOTO_LINE = "Image 1: the shop's real photo of the product."
+COLOUR_PHOTO_LINE = (
+    "The same product in the ad's colour, {colour}. Take only its colour from this photo."
+)
 
 
 class SelectedPhoto(BaseModel):
@@ -26,11 +31,136 @@ class SelectedPhoto(BaseModel):
     # shows; none for a view of the every-alone fallback, labelled from the library alone.
     side: str | None = Field(default=None, exclude_if=lambda value: value is None)
     shows: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    whole_shop_model: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @field_validator("library_number", mode="before")
     @classmethod
     def _old_shared_number(cls, value: object) -> object:
         return None if value == "" else value
+
+
+@dataclass(frozen=True)
+class ShotPhoto:
+    source: SelectedPhoto
+    colour: SelectedPhoto | None
+
+
+def one_photo(picture: ProducedItem) -> ShotPhoto | None:
+    """Read the exact photo sent for a one-photo draw through its later picture changes."""
+    if picture.scene_id is None:
+        return None
+    seen: set[int] = set()
+    current: ProducedItem | None = picture
+    while current is not None:
+        seen.add(current.pk)
+        saved = _saved_record(current)
+        form = saved.get("form")
+        if form is not None and not isinstance(form, dict):
+            _incomplete(current, "the saved draw form is invalid")
+        number = form.get("start_from") if isinstance(form, dict) else None
+        if number is not None:
+            if (source_number := _positive_id(number)) is None:
+                _incomplete(current, "the saved source photo number is invalid")
+            else:
+                photos = _saved_photos(current, saved)
+                source = next(
+                    (
+                        photo
+                        for photo in photos
+                        if photo.library_number == source_number and photo.line == ONE_PHOTO_LINE
+                    ),
+                    None,
+                )
+                if source is not None:
+                    prefix, suffix = COLOUR_PHOTO_LINE.split("{colour}")
+                    colour = next(
+                        (
+                            photo
+                            for photo in photos
+                            if photo.line.startswith(f"Image 2: {prefix}")
+                            and photo.line.endswith(suffix)
+                        ),
+                        None,
+                    )
+                    return ShotPhoto(source, colour)
+                # Older multi-photo shots sometimes named a starting photo too.
+        current = _previous_picture(current, saved, seen, "redrawn_from", "edited_from")
+    return None
+
+
+def _positive_id(raw: object) -> int | None:
+    if isinstance(raw, str) and len(raw) <= 19 and raw.isascii() and raw.isdecimal():
+        raw = int(raw)
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and 0 < raw < 2**63 else None
+
+
+def _incomplete(picture: ProducedItem, problem: str) -> None:
+    notices.post_once(
+        picture.job,
+        notices.PICTURE_EVIDENCE_INCOMPLETE,
+        f"Starting picture {picture.pk}: {problem}; only the evidence photos "
+        "found in the edit chain were kept.",
+    )
+
+
+def _saved_record(picture: ProducedItem) -> dict[str, object]:
+    record = picture.sent
+    if record is None:
+        return {}
+    if not isinstance(record, dict):
+        _incomplete(picture, "the saved evidence record is invalid")
+        return {}
+    return record
+
+
+def _saved_photos(picture: ProducedItem, record: dict[str, object]) -> list[SelectedPhoto]:
+    rows = record.get("photos", [])
+    if not isinstance(rows, list):
+        _incomplete(picture, "the saved photo list is invalid")
+        return []
+    photos = []
+    for row in rows:
+        try:
+            photo = SelectedPhoto.model_validate(row)
+        except ValidationError:
+            _incomplete(picture, "a saved photo in the evidence list is invalid")
+            continue
+        if not photo.file:
+            _incomplete(picture, "a saved photo in the evidence list has no file")
+            continue
+        photos.append(photo)
+    return photos
+
+
+def _previous_picture(
+    picture: ProducedItem, record: dict[str, object], seen: set[int], *fields: str
+) -> ProducedItem | None:
+    if (scene_id := picture.scene_id) is None:
+        return None
+    for field in fields:
+        raw = record.get(field)
+        if raw is None or raw == "":
+            continue
+        source = _positive_id(raw)
+        if source is None:
+            _incomplete(picture, f"the saved {field} picture number is invalid")
+            continue
+        if source in seen:
+            _incomplete(picture, f"the edit chain repeats picture {source}")
+            continue
+        previous = ProducedItem.objects.filter(
+            pk=source, scene_id=scene_id, kind=ProducedItem.Kind.STARTING_PICTURE
+        ).first()
+        if previous is not None:
+            return previous
+        _incomplete(picture, f"source picture {source} could not be found in this scene")
+    return None
+
+
+def check_photos(picture: ProducedItem) -> list[SelectedPhoto]:
+    """Use the saved photo for a one-photo check and ancestry evidence for other pictures."""
+    shot = one_photo(picture)
+    return [shot.source] if shot is not None else evidence_photos(picture)
 
 
 def evidence_photos(
@@ -48,43 +178,21 @@ def evidence_photos(
     assert picture.scene_id is not None
     chain: list[list[SelectedPhoto]] = []
     seen: set[int] = set()
-    current = picture
-    while True:
+    current: ProducedItem | None = picture
+    initial = _saved_record(picture)
+    while current is not None:
         seen.add(current.pk)
-        record = current.sent or {}
+        record = initial if current is picture else _saved_record(current)
         # A new draw chooses views afresh. An ancestry check needs the ones actually sent.
         chain.append(
             [
                 photo
-                for photo in map(SelectedPhoto.model_validate, record.get("photos", []))
+                for photo in _saved_photos(current, record)
                 if include_page_views or not photo.page_view
             ]
         )
-        source = record.get("edited_from")
-        if not source:
-            break
-        previous = ProducedItem.objects.filter(
-            pk=source, scene_id=picture.scene_id, kind=ProducedItem.Kind.STARTING_PICTURE
-        ).first()
-        problem = (
-            f"source picture {source} could not be found in this scene"
-            if previous is None
-            else f"the edit chain repeats picture {source}"
-            if previous.pk in seen
-            else ""
-        )
-        if problem:
-            notices.post_notice(
-                picture.job,
-                notices.PICTURE_EVIDENCE_INCOMPLETE,
-                f"Starting picture {picture.pk}: {problem}; only the evidence photos "
-                "found in the edit chain were kept.",
-                Message.Level.PROBLEM,
-            )
-            break
-        assert previous is not None
-        current = previous
-    if len(chain) == 1 and adding is None and not (picture.sent or {}).get("edited_from"):
+        current = _previous_picture(current, record, seen, "edited_from")
+    if len(chain) == 1 and adding is None and not initial.get("edited_from"):
         return chain[0]
     # Dict replacement keeps the first position while taking the newest photo. Shared
     # person/room pictures have no library number and are identified by their file.
@@ -102,26 +210,71 @@ def edit_photos(
     *,
     adding: list[SelectedPhoto] | None = None,
     making: str,
+    shot: ShotPhoto | None = None,
+    carried: frozenset[int] = frozenset(),
 ) -> list[SelectedPhoto]:
-    """The product photos sent with an edit of `picture`, numbered from Image 2 after the
-    picture itself: the library photos of its `evidence` (from `evidence_photos`, with the
-    edit's own `adding` photos in it). The shared room/person picture is left out, as image
-    1 already shows it. Past the picture model's cap, the oldest earlier photos are left
-    out, with a developer notice naming what was being made (`making`)."""
+    """Number edit references from Image 2, following the picture itself.
+
+    Keep the one-photo draw's product references and non-product evidence. Other pictures
+    keep the library photos from the edit chain. Prefer current references to earlier ones
+    when the request reaches the picture model's cap.
+    """
     assert picture.scene is not None
     # `adding` is capped by the picks rule (make_picture), so only earlier photos are cut.
     own = {photo.library_number for photo in adding or []}
-    photos = [photo for photo in evidence if photo.library_number is not None]
-    earlier = [photo for photo in photos if photo.library_number not in own]
-    dropped = earlier[: max(0, len(photos) - MOST_EDIT_PHOTOS)]
+    required: list[SelectedPhoto] = []
+    if shot is None:
+        photos = [photo for photo in evidence if photo.library_number is not None]
+    else:
+        product_numbers = {item.number for item in as_the_product.real_photos(picture.job)}
+        part = owner_parts.part_picture(picture.scene)
+        required = [shot.source, *([shot.colour] if shot.colour is not None else [])]
+        chosen = {photo.library_number for photo in required}
+        own.update(chosen)
+        photos = [
+            *required,
+            *(
+                photo
+                for photo in evidence
+                if not photo.page_view
+                and (photo.library_number is None or photo.library_number not in chosen)
+                and photo.scene_picture not in carried
+                and (
+                    photo.library_number not in product_numbers
+                    or photo.whole_shop_model
+                    or (part is not None and photo.library_number == part.number)
+                )
+            ),
+        ]
+    removable = [photo for photo in photos if photo.library_number not in own]
+    if shot is not None:
+        # The added source and colour slots can fill a request whose current picks already fit.
+        removable.extend(
+            photo for photo in photos if photo.library_number in own and photo not in required
+        )
+    dropped = removable[: max(0, len(photos) + len(carried) - MOST_EDIT_PHOTOS)]
     if dropped:
         photos = [photo for photo in photos if photo not in dropped]
+        if shot is None:
+            numbers = ", ".join(str(photo.library_number) for photo in dropped)
+            problem = (
+                f"earlier library photos {numbers} were left out, "
+                f"as the picture model takes {MOST_EDIT_PHOTOS} photos at most."
+            )
+        else:
+            references = ", ".join(
+                f"library photo {p.library_number}" if p.library_number is not None else p.file
+                for p in dropped
+            )
+            problem = (
+                f"references left out: {references}. The picture model takes "
+                f"{MOST_EDIT_PHOTOS} references after the starting picture."
+            )
         notices.post_notice(
             picture.job,
             notices.TOO_MANY_PICTURES,
             f"Scene {picture.scene.number}'s {making} from starting picture {picture.pk}: "
-            f"earlier library photos {', '.join(str(p.library_number) for p in dropped)} were "
-            f"left out, as the picture model takes {MOST_EDIT_PHOTOS} photos at most.",
+            f"{problem}",
             Message.Level.PROBLEM,
         )
     return _numbered(photos, 2)

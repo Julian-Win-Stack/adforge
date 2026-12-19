@@ -55,6 +55,7 @@ from .scene_agent.close_frame import (
 )
 from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
+from .scene_agent.photos import one_photo
 from .scene_agent.silent import PhotoFit, PhotoFitRefused
 from .scene_prompts import PictureEdit
 
@@ -715,7 +716,7 @@ def edit_picture(step: SceneStep) -> ProducedItem:
         real_size="",
         product_words=one_agent_scenes.NONE_IN_VIEW,
         description=tool.change,
-    ).references(step.scene)
+    ).references(step.scene, include_product=one_photo(step.picture) is None)
     return draw_starting_picture(
         step.tool_call,
         tool.edit(),

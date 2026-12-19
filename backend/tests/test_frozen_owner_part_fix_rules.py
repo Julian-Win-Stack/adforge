@@ -14,7 +14,7 @@ def test_the_owner_part_fix_choices_are_told_with_their_reasons() -> None:
         "the whole picture is drawn new. Use it first when the product is in the wrong place or "
         "used the wrong way, and when the size is wrong or something else in the picture must "
         "change. A picture from draw_scene_picture is drawn new in one step; a picture from "
-        "draw_product_shots is drawn from its saved shot and its one shop photo. "
+        "draw_product_shots is drawn new from its one shop photo. "
         '"I draw it myself": code draws nothing and you '
         f"draw the scene's starting picture with the tool you choose. {BARE_FIRST_FACT}"
     )

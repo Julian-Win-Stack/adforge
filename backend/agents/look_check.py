@@ -53,7 +53,7 @@ from .scene_agent import (
 from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
 from .scene_agent.part_repair_receipts import RepairEdits
-from .scene_agent.photos import SelectedPhoto, evidence_photos
+from .scene_agent.photos import SelectedPhoto, evidence_photos, one_photo
 from .scene_agent.picture_check import check
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,10 @@ PRODUCT_ONLY = "fix only the product"
 PART_ONLY = "fix the named part"
 WHOLE = "draw the picture again"
 SELF = "I draw it myself"
+REDRAW_SOURCE_FACT = (
+    "A picture from draw_scene_picture is drawn new in one step; a picture from "
+    "draw_product_shots is drawn new from its one shop photo."
+)
 FIX_FACTS = (
     f'"{PRODUCT_ONLY}": for a tiny product, code redraws just the small square around the '
     "product. It can change the product's shape, parts and colour. It cannot change its size "
@@ -72,8 +76,7 @@ FIX_FACTS = (
     f'only that part using one real photo. "{WHOLE}": the whole picture is drawn new. Use it '
     "first when the product is in the wrong place or used the wrong way, and when the size is "
     "wrong or something else in the picture must change. "
-    "A picture from draw_scene_picture is drawn new in one step; a picture from "
-    "draw_product_shots is drawn from its saved shot and its one shop photo. "
+    f"{REDRAW_SOURCE_FACT} "
     f'"{SELF}": code draws nothing and you draw the scene\'s starting picture with the tool you '
     f"choose. {BARE_FIRST_FACT}"
 )
@@ -196,13 +199,19 @@ def hand_over(scene: Scene, shown: Enlarged) -> tuple[str, list[Image]]:
         )
         told = f"The look line's saved parts, by name:\n{listed}"
     pictures: list[Image] = []
-    chosen = as_the_product.chosen(
-        job, job.product_photos, colour=cut_and_send.planned_colour(scene)
-    )
-    for item in chosen.photos:
-        sent = as_the_product.sent_as(job, item)
+    shot = one_photo(shown.picture) if shown.picture is not None else None
+    if shot is not None:
+        references = [(shot.source.library_number, shot.source.file)]
+    else:
+        chosen = as_the_product.chosen(
+            job, job.product_photos, colour=cut_and_send.planned_colour(scene)
+        )
+        references = [
+            (item.number, as_the_product.sent_as(job, item).file) for item in chosen.photos
+        ]
+    for number, file in references:
         pictures.append(
-            Image(label=f"Library photo {item.number}, a real photo of the product", key=sent.file)
+            Image(label=f"Library photo {number}, a real photo of the product", key=file)
         )
     if pictures:
         told += (
@@ -591,7 +600,8 @@ class CheckProductLook(AdTool):
             or EXACT
         )
         start_step = old.step
-        photos = evidence_photos(old)
+        shot = one_photo(old)
+        photos = [shot.source] if shot else evidence_photos(old)
 
         def checked_start(key: str) -> dict[str, Any]:
             return check(
@@ -602,6 +612,7 @@ class CheckProductLook(AdTool):
                 colour=colour,
                 starting=scene,
                 making="starting picture",
+                drawn=shot is not None,
             )
 
         start = product_redraw.redraw_product(
@@ -612,6 +623,7 @@ class CheckProductLook(AdTool):
             colour=colour or "",
             words=words,
             scene=scene.number,
+            source=shot.source if shot else None,
         )
         if start.record is None or "skipped" in start.record:
             why = str((start.record or {}).get("skipped", "nothing was redrawn"))
@@ -624,8 +636,14 @@ class CheckProductLook(AdTool):
         end = newest_for(old)
         if end is not None and end.step is not None:
             end_step = end.step
-            end_photos = evidence_photos(end.made_from or old)
-            passed = start.file if (start.ruling or {}).get("status") == "passed" else None
+            end_source = end.made_from or old
+            end_shot = one_photo(end_source)
+            end_photos = [end_shot.source] if end_shot else evidence_photos(end_source)
+            passed = (
+                start.file
+                if end_shot is None and (start.ruling or {}).get("status") == "passed"
+                else None
+            )
 
             def checked_end(key: str) -> dict[str, Any]:
                 return check(
@@ -636,6 +654,7 @@ class CheckProductLook(AdTool):
                     colour=colour,
                     for_owner=False,
                     passed_start=passed,
+                    drawn=end_shot is not None,
                 )
 
             end_fixed = product_redraw.redraw_product(
@@ -646,6 +665,7 @@ class CheckProductLook(AdTool):
                 colour=colour or "",
                 words=words,
                 scene=scene.number,
+                source=end_shot.source if end_shot else None,
             )
         return Fixed(old, start, end, end_fixed)
 
@@ -671,7 +691,15 @@ class CheckProductLook(AdTool):
                 if root.tool == product_shots.SHOT_TOOL:
                     how = "from its saved shot and its one shop photo"
                     earlier = str(root.arguments.get("change") or "").strip()
-                    _shot(call, self.ad, root, " ".join(filter(None, [earlier, change])))
+                    photo = one_photo(old)
+                    _shot(
+                        call,
+                        self.ad,
+                        root,
+                        " ".join(filter(None, [earlier, change])),
+                        photo_this_way=photo.source.library_number if photo is not None else None,
+                        source_file=photo.source.file if photo is not None else "",
+                    )
                 else:
                     how = "from its saved request, with the real photos and the current look line"
                     _draw(call, scene, root, change)
@@ -893,12 +921,26 @@ def drawn_from(picture: ProducedItem) -> tuple[ToolCall, list[str]] | None:
     return None
 
 
-def _shot(call: ToolCall, ad: int | None, root: ToolCall, change: str) -> None:
+def _shot(
+    call: ToolCall,
+    ad: int | None,
+    root: ToolCall,
+    change: str,
+    *,
+    photo_this_way: int | None,
+    source_file: str = "",
+) -> None:
     """Redo a product shot from its saved group and index with the change, as
     draw_product_shots' redo does."""
     shot = product_shots.ShotPicture.model_validate(root.arguments)
     product_shots._start_shot(
-        call, ad, shot.wide, shot.index, change, photo_this_way=shot.photo_this_way
+        call,
+        ad,
+        shot.wide,
+        shot.index,
+        change,
+        photo_this_way=photo_this_way if photo_this_way is not None else shot.photo_this_way,
+        source_file=source_file,
     )
 
 

@@ -445,3 +445,21 @@ def test_the_zoom_part_fix_matches_the_agreed_text() -> None:
         "picture's\n"
         "width and height, 0 to 1). If it is not there, give a box of zero size."
     )
+
+
+def test_owner_redraw_names_the_saved_shop_photo() -> None:
+    from agents.look_check import FIX_FACTS, REDRAW_SOURCE_FACT
+
+    assert REDRAW_SOURCE_FACT == (
+        "A picture from draw_scene_picture is drawn new in one step; a picture from "
+        "draw_product_shots is drawn new from its one shop photo."
+    )
+    assert REDRAW_SOURCE_FACT in FIX_FACTS
+
+
+def test_a_redo_prints_why_its_exact_source_is_unavailable() -> None:
+    from agents.product_shots import SAVED_SHOT_PHOTO_CHANGED
+
+    assert SAVED_SHOT_PHOTO_CHANGED == (
+        "The saved shot was drawn from an earlier file for this library photo."
+    )

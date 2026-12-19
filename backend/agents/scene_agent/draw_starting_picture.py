@@ -40,7 +40,7 @@ from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame
-from .photos import SelectedPhoto, edit_photos, evidence_photos
+from .photos import SelectedPhoto, edit_photos, evidence_photos, one_photo
 from .picture_check import check, told
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
@@ -163,6 +163,7 @@ def draw_starting_picture(
     if window.starting_pictures >= window.starting_picture_limit:
         raise Refused(lifecycle.picture_tries_used_up(window, "starting"))
     previous_picture = editing or current_picture(call)
+    shot = one_photo(editing) if editing is not None else None
     originals = {item.number: item for item in library_items.originals(scene.job)}
     photos: list[SelectedPhoto] = []
     pick_limit = page_views.MOST_PICTURES
@@ -228,6 +229,7 @@ def draw_starting_picture(
                 line=f"Image {number}: {pick.take.strip()}",
                 library_number=original.number,
                 original_file=original.file,
+                whole_shop_model=pick.whole_shop_model,
             )
         )
     if packaging is not None:
@@ -250,26 +252,36 @@ def draw_starting_picture(
         evidence = evidence_photos(editing, adding=photos)
         if any(photo.library_number in refused_models for photo in evidence):
             raise Refused("Draw a fresh starting picture without the refused shop model photo.")
-        # An edit sends its chain's earlier product photos again (image 1 has the room).
-        photos = edit_photos(editing, evidence, adding=photos, making="edited picture")
+        photos = edit_photos(
+            editing,
+            evidence,
+            adding=photos,
+            making="edited picture",
+            shot=shot,
+            carried=frozenset(picture.pk for picture, _ in earlier) if shot else frozenset(),
+        )
     # Code adds every page view the picks leave out, to the image model and the check alike.
     first = len(photos) + (2 if editing else 1)
-    views = page_views.added(
-        scene,
-        (photo.library_number for photo in evidence),
-        room=page_views.MOST_PICTURES - (first - 1) - len(earlier),
-        first=first,
-        making="edited picture" if editing else "starting picture",
-        refused_models=refused_models,
+    views = (
+        page_views.added(
+            scene,
+            (photo.library_number for photo in evidence),
+            room=page_views.MOST_PICTURES - (first - 1) - len(earlier),
+            first=first,
+            making="edited picture" if editing else "starting picture",
+            refused_models=refused_models,
+        )
+        if shot is None
+        else []
     )
     product_photos = [*photos, *views]
     photos = product_photos.copy()
-    evidence = photos.copy() if editing is None else [*evidence, *views]
+    evidence = [shot.source] if shot else photos.copy() if editing is None else [*evidence, *views]
     for picture, take in earlier:
         photos.append(
             SelectedPhoto(
                 file=picture.file,
-                line=f"Image {len(photos) + 1}: {take}",
+                line=f"Image {len(photos) + (2 if shot else 1)}: {take}",
                 scene_picture=picture.pk,
             )
         )
@@ -337,23 +349,26 @@ def draw_starting_picture(
                 step_lines.MAKING_STARTING_PICTURE,
                 scene_step=step,
             ):
-                logo = product_logo.describe(
-                    call,
-                    scene,
-                    prompt,
-                    product_photos,
-                    first=2 if editing else 1,
-                    picture_count=len(keys),
-                )
-                prompt = logo.add_to(prompt, keys)
-                # A tiny product's enlarged real main part goes last, for its shape (#1625).
-                guides = product_guides.for_drawing(
-                    scene.job, (photo.library_number for photo in product_photos), len(keys)
-                )
-                prompt = "\n".join([prompt, *product_guides.lines(guides, len(keys) + 1)])
-                keys.extend(guide.file for guide in guides)
+                if shot is None:
+                    logo = product_logo.describe(
+                        call,
+                        scene,
+                        prompt,
+                        product_photos,
+                        first=2 if editing else 1,
+                        picture_count=len(keys),
+                    )
+                    prompt = logo.add_to(prompt, keys)
+                    # A tiny product's enlarged real main part goes last, for its shape (#1625).
+                    guides = product_guides.for_drawing(
+                        scene.job, (photo.library_number for photo in product_photos), len(keys)
+                    )
+                    prompt = "\n".join([prompt, *product_guides.lines(guides, len(keys) + 1)])
+                    keys.extend(guide.file for guide in guides)
+                    logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
+                else:
+                    logo_record = None
                 prompt = with_ad_look(scene.job, prompt)
-                logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
                 if not SceneStep.objects.filter(
                     pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at, prompt=""
                 ).update(prompt=prompt):
@@ -427,7 +442,13 @@ def draw_starting_picture(
         told = real_product_again.told(editing, pasted.record)
     else:
         redrawn = product_redraw.on_product_flag(
-            scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
+            scene.job,
+            key,
+            checked(key),
+            recheck=checked,
+            colour=colour or "",
+            scene=scene.number,
+            source=shot.source if shot else None,
         )
         told = (real_product_again.EDIT_COPY.format(why=pasted),) if pasted else ()
         told += (redrawn.line,) if redrawn.line else ()

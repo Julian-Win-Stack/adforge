@@ -134,6 +134,7 @@ def test_with_the_box_at_no_the_filing_is_as_before_and_nothing_waits(
 def test_a_yes_hands_over_the_parts_the_real_photos_and_the_picture(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    Scene.objects.filter(number=2).update(photo_this_way="2")
     scene_2_drawn_and_filed(fake_model, say, steps)
 
     [answer] = results_of("file_scene_change")
@@ -142,7 +143,7 @@ def test_a_yes_hands_over_the_parts_the_real_photos_and_the_picture(
         assert f"- {name} ({label}): {text}" in answer
     assert look_check.NEXT_STEP.format(scene=2) in answer
     call = ToolCall.objects.get(tool="file_scene_change")
-    real = LibraryItem.objects.get(number=1).file
+    real = LibraryItem.objects.get(number=2).file
     [picture] = pictures_of(2)
     assert [each["key"] for each in call.pictures] == [real, picture.file]
     assert "real photo of the product" in call.pictures[0]["label"]

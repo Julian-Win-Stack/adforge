@@ -62,6 +62,8 @@ from .scene_agent.draw_starting_picture import (
     keep_picture,
     swapped,
 )
+from .scene_agent.photos import COLOUR_PHOTO_LINE as COLOUR_PHOTO_LINE
+from .scene_agent.photos import ONE_PHOTO_LINE as ONE_PHOTO_LINE
 from .scene_agent.photos import SelectedPhoto
 from .scene_agent.picture_check import check
 from .scene_prompts import PRODUCT_DESIGN_LINE
@@ -124,10 +126,6 @@ PHOTO_UNUSABLE = (
     "Scene {scene}: library photo {photo} can't start this shot. {why} Name another shop "
     "photo in photo_this_way. Nothing was drawn."
 )
-ONE_PHOTO_LINE = "Image 1: the shop's real photo of the product."
-COLOUR_PHOTO_LINE = (
-    "The same product in the ad's colour, {colour}. Take only its colour from this photo."
-)
 ONE_PHOTO_PRODUCT = (
     "The product is exactly the one in image 1, seen from the same side: every part, mark, zip, "
     "strip and piece of lettering keeps its shape, its size and its place on the product. "
@@ -180,6 +178,7 @@ START_PHOTO_LEFT_OUT = (
 START_PHOTO_UNAVAILABLE = "It is not among the ad's original library items."
 START_PHOTO_EXCLUDED = "The owner excluded this photo for the scene."
 START_PHOTO_OWNER_REFERENCE = "This owner photo is a scene reference, not a photo of the product."
+SAVED_SHOT_PHOTO_CHANGED = "The saved shot was drawn from an earlier file for this library photo."
 REFERENCE_LIMIT = (
     "The picture model takes at most {most} reference photos, including the product photos, "
     "cast portraits and place."
@@ -523,6 +522,7 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     # The effective number at the time the parent call started this shot.
     photo_this_way: int | None = None
     around_photo: int | None = None
+    source_file: str = ""
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
@@ -577,6 +577,7 @@ def _start_shot(
     *,
     photo_this_way: int | None = None,
     around_photo: int | None = None,
+    source_file: str = "",
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -591,6 +592,7 @@ def _start_shot(
         **({"product_photo": each["product_photo"]} if each.get("product_photo") else {}),
         **({"photo_this_way": photo_this_way} if photo_this_way is not None else {}),
         **({"around_photo": around_photo} if around_photo is not None else {}),
+        **({"source_file": source_file} if source_file else {}),
         **({"change": change} if change else {}),
     }
     tool = ShotPicture.model_validate(arguments)
@@ -851,6 +853,20 @@ def _draw_one_photo(
         if selected is None:
             raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
         source = selected
+        # The saved source is the file sent to the model, including a checked captionless copy.
+        if tool.source_file and source.file != tool.source_file:
+            notices.post_notice(
+                scene.job,
+                notices.SHOT_REDO_SOURCE_CHANGED,
+                f"Scene {scene.number}: library photo {number} changed since the saved draw.",
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+            raise Refused(
+                PHOTO_UNUSABLE.format(
+                    scene=scene.number, photo=number, why=SAVED_SHOT_PHOTO_CHANGED
+                )
+            )
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
