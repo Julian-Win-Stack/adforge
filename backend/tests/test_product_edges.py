@@ -1,19 +1,121 @@
 """The edge check is kept per ad and read by the real-picture list."""
 
+from contextlib import nullcontext
 from typing import Literal
 
 import pytest
+from django.utils import timezone
+from pytest_django import Settings
 
 from adforge import file_store
+from agents.models import ToolCall
+from agents.one_agent_filming import FilmScene
+from chat.models import Session
 from gateway.fake import FakeModel
+from gateway.models import ModelCall
 from gateway.types import ModelRequestFailed
-from jobs import library, real_pictures
-from jobs.models import Job, Product
+from jobs import key_moment, library, real_pictures
+from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 
 from .conftest import MUG_FRONT, picture
 from .test_real_pictures import _keep
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.mark.parametrize("move", ["pull back", "end picture", "archived end picture"])
+def test_filming_past_a_cut_edge_records_a_notice(
+    move: Literal["pull back", "end picture", "archived end picture"], settings: Settings
+) -> None:
+    session = Session.objects.create()
+    job = Job.objects.create(session=session, product=Product.objects.create(session=session))
+    scene = Scene.objects.create(job=job, number=1)
+    picture_call = ToolCall.objects.create(
+        session=session, agent="producer", tool="use_shop_photo", arguments={}
+    )
+    start_step = SceneStep.objects.create(
+        scene=scene,
+        tool_call=picture_call,
+        kind=SceneStep.Kind.STARTING_PICTURE,
+        status=SceneStep.Status.FINISHED,
+    )
+    cut = {"real_product_cut": ["left"]}
+    start = ProducedItem.objects.create(
+        job=job,
+        scene=scene,
+        step=start_step,
+        kind=ProducedItem.Kind.STARTING_PICTURE,
+        file="start.png",
+        ruling={"real_product": True, **({} if move == "pull back" else cut)},
+        sent={"form": cut} if move == "pull back" else {},
+    )
+    close_frame = None
+    end_picture = None
+    if move == "pull back":
+        settings.TINY_FILM_BLOCK = False
+        close = {"key": "close.png", "label": "Close frame"}
+        preview = ToolCall.objects.create(
+            session=session,
+            job=job,
+            agent="producer",
+            tool="show_close_frame",
+            call_id="preview",
+            arguments={},
+            answer="made",
+            finished_at=timezone.now(),
+            pictures=[{"key": start.file, "label": "Starting picture"}, close],
+        )
+        ModelCall.objects.create(
+            session=session,
+            job=job,
+            purpose="produce",
+            outcome=ModelCall.Outcome.SUCCEEDED,
+            attempt=1,
+            handoff={},
+            images=[close],
+            duration_ms=0,
+        )
+        close_frame = preview.pk
+    else:
+        end_step = SceneStep.objects.create(
+            scene=scene,
+            tool_call=picture_call,
+            kind=SceneStep.Kind.END_SCENE_PICTURE,
+            status=SceneStep.Status.FINISHED,
+        )
+        end = ProducedItem.objects.create(
+            job=job,
+            scene=scene,
+            step=end_step,
+            kind=ProducedItem.Kind.END_PICTURE,
+            file="end.png",
+            made_from=start,
+        )
+        end_picture = end.pk
+    tool = FilmScene(
+        scene=1,
+        description="The light shifts.",
+        sounds="Room tone.",
+        move="pull back" if close_frame is not None else "action",
+        close_frame=close_frame,
+        end_picture=end_picture,
+    )
+    call = ToolCall.objects.create(
+        session=session,
+        job=job,
+        agent="producer",
+        tool="film",
+        call_id="film",
+        arguments=tool.model_dump(exclude_unset=True),
+    )
+
+    archived = move == "archived end picture"
+    with key_moment.replay_archived_clip() if archived else nullcontext():
+        assert tool.run(call).startswith("Started filming")
+
+    job.refresh_from_db()
+    warned = [row for row in job.ad_warnings if row["kind"] == "cut_photo_filmed_past_edge"]
+    assert len(warned) == (0 if archived else 1)
 
 
 def test_picture_edges_are_told_and_checked_once_per_ad(fake_model: FakeModel) -> None:
@@ -75,11 +177,8 @@ def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(
     edge: str,
 ) -> None:
     from agents.loop import Refused
-    from agents.models import ToolCall
     from agents.one_agent_pictures import UseShopPhoto
-    from chat.models import Session
     from jobs import notices, product_edges
-    from jobs.models import Scene
 
     session = Session.objects.create()
     job = Job.objects.create(session=session, product=Product.objects.create(session=session))
@@ -107,7 +206,7 @@ def test_a_cut_edge_refusal_names_the_whole_photo_and_crop(
 
     assert "Nothing was drawn or charged." in str(refused.value)
     assert "Library picture 2 shows the whole product." in str(refused.value)
-    assert "method crop, filmed as a push in" in str(refused.value)
+    assert str(refused.value).endswith("with method crop.")
     assert not scene.steps.exists()
     job.refresh_from_db()
     assert notices.CUT_OFF_PAINT_REFUSED.name in [w["kind"] for w in job.ad_warnings]

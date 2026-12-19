@@ -77,8 +77,7 @@ def test_the_plan_names_the_crop_when_its_picture_is_cut_off(
     assert around_picture(scene, 1, None)[0] is None
     answer = real_pictures.before_pictures(scene.job, [scene])
     assert "cuts the product off (left)" in answer
-    assert "library_item 1, method crop" in answer
-    assert answer.endswith("filmed as a push in.")
+    assert answer.endswith("(use_shop_photo, library_item 1, method crop).")
 
 
 def test_the_last_resort_appears_once_for_only_the_product_scenes(scene: Scene) -> None:

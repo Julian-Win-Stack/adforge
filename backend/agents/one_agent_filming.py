@@ -92,7 +92,6 @@ from .scene_agent.picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT
 from .scene_agent.reference import holds_page_video, pieces_for
 from .scene_prompts import (
     PULL_BACK,
-    PUSH_IN,
     CameraSize,
     CameraTerm,
     ClipMove,
@@ -512,7 +511,6 @@ class FilmScene(AdTool):
                     raise Refused(FILM_WORDS_SHOT_BLANK)
                 source = None
                 if picture is not None:
-                    self._refuse_non_push_in_from_cut_photo(call, scene, picture)
                     _, _, end = self.frames(call, picture)
                     self._refuse_an_unpinned_clip(call, scene, picture, end)
                     reusable_media.check_ancestry(
@@ -522,6 +520,7 @@ class FilmScene(AdTool):
                         source = picture
                         reusable_media.check_picture_presenter(scene, source)
                         picture = reusable_media.use_picture(call, scene, source)
+                    self._note_a_move_past_a_cut_edge(call, scene, source or picture, end)
                 step = one_agent_scenes.start_making_step(
                     call,
                     scene,
@@ -562,22 +561,27 @@ class FilmScene(AdTool):
             call.save(update_fields=["result", "answer"])
             return answer
 
-    def _refuse_non_push_in_from_cut_photo(
-        self, call: ToolCall, scene: Scene, picture: ProducedItem
+    def _note_a_move_past_a_cut_edge(
+        self, call: ToolCall, scene: Scene, picture: ProducedItem, end: ProducedItem | None
     ) -> None:
-        """Do not film a move that asks the video model to make up a missing part."""
-        if self.move == PUSH_IN or key_moment.replaying_archived_clip():
+        """Count film requests that may show parts missing from the shop photo."""
+        if key_moment.replaying_archived_clip() or (self.move != PULL_BACK and end is None):
             return
         form = (picture.sent or {}).get("form") or {}
         cut = (picture.ruling or {}).get(small_in_frame.CUT_EDGES) or form.get(
             small_in_frame.CUT_EDGES
         )
-        if cut:
-            raise TinyFilmBlocked(
-                small_in_frame.CUT_REFUSAL,
-                f"Chat {call.session_id}, scene {scene.number}: film call refused, the starting "
-                f"picture {picture.pk} cuts off the real product ({cut}), move {self.move}.",
-            )
+        if not cut:
+            return
+        asked = f"end picture {end.pk}" if end is not None else "a pull back"
+        notices.post_notice(
+            scene.job,
+            notices.CUT_PHOTO_FILMED_PAST_EDGE,
+            f"Scene {scene.number}: film call {call.pk} asks for {asked} from starting picture "
+            f"{picture.pk}, a kept real picture that cuts the product off ({cut}).",
+            Message.Level.INFO,
+            scene=scene.number,
+        )
 
     def _refuse_an_unpinned_clip(
         self, call: ToolCall, scene: Scene, picture: ProducedItem, end: ProducedItem | None

@@ -504,8 +504,7 @@ CUT_NOT_LAID = (
     "where the product leaves the picture the picture model would have to make the product "
     "up. Code drew the scene as before, starting from it.{whole} To keep the real product, "
     "name a picture that shows the whole product in photo_this_way, or start the shot from "
-    "picture {photo} as it is (use_shop_photo, library_item {photo}, method crop), filmed as "
-    "a push in."
+    "picture {photo} as it is (use_shop_photo, library_item {photo}, method crop)."
 )
 AROUND_IGNORED = (
     "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."

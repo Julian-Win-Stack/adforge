@@ -29,7 +29,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - **Product-shots ads show the shop's model as photographed.** A product photo with the shop's own model is used as it is, face included, with no face swap and no made-up person. Only when the owner asks for a made-up person is one created and swapped into the scenes whose photo shows the model, and only those scenes are made again. Person-talking ads still swap every stranger's face for the presenter. (#775, 2026-11-27.)
 
-- **A real picture can only show the product it contains.** A model would invent product beyond a cut edge, so drawing around or extending beside that edge is refused. A fit that keeps a cut-off product can film as a push in to a previewed close frame. The Producer gets this guidance with the ad's real-picture list. (#1850.)
+- **A real picture can only show the product it contains.** A model would invent product beyond a cut edge, so drawing around or extending beside that edge is refused. The Producer reads this limit in the real-picture list and sees the cut edges named before filming. Movement inside the picture can keep the product as photographed. (#1850, #1876.)
 
 - **A note can fix a wrong guess.** An ad needs a readable page and a product photo before it can start. Changing the voice or refilming an old version requires the owner's agreement. (#662, 2026-11-15.)
 

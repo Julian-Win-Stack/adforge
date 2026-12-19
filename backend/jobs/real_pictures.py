@@ -42,6 +42,12 @@ KEEP_SHOT = (
     "wider view of that picture's own moment. To draw this shot new instead, change "
     "the scene's plan first."
 )
+CUT_SHOT = (
+    "real picture {number} shows the product this way but {why}, so code does not draw around "
+    "it: drawing this scene draws a new picture starting from it.{whole} To keep the real "
+    "product, name a picture that shows the whole product, or start the shot from picture "
+    "{number} as it is (use_shop_photo, library_item {number}, method crop)."
+)
 GUESS_SHOT = "no real picture shows the product this way, so the picture model will guess it."
 
 
@@ -242,12 +248,9 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
         mark = product_edges.mark(scene.job, item)
         if mark.cut_off:
             return (
-                f"real picture {number} shows the product this way but {mark.why()}, so "
-                "code does not draw around it: drawing this scene draws a new picture starting "
-                f"from it.{whole_pictures(scene, exclude=number)} To keep the real product, "
-                "name a picture that shows the whole product, or start the shot from "
-                f"picture {number} as it is (use_shop_photo, library_item {number}, method crop), "
-                "filmed as a push in.",
+                CUT_SHOT.format(
+                    number=number, why=mark.why(), whole=whole_pictures(scene, exclude=number)
+                ),
                 False,
             )
         if customer_face.must_replace(scene.job, item):
