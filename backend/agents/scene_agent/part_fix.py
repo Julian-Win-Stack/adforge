@@ -17,7 +17,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs import notices, product_guides, product_look
 from jobs.models import Job
 
-from . import product_redraw
+from . import part_fix_zoom, product_redraw
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ def fix_part(
         "calls": calls,
     }
     try:
-        before = product_redraw.find(job, key, [photo], product_redraw.DRAWN)
+        before = product_redraw.find(job, key, [photo], product_redraw.DRAWN, whole=True)
         if before is None:
             record["reason"] = "not_found"
             notices.post_notice(
@@ -98,7 +98,10 @@ def fix_part(
                 scene=scene,
             )
             return PartFix("", WHOLE, photo, "not_found", record)
-        size = product_guides.open_picture(key).size
+        picture = product_guides.open_picture(key)
+        size = picture.size
+        cut, way_reason = part_fix_zoom.cut_for(size, before)
+        sources = part_fix_zoom.prepare(picture, cut) if cut is not None else None
     except StoppedByPause:
         raise
     except Exception as error:
@@ -111,12 +114,25 @@ def fix_part(
     original_size = f"{size[0]}x{size[1]}"
     requested_size = catalog.nearest_standard_edit_size(*size)
     record["original_size"] = original_size
-    prompt = WHOLE_WORDS.format(part=short_part(part))
+    record["way_reason"] = way_reason
+    if way_reason == "no_square":
+        notices.post_notice(
+            job,
+            notices.PART_FIX_ZOOM_NO_SQUARE,
+            "The whole product does not fit in a square inside the frame. Using the whole picture.",
+            Message.Level.INFO,
+            scene=scene,
+        )
+    name = short_part(part)
+    prompt = WHOLE_WORDS.format(part=name)
     kept = ""
+    kept_way = WHOLE
     best_off = None
     reason = ""
     for attempt in range(2):
-        call: dict[str, Any] = {"size_first": bool(attempt), "requested_size": requested_size}
+        way = part_fix_zoom.ZOOM if sources is not None else WHOLE
+        call: dict[str, Any] = {"size_first": bool(attempt), "way": way, "way_reason": way_reason}
+        call["requested_size"] = requested_size
         calls.append(call)
         if attempt:
             prompt = f"{SIZE_SENTENCE}\n{prompt.replace(f' {SIZE_SENTENCE}', '', 1)}"
@@ -128,16 +144,40 @@ def fix_part(
                 scene=scene,
             )
         try:
-            made = edit_picture(
-                job=job,
-                purpose=WHOLE_PURPOSE,
-                prompt=prompt,
-                pictures=[key, photo],
-                size=requested_size,
-                quality="high",
-                moderation="low",
-                retry_on_safety_filter=False,
-            )
+            made = ""
+            if sources is not None:
+                try:
+                    made = part_fix_zoom.draw(
+                        job,
+                        sources,
+                        photo=photo,
+                        part=name,
+                        size_first=bool(attempt),
+                        picture_size=requested_size,
+                        scene=scene,
+                        record=call,
+                    )
+                except part_fix_zoom.ZoomRefused:
+                    sources, way, way_reason = None, WHOLE, "zoom_refused_on_both_services"
+                    call.update(way=way, way_reason=way_reason)
+                    notices.post_notice(
+                        job,
+                        notices.PART_FIX_ZOOM_TO_WHOLE,
+                        "Both picture services refused the zoom step. Using the whole picture.",
+                        Message.Level.INFO,
+                        scene=scene,
+                    )
+            if not made:
+                made = edit_picture(
+                    job=job,
+                    purpose=WHOLE_PURPOSE,
+                    prompt=prompt,
+                    pictures=[key, photo],
+                    size=requested_size,
+                    quality="high",
+                    moderation="low",
+                    retry_on_safety_filter=False,
+                )
             made, output_size = _own_size(made, size)
             call["output_size"] = output_size
             if output_size != original_size:
@@ -173,7 +213,9 @@ def fix_part(
         call.update(file=made, size=_size_of(found), size_off=off)
         if not kept or (off is not None and best_off is not None and off < best_off):
             kept, best_off = made, off
+            kept_way = way
             record["kept_try"] = attempt
+            record.update(way=way, way_reason=way_reason)
         if off is None or not _outside_slack(off):
             break
 
@@ -188,8 +230,9 @@ def fix_part(
     if kept:
         record["file"] = kept
     else:
-        record["reason"] = reason
-    return PartFix(kept, WHOLE, photo, "" if kept else reason, record)
+        kept_way = way
+        record.update(way=way, way_reason=way_reason, reason=reason)
+    return PartFix(kept, kept_way, photo, "" if kept else reason, record)
 
 
 def _outside_slack(off: float) -> bool:
@@ -207,7 +250,7 @@ def _find_after(job: Job, key: str, photo: str, scene: int | None) -> product_lo
     from agents.pause import StoppedByPause
 
     try:
-        box = product_redraw.find(job, key, [photo], product_redraw.REDRAWN)
+        box = product_redraw.find(job, key, [photo], product_redraw.REDRAWN, whole=True)
         if box is not None:
             return box
         why = "the product was not found in the edited picture"

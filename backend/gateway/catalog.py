@@ -160,6 +160,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # A drawn picture's product patch redrawn, enlarged, after a product flag (ADR 0032).
     "redraw_product_patch": "gpt-image-2.6-sunburst",
     "fix_part_whole": "gpt-image-2.6-sunburst",
+    "fix_part_zoom": "gpt-image-2.6-sunburst",
+    "fix_part_put_back": "gpt-image-2.6-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

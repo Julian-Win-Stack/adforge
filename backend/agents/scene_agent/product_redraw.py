@@ -68,6 +68,10 @@ Give a tight box around the product's main part only: the part that carries its 
 a pendant, a charm or the head of a tool), leaving out any chain, cord or strap that leads to
 it. Give it in the picture (left, top, right, bottom as shares of the picture's width and
 height, 0 to 1). If it is not there, give a box of zero size."""
+FIND_WHOLE = """Find the product shown in the reference photo inside the picture.
+Give a tight box around the WHOLE product: every part of it that shows, including any chain,
+cord, strap or arm. Give it in the picture (left, top, right, bottom as shares of the picture's
+width and height, 0 to 1). If it is not there, give a box of zero size."""
 
 FIRST_LINE = (
     "Picture 1 is an enlarged part of a photo. Redraw the product in it so it is exactly the "
@@ -470,13 +474,19 @@ def _guide_line(count: int, wider: bool) -> str:
 
 
 def find(
-    job: Job, key: str, references: list[str], searching: str, *, try_once: bool = False
+    job: Job,
+    key: str,
+    references: list[str],
+    searching: str,
+    *,
+    try_once: bool = False,
+    whole: bool = False,
 ) -> product_look.Box | None:
-    """The main part's box in the picture `key`, as shares of it; None when it isn't there."""
+    """The product's box in the picture as shares of it, or None when it isn't there."""
     box = call_model(
         job=job,
         purpose=product_look.BOX_PURPOSE,
-        instructions=FIND_INSTRUCTIONS,
+        instructions=FIND_WHOLE if whole else FIND_INSTRUCTIONS,
         handoff=_FindHandoff(picture=key, searching=searching),
         output=product_look.Found,
         pay_once=True,
