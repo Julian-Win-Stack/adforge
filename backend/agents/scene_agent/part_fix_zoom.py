@@ -1,6 +1,7 @@
 """Prepare a square product crop and ask the picture model to put the repair back."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -115,6 +116,7 @@ def draw(
     picture_size: str,
     scene: int | None,
     record: dict[str, Any],
+    edit: Callable[..., str] = edit_picture,
 ) -> str:
     """Return the put-back edit, recording the actual route and refusals for each step."""
     zoom_prompt = ZOOM_WORDS.format(part=part)
@@ -132,6 +134,7 @@ def draw(
         size=f"{PATCH_SIDE}x{PATCH_SIDE}",
         scene=scene,
         steps=steps,
+        edit=edit,
     )
     return _send(
         job,
@@ -141,6 +144,7 @@ def draw(
         size=picture_size,
         scene=scene,
         steps=steps,
+        edit=edit,
     )
 
 
@@ -158,6 +162,7 @@ def _send(
     size: str,
     scene: int | None,
     steps: dict[str, Any],
+    edit: Callable[..., str],
 ) -> str:
     refused: list[dict[str, str]] = []
     record: dict[str, Any] = {"drawn_on": None, "refused": refused}
@@ -177,7 +182,7 @@ def _send(
             )
         for _ in range(MOST_SENDS):
             try:
-                made = edit_picture(
+                made = edit(
                     job=job,
                     purpose=purpose,
                     prompt=prompt,

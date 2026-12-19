@@ -2460,6 +2460,13 @@ def _recorded[Result](
                     and _azure_refused_input_picture(error)
                 ):
                     failed_output = {"output": {_AZURE_INPUT_PICTURE_FLAG: True}}
+                if (
+                    save_intent
+                    and isinstance(handoff, PictureEditHandoff)
+                    and isinstance(error, BlockedBySafetyFilter)
+                    and "owner_part_repair" in handoff.details
+                ):
+                    failed_output = {"output": {"safety_refused_output": error.of_what_was_made}}
                 if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
                     cost = catalog.music_cost_usd(model) * error.billable_units
                 if isinstance(error, RelightFailed) and error.billable_units is not None:
