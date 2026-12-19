@@ -159,6 +159,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "measure_person_in_picture": "gpt-6.2-sol",
     # A drawn picture's product patch redrawn, enlarged, after a product flag (ADR 0032).
     "redraw_product_patch": "gpt-image-2.6-sunburst",
+    "fix_part_whole": "gpt-image-2.6-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).
@@ -395,3 +396,34 @@ def edit_size(width: int, height: int) -> str:
         return steps * EDIT_SIDE_STEP
 
     return f"{side(wide)}x{side(high)}"
+
+
+# Small edits still need the provider's minimum pixel count.
+_EDIT_LEAST_PIXELS = 655_360
+
+
+def nearest_standard_edit_size(width: int, height: int) -> str:
+    """Request the original pixel dimensions within the standard edit limits.
+
+    For an unusual original, minimize the squared distance from its width and height among
+    supported sizes. The caller can resize the result back to the original frame.
+    """
+
+    def supported(wide: int, high: int) -> bool:
+        return wide * high >= _EDIT_LEAST_PIXELS and max(wide, high) <= EDIT_MOST_RATIO * min(
+            wide, high
+        )
+
+    if (
+        max(width, height) <= EDIT_LONGEST_SIDE
+        and width % EDIT_SIDE_STEP == height % EDIT_SIDE_STEP == 0
+        and supported(width, height)
+    ):
+        return f"{width}x{height}"
+
+    sides = range(EDIT_SIDE_STEP, EDIT_LONGEST_SIDE + 1, EDIT_SIDE_STEP)
+    wide, high = min(
+        ((wide, high) for wide in sides for high in sides if supported(wide, high)),
+        key=lambda size: (size[0] - width) ** 2 + (size[1] - height) ** 2,
+    )
+    return f"{wide}x{high}"
