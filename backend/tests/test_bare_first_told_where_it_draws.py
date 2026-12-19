@@ -218,7 +218,10 @@ def test_a_pasted_picture_failed_on_physics_includes_the_bare_first_fact(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     in_chat(producer, fake_model, product_page_url, plain_photo())
-    unlike(fake_model, physics=False)
+    fake_model.answer_unscripted(
+        "check_scene_picture",
+        lambda _: {**PICTURE_PASSES, "physics": {"passes": False, "says": "It floats."}},
+    )
 
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
@@ -230,7 +233,7 @@ def test_a_pasted_picture_that_passed_has_no_fact(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     in_chat(producer, fake_model, product_page_url, plain_photo())
-    unlike(fake_model)
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
