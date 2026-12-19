@@ -225,6 +225,7 @@ REAL_PHOTO_DETAIL_FELL_BACK = _developer("real_photo_detail_fell_back")
 # A small shop photo couldn't be enlarged by the sharpening model (jobs/sharpen.py), so the
 # pinned zoom's close frame was cut from its own pixels and may be soft.
 CLOSE_FRAME_NOT_SHARPENED = _developer("close_frame_not_sharpened")
+PUSH_IN_WITHOUT_CLOSE_FRAME = _developer("push_in_without_close_frame", failure=False)
 STARTING_PICTURE_LOGO = _developer("starting_picture_logo")
 PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept", product_wide=True)
 # A product photo the producer couldn't be shown once the page was read (#769): it plans

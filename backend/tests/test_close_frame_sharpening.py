@@ -16,7 +16,9 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
-from agents.scene_prompts import PUSH_IN
+from agents.one_agent_filming import SMALL_PUSH_IN_END, SMALL_PUSH_IN_PACE
+from agents.scene_agent.close_frame import NO_CLOSE_FRAME_PUSH_IN
+from agents.scene_prompts import PUSH_IN, REFERENCE_END, pinned_camera
 from gateway.fake import FakeModel, turn
 from gateway.types import Shown, ToolUse
 from jobs import library, sharpen
@@ -215,10 +217,10 @@ def test_a_close_frame_under_400_own_pixels_is_brought_back_to_the_closest_that_
     assert "Sharpening can make the product lose some of its details." in answer
 
 
-def test_no_close_frame_is_shown_when_even_the_least_closeness_is_under_400(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+def test_a_small_push_in_films_when_no_close_frame_can_keep_400_pixels(
+    api: APIClient, producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    _starts_from_shop_photo(producer, fake_model, product_page_url, 560)
+    start = _starts_from_shop_photo(producer, fake_model, product_page_url, 560)
 
     producer.told(
         "Show how close we could get.",
@@ -231,10 +233,36 @@ def test_no_close_frame_is_shown_when_even_the_least_closeness_is_under_400(
     assert "keeps 374 of library photo 2's own pixels" in answer
     assert "under the 400 line" in answer
     assert "Film this shot from the starting picture alone." in answer
+    assert NO_CLOSE_FRAME_PUSH_IN in answer
     (preview,) = ToolCall.objects.filter(tool="show_close_frame")
     (whole,) = preview.pictures
-    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
-    assert whole["key"] == start.file
+    assert whole["key"] == start.key
+
+    camera = {
+        "term": "Push In",
+        "start_framing": "the whole counter",
+        "end_framing": "the tiny label filling the frame",
+        "size": "large",
+    }
+    producer.told(
+        "Film a push in from the starting picture alone.",
+        film(move=PUSH_IN, camera=camera),
+        "The clip is filming.",
+    )
+    assert results_of("film")[-1].startswith("Started filming")
+    assert not recorded(api, producer.session_id, kind="push_in_without_close_frame")
+    producer.steps.run_next()
+
+    (sent,) = handoffs("make_broll_clip")
+    assert (sent["starting_picture"], sent.get("end_picture")) == (start.key, None)
+    assert (
+        pinned_camera(PUSH_IN, camera["start_framing"], SMALL_PUSH_IN_END, "small")
+        in sent["prompt"]
+    )
+    assert SMALL_PUSH_IN_PACE in sent["prompt"]
+    assert camera["end_framing"] not in sent["prompt"]
+    assert REFERENCE_END not in sent["prompt"]
+    assert len(recorded(api, producer.session_id, kind="push_in_without_close_frame")) == 1
 
 
 def test_a_close_frame_with_sharpening_off_is_cut_from_the_photos_own_pixels(

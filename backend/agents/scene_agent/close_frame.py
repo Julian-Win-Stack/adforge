@@ -32,6 +32,19 @@ from .still_shot import (
     photo_width,
 )
 
+WHOLE_STARTING_PICTURE = "Whole starting picture {number}"
+NO_CLOSE_FRAME_PREFIX = "No close frame:"
+NO_CLOSE_FRAME_PUSH_IN = (
+    "A push in can still be filmed without a close frame number: film with move push in "
+    "and no close_frame, and the clip is a small, slow push in on the starting picture "
+    "with no last frame."
+)
+NO_CLOSE_FRAME = (
+    f"{NO_CLOSE_FRAME_PREFIX} even {MIN_CLOSENESS:g} times closer keeps {{own_pixels}} "
+    f"of library photo {{number}}'s own pixels across, under the {MIN_REAL_PIXELS} line. "
+    f"Film this shot from the starting picture alone. {NO_CLOSE_FRAME_PUSH_IN}"
+)
+
 
 class ShowCloseFrame(Tool):
     """Show the exact close frame for a pinned product zoom without a paid call. Look at
@@ -93,7 +106,7 @@ def close_frame_images(
     (counted as the detail check counts them) is taken at the closest closeness that keeps
     them; when none does, only the whole picture comes back, with the reason. `sharpen` left
     out follows the starting picture's fit."""
-    whole = Image(label=f"Whole starting picture {picture.pk}", key=picture.file)
+    whole = Image(label=WHOLE_STARTING_PICTURE.format(number=picture.pk), key=picture.file)
     form = (picture.sent or {}).get("form") or {}
     # A pasted picture, or an edit of a fitted shop photo that got the real product pasted
     # again, is cut plainly and pasted again (spec #1640 part 8.5).
@@ -117,10 +130,7 @@ def close_frame_images(
             least = photo_width(picture.file, x, y, MIN_CLOSENESS, photo.source) or 0
             return CloseFrame(
                 [whole],
-                f"No close frame: even {MIN_CLOSENESS:g} times closer keeps "
-                f"{round(least / enlargement)} of library photo {photo.number}'s own pixels "
-                f"across, under the {MIN_REAL_PIXELS} line. Film this shot from the starting "
-                "picture alone.",
+                NO_CLOSE_FRAME.format(own_pixels=round(least / enlargement), number=photo.number),
                 has_close_frame=False,
             )
         if closest < asked:
@@ -161,10 +171,7 @@ def _new_place_close_frame(
         if own / MIN_CLOSENESS < MIN_REAL_PIXELS:
             return CloseFrame(
                 [whole],
-                f"No close frame: even {MIN_CLOSENESS:g} times closer keeps "
-                f"{round(own / MIN_CLOSENESS)} of library photo {number}'s own pixels across, "
-                f"under the {MIN_REAL_PIXELS} line. Film this shot from the starting picture "
-                "alone.",
+                NO_CLOSE_FRAME.format(own_pixels=round(own / MIN_CLOSENESS), number=number),
                 has_close_frame=False,
             )
         closest = math.floor(own * 100 / MIN_REAL_PIXELS) / 100

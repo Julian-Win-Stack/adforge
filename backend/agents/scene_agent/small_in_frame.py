@@ -12,7 +12,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from agents.scene_prompts import PUSH_IN, ClipMove
+from agents.scene_prompts import PULL_BACK, ClipMove
 from chat.models import Message
 from jobs import notices, product_edges, product_guides
 from jobs.models import Job
@@ -96,10 +96,10 @@ def of_tiny(job: Job, ruling: dict[str, object] | None) -> Small | None:
     return small if job_is_tiny(job) else None
 
 
-def pinned(move: ClipMove, has_end_picture: bool) -> bool:
+def pinned(move: ClipMove, has_last_frame: bool) -> bool:
     """Whether the clip ends on a close picture: an end picture, or a push in to a close frame.
     A pull back ends on the wide starting picture, so it is not pinned here."""
-    return has_end_picture or move == PUSH_IN
+    return has_last_frame and move != PULL_BACK
 
 
 def holds_real_product(ruling: Mapping[str, object] | None) -> bool:

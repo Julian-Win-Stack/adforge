@@ -19,6 +19,7 @@ from agents import tasks
 from agents.models import ToolCall
 from agents.one_agent_pictures import UseShopPhoto
 from agents.scene_agent import draw_starting_picture, new_place_photo
+from agents.scene_agent.close_frame import NO_CLOSE_FRAME_PUSH_IN
 from agents.scene_prompts import PUSH_IN
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
@@ -541,6 +542,7 @@ def test_no_new_place_close_frame_when_even_the_least_closeness_is_under_400(
     assert "No close frame" in answer
     assert "keeps 373 of library photo 2's own pixels" in answer
     assert "Film this shot from the starting picture alone." in answer
+    assert NO_CLOSE_FRAME_PUSH_IN in answer
 
 
 def test_use_shop_photo_tells_the_catalogue_page_fact_and_the_one_view() -> None:
