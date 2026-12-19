@@ -74,6 +74,7 @@ from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
 from .replan_go import awaiting_replan_go
+from .scene_agent import zoom_after_draw
 from .scene_agent.draw_starting_picture import DrawRequestInterrupted
 from .scene_agent.keep_clip import restore_edits
 
@@ -861,6 +862,7 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                             customer_face.SWAP_PURPOSE,
                             photo_polish.PURPOSE,
                             photo_polish.SIDE_PURPOSE,
+                            *zoom_after_draw.PICTURE_PURPOSES,
                         )
                     )
                     .exists()

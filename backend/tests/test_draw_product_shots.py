@@ -29,7 +29,7 @@ from gateway.fake import FakeModel, turn
 from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, StepFinished
-from jobs import frame_words, notices, on_screen_check, product_edges, real_pictures
+from jobs import frame_words, notices, on_screen_check, product_edges, product_look, real_pictures
 from jobs.library import (
     FrameWords,
     LookFrame,
@@ -57,6 +57,7 @@ from .conftest import (
     HeldSteps,
     WorkerStopped,
     handoffs,
+    picture,
     recorded,
     results_of,
 )
@@ -222,6 +223,11 @@ def touched(*on: str) -> tuple[str, dict[str, Any]]:
 
 @pytest.mark.usefixtures("six_scenes")
 def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) -> None:
+    small = {"box": {"left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}}
+    fake_model.respond(product_look.BOX_PURPOSE, small, small)
+    fake_model.draws(product_shots.SHOT_PURPOSE, lambda _: picture(1152, 2048, (30, 50, 70)))
+    zoomed = picture(1152, 2048, (80, 100, 120))
+    fake_model.draws("zoom_small_put_back", lambda _: zoomed)
     Scene.objects.filter(number=1).update(photo_this_way="1")
     arguments = shots(1)[1]
     arguments["shots"] = [shot(1, photo_this_way=None, on_product=HAND)]
@@ -231,6 +237,14 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
     (draw,) = handoffs(product_shots.SHOT_PURPOSE)
     checked = ModelCall.objects.get(purpose="check_scene_picture")
     photo = LibraryItem.objects.get(number=1).file
+    [zoom] = handoffs("zoom_small_product")
+    [put_back] = handoffs("zoom_small_put_back")
+    made = starting_pictures()[1]
+    assert zoom["pictures"][1:] == [photo]
+    assert len(put_back["pictures"]) == 2
+    assert checked.images[0]["key"] == made.file
+    assert file_store.read(made.file) == zoomed
+    assert form(made)["small_zoom"]["kept"] is True
     assert draw["pictures"] == [photo]
     assert [image["key"] for image in checked.images][1:] == [photo]
     assert draw["prompt"].splitlines()[0] == product_shots.ONE_PHOTO_LINE
@@ -572,6 +586,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert form(first)["how"] == "drawn_around"
     assert form(first)["real_photo"] == 2
     assert form(first)["by_default"] is True
+    assert "small_zoom" not in form(first)
     [widened] = handoffs("draw_around_real_photo")
     assert shot(1)["description"] in widened["prompt"]
     assert PEOPLE in widened["prompt"]

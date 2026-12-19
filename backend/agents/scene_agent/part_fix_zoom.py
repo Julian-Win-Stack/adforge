@@ -124,11 +124,37 @@ def draw(
     if size_first:
         zoom_prompt = _size_first(zoom_prompt, ZOOM_SIZE)
         back_prompt = _size_first(back_prompt, PUT_BACK_SIZE)
+    return draw_pair(
+        job,
+        sources,
+        photo=photo,
+        prompts=(zoom_prompt, back_prompt),
+        purposes=(ZOOM_PURPOSE, PUT_BACK_PURPOSE),
+        picture_size=picture_size,
+        scene=scene,
+        record=record,
+    )
+
+
+def draw_pair(
+    job: Job,
+    sources: Sources,
+    *,
+    photo: str,
+    prompts: tuple[str, str],
+    purposes: tuple[str, str],
+    picture_size: str,
+    scene: int | None,
+    record: dict[str, Any],
+) -> str:
+    """Run the crop edit and put-back with the same provider policy for both uses."""
+    zoom_prompt, back_prompt = prompts
+    zoom_purpose, back_purpose = purposes
     steps: dict[str, Any] = {}
     record["steps"] = steps
     corrected = _send(
         job,
-        ZOOM_PURPOSE,
+        zoom_purpose,
         zoom_prompt,
         [sources.crop, photo],
         size=f"{PATCH_SIDE}x{PATCH_SIDE}",
@@ -138,7 +164,7 @@ def draw(
     )
     return _send(
         job,
-        PUT_BACK_PURPOSE,
+        back_purpose,
         back_prompt,
         [sources.outlined, corrected],
         size=picture_size,

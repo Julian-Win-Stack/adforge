@@ -463,3 +463,19 @@ def test_a_redo_prints_why_its_exact_source_is_unavailable() -> None:
     assert SAVED_SHOT_PHOTO_CHANGED == (
         "The saved shot was drawn from an earlier file for this library photo."
     )
+
+
+def test_the_small_product_zoom_matches_the_agreed_text() -> None:
+    from agents.scene_agent.zoom_after_draw import SMALL_WORDS
+
+    assert SMALL_WORDS == (
+        "Picture 1 is a close-up cut from a larger photo. Picture 2 is a real photo of "
+        "the product, seen from the same side.\n"
+        "Redraw the product in picture 1 so it is exactly the product of picture 2: every part, "
+        "mark, zip, strip and piece of lettering, each at its own place on the product, with the "
+        "same shape and proportions. Draw no part, mark or word that picture 2 does not show.\n"
+        "Keep the product where it is in picture 1, at the same size, worn or held or standing "
+        "the same way, in the same pose. Copy only the product from picture 2, not the people, "
+        "loose items or room around it.\n"
+        "Everything else in picture 1 stays exactly as it is."
+    )
