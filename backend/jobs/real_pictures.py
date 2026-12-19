@@ -32,6 +32,11 @@ PLAN_GUIDANCE_VERSION = 2
 IN_USE = "In use"
 PRODUCT_ALONE = "Product alone"
 SHOWS_SHOP_PERSON = "Shows the shop's own person."
+SHOP_PERSON_WHY = "it shows the shop's own person and this ad has its own cast"
+SHOP_PERSON_SHOT = (
+    "real picture {number} shows the product this way, but {why}. "
+    "draw_product_shots draws from it so the picture shows the ad's person."
+)
 SHOP_PERSON_PLAN_FACT = (
     'A real picture marked "Shows the shop\'s own person" holds whoever the shop photographed. '
     "Kept as a shot (use_shop_photo, or a plan photo that code keeps) it shows that person, "
@@ -232,6 +237,16 @@ def customer_face_why(scene: Scene, item: LibraryEntry, person: str | None) -> s
     return ""
 
 
+def shop_person_why(job: Job, item: LibraryEntry) -> str:
+    """Whether keeping the shop's person would clash with the ad's existing cast."""
+    if item.person != "body" or customer_face.must_replace(job, item):
+        return ""
+    members = cast.members(job)
+    if members and all(member.worn_photo != item.number for member in members):
+        return SHOP_PERSON_WHY
+    return ""
+
+
 def whole_pictures(scene: Scene, *, exclude: int) -> str:
     excluded = scene_references.excluded(scene) | {exclude}
     numbers = [
@@ -288,6 +303,8 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
             if not people or all(customer_face_why(scene, item, name) for name in people):
                 why = customer_face_why(scene, item, None)
                 return _unavailable_plan_line(number, why), False
+        if why := shop_person_why(scene.job, item):
+            return SHOP_PERSON_SHOT.format(number=number, why=why), False
         return KEEP_SHOT.format(number=number), False
     if (number := photo_number(scene.photo_showing_shot)) is not None:
         from agents.one_agent_note import is_people_shot

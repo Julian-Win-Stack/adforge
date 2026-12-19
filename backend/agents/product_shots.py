@@ -34,6 +34,7 @@ from jobs import (
     owner_parts,
     product_guides,
     product_look,
+    real_pictures,
     scene_references,
     step_lines,
 )
@@ -141,6 +142,13 @@ ONE_PHOTO_MATCH = (
 )
 ONE_PHOTO_DESCRIPTION = "Draw one new photo: {description}"
 PEOPLE_PLACE_LIGHT = "People, place and light: {words}"
+PRODUCT_SHOT_AROUND_FACT = (
+    "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
+    "code keeps that picture and draws the scene around it. If it shows the shop's own person "
+    "and this ad has its own cast, code draws from that photo with the ad's person instead, "
+    "unless the photo is the one a cast member was made from. To draw a keepable shot new "
+    "instead, change the scene's plan first (edit_scene)."
+)
 SAME_PICTURE_REASON_HELP = (
     "Only when you draw for an owner's change starting from the same photo this scene's "
     "picture was already drawn from: why will the same picture give a different result? "
@@ -221,7 +229,7 @@ TOLD = (
     "Write where the product is, how it is held or worn and how big it is in the frame, and "
     "leave what it looks like to the photo: a look written in words gives the picture model a "
     "second description to choose from. "
-    f"{one_agent_scenes.AROUND_TOOL_FACT}"
+    f"{PRODUCT_SHOT_AROUND_FACT}"
 )
 STARTED = (
     "Started scenes {scenes}. Each drawn starting picture uses one shop photo, is checked "
@@ -365,8 +373,12 @@ class DrawProductShots(AdTool):
                 ):
                     around_photos[each.scene] = planned
                     person = one_agent_scenes.around_person(locked, cast_names.get(each.scene, []))
-                    keep, _ = one_agent_scenes.around_picture(
-                        locked, planned, person, saved_only=flags >= product_flags.SECOND_FLAG
+                    keep, why = one_agent_scenes.around_picture(
+                        locked,
+                        planned,
+                        person,
+                        saved_only=flags >= product_flags.SECOND_FLAG,
+                        match_cast=True,
                     )
                     if keep is not None:
                         start_photos[each.scene] = planned
@@ -375,6 +387,8 @@ class DrawProductShots(AdTool):
                                 one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
                             )
                         continue
+                    if why == real_pictures.SHOP_PERSON_WHY:
+                        override = planned
                 product_flags.refuse_another_drawing(call, locked, flags)
                 one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
                 number = _resolve_one_photo(locked, override, planned, originals, changes)
@@ -526,7 +540,11 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
             person = one_agent_scenes.around_person(scene, named)
             flags = product_flags.drawing_limit(scene)
             keep, _ = one_agent_scenes.around_picture(
-                scene, self.around_photo, person, saved_only=flags >= product_flags.SECOND_FLAG
+                scene,
+                self.around_photo,
+                person,
+                saved_only=flags >= product_flags.SECOND_FLAG,
+                match_cast=True,
             )
             if keep is None:
                 product_flags.refuse_another_drawing(call, scene, flags)
@@ -659,7 +677,9 @@ def _start_photo_problem(scene: Scene, number: int, photo: LibraryEntry | None) 
     return ""
 
 
-def _starting_photo(scene: Scene, number: int | None) -> tuple[SelectedPhoto | None, str]:
+def _starting_photo(
+    scene: Scene, number: int | None, *, clean: bool = False
+) -> tuple[SelectedPhoto | None, str]:
     if number is None:
         return None, ""
     photo = next(
@@ -668,8 +688,14 @@ def _starting_photo(scene: Scene, number: int | None) -> tuple[SelectedPhoto | N
     if why := _start_photo_problem(scene, number, photo):
         return None, why
     assert photo is not None
+    file = photo.file
+    if clean:
+        try:
+            file = frame_words.ready_file(scene.job, photo, None)
+        except frame_words.WordsRemain as error:
+            return None, str(error)
     return SelectedPhoto(
-        file=photo.file, line=ONE_PHOTO_LINE, library_number=number, original_file=photo.file
+        file=file, line=ONE_PHOTO_LINE, library_number=number, original_file=photo.file
     ), ""
 
 
@@ -782,7 +808,7 @@ def _draw_one_photo(
         if number is None:
             originals = {item.number: item for item in library_items.originals(scene.job)}
             number = _resolve_one_photo(scene, None, tool.around_photo, originals, [])
-        selected, reason = _starting_photo(scene, number)
+        selected, reason = _starting_photo(scene, number, clean=True)
         if selected is None:
             raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
         source = selected
@@ -965,7 +991,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
             if part.strip()
         )
         made = one_agent_scenes.draw_around_by_default(
-            step, tool.around_photo, words, named, ignored
+            step, tool.around_photo, words, named, ignored, match_cast=True
         )
         if isinstance(made, ProducedItem):
             return made

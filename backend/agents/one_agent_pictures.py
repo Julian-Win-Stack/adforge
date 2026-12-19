@@ -69,6 +69,11 @@ AROUND_BLANK = (
     "Write in around what the picture becomes when widened: the rest of the person or thing "
     "it cuts off and the place around it. Nothing was charged."
 )
+SHOP_PERSON_KEPT = (
+    "Library picture {number} shows the shop's own person, who is not this ad's cast. It was "
+    "kept as asked. To show the ad's person instead, draw the shot from this same picture: "
+    "draw_product_shots with photo_this_way {number}."
+)
 CUSTOMER_FACE = (
     "Library picture {number} is a customer's and shows their face, so it can't be kept as it "
     "is. draw_around with person redraws the face as a cast member."
@@ -336,6 +341,15 @@ class UseShopPhoto(AdTool, PhotoFit):
                         number=library_photo.number, why=pose_reason.rstrip(".")
                     )
                 )
+        shop_person = ""
+        if (
+            kept
+            and not self.real_product_in_scene
+            and self.method in ("crop", "extend", "draw_around")
+            and real_pictures.shop_person_why(scene.job, library_photo)
+        ):
+            shop_person = SHOP_PERSON_KEPT.format(number=self.library_item)
+            changes.append(shop_person)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
@@ -350,6 +364,14 @@ class UseShopPhoto(AdTool, PhotoFit):
                     polish_required=polish_required,
                 )
                 note_failed_start(scene, library_photo, check_missing=not kept)
+                if shop_person:
+                    notices.post_notice(
+                        scene.job,
+                        notices.SHOP_PERSON_KEPT,
+                        shop_person,
+                        Message.Level.INFO,
+                        scene=scene.number,
+                    )
                 return answer
         except PhotoFitRefused as refusal:
             refusal.record()

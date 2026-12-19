@@ -13,6 +13,7 @@ from adforge import file_store
 from agents import one_agent_scenes, product_shots, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
+from agents.one_agent_pictures import SHOP_PERSON_KEPT, UseShopPhoto
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
@@ -25,8 +26,17 @@ from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import StepFinished
-from jobs import notices, on_screen_check, product_edges
-from jobs.library import LookFrame, OwnerPhoto, PagePhoto, PictureLabel, Side, add_to_library
+from jobs import notices, on_screen_check, product_edges, real_pictures
+from jobs.library import (
+    FrameWords,
+    LookFrame,
+    OwnerPhoto,
+    PagePhoto,
+    PictureLabel,
+    Side,
+    WordBlock,
+    add_to_library,
+)
 from jobs.models import (
     Job,
     LibraryItem,
@@ -228,6 +238,88 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
     ]
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert form(starting_pictures()[1])["start_from"] == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast(
+    fake_model: FakeModel, steps: HeldSteps
+) -> None:
+    scene = Scene.objects.get(number=1)
+    job = scene.job
+    job.cast = [{"name": "Mia", "looks": "Short dark hair.", "gender": "woman", "voice": ""}]
+    job.save(update_fields=["cast"])
+    scene.people = ["Mia"]
+    scene.photo_this_way = "2"
+    scene.save(update_fields=["people", "photo_this_way"])
+    portrait = file_store.save("cast-mia.png", MUG_SIDE)
+    job.produced.create(kind=ProducedItem.Kind.PORTRAIT, cast_name="Mia", file=portrait)
+    cleaned = file_store.save("shop-photo-without-caption.png", MUG_SIDE)
+    words = FrameWords(
+        blocks=[WordBlock(left=10, top=90, right=70, bottom=98, on_product=False)], erased=cleaned
+    )
+    LibraryItem.objects.filter(number=2).update(person="body", words=words.model_dump(mode="json"))
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+
+    # Even a different photo in the tool call leaves the planned shop person's photo as the source.
+    start_shots(shots(shots=[shot(1, photo_this_way=1)])[1])
+    steps.run_held()
+
+    assert not handoffs("draw_around_real_photo")
+    (draw,) = handoffs(product_shots.SHOT_PURPOSE)
+    assert draw["pictures"] == [cleaned, portrait]
+    checked = ModelCall.objects.get(purpose="check_scene_picture")
+    assert [image["key"] for image in checked.images][1:] == [cleaned]
+    picture = starting_pictures()[1]
+    assert form(picture)["start_from"] == 2
+    assert any(
+        real_pictures.SHOP_PERSON_WHY in line for line in sent_record(picture)["code_changes"]
+    )
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize(
+    ("person", "cast_members", "worn", "customer", "kept"),
+    [
+        ("body", False, False, False, True),
+        ("body", True, True, False, True),
+        ("hands only", True, False, False, True),
+        ("none", True, False, False, True),
+        ("", True, False, False, True),
+        ("body", True, False, True, False),
+    ],
+)
+def test_matching_the_cast_preserves_keepable_photos_and_customer_face_handling(
+    fake_model: FakeModel, person: str, cast_members: bool, worn: bool, customer: bool, kept: bool
+) -> None:
+    scene = Scene.objects.get(number=1)
+    row = scene.job.product.library.get(number=2)
+    row.person = person
+    if customer:
+        row.source = LookFrame(video=1, second=1, customer=True).model_dump()
+    row.save(update_fields=["person", "source"])
+    if cast_members:
+        scene.job.cast = [
+            {
+                "name": "Mia",
+                "looks": "Dark hair.",
+                "gender": "woman",
+                "voice": "",
+                "worn_photo": 2 if worn else None,
+            }
+        ]
+        scene.job.save(update_fields=["cast"])
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+
+    item, why = one_agent_scenes.around_picture(scene, 2, None, polish=False, match_cast=True)
+
+    assert (item is not None) is kept
+    assert why == (
+        "a customer's face, and no cast member with a portrait to give it" if customer else ""
+    )
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -925,3 +1017,47 @@ def test_the_shots_tool_tells_how_shots_stay_matched_and_asks_why_a_named_photo_
     for model in ("Shot", "Redo"):
         because = schema[model]["properties"]["drawn_because"]["description"]
         assert because == one_agent_scenes.DRAWN_BECAUSE_BOX
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize(
+    ("method", "cast_members"),
+    [("crop", True), ("extend", True), ("draw_around", True), ("crop", False)],
+)
+def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+    method: str,
+    cast_members: bool,
+) -> None:
+    job = Job.objects.get()
+    job.product.library.filter(number=2).update(person="body", alone="no", on_screen="yes")
+    if cast_members:
+        job.cast = [{"name": "Mia", "looks": "Dark hair.", "gender": "woman", "voice": ""}]
+        job.save(update_fields=["cast"])
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+    args = {"scene": 1, "library_item": 2, "method": method}
+    if method == "draw_around":
+        args["around"] = PEOPLE
+    call = ToolCall.objects.create(
+        session=job.session,
+        job=job,
+        agent="producer",
+        tool=UseShopPhoto.name,
+        call_id="keep-shop-person",
+        arguments=args,
+    )
+
+    answer = UseShopPhoto.model_validate(args).run(call)
+
+    assert isinstance(answer, str) and answer.startswith("Started fitting")
+    assert len(steps.held) == 1
+    advice = SHOP_PERSON_KEPT.format(number=2)
+    assert (advice in answer) is cast_members
+    assert recorded(api, session_id, kind=notices.SHOP_PERSON_KEPT.name) == (
+        [("info", advice)] if cast_members else []
+    )

@@ -87,8 +87,10 @@ def test_what_the_producer_is_told_reads_as_approved() -> None:
         "leave what it looks like to the photo: a look written in words gives the picture model a "
         "second description to choose from. "
         "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
-        "code keeps that picture and draws the scene around it. To draw the shot new instead, "
-        "change the scene's plan first (edit_scene)."
+        "code keeps that picture and draws the scene around it. If it shows the shop's own person "
+        "and this ad has its own cast, code draws from that photo with the ad's person instead, "
+        "unless the photo is the one a cast member was made from. To draw a keepable shot new "
+        "instead, change the scene's plan first (edit_scene)."
     )
     assert product_shots.STARTED.format(scenes="1, 2") == (
         "Started scenes 1, 2. Each drawn starting picture uses one shop photo, is checked "
