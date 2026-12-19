@@ -34,6 +34,7 @@ def _keep(
     kind: str = "side",
     alone: str = "yes",
     option: str = "",
+    side: str = "front",
     label: str | None = None,
 ) -> LibraryItem:
     return job.product.library.create(
@@ -41,7 +42,7 @@ def _keep(
         file=file,
         source=(source or PagePhoto(photo=number)).model_dump(),
         kind=kind,
-        side="front",
+        side=side,
         colour="green",
         alone=alone,
         option=option,
@@ -79,19 +80,20 @@ def test_a_list_line_gives_detail_and_origin_when_known(job: Job, fake_model: Fa
     bad = file_store.save("unreadable.png", b"an unreadable image")
     page_source = PagePhoto(photo=5)
     owner_source = OwnerPhoto(original=small)
-    _keep(job, 1, file=full, alone="no", source=page_source)
-    _keep(job, 2, file=small, source=owner_source)
-    _keep(job, 3, file=bad)
+    _keep(job, 1, file=full, alone="no", source=page_source, side="back")
+    _keep(job, 2, file=small, source=owner_source, side="none")
+    _keep(job, 3, file=bad, side="")
 
     heading, in_use, alone, unmeasured, _fact = list_for(job).splitlines()
     assert heading == LIST_HEADING
-    assert in_use.startswith(f"1. {IN_USE}.")
-    assert all(part in in_use for part in ("Photo 1.", "green", came_from(page_source)))
+    assert in_use.startswith(f"1. {IN_USE}. Photo 1. Side back. Colour green.")
+    assert came_from(page_source) in in_use
     assert f"400 {REAL_PIXEL_WIDTH}" in in_use
-    assert alone.startswith(f"2. {PRODUCT_ALONE}.")
-    assert all(part in alone for part in ("Photo 2.", "green", came_from(owner_source)))
+    assert alone.startswith(f"2. {PRODUCT_ALONE}. Photo 2. Colour green.")
+    assert came_from(owner_source) in alone
     assert UNDER_DETAIL_LINE.format(minimum=400) in alone
-    assert all(part in unmeasured for part in ("Photo 3.", "green", came_from(PagePhoto(photo=3))))
+    assert unmeasured.startswith(f"3. {PRODUCT_ALONE}. Photo 3. Colour green.")
+    assert came_from(PagePhoto(photo=3)) in unmeasured
     assert REAL_PIXEL_WIDTH not in unmeasured
     assert UNDER_DETAIL_LINE.format(minimum=400) not in unmeasured
 
@@ -170,6 +172,7 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
     from agents import plan_card
     from jobs.picture_rules import (
         LAST_RESORT_FACT,
+        ONE_PHOTO_PLAN_FACT,
         PEOPLE_BEFORE_PLAN,
         REAL_PICTURE_FACTS,
         REAL_PICTURE_ORDER,
@@ -188,6 +191,7 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
     expected = [
         before_plan,
         *list_for(job).splitlines(),
+        ONE_PHOTO_PLAN_FACT,
         REAL_PICTURE_ORDER,
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,

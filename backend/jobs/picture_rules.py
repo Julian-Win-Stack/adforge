@@ -45,6 +45,22 @@ PASTE_FITS = (
     "a product that is used, bent, worn as cloth or held in a closed hand: the photo does not "
     "hold that pose, so the model draws it."
 )
+
+ONE_PHOTO_FACT = (
+    "The picture model copies the product from the one photo it is given and mixes photos "
+    "when given several, so every product shot it draws is drawn from ONE real shop photo, "
+    "and only that product photo is sent. It can change the person, the pose, the place and "
+    "the distance, but it draws only what that photo shows of the product: a side the photo "
+    "does not show gets made up. A graphic with printed words gets its words copied."
+)
+ONE_PHOTO_PLAN_FACT = (
+    f"{ONE_PHOTO_FACT} So plan each product shot around one real picture's side: the shot's "
+    "camera sees the product from a side a picture above shows (its Side), in the same state "
+    "(worn, held, standing, lying), and that picture's number goes in the shot's photo_this_way. "
+    "Pick the picture that shows the most of what the shot's camera will see. When no picture "
+    "shows the side a shot needs, turning the camera or changing the action to a side a picture "
+    "shows keeps the product right."
+)
 REAL_PICTURE_ORDER = (
     "The picture model copies what a picture shows and guesses what no picture shows. A real "
     "picture (a shop photo, a photo the owner sent, a frame of a video on the shop's page, a "

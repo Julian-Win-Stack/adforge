@@ -14,7 +14,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
-from jobs import product_look, product_options
+from jobs import picture_rules, product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
 from jobs.picture_rules import (
@@ -23,6 +23,7 @@ from jobs.picture_rules import (
     REAL_PICTURE_FACTS,
     REAL_PICTURE_ORDER,
 )
+from jobs.product_edges import LIST_FACT
 from jobs.real_pictures import LIST_HEADING
 
 from .conftest import (
@@ -1524,10 +1525,11 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert separator and plan_card.BEFORE_PLAN in before_plan
     listing, separator, after_list = guidance.partition(REAL_PICTURE_ORDER)
     assert separator
+    assert listing.endswith(f"{LIST_FACT}\n{picture_rules.ONE_PHOTO_PLAN_FACT}\n")
     assert after_list.startswith(
         f"\n{REAL_PICTURE_FACTS}\n{LAST_RESORT_FACT}\n{plan_card.CLOSEST_PHOTO_SHOT}"
     )
-    assert "The jade pendant from the front." in listing
+    assert "The jade pendant from the front. Side front." in listing
     assert "Both pendants side by side." in listing
     assert "rose quartz" not in listing
     # The planner's and scene agents' list, the senders' originals, the side picker's photos
