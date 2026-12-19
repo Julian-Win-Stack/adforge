@@ -47,6 +47,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # A photo the picker never saw gets the picker's fixed fields from the same model, as the
     # picker gives them for the photos it picks (spec #210 point 1).
     "label_photo": "gpt-6.2-sol",
+    "label_photo_person": "gpt-6.2-sol",
     "cut_graphic": "gpt-6.2-sol",
     # The look line (jobs.product_look): the measuring photo and its box, then the writer, on
     # the labelling call's vision model.

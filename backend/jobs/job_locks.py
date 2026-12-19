@@ -46,6 +46,8 @@ POLISH_MEASURE_LOCK = 26
 PRODUCT_EDGES_LOCK = 27
 # One reference-photo pick for a drawn product's wrong part and the owner's attachments.
 PART_PHOTO_PICK_LOCK = 28
+# The answer about who appears in a library photo shared by several ads.
+PHOTO_PERSON_LOCK = 29
 
 
 @contextmanager

@@ -192,7 +192,7 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
     assert "The front of the mug." in photo
     expected = [
         before_plan,
-        *list_for(job).splitlines(),
+        *list_for(job, saved_only=True).splitlines(),
         ONE_PHOTO_PLAN_FACT,
         REAL_PICTURE_ORDER,
         REAL_PICTURE_FACTS,

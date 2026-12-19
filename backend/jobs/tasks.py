@@ -287,8 +287,8 @@ def _queue_real_pictures(job_id: str) -> None:
             notices.post_notice(
                 job,
                 notices.REAL_PICTURES_NOT_PREPARED,
-                f"The real-picture checks were not queued ({error}). The owner's plan card "
-                "answer makes them before it is saved instead.",
+                f"The real-picture checks were not queued ({error}). Until the checks run, "
+                "the plan uses the photo details already saved.",
                 Message.Level.PROBLEM,
             )
 
@@ -299,4 +299,4 @@ def prepare_real_pictures(job_id: str) -> None:
     if job is not None:
         # Charged to the ad, never to whatever step queued it.
         with gateway.charged_to(None):
-            real_pictures.prepare(job)
+            real_pictures.prepare(job, mark_people=True)

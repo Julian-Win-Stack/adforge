@@ -125,7 +125,7 @@ def pixels_across(box: product_look.Box, measured: photo_quality.PhotoMeasure) -
     return round(max(width, height) / measured.enlargement, 6)
 
 
-def product_pixels(job: Job, item: LibraryEntry) -> float | None:
+def product_pixels(job: Job, item: LibraryEntry, *, prepared_only: bool = False) -> float | None:
     """Measure across ads once per failed photo. Zero means the finder saw no product."""
     if not failed(item):
         return None
@@ -137,7 +137,7 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
         return None
     # A caller holding a fit or plan transaction can read the receipt. Only an
     # autocommit caller can publish a reservation before releasing the shared lock.
-    durable = connection.get_autocommit()
+    durable = not prepared_only and connection.get_autocommit()
     reserved = one_at_a_time(POLISH_MEASURE_LOCK, f"{job.product_id}:{item.file}")
     try:
         with reserved if durable else nullcontext():
@@ -178,8 +178,8 @@ def product_pixels(job: Job, item: LibraryEntry) -> float | None:
     return 0.0 if box is None else pixels_across(box, measured)
 
 
-def too_few(job: Job, item: LibraryEntry) -> float | None:
-    pixels = product_pixels(job, item)
+def too_few(job: Job, item: LibraryEntry, *, prepared_only: bool = False) -> float | None:
+    pixels = product_pixels(job, item, prepared_only=prepared_only)
     return pixels if pixels is not None and pixels < POLISH_MIN_PRODUCT_PIXELS else None
 
 
@@ -187,10 +187,10 @@ def _shown_pixels(pixels: float) -> int:
     return min(round(pixels), POLISH_MIN_PRODUCT_PIXELS - 1)
 
 
-def list_line(job: Job, item: LibraryEntry) -> str:
+def list_line(job: Job, item: LibraryEntry, *, prepared_only: bool = False) -> str:
     if not failed(item):
         return ""
-    pixels = too_few(job, item)
+    pixels = too_few(job, item, prepared_only=prepared_only)
     if pixels is None:
         return KEPT_LINE
     return TOO_FEW_LINE.format(pixels=_shown_pixels(pixels)) if pixels else TOO_SMALL_LINE

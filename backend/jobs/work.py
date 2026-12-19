@@ -1622,6 +1622,7 @@ def _prepare_photo(
         kind=picked_as.kind if picked_as else "",
         side=picked_as.side if picked_as else "",
         alone=picked_as.alone if picked_as else "",
+        person=picked_as.person if picked_as else "",
         colour=picked_as.colour if picked_as else "",
         target=picked_as.target if picked_as else "",
         option=picked_as.option if picked_as else "",
