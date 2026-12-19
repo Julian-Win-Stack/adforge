@@ -413,11 +413,13 @@ count as advice the Producer has read.
 
 The owner's approval carries the unseen-state fact again, followed by any sides in the
 saved product description, the chosen ideas' pictures by shot, and the ad's usable real
-pictures. Next come the five ways to make
+pictures. Next come the six ways to make
 a product shot, in order of how exactly they show the product. The Producer can keep the
 picture as the shot, draw around it, draw around it with a colour change, paste the photographed
-product or redraw it from a matching view, or draw a view no real picture shows. The guidance
-explains what each way keeps and why. The Producer chooses the way that tells the story. When
+product into a drawn scene, redraw it from a matching view, or draw a view no real picture shows.
+Pasting keeps the photo's own pixels of the product. It suits a shot that shows the product
+whole and unobstructed from the same side as the photo. The same option appears in the guidance
+for fixing a shot. The Producer chooses the way that tells the story. When
 no real picture shows the requested shot, it can choose another view, tell the beat without
 the product, or draw it and tell the owner which photo would let it remake that shot.
 The Producer makes the ad now. The closest-shot guidance follows, and when any chosen idea

@@ -41,3 +41,12 @@ The first plans in the prototype kept their ideas' pictures in all three trials.
 The next shop ads can show whether the Producer keeps choosing real pictures
 and the owner sees their exact product. Saved answers replay the text they
 already had, as decided in [ADR 0026](0026-keep-the-producer-conversation-append-only.md).
+
+## Give the paste its own place in the order
+
+[Ticket #1878](https://github.com/Julian-Win-Stack/adforge/issues/1878) splits the
+old fourth way into two. Pasting comes fourth because code puts the photo's own
+product pixels over the model's copy. It suits a whole, unobstructed product from
+the same side as the photo. Drawing the product from a matching photo comes fifth,
+and drawing a view no photo shows comes sixth. The repair guidance also offers the
+paste before a new drawing. The choice stays with the Producer.

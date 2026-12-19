@@ -39,21 +39,36 @@ PEOPLE_BEFORE_PLAN = (
     "movement in it and films as a still pose, so give them something visible to do."
 )
 
+PASTE_FITS = (
+    "It fits a product seen whole and on its own, from the same side as the photo shows it, "
+    "with nothing in front of it (a pendant on a neck, a bottle on a table). It does not fit "
+    "a product that is used, bent, worn as cloth or held in a closed hand: the photo does not "
+    "hold that pose, so the model draws it."
+)
 REAL_PICTURE_ORDER = (
     "The picture model copies what a picture shows and guesses what no picture shows. A real "
     "picture (a shop photo, a photo the owner sent, a frame of a video on the shop's page, a "
     "photo cut out of a page graphic) shows the shop's exact product. So from most exact to "
-    "least, a shot that shows the product can be made five ways. 1: a real picture kept as "
+    "least, a shot that shows the product can be made six ways. 1: a real picture kept as "
     "the shot (use_shop_photo with crop or extend): the product is the shop's own pixels. 2: "
     "the scene drawn around a real picture (use_shop_photo with method draw_around): the "
     "picture model gets the picture inside the frame and draws only the rest, so the "
     "product, the hand or body it sits on and its size stay as photographed. 3: way 2 with "
     "only the product's colour changed, when the ad's colour is another one: code asks for "
-    "that one change. 4: the real product pasted into a drawn scene (real_product_in_scene), "
-    "or a new picture drawn starting from the real picture that shows the product this way "
-    "(photo_this_way with draw_product_shots): the model redraws the product from a picture "
-    "that shows it. 5: a shot no real picture shows: the model guesses the product. Plan "
-    "each shot from the top of this list down. You choose."
+    "that one change. 4: the real product pasted into a drawn scene (use_shop_photo with "
+    "real_product_in_scene): the picture model draws the scene, then code pastes the photo's "
+    "own pixels of the product over the model's copy, so the product's shape and details "
+    f"are the photo's. {PASTE_FITS} 5: a new picture drawn starting from the real picture "
+    "that shows the product this way (photo_this_way with draw_product_shots): the model "
+    "redraws the product from a picture that shows it. 6: a shot no real picture shows: "
+    "the model guesses the product. Plan each shot from the top of this list down. You choose."
+)
+MORE_EXACT_WAYS = (
+    "The more exact ways, from most exact: keep a real picture that shows the product the "
+    "way this shot needs it (use_shop_photo with crop or extend), draw the scene around it "
+    "(method draw_around), paste the real product into a drawn scene (real_product_in_scene) "
+    "when the product is seen whole and on its own as a photo shows it, then start a new "
+    "drawing from a photo that shows the product this way."
 )
 ONE_SHOOT_FACT = (
     "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
@@ -168,11 +183,12 @@ PICTURE_FIX_FACTS = (
     "picture mostly gives the same result, and new words alone mostly don't fix it. The "
     "picture model copies what a picture shows and guesses the rest, so look first for a "
     "real picture that shows the product the way this shot needs it: keep it as the shot, "
-    "draw the scene around it (use_shop_photo with method draw_around), or start a new "
-    "drawing from it. When none shows it, changing the shot in the plan with edit_scene to a "
-    "view a real picture shows comes before drawing it again from words. Other ways: a new "
-    "starting picture with another description, or new start and end pictures. You choose "
-    "which."
+    "draw the scene around it (use_shop_photo with method draw_around), paste the real "
+    "product into a drawn scene (use_shop_photo with real_product_in_scene, when the product "
+    "is seen whole and on its own, not worn, held or bent), or start a new drawing from it. "
+    "When none shows it, changing the shot in the plan with edit_scene to a view a real "
+    "picture shows comes before drawing it again from words. Other ways: a new starting "
+    "picture with another description, or new start and end pictures. You choose which."
 )
 # Ticket #477: what a page's how-to photo (a guide, steps, a recipe card) is followed for, by
 # the planner and the scene agent alike.
