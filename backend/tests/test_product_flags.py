@@ -30,8 +30,10 @@ def _picture(
     pasted: bool = False,
     question: str = "product_same",
 ) -> ProducedItem:
+    session = scene.job.session
+    assert session is not None
     call = ToolCall.objects.create(
-        session=scene.job.session,
+        session=session,
         job=scene.job,
         agent="producer",
         tool=tool,
@@ -82,7 +84,7 @@ def test_only_an_edit_that_changes_the_shot_resets_the_count(
     first = _picture(scene, 1)
     assert product_flags.told(first)
     ToolCall.objects.create(
-        session=scene.job.session,
+        session_id=session_id,
         job=scene.job,
         agent="producer",
         tool="edit_scene",
@@ -105,11 +107,13 @@ def test_only_an_edit_that_changes_the_shot_resets_the_count(
     assert len(recorded(api, session_id, kind=notices.FIRST_PRODUCT_FLAG.name)) == 2
 
 
-def test_a_legacy_edit_does_not_reset_another_shot_that_takes_its_number(scene: Scene) -> None:
+def test_a_legacy_edit_does_not_reset_another_shot_that_takes_its_number(
+    scene: Scene, session_id: str
+) -> None:
     first = _picture(scene, 1)
     other = scene.job.scenes.create(number=2, kind=Scene.Kind.SILENT)
     ToolCall.objects.create(
-        session=scene.job.session,
+        session_id=session_id,
         job=scene.job,
         agent="producer",
         tool="edit_scene",
@@ -134,7 +138,7 @@ def test_only_work_started_under_the_current_shot_plan_counts(scene: Scene) -> N
     scene.save(update_fields=["last_shot_edit_at"])
     delayed = _picture(scene, 2)
     assert old.step is not None and delayed.step is not None
-    SceneStep.objects.filter(pk=delayed.step_id).update(started_at=old.step.started_at)
+    SceneStep.objects.filter(pk=delayed.step.pk).update(started_at=old.step.started_at)
     delayed.refresh_from_db()
     assert not product_flags.flagged(scene)
     assert not product_flags.told(delayed)
