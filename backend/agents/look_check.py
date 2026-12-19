@@ -34,6 +34,7 @@ from jobs import (
     product_look,
     tiny_product,
 )
+from jobs.job_locks import OWNER_PART_REPAIR_LOCK, one_at_a_time
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from . import one_agent_changes, one_agent_scenes, product_shots, show_pictures
@@ -44,6 +45,7 @@ from .producer_page import LookPartChange, look_changes, save_look_changes
 from .scene_agent import lifecycle, new_place_photo, part_fix, product_flags, product_redraw, small_in_frame
 from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
+from .scene_agent.part_repair_receipts import RepairEdits
 from .scene_agent.photos import SelectedPhoto, evidence_photos
 from .scene_agent.picture_check import check
 
@@ -88,6 +90,7 @@ PART_NO_PHOTO = (
     "to keep that part out of view: turn the product, frame closer on another part, or put "
     "something in front of it. In your reply, tell the owner why the shot changed."
 )
+PART_PICK_UNAVAILABLE = "The photo check could not answer which real photo shows the part."
 PART_INCOMPLETE = "The part fix could not finish. The scene's starting picture stays as it is."
 PART_STALE = "The shot, its starting picture or the owner's request changed during the part fix."
 PART_KEPT = (
@@ -345,6 +348,13 @@ class CheckProductLook(AdTool):
                 if fixing_part
                 else None
             )
+            if (
+                part_target is not None
+                and self.part.strip()
+                and self.what.strip()
+                and not _part_is_current(scene, part_target)
+            ):
+                return _part_wait(call, scene, [], PART_STALE, notices.PART_FIX_STALE)
             job = scene.job
         if fixing_part and (not self.part.strip() or not self.what.strip()):
             missing = PART_BLANK if not self.part.strip() else WHAT_BLANK
@@ -371,7 +381,11 @@ class CheckProductLook(AdTool):
         else:
             lines.append("The look line stays as it is.")
         if part_target is not None:
-            return self._repair_part(call, scene, part_target, lines)
+            with one_at_a_time(OWNER_PART_REPAIR_LOCK, str(scene.pk)):
+                call.refresh_from_db(fields=["answer", "result", "pictures"])
+                if call.answer == "made" and call.result:
+                    return ToolResult(call.result, [Image(**each) for each in call.pictures])
+                return self._repair_part(call, scene, part_target, lines)
         fixed: Fixed | None = None
         if self.fix == PRODUCT_ONLY:
             # Out of the ad's lock: the redraw makes model calls.
@@ -429,6 +443,10 @@ class CheckProductLook(AdTool):
     def _repair_part(
         self, call: ToolCall, scene: Scene, target: PartTarget, lines: list[str]
     ) -> ToolResult:
+        with transaction.atomic():
+            scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+            if not _part_is_current(scene, target):
+                return _part_wait(call, scene, lines, PART_STALE, notices.PART_FIX_STALE)
         old = target.old
         if old is None or old.step is None or not _drawn_product(old):
             return _part_wait(call, scene, lines, PART_REAL, notices.PART_FIX_INELIGIBLE)
@@ -436,8 +454,29 @@ class CheckProductLook(AdTool):
             return _part_wait(call, scene, lines, PART_TINY, notices.PART_FIX_INELIGIBLE)
 
         owner_message = target.filing.owner_message
-        photo = part_photos.pick(scene.job, old.file, self.part.strip(), owner_message)
+        try:
+            photo = part_photos.pick_or_raise(scene.job, old.file, self.part.strip(), owner_message)
+        except part_photos.PickUnavailable:
+            return _part_wait(call, scene, lines, PART_PICK_UNAVAILABLE)
         if photo is not None:
+            with transaction.atomic():
+                scene = one_agent_scenes.locked_scene(
+                    call, self.scene, ad=self.ad, needs_clip=False
+                )
+                if not _part_is_current(scene, target):
+                    return _part_wait(call, scene, lines, PART_STALE, notices.PART_FIX_STALE)
+            repair_target = {
+                "picture": old.pk,
+                "filing": target.filing.pk,
+                "plan": target.plan,
+                "photo": photo.file,
+            }
+            if (
+                call.model_calls.filter(handoff__details__owner_part_repair__isnull=False)
+                .exclude(handoff__details__owner_part_repair__target=repair_target)
+                .exists()
+            ):
+                return _part_wait(call, scene, lines, PART_STALE, notices.PART_FIX_STALE)
             attached = owner_message.attachments.filter(
                 kind=Attachment.Kind.PICTURE, file=photo.file
             ).exists()
@@ -449,6 +488,7 @@ class CheckProductLook(AdTool):
                 what=self.what,
                 photo_number=photo.number,
                 scene=scene.number,
+                edit=RepairEdits(call, repair_target),
             )
             if not fixed.key:
                 # The repair engine already recorded why the attempt failed.
@@ -467,16 +507,7 @@ class CheckProductLook(AdTool):
             )
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
-            current = product_look.current_starting_picture(scene.pk)
-            if (
-                current != old
-                or one_agent_changes.waiting_look_check(scene) != target.filing
-                or scene.plan_print() != target.plan
-            ):
-                return _part_wait(call, scene, lines, PART_STALE, notices.PART_FIX_STALE)
-            try:
-                one_agent_scenes.require_idle_scene(scene)
-            except Refused:
+            if not _part_is_current(scene, target):
                 return _part_wait(call, scene, lines, PART_STALE, notices.PART_FIX_STALE)
             AskedChangeFiling.objects.filter(
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
@@ -502,20 +533,19 @@ class CheckProductLook(AdTool):
                 Message.Level.INFO,
                 scene=scene.number,
             )
-            lines.extend(
-                (
-                    PART_KEPT.format(
-                        scene=scene.number,
-                        picture=repaired.pk,
-                        way=PART_WHOLE if fixed.way == part_fix.WHOLE else PART_ZOOM,
-                        photo=photo.number,
-                        source=source,
-                        ruling=json.dumps(ruling),
-                    ),
-                    END_AGAIN,
-                    OUT_OF_DATE,
+            lines.append(
+                PART_KEPT.format(
+                    scene=scene.number,
+                    picture=repaired.pk,
+                    way=PART_WHOLE if fixed.way == part_fix.WHOLE else PART_ZOOM,
+                    photo=photo.number,
+                    source=source,
+                    ruling=json.dumps(ruling),
                 )
             )
+            if newest_for(old) is not None:
+                lines.append(END_AGAIN)
+            lines.append(OUT_OF_DATE)
             if product_redraw.is_product_flag(ruling):
                 notices.post_notice(
                     scene.job,
@@ -662,6 +692,25 @@ class PartTarget:
     filing: AskedChangeFiling
     plan: str
     started_at: str
+
+
+def _part_is_current(scene: Scene, target: PartTarget) -> bool:
+    current = product_look.current_starting_picture(scene.pk)
+    filing = one_agent_changes.waiting_look_check(scene)
+    if (
+        current != target.old
+        or (current is not None and target.old is not None and current.file != target.old.file)
+        or filing is None
+        or filing != target.filing
+        or filing.owner_message_id != target.filing.owner_message_id
+        or scene.plan_print() != target.plan
+    ):
+        return False
+    try:
+        one_agent_scenes.require_idle_scene(scene)
+    except Refused:
+        return False
+    return True
 
 
 def _drawn_product(picture: ProducedItem) -> bool:

@@ -6,6 +6,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from agents import look_check
 from agents.loop import ToolAnswer
 from agents.loop import _run as run_tool
@@ -60,8 +61,8 @@ def scene(session_id: str) -> Scene:
     return scene
 
 
-def _check(scene: Scene, **values: Any) -> ToolAnswer:
-    call = ToolCall.objects.create(
+def _part_call(scene: Scene, **values: Any) -> ToolCall:
+    return ToolCall.objects.create(
         session=scene.job.session,
         job=scene.job,
         agent=PRODUCER.name,
@@ -76,7 +77,12 @@ def _check(scene: Scene, **values: Any) -> ToolAnswer:
             **values,
         },
     )
-    return run_tool(PRODUCER, call, look_check.CheckProductLook, restarted=False)
+
+
+def _check(scene: Scene, **values: Any) -> ToolAnswer:
+    return run_tool(
+        PRODUCER, _part_call(scene, **values), look_check.CheckProductLook, restarted=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -146,6 +152,7 @@ def test_the_part_fix_uses_only_the_photo_picked_from_the_shop(
         assert [image["key"] for image in checked.images] == [repaired.file, ref]
         assert (repaired.sent or {})["part_fix"]["owner_photo"] is False
         assert recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
+        assert look_check.END_AGAIN not in answer.text
         assert look_check.PART_STILL_FLAGGED in answer.text
         assert recorded(api, session_id, kind=notices.PART_FIX_STILL_FLAGGED.name)
 
@@ -195,4 +202,61 @@ def test_a_saved_look_check_without_part_boxes_still_runs(scene: Scene) -> None:
 
     assert answer.kind == "made"
     assert look_check.SELF_TOLD.format(scene=scene.number) in answer.text
+    assert scene.asked_changes.get().filings.get().look_checked == call
+
+
+def test_picker_outage_leaves_the_filing_waiting(scene: Scene, fake_model: FakeModel) -> None:
+    add_picture(scene)
+    fake_model.respond(part_photos.PURPOSE, OutsideServiceDown("Vision unavailable"))
+
+    answer = _check(scene)
+
+    assert look_check.PART_PICK_UNAVAILABLE in answer.text
+    assert look_check.PART_NO_PHOTO not in answer.text
+    assert scene.asked_changes.get().filings.get().look_checked is None
+    assert not handoffs(part_fix.WHOLE_PURPOSE)
+
+
+def test_part_repair_checks_for_running_work_before_spending(scene: Scene) -> None:
+    [finished] = scene.steps.all()
+    finished.status = SceneStep.Status.RUNNING
+    finished.save(update_fields=["status"])
+
+    answer = _check(scene)
+
+    assert look_check.PART_STALE in answer.text
+    assert scene.asked_changes.get().filings.get().look_checked is None
+    assert not scene.job.model_calls.exists()
+
+
+def test_part_repair_resumes_a_paid_picture_after_the_worker_stops(
+    scene: Scene, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class WorkerStopped(BaseException):
+        pass
+
+    def stop_before_check(*_: object, **__: object) -> None:
+        raise WorkerStopped
+
+    add_picture(scene)
+    fake_model.respond(part_photos.PURPOSE, {"number": 1})
+    measurements(fake_model, 0.6, 0.6)
+    fake_model.draws(part_fix.WHOLE_PURPOSE, lambda _: picture(1152, 2048, (130, 110, 90)))
+    call = _part_call(scene)
+    tool = look_check.CheckProductLook
+    with monkeypatch.context() as stopped:
+        stopped.setattr(look_check, "check", stop_before_check)
+        with pytest.raises(WorkerStopped):
+            run_tool(PRODUCER, call, tool, restarted=False)
+
+    [paid] = call.model_calls.filter(purpose=part_fix.WHOLE_PURPOSE)
+    assert paid.outcome == ModelCall.Outcome.SUCCEEDED
+    assert scene.produced.count() == 1
+
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    answer = run_tool(PRODUCER, call, tool, restarted=True)
+
+    assert answer.kind == "made"
+    assert scene.produced.latest("version").file == paid.output["file"]
+    assert fake_model.edits_asked == [(part_fix.WHOLE_PURPOSE, "1152x2048")]
     assert scene.asked_changes.get().filings.get().look_checked == call

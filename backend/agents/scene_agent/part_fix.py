@@ -4,6 +4,7 @@ import io
 import logging
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -72,6 +73,7 @@ def fix_part(
     what: str,
     photo_number: int | None = None,
     scene: int | None = None,
+    edit: Callable[..., str] = edit_picture,
 ) -> PartFix:
     """Fix the part from the supplied photo, retaining the closer edit if it runs twice."""
     from agents.pause import StoppedByPause
@@ -156,6 +158,7 @@ def fix_part(
                         picture_size=requested_size,
                         scene=scene,
                         record=call,
+                        edit=edit,
                     )
                 except part_fix_zoom.ZoomRefused:
                     sources, way, way_reason = None, WHOLE, "zoom_refused_on_both_services"
@@ -168,7 +171,7 @@ def fix_part(
                         scene=scene,
                     )
             if not made:
-                made = edit_picture(
+                made = edit(
                     job=job,
                     purpose=WHOLE_PURPOSE,
                     prompt=prompt,

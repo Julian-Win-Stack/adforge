@@ -393,10 +393,11 @@ polish. [Polish guidance and requests](../backend/jobs/photo_polish.py)
   It repairs the part in the whole picture or in an enlarged crop and checks the result against
   that same reference. The saved result names the reference and method and replaces the
   starting picture only if the shot, source picture and owner filing are still current. An old
-  clip is out of date and the end picture is made again from the new start. With no usable
-  reference, the answer asks the Producer to change the shot to keep that part out of view and
-  tell the owner why. A tiny product or a kept or pasted product leaves the scene waiting for
-  a different choice. The other choices are **fix only the product** for a tiny product,
+  clip is out of date. If the old start had an end picture, the answer asks the Producer to
+  make it again from the new start. When the photo check finds no match, the answer asks the
+  Producer to change the shot to keep that part out of view and tell the owner why. An unanswered
+  photo check leaves the filing open. A tiny product or a kept or pasted product leaves the scene
+  waiting for a different choice. The other choices are **fix only the product** for a tiny product,
   **draw the picture again** first for placement or use, or when size or the rest of the picture
   needs changing, and **I draw it myself** to save the look line without another drawing.
 - **On-screen check.** Each library picture gets one vision call, kept on its library item for every chat that uses the product: would a shop show this exact picture, as it is, full-screen or on the closing card of a paid ad? Page photos are checked in the background after the page read, and any other item when it enters the library; a tool about to show an unchecked picture checks it first. The Producer's library line and real-picture list give the reason as "The on-screen check said:". A system note names every picture that passed, failed or is not checked yet once, and then the pictures whose check finished since. The words page's picture list still reports "Not for on-screen use:" with the reason. `write_words_page` draws a failing picture when the page names it and reports why it failed. Default end cards skip failing photos. `use_shop_photo` can start from a failing real picture and records that use for the developer. A failing picture can also be a drawing reference. A failed call keeps no answer and counts as failing (`backend/jobs/on_screen_check.py`, `backend/agents/on_screen_gate.py`).

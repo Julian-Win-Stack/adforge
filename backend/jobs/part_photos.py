@@ -37,10 +37,24 @@ class _Answer(BaseModel):
     number: StrictInt | None
 
 
+class PickUnavailable(RuntimeError):
+    """The picker did not establish whether a suitable photo exists."""
+
+
 def pick(
     job: Job, picture: str, part: str, owner_message: Message | None = None
 ) -> LibraryEntry | None:
-    """Return the reference's library number and the exact file sent for the pick."""
+    """Return the selected photo, if any."""
+    try:
+        return pick_or_raise(job, picture, part, owner_message)
+    except PickUnavailable:
+        return None
+
+
+def pick_or_raise(
+    job: Job, picture: str, part: str, owner_message: Message | None = None
+) -> LibraryEntry | None:
+    """Return the exact selected file, with None reserved for a confirmed no-match."""
     from agents.pause import StoppedByPause
 
     try:
@@ -51,13 +65,13 @@ def pick(
         selected = _ask(job, picture, part.strip(), message_id, attached)
     except StoppedByPause:
         raise
-    except Exception:
+    except Exception as error:
         notices.post_once(
             job,
             notices.PART_PHOTO_PICK_FAILED,
             f"Part photo pick could not answer for {part!r} in {picture}.",
         )
-        return None
+        raise PickUnavailable from error
 
     if selected is None:
         notices.post_once(

@@ -56,6 +56,9 @@ def test_the_part_fix_names_what_was_kept_or_why_the_scene_still_waits() -> None
         "The starting picture for scene {scene} stays as it is. {why} The scene still waits: "
         "answer check_product_look again with the fix that fits."
     )
+    assert look_check.PART_PICK_UNAVAILABLE == (
+        "The photo check could not answer which real photo shows the part."
+    )
     assert look_check.PART_INCOMPLETE == (
         "The part fix could not finish. The scene's starting picture stays as it is."
     )
