@@ -439,6 +439,16 @@ def with_summaries(
     if through is not None:
         summaries = summaries.filter(pk__lte=through)
     saved = list(summaries.select_related("recovery_note").order_by("saved_at", "pk"))
+    if settings.TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA and not producer_model(session).startswith(
+        "claude-"
+    ):
+        # TEST BOX ONLY: a Claude summary can't be read by GPT; the whole history is kept, so
+        # the chat is given uncut and its pictures leave by count as on any GPT chat.
+        saved = [
+            each
+            for each in saved
+            if isinstance(each.block, dict) and each.block.get("type") == OPENAI_COMPACTION
+        ]
     if not saved:
         return first_pictures(history)
 

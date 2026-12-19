@@ -345,8 +345,20 @@ def charged_to(tool_call: ToolCall | None, *, save_picture_intent: bool = False)
         _running_tool.reset(token)
 
 
+TEST_BOX_ASTRA = "gpt-6.3-astra"
+
+
 def producer_model(session: Session, *, pin: bool = False) -> str:
-    """Resolve the chat's Producer model. Only a Producer turn pins it for later turns."""
+    """Resolve the chat's Producer model. Only a Producer turn pins it for later turns.
+    TEST BOX ONLY: with TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA a Claude chat goes on on Astra; the
+    pinned model in the database is left as it was."""
+    model = _pinned_producer_model(session, pin=pin)
+    if settings.TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA and model.startswith("claude-"):
+        return TEST_BOX_ASTRA
+    return model
+
+
+def _pinned_producer_model(session: Session, *, pin: bool = False) -> str:
     if session.producer_model:
         return session.producer_model
     chat = type(session).objects.filter(pk=session.pk)

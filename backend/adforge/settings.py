@@ -257,6 +257,12 @@ def producer_model_from_env(environ: Mapping[str, str]) -> str:
 
 
 PRODUCER_MODEL = producer_model_from_env(os.environ)
+# TEST BOX ONLY, never on main or live (prototype branch claude/project-thread-8n1lgf): a chat
+# pinned to a Claude Producer is continued on GPT 6.3 Astra, reading its Opus history, so copied
+# live chats can be re-run without Claude spend. Off unless the env line is exactly "1".
+TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA = (
+    os.environ.get("TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA", "0").strip() == "1"
+)
 GPT_PRODUCER_CACHE_MARKS = os.environ.get("GPT_PRODUCER_CACHE_MARKS", "0").strip() == "1"
 PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECONDS", "240"))
 PRODUCER_SUMMARY_MIN_INPUT_TOKENS = int(

@@ -277,3 +277,19 @@ def test_gpt_safety_summary_replays_a_paid_turn_first(settings: Settings) -> Non
 
     assert prepared.replayed == (paid, [])
     assert not session.producer_summaries.exists()
+
+
+@pytest.mark.django_db
+def test_test_box_only_switch_runs_an_opus_chat_on_astra_and_keeps_its_pin(
+    settings: Settings, fake_model: FakeModel
+) -> None:
+    """TEST BOX ONLY (prototype): copied Opus chats re-run on Astra without Claude spend."""
+    session = Session.objects.create(producer_model="claude-opus-5-5")
+    settings.TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA = True
+    fake_model.respond("produce", turn(says="I'll make the ad."))
+    _ask(session, "Please make my ad.")
+    assert fake_model.turns_taken[-1].model == "gpt-6.3-astra"
+    session.refresh_from_db()
+    assert session.producer_model == "claude-opus-5-5"
+    settings.TEST_BOX_ONLY_OPUS_CHATS_ON_ASTRA = False
+    assert gateway.producer_model(session) == "claude-opus-5-5"
