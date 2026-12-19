@@ -64,9 +64,10 @@ def test_the_real_picture_facts_match_the_agreed_text() -> None:
     )
 
 
-def test_ideas_card_replays_the_guidance_saved_before_the_five_ways() -> None:
+def test_ideas_card_replays_the_guidance_saved_before_one_photo_per_shot() -> None:
     from agents import plan_card
     from jobs.models import PlanCard
+    from jobs.real_pictures import LIST_HEADING
 
     from .test_plan_card import an_idea
 
@@ -76,7 +77,10 @@ def test_ideas_card_replays_the_guidance_saved_before_the_five_ways() -> None:
         ],
     }
     answer = {"plan": 0}
-    old_guidance = f"{plan_card.BEFORE_PLAN}\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    old_guidance = (
+        f"{plan_card.BEFORE_PLAN}\n{LIST_HEADING}\n"
+        f"1. Product alone. A mug. Colour green.\n{plan_card.CLOSEST_PHOTO_SHOT}"
+    )
     saved = PlanCard(card=card_data, answer={**answer, "producer_plan_guidance": old_guidance})
 
     assert plan_card.for_producer(saved) == (
@@ -113,3 +117,10 @@ def test_own_and_older_ideas_give_no_photo_guidance(owner_idea: dict[str, object
     from jobs.picture_rules import REAL_PICTURE_ORDER
 
     assert _plan_guidance(None, [owner_idea]).splitlines()[1] == REAL_PICTURE_ORDER
+
+
+@pytest.mark.parametrize("photo", [None, "none", 7])
+def test_the_plan_takes_the_same_photo_choices(photo: int | str | None) -> None:
+    from jobs.plan_form import ProductShotChoices
+
+    assert ProductShotChoices.model_validate({"photo_this_way": photo}).photo_this_way == photo

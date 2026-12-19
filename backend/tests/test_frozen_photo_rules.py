@@ -106,17 +106,41 @@ def test_the_plan_box_explains_which_real_picture_to_start_from() -> None:
     from jobs.plan_form import PHOTO_THIS_WAY_BOX
 
     assert PHOTO_THIS_WAY_BOX == (
-        "For a shot that shows the product: the library number of the photo that shows the "
-        "product THIS way: used, worn, held, open, or next to a person or thing at its real "
-        "size, the way this shot shows it. A shop photo, a frame of a page video, or a "
-        "picture the owner sent in this chat. Another colour of the product is fine. It is "
-        "not a photo of this exact shot: a photo that shows how the product sits on a hand, a "
-        "body or a thing in use counts even when its person, room, angle and colour differ. "
-        "Code starts this shot's picture FROM that photo (keeping how the product is used, "
-        "where it sits and how big it is) and repaints the person, room, light and the "
-        "product's colour. With use_shop_photo's method draw_around the photo itself stays in "
-        "the frame and only the scene around it is drawn. A picture drawn from product-alone "
-        "photos and words makes the picture model guess how the product is used, how big it "
-        'is next to a person and its thin parts. "none" when no photo shows it this way. Null '
-        "for a shot that does not show the product."
+        "For a shot that shows the product: the library number of the ONE real shop photo "
+        "this shot is drawn from. The picture model draws only what that photo shows of "
+        "the product, so pick the photo that shows the product from the side the shot's "
+        "camera sees and in the same state (worn, held, standing, lying), the one that "
+        "shows the most of what the camera will see. When no photo shows that side, turn "
+        "the camera or change the action to a side a photo shows. With use_shop_photo's "
+        "method draw_around the photo itself stays in the frame and only the scene around "
+        'it is drawn. "none" only when no photo shows the product at all. Null for a shot '
+        "that does not show the product."
+    )
+
+
+def test_the_photo_side_matches_the_agreed_text() -> None:
+    from jobs.library_items import PICTURE_SIDE
+
+    assert PICTURE_SIDE == "Side {side}."
+
+
+def test_the_one_photo_facts_match_the_agreed_text() -> None:
+    from jobs.picture_rules import ONE_PHOTO_FACT, ONE_PHOTO_PLAN_FACT
+
+    base = (
+        "The picture model copies the product from the one photo it is given and mixes "
+        "photos when given several, so every product shot it draws is drawn from ONE real "
+        "shop photo, and only that product photo is sent. It can change the person, the "
+        "pose, the place and the distance, but it draws only what that photo shows of the "
+        "product: a side the photo does not show gets made up. A graphic with printed "
+        "words gets its words copied."
+    )
+    assert ONE_PHOTO_FACT == base
+    assert ONE_PHOTO_PLAN_FACT == (
+        f"{base} So plan each product shot around one real picture's side: the shot's camera "
+        "sees the product from a side a picture above shows (its Side), in the same state "
+        "(worn, held, standing, lying), and that picture's number goes in the shot's "
+        "photo_this_way. Pick the picture that shows the most of what the shot's camera "
+        "will see. When no picture shows the side a shot needs, turning the camera or "
+        "changing the action to a side a picture shows keeps the product right."
     )

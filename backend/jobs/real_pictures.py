@@ -120,7 +120,10 @@ def list_for(job: Job) -> str:
 def _line(job: Job, item: LibraryEntry) -> str:
     use = IN_USE if item.alone == "no" else PRODUCT_ALONE
     label = " ".join(item.label.split())
-    facts = [f"{item.number}. {use}. {label} Colour {item.colour}."]
+    facts = [f"{item.number}. {use}. {label}"]
+    if side := library_items.photo_side_label(item.side):
+        facts.append(side)
+    facts.append(f"Colour {item.colour}.")
     width = real_width(job, item)
     if width is not None:
         minimum = detail_line()
