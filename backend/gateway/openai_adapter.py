@@ -32,6 +32,7 @@ from adforge.retry import OutsideServiceDown, retry_after
 
 from . import catalog
 from .types import (
+    MODERATION_FOR,
     OPENAI_COMPACTION,
     AnswerBrokeItsRules,
     AnswerTookTooLong,
@@ -389,6 +390,9 @@ class OpenAIProvider:
         on_azure: bool = False,
     ) -> Picture:
         client, asked_for = self._picture_client(model, on_azure)
+        # Only OpenAI's own API is asked for a less strict filter: Azure's copy isn't known to
+        # take it. The SDK has no argument for it on edits, so it goes in the body.
+        strictness = None if on_azure else MODERATION_FOR.get()
         image = [
             (f"picture-{number}", data, _picture_type(data))
             for number, data in enumerate(map(_editable, pictures), 1)
@@ -402,6 +406,7 @@ class OpenAIProvider:
                     prompt=prompt,
                     size=size,
                     quality=quality,
+                    extra_body={"moderation": strictness} if strictness else None,
                 )
             ),
         )
