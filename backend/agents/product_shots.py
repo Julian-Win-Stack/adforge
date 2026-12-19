@@ -404,10 +404,11 @@ class DrawProductShots(AdTool):
         for scene in scenes.values():
             scene.job = job
             one_agent_changes.refuse_until_look_checked(scene)
-            one_agent_scenes.require_idle_scene(scene)
         plans = {number: _admission_plan(scene) for number, scene in scenes.items()}
         changes: list[str] = []
         groups = self._groups(call, job, changes) if self.shots else self._redone(call, job)
+        for scene in scenes.values():
+            one_agent_scenes.require_idle_scene(scene)
         originals = _originals(job)
         start_photos: dict[int, int] = {}
         around_photos: dict[int, int] = {}
