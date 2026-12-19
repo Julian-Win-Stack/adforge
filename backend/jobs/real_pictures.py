@@ -172,8 +172,7 @@ def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
     if words := frame_words.note(item):
         facts.append(words if words.endswith(".") else f"{words}.")
     mark = product_edges.saved_mark(job, item) if saved_only else product_edges.mark(job, item)
-    if mark is not None:
-        facts.append(mark.line())
+    facts.append((mark or product_edges.UNKNOWN).line())
     return " ".join(facts)
 
 
