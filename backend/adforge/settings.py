@@ -217,6 +217,8 @@ GRAPHIC_CUTS = os.environ.get("GRAPHIC_CUTS", "1").strip() != "0"
 # switches off (Julian 15 Oct 14:53: "hardcode the check in the app to always turn it on").
 QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 
+SIDE_CHECK_BEFORE_DRAW = os.environ.get("SIDE_CHECK_BEFORE_DRAW", "1").strip() != "0"
+
 # A pictures-only test (issue #1593): with STOP_BEFORE_FILMING=1 the Producer's film tool pays
 # for no clip and answers that the pictures are the result (agents/one_agent_filming.py). For
 # test machines only; never set where shop owners use the app.

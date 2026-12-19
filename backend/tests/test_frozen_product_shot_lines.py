@@ -157,3 +157,45 @@ def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
     assert product_shots.START_PHOTO_OWNER_REFERENCE == (
         "This owner photo is a scene reference, not a photo of the product."
     )
+
+
+def test_the_unseen_side_question_and_refusal_match_the_agreed_words() -> None:
+    from jobs import side_check
+
+    assert (
+        side_check.QUESTION
+        == """A video ad shot will show this product: {product}.
+The shot, in the planner's words: "{shot}"
+The picture is the one shop photo the shot will be drawn from. The picture model copies the
+product from this photo. It can change the person, the pose, the place and the distance, and
+it can turn the product part of the way (a three-quarter view of a side the photo shows
+straight on is fine). It cannot know what a side looks like when the photo does not show that
+side at all.
+Does the shot's camera see a side of the product that this photo does not show at all (for
+example the back when the photo shows the front, the other ear's side of a headset, the other
+face of a two-faced product)?
+Answer: photo_shows (the side or sides this photo shows, a few words), shot_needs (the side
+the shot's camera sees, a few words), unseen_side (true or false), why (one short sentence)."""
+    )
+    assert side_check.PHOTO_LABEL == "The shop photo"
+    assert product_shots.SIDE_CHECK_REDO == "{description}\nChange: {change}"
+    assert product_shots.SIDE_SOURCE_CHANGED == (
+        "The shot's source photo changed before drawing. Read the current plan and choose its "
+        "photo."
+    )
+    assert side_check.UNSEEN == (
+        "Scene {scene}: the shot's camera sees {needs}, and library photo {photo} shows {shows} "
+        "({why}). The picture model draws only the sides its one photo shows, so it would make "
+        "that side up."
+    )
+    assert side_check.WAYS == (
+        "Nothing was drawn and nothing was charged. Turn the camera or change the action to a "
+        "side a photo shows, or name in photo_this_way a photo of the side the shot needs. "
+        "The shop's real photos by side: {sides}."
+    )
+
+    assert side_check.FALLBACK_WAYS == (
+        "The fallback was not drawn. Turn the camera or change the action to a side a photo "
+        "shows, or name in photo_this_way a photo of the side the shot needs. "
+        "The shop's real photos by side: {sides}."
+    )

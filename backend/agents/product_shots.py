@@ -10,9 +10,11 @@ drift from shot to shot, so every later shot of a call also sends the first shot
 to match those only, waiting for it while it is drawn (spec #1688 part 16.7)."""
 
 import re
+from dataclasses import dataclass
 from time import monotonic, sleep
 from typing import Any, Literal, Self
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -20,15 +22,17 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 
 from chat import picture_progress
 from chat.models import Message
-from gateway.gateway import EDIT_SIZE, edit_picture
+from gateway.gateway import EDIT_SIZE, charged_to, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     as_the_product,
+    cast,
     cut_and_send,
     draw_around,
     drawn_size,
     frame_words,
+    key_moment,
     library_items,
     notices,
     owner_parts,
@@ -36,6 +40,7 @@ from jobs import (
     product_look,
     real_pictures,
     scene_references,
+    side_check,
     step_lines,
 )
 from jobs.library import (
@@ -47,14 +52,15 @@ from jobs.library import (
     TrueCrop,
     library_of,
 )
-from jobs.models import ProducedItem, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import ONE_PHOTO_FACT, PICTURE_FIX_FACTS
+from jobs.plan_form import restoring_archived_plan
 from jobs.scene_look import with_ad_look
 
 from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
-from .producer_common import AdTool
+from .producer_common import AdTool, _a_planned_scene
 from .scene_agent import lifecycle, page_views, product_flags, product_redraw
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
@@ -184,6 +190,10 @@ REFERENCE_LIMIT = (
     "cast portraits and place."
 )
 START_PHOTO_REDO_CHANGE = "Change: {change}"
+SIDE_CHECK_REDO = "{description}\nChange: {change}"
+SIDE_SOURCE_CHANGED = (
+    "The shot's source photo changed before drawing. Read the current plan and choose its photo."
+)
 ADD_KEEP_LINE = (
     "Edit image 1. Keep the product exactly as drawn in image 1: the same size, place, angle, "
     "outline, proportions and every detail, redrawn nowhere except where the new things "
@@ -271,6 +281,20 @@ class Redo(BaseModel):
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
 
 
+@dataclass
+class _DrawPreparation:
+    job: Job
+    plans: dict[int, tuple[int, str, str, int | None]]
+    originals: dict[int, LibraryEntry]
+    groups: list[tuple[dict[str, Any], dict[int, str]]]
+    start_photos: dict[int, int]
+    around_photos: dict[int, int]
+    kept: set[int]
+    side_questions: list[tuple[int, int, str]]
+    ignored: list[tuple[Scene, int, str]]
+    changes: list[str]
+
+
 class DrawProductShots(AdTool):
     __doc__ = TOLD
 
@@ -329,112 +353,204 @@ class DrawProductShots(AdTool):
         scenes = [each.scene for each in named]
         if len(set(scenes)) != len(scenes):
             raise Refused(NAMED_TWICE)
-        changes: list[str] = []
-        with transaction.atomic():
-            # Run again after a restart, the shots this call already started stand as they are.
-            if ToolCall.objects.filter(
-                session=call.session, call_id__startswith=f"{call.call_id}~"
-            ).exists():
+        while True:
+            # A restarted parent whose child steps committed has already admitted its shots.
+            if self._started(call):
+                call.refresh_from_db(fields=["result"])
                 return call.result
-            locked_scenes: dict[int, Scene] = {}
-            for each in named:
-                locked = one_agent_scenes.locked_scene(
-                    call, each.scene, ad=self.ad, needs_clip=False
-                )
-                one_agent_changes.refuse_until_look_checked(locked)
-                locked_scenes[each.scene] = locked
-            if self.shots:
-                groups = self._groups(call, changes)
-            else:
-                groups = self._redone(call)
-            originals = {
-                photo.number: photo
-                for photo in library_items.originals(locked_scenes[scenes[0]].job)
-            }
-            start_photos: dict[int, int] = {}
-            around_photos: dict[int, int] = {}
-            draw_around_plan = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
-            cast_names = {
-                entry["scene"]: [pick["person"] for pick in group["cast"]]
-                for group, wanted in groups
-                for entry in group["shots"]
-                if entry["scene"] in wanted
-            }
-            for each in named:
-                locked = locked_scenes[each.scene]
-                override = each.photo_this_way
-                drawn_because = each.drawn_because
-                saved_redo = isinstance(each, Redo) and locked.plan_photo_this_way is not None
-                if saved_redo and override is None and locked.photo_this_way.isdecimal():
-                    override = int(locked.photo_this_way)
-                planned = one_agent_scenes.planned_photo(locked) if draw_around_plan else None
-                flags = product_flags.drawing_limit(locked)
-                planned_item = originals.get(planned) if planned is not None else None
+            prepared = self._prepare(call, named)
+            unseen = self._unseen(prepared)
+            with transaction.atomic():
+                locked = {
+                    number: one_agent_scenes.locked_scene(
+                        call, number, ad=self.ad, needs_clip=False
+                    )
+                    for number in scenes
+                }
+                if self._started(call):
+                    call.refresh_from_db(fields=["result"])
+                    return call.result
+                job = Job.with_dropped.select_related("product").get(pk=prepared.job.pk)
                 if (
-                    planned is not None
-                    and not saved_redo
-                    and not _start_photo_problem(locked, planned, planned_item)
+                    prepared.plans
+                    != {number: _admission_plan(scene) for number, scene in locked.items()}
+                    or prepared.originals != _originals(job)
+                    or prepared.job.product.product_name != job.product.product_name
+                    or cast.members(prepared.job) != cast.members(job)
+                    or (self.redo and prepared.groups != self._redone(call, job))
                 ):
-                    around_photos[each.scene] = planned
-                    person = one_agent_scenes.around_person(locked, cast_names.get(each.scene, []))
+                    continue
+                for scene in locked.values():
+                    one_agent_changes.refuse_until_look_checked(scene)
+                if not unseen:
+                    return self._start_prepared(call, prepared, locked)
+            # Keep the notices after the admission transaction so a refusal cannot roll them back.
+            for number, line in unseen:
+                notices.post_notice(
+                    job, notices.SHOT_SIDE_NOT_IN_PHOTO, line, Message.Level.INFO, scene=number
+                )
+            raise Refused(side_check.refusal(job, [line for _, line in unseen]))
+
+    def _started(self, call: ToolCall) -> bool:
+        return ToolCall.objects.filter(
+            session=call.session, call_id__startswith=f"{call.call_id}~"
+        ).exists()
+
+    def _prepare(self, call: ToolCall, named: list[Shot] | list[Redo]) -> _DrawPreparation:
+        # Resolve precisely the sources workers will use, before taking the ad lock.
+        scenes = {each.scene: _a_planned_scene(call, each.scene, ad=self.ad) for each in named}
+        job = scenes[named[0].scene].job
+        job.refresh_from_db()
+        for scene in scenes.values():
+            scene.job = job
+            one_agent_changes.refuse_until_look_checked(scene)
+        plans = {number: _admission_plan(scene) for number, scene in scenes.items()}
+        changes: list[str] = []
+        groups = self._groups(call, job, changes) if self.shots else self._redone(call, job)
+        for scene in scenes.values():
+            one_agent_scenes.require_idle_scene(scene)
+        originals = _originals(job)
+        start_photos: dict[int, int] = {}
+        around_photos: dict[int, int] = {}
+        kept: set[int] = set()
+        questions: list[tuple[int, int, str]] = []
+        ignored: list[tuple[Scene, int, str]] = []
+        draw_around_plan = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
+        grouped = {
+            entry["scene"]: (group, entry, wanted[entry["scene"]])
+            for group, wanted in groups
+            for entry in group["shots"]
+            if entry["scene"] in wanted
+        }
+        for each in named:
+            scene = scenes[each.scene]
+            group, entry, change = grouped[each.scene]
+            override = each.photo_this_way
+            drawn_because = each.drawn_because
+            saved_redo = isinstance(each, Redo) and scene.plan_photo_this_way is not None
+            if saved_redo and override is None and scene.photo_this_way.isdecimal():
+                override = int(scene.photo_this_way)
+            planned = one_agent_scenes.planned_photo(scene) if draw_around_plan else None
+            flags = product_flags.drawing_limit(scene)
+            keep = None
+            if (
+                planned is not None
+                and not saved_redo
+                and not _start_photo_problem(scene, planned, originals.get(planned))
+            ):
+                around_photos[each.scene] = planned
+                person = one_agent_scenes.around_person(
+                    scene, [pick["person"] for pick in group["cast"]]
+                )
+                with charged_to(None):
                     keep, why = one_agent_scenes.around_picture(
-                        locked,
+                        scene,
                         planned,
                         person,
                         saved_only=flags >= product_flags.SECOND_FLAG,
                         match_cast=True,
                     )
-                    if keep is not None:
-                        start_photos[each.scene] = planned
-                        if override is not None and override != planned:
-                            changes.append(
-                                one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
-                            )
-                        continue
-                    if why == real_pictures.SHOP_PERSON_WHY:
-                        override = planned
-                        drawn_because = drawn_because.strip() or why
-                product_flags.refuse_another_drawing(call, locked, flags)
-                one_agent_scenes.refuse_unexplained_draw(locked, drawn_because)
-                number = _resolve_one_photo(locked, override, planned, originals, changes)
+                if why == real_pictures.SHOP_PERSON_WHY:
+                    override = planned
+                    drawn_because = drawn_because.strip() or why
+            if planned is not None and keep is not None:
+                number = planned
+                kept.add(each.scene)
+                if override is not None and override != planned:
+                    changes.append(
+                        one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
+                    )
+            else:
+                product_flags.refuse_another_drawing(call, scene, flags)
+                one_agent_scenes.refuse_unexplained_draw(scene, drawn_because)
+                number = _resolve_one_photo(scene, override, planned, originals, ignored)
                 if number != planned:
                     around_photos.pop(each.scene, None)
-                start_photos[each.scene] = number
-                locked.plan_photo_this_way = locked.planned_product_photo
-                locked.photo_this_way = str(number)
-                locked.save(update_fields=["photo_this_way", "plan_photo_this_way"])
-            # Older saved calls can replay with the reason box absent. A checkpoint
-            # from a form that offered the box still requires a reason on reuse.
-            older_form = self._restarted and call.form_version < SAME_PICTURE_REASON_FORM_VERSION
-            for each in named:
-                start_photo = start_photos.get(each.scene)
-                if (
-                    start_photo is not None
-                    and not each.same_picture_reason.strip()
-                    and not (older_form and "same_picture_reason" not in each.model_fields_set)
-                ):
-                    _refuse_reused_photo(call, locked_scenes[each.scene], start_photo)
-            for group, wanted in groups:
-                for index, each in enumerate(group["shots"]):
-                    if each["scene"] in wanted:
-                        number = each["scene"]
-                        _start_shot(
-                            call,
-                            self.ad,
-                            group,
-                            index,
-                            wanted[number],
-                            photo_this_way=start_photos.get(number),
-                            around_photo=around_photos.get(number),
-                        )
-            started = ", ".join(map(str, scenes))
-            call.result = " ".join([STARTED.format(scenes=started), *changes])
-            call.answer = "made"
-            call.save(update_fields=["result", "answer"])
+                if real_pictures.shows_the_product(scene):
+                    description = entry["description"].strip()
+                    questions.append((each.scene, number, _side_words(description, change)))
+            start_photos[each.scene] = number
+        return _DrawPreparation(
+            job,
+            plans,
+            originals,
+            groups,
+            start_photos,
+            around_photos,
+            kept,
+            questions,
+            ignored,
+            changes,
+        )
+
+    def _side_check_enabled(self) -> bool:
+        return (
+            settings.SIDE_CHECK_BEFORE_DRAW
+            and not self._restarted
+            and not restoring_archived_plan()
+            and not key_moment.replaying_archived_clip()
+        )
+
+    def _unseen(self, prepared: _DrawPreparation) -> list[tuple[int, str]]:
+        if not self._side_check_enabled():
+            return []
+        unseen = []
+        for scene, number, words in prepared.side_questions:
+            answer = side_check.ask(
+                prepared.job, prepared.originals[number].file, words, scene=scene
+            )
+            if answer is not None and answer.unseen_side:
+                unseen.append((scene, side_check.refusal_line(scene, number, answer)))
+        return unseen
+
+    def _start_prepared(
+        self, call: ToolCall, prepared: _DrawPreparation, locked: dict[int, Scene]
+    ) -> str:
+        older_form = self._restarted and call.form_version < SAME_PICTURE_REASON_FORM_VERSION
+        for each in self.shots or self.redo:
+            if not each.same_picture_reason.strip() and not (
+                older_form and "same_picture_reason" not in each.model_fields_set
+            ):
+                _refuse_reused_photo(call, locked[each.scene], prepared.start_photos[each.scene])
+        changes = prepared.changes + [
+            _record_left_out(scene, number, why) for scene, number, why in prepared.ignored
+        ]
+        for number, scene in locked.items():
+            if number not in prepared.kept:
+                scene.plan_photo_this_way = scene.planned_product_photo
+                scene.photo_this_way = str(prepared.start_photos[number])
+                scene.save(update_fields=["photo_this_way", "plan_photo_this_way"])
+        checked_sources = (
+            {scene: prepared.originals[number].file for scene, number, _ in prepared.side_questions}
+            if self._side_check_enabled()
+            else {}
+        )
+        for group, wanted in prepared.groups:
+            for index, each in enumerate(group["shots"]):
+                number = each["scene"]
+                if number in wanted:
+                    source = prepared.start_photos[number]
+                    _start_shot(
+                        call,
+                        self.ad,
+                        group,
+                        index,
+                        wanted[number],
+                        photo_this_way=source,
+                        around_photo=prepared.around_photos.get(number),
+                        keep_prepared=number in prepared.kept,
+                        side_source_file=checked_sources.get(number, ""),
+                        check_side_on_fallback=self._side_check_enabled()
+                        and number in prepared.kept,
+                    )
+        started = ", ".join(map(str, locked))
+        call.result = " ".join([STARTED.format(scenes=started), *changes])
+        call.answer = "made"
+        call.save(update_fields=["result", "answer"])
         return call.result
 
     def _groups(
-        self, call: ToolCall, changes: list[str]
+        self, call: ToolCall, job: Job, changes: list[str]
     ) -> list[tuple[dict[str, Any], dict[int, str]]]:
         if not self.people_place_light.strip():
             raise Refused(BLANK_PEOPLE)
@@ -445,9 +561,6 @@ class DrawProductShots(AdTool):
                 raise Refused(f"Scene {each.scene}: {one_agent_scenes.REAL_SIZE_BLANK}")
             if not each.on_product.strip():
                 raise Refused(BLANK_ON_PRODUCT.format(scene=each.scene))
-        job = one_agent_scenes.locked_scene(
-            call, self.shots[0].scene, ad=self.ad, needs_clip=False
-        ).job
         real = {item.number for item in as_the_product.real_photos(job)}
         shots = []
         for each in self.shots:
@@ -470,14 +583,11 @@ class DrawProductShots(AdTool):
         }
         return [(group, {each["scene"]: "" for each in shots})]
 
-    def _redone(self, call: ToolCall) -> list[tuple[dict[str, Any], dict[int, str]]]:
+    def _redone(self, call: ToolCall, job: Job) -> list[tuple[dict[str, Any], dict[int, str]]]:
         wanted = {each.scene: each.change.strip() for each in self.redo}
         for scene, change in wanted.items():
             if not change:
                 raise Refused(f"Scene {scene}'s change is empty. Say what to change in the shot.")
-        job = one_agent_scenes.locked_scene(
-            call, self.redo[0].scene, ad=self.ad, needs_clip=False
-        ).job
         named = ", ".join(map(str, wanted))
         earlier = (
             ToolCall.objects.filter(session=call.session, job=job, tool=SHOT_TOOL)
@@ -522,14 +632,20 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     # The effective number at the time the parent call started this shot.
     photo_this_way: int | None = None
     around_photo: int | None = None
+    # Owner redos preserve the exact file the drawing model saw, including caption cleanup.
     source_file: str = ""
+    # Admission checks the original library file before the worker prepares the drawing input.
+    side_source_file: str = ""
+    check_side_on_fallback: bool = False
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
     index: int
     change: str = ""
 
-    def run(self, call: ToolCall, *, picture_tool: str | None = None) -> str:
+    def run(
+        self, call: ToolCall, *, picture_tool: str | None = None, keep_prepared: bool | None = None
+    ) -> str:
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             call.job = scene.job
@@ -545,14 +661,16 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
             ]
             person = one_agent_scenes.around_person(scene, named)
             flags = product_flags.drawing_limit(scene)
-            keep, _ = one_agent_scenes.around_picture(
-                scene,
-                self.around_photo,
-                person,
-                saved_only=flags >= product_flags.SECOND_FLAG,
-                match_cast=True,
-            )
-            if keep is None:
+            if keep_prepared is None:
+                keep, _ = one_agent_scenes.around_picture(
+                    scene,
+                    self.around_photo,
+                    person,
+                    saved_only=flags >= product_flags.SECOND_FLAG,
+                    match_cast=True,
+                )
+                keep_prepared = keep is not None
+            if not keep_prepared:
                 product_flags.refuse_another_drawing(call, scene, flags)
                 start, _ = _starting_photo(scene, self.photo_this_way)
                 _one_photo_rows(scene, self, start)
@@ -577,7 +695,10 @@ def _start_shot(
     *,
     photo_this_way: int | None = None,
     around_photo: int | None = None,
+    keep_prepared: bool | None = None,
     source_file: str = "",
+    side_source_file: str = "",
+    check_side_on_fallback: bool = False,
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -593,6 +714,8 @@ def _start_shot(
         **({"photo_this_way": photo_this_way} if photo_this_way is not None else {}),
         **({"around_photo": around_photo} if around_photo is not None else {}),
         **({"source_file": source_file} if source_file else {}),
+        **({"side_source_file": side_source_file} if side_source_file else {}),
+        **({"check_side_on_fallback": True} if check_side_on_fallback else {}),
         **({"change": change} if change else {}),
     }
     tool = ShotPicture.model_validate(arguments)
@@ -610,6 +733,7 @@ def _start_shot(
     child.result = tool.run(
         child,
         picture_tool=call.tool if call.tool == DrawProductShots.name else None,
+        keep_prepared=keep_prepared,
     )
     child.answer = "made"
     child.finished_at = timezone.now()
@@ -642,12 +766,21 @@ def _is_shop_photo(photo: LibraryEntry | None) -> bool:
     )
 
 
+def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None]:
+    # The held-step fingerprint leaves out photo choices for backward compatibility.
+    return scene.pk, scene.plan_print(), scene.photo_this_way, one_agent_scenes.planned_photo(scene)
+
+
+def _originals(job: Job) -> dict[int, LibraryEntry]:
+    return {photo.number: photo for photo in library_items.originals(job)}
+
+
 def _resolve_one_photo(
     scene: Scene,
     override: int | None,
     planned: int | None,
     originals: dict[int, LibraryEntry],
-    changes: list[str],
+    ignored: list[tuple[Scene, int, str]],
 ) -> int:
     saved = int(scene.photo_this_way) if scene.photo_this_way.isdecimal() else None
     choices = dict.fromkeys(n for n in (override, planned, saved) if n is not None)
@@ -659,8 +792,7 @@ def _resolve_one_photo(
         if why:
             problems[number] = why
             continue
-        for ignored, problem in problems.items():
-            changes.append(_record_left_out(scene, ignored, problem))
+        ignored.extend((scene, skipped, problem) for skipped, problem in problems.items())
         return number
     number, why = next(iter(problems.items()))
     raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=why))
@@ -821,6 +953,30 @@ def _one_photo_rows(
     return others, carried
 
 
+def _side_words(description: str, change: str) -> str:
+    return SIDE_CHECK_REDO.format(description=description, change=change) if change else description
+
+
+def _check_fallback_side(scene: Scene, tool: ShotPicture, number: int, file: str) -> None:
+    if not (
+        settings.SIDE_CHECK_BEFORE_DRAW
+        and not side_check.is_worker_pickup()
+        and not restoring_archived_plan()
+        and not key_moment.replaying_archived_clip()
+        and real_pictures.shows_the_product(scene)
+    ):
+        return
+    answer = side_check.ask(
+        scene.job, file, _side_words(tool.description.strip(), tool.change), scene=scene.number
+    )
+    if answer is not None and answer.unseen_side:
+        line = side_check.refusal_line(scene.number, number, answer)
+        notices.post_notice(
+            scene.job, notices.SHOT_SIDE_NOT_IN_PHOTO, line, Message.Level.INFO, scene=scene.number
+        )
+        raise Refused(side_check.fallback_refusal(scene.job, line))
+
+
 def _draw_one_photo(
     step: SceneStep,
     tool: ShotPicture,
@@ -853,7 +1009,6 @@ def _draw_one_photo(
         if selected is None:
             raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
         source = selected
-        # The saved source is the file sent to the model, including a checked captionless copy.
         if tool.source_file and source.file != tool.source_file:
             notices.post_notice(
                 scene.job,
@@ -867,6 +1022,17 @@ def _draw_one_photo(
                     scene=scene.number, photo=number, why=SAVED_SHOT_PHOTO_CHANGED
                 )
             )
+        if tool.side_source_file and (source.original_file or source.file) != tool.side_source_file:
+            notices.post_notice(
+                scene.job,
+                notices.SHOT_SIDE_SOURCE_CHANGED,
+                f"Scene {scene.number}: library photo {number} changed after the side check.",
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+            raise Refused(SIDE_SOURCE_CHANGED)
+        if not_laid and tool.check_side_on_fallback:
+            _check_fallback_side(scene, tool, number, source.file)
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
