@@ -17,10 +17,10 @@ from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import ProducedItem
 
-from .conftest import HeldSteps, recorded, results_of
+from .conftest import MUG_SIDE, HeldSteps, recorded, results_of
 from .test_bare_first_told_where_it_draws import PRODUCT_FAILS, answer_after
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
-from .test_one_agent_scene_pictures import MUG_SIDE, draw, saved_plan  # noqa: F401
+from .test_one_agent_scene_pictures import draw, saved_plan  # noqa: F401
 from .test_owner_says_product_looks_wrong import OWNER, checked, filed, pictures_of, told
 from .test_scene_pictures import PICTURE_PASSES
 
