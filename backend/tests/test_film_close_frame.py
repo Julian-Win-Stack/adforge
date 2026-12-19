@@ -31,6 +31,7 @@ def _film_call(
 ) -> tuple[FilmScene, ToolCall]:
     job = picture.job
     session = job.session
+    assert session is not None
     if previewed:
         ToolCall.objects.create(
             session=session,
