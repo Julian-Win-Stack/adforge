@@ -281,8 +281,7 @@ def test_edit_and_end_keep_the_named_photo_from_the_part_fix(steps: HeldSteps) -
         steps.run_next()
         assert handoffs(purpose)[-1]["pictures"] == [repaired.file, named.file, colour]
         check = ModelCall.objects.filter(job=job, purpose="check_scene_picture").latest("pk")
-        expected = [repaired.file, named.file] if purpose == "make_end_picture" else [named.file]
-        assert [each["key"] for each in check.images][1:] == expected
+        assert [each["key"] for each in check.images][1:] == [named.file]
         repaired = call.scene_steps.get().produced.get()
     repaired.sent = {**(repaired.sent or {}), "redrawn_from": repaired.pk}
     inherited = one_photo(repaired)
