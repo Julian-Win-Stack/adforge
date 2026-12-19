@@ -88,6 +88,7 @@ def fix_part(
     try:
         before = product_redraw.find(job, key, [photo], product_redraw.DRAWN)
         if before is None:
+            record["reason"] = "not_found"
             notices.post_notice(
                 job,
                 notices.PART_FIX_NOT_FOUND,
@@ -101,7 +102,7 @@ def fix_part(
         raise
     except Exception as error:
         _failed(job, scene, error)
-        record["error"] = str(error)
+        record.update(reason="failed", error=str(error))
         return PartFix("", WHOLE, photo, "failed", record)
 
     height, width = before.bottom - before.top, before.right - before.left
@@ -172,6 +173,8 @@ def fix_part(
         )
     if kept:
         record["file"] = kept
+    else:
+        record["reason"] = reason
     return PartFix(kept, WHOLE, photo, "" if kept else reason, record)
 
 

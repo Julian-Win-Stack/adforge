@@ -111,7 +111,7 @@ def test_a_missing_product_skips_an_edit_before_or_keeps_the_result_after(
         assert recorded(api, session_id, kind="part_fix_size_unmeasured")
     else:
         assert not result.key and result.reason == "not_found"
-        assert result.record["size_before"] is None
+        assert result.record["size_before"] is None and result.record["reason"] == "not_found"
         assert recorded(api, session_id, kind="part_fix_not_found")
 
 
