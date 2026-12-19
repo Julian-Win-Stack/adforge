@@ -19,6 +19,7 @@ from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from agents.scene_agent.photos import one_photo
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import StepFinished, UnusableReply
 from jobs import notices, product_look
 from jobs.models import LibraryItem, ProducedItem, Product, Scene, SceneAgentRun, SceneStep
@@ -567,6 +568,10 @@ def test_redo_uses_the_file_saved_by_the_named_part_fix(
 
     if via == "producer":
         drawn(fake_model, say, steps, redo((2, "Lift it.")))
+        check = ModelCall.objects.get(
+            purpose="shot_side_check", handoff__shot=shot(2)["description"] + "\nChange: Lift it."
+        )
+        assert [image["key"] for image in check.images] == [saved_file]
     else:
         told(fake_model, say, OWNER, filed())
         told(fake_model, say, "Fix it.", checked(one_part_wrong()))
