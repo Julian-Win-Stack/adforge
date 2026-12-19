@@ -60,6 +60,7 @@ from .conftest import (
 from .test_erase_frame_words import OVERLAY, look_with
 from .test_one_agent_film import film
 from .test_scene_pictures import PICTURE_PASSES
+from .test_use_shop_photo_new_place import plain_photo
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1111,6 +1112,10 @@ def test_explicitly_keeping_the_shops_person_reports_the_cast_difference(
             raise BlockedBySafetyFilter("The picture was refused.")
 
         fake_model.draws("draw_around_real_photo", refuse)
+    elif method == "draw_around":
+        kept = file_store.save("textured-shop-photo.png", plain_photo())
+        job.product.library.filter(number=2).update(file=kept)
+        fake_model.draws("draw_around_real_photo", lambda images: images[0])
     call = ToolCall.objects.create(
         session=job.session,
         job=job,
