@@ -49,14 +49,10 @@ def test_the_draw_next_fact_reads_as_approved() -> None:
     assert draw_starting_picture.DRAW_NEXT_FACT == f"If you draw this scene's product next: {FACT}"
 
 
-def test_the_look_checks_third_choice_reads_as_approved() -> None:
+def test_the_look_checks_draw_it_myself_choice_reads_as_approved() -> None:
     assert look_check.SELF == "I draw it myself"
     assert look_check.FIX_FACTS.endswith(
-        '"draw the picture again": the whole picture is drawn new. Use it when the size or the '
-        "place is wrong, or when something else in the picture must change. A picture from "
-        "draw_scene_picture is drawn new in one step; a picture from draw_product_shots is drawn "
-        'from its saved shot and its one shop photo. "I draw it myself": code draws nothing '
-        "and you draw "
+        '"I draw it myself": code draws nothing and you draw '
         f"the scene's starting picture with the tool you choose. {FACT}"
     )
     assert look_check.FIX_BLANK == f"fix is blank. Choose one: {look_check.FIX_FACTS}"
