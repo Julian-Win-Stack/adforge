@@ -400,7 +400,8 @@ polish. [Polish guidance and requests](../backend/jobs/photo_polish.py)
 
 **Two product flags on one shot.** The second counted starting-picture failure adds advice to
 the picture's answer. Until the shot changes in `edit_scene`, a new drawing, a drawing from a
-photo, or an edit that redraws the product is refused. Kept shop photos, draw-around and the
+photo, or an edit that redraws the product is refused, including redraws from the owner's look
+check. Adopting an existing picture does not add a flag. Kept shop photos, draw-around and the
 real-product paste remain available. Filming a product-flagged picture asks for a written
 `check_wrong_proof` line naming the photo and why. The app accepts any nonblank line. In the 12
 ads behind #1875, one shot got six product-flagged pictures and one was filmed. Another got four.

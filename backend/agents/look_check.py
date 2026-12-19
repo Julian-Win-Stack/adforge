@@ -262,10 +262,17 @@ class CheckProductLook(AdTool):
                     'look_line is empty. Give each wrong part with its new words, or "right".'
                 )
             changes, twice = look_changes(self.look_line)
+        starting_to_fix: ProducedItem | None = None
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             if one_agent_changes.waiting_look_check(scene) is None:
                 raise Refused(NO_FILING.format(scene=scene.number))
+            if self.fix == PRODUCT_ONLY:
+                starting_to_fix = product_look.current_starting_picture(scene.pk)
+                if starting_to_fix is not None and drawn_from(starting_to_fix) is not None:
+                    product_flags.refuse_another_drawing(
+                        call, scene, product_flags.drawing_limit(scene)
+                    )
             job = scene.job
         lines: list[str] = []
         if changes:
@@ -284,7 +291,7 @@ class CheckProductLook(AdTool):
         fixed: Fixed | None = None
         if self.fix == PRODUCT_ONLY:
             # Out of the ad's lock: the redraw makes model calls.
-            made = self._fix_product(scene, changes)
+            made = self._fix_product(scene, starting_to_fix, changes)
             if isinstance(made, str):
                 # The look line changes stay saved; the scene still waits for an answer.
                 saved = " The look line changes are saved." if changes else ""
@@ -335,11 +342,12 @@ class CheckProductLook(AdTool):
             call.save(update_fields=["result", "answer", "pictures"])
         return ToolResult(call.result, shown)
 
-    def _fix_product(self, scene: Scene, changes: dict[str, str]) -> Fixed | str:
+    def _fix_product(
+        self, scene: Scene, old: ProducedItem | None, changes: dict[str, str]
+    ) -> Fixed | str:
         """Redraw only the product's square in the scene's starting picture and in its newest
         end picture; nothing is saved yet. Why nothing was redrawn when the start wasn't."""
         job = scene.job
-        old = product_look.current_starting_picture(scene.pk)
         if old is None or old.step is None:
             return NO_START.format(scene=scene.number)
         if drawn_from(old) is None:
@@ -445,6 +453,7 @@ class CheckProductLook(AdTool):
                     how = "from its saved request"
                     _draw(call, scene, root, change)
         except Refused as refusal:
+            refusal.record_after_rollback()
             return _not_redone(scene, f"Nothing was drawn for scene {scene.number}: {refusal}")
         told = (
             f"Started scene {scene.number}'s starting picture again {how}, with the real "
@@ -620,6 +629,7 @@ def _draw(call: ToolCall, scene: Scene, root: ToolCall, change: str) -> None:
     )
     tool = one_agent_scenes.DrawScenePicture.model_validate(arguments)
     locked = one_agent_scenes.locked_scene(child, scene.number, ad=tool.ad, needs_clip=False)
+    product_flags.refuse_another_drawing(call, locked, product_flags.drawing_limit(locked))
     one_agent_scenes.require_idle_scene(locked)
     run, filing = one_agent_scenes.run_for_making(child, locked)
     if run is not None and run.starting_pictures >= run.starting_picture_limit:

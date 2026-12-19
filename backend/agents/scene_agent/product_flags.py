@@ -112,6 +112,8 @@ def _counted(picture: ProducedItem) -> bool:
     sent = picture.sent or {}
     if sent.get("redrawn_from"):
         return True
+    if sent.get("reused_from"):
+        return False
     how = (sent.get("form") or {}).get("how")
     if how == PASTED:
         return True

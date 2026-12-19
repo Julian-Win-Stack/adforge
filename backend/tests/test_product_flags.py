@@ -4,6 +4,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents import look_check, reusable_media
 from agents.loop import Tool, ToolAnswer
 from agents.loop import _run as run_tool
 from agents.models import ToolCall
@@ -11,7 +12,7 @@ from agents.one_agent_filming import FilmScene
 from agents.one_agent_pictures import EditScenePicture
 from agents.one_agent_scenes import DrawScenePicture
 from agents.producer import PRODUCER
-from agents.product_shots import DrawProductShots
+from agents.product_shots import SHOT_TOOL, DrawProductShots
 from agents.scene_agent import product_flags
 from chat.models import Session
 from jobs import draw_around, notices, plan_edits
@@ -19,6 +20,7 @@ from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 
 from .conftest import recorded
 from .test_planned_real_pictures import add_picture
+from .test_same_starting_picture import _file_change
 
 pytestmark = pytest.mark.django_db
 
@@ -299,3 +301,104 @@ def test_filming_asks_for_a_written_line_only_for_a_flagged_picture(
     assert bool(
         recorded(api, session_id, kind=notices.FLAGGED_PICTURE_FILMED_WITH_PROOF.name)
     ) == bool(proof)
+
+
+@pytest.mark.usefixtures("fake_model")
+@pytest.mark.parametrize(
+    ("fix", "origin"),
+    [
+        (look_check.PRODUCT_ONLY, "draw_scene_picture"),
+        (look_check.WHOLE, "draw_scene_picture"),
+        (look_check.WHOLE, SHOT_TOOL),
+    ],
+)
+def test_owner_look_check_stops_a_third_drawing_and_records_it(
+    scene: Scene,
+    api: APIClient,
+    session_id: str,
+    fix: str,
+    origin: str,
+) -> None:
+    _picture(scene, 1)
+    current = _picture(scene, 2, tool=origin)
+    assert current.step is not None
+    earlier = current.step.tool_call
+    shot = {
+        "scene": scene.number,
+        "description": "Mug",
+        "real_size": "Cup",
+        "product_words": "none in view",
+    }
+    earlier.arguments = (
+        {
+            **shot,
+            "wide": {"shots": [shot], "cast": [], "people_place_light": "A table in daylight"},
+            "index": 0,
+        }
+        if origin == SHOT_TOOL
+        else shot
+    )
+    earlier.save(update_fields=["arguments"])
+    filing = _file_change(scene)
+    filing.product_looks_wrong = True
+    filing.save(update_fields=["product_looks_wrong"])
+
+    answer = _run(
+        scene,
+        look_check.CheckProductLook,
+        {
+            "fix": fix,
+            "look_line": "right",
+            "picture_change": "Show the handle",
+        },
+    )
+
+    assert product_flags.REFUSAL.format(count=2) in answer.text
+    assert len(recorded(api, session_id, kind=notices.THIRD_PRODUCT_DRAWING_REFUSED.name)) == 1
+    assert not scene.job.model_calls.exists()
+    assert scene.steps.count() == 2
+    filing.refresh_from_db()
+    if filing.look_checked is None:
+        clarified = _run(
+            scene,
+            look_check.CheckProductLook,
+            {
+                "fix": look_check.SELF,
+                "look_line": "right",
+                "picture_change": "Show the handle",
+            },
+        )
+        assert clarified.kind == "made", clarified.text
+        filing.refresh_from_db()
+        assert filing.look_checked is not None
+
+
+def test_an_adopted_picture_does_not_count_but_still_needs_proof_after_two_real_flags(
+    scene: Scene,
+) -> None:
+    first = _picture(scene, 1)
+    adopt = ToolCall.objects.create(
+        session=scene.job.session,
+        job=scene.job,
+        agent="producer",
+        tool="film",
+        call_id="adopt",
+        arguments={},
+    )
+    copy = reusable_media.use_picture(adopt, scene, first)
+    assert product_flags.flagged(scene) == [first]
+    assert not product_flags.told(copy)
+
+    second = _picture(scene, copy.version + 1)
+    assert product_flags.flagged(scene) == [first, second]
+    answer = _run(
+        scene,
+        FilmScene,
+        {
+            "description": "Still camera",
+            "sounds": "Room tone",
+            "picture": copy.pk,
+        },
+    )
+    assert answer.kind == "cant"
+    assert product_flags.PROOF_BLANK.format(picture=copy.pk, count=2) in answer.text
