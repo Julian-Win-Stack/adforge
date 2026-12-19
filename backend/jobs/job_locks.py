@@ -39,6 +39,8 @@ GPT_COMPACTION_LOCK = 20
 GRAPHIC_CUTS_LOCK = 21
 # One caption erase and recheck for a library frame shared by multiple ads.
 ERASE_FRAME_WORDS_LOCK = 24
+# A paste pose question for the same job, shop photo and scene words.
+POSE_FIT_LOCK = 1893
 # One words look for the library photos shared by a product's ads.
 LOOK_AT_PHOTO_WORDS_LOCK = 25
 POLISH_MEASURE_LOCK = 26

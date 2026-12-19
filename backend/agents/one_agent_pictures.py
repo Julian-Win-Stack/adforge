@@ -1,6 +1,7 @@
 """Fit, edit and preview a starting picture or make the scene's end frame."""
 
 import math
+from dataclasses import dataclass
 
 from django.conf import settings
 from django.db import transaction
@@ -22,6 +23,7 @@ from jobs import (
     on_screen_check,
     photo_polish,
     photo_quality,
+    pose_fit,
     product_edges,
     real_photo,
     real_pictures,
@@ -90,14 +92,33 @@ AROUND_BOXES = (
     "frame_shows_cm",
 )
 
+POSE_DOES_NOT_FIT = (
+    "Not pasted, nothing was charged: library photo {number} shows the product posed in a way "
+    "that can't sit in this scene without being turned or reshaped ({why}). Draw the shot from "
+    "that same photo instead (draw_product_shots with photo_this_way {number}), or paste from "
+    "a photo that shows the product posed as this scene needs it."
+)
+
 DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
 END = SceneStep.Kind.END_SCENE_PICTURE
+type _PasteEntries = dict[tuple[int, str], tuple[library.LibraryEntry, real_photo.Box | None]]
 
 
 class _MeasureKeptPhoto(Exception):
     def __init__(self, scene: Scene, item: library.LibraryEntry) -> None:
         self.scene = scene
         self.item = item
+
+
+@dataclass(frozen=True)
+class _CheckPastePose:
+    scene: Scene
+    photo: str
+    shot: str
+
+    @property
+    def key(self) -> tuple[int, str, str]:
+        return self.scene.pk, self.photo, self.shot
 
 
 class UseShopPhoto(AdTool, PhotoFit):
@@ -155,23 +176,36 @@ class UseShopPhoto(AdTool, PhotoFit):
 
     def run(self, call: ToolCall) -> str | ToolResult:
         measured = None
+        poses: dict[tuple[int, str, str], str | None] = {}
+        paste_entries: _PasteEntries = {}
         while True:
             try:
                 with transaction.atomic():
-                    answer = self._run(call, measured)
-                break
+                    answer = self._run(call, measured, poses, paste_entries)
             except _MeasureKeptPhoto as pending:
                 # Give the shared finder a committed receipt before locking the fit again.
                 checked = screened(pending.scene, pending.item)
                 photo_polish.product_pixels(pending.scene.job, checked)
                 measured = (pending.scene.pk, checked.file, checked.on_screen)
+                continue
+            if isinstance(answer, _CheckPastePose):
+                # Keep any receipts for preparing the crop, then ask with the ad unlocked.
+                poses[answer.key] = pose_fit.ask(
+                    answer.scene.job, answer.photo, answer.shot, scene=answer.scene.number
+                )
+                continue
+            break
         if isinstance(answer, Refused):
             raise answer
         return answer
 
     def _run(
-        self, call: ToolCall, measured: tuple[int, str, str] | None
-    ) -> str | ToolResult | Refused:
+        self,
+        call: ToolCall,
+        measured: tuple[int, str, str] | None,
+        poses: dict[tuple[int, str, str], str | None],
+        paste_entries: _PasteEntries,
+    ) -> str | ToolResult | Refused | _CheckPastePose:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
@@ -214,7 +248,10 @@ class UseShopPhoto(AdTool, PhotoFit):
             asked = self.real_product_in_scene
             if asked:
                 # A worn or held photo is used as a cut around the product.
-                original, crop = new_place_photo.in_scene_entry(scene.job, original)
+                entry_key = (scene.pk, original.file)
+                if entry_key not in paste_entries:
+                    paste_entries[entry_key] = new_place_photo.in_scene_entry(scene.job, original)
+                original, crop = paste_entries[entry_key]
                 if crop is not None and (
                     isinstance(library_photo.source, library.LookFrame)
                     or frame_words.is_photo(library_photo)
@@ -281,6 +318,24 @@ class UseShopPhoto(AdTool, PhotoFit):
             ):
                 return self._polish_refusal(scene, original, pixels)
             polish_required = photo_polish.failed(original) and pixels is None
+        elif self.real_product_in_scene and settings.POSE_FIT_BEFORE_PASTE:
+            shot = f"{scene.shows.strip()} {self.place(scene.product_setting)}".strip()
+            pending_pose = _CheckPastePose(scene, library_photo.file, shot)
+            if pending_pose.key not in poses:
+                return pending_pose
+            if pose_reason := poses[pending_pose.key]:
+                notices.post_notice(
+                    scene.job,
+                    notices.PASTE_POSE_DOES_NOT_FIT,
+                    f"Scene {scene.number}, library photo {library_photo.number}: {pose_reason}",
+                    Message.Level.INFO,
+                    scene=scene.number,
+                )
+                return Refused(
+                    POSE_DOES_NOT_FIT.format(
+                        number=library_photo.number, why=pose_reason.rstrip(".")
+                    )
+                )
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():

@@ -64,8 +64,13 @@ FACT = (
     "has it, the picture model draws the place and light you write around it, and code pastes "
     "the photo's own product pixels back. The product can only appear in the view the photo has."
 )
-# Word for word from spec #1640 part 7.1. Its sentences on the photo's light predate the
-# relight (part 6); Julian chose to keep them as they are.
+PASTE_POSE_FACT = (
+    "The wearer and chain length can change. The product keeps its photographed pose and "
+    "must appear from the same side, whole and unobstructed. Before pasting into a new place, "
+    "code checks whether the photographed pose fits the scene."
+)
+# From spec #1640 part 7.1, with the pose check from #1893. Its sentences on the photo's light
+# predate the relight (part 6); Julian chose to keep them as they are.
 IN_SCENE_FACT = (
     "real_product_in_scene puts the shop's real product into a scene the picture model draws "
     "around it, people allowed: code cuts the product out of a sharp shop photo (the product "
@@ -74,10 +79,8 @@ IN_SCENE_FACT = (
     "when the product's real size is unknown) and where photo_middle says, the picture model "
     "draws the scene you write in place_and_light around it, and code pastes the photo's own "
     "pixels of the product's solid body back over the model's copy. A chain, cord or strap is "
-    "drawn by the model so it fits the scene, and so are the person, pose, place and light. So "
-    "the photo's pose, chain length and who wears it do not matter: it fits any shot that sees "
-    "the product's main part from the same side as the photo does, whole, with nothing in "
-    "front of it, such as a pendant on a neck or a bottle on a table. It does not fit a product "
+    "drawn by the model so it fits the scene, and so are the person, their pose, place and light. "
+    f"{PASTE_POSE_FACT} It does not fit a product "
     "that is used, bent, worn as cloth or held in a closed hand: draw those with "
     "draw_scene_picture, where the model draws the product. The picture model sees the cast "
     "portraits and, for scenes named in match_scenes, those shots' current pictures, so people, "
