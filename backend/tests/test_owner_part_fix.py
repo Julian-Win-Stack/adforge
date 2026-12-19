@@ -13,7 +13,8 @@ from agents.loop import _run as run_tool
 from agents.models import ToolCall
 from agents.producer import PRODUCER
 from agents.scene_agent import part_fix, product_flags
-from chat.models import Session
+from agents.scene_agent.photos import ONE_PHOTO_LINE, one_photo
+from chat.models import Attachment, Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import notices, part_photos, product_look
@@ -176,6 +177,39 @@ def test_two_product_flags_prevent_a_paid_owner_part_fix(
     assert not scene.job.model_calls.exists()
     assert scene.asked_changes.get().filings.get().look_checked is None
     assert recorded(api, session_id, kind=notices.THIRD_PRODUCT_DRAWING_REFUSED.name)
+
+
+def test_an_attached_owner_picture_takes_priority_and_checks_the_repair(
+    scene: Scene, fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    add_picture(scene)
+    saved = scene.job.product.library.get(number=1).file
+    [old] = scene.produced.all()
+    old.sent = {
+        "form": {"start_from": 1},
+        "photos": [{"file": saved, "library_number": 1, "line": ONE_PHOTO_LINE}],
+    }
+    old.save(update_fields=["sent"])
+    attachment = file_store.save("owner-correction.png", picture(512, 512, (90, 110, 130)))
+    filing = scene.asked_changes.get().filings.get()
+    filing.owner_message.attachments.create(
+        kind=Attachment.Kind.PICTURE, file=attachment, position=1
+    )
+    measurements(fake_model, 0.6, 0.6)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+
+    answer = _check(scene)
+
+    assert look_check.PART_PHOTO_OWNER in answer.text
+    assert not handoffs(part_photos.PURPOSE)
+    assert handoffs(part_fix.WHOLE_PURPOSE)[0]["pictures"] == [old.file, attachment]
+    [checked] = scene.job.model_calls.filter(purpose="check_scene_picture")
+    repaired = scene.produced.latest("version")
+    assert [each["key"] for each in checked.images] == [repaired.file, attachment]
+    reference = one_photo(repaired)
+    assert reference is not None and reference.source.file == saved
+    [(_, notice)] = recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
+    assert look_check.PART_PHOTO_OWNER in notice
 
 
 def test_the_part_fix_does_not_replace_a_picture_after_the_shot_changes(

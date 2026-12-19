@@ -11,12 +11,15 @@ from django.db.models import F
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from agents import look_check, one_agent_changes, product_shots
 from agents.models import AskedChangeFiling, ToolCall
 from agents.scene_agent import part_fix
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
+from agents.scene_agent.photos import one_photo
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import StepFinished, UnusableReply
 from jobs import notices, product_look
 from jobs.models import LibraryItem, ProducedItem, Product, Scene, SceneAgentRun, SceneStep
@@ -540,3 +543,56 @@ def test_while_the_owner_pauses_no_end_picture_is_started_and_the_producer_is_to
     check = ToolCall.objects.get(tool="check_product_look")
     [step] = SceneStep.objects.filter(tool_call__call_id=f"{check.call_id}~2")
     assert "make it with make_end_picture" in step.result
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("via", ["producer", "owner-shot", "owner-legacy"])
+def test_redo_uses_the_file_saved_by_the_named_part_fix(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, via: str
+) -> None:
+    drawn(fake_model, say, steps, draw(2) if via == "owner-legacy" else shots(2))
+    photo = LibraryItem.objects.get(number=2)
+    saved_file = photo.file
+    told(
+        fake_model,
+        say,
+        "Fix the handle from photo 2.",
+        (look_check.PART_FIX_TOOL, {"scene": 2, "part": "handle", "what": "One.", "photo": 2}),
+    )
+    repaired = one_photo(pictures_of(2)[-1])
+    assert repaired is not None and repaired.source.file == saved_file
+    changed = file_store.save("updated-side.png", MUG_SIDE)
+    photo.file = changed
+    photo.save(update_fields=["file"])
+    Product.objects.get().photos.filter(position=2).update(file=changed)
+
+    if via == "producer":
+        drawn(fake_model, say, steps, redo((2, "Lift it.")))
+        check = ModelCall.objects.get(
+            purpose="shot_side_check", handoff__shot=shot(2)["description"] + "\nChange: Lift it."
+        )
+        assert [image["key"] for image in check.images] == [saved_file]
+    else:
+        told(fake_model, say, OWNER, filed())
+        told(fake_model, say, "Fix it.", checked(one_part_wrong()))
+        steps.run_held()
+
+    request = handoffs(DRAW_PURPOSE if via == "owner-legacy" else product_shots.SHOT_PURPOSE)[-1]
+    assert request["pictures"][0] == saved_file
+    assert changed not in request["pictures"]
+    saved = one_photo(pictures_of(2)[-1])
+    assert saved is not None and saved.replaced and saved.source.file == saved_file
+
+    if via == "producer":
+        drawn(
+            fake_model,
+            say,
+            steps,
+            (
+                "draw_product_shots",
+                {"redo": [{"scene": 2, "change": "Lower it.", "photo_this_way": 1}]},
+            ),
+        )
+        saved = one_photo(pictures_of(2)[-1])
+        assert saved is not None and not saved.replaced
+        assert saved.source.file == LibraryItem.objects.get(number=1).file

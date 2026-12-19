@@ -20,7 +20,7 @@ from typing import Any, Literal
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from adforge import file_store
 from chat.models import Attachment, Message
@@ -30,6 +30,7 @@ from jobs import (
     as_the_product,
     cut_and_send,
     draw_around,
+    library_items,
     notices,
     part_photos,
     product_guides,
@@ -56,7 +57,12 @@ from .scene_agent import (
 from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
 from .scene_agent.part_repair_receipts import RepairEdits
-from .scene_agent.photos import SelectedPhoto, evidence_photos, one_photo
+from .scene_agent.photos import (
+    REPLACEMENT_PHOTO,
+    SelectedPhoto,
+    evidence_photos,
+    one_photo,
+)
 from .scene_agent.picture_check import check
 
 logger = logging.getLogger(__name__)
@@ -64,19 +70,28 @@ logger = logging.getLogger(__name__)
 RIGHT = "right"
 PRODUCT_ONLY = "fix only the product"
 PART_ONLY = "fix the named part"
+PART_FIX_TOOL = "fix_product_part"
 WHOLE = "draw the picture again"
 SELF = "I draw it myself"
 REDRAW_SOURCE_FACT = (
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
     "draw_product_shots is drawn new from its one shop photo."
 )
+PART_FIX_CHOICE = (
+    f"{PART_FIX_TOOL} redraws only the part of the product you name, from the shot's own shop "
+    "photo (or the owner's photo, or the library photo you name in photo), and keeps everything "
+    "else in the picture: the people, the place, the light and the product's place, size and angle."
+)
+PART_FIX_FACT = (
+    f"{PART_FIX_CHOICE} It works on a picture whose product the picture model drew; a kept shop "
+    "photo or a pasted real product already holds the real pixels."
+)
 FIX_FACTS = (
     f'"{PRODUCT_ONLY}": for a tiny product, code redraws just the small square around the '
     "product. It can change the product's shape, parts and colour. It cannot change its size "
     "or where it sits. "
-    f'Everything else in the picture stays. "{PART_ONLY}": for any other product that looks '
-    "wrong in a drawn picture, name the wrong part and what must be true of it. Code redraws "
-    f'only that part using one real photo. "{WHOLE}": the whole picture is drawn new. Use it '
+    f'Everything else in the picture stays. "{PART_ONLY}" (with part and what): '
+    f'{PART_FIX_CHOICE} "{WHOLE}": the whole picture is drawn new. Use it '
     "first when the product is in the wrong place or used the wrong way, and when the size is "
     "wrong or something else in the picture must change. "
     f"{REDRAW_SOURCE_FACT} "
@@ -84,8 +99,22 @@ FIX_FACTS = (
     f"choose. {BARE_FIRST_FACT}"
 )
 FIX_BLANK = f"fix is blank. Choose one: {FIX_FACTS}"
-PART_BOX = "For the part fix, name the product part that looks wrong in this picture."
-WHAT_BOX = "For the part fix, say what must be true of that part."
+PART_BOX = (
+    "The one wrong part of the product, in a few words, as the picture shows it (for example "
+    '"the strap behind the ear"). When the whole product is another product, the whole product. '
+    "The picture model reads only this short name beside the cut and the one photo: it cannot "
+    "see library numbers."
+)
+WHAT_BOX = (
+    'What must be true of that part, as the real product has it (for example "two blue button '
+    'marks and no logo").'
+)
+PHOTO_BOX = (
+    "Leave null to redraw the part from the shop photo the shot was drawn from. A library "
+    "number here redraws it from that photo instead, and the shot is checked against that "
+    "photo from then on. The photo shows the product from the same side as the picture; "
+    "a graphic with printed words gets its words copied."
+)
 PART_BLANK = "Give part: the name of the product part that looks wrong."
 WHAT_BLANK = "Give what: what must be true of that part."
 PART_TINY = f'This product is tiny. Choose "{PRODUCT_ONLY}" to fix its look.'
@@ -114,18 +143,30 @@ CHECK_PART_TINY = (
 )
 CHECK_PART_HELP = (
     "Fix a named part of the product in a scene's current drawn starting picture. Use it "
-    "when the product is in the right place and use, but a part looks wrong. Code picks one "
-    "real shop photo, repairs the part and checks the new picture."
+    f"when the product is in the right place and use, but a part looks wrong. {PART_FIX_FACT}"
 )
 PART_PICK_UNAVAILABLE = "The photo check could not answer which real photo shows the part."
 PART_INCOMPLETE = "The part fix could not finish. The scene's starting picture stays as it is."
 PART_STALE = "The shot, its starting picture or the owner's request changed during the part fix."
+PART_PHOTO_CHANGED = "Library photo {number} changed before the part fix. Pick the photo again."
 PART_KEPT = (
     "Fixed the named part in scene {scene}: starting picture {picture}. The {way} fix copied "
     "library photo {photo} ({source}). The check on the new picture: {ruling}."
 )
 PART_PHOTO_OWNER = "attached by the owner"
 PART_PHOTO_PICKED = "picked from the shop's photos"
+PART_PHOTO_NAMED = "named by the Producer"
+PART_PHOTO_SHOT = "saved as the shot's photo"
+OWNER_SOURCE = "owner"
+NAMED_SOURCE = "named"
+SHOT_SOURCE = "shot"
+PICKED_SOURCE = "picked"
+PART_PHOTO_SOURCE = {
+    OWNER_SOURCE: PART_PHOTO_OWNER,
+    NAMED_SOURCE: PART_PHOTO_NAMED,
+    SHOT_SOURCE: PART_PHOTO_SHOT,
+    PICKED_SOURCE: PART_PHOTO_PICKED,
+}
 PART_WHOLE = "whole-picture"
 PART_ZOOM = "zoomed-crop"
 PART_CHECK_PHOTO = "The real photo used to fix the named part."
@@ -568,12 +609,13 @@ class CheckProductLook(AdTool):
         change = " ".join(
             each.strip() for each in [*edits, self.picture_change] if each and each.strip()
         )
+        photo = one_photo(old)
+        replacement = photo.source if photo is not None and photo.replaced else None
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
                     how = "from its saved shot and its one shop photo"
                     earlier = str(root.arguments.get("change") or "").strip()
-                    photo = one_photo(old)
                     _shot(
                         call,
                         self.ad,
@@ -581,10 +623,11 @@ class CheckProductLook(AdTool):
                         " ".join(filter(None, [earlier, change])),
                         photo_this_way=photo.source.library_number if photo is not None else None,
                         source_file=photo.source.file if photo is not None else "",
+                        replacement=replacement,
                     )
                 else:
                     how = "from its saved request, with the real photos and the current look line"
-                    _draw(call, scene, root, change)
+                    _draw(call, scene, root, change, replacement=replacement)
         except Refused as refusal:
             refusal.record_after_rollback()
             return _not_redone(scene, f"Nothing was drawn for scene {scene.number}: {refusal}")
@@ -606,11 +649,12 @@ class CheckProductLook(AdTool):
 
 class FixProductPart(AdTool):
     __doc__ = CHECK_PART_HELP
-    name = "fix_product_part"
+    name = PART_FIX_TOOL
 
     scene: int
     part: str = Field(default="", description=PART_BOX)
     what: str = Field(default="", description=WHAT_BOX)
+    photo: StrictInt | None = Field(default=None, description=PHOTO_BOX)
 
     def run(self, call: ToolCall) -> ToolResult:
         if call.answer == "made" and call.result:
@@ -634,7 +678,39 @@ class FixProductPart(AdTool):
                     call, scene, product_flags.drawing_limit(scene)
                 )
         _require_part_boxes(call, scene, self.part, self.what)
-        return _repair_part(call, scene, target, [], part=self.part, what=self.what, ad=self.ad)
+        named = _named_repair_photo(scene, self.photo) if self.photo is not None else None
+        return _repair_part(
+            call, scene, target, [], part=self.part, what=self.what, ad=self.ad, named=named
+        )
+
+
+@dataclass(frozen=True)
+class NamedRepairPhoto:
+    row: int
+    photo: SelectedPhoto
+
+
+def _named_repair_photo(
+    scene: Scene, number: int, *, expected: NamedRepairPhoto | None = None
+) -> NamedRepairPhoto:
+    photo, why = product_shots._starting_photo(scene, number, exact_shop_photo=True)
+    if photo is not None:
+        row = (
+            scene.job.product.library.filter(number=number, file=photo.file)
+            .values_list("pk", flat=True)
+            .first()
+        )
+        if row is not None:
+            found = NamedRepairPhoto(row, photo)
+            if expected is None or found == expected:
+                return found
+        why = PART_PHOTO_CHANGED.format(number=number)
+    if why == product_shots.START_PHOTO_UNAVAILABLE:
+        why = library_items.outside_ad_library(scene.job, [number], shop_photos_only=True)
+    notices.post_notice(
+        scene.job, notices.PART_FIX_PHOTO_UNAVAILABLE, why, Message.Level.INFO, scene=scene.number
+    )
+    raise Refused(why)
 
 
 def _require_part_boxes(call: ToolCall, scene: Scene, part: str, what: str) -> None:
@@ -694,15 +770,47 @@ def _repair_part(
     part: str,
     what: str,
     ad: int | None,
+    named: NamedRepairPhoto | None = None,
 ) -> ToolResult:
     with one_at_a_time(OWNER_PART_REPAIR_LOCK, str(scene.pk)):
         call.refresh_from_db(fields=["answer", "result", "pictures"])
         if call.answer == "made" and call.result:
             return ToolResult(call.result, [Image(**each) for each in call.pictures])
         try:
-            return _repair_locked(call, scene, target, lines, part=part, what=what, ad=ad)
+            return _repair_locked(
+                call, scene, target, lines, part=part, what=what, ad=ad, named=named
+            )
         except PartTargetChanged:
             return _part_wait(call, scene, lines, target, PART_STALE, notices.PART_FIX_STALE)
+
+
+def _repair_reference(
+    job: Job,
+    old: ProducedItem,
+    part: str,
+    owner: Message | None,
+    named: NamedRepairPhoto | None,
+    *,
+    retry_call: int,
+) -> tuple[SelectedPhoto | None, str]:
+    attached = (
+        owner is not None
+        and owner.session_id == job.session_id
+        and owner.role == Message.Role.USER
+        and owner.attachments.filter(kind=Attachment.Kind.PICTURE).exists()
+    )
+    if not attached:
+        if named is not None:
+            return named.photo, NAMED_SOURCE
+        if saved := one_photo(old):
+            return saved.source, SHOT_SOURCE
+    item = part_photos.pick_or_raise(job, old.file, part, owner, retry_call=retry_call)
+    return (
+        SelectedPhoto(file=item.file, line=PART_CHECK_PHOTO, library_number=item.number)
+        if item is not None
+        else None,
+        OWNER_SOURCE if attached else PICKED_SOURCE,
+    )
 
 
 class PartTargetChanged(Refused):
@@ -718,6 +826,7 @@ def _repair_locked(
     part: str,
     what: str,
     ad: int | None,
+    named: NamedRepairPhoto | None,
 ) -> ToolResult:
     def current_scene() -> Scene:
         try:
@@ -773,22 +882,19 @@ def _repair_locked(
     try:
         preflight(require_eligible=True)
         with nullcontext() if owner_message is not None else charged_to(None):
-            photo = part_photos.pick_or_raise(
-                scene.job, old.file, part.strip(), owner_message, retry_call=call.pk
+            photo, source = _repair_reference(
+                scene.job, old, part.strip(), owner_message, named, retry_call=call.pk
             )
     except part_photos.PickUnavailable:
         return _part_wait(call, scene, lines, target, PART_PICK_UNAVAILABLE)
     if photo is not None:
         preflight(require_eligible=True)
+        if source == NAMED_SOURCE:
+            assert named is not None and photo.library_number is not None
+            _named_repair_photo(scene, photo.library_number, expected=named)
         repair_target["photo"] = photo.file
         if edits.exclude(handoff__details__owner_part_repair__target=repair_target).exists():
             raise PartTargetChanged(PART_STALE)
-        attached = (
-            owner_message is not None
-            and owner_message.attachments.filter(
-                kind=Attachment.Kind.PICTURE, file=photo.file
-            ).exists()
-        )
         with checked_before_paid_work(lambda _: preflight(require_eligible=True)):
             fixed = part_fix.fix_part(
                 scene.job,
@@ -796,25 +902,23 @@ def _repair_locked(
                 photo=photo.file,
                 part=part,
                 what=what,
-                photo_number=photo.number,
+                photo_number=photo.library_number,
                 scene=scene.number,
                 edit=RepairEdits(call, repair_target),
             )
         if not fixed.key:
             # The repair engine already recorded why the attempt failed.
             return _part_wait(call, scene, lines, target, PART_INCOMPLETE)
-        evidence = SelectedPhoto(
-            file=photo.file, line=PART_CHECK_PHOTO, library_number=photo.number
-        )
         preflight(require_eligible=True)
         ruling = check(
             scene.job,
             fixed.key,
-            [evidence],
+            [photo],
             scene_step=old.step,
             starting=scene,
             colour=cut_and_send.planned_colour(scene),
             making="starting picture",
+            drawn=source == NAMED_SOURCE or one_photo(old) is not None,
         )
     with transaction.atomic():
         scene = current_scene()
@@ -835,22 +939,31 @@ def _repair_locked(
             return _part_answer(
                 call, [*lines, PART_NO_PHOTO if owner_message else CHECK_PART_NO_PHOTO]
             )
+        photo_record = photo.model_dump(exclude_none=True)
+        repair_record = {
+            **fixed.record,
+            "photo": {"file": photo.file, "number": photo.library_number, "from": source},
+            "owner_photo": source == OWNER_SOURCE,
+            "moment": moment,
+        }
+        if source == NAMED_SOURCE:
+            repair_record["check_photo"] = photo_record
         repaired = _new_version(
             old,
             product_redraw.Redrawn(fixed.key, ruling),
             made_from=old.made_from,
             extra_sent={
-                "part_fix": {**fixed.record, "owner_photo": attached, "moment": moment},
-                "photos": [evidence.model_dump(exclude_none=True)],
+                "part_fix": repair_record,
+                "photos": [photo_record],
                 "product_flag_started_at": target.started_at,
             },
         )
-        source = PART_PHOTO_OWNER if attached else PART_PHOTO_PICKED
+        source_words = PART_PHOTO_SOURCE[source]
         notices.post_notice(
             scene.job,
             notices.PART_FIX_RAN,
             f"Part fix at the {moment} step in scene {scene.number}: {fixed.way}, "
-            f"photo {photo.number} ({source}).",
+            f"photo {photo.library_number} ({source_words}).",
             Message.Level.INFO,
             scene=scene.number,
         )
@@ -859,8 +972,8 @@ def _repair_locked(
                 scene=scene.number,
                 picture=repaired.pk,
                 way=PART_WHOLE if fixed.way == part_fix.WHOLE else PART_ZOOM,
-                photo=photo.number,
-                source=source,
+                photo=photo.library_number,
+                source=source_words,
                 ruling=json.dumps(ruling),
             )
         )
@@ -1071,6 +1184,7 @@ def _shot(
     *,
     photo_this_way: int | None,
     source_file: str = "",
+    replacement: SelectedPhoto | None,
 ) -> None:
     """Redo a product shot from its saved group and index with the change, as
     draw_product_shots' redo does."""
@@ -1083,16 +1197,28 @@ def _shot(
         change,
         photo_this_way=photo_this_way if photo_this_way is not None else shot.photo_this_way,
         source_file=source_file,
+        replacement=replacement,
     )
 
 
-def _draw(call: ToolCall, scene: Scene, root: ToolCall, change: str) -> None:
+def _draw(
+    call: ToolCall,
+    scene: Scene,
+    root: ToolCall,
+    change: str,
+    *,
+    replacement: SelectedPhoto | None,
+) -> None:
     """Draw a drawn picture again from its saved request, with the picture change."""
     arguments = dict(root.arguments)
+    arguments.pop(REPLACEMENT_PHOTO, None)
     if change:
         arguments["description"] = (
             f"{arguments.get('description', '')}\n{CHANGE_LINE.format(change=change)}"
         )
+    tool = one_agent_scenes.DrawScenePicture.model_validate(arguments)
+    if replacement is not None:
+        arguments[REPLACEMENT_PHOTO] = replacement.model_dump(exclude_none=True)
     child = ToolCall.objects.create(
         session=call.session,
         job=scene.job,
@@ -1104,14 +1230,13 @@ def _draw(call: ToolCall, scene: Scene, root: ToolCall, change: str) -> None:
         started_at=timezone.now(),
         turn_stamp=call.turn_stamp,
     )
-    tool = one_agent_scenes.DrawScenePicture.model_validate(arguments)
     locked = one_agent_scenes.locked_scene(child, scene.number, ad=tool.ad, needs_clip=False)
     product_flags.refuse_another_drawing(call, locked, product_flags.drawing_limit(locked))
     one_agent_scenes.require_idle_scene(locked)
     run, filing = one_agent_scenes.run_for_making(child, locked)
     if run is not None and run.starting_pictures >= run.starting_picture_limit:
         raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
-    tool.references(locked)
+    tool.references(locked, replacement=replacement)
     one_agent_scenes.start_making_step(
         child,
         locked,

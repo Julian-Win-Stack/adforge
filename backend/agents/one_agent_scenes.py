@@ -66,7 +66,7 @@ from . import (
     scene_agent,
 )
 from .loop import Refused
-from .models import AskedChangeFiling, ToolCall
+from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .on_screen_gate import screened
 from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
 from .producer_scenes import _start_step
@@ -81,6 +81,7 @@ from .scene_agent.draw_starting_picture import (
     refused_shop_models,
     result,
 )
+from .scene_agent.photos import REPLACEMENT_PHOTO, SelectedPhoto
 
 MAKING_STEPS = (
     SceneStep.Kind.DRAW_SCENE_PICTURE,
@@ -812,10 +813,27 @@ class DrawScenePicture(AdTool):
         check_limit: bool = True,
         fallback: int | None = None,
         include_product: bool = True,
+        replacement: SelectedPhoto | None = None,
     ) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...], list[str]]:
         changes: list[str] = []
         originals = {item.number: item for item in library_items.originals(scene.job)}
-        library_picks = [pick for pick in self.picks if isinstance(pick, LibraryPick)]
+        replaced = (
+            {
+                number
+                for number, item in originals.items()
+                if library_items.is_original_shop_photo(item)
+            }
+            if replacement is not None
+            else set()
+        )
+        if replacement is not None and replacement.library_number is not None:
+            replaced.add(replacement.library_number)
+        library_picks = [
+            pick
+            for pick in self.picks
+            if isinstance(pick, LibraryPick) and pick.library_item not in replaced
+        ]
+
         earlier_picks = [pick for pick in self.picks if isinstance(pick, EarlierPicturePick)]
         cast_picks = [pick for pick in self.picks if isinstance(pick, CastPick)]
         named = {pick.library_item for pick in library_picks}
@@ -878,13 +896,14 @@ class DrawScenePicture(AdTool):
             if (
                 number in originals
                 and number not in named
+                and number not in replaced
                 and number not in excluded
                 and originals[number].kind != "how-to"
             ):
                 hard_list.refuse_part_picture_elsewhere(scene, [number])
                 picks.append(Pick(item=number, take=f"Use this to show {saved.for_}."))
                 named.add(number)
-        if include_product:
+        if include_product and replacement is None:
             product = as_the_product.chosen(
                 scene.job, planned, leave_out=excluded, colour=cut_and_send.planned_colour(scene)
             )
@@ -962,7 +981,7 @@ class DrawScenePicture(AdTool):
                     whole_shop_model=picked.whole_shop_model if picked else False,
                 ),
             )
-        if check_limit and len(picks) + len(carried) > room:
+        if check_limit and len(picks) + len(carried) + int(replacement is not None) > room:
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
                 "including the product photos, cast portraits and place. Remove some of your picks."
@@ -979,7 +998,11 @@ def pending_part_slot(scene: Scene, *, part_missing: bool) -> int:
 
 
 def draw(step: SceneStep) -> ProducedItem:
-    tool = DrawScenePicture.model_validate(step.tool_call.arguments)
+    call = step.tool_call
+    arguments = dict(call.arguments)
+    saved = arguments.pop(REPLACEMENT_PHOTO, None) if call.agent == PRODUCT_SHOT_AGENT else None
+    tool = DrawScenePicture.model_validate(arguments)
+    replacement = SelectedPhoto.model_validate(saved) if saved is not None else None
     number = next(
         (saved[_PLANNED_PHOTO] for saved in step.pictures_sent if _PLANNED_PHOTO in saved), None
     )
@@ -1010,9 +1033,11 @@ def draw(step: SceneStep) -> ProducedItem:
     ):
         raise DrawRequestInterrupted
     fallback = number if not_laid and isinstance(number, int) else None
-    tool.references(step.scene, fallback=fallback)
+    tool.references(step.scene, fallback=fallback, replacement=replacement)
     prepare_owner_part(step.scene)
-    picks, earlier, changes = tool.references(step.scene, fallback=fallback)
+    picks, earlier, changes = tool.references(
+        step.scene, fallback=fallback, replacement=replacement
+    )
     if not_laid:
         changes.append(not_laid)
     description = tool.description
@@ -1031,6 +1056,7 @@ def draw(step: SceneStep) -> ProducedItem:
         step=step,
         earlier=earlier,
         code_changes=tuple(change for change in changes if change not in step.tool_call.result),
+        replacement=replacement,
     )
 
 

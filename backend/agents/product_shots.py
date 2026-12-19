@@ -70,7 +70,7 @@ from .scene_agent.draw_starting_picture import (
 )
 from .scene_agent.photos import COLOUR_PHOTO_LINE as COLOUR_PHOTO_LINE
 from .scene_agent.photos import ONE_PHOTO_LINE as ONE_PHOTO_LINE
-from .scene_agent.photos import SelectedPhoto
+from .scene_agent.photos import REPLACEMENT_PHOTO, SelectedPhoto, one_photo
 from .scene_agent.picture_check import check
 from .scene_prompts import PRODUCT_DESIGN_LINE
 
@@ -290,7 +290,8 @@ class _DrawPreparation:
     start_photos: dict[int, int]
     around_photos: dict[int, int]
     kept: set[int]
-    side_questions: list[tuple[int, int, str]]
+    side_questions: list[tuple[int, int, str, str]]
+    replacements: dict[int, SelectedPhoto]
     ignored: list[tuple[Scene, int, str]]
     changes: list[str]
 
@@ -378,6 +379,7 @@ class DrawProductShots(AdTool):
                     or prepared.job.product.product_name != job.product.product_name
                     or cast.members(prepared.job) != cast.members(job)
                     or (self.redo and prepared.groups != self._redone(call, job))
+                    or prepared.replacements != self._replacements(locked)
                 ):
                     continue
                 for scene in locked.values():
@@ -396,6 +398,17 @@ class DrawProductShots(AdTool):
             session=call.session, call_id__startswith=f"{call.call_id}~"
         ).exists()
 
+    def _replacements(self, scenes: dict[int, Scene]) -> dict[int, SelectedPhoto]:
+        replacements: dict[int, SelectedPhoto] = {}
+        for redo in self.redo:
+            if redo.photo_this_way is not None:
+                continue
+            picture = product_look.current_starting_picture(scenes[redo.scene].pk)
+            inherited = one_photo(picture) if picture is not None else None
+            if inherited is not None and inherited.replaced:
+                replacements[redo.scene] = inherited.source
+        return replacements
+
     def _prepare(self, call: ToolCall, named: list[Shot] | list[Redo]) -> _DrawPreparation:
         # Resolve precisely the sources workers will use, before taking the ad lock.
         scenes = {each.scene: _a_planned_scene(call, each.scene, ad=self.ad) for each in named}
@@ -413,7 +426,8 @@ class DrawProductShots(AdTool):
         start_photos: dict[int, int] = {}
         around_photos: dict[int, int] = {}
         kept: set[int] = set()
-        questions: list[tuple[int, int, str]] = []
+        questions: list[tuple[int, int, str, str]] = []
+        replacements = self._replacements(scenes)
         ignored: list[tuple[Scene, int, str]] = []
         draw_around_plan = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
         grouped = {
@@ -427,6 +441,21 @@ class DrawProductShots(AdTool):
             group, entry, change = grouped[each.scene]
             override = each.photo_this_way
             drawn_because = each.drawn_because
+            words = _side_words(entry["description"].strip(), change)
+            replacement = replacements.get(each.scene)
+            if replacement is not None:
+                product_flags.refuse_another_drawing(
+                    call, scene, product_flags.drawing_limit(scene)
+                )
+                one_agent_scenes.refuse_unexplained_draw(scene, drawn_because)
+                number = replacement.library_number
+                assert number is not None
+                start_photos[each.scene] = number
+                if real_pictures.shows_the_product(scene):
+                    questions.append(
+                        (each.scene, number, replacement.original_file or replacement.file, words)
+                    )
+                continue
             saved_redo = isinstance(each, Redo) and scene.plan_photo_this_way is not None
             if saved_redo and override is None and scene.photo_this_way.isdecimal():
                 override = int(scene.photo_this_way)
@@ -467,8 +496,7 @@ class DrawProductShots(AdTool):
                 if number != planned:
                     around_photos.pop(each.scene, None)
                 if real_pictures.shows_the_product(scene):
-                    description = entry["description"].strip()
-                    questions.append((each.scene, number, _side_words(description, change)))
+                    questions.append((each.scene, number, originals[number].file, words))
             start_photos[each.scene] = number
         return _DrawPreparation(
             job,
@@ -479,6 +507,7 @@ class DrawProductShots(AdTool):
             around_photos,
             kept,
             questions,
+            replacements,
             ignored,
             changes,
         )
@@ -495,10 +524,8 @@ class DrawProductShots(AdTool):
         if not self._side_check_enabled():
             return []
         unseen = []
-        for scene, number, words in prepared.side_questions:
-            answer = side_check.ask(
-                prepared.job, prepared.originals[number].file, words, scene=scene
-            )
+        for scene, number, file, words in prepared.side_questions:
+            answer = side_check.ask(prepared.job, file, words, scene=scene)
             if answer is not None and answer.unseen_side:
                 unseen.append((scene, side_check.refusal_line(scene, number, answer)))
         return unseen
@@ -516,12 +543,12 @@ class DrawProductShots(AdTool):
             _record_left_out(scene, number, why) for scene, number, why in prepared.ignored
         ]
         for number, scene in locked.items():
-            if number not in prepared.kept:
+            if number not in prepared.kept and number not in prepared.replacements:
                 scene.plan_photo_this_way = scene.planned_product_photo
                 scene.photo_this_way = str(prepared.start_photos[number])
                 scene.save(update_fields=["photo_this_way", "plan_photo_this_way"])
         checked_sources = (
-            {scene: prepared.originals[number].file for scene, number, _ in prepared.side_questions}
+            {scene: file for scene, _, file, _ in prepared.side_questions}
             if self._side_check_enabled()
             else {}
         )
@@ -540,6 +567,7 @@ class DrawProductShots(AdTool):
                         around_photo=prepared.around_photos.get(number),
                         keep_prepared=number in prepared.kept,
                         side_source_file=checked_sources.get(number, ""),
+                        replacement=prepared.replacements.get(number),
                         check_side_on_fallback=self._side_check_enabled()
                         and number in prepared.kept,
                     )
@@ -637,6 +665,7 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     # Admission checks the original library file before the worker prepares the drawing input.
     side_source_file: str = ""
     check_side_on_fallback: bool = False
+    replacement_photo: SelectedPhoto | None = None
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
@@ -672,7 +701,9 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 keep_prepared = keep is not None
             if not keep_prepared:
                 product_flags.refuse_another_drawing(call, scene, flags)
-                start, _ = _starting_photo(scene, self.photo_this_way)
+                start = self.replacement_photo
+                if start is None:
+                    start, _ = _starting_photo(scene, self.photo_this_way)
                 _one_photo_rows(scene, self, start)
             one_agent_scenes.start_making_step(
                 call,
@@ -699,6 +730,7 @@ def _start_shot(
     source_file: str = "",
     side_source_file: str = "",
     check_side_on_fallback: bool = False,
+    replacement: SelectedPhoto | None = None,
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -716,6 +748,7 @@ def _start_shot(
         **({"source_file": source_file} if source_file else {}),
         **({"side_source_file": side_source_file} if side_source_file else {}),
         **({"check_side_on_fallback": True} if check_side_on_fallback else {}),
+        **({REPLACEMENT_PHOTO: replacement.model_dump(exclude_none=True)} if replacement else {}),
         **({"change": change} if change else {}),
     }
     tool = ShotPicture.model_validate(arguments)
@@ -850,13 +883,15 @@ def _caption_failure(scene: Scene, photo: int, why: str) -> None:
 
 
 def _starting_photo(
-    scene: Scene, number: int | None, *, clean: bool = False
+    scene: Scene, number: int | None, *, clean: bool = False, exact_shop_photo: bool = False
 ) -> tuple[SelectedPhoto | None, str]:
     if number is None:
         return None, ""
     photo = next(
         (item for item in library_items.originals(scene.job) if item.number == number), None
     )
+    if exact_shop_photo and (photo is None or not library_items.is_original_shop_photo(photo)):
+        return None, START_PHOTO_UNAVAILABLE
     if why := _start_photo_problem(scene, number, photo):
         return None, why
     assert photo is not None
@@ -1001,38 +1036,43 @@ def _draw_one_photo(
             raise Refused(SHOT_REFUSED)
         if step.prompt:
             raise DrawRequestInterrupted
-        number = tool.photo_this_way
-        if number is None:
-            originals = {item.number: item for item in library_items.originals(scene.job)}
-            number = _resolve_one_photo(scene, None, tool.around_photo, originals, [])
-        selected, reason = _starting_photo(scene, number, clean=True)
+        selected = tool.replacement_photo
         if selected is None:
-            raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
+            number = tool.photo_this_way
+            if number is None:
+                originals = {item.number: item for item in library_items.originals(scene.job)}
+                number = _resolve_one_photo(scene, None, tool.around_photo, originals, [])
+            selected, reason = _starting_photo(scene, number, clean=True)
+            if selected is None:
+                raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
         source = selected
         if tool.source_file and source.file != tool.source_file:
             notices.post_notice(
                 scene.job,
                 notices.SHOT_REDO_SOURCE_CHANGED,
-                f"Scene {scene.number}: library photo {number} changed since the saved draw.",
+                f"Scene {scene.number}: library photo {source.library_number} "
+                "changed since the saved draw.",
                 Message.Level.INFO,
                 scene=scene.number,
             )
             raise Refused(
                 PHOTO_UNUSABLE.format(
-                    scene=scene.number, photo=number, why=SAVED_SHOT_PHOTO_CHANGED
+                    scene=scene.number, photo=source.library_number, why=SAVED_SHOT_PHOTO_CHANGED
                 )
             )
         if tool.side_source_file and (source.original_file or source.file) != tool.side_source_file:
             notices.post_notice(
                 scene.job,
                 notices.SHOT_SIDE_SOURCE_CHANGED,
-                f"Scene {scene.number}: library photo {number} changed after the side check.",
+                f"Scene {scene.number}: library photo {source.library_number} "
+                "changed after the side check.",
                 Message.Level.INFO,
                 scene=scene.number,
             )
             raise Refused(SIDE_SOURCE_CHANGED)
         if not_laid and tool.check_side_on_fallback:
-            _check_fallback_side(scene, tool, number, source.file)
+            assert source.library_number is not None
+            _check_fallback_side(scene, tool, source.library_number, source.file)
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
@@ -1173,6 +1213,7 @@ def _draw_one_photo(
             },
             "start_from": source.library_number,
             "small_zoom": zoomed.record,
+            **({REPLACEMENT_PHOTO: True} if tool.replacement_photo is not None else {}),
             **({"body_size": sized.record} if sized else {}),
         },
         step=step,

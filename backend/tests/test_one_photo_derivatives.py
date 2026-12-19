@@ -3,6 +3,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import product_shots
+from agents.look_check import FixProductPart
 from agents.models import ToolCall
 from agents.one_agent_pictures import EditScenePicture, MakeSceneEndPicture
 from agents.product_shots import SHOT_TOOL, START_PHOTO_LINE
@@ -230,3 +231,58 @@ def test_a_redo_never_draws_from_replacement_pixels_at_the_saved_library_number(
 
     assert not handoffs(product_shots.SHOT_PURPOSE)
     assert recorded(api, session_id, kind=notices.SHOT_REDO_SOURCE_CHANGED.name)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("six_scenes")
+def test_edit_and_end_keep_the_named_photo_from_the_part_fix(steps: HeldSteps) -> None:
+    job = Job.objects.get()
+    session = job.session
+    assert session is not None
+    old = recorded_start(job, colour=True)
+    named = add_to_library(
+        job,
+        file_store.save("other-mug-side.png", MUG_SIDE),
+        PictureLabel(kind="side", side="back", alone="yes", colour="green", label="Mug back."),
+        PagePhoto(photo=3),
+    )
+    job.product.photos.create(position=3, file=named.file)
+    repair_args = {"scene": 1, "part": "the handle", "what": "one handle", "photo": named.number}
+    repair_call = ToolCall.objects.create(
+        session=session,
+        job=job,
+        agent="producer",
+        tool=FixProductPart.name,
+        call_id="named-repair",
+        arguments=repair_args,
+    )
+    FixProductPart.model_validate(repair_args).run(repair_call)
+    repaired = job.scenes.get(number=1).produced.latest("version")
+    assert repaired.pk != old.pk
+    shot = one_photo(repaired)
+    assert shot is not None and shot.source.file == named.file
+    colour = LibraryItem.objects.get(number=2).file
+
+    for tool_class, purpose in (
+        (EditScenePicture, "draw_scene_picture"),
+        (MakeSceneEndPicture, "make_end_picture"),
+    ):
+        args = {"scene": 1, "picture": repaired.pk, "change": "Move the mug closer.", "keep": []}
+        tool = tool_class.model_validate(args)
+        call = ToolCall.objects.create(
+            session=session,
+            job=job,
+            agent="producer",
+            tool=tool.name,
+            call_id=f"{tool.name}-{repaired.pk}",
+            arguments=args,
+        )
+        tool.run(call)
+        steps.run_next()
+        assert handoffs(purpose)[-1]["pictures"] == [repaired.file, named.file, colour]
+        check = ModelCall.objects.filter(job=job, purpose="check_scene_picture").latest("pk")
+        assert [each["key"] for each in check.images][1:] == [named.file]
+        repaired = call.scene_steps.get().produced.get()
+    repaired.sent = {**(repaired.sent or {}), "redrawn_from": repaired.pk}
+    inherited = one_photo(repaired)
+    assert inherited is not None and inherited.source.file == named.file
