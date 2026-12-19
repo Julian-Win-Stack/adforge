@@ -35,19 +35,18 @@ PROOF_BOX = (
 )
 
 
-class DrawingRefused(Refused):
-    def __init__(self, call: ToolCall, scene: Scene, count: int) -> None:
-        self.call = call
+class ProductFlagRefused(Refused):
+    def __init__(self, scene: Scene, text: str, kind: notices.Kind, record: str) -> None:
         self.scene = scene
-        self.count = count
-        super().__init__(REFUSAL.format(count=count))
+        self.kind = kind
+        self.record = record
+        super().__init__(text)
 
     def record_after_rollback(self) -> None:
         notices.post_notice(
             self.scene.job,
-            notices.THIRD_PRODUCT_DRAWING_REFUSED,
-            f"Scene {self.scene.number}: {self.call.tool} call {self.call.pk} refused, "
-            f"the shot's pictures were failed on the product {self.count} times.",
+            self.kind,
+            self.record,
             Message.Level.INFO,
             scene=self.scene.number,
         )
@@ -61,7 +60,13 @@ def drawing_limit(scene: Scene) -> int:
 
 def refuse_another_drawing(call: ToolCall, scene: Scene, count: int) -> None:
     if count >= SECOND_FLAG:
-        raise DrawingRefused(call, scene, count)
+        raise ProductFlagRefused(
+            scene,
+            REFUSAL.format(count=count),
+            notices.THIRD_PRODUCT_DRAWING_REFUSED,
+            f"Scene {scene.number}: {call.tool} call {call.pk} refused, the shot's pictures "
+            f"were failed on the product {count} times.",
+        )
 
 
 def require_proof_line(
@@ -74,7 +79,13 @@ def require_proof_line(
         return
     written = (proof or "").strip()
     if not written:
-        raise Refused(PROOF_BLANK.format(picture=picture.pk, count=count))
+        raise ProductFlagRefused(
+            scene,
+            PROOF_BLANK.format(picture=picture.pk, count=count),
+            notices.FLAGGED_PICTURE_PROOF_BLANK,
+            f"Scene {scene.number}: film call {call.pk} gave no proof for flagged picture "
+            f"{picture.pk} after {count} product flags.",
+        )
     notices.post_notice(
         scene.job,
         notices.FLAGGED_PICTURE_FILMED_WITH_PROOF,

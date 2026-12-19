@@ -192,10 +192,12 @@ def _run(
     return run_tool(PRODUCER, call, tool, restarted=saved)
 
 
-def test_the_second_flag_tells_the_producer_and_the_next_drawing_is_refused(scene: Scene) -> None:
+def test_the_second_flag_tells_the_producer_and_the_next_drawing_is_refused(
+    scene: Scene, api: APIClient, session_id: str
+) -> None:
     _picture(scene, 1)
     second = _picture(scene, 2)
-    assert "failed on the product 2 times" in product_flags.told(second)
+    assert product_flags.SECOND_FLAG_FACT.format(count=2) in product_flags.told(second)
     answer = _run(
         scene,
         DrawScenePicture,
@@ -207,8 +209,9 @@ def test_the_second_flag_tells_the_producer_and_the_next_drawing_is_refused(scen
         },
     )
     assert answer.kind == "cant"
-    assert "Not drawn, nothing was charged." in answer.text
-    assert any(row["kind"] == "third_product_drawing_refused" for row in refreshed_warnings(scene))
+    assert product_flags.REFUSAL.format(count=2) in answer.text
+    assert len(recorded(api, session_id, kind=notices.THIRD_PRODUCT_DRAWING_REFUSED.name)) == 1
+    assert not scene.job.model_calls.exists()
     assert scene.steps.count() == 2
 
 
@@ -260,11 +263,6 @@ def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene) -> None:
     assert answer.kind == "made", answer.text
 
 
-def refreshed_warnings(scene: Scene) -> list[dict[str, Any]]:
-    scene.job.refresh_from_db()
-    return scene.job.ad_warnings
-
-
 @pytest.mark.parametrize(
     ("proof", "saved", "passing"),
     [
@@ -276,6 +274,8 @@ def refreshed_warnings(scene: Scene) -> list[dict[str, Any]]:
 )
 def test_filming_asks_for_a_written_line_only_for_a_flagged_picture(
     scene: Scene,
+    api: APIClient,
+    session_id: str,
     proof: str,
     saved: bool,
     passing: bool,
@@ -283,15 +283,19 @@ def test_filming_asks_for_a_written_line_only_for_a_flagged_picture(
     _picture(scene, 1)
     current = _picture(scene, 2)
     if passing:
-        current = _picture(scene, 3, question="physics")
+        current = _picture(scene, 3)
+        current.ruling = {"status": "passed", "answers": {"product_same": {"passes": True}}}
+        current.save(update_fields=["ruling"])
     args = {"description": "Still camera", "sounds": "Room tone", "picture": current.pk}
     if not saved:
         args["check_wrong_proof"] = proof
     answer = _run(scene, FilmScene, args, saved=saved)
     if not proof and not saved and not passing:
         assert answer.kind == "cant"
-        assert "give check_wrong_proof" in answer.text
+        assert product_flags.PROOF_BLANK.format(picture=current.pk, count=2) in answer.text
+        assert len(recorded(api, session_id, kind=notices.FLAGGED_PICTURE_PROOF_BLANK.name)) == 1
     else:
         assert answer.kind == "made", answer.text
-    notices_found = [row["kind"] for row in refreshed_warnings(scene)]
-    assert ("flagged_picture_filmed_with_proof" in notices_found) == bool(proof)
+    assert bool(
+        recorded(api, session_id, kind=notices.FLAGGED_PICTURE_FILMED_WITH_PROOF.name)
+    ) == bool(proof)
