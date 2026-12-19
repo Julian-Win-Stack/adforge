@@ -289,7 +289,7 @@ def test_the_look_line_is_right_keeps_every_part_and_redraws_a_drawn_picture_wit
         assert current.pk != old.pk
         [answer] = results_of("check_product_look")
         assert look_check.OUT_OF_DATE in answer
-        assert look_check.END_AGAIN in answer
+        assert look_check.END_AGAIN not in answer
         return
 
     drawn(fake_model, say, steps, checked("right", "Draw one handle only.", scene=3))
