@@ -12,7 +12,7 @@ from agents.loop import ToolAnswer
 from agents.loop import _run as run_tool
 from agents.models import ToolCall
 from agents.producer import PRODUCER
-from agents.scene_agent import part_fix
+from agents.scene_agent import part_fix, product_flags
 from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
@@ -22,6 +22,7 @@ from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from .conftest import handoffs, picture, recorded
 from .test_part_fix import measurements
 from .test_planned_real_pictures import add_picture
+from .test_product_flags import _picture
 from .test_same_starting_picture import _file_change
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -154,7 +155,24 @@ def test_the_part_fix_uses_only_the_photo_picked_from_the_shop(
         assert recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
         assert look_check.END_AGAIN not in answer.text
         assert look_check.PART_STILL_FLAGGED in answer.text
+        assert product_flags.FIRST_FLAG_FACT in answer.text
         assert recorded(api, session_id, kind=notices.PART_FIX_STILL_FLAGGED.name)
+
+
+def test_two_product_flags_prevent_a_paid_owner_part_fix(
+    scene: Scene, api: APIClient, session_id: str
+) -> None:
+    _picture(scene, 2)
+    _picture(scene, 3)
+    add_picture(scene)
+
+    answer = _check(scene)
+
+    assert answer.kind == "cant"
+    assert product_flags.REFUSAL.format(count=2) in answer.text
+    assert not scene.job.model_calls.exists()
+    assert scene.asked_changes.get().filings.get().look_checked is None
+    assert recorded(api, session_id, kind=notices.THIRD_PRODUCT_DRAWING_REFUSED.name)
 
 
 def test_the_part_fix_does_not_replace_a_picture_after_the_shot_changes(

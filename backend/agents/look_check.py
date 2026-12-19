@@ -42,7 +42,14 @@ from .loop import Refused, ToolResult, on_hold
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
 from .producer_page import LookPartChange, look_changes, save_look_changes
-from .scene_agent import lifecycle, new_place_photo, part_fix, product_flags, product_redraw, small_in_frame
+from .scene_agent import (
+    lifecycle,
+    new_place_photo,
+    part_fix,
+    product_flags,
+    product_redraw,
+    small_in_frame,
+)
 from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
 from .scene_agent.part_repair_receipts import RepairEdits
@@ -443,15 +450,16 @@ class CheckProductLook(AdTool):
     def _repair_part(
         self, call: ToolCall, scene: Scene, target: PartTarget, lines: list[str]
     ) -> ToolResult:
+        old = target.old
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             if not _part_is_current(scene, target):
                 return _part_wait(call, scene, lines, PART_STALE, notices.PART_FIX_STALE)
-        old = target.old
-        if old is None or old.step is None or not _drawn_product(old):
-            return _part_wait(call, scene, lines, PART_REAL, notices.PART_FIX_INELIGIBLE)
-        if tiny_product.job_is_tiny(scene.job):
-            return _part_wait(call, scene, lines, PART_TINY, notices.PART_FIX_INELIGIBLE)
+            if old is None or old.step is None or not _drawn_product(old):
+                return _part_wait(call, scene, lines, PART_REAL, notices.PART_FIX_INELIGIBLE)
+            if tiny_product.job_is_tiny(scene.job):
+                return _part_wait(call, scene, lines, PART_TINY, notices.PART_FIX_INELIGIBLE)
+            product_flags.refuse_another_drawing(call, scene, product_flags.drawing_limit(scene))
 
         owner_message = target.filing.owner_message
         try:
@@ -557,7 +565,7 @@ class CheckProductLook(AdTool):
                 )
                 lines.append(PART_STILL_FLAGGED)
             answer = one_agent_scenes.with_before_film_fact(scene, "\n".join(lines))
-            return _part_answer(call, [answer], repaired)
+            return _part_answer(call, [answer + product_flags.told(repaired)], repaired)
 
     def _fix_product(
         self, scene: Scene, old: ProducedItem | None, changes: dict[str, str]
