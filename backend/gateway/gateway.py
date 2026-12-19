@@ -1481,6 +1481,22 @@ EDIT_SIZE = "1152x2048"
 AZURE_PICTURES = "azure"
 
 
+def picture_service_for(job: Job | None) -> Literal["openai", "azure"]:
+    """The picture route a session already uses, including OpenAI credit exhaustion."""
+    return _default_picture_service(_picture_session(job))
+
+
+def _picture_session(job: Job | None) -> Session | None:
+    tool_call = _running_tool.get()
+    return tool_call.session if tool_call is not None else job.session if job else None
+
+
+def _default_picture_service(session: Session | None) -> Literal["openai", "azure"]:
+    if settings.AZURE_PICTURES_KEY and _refused_for_money_before(session):
+        return "azure"
+    return "openai"
+
+
 def _picture_made(
     job: Job | None,
     purpose: str,
@@ -1499,12 +1515,8 @@ def _picture_made(
     owner is told once (Julian 2026-10-29). Any other refusal, such as the safety filter's, a
     timeout or an outage, never moves them."""
     provider = _pictures()
-    tool_call = _running_tool.get()
-    session = tool_call.session if tool_call is not None else job.session if job else None
-    azure_set_up = bool(settings.AZURE_PICTURES_KEY)
-    if picture_service == "openai" or (
-        picture_service is None and not (azure_set_up and _refused_for_money_before(session))
-    ):
+    session = _picture_session(job)
+    if (picture_service or _default_picture_service(session)) == "openai":
         try:
             return _recorded(
                 job,
@@ -1520,7 +1532,7 @@ def _picture_made(
                 paid_work=True,
             )
         except RefusedForMoney as refused:
-            if not azure_set_up or picture_service == "openai":
+            if not settings.AZURE_PICTURES_KEY:
                 raise
             _say_pictures_moved_to_azure(job, session, refused)
             if single_attempt:

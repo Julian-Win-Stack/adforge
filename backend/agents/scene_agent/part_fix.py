@@ -163,7 +163,7 @@ def fix_part(
                     notices.post_notice(
                         job,
                         notices.PART_FIX_ZOOM_TO_WHOLE,
-                        "Both picture services refused the zoom step. Using the whole picture.",
+                        "OpenAI and Azure could not make the zoom. Using the whole picture.",
                         Message.Level.INFO,
                         scene=scene,
                     )

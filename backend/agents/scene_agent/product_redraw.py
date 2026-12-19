@@ -18,6 +18,7 @@ from typing import Any
 import numpy
 import PIL.Image
 import PIL.ImageOps
+from pydantic import Field
 
 from adforge import file_store
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
@@ -113,6 +114,8 @@ STOPPED = "it stopped because the next redraw could not be made"
 class _FindHandoff(Handoff):
     picture: str
     searching: str
+    # Preserve the handoff for saved main-part searches.
+    whole: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 @dataclass(frozen=True)
@@ -487,7 +490,7 @@ def find(
         job=job,
         purpose=product_look.BOX_PURPOSE,
         instructions=FIND_WHOLE if whole else FIND_INSTRUCTIONS,
-        handoff=_FindHandoff(picture=key, searching=searching),
+        handoff=_FindHandoff(picture=key, searching=searching, whole=whole),
         output=product_look.Found,
         pay_once=True,
         single_attempt=try_once,

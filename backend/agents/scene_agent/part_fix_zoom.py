@@ -8,8 +8,8 @@ from django.conf import settings
 from PIL import Image, ImageDraw
 
 from chat.models import Message
-from gateway.gateway import edit_picture
-from gateway.types import BlockedBySafetyFilter
+from gateway.gateway import edit_picture, picture_service_for
+from gateway.types import BlockedBySafetyFilter, RefusedForMoney
 from jobs import notices, product_look
 from jobs.models import Job
 
@@ -61,7 +61,7 @@ class Sources:
 
 
 class ZoomRefused(BlockedBySafetyFilter):
-    """Azure and OpenAI both exhausted their attempts on the same step."""
+    """Azure refused a step for which the direct OpenAI route was exhausted."""
 
 
 def cut_for(
@@ -162,9 +162,12 @@ def _send(
     refused: list[dict[str, str]] = []
     record: dict[str, Any] = {"drawn_on": None, "refused": refused}
     steps[purpose] = record
-    routes: tuple[Route, ...] = ("openai", "azure") if settings.AZURE_PICTURES_KEY else ("openai",)
+    start = picture_service_for(job)
+    routes: tuple[Route, ...] = (
+        ("openai", "azure") if start == "openai" and settings.AZURE_PICTURES_KEY else (start,)
+    )
     for route in routes:
-        if route == "azure":
+        if route == "azure" and len(refused) == MOST_SENDS:
             notices.post_notice(
                 job,
                 notices.PART_FIX_ZOOM_TO_AZURE,
@@ -185,6 +188,11 @@ def _send(
                     single_attempt=True,
                     picture_service=route,
                 )
+            except RefusedForMoney:
+                if route != "openai" or not settings.AZURE_PICTURES_KEY:
+                    raise
+                record["openai_out_of_money"] = True
+                break
             except BlockedBySafetyFilter as error:
                 stage = "output" if error.of_what_was_made else "input"
                 refused.append({"route": route, "stage": stage})
@@ -200,7 +208,7 @@ def _send(
                 return made
 
     if routes[-1] == "azure":
-        raise ZoomRefused(f"Both picture services refused {purpose}.")
+        raise ZoomRefused(f"Azure OpenAI's safety filter refused {purpose}.")
     raise BlockedBySafetyFilter(
         f"OpenAI refused {purpose} and Azure OpenAI is unavailable.",
         of_what_was_made=refused[-1]["stage"] == "output",
