@@ -320,14 +320,18 @@ def test_a_tiny_product_not_found_in_the_picture_hands_over_as_before(
 def test_a_product_that_is_not_tiny_hands_over_as_before_with_no_search(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
-    filed_for_scene_2(fake_model, say, steps)
+    drawn(fake_model, say, steps, shots(1, 2))
+    searches = ModelCall.objects.filter(
+        purpose=product_look.BOX_PURPOSE, handoff__has_key="searching"
+    )
+    before_filing = searches.count()
+
+    told(fake_model, say, OWNER, filed())
 
     [picture] = pictures_of(2)
     keys = [each["key"] for each in ToolCall.objects.get(tool="file_scene_change").pictures]
     assert keys[-1] == picture.file
-    assert not ModelCall.objects.filter(
-        purpose=product_look.BOX_PURPOSE, handoff__has_key="searching"
-    ).exists()
+    assert searches.count() == before_filing
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing")

@@ -329,6 +329,8 @@ limits.
 - **Proof:** One 9 mm cross in filmed ads: 36 to 73 px tall in a 1920 px frame turned thin and flat by about 3 s; 82 px and up held; with the last frame pinned to a close picture it held. Told twice (at planning and with each small starting picture), the Producer still filmed 2 of 4 such shots unpinned (45 and 57 px of 2048) and the cross was thin and flat by 3 s in both. With the refusal: one test ad had 2 refused calls on one shot (39 px, then 66 px after a closer redraw), then an end picture; two more ads had 1 refused call in 9; the cross kept its shape to the last frame in all 9 shots that show it (spec #1623).
 - **Status:** Told to the Producer, and refused when unpinned (#1630). Tested on one product only; 4.5% is a starting number.
 
+- **Before filming, in the starting picture:** A shot drawn from one real photo gets one zoom repair before the picture check when the product's longer side is under 500 pixels on a 1152-wide frame. The repair can recover the shape of a small part. In a distant headset picture, it fixed the ear pad shape in 5 of 5 tries, while the housing stayed too thick and the logo stayed unreadable. The original drawing goes to the check if the repair fails or the product moves more than 20% in width or height. Estimated cost is $0.135 and 55 to 60 seconds per small-product picture. `ZOOM_SMALL_AFTER_DRAW=0` disables this image step. [Ticket #1896](https://github.com/Julian-Win-Stack/adforge/issues/1896)
+
 ## 27. The shop's real product turns into a look-alike within a second
 
 - **What H3 does:** It redraws a product's small parts within about a second of a clip whose last frame is not fixed. A starting picture holding the shop's real product ends as a drawing close to it, whatever the product's size.

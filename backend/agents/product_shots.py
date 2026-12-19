@@ -61,7 +61,7 @@ from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool, _a_planned_scene
-from .scene_agent import lifecycle, page_views, product_flags, product_redraw
+from .scene_agent import lifecycle, page_views, product_flags, product_redraw, zoom_after_draw
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -1120,6 +1120,9 @@ def _draw_one_photo(
                 )
                 raise Refused(SHOT_REFUSED) from None
 
+    zoomed = zoom_after_draw.redraw(scene.job, key, source.file, scene=scene.number)
+    key = zoomed.file
+
     def checked(picture: str) -> dict[str, Any]:
         return check(
             scene.job,
@@ -1169,6 +1172,7 @@ def _draw_one_photo(
                 "redo_change": tool.change or None,
             },
             "start_from": source.library_number,
+            "small_zoom": zoomed.record,
             **({"body_size": sized.record} if sized else {}),
         },
         step=step,

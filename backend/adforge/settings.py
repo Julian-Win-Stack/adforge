@@ -230,6 +230,9 @@ STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
 POSE_FIT_BEFORE_PASTE = os.environ.get("POSE_FIT_BEFORE_PASTE", "1").strip() != "0"
 
+# One optional zoom of a small product after drawing from its real photo (#1896).
+ZOOM_SMALL_AFTER_DRAW = os.environ.get("ZOOM_SMALL_AFTER_DRAW", "1").strip() != "0"
+
 # A real product pasted into a drawn picture is relit once to the picture's light by a picture
 # model at fal (jobs/paste_relight.py, spec #1640 part 6). On unless RELIGHT=0; with it off, or
 # with no FAL_KEY, the plain paste is kept and nothing is said.

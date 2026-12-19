@@ -542,9 +542,13 @@ NOT_TINY = pytest.mark.parametrize("longest_side_mm", [40, None], ids=["not-tiny
 
 def assert_kept_as_drawn(picture: ProducedItem, purpose: str, ruling: dict[str, Any]) -> None:
     assert not ModelCall.objects.filter(purpose=product_redraw.PURPOSE).exists()
-    assert not ModelCall.objects.filter(
+    searches = ModelCall.objects.filter(
         purpose=product_look.BOX_PURPOSE, handoff__has_key="searching"
-    ).exists()
+    )
+    if purpose == "draw_product_shot":
+        # The initial shot can measure the whole product for its optional zoom.
+        searches = searches.filter(handoff__whole__isnull=True)
+    assert not searches.exists()
     drawn_calls = ModelCall.objects.filter(purpose=purpose).order_by("pk")
     assert picture.file == drawn_calls.last().output["file"]  # type: ignore[index, union-attr]
     assert picture.ruling == {"status": "failed", "answers": ruling}

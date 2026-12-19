@@ -95,15 +95,19 @@ def _corner(start: int, end: int, side: int, span: int) -> int:
 
 def prepare(picture: Image.Image, cut: tuple[int, int, int, int]) -> Sources:
     patch = picture.crop(cut).resize((PATCH_SIDE, PATCH_SIDE), Image.Resampling.LANCZOS)
+    return Sources(
+        product_redraw._save(patch, "part-fix-crop.png"),
+        outlined_picture(picture, cut),
+    )
+
+
+def outlined_picture(picture: Image.Image, cut: tuple[int, int, int, int]) -> str:
     outlined = picture.copy()
     left, top, right, bottom = cut
     ImageDraw.Draw(outlined).rectangle(
         (left, top, right - 1, bottom - 1), outline=RED, width=RED_LINE
     )
-    return Sources(
-        product_redraw._save(patch, "part-fix-crop.png"),
-        product_redraw._save(outlined, "part-fix-outline.png"),
-    )
+    return product_redraw._save(outlined, "part-fix-outline.png")
 
 
 def draw(
@@ -124,11 +128,39 @@ def draw(
     if size_first:
         zoom_prompt = _size_first(zoom_prompt, ZOOM_SIZE)
         back_prompt = _size_first(back_prompt, PUT_BACK_SIZE)
+    return draw_pair(
+        job,
+        sources,
+        photo=photo,
+        prompts=(zoom_prompt, back_prompt),
+        purposes=(ZOOM_PURPOSE, PUT_BACK_PURPOSE),
+        picture_size=picture_size,
+        scene=scene,
+        record=record,
+        edit=edit,
+    )
+
+
+def draw_pair(
+    job: Job,
+    sources: Sources,
+    *,
+    photo: str,
+    prompts: tuple[str, str],
+    purposes: tuple[str, str],
+    picture_size: str,
+    scene: int | None,
+    record: dict[str, Any],
+    edit: Callable[..., str] = edit_picture,
+) -> str:
+    """Run the crop edit and put-back with the same provider policy for both uses."""
+    zoom_prompt, back_prompt = prompts
+    zoom_purpose, back_purpose = purposes
     steps: dict[str, Any] = {}
     record["steps"] = steps
     corrected = _send(
         job,
-        ZOOM_PURPOSE,
+        zoom_purpose,
         zoom_prompt,
         [sources.crop, photo],
         size=f"{PATCH_SIDE}x{PATCH_SIDE}",
@@ -136,15 +168,34 @@ def draw(
         steps=steps,
         edit=edit,
     )
-    return _send(
+    return put_back(
         job,
-        PUT_BACK_PURPOSE,
-        back_prompt,
-        [sources.outlined, corrected],
+        sources.outlined,
+        corrected,
+        purpose=back_purpose,
+        prompt=back_prompt,
         size=picture_size,
         scene=scene,
         steps=steps,
         edit=edit,
+    )
+
+
+def put_back(
+    job: Job,
+    outlined: str,
+    corrected: str,
+    *,
+    purpose: str,
+    prompt: str,
+    size: str,
+    scene: int | None,
+    steps: dict[str, Any],
+    edit: Callable[..., str] = edit_picture,
+) -> str:
+    """Put an already drawn repair piece back using the same image routes."""
+    return _send(
+        job, purpose, prompt, [outlined, corrected], size=size, scene=scene, steps=steps, edit=edit
     )
 
 

@@ -289,6 +289,8 @@ PART_FIX_ZOOM_TO_AZURE = _developer("part_fix_zoom_to_azure", failure=False)
 PART_FIX_ZOOM_TO_WHOLE = _developer("part_fix_zoom_to_whole", failure=False)
 PART_FIX_ZOOM_STEP_REFUSED = _developer("part_fix_zoom_step_refused", failure=False)
 PART_FIX_ZOOM_NO_SQUARE = _developer("part_fix_zoom_no_square", failure=False)
+SMALL_PRODUCT_ZOOMED = _developer("small_product_zoomed", failure=False)
+SMALL_PRODUCT_ZOOM_DROPPED = _developer("small_product_zoom_dropped", failure=False)
 # A tiny product's picture check ran as before, unmeasured and without the enlarged cut: its
 # main part was not found in the picture, or finding or cutting it failed
 # (agents/scene_agent/picture_check.py).
