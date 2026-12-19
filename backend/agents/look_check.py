@@ -50,7 +50,7 @@ FIX_FACTS = (
     f'Everything else in the picture stays. "{WHOLE}": the whole picture is drawn new. Use it '
     "when the size or the place is wrong, or when something else in the picture must change. "
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
-    "draw_product_shots is drawn new with the product bare first. "
+    "draw_product_shots is drawn from its saved shot and its one shop photo. "
     f'"{SELF}": code draws nothing and you draw the scene\'s starting picture with the tool you '
     f"choose. {BARE_FIRST_FACT}"
 )
@@ -444,20 +444,17 @@ class CheckProductLook(AdTool):
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
-                    how = "from its saved shot"
-                    if root.arguments.get("photo_this_way") is None:
-                        how += ", with the product bare first"
+                    how = "from its saved shot and its one shop photo"
                     earlier = str(root.arguments.get("change") or "").strip()
                     _shot(call, self.ad, root, " ".join(filter(None, [earlier, change])))
                 else:
-                    how = "from its saved request"
+                    how = "from its saved request, with the real photos and the current look line"
                     _draw(call, scene, root, change)
         except Refused as refusal:
             refusal.record_after_rollback()
             return _not_redone(scene, f"Nothing was drawn for scene {scene.number}: {refusal}")
         told = (
-            f"Started scene {scene.number}'s starting picture again {how}, with the real "
-            "photos and the current look line"
+            f"Started scene {scene.number}'s starting picture again {how}"
             + (" and your picture change" if self.picture_change.strip() else "")
             + ". It arrives, checked, like any redone picture."
         )

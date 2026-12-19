@@ -23,7 +23,7 @@ from jobs.models import Product, SceneStep
 from jobs.picture_rules import BEFORE_FILM_FACT, FIRST_FLAG_FACT
 
 from .conftest import HeldSteps, ScriptedProducer, handoffs, recorded, results_of
-from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
+from .test_draw_product_shots import drawn, redo, shots, six_scenes  # noqa: F401
 from .test_one_agent_scene_pictures import (  # noqa: F401
     FIRST_DESCRIPTION,
     draw,
@@ -290,8 +290,8 @@ def test_i_draw_it_myself_saves_the_look_line_draws_nothing_and_lifts_the_block(
 
     [answer] = results_of("check_product_look")
     assert answer.startswith("Changed the look line's parts; every other part is as it was.\n")
-    # The other scenes drawn with the older look line are listed before the last line.
-    assert "older look line: scene 1, scene 3" in answer
+    # The one-photo shots have no look line. The separate full drawing still uses one.
+    assert "older look line: scene 3." in answer
     assert answer.endswith("\n" + look_check.SELF_TOLD.format(scene=2))
     assert Product.objects.get().product_look_parts["parts"]
     assert len(shot_requests()) + len(handoffs(DRAW_PURPOSE)) == requests_before
@@ -300,7 +300,7 @@ def test_i_draw_it_myself_saves_the_look_line_draws_nothing_and_lifts_the_block(
     assert not AskedChangeFiling.objects.filter(look_checked__isnull=True).exists()
     assert not recorded(api, session_id, kind=notices.LOOK_CHECK_REDO_NOT_STARTED.name)
     # The scene's drawing tools work again.
-    drawn(fake_model, say, steps, shots(2))
+    drawn(fake_model, say, steps, redo((2, "Lift the mug.")))
     told(fake_model, say, "Draw it again.", draw(2))
     assert results_of("draw_product_shots")[-1].startswith("Started scenes 2")
     assert results_of("draw_scene_picture")[-1].startswith("Started scene 2")

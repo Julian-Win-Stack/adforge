@@ -269,7 +269,7 @@ def before_pictures(job: Job, scenes: Iterable[Scene]) -> str:
 def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, bool]:
     if (number := scene.start_photo) is not None:
         return EXACT_SHOT.format(number=number), False
-    if (number := photo_number(scene.photo_this_way)) is not None:
+    if (number := photo_number(scene.planned_product_photo)) is not None:
         item = library.get(number)
         why = not_kept_why(scene, item)
         if why:

@@ -466,8 +466,8 @@ DRAWN_BECAUSE_BOX = (
 # written is read by no code (Julian, Dec 14 2026: told, not forced).
 ONE_STEP_BOX = (
     "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
-    'the product bare first. Write "no product" when this picture does not show the product. '
-    "Any reason is taken as written."
+    'the product from one real shop photo. Write "no product" when this picture does not show '
+    "the product. Any reason is taken as written."
 )
 ONE_STEP_BLANK = (
     "one_step_because is empty. Write why this picture is drawn in one step and not with "
@@ -518,7 +518,7 @@ _FALLBACK_PICK_LIMIT = "Code left out a reference to make room for planned pictu
 
 def planned_photo(scene: Scene) -> int | None:
     if real_pictures.shows_the_product(scene):
-        return real_pictures.photo_number(scene.photo_this_way)
+        return real_pictures.photo_number(scene.planned_product_photo)
     return None
 
 
@@ -676,8 +676,8 @@ class DrawScenePicture(AdTool):
         f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that sees the product's main part from "
         "the same side as a shop photo does (whole, nothing in front of it), people too, can "
         f"hold the real product: use_shop_photo with real_product_in_scene. {MATCH_FACT} "
-        f"{BARE_FIRST_FACT} A picture that does not show the product has no product to draw "
-        f"bare first. {AROUND_TOOL_FACT}"
+        f"{BARE_FIRST_FACT} Use this tool for a picture that does not show the product. "
+        f"{AROUND_TOOL_FACT}"
     )
 
     name = DRAW_PURPOSE
@@ -797,7 +797,12 @@ class DrawScenePicture(AdTool):
         return call.result
 
     def references(
-        self, scene: Scene, *, check_limit: bool = True, fallback: int | None = None
+        self,
+        scene: Scene,
+        *,
+        check_limit: bool = True,
+        fallback: int | None = None,
+        include_product: bool = True,
     ) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...], list[str]]:
         changes: list[str] = []
         originals = {item.number: item for item in library_items.originals(scene.job)}
@@ -870,15 +875,16 @@ class DrawScenePicture(AdTool):
                 hard_list.refuse_part_picture_elsewhere(scene, [number])
                 picks.append(Pick(item=number, take=f"Use this to show {saved.for_}."))
                 named.add(number)
-        product = as_the_product.chosen(
-            scene.job, planned, leave_out=excluded, colour=cut_and_send.planned_colour(scene)
-        )
-        changes.extend(product.changes)
-        picks.extend(
-            Pick(item=item.number, take=product.line(item), as_product=True)
-            for item in product.photos
-            if item.number not in named
-        )
+        if include_product:
+            product = as_the_product.chosen(
+                scene.job, planned, leave_out=excluded, colour=cut_and_send.planned_colour(scene)
+            )
+            changes.extend(product.changes)
+            picks.extend(
+                Pick(item=item.number, take=product.line(item), as_product=True)
+                for item in product.photos
+                if item.number not in named
+            )
         part = owner_parts.part_picture(scene)
         if part is not None and part.number not in named and part.number not in excluded:
             picks.append(Pick(item=part.number, take="Match this picture of the product's part."))

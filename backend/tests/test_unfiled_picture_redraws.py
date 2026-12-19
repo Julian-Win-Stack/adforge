@@ -12,6 +12,7 @@ from chat.models import Attachment, Message, Session
 from jobs.models import Job, ProducedItem, SceneStep
 
 from .conftest import chat, recorded
+from .library_photos import label, page_photo
 
 KIND = "picture_redraw_without_filing"
 
@@ -88,7 +89,10 @@ def test_product_shot_redos_are_recorded_under_the_tool_the_producer_called(
 ) -> None:
     session = Session.objects.get(pk=session_id)
     ad = Job.start(session)
-    scene = ad.scenes.create(number=1, shows="The product sits on a table.")
+    photo = page_photo(ad, label("side", "front", "blue", "The product seen from the front."))
+    scene = ad.scenes.create(
+        number=1, shows="The product sits on a table.", photo_this_way=str(photo)
+    )
     first = DrawProductShots(
         people_place_light="Daylight on a white table.",
         shots=[
@@ -97,6 +101,7 @@ def test_product_shot_redos_are_recorded_under_the_tool_the_producer_called(
                 description=scene.shows,
                 real_size="The product is 9 cm tall.",
                 product_words="none in view",
+                photo_this_way=None,
                 on_product="nothing",
             )
         ],
@@ -110,9 +115,8 @@ def test_product_shot_redos_are_recorded_under_the_tool_the_producer_called(
         arguments=first.model_dump(),
     )
     answer = (
-        "Started scenes 1. Each starting picture is drawn alone at full size from the real "
-        "photos with the product bare, then what touches it is added, checked, and arrives on its "
-        "own."
+        "Started scenes 1. Each drawn starting picture uses one shop photo, is checked "
+        "against it and arrives on its own."
     )
     assert first.run(first_call) == answer
     assert recorded(api, session_id, kind=KIND) == []
