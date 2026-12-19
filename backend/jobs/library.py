@@ -172,10 +172,12 @@ class GraphicCut(_Shape):
 
 class OwnerPhoto(_Shape):
     """A photo the shop owner sent, cleaned: the item's file is the clean picture and
-    `original` the file store key of the photo as sent."""
+    `original` the file store key of the photo as sent. A raw correction attachment is
+    kept for the part pick, outside the pool of real shop photos."""
 
     came_from: Literal["owner_photo"] = "owner_photo"
     original: Key
+    correction_only: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class LookFrame(_Shape):

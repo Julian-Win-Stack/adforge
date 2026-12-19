@@ -9,7 +9,7 @@ from gateway.types import Handoff, Image
 
 from . import as_the_product, cut_and_send, notices, real_pictures
 from .job_locks import LIBRARY_LOCK, PART_PHOTO_PICK_LOCK, one_at_a_time
-from .library import LibraryEntry, OwnerPhoto, PictureLabel, add_to_library
+from .library import LibraryEntry, OwnerPhoto, PictureLabel, add_to_library, entry
 from .library_items import in_the_library
 from .models import Job
 
@@ -43,20 +43,12 @@ def pick(
     """Return the reference's library number and the exact file sent for the pick."""
     from agents.pause import StoppedByPause
 
-    attached = _attached_photos(job, owner_message)
-    if len(attached) == 1:
-        return attached[0]
-    photos = {photo.number: photo for photo in attached or _shop_photos(job)}
-    if not photos:
-        notices.post_once(job, notices.PART_PHOTO_NOT_FOUND, "No real photos for the part pick.")
-        return None
-
-    message_id = owner_message.pk if attached and owner_message is not None else None
-    handoff = _Selection(
-        picture=picture, part=part.strip(), owner_message=message_id, numbers=list(photos)
-    )
     try:
-        number, file = _ask(job, handoff, photos)
+        attached = _attached_photos(job, owner_message)
+        if len(attached) == 1:
+            return attached[0]
+        message_id = owner_message.pk if attached and owner_message is not None else None
+        selected = _ask(job, picture, part.strip(), message_id, attached)
     except StoppedByPause:
         raise
     except Exception:
@@ -67,20 +59,11 @@ def pick(
         )
         return None
 
-    if number is None:
+    if selected is None:
         notices.post_once(
             job, notices.PART_PHOTO_NOT_FOUND, f"No real photo showed {part!r} from this side."
         )
-        return None
-    selected = photos.get(number)
-    if selected is None or file is None:
-        notices.post_once(
-            job,
-            notices.PART_PHOTO_PICK_FAILED,
-            f"Part photo pick named library photo {number}, outside its candidates.",
-        )
-        return None
-    return selected.model_copy(update={"file": file})
+    return selected
 
 
 def _shop_photos(job: Job) -> list[LibraryEntry]:
@@ -93,33 +76,32 @@ def _shop_photos(job: Job) -> list[LibraryEntry]:
 
 
 def _ask(
-    job: Job, handoff: _Selection, photos: dict[int, LibraryEntry]
-) -> tuple[int | None, str | None]:
-    key = f"{job.pk}:{handoff.picture}:{handoff.owner_message}:{handoff.part}"
+    job: Job, picture: str, part: str, message_id: int | None, attached: list[LibraryEntry]
+) -> LibraryEntry | None:
+    key = f"{job.pk}:{picture}:{message_id}:{part}"
     with one_at_a_time(PART_PHOTO_PICK_LOCK, key):
         earlier = job.model_calls.filter(
             purpose=PURPOSE,
-            handoff__picture=handoff.picture,
-            handoff__part=handoff.part,
-            handoff__owner_message=handoff.owner_message,
+            handoff__picture=picture,
+            handoff__part=part,
+            handoff__owner_message=message_id,
         ).first()
         if earlier is not None:
-            if earlier.outcome != ModelCall.Outcome.SUCCEEDED or not earlier.output:
-                raise ValueError("the earlier pick could not be confirmed")
-            number = _Answer.model_validate(earlier.output).number
-            label = LIBRARY_LABEL.format(number=number)
-            shown = next(
-                (image["key"] for image in earlier.images if image["label"] == label), None
-            )
-            return number, shown
+            return _saved_pick(job, earlier)
+
+        photos = {photo.number: photo for photo in attached or _shop_photos(job)}
+        if not photos:
+            return None
         number = call_model(
             job=job,
             purpose=PURPOSE,
             instructions=INSTRUCTIONS,
-            handoff=handoff,
+            handoff=_Selection(
+                picture=picture, part=part, owner_message=message_id, numbers=list(photos)
+            ),
             output=_Answer,
             images=[
-                Image(SHOT_LABEL, handoff.picture),
+                Image(SHOT_LABEL, picture),
                 *(
                     Image(LIBRARY_LABEL.format(number=number), photo.file)
                     for number, photo in photos.items()
@@ -128,8 +110,23 @@ def _ask(
             single_attempt=True,
             save_intent=True,
         ).number
-        item = photos.get(number) if number is not None else None
-        return number, item.file if item is not None else None
+        if number is None:
+            return None
+        return photos[number]
+
+
+def _saved_pick(job: Job, earlier: ModelCall) -> LibraryEntry | None:
+    if earlier.outcome != ModelCall.Outcome.SUCCEEDED or not earlier.output:
+        raise ValueError("the earlier pick could not be confirmed")
+    number = _Answer.model_validate(earlier.output).number
+    if number is None:
+        return None
+    label = LIBRARY_LABEL.format(number=number)
+    shown = next((image["key"] for image in earlier.images if image["label"] == label), None)
+    row = job.product.library.filter(number=number).first()
+    if shown is None or row is None:
+        raise ValueError("the earlier pick did not identify an available candidate")
+    return entry(row).model_copy(update={"file": shown})
 
 
 def _attached_photos(job: Job, message: Message | None) -> list[LibraryEntry]:
@@ -148,7 +145,7 @@ def _attached_photos(job: Job, message: Message | None) -> list[LibraryEntry]:
 
 
 def _keep_attachment(job: Job, file: str) -> LibraryEntry:
-    source = OwnerPhoto(original=file)
+    source = OwnerPhoto(original=file, correction_only=True)
     return in_the_library(job, source, file) or add_to_library(
         job,
         file,

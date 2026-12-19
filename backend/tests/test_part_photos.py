@@ -26,7 +26,9 @@ def test_the_only_photo_on_the_owner_message_is_used_as_sent(session_id: str) ->
     again = part_photos.pick(job, "wrong.png", "handle", message)
 
     assert one is not None and one == again
-    assert one.file == original and one.source == OwnerPhoto(original=original)
+    assert one.file == original and one.source == OwnerPhoto(
+        original=original, correction_only=True
+    )
     assert job.product.library.get().number == one.number
     assert not job.model_calls.exists()
 
@@ -64,10 +66,13 @@ def test_the_pick_uses_all_shop_photos_of_the_ads_option_and_colour(fake_model: 
 
     asked = job.model_calls.get(purpose="pick_part_photo")
     assert asked.images == [
-        {"key": picture, "label": "The shot"},
-        {"key": crop.file, "label": "Library photo 1"},
+        {"key": picture, "label": part_photos.SHOT_LABEL},
+        {"key": crop.file, "label": part_photos.LIBRARY_LABEL.format(number=1)},
         *(
-            {"key": available[number].file, "label": f"Library photo {number}"}
+            {
+                "key": available[number].file,
+                "label": part_photos.LIBRARY_LABEL.format(number=number),
+            }
             for number in range(2, 16)
         ),
     ]
@@ -80,7 +85,7 @@ def test_the_pick_uses_only_the_photos_attached_to_the_filed_message(
 ) -> None:
     session = Session.objects.get(pk=session_id)
     job = Job.objects.create(session=session, product=Product.objects.create(product_name="Mug"))
-    _shop_photo(job, 1)
+    shop = _shop_photo(job, 1)
     prior = Message.objects.create(session=session, role=Message.Role.USER, seq=1)
     prior.attachments.create(kind=Attachment.Kind.PICTURE, file="prior.png", position=1)
     message = Message.objects.create(session=session, role=Message.Role.USER, seq=2)
@@ -89,16 +94,24 @@ def test_the_pick_uses_only_the_photos_attached_to_the_filed_message(
         message.attachments.create(kind=Attachment.Kind.PICTURE, file=file, position=position)
     message.attachments.create(kind=Attachment.Kind.VIDEO, file="clip.mp4", position=3)
     picture = file_store.save("wrong.png", photo(0))
-    fake_model.respond("pick_part_photo", {"number": 3})
+    fake_model.respond("pick_part_photo", {"number": 3}, {"number": 1})
 
     picked = part_photos.pick(job, picture, "handle", message)
 
     assert picked is not None and picked.file == files[1] and picked.number == 3
     call = job.model_calls.get(purpose="pick_part_photo")
     assert call.images == [
-        {"key": picture, "label": "The shot"},
-        {"key": files[0], "label": "Library photo 2"},
-        {"key": files[1], "label": "Library photo 3"},
+        {"key": picture, "label": part_photos.SHOT_LABEL},
+        {"key": files[0], "label": part_photos.LIBRARY_LABEL.format(number=2)},
+        {"key": files[1], "label": part_photos.LIBRARY_LABEL.format(number=3)},
+    ]
+
+    assert part_photos.pick(job, picture, "handle") == shop
+    shop_call = job.model_calls.filter(purpose="pick_part_photo").last()
+    assert shop_call is not None
+    assert shop_call.images == [
+        {"key": picture, "label": part_photos.SHOT_LABEL},
+        {"key": shop.file, "label": part_photos.LIBRARY_LABEL.format(number=1)},
     ]
 
 
@@ -120,9 +133,38 @@ def test_a_retried_pick_reuses_the_photo_the_model_saw(fake_model: FakeModel) ->
         alone="yes",
         label="A later close crop of the mug.",
     )
+    _missing_photo_needing_crop(job, 3)
 
     assert part_photos.pick(job, picture, "handle") == original
     assert job.model_calls.filter(purpose="pick_part_photo").count() == 1
+
+
+@pytest.mark.django_db
+def test_an_unreadable_photo_during_preparation_records_a_pick_failure(
+    session_id: str, api: APIClient, fake_model: FakeModel
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.objects.create(session=session, product=Product.objects.create(product_name="Mug"))
+    _missing_photo_needing_crop(job, 1)
+    picture = file_store.save("wrong.png", photo(0))
+
+    assert part_photos.pick(job, picture, "handle") is None
+
+    assert not job.model_calls.filter(purpose="pick_part_photo").exists()
+    assert len(recorded(api, session_id, kind="part_photo_pick_failed")) == 1
+
+
+def _missing_photo_needing_crop(job: Job, number: int) -> None:
+    missing = _shop_photo(job, number, alone="no")
+    file_store.delete(missing.file)
+    job.product.side_photos = {
+        "answer": {
+            "sides": [],
+            "boxes": [{"photo": number, "box": {"left": 0, "top": 0, "right": 1, "bottom": 1}}],
+            "left_out": [],
+        }
+    }
+    job.product.save(update_fields=["side_photos"])
 
 
 @pytest.mark.django_db
