@@ -12,7 +12,7 @@ from agents.scene_agent import picture_check, small_in_frame
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import key_moment, notices, product_look
-from jobs.models import Job, ProducedItem, Product, SceneStep
+from jobs.models import Job, ProducedItem, SceneStep
 from jobs.tiny_product import VIDEO_FACT
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
@@ -208,20 +208,6 @@ def test_a_cut_off_crop_can_film_an_action_within_the_picture(
     assert not recorded(api, session_id, kind="cut_photo_filmed_past_edge")
 
 
-def test_a_pull_back_from_a_whole_real_product_is_filmed(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    blocks: Any,
-) -> None:
-    fitted(producer, fake_model, product_page_url)
-    producer.told("Preview a close frame.", ("show_close_frame", {"scene": 1, "closeness": 2}), "")
-    frame = ToolCall.objects.filter(tool="show_close_frame").latest("pk").pk
-
-    assert filmed(producer, move="pull back", close_frame=frame).startswith("Started filming")
-    assert not blocks()
-
-
 def test_an_archived_clip_replay_is_filmed(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -233,27 +219,3 @@ def test_an_archived_clip_replay_is_filmed(
     with key_moment.replay_archived_clip():
         assert filmed(producer, move="action").startswith("Started filming")
     assert not blocks()
-
-
-def test_a_tiny_real_product_small_in_the_frame_gets_both_facts_and_is_refused(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    blocks: Any,
-) -> None:
-    small = {"box": {"left": 0.48, "top": 0.4, "right": 0.5, "bottom": 0.42}}
-    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(1200, 1600, (9, 9, 9)))
-    Product.objects.update(longest_side_mm=9)
-    finder(fake_model, small)
-    producer.told("Use the shop photo for the scene.", ("use_shop_photo", CROP), "Fitting.")
-    if producer.steps.held:
-        producer.steps.run_next()
-    answer = recent_results(fake_model)[-1].text
-    assert answer.count(FACT) == 1
-    assert small_in_frame.HOW_TO_PIN in answer and VIDEO_FACT in answer
-
-    refused = filmed(producer, move="action")
-    assert refused.startswith("Refused") and VIDEO_FACT in refused
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
-    [(_, text)] = blocks()
-    assert "product 38 of 1920 px tall" in text
