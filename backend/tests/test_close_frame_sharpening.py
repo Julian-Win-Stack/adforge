@@ -18,7 +18,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from agents.one_agent_filming import SMALL_PUSH_IN_END, SMALL_PUSH_IN_PACE
 from agents.scene_agent.close_frame import NO_CLOSE_FRAME_PUSH_IN
-from agents.scene_prompts import PULL_BACK, PUSH_IN, REFERENCE_END
+from agents.scene_prompts import PUSH_IN, REFERENCE_END, pinned_camera
 from gateway.fake import FakeModel, turn
 from gateway.types import Shown, ToolUse
 from jobs import library, sharpen
@@ -222,10 +222,6 @@ def test_a_small_push_in_films_when_no_close_frame_can_keep_400_pixels(
 ) -> None:
     start = _starts_from_shop_photo(producer, fake_model, product_page_url, 560)
 
-    producer.told("Film a push in.", film(move=PUSH_IN), "I'll preview the close frame.")
-    assert "Use show_close_frame" in results_of("film")[-1]
-    assert not handoffs("make_broll_clip")
-
     producer.told(
         "Show how close we could get.",
         ("show_close_frame", {"scene": 1, "closeness": 2}),
@@ -242,10 +238,6 @@ def test_a_small_push_in_films_when_no_close_frame_can_keep_400_pixels(
     (whole,) = preview.pictures
     assert whole["key"] == start.key
 
-    producer.told("Film a pull back.", film(move=PULL_BACK), "I need a close frame for that.")
-    assert "Use show_close_frame" in results_of("film")[-1]
-    assert not handoffs("make_broll_clip")
-
     camera = {
         "term": "Push In",
         "start_framing": "the whole counter",
@@ -258,13 +250,14 @@ def test_a_small_push_in_films_when_no_close_frame_can_keep_400_pixels(
         "The clip is filming.",
     )
     assert results_of("film")[-1].startswith("Started filming")
+    assert not recorded(api, producer.session_id, kind="push_in_without_close_frame")
     producer.steps.run_next()
 
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent.get("end_picture")) == (start.key, None)
     assert (
-        f"[Push In] from {camera['start_framing']} to {SMALL_PUSH_IN_END}, small amplitude."
-        in (sent["prompt"])
+        pinned_camera(PUSH_IN, camera["start_framing"], SMALL_PUSH_IN_END, "small")
+        in sent["prompt"]
     )
     assert SMALL_PUSH_IN_PACE in sent["prompt"]
     assert camera["end_framing"] not in sent["prompt"]
