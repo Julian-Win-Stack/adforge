@@ -5,11 +5,10 @@ import pytest
 from adforge import file_store
 from agents.plan_card import _plan_guidance
 from gateway.fake import FakeModel
-from jobs import library_items, photo_people, real_pictures, tasks
+from jobs import library_items, photo_people, product_edges, real_pictures, tasks
 from jobs.library import PagePhoto
 from jobs.models import Job, Product
-from jobs.photos import LABEL_INSTRUCTIONS
-from jobs.watcher import INSTRUCTIONS as WATCH_INSTRUCTIONS
+from jobs.picture_rules import ONE_PHOTO_PLAN_FACT
 
 from .conftest import photo
 
@@ -35,8 +34,13 @@ def test_plan_reads_the_people_in_listed_photos(person: str, fake_model: FakeMod
     pictures = real_pictures.list_for(job)
     guidance = _plan_guidance(job, [])
 
-    assert ("Shows the shop's own person." in pictures) is (person == "body")
-    assert ("whoever the shop photographed" in guidance) is (person == "body")
+    assert (real_pictures.SHOWS_SHOP_PERSON in pictures) is (person == "body")
+    assert (real_pictures.SHOP_PERSON_PLAN_FACT in guidance) is (person == "body")
+    if person == "body":
+        side = library_items.photo_side_label("front")
+        assert f"{side} {real_pictures.SHOWS_SHOP_PERSON}" in pictures
+        expected = "\n".join((pictures, ONE_PHOTO_PLAN_FACT, real_pictures.SHOP_PERSON_PLAN_FACT))
+        assert expected in guidance
     assert len(fake_model.asked) == earlier
 
 
@@ -88,20 +92,25 @@ def test_a_new_owner_photo_keeps_the_person_from_its_label(fake_model: FakeModel
     assert job.product.library.get(number=saved.number).person == "hands only"
 
 
-def test_the_exact_person_label_question_and_plan_text() -> None:
-    field = (
-        'person: "none" when nobody shows, "hands only" when only hands or fingers show, '
-        'or "body" when any other part of a person shows, including a face, head, hair, ear, '
-        "neck, arm, torso or legs. Hands alone do not count as a body."
+@pytest.mark.django_db(transaction=True)
+def test_cold_plan_photo_checks_are_read_only(fake_model: FakeModel) -> None:
+    job = Job.objects.create(product=Product.objects.create(product_name="Mug"))
+    row = job.product.library.create(
+        number=1,
+        file=file_store.save("cold-mug.png", photo(1)),
+        source=PagePhoto(photo=1).model_dump(),
+        kind="side",
+        side="front",
+        alone="no",
+        colour="green",
+        label="A mug seen from the front.",
+        on_screen="no",
     )
-    assert field in LABEL_INSTRUCTIONS
-    assert field in WATCH_INSTRUCTIONS
-    assert real_pictures.SHOWS_SHOP_PERSON == "Shows the shop's own person."
-    assert real_pictures.SHOP_PERSON_PLAN_FACT == (
-        'A real picture marked "Shows the shop\'s own person" holds whoever the shop photographed. '
-        "Kept as a shot (use_shop_photo, or a plan photo that code keeps) it shows that person, "
-        "who will not look like this ad's own cast in the other shots. Drawing the shot from that "
-        "same picture (draw_product_shots with its number in photo_this_way) keeps the product as "
-        "photographed and shows the ad's own person. In an ad with no cast of its own, keeping it "
-        "is fine."
-    )
+
+    listing = real_pictures.list_for(job, saved_only=True)
+    assert listing in _plan_guidance(job, [])
+    assert product_edges.UNKNOWN.line() in listing
+    assert real_pictures.SHOP_PERSON_PLAN_FACT not in _plan_guidance(job, [])
+    row.refresh_from_db()
+    assert row.words is None and row.person == ""
+    assert fake_model.asked == []

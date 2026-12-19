@@ -122,7 +122,7 @@ def list_for(job: Job, *, saved_only: bool = False) -> str:
     return plan_list(job, saved_only=saved_only)[0]
 
 
-def plan_list(job: Job, *, saved_only: bool = False) -> tuple[str, bool]:
+def plan_list(job: Job, *, saved_only: bool = True) -> tuple[str, bool]:
     """The list's text and whether one of the photos actually listed shows a person."""
     items = real_pictures(job)
     if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
@@ -162,7 +162,7 @@ def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
     on_screen = library_items.not_for_on_screen_use(item.on_screen, item.on_screen_note).strip()
     if on_screen:
         facts.append(on_screen if on_screen.endswith((".", "!", "?")) else on_screen + ".")
-    if polish := photo_polish.list_line(job, item):
+    if polish := photo_polish.list_line(job, item, prepared_only=saved_only):
         facts.append(polish)
     colour = cut_and_send.ad_colour(job)
     if colour and item.colour not in ("", "none", colour):

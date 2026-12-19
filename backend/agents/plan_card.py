@@ -1688,6 +1688,8 @@ def answer(
             ]
             picked[_PLAN_GUIDANCE] = _plan_guidance(job, selected_ideas)
         _save_answer(card, picked, option)
+        if job is not None and any(not item.person for item in real_pictures.real_pictures(job)):
+            prepare_real_pictures_later(job)
         _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
             f"{question['asks']} {typed[question['key']]}"
