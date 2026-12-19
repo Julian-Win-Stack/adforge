@@ -44,6 +44,8 @@ LOOK_AT_PHOTO_WORDS_LOCK = 25
 POLISH_MEASURE_LOCK = 26
 # One product picture's edge check (jobs.product_edges): asked once, shared by its ads.
 PRODUCT_EDGES_LOCK = 27
+# A paste pose question for the same job, shop photo and scene words.
+POSE_FIT_LOCK = 1893
 
 
 @contextmanager

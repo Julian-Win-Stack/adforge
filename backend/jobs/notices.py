@@ -496,13 +496,13 @@ def product_for(session: Session) -> Product:
     return product
 
 
-def post_once(source: Job | Product, kind: Kind, text: str) -> None:
+def post_once(source: Job | Product, kind: Kind, text: str, *, scene: int | None = None) -> None:
     """Post `text` in red unless the ad or Product was told exactly that."""
     fields = ["ad_warnings", "product"] if isinstance(source, Job) else ["warnings"]
     source.refresh_from_db(fields=fields)
     warnings = warnings_for_ad(source) if isinstance(source, Job) else source.warnings
     if all(warning["text"] != text for warning in warnings):
-        post_notice(source, kind, text, Message.Level.PROBLEM)
+        post_notice(source, kind, text, Message.Level.PROBLEM, scene=scene)
 
 
 def post_notice(

@@ -1,4 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import pytest
+from django.db import connection
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
@@ -8,12 +12,13 @@ from agents.loop import Refused
 from agents.models import ToolCall
 from agents.one_agent_pictures import POSE_DOES_NOT_FIT, UseShopPhoto
 from gateway.fake import FakeModel
+from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter
 from jobs import library, notices, pose_fit
 from jobs.models import Job, Product, Scene
 
-from .conftest import MUG_FRONT, HeldSteps, StandInCutOut, recorded
+from .conftest import MUG_FRONT, HeldSteps, StandInCutOut, WorkerStopped, recorded
 from .test_use_shop_photo_new_place import plain_photo
 
 
@@ -65,6 +70,83 @@ def test_the_same_photo_and_words_use_the_answer_already_paid_for(
     assert ModelCall.objects.filter(job=job, purpose=pose_fit.PURPOSE).count() == 1
 
 
+@pytest.mark.django_db
+def test_a_missing_photo_can_be_checked_after_it_is_restored(
+    job: Job, fake_model: FakeModel
+) -> None:
+    photo = "restored-mug.png"
+    why = "The mug is upside down."
+    assert pose_fit.ask(job, photo, "A mug on a table", scene=1) is None
+    assert not ModelCall.objects.filter(job=job, purpose=pose_fit.PURPOSE).exists()
+
+    file_store.keep_as(photo, MUG_FRONT)
+    fake_model.respond(pose_fit.PURPOSE, {"fits": False, "why": why})
+
+    assert pose_fit.ask(job, photo, "A mug on a table", scene=1) == why
+    assert ModelCall.objects.filter(job=job, purpose=pose_fit.PURPOSE).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_pose_checks_share_one_request(job: Job, fake_model: FakeModel) -> None:
+    photo = file_store.save("mug.png", MUG_FRONT)
+    why = "The mug is upside down."
+    first_request = Event()
+    second_check = Event()
+    finish_request = Event()
+
+    def answer(_: object) -> dict[str, object]:
+        first_request.set()
+        assert finish_request.wait(10)
+        return {"fits": False, "why": why}
+
+    def check(started: Event | None = None) -> str | None:
+        try:
+            if started is not None:
+                started.set()
+            return pose_fit.ask(job, photo, "A mug on a table", scene=1)
+        finally:
+            connection.close()
+
+    fake_model.answer_unscripted(pose_fit.PURPOSE, answer)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(check)
+        try:
+            assert first_request.wait(10)
+            second = workers.submit(check, second_check)
+            assert second_check.wait(10)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.5)
+            assert ModelCall.objects.filter(job=job, purpose=pose_fit.PURPOSE).count() == 1
+        finally:
+            finish_request.set()
+        assert first.result(timeout=10) == second.result(timeout=10) == why
+
+    assert ModelCall.objects.filter(job=job, purpose=pose_fit.PURPOSE).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("interrupted", [False, True], ids=["failed", "interrupted"])
+def test_a_paste_retry_uses_an_unanswered_receipt_without_asking_again(
+    job: Job, api: APIClient, fake_model: FakeModel, interrupted: bool
+) -> None:
+    photo = file_store.save("mug.png", MUG_FRONT)
+    if interrupted:
+        fake_model.respond(pose_fit.PURPOSE, WorkerStopped())
+        with pytest.raises(WorkerStopped):
+            pose_fit.ask(job, photo, "A mug on a table", scene=1)
+    else:
+        fake_model.respond(pose_fit.PURPOSE, OutsideServiceDown("Vision is down"))
+        assert pose_fit.ask(job, photo, "A mug on a table", scene=1) is None
+
+    assert pose_fit.ask(job, photo, "A mug on a table", scene=1) is None
+    (receipt,) = ModelCall.objects.filter(job=job, purpose=pose_fit.PURPOSE)
+    assert receipt.outcome == (
+        ModelCall.Outcome.STARTED if interrupted else ModelCall.Outcome.FAILED
+    )
+    (notice,) = recorded(api, str(job.session_id), kind=notices.POSE_FIT_UNANSWERED.name)
+    assert ("interrupted" if interrupted else "OutsideServiceDown") in notice[1]
+
+
 def paste_call(job: Job, **boxes: object) -> tuple[UseShopPhoto, ToolCall]:
     photo = library.add_to_library(
         job,
@@ -95,13 +177,17 @@ def test_a_pose_that_cannot_fit_refuses_before_creating_the_picture_step(
     tool, call = paste_call(job)
     fake_model.respond(pose_fit.PURPOSE, {"fits": False, "why": "The mug is upside down."})
 
-    with pytest.raises(Refused) as refused:
+    with charged_to(call), pytest.raises(Refused) as refused:
         tool.run(call)
 
     assert str(refused.value) == POSE_DOES_NOT_FIT.format(
         number=tool.library_item, why="The mug is upside down"
     )
     assert not steps.held and not call.scene_steps.exists()
+    assert call.cost_usd() == 0
+    receipt = ModelCall.objects.get(purpose=pose_fit.PURPOSE, job=job)
+    assert receipt.cost_usd and receipt.cost_usd > 0
+    assert receipt.tool_call_id is None
     assert len(recorded(api, str(job.session_id), kind=notices.PASTE_POSE_DOES_NOT_FIT.name)) == 1
 
 
