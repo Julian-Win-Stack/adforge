@@ -30,9 +30,11 @@ pytestmark = pytest.mark.django_db
 
 def _call(scene: Scene, **values: Any) -> ToolCall:
     tool = look_check.FixProductPart
+    session = scene.job.session
+    assert session is not None
     return ToolCall.objects.create(
         job=scene.job,
-        session=scene.job.session,
+        session=session,
         agent=PRODUCER.name,
         tool=tool.name,
         call_id=f"part-fix-{scene.job.tool_calls.count()}",
