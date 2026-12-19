@@ -27,6 +27,7 @@ from jobs.models import (
 from jobs.notices import post_notice
 from jobs.plan_checks import advice
 from jobs.plan_form import FreeScenePlan, NewFreeScenePlan, SavedPerson
+from jobs.plan_side_check import SideReview
 from jobs.scene_details import (
     ScenePiece,
     pictures_missing,
@@ -57,6 +58,7 @@ from .producer_common import (
     _a_checked_scene,
     _a_planned_job,
     _a_planned_scene,
+    _check_ad_can_work,
     _listed,
     _no_clip_being_made,
     _photos_in_use,
@@ -243,6 +245,7 @@ class OneAgentEditScene(_FreeSceneChanges):
             unknown := unknown_owner_videos(call, {self.scene: self.scene_plan.owner_video})
         ):
             raise Refused(" ".join(unknown))
+        side_review = SideReview()
 
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
@@ -271,6 +274,7 @@ class OneAgentEditScene(_FreeSceneChanges):
                 saved_without_photo_this_way=(
                     proposed is not None and proposed.saved_without_photo_this_way()
                 ),
+                side_review=side_review,
             )
             if record is not None and edited.changed:
                 current.refresh_from_db()
@@ -284,6 +288,7 @@ class OneAgentEditScene(_FreeSceneChanges):
             owner_asked=self.owner_asked,
             overlay=self.overlay,
             planned_scene=self.scene if self.scene_plan is not None else None,
+            side_review=side_review,
         )
 
 
@@ -295,11 +300,15 @@ def _run_form_edit(
     owner_asked: bool = False,
     overlay: str | None = None,
     planned_scene: int | None = None,
+    side_review: SideReview | None = None,
 ) -> str:
     """Keep a completed form edit and its answer together for checkpoint recovery. A scene
     given on-screen words in `overlay` is told its picture needs room for them."""
-    try:
+
+    def save() -> str:
         with transaction.atomic():
+            if side_review is not None:
+                _check_ad_can_work(call, Job.with_dropped.select_for_update().get(pk=job.pk))
             changed = edit()
             if changed.changed and owner_asked:
                 plan_edits.remember_video_scene_count(job)
@@ -328,7 +337,12 @@ def _run_form_edit(
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
             return result
+
+    try:
+        return save() if side_review is None else side_review.run(save)
     except plan_edits.CantEdit as cant:
+        if side_review is not None:
+            side_review.record_refusals(job)
         raise Refused(str(cant)) from None
 
 
@@ -351,6 +365,7 @@ class OneAgentAddScene(_FreeSceneChanges):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
         if unknown := unknown_owner_videos(call, {self.at: self.scene_plan.owner_video}):
             raise Refused(" ".join(unknown))
+        side_review = SideReview()
         return _run_form_edit(
             call,
             job,
@@ -363,10 +378,12 @@ class OneAgentAddScene(_FreeSceneChanges):
                 voice=self.voice,
                 through=call.read_up_to,
                 saved_without_photo_this_way=self.scene_plan.saved_without_photo_this_way(),
+                side_review=side_review,
             ),
             owner_asked=self.owner_asked,
             overlay=self.overlay,
             planned_scene=self.at,
+            side_review=side_review,
         )
 
 

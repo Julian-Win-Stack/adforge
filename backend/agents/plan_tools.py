@@ -51,13 +51,20 @@ from jobs.plan_form import (
     photo_showing_shot_saved,
     restoring_archived_plan,
 )
+from jobs.plan_side_check import SideReview
 
 from . import free_ads, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .one_agent_note import with_before_pictures
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
-from .producer_common import AdTool, _with_its_page, unknown_owner_videos, whole_ad_reminder
+from .producer_common import (
+    AdTool,
+    _check_ad_can_work,
+    _with_its_page,
+    unknown_owner_videos,
+    whole_ad_reminder,
+)
 from .replan_go import owner_wrote_since_first_plan
 
 
@@ -199,6 +206,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         key_moment_face: str | None,
         needs_watch: bool,
         detail: dict[str, Any] | None,
+        side_review: SideReview,
     ) -> str:
         with transaction.atomic():
             old = {scene.number: scene for scene in job.scenes.all()}
@@ -353,6 +361,13 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
+            checked.problems.extend(
+                side_review.problems(
+                    job,
+                    ((number, planned_scenes[number - 1]) for number in sorted(new)),
+                    cast_references,
+                )
+            )
             if not checked.problems:
                 Scene.objects.filter(pk__in=[kept[number].pk for number in reused_views]).update(
                     reused_product_view=True
@@ -921,17 +936,35 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         """Save the plan. The first plan of an ad no Ideas card or take counted is counted
         under the free ad limit, or refused with ad_limit.LimitReached when none is left; a
         re-plan of an ad that has scenes is a fix and is never checked."""
-        # Keep the detail, look and completed checkpoint together, including when a worker stops.
-        with transaction.atomic():
-            job = Job.with_dropped.select_for_update().get(pk=job.pk)
-            if _first_plan(job):
-                ad_limit.count(job)
-            earlier = _earlier_choices(job)
-            detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
-            look = self.look if detail is None else _look_with_place(self.look or "", self.place)
-            return self._save_plan(
-                call, job, earlier, needs_watch=needs_watch, look=look, detail=detail
-            )
+        side_review = SideReview()
+
+        def save() -> str:
+            # Keep the detail, look and checkpoint together, including after a worker stops.
+            with transaction.atomic():
+                locked = Job.with_dropped.select_for_update().get(pk=job.pk)
+                _check_ad_can_work(call, locked)
+                if _first_plan(locked):
+                    ad_limit.count(locked)
+                earlier = _earlier_choices(locked)
+                detail = None if restoring_archived_plan() else self._plan_detail(locked, earlier)
+                look = (
+                    self.look if detail is None else _look_with_place(self.look or "", self.place)
+                )
+                return self._save_plan(
+                    call,
+                    locked,
+                    earlier,
+                    needs_watch=needs_watch,
+                    look=look,
+                    detail=detail,
+                    side_review=side_review,
+                )
+
+        try:
+            return side_review.run(save)
+        except Refused:
+            side_review.record_refusals(job)
+            raise
 
     def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
         detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
@@ -977,6 +1010,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         needs_watch: bool,
         look: str | None,
         detail: dict[str, Any] | None,
+        side_review: SideReview,
     ) -> str:
         changed: list[str] = []
         scenes: list[_StoredReplannedScene] = []
@@ -1038,6 +1072,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
             detail=detail,
+            side_review=side_review,
         )
 
 

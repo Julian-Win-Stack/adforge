@@ -78,9 +78,11 @@ def detail_line() -> int:
     return MIN_REAL_PIXELS
 
 
-def real_pictures(job: Job) -> list[LibraryEntry]:
+def real_pictures(
+    job: Job, *, inventory: Iterable[LibraryEntry] | None = None
+) -> list[LibraryEntry]:
     """The ad's usable original pictures, with photos of the product in use first."""
-    usable = product_options.usable(job, library_of(job))
+    usable = product_options.usable(job, library_of(job)) if inventory is None else inventory
     originals = (
         item
         for item in usable
