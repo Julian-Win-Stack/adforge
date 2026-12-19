@@ -147,6 +147,7 @@ def on_product_flag(
     recheck: Callable[[str], dict[str, Any]],
     colour: str = "",
     scene: int | None = None,
+    one: tuple[int, str] | None = None,
 ) -> Redrawn:
     """The picture `key` with its product redrawn when `ruling` is a product flag on a tiny
     product; else as it is, with its ruling, at no cost (#1643: on a product that is not tiny
@@ -154,10 +155,10 @@ def on_product_flag(
     Producer decides what to do with the flag)."""
     if not is_product_flag(ruling) or not tiny_product.job_is_tiny(job):
         return Redrawn(key, ruling)
-    first = redraw_product(job, key, ruling, recheck=recheck, colour=colour, scene=scene)
+    first = redraw_product(job, key, ruling, recheck=recheck, colour=colour, scene=scene, one=one)
     if not is_product_flag(first.ruling) or "skipped" in (first.record or {}):
         return first
-    return _repeat(job, first, recheck=recheck, colour=colour, scene=scene)
+    return _repeat(job, first, recheck=recheck, colour=colour, scene=scene, one=one)
 
 
 def _repeat(
@@ -167,6 +168,7 @@ def _repeat(
     recheck: Callable[[str], dict[str, Any]],
     colour: str,
     scene: int | None,
+    one: tuple[int, str] | None = None,
 ) -> Redrawn:
     """A tiny product still flagged after `first`: redrawn again from the picture just kept,
     with the kept check's own words, while the check flags it, up to MOST_TINY_REDRAWS."""
@@ -181,6 +183,7 @@ def _repeat(
             wrong=_says(kept.ruling),
             scene=scene,
             after=len(chain),
+            one=one,
         )
         if "skipped" in (again.record or {}):
             # The reason is in the skip's developer notice.
@@ -242,6 +245,7 @@ def redraw_product(
     wrong: str = "",
     scene: int | None = None,
     after: int = 0,
+    one: tuple[int, str] | None = None,
 ) -> Redrawn:
     """Redraw the product in the picture `key` once: its patch, enlarged, beside the product's
     guides when it has them (jobs/product_guides.py), else up to MOST_PHOTOS real photos,
@@ -255,10 +259,20 @@ def redraw_product(
     name = f"product-redraw/{job.pk}/{uuid.uuid4().hex[:12]}"
     record: dict[str, Any] = {"first_file": key, "first_ruling": ruling}
     try:
-        guides = _guides_in(job, colour)
+        # Fix 9 (Julian, Dec 19): a shot drawn from ONE shop photo (`one`: its library number
+        # and file) is redrawn from that photo alone, or its enlarged guide, without the look
+        # line, as it was drawn.
+        guides = (
+            [guide for guide in product_guides.of_job(job) if guide.photo == one[0]][:1]
+            if one is not None
+            else _guides_in(job, colour)
+        )
         if guides:
             references = [guide.file for guide in guides]
             record["guides"] = references
+        elif one is not None:
+            references = [one[1]]
+            record["photos"] = [one[0]]
         else:
             photos = real_photos(job, colour)
             if not photos:
@@ -266,7 +280,10 @@ def redraw_product(
             references = [photo.file for photo in photos]
             record["photos"] = [photo.number for photo in photos]
         asked = Asked(
-            look=product_look.drawing_line(job), words=words, wrong=wrong, guided=bool(guides)
+            look="" if one is not None else product_look.drawing_line(job),
+            words=words,
+            wrong=wrong,
+            guided=bool(guides),
         )
         box = find(job, key, references, DRAWN)
         if box is None:

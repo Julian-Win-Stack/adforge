@@ -1051,15 +1051,23 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         )
 
     ruling = checked(key)
-    redrawn = (
-        product_redraw.Redrawn(key, ruling)
-        if start is not None
-        else product_redraw.on_product_flag(
-            scene.job, key, ruling, recheck=checked, colour=colour or "", scene=scene.number
-        )
+    # Fix 9 (Julian, Dec 19): a one-photo shot gets the same two nets as a bare-first one; the
+    # recheck stays the one-photo check.
+    redrawn = product_redraw.on_product_flag(
+        scene.job,
+        key,
+        ruling,
+        recheck=checked,
+        colour=colour or "",
+        scene=scene.number,
+        one=(
+            (start.library_number, start.file)
+            if start is not None and start.library_number is not None
+            else None
+        ),
     )
     # A shot drawn next to a person is brought to the product's true size (spec #1640 part 5.8).
-    sized = drawn_size.size_drawn(scene.job, redrawn.file) if start is None else None
+    sized = drawn_size.size_drawn(scene.job, redrawn.file)
     told = [line for line in (not_laid, redrawn.line) if line]
     if sized is not None and sized.line:
         told.append(sized.line)

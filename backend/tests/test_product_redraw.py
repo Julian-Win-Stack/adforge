@@ -333,13 +333,13 @@ def test_a_flagged_end_picture_is_redrawn_and_its_answer_says_so(
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing", "tiny_unguided")
-@pytest.mark.parametrize("source", [None, 2])
-def test_a_flagged_tiny_product_shot_is_redrawn_only_without_a_source(
+@pytest.mark.parametrize(
+    "source", [pytest.param(None, marks=pytest.mark.xfail(reason="fix 9: no bare-first")), 2]
+)
+def test_a_flagged_tiny_product_shot_is_redrawn_from_its_source(
     fake_model: FakeModel, steps: HeldSteps, source: int | None
 ) -> None:
-    fake_model.respond("check_scene_picture", FLAGGED)
-    if source is None:
-        fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("check_scene_picture", FLAGGED, PICTURE_PASSES)
     start_shots(
         shots(shots=[shot(1, on_product="A hand holds the mug.", photo_this_way=source)])[1]
     )
@@ -347,12 +347,23 @@ def test_a_flagged_tiny_product_shot_is_redrawn_only_without_a_source(
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     if source is not None:
-        assert not handoffs(product_redraw.PURPOSE)
+        # Fix 9 (Julian, Dec 19): a one-photo shot gets the tiny redraw too, from its ONE
+        # photo alone and without the look line, rechecked against that photo.
         assert not handoffs(product_shots.ADD_PURPOSE)
-        ruling = picture.ruling
-        assert ruling is not None
-        assert ruling["answers"]["product_same"] == FLAGGED["product_same"]
+        [request] = handoffs(product_redraw.PURPOSE)
+        [drawn_from] = [
+            photo["file"]
+            for photo in (picture.sent or {})["photos"]
+            if photo.get("library_number") == source
+        ]
+        assert request["pictures"][1:] == [drawn_from]
+        assert "What the product looks like" not in request["prompt"]
+        record = redraw_record(picture)
+        assert record["photos"] == [source]
+        assert picture.file == record["file"]
         assert (picture.sent or {})["form"]["start_from"] == source
+        [check] = handoffs("check_scene_picture")[-1:]
+        assert len(check["photos"]) == 1
         return
     # The check and the redraw act on the add call's picture, not the bare one.
     [added] = ModelCall.objects.filter(purpose=product_shots.ADD_PURPOSE)

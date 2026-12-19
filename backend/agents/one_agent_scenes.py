@@ -466,7 +466,8 @@ DRAWN_BECAUSE_BOX = (
 # written is read by no code (Julian, Dec 14 2026: told, not forced).
 ONE_STEP_BOX = (
     "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
-    'the product from one real shop photo. Write "no product" when this picture does not show the product. '
+    'the product from one real shop photo. Write "no product" when this picture does not '
+    "show the product. "
     "Any reason is taken as written."
 )
 ONE_STEP_BLANK = (
