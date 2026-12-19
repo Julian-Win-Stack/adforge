@@ -169,7 +169,10 @@ def test_openai_text_says_how_long_to_wait_when_busy(
 
 @pytest.mark.parametrize("moderation", [None, "low"], ids=["default", "low"])
 def test_a_picture_is_made_from_other_pictures_through_openai(
-    httpserver: HTTPServer, settings: Settings, moderation: Literal["low"] | None
+    httpserver: HTTPServer,
+    settings: Settings,
+    moderation: Literal["low"] | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
@@ -204,7 +207,10 @@ def test_a_picture_is_made_from_other_pictures_through_openai(
 
     httpserver.expect_oneshot_request("/v1/images/edits", method="POST").respond_with_handler(reply)
 
-    with use_model(OpenAIProvider()):
+    provider = OpenAIProvider()
+    dispatch = Mock(wraps=provider.edit)
+    monkeypatch.setattr(provider, "edit", dispatch)
+    with use_model(provider):
         key = edit_picture(
             job=None,
             purpose="make_starting_picture",
@@ -213,6 +219,11 @@ def test_a_picture_is_made_from_other_pictures_through_openai(
             moderation=moderation,
         )
 
+    asked = dispatch.call_args.kwargs
+    if moderation is None:
+        assert "moderation" not in asked
+    else:
+        assert asked["moderation"] == moderation
     (request,) = sent
     assert request.form.to_dict() == {
         "model": "gpt-image-2.6-sunburst",
@@ -1589,9 +1600,9 @@ def test_an_edit_keeps_azures_moderation_default_and_records_why(
         )
 
     assert file_store.read(key) == made
-    assert [
-        (asked.kwargs["on_azure"], asked.kwargs["moderation"]) for asked in dispatch.call_args_list
-    ] == [(False, "low"), (True, None)]
+    openai_call, azure_call = (asked.kwargs for asked in dispatch.call_args_list)
+    assert openai_call["on_azure"] is False and openai_call["moderation"] == "low"
+    assert azure_call["on_azure"] is True and "moderation" not in azure_call
     assert ModelCall.objects.get(provider="openai").handoff["moderation"] == "low"
     assert "moderation" not in ModelCall.objects.get(provider="azure").handoff
     [(level, notice)] = recorded(api, session_id, kind="azure_picture_moderation_default")

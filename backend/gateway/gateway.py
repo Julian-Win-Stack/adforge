@@ -23,7 +23,7 @@ from datetime import datetime
 from decimal import Decimal
 from functools import cache, lru_cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 import PIL.ExifTags
 import PIL.Image
@@ -1377,6 +1377,10 @@ def draw_picture(
     return key
 
 
+class _PictureEditOptions(TypedDict, total=False):
+    moderation: PictureModeration
+
+
 def edit_picture(
     *,
     job: Job | None,
@@ -1417,6 +1421,9 @@ def edit_picture(
         if keep_shape:
             with PIL.Image.open(io.BytesIO(given[0])) as first:
                 size = catalog.edit_size(*first.size)
+        options: _PictureEditOptions = {}
+        if not on_azure and handoff.moderation is not None:
+            options["moderation"] = handoff.moderation
         editing = EDITING_FOR.set(purpose)
         try:
             return provider.edit(
@@ -1426,7 +1433,7 @@ def edit_picture(
                 size=size,
                 quality=quality or "high",
                 on_azure=on_azure,
-                moderation=None if on_azure else handoff.moderation,
+                **options,
             )
         finally:
             EDITING_FOR.reset(editing)
