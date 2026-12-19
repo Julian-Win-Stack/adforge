@@ -18,7 +18,7 @@ from jobs.scene_look import with_ad_look
 from . import lifecycle, page_views, product_redraw, real_product_again
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
-from .photos import edit_photos, evidence_photos
+from .photos import edit_photos, evidence_photos, one_photo
 from .picture_check import check, told
 
 # The end picture's record of the real product pasted again: its keys, or why it failed.
@@ -40,19 +40,22 @@ def make_end_picture(
     if old is not None:
         return old
     previous = recover_picture(step, purpose)
+    shot = one_photo(picture)
     photos = evidence_photos(picture)
-    sent = edit_photos(picture, photos, making="end picture")
-    # Code adds every page view the picks leave out, to the image model and the check.
-    views = page_views.added(
-        scene,
-        (photo.library_number for photo in photos),
-        room=page_views.MOST_PICTURES - 1 - len(sent),
-        first=len(sent) + 2,
-        making="end picture",
-        refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
-    )
-    sent = [*sent, *views]
-    photos = [*photos, *views]
+    sent = edit_photos(picture, photos, making="end picture", shot=shot)
+    if shot is None:
+        views = page_views.added(
+            scene,
+            (photo.library_number for photo in photos),
+            room=page_views.MOST_PICTURES - 1 - len(sent),
+            first=len(sent) + 2,
+            making="end picture",
+            refused_models=frozenset((picture.sent or {}).get(SHOP_MODEL_FALLBACK, [])),
+        )
+        sent.extend(views)
+        photos.extend(views)
+    else:
+        photos = [shot.source]
     if previous is not None and previous.output:
         key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
@@ -79,7 +82,11 @@ def make_end_picture(
             scene_step=step,
             colour=colour,
             for_owner=False,
-            passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+            passed_start=(
+                picture.file
+                if shot is None and (picture.ruling or {}).get("status") == "passed"
+                else None
+            ),
             drawn=True,
         )
 
@@ -95,7 +102,13 @@ def make_end_picture(
         redrawn = product_redraw.Redrawn(pasted.file, checked(pasted.file))
     else:
         redrawn = product_redraw.on_product_flag(
-            scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
+            scene.job,
+            key,
+            checked(key),
+            recheck=checked,
+            colour=colour or "",
+            scene=scene.number,
+            source=shot.source if shot else None,
         )
     with transaction.atomic():
         version = (
