@@ -35,7 +35,8 @@ def test_each_stage_names_every_unset_key_it_needs_and_a_fake_needs_none(
     settings.AZURE_PICTURES_KEY, settings.AZURE_PICTURES_BASE_URL = "", ""
     settings.OPENAI_TEXT_ON_AZURE = False
     assert paid_runs.missing_keys("judge") == [
-        "AZUREE_OPENAI_KEY and AZUREE_OPENAI_BASE_URL are not set (the judge runs on Azure)"
+        "ADFORGE_AZURE_OPENAI_KEY and ADFORGE_AZURE_OPENAI_BASE_URL are not set (the judge "
+        "runs on Azure)"
     ]
     with use_model(FakeModel()):
         assert paid_runs.missing_keys("full") == []
@@ -116,7 +117,7 @@ def test_the_judge_refuses_to_start_without_its_azure_account(
 ) -> None:
     settings.OPENAI_TEXT_ON_AZURE = False
     assert judge_main(["some-run"], store=Store(tmp_path)) == 1
-    assert capsys.readouterr().out.startswith("Cannot run: AZUREE_OPENAI_KEY")
+    assert capsys.readouterr().out.startswith("Cannot run: ADFORGE_AZURE_OPENAI_KEY")
 
 
 @pytest.mark.django_db

@@ -11,6 +11,8 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+from adforge.settings import openai_account
+
 from .cases import CASE_BAR, CASES, TOTAL_BAR, Evidence, meets_bar
 
 # What one run of a case costs in Producer text, measured on Dec 5 2026 ($15.74 for 37 runs
@@ -70,11 +72,7 @@ def main() -> int:
     if not (args.yes or args.fake):
         print("Pass --yes to use the real Producer text model, or --fake to check the chats.")
         return 0
-    if args.yes and not (
-        os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("AZUREE_OPENAI_KEY")
-        and os.environ.get("AZUREE_OPENAI_BASE_URL")
-    ):
+    if args.yes and not openai_account(os.environ)[0]:
         parser.error("the configured OpenAI text route has no credentials")
     out.mkdir(parents=True, exist_ok=True)
     spent = _spent(out)

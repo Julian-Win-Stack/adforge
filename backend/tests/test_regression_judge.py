@@ -254,7 +254,7 @@ def test_the_judge_refuses_to_start_without_its_azure_account(
     settings.OPENAI_TEXT_ON_AZURE = False
     with use_model(None):
         assert run_judge(saved_run, "--questions", "P4") == 1
-    assert "Cannot run: AZUREE_OPENAI_KEY" in capsys.readouterr().out
+    assert "Cannot run: ADFORGE_AZURE_OPENAI_KEY" in capsys.readouterr().out
     assert not (saved_run.run_dir("baseline-2") / "judge-answers.json").exists()
 
 

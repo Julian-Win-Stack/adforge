@@ -12,7 +12,7 @@ type KeyStage = Literal["plans", "pictures", "full", "judge"]
 
 # (setting, what to set), in the order a run first needs them.
 _ALWAYS = [
-    ("OPENAI_API_KEY", "AZUREE_OPENAI_KEY or OPENAI_API_KEY (text and vision)"),
+    ("OPENAI_API_KEY", "ADFORGE_AZURE_OPENAI_KEY or OPENAI_API_KEY (text and vision)"),
     # Reading the page may transcribe its videos before planning or drawing.
     ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY"),
 ]
@@ -46,7 +46,8 @@ def missing_keys(stage: KeyStage) -> list[str]:
     missing = [f"{name} is not set" for key, name in _KEYS[stage] if not getattr(settings, key)]
     if stage == "judge" and not settings.OPENAI_TEXT_ON_AZURE:
         missing.append(
-            "AZUREE_OPENAI_KEY and AZUREE_OPENAI_BASE_URL are not set (the judge runs on Azure)"
+            "ADFORGE_AZURE_OPENAI_KEY and ADFORGE_AZURE_OPENAI_BASE_URL are not set (the judge "
+            "runs on Azure)"
         )
     return missing
 

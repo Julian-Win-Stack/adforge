@@ -414,7 +414,7 @@ class OpenAIProvider:
             if self._azure_pictures_client is None:
                 raise NotSetUp(
                     "Pictures are drawn on Azure once OpenAI refuses for money, and "
-                    "AZUREE_OPENAI_KEY or AZUREE_OPENAI_BASE_URL is not set"
+                    "ADFORGE_AZURE_OPENAI_KEY or ADFORGE_AZURE_OPENAI_BASE_URL is not set"
                 )
             return (
                 self._azure_pictures_client,
