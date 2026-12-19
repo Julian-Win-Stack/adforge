@@ -726,8 +726,11 @@ def result(made: ProducedItem) -> ToolResult:
 def failed_on_the_product(made: ProducedItem) -> bool:
     """Whether a starting picture's check failed it on the product in a way a drawing bare
     first helps (spec #1688 part 18.3): a real product laid in a scene that failed question 1
-    or 2, or a picture drawn or edited in one step that failed question 1. Never for a product
-    shot or an edit of one, which was drawn bare first already."""
+    or 2, or an ordinary paste or one-step drawing or edit that failed question 1. Never for
+    a product shot or an edit of one, which was drawn bare first already."""
+    # Imported here: new_place_photo imports this module.
+    from . import new_place_photo
+
     answers = (made.ruling or {}).get("answers")
     if not isinstance(answers, dict):
         return False
@@ -746,8 +749,10 @@ def failed_on_the_product(made: ProducedItem) -> bool:
             return False
         if edited or call.tool == DRAW_PURPOSE:
             return failed("product_same")
-        if call.tool == _SHOP_PHOTO_TOOL and call.arguments.get("real_product_in_scene"):
-            return failed("product_same") or failed("physics")
+        if call.tool == _SHOP_PHOTO_TOOL:
+            if call.arguments.get("real_product_in_scene"):
+                return failed("product_same") or failed("physics")
+            return failed("product_same") and new_place_photo.holds_paste(picture)
         return False
     return edited and failed("product_same")
 

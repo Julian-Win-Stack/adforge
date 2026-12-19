@@ -18,7 +18,7 @@ from adforge import file_store
 from agents import tasks
 from agents.models import ToolCall
 from agents.one_agent_pictures import UseShopPhoto
-from agents.scene_agent import new_place_photo
+from agents.scene_agent import draw_starting_picture, new_place_photo
 from agents.scene_prompts import PUSH_IN
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
@@ -206,13 +206,24 @@ def test_the_picture_check_sees_the_new_place_picture_beside_the_shop_photo(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
+    fake_model.answer_unscripted(
+        "check_scene_picture",
+        lambda _: {
+            **PICTURE_PASSES,
+            "product_same": {"passes": False, "says": "The clasp is a different shape."},
+        },
+    )
 
-    made(producer, fake_model, place_and_light=PLACE)
+    _, answer = made(producer, fake_model, place_and_light=PLACE)
 
     (checked,) = ModelCall.objects.filter(purpose="check_scene_picture")
     photo = Job.objects.get().product.library.get(number=2).file
     sent = {image["key"] for image in checked.images}
-    assert starting_picture().file in sent and photo in sent
+    start = starting_picture()
+    assert start.file in sent and photo in sent
+    assert new_place_photo.holds_paste(start)
+    assert '"product_same": {"passes": false, "says": "The clasp is a different shape."}' in answer
+    assert draw_starting_picture.DRAW_NEXT_FACT in answer
 
 
 def test_a_blank_place_and_light_uses_the_scenes_product_setting(
