@@ -544,6 +544,7 @@ def around_picture(
     *,
     polish: bool = True,
     saved_only: bool = False,
+    match_cast: bool = False,
 ) -> tuple[LibraryEntry | None, str]:
     """The planned photo the drawing can keep, or the reason it can't be laid."""
     if number is None or not real_pictures.shows_the_product(scene):
@@ -560,6 +561,8 @@ def around_picture(
     if mark is not None and mark.cut_off:
         return None, _CUT + mark.why()
     if why := real_pictures.customer_face_why(scene, item, person):
+        return None, why
+    if match_cast and (why := real_pictures.shop_person_why(scene.job, item)):
         return None, why
     return item, ""
 
@@ -604,7 +607,13 @@ def _record_not_laid(step: SceneStep, number: int, why: str) -> str:
 
 
 def draw_around_by_default(
-    step: SceneStep, number: int, around: str, named: Sequence[str], ignored: Sequence[str]
+    step: SceneStep,
+    number: int,
+    around: str,
+    named: Sequence[str],
+    ignored: Sequence[str],
+    *,
+    match_cast: bool = False,
 ) -> ProducedItem | str:
     """Execute the planned fit, or return its saved fallback line for ordinary drawing."""
     from .scene_agent.silent import PhotoFit, PhotoFitRefused
@@ -629,7 +638,7 @@ def draw_around_by_default(
         return _record_not_laid(step, number, filtered_why)
     person = around_person(scene, named)
     polish = photo_polish.enabled(step)
-    item, why = around_picture(scene, number, person, polish=polish)
+    item, why = around_picture(scene, number, person, polish=polish, match_cast=match_cast)
     if item is None:
         return _record_not_laid(step, number, why) if why else ""
     if polish:

@@ -271,6 +271,26 @@ def look_at_photos(job: Job, items: Sequence[LibraryEntry]) -> bool:
     return True
 
 
+def draw_source_words(job: Job, item: LibraryEntry) -> LibraryEntry:
+    """Read or fill the overlay check before a drawing model sees a real source in full."""
+    if item.words is not None:
+        return item
+    row = job.product.library.filter(number=item.number, file=item.file)
+    if is_photo(item):
+        look_at_photos(job, [item])
+    elif isinstance(item.source, LookFrame):
+        with one_at_a_time(LOOK_AT_PHOTO_WORDS_LOCK, str(job.product_id)):
+            if row.filter(words__isnull=True).exists():
+                try:
+                    if data := file_store.read_if_kept(item.file):
+                        (words,) = find(job, [data])
+                        row.filter(words__isnull=True).update(words=words.model_dump(mode="json"))
+                except (OSError, PILImage.DecompressionBombError) as error:
+                    _note_unchecked(job, f"Library frame {item.number}: {error}")
+    saved = row.first()
+    return entry(saved) if saved is not None else item
+
+
 @dataclass(frozen=True)
 class Kept:
     second: float
