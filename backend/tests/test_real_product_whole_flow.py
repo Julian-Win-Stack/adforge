@@ -355,11 +355,7 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     asked, done = form["body_size"]["s_asked"], form["body_size"]["s_done"]
     assert form["sized"] == resized_line(1 / asked, asked / done, beside_person(rough=False))
 
-    # Filmed unpinned: refused, nothing charged.
-    refused = filmed(producer, move="action")
-    assert refused.startswith("Refused")
-    assert f"Not filmed, nothing was charged. {small_in_frame.REAL_PRODUCT_FILM_FACT}" in refused
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
+    # Prototype fix 7: an unpinned clip is told, not refused (tests/test_real_product_film_block).
 
     # An end picture: the model redraws the scene, code pastes the real product again.
     fake_model.draws("make_end_picture", redrawn)
