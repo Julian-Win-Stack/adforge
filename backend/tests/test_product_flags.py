@@ -182,8 +182,10 @@ def test_a_held_plan_fingerprint_does_not_include_the_flag_reset_timestamp(
 def _run(
     scene: Scene, tool: type[Tool], arguments: dict[str, Any], *, saved: bool = False
 ) -> ToolAnswer:
+    session = scene.job.session
+    assert session is not None
     call = ToolCall.objects.create(
-        session=scene.job.session,
+        session=session,
         job=scene.job,
         agent="producer",
         tool=tool.name,
@@ -375,10 +377,11 @@ def test_owner_look_check_stops_a_third_drawing_and_records_it(
 
 def test_an_adopted_picture_does_not_count_but_still_needs_proof_after_two_real_flags(
     scene: Scene,
+    session_id: str,
 ) -> None:
     first = _picture(scene, 1)
     adopt = ToolCall.objects.create(
-        session=scene.job.session,
+        session_id=session_id,
         job=scene.job,
         agent="producer",
         tool="film",
