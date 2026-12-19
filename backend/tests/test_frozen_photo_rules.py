@@ -2,7 +2,10 @@
 
 import pytest
 
+from agents.scene_agent.small_in_frame import CUT_FILM_FACT, line
+from jobs.models import Job
 from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS, PickedPhotos
+from jobs.product_edges import LIST_FACT
 
 
 def test_the_picker_reads_customer_videos_and_accepts_an_older_answer_without_them() -> None:
@@ -27,6 +30,32 @@ def test_the_picker_reads_customer_videos_and_accepts_an_older_answer_without_th
 )
 def test_the_photo_pickers_rules_name_no_shop(name: str) -> None:
     assert name.casefold() not in PICK_INSTRUCTIONS.casefold()
+
+
+def test_cut_photo_facts_are_word_for_word() -> None:
+    assert LIST_FACT == (
+        "A picture that cuts the product off can still be kept as the shot. The picture model "
+        "and the video model make up whatever a picture does not hold, so each side is told "
+        "apart: on the sides where the product is whole, the picture can be widened or drawn "
+        "around (use_shop_photo with extend or draw_around); beside an edge where the product "
+        "leaves the picture, a wider picture or a move that shows past that edge (a pull back, "
+        "a pan or tilt toward it, a person stepping back, the product moving so the missing "
+        "part comes into view) gets a made-up part of the product. Movement that stays inside "
+        "the picture keeps the product as photographed."
+    )
+    assert CUT_FILM_FACT == (
+        "This picture is a real picture that cuts the product off at the {edges}. The video "
+        "model makes up whatever the picture does not hold, so a move that shows past that "
+        "edge (a pull back, a pan or tilt toward it, a person stepping back, the product "
+        "moving so the missing part comes into view) or an end picture drawn wider shows a "
+        "made-up part of the product. Movement that stays inside the picture keeps it as "
+        "photographed."
+    )
+
+
+def test_a_cut_photo_with_no_identified_edge_still_warns_before_filming() -> None:
+    answer = line(Job(), {"real_product": True, "real_product_cut": ["unknown"]})
+    assert "cuts the product off at the edge or edges it touches." in answer
 
 
 # (#273 point 9, Julian 2026-10-29 21:53, "yes. i agree with your pick"): a line-up is cut out

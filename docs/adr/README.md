@@ -47,6 +47,7 @@ so you can follow how the design changed.
 | [0041](0041-give-model-facts-before-the-producer-writes.md) | Dec 16 | Give model facts before writing and start product shots from the photo chosen in the plan | |
 | [0042](0042-tell-the-producer-how-people-are-written-at-four-moments.md) | Dec 17 | Tell the Producer how people are written at four moments | |
 | [0044](0044-plan-product-shots-from-real-pictures.md) | Dec 18 | Plan product shots from real pictures first and explain the five ways to make a shot | Extends 0041 |
+| [0045](0045-tell-where-real-pictures-cut-off-the-product.md) | Dec 19 | Tell where real pictures cut off the product before filming | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".
