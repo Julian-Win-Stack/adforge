@@ -291,7 +291,7 @@ def test_a_missing_azure_account_refuses_to_start(
     with use_model(None):
         assert judge_notes(note_run) == 1
 
-    assert "Cannot run: AZUREE_OPENAI_KEY" in capsys.readouterr().out
+    assert "Cannot run: ADFORGE_AZURE_OPENAI_KEY" in capsys.readouterr().out
     assert not (note_run.run_dir(RUN) / "judge-answers.json").exists()
     assert any(event["tags"]["kind"] == "eval_judge_unavailable" for event in sentry_events)
 

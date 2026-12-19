@@ -6,6 +6,7 @@ from django.apps import AppConfig
 from django.conf import settings
 
 from adforge import tracing
+from adforge.settings import azure_setting
 
 from . import catalog
 
@@ -34,8 +35,8 @@ class GatewayConfig(AppConfig):
                 )
             else:
                 logger.warning(
-                    "AZUREE_OPENAI_KEY or AZUREE_OPENAI_BASE_URL is not set: a picture OpenAI "
-                    "refuses for money fails, as nothing draws it instead"
+                    "ADFORGE_AZURE_OPENAI_KEY or ADFORGE_AZURE_OPENAI_BASE_URL is not set: a "
+                    "picture OpenAI refuses for money fails, as nothing draws it instead"
                 )
         else:
             logger.warning(
@@ -45,8 +46,8 @@ class GatewayConfig(AppConfig):
             )
         if settings.AZURE_SECOND_KEY and not settings.OPENAI_TEXT_ON_AZURE:
             logger.warning(
-                "The second Azure account is set but the main one isn't (AZUREE_OPENAI_KEY, "
-                "AZUREE_OPENAI_BASE_URL), so it isn't used"
+                "The second Azure account is set but the main one isn't (ADFORGE_AZURE_OPENAI_KEY, "
+                "ADFORGE_AZURE_OPENAI_BASE_URL), so it isn't used"
             )
         elif settings.AZURE_SECOND_KEY:
             logger.warning(
@@ -54,19 +55,16 @@ class GatewayConfig(AppConfig):
                 ", ".join(sorted(settings.AZURE_SECOND_MODELS)),
                 _host(settings.AZURE_SECOND_BASE_URL),
             )
-        elif any(os.environ.get(name) for name in _SECOND_AZURE_SETTINGS):
+        elif any(azure_setting(os.environ, name) for name in _SECOND_AZURE_SETTINGS):
             logger.warning(
-                "Not all of %s are set, so every model stays on the main account",
-                ", ".join(_SECOND_AZURE_SETTINGS),
+                "Not all of %s (or the old AZURE_OPENAI_SECOND_*) are set, so every model "
+                "stays on the main account",
+                ", ".join(f"ADFORGE_AZURE_{name}" for name in _SECOND_AZURE_SETTINGS),
             )
         tracing.say_if_off()
 
 
-_SECOND_AZURE_SETTINGS = (
-    "AZURE_OPENAI_SECOND_KEY",
-    "AZURE_OPENAI_SECOND_BASE_URL",
-    "AZURE_OPENAI_SECOND_MODELS",
-)
+_SECOND_AZURE_SETTINGS = ("SECOND_KEY", "SECOND_BASE_URL", "SECOND_MODELS")
 
 
 def _host(address: str) -> str:

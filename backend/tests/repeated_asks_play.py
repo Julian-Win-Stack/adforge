@@ -334,12 +334,12 @@ def _make_scenes_directly(
 def use_the_real_producer(fake_model: FakeModel, settings: SettingsWrapper) -> None:
     """From now on the producer's turns go to the real model, with the app's own settings
     for its nudges and retries."""
-    from adforge.settings import openai_account
+    from adforge.settings import azure_setting, openai_account
 
     key, address = openai_account(os.environ)
     settings.OPENAI_API_KEY = key
     settings.OPENAI_BASE_URL = address
-    settings.OPENAI_TEXT_ON_AZURE = bool(os.environ.get("AZUREE_OPENAI_KEY"))
+    settings.OPENAI_TEXT_ON_AZURE = bool(azure_setting(os.environ, "OPENAI_KEY"))
     # The Producer runs on Claude (ADR 0025): its turns go where the app sends them.
     settings.CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
     gateway._anthropic.cache_clear()

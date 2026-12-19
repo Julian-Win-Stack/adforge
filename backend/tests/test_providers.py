@@ -29,6 +29,7 @@ from adforge import settings as app_settings
 from adforge.retry import OutsideServiceDown
 from adforge.settings import (
     azure_pictures_account,
+    azure_setting,
     openai_account,
     openai_pictures_account,
     second_azure_account,
@@ -2101,3 +2102,44 @@ def test_a_2_6_picture_is_priced_like_a_2_5_one() -> None:
     # 60 text tokens at $5 a million, 1,000 picture tokens in at $8 and 2,000 out at $30.
     for model in ("gpt-image-2.6-sunburst", "gpt-image-2.5-sunburst"):
         assert catalog.picture_cost_usd(model, 1_060, 2_000, 1_000) == Decimal("0.0683")
+
+
+def test_azure_settings_have_names_codex_cloud_accepts() -> None:
+    """Codex Cloud refuses environment names that start with AZURE_ (Julian, Dec 19), so each
+    Azure setting has an ADFORGE_AZURE_ name too. It wins when set; the old name still works."""
+    new = {
+        "ADFORGE_AZURE_OPENAI_KEY": "new-key",
+        "ADFORGE_AZURE_OPENAI_BASE_URL": "https://new/openai/v1/",
+        "ADFORGE_AZURE_SECOND_KEY": "new-second-key",
+        "ADFORGE_AZURE_SECOND_BASE_URL": "https://new-second/openai/v1/",
+        "ADFORGE_AZURE_SECOND_MODELS": "gpt-6.3-astra",
+    }
+    old = {
+        "AZUREE_OPENAI_KEY": "old-key",
+        "AZUREE_OPENAI_BASE_URL": "https://old/openai/v1/",
+        "AZURE_OPENAI_SECOND_KEY": "old-second-key",
+        "AZURE_OPENAI_SECOND_BASE_URL": "https://old-second/openai/v1/",
+        "AZURE_OPENAI_SECOND_MODELS": "gpt-6.2-sol",
+    }
+
+    for environ in (new, {**old, **new}):
+        assert openai_account(environ) == ("new-key", "https://new/openai/v1/")
+        assert azure_pictures_account(environ) == ("new-key", "https://new/openai/v1/")
+        assert second_azure_account(environ) == (
+            "new-second-key",
+            "https://new-second/openai/v1/",
+            frozenset({"gpt-6.3-astra"}),
+        )
+    assert openai_account(old) == ("old-key", "https://old/openai/v1/")
+    assert second_azure_account(old) == (
+        "old-second-key",
+        "https://old-second/openai/v1/",
+        frozenset({"gpt-6.2-sol"}),
+    )
+    assert azure_setting({"ADFORGE_AZURE_PICTURES_DEPLOYMENT": "pics"}, "PICTURES_DEPLOYMENT") == (
+        "pics"
+    )
+    assert azure_setting({"AZURE_OPENAI_PICTURES_DEPLOYMENT": "old"}, "PICTURES_DEPLOYMENT") == (
+        "old"
+    )
+    assert azure_setting({"AZURE_OPENAI_MAX_INPUT_TOKENS": "9"}, "MAX_INPUT_TOKENS") == "9"

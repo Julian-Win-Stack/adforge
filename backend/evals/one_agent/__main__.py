@@ -12,6 +12,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from adforge.settings import openai_account
+
 from .cases import CASES
 from .music_briefs import MUSIC_BRIEF_CASES, distinct_instruments
 
@@ -74,11 +76,7 @@ def main() -> int:
     if not (args.yes or args.prepare or args.fake):
         print("Pass --yes to start the text eval, or --prepare to check the setups with fakes.")
         return 0
-    if args.yes and not (
-        os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("AZUREE_OPENAI_KEY")
-        and os.environ.get("AZUREE_OPENAI_BASE_URL")
-    ):
+    if args.yes and not openai_account(os.environ)[0]:
         parser.error("the configured OpenAI text route has no credentials")
     out.mkdir(parents=True, exist_ok=True)
     baseline = sum(

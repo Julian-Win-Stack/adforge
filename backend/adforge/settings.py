@@ -343,12 +343,32 @@ CELERY_BEAT_SCHEDULE = {
 }
 
 
+# Codex Cloud refuses environment names that start with AZURE_ (Julian, Dec 19 2026), so each
+# Azure setting is read as ADFORGE_AZURE_<name> first, then by its old name, which the live
+# boxes' .env still uses. Each setting falls back on its own: set an account's settings all
+# under the new names or all under the old ones, or a key may pair with another account's address.
+_OLD_AZURE_NAMES = {
+    "OPENAI_KEY": "AZUREE_OPENAI_KEY",
+    "OPENAI_BASE_URL": "AZUREE_OPENAI_BASE_URL",
+    "SECOND_KEY": "AZURE_OPENAI_SECOND_KEY",
+    "SECOND_BASE_URL": "AZURE_OPENAI_SECOND_BASE_URL",
+    "SECOND_MODELS": "AZURE_OPENAI_SECOND_MODELS",
+    "PICTURES_DEPLOYMENT": "AZURE_OPENAI_PICTURES_DEPLOYMENT",
+    "MAX_INPUT_TOKENS": "AZURE_OPENAI_MAX_INPUT_TOKENS",
+}
+
+
+def azure_setting(environ: Mapping[str, str], name: str) -> str:
+    """An Azure setting: ADFORGE_AZURE_<name> when set, else its old name, else empty."""
+    return environ.get(f"ADFORGE_AZURE_{name}") or environ.get(_OLD_AZURE_NAMES[name], "")
+
+
 def openai_account(environ: Mapping[str, str]) -> tuple[str, str]:
     """The key and address for OpenAI's models. Our Azure copy of them, which serves the same
     model names, wins when both its key and its address are set. An empty address means
     OpenAI's own servers."""
-    azure_key = environ.get("AZUREE_OPENAI_KEY", "")
-    azure_address = environ.get("AZUREE_OPENAI_BASE_URL", "")
+    azure_key = azure_setting(environ, "OPENAI_KEY")
+    azure_address = azure_setting(environ, "OPENAI_BASE_URL")
     if azure_key and azure_address:
         return azure_key, azure_address
     return environ.get("OPENAI_API_KEY", ""), environ.get("OPENAI_BASE_URL", "")
@@ -366,8 +386,8 @@ def azure_pictures_account(environ: Mapping[str, str]) -> tuple[str, str]:
     are drawn once OpenAI refuses one for money (Julian 2026-10-29: "fall back to azure with
     azure limits if openai hit the limit"). Empty unless both are set: then nothing draws
     instead, and the refused picture fails, saying so."""
-    azure_key = environ.get("AZUREE_OPENAI_KEY", "")
-    azure_address = environ.get("AZUREE_OPENAI_BASE_URL", "")
+    azure_key = azure_setting(environ, "OPENAI_KEY")
+    azure_address = azure_setting(environ, "OPENAI_BASE_URL")
     if azure_key and azure_address:
         return azure_key, azure_address
     return "", ""
@@ -378,12 +398,10 @@ def second_azure_account(environ: Mapping[str, str]) -> tuple[str, str, frozense
     account's region doesn't offer (Julian 2026-11-25: gpt-6.2-sol can't be deployed in East
     US 2). Its models are named comma-separated; each is deployed there under its own name.
     Empty unless all three are set: then every model stays on the main account."""
-    key = environ.get("AZURE_OPENAI_SECOND_KEY", "")
-    address = environ.get("AZURE_OPENAI_SECOND_BASE_URL", "")
+    key = azure_setting(environ, "SECOND_KEY")
+    address = azure_setting(environ, "SECOND_BASE_URL")
     models = frozenset(
-        name.strip()
-        for name in environ.get("AZURE_OPENAI_SECOND_MODELS", "").split(",")
-        if name.strip()
+        name.strip() for name in azure_setting(environ, "SECOND_MODELS").split(",") if name.strip()
     )
     if key and address and models:
         return key, address, models
@@ -418,7 +436,7 @@ OPENAI_FALLBACK_TO_DIRECT = os.environ.get("OPENAI_FALLBACK_TO_DIRECT", "1").str
 AZURE_SECOND_KEY, AZURE_SECOND_BASE_URL, AZURE_SECOND_MODELS = second_azure_account(os.environ)
 # The name of the picture model's deployment on Azure. Empty means the deployment has the
 # model's own name, as Azure's copies of the other models do.
-AZURE_PICTURES_DEPLOYMENT = os.environ.get("AZURE_OPENAI_PICTURES_DEPLOYMENT", "")
+AZURE_PICTURES_DEPLOYMENT = azure_setting(os.environ, "PICTURES_DEPLOYMENT")
 # How many pictures Azure's deployment draws a minute; pictures drawn there are paced to it.
 AZURE_PICTURES_PER_MINUTE = 2
 # How much of its reasoning an agent's model is asked to summarise on each turn, kept on the
@@ -526,7 +544,7 @@ LONGEST_RETRY_WAIT_SECONDS = 300.0
 
 # The most input tokens our Azure deployment of the agents' models takes in one call, when it
 # is lower than the model's own window. 0 means the model's own.
-AZURE_OPENAI_MAX_INPUT_TOKENS = int(os.environ.get("AZURE_OPENAI_MAX_INPUT_TOKENS") or 0)
+AZURE_OPENAI_MAX_INPUT_TOKENS = int(azure_setting(os.environ, "MAX_INPUT_TOKENS") or 0)
 
 # The producer carries on by itself (spec #272): a turn the safety filter stopped is taken again
 # once after each of these waits, and one that stops with the ad unfinished and nothing

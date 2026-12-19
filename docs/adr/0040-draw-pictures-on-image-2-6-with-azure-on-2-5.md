@@ -7,7 +7,7 @@ Every picture purpose in `backend/gateway/catalog.py` that drew on `gpt-image-2.
 now draws on `gpt-image-2.6-sunburst` on OpenAI's own API, with the same sizes, quality,
 prompts and steps. Azure has no 2.6 deployment, so the copy that draws a session's pictures
 once OpenAI refused one for money stays on 2.5: it is always asked for
-`catalog.AZURE_PICTURE_MODEL` (by `AZURE_OPENAI_PICTURES_DEPLOYMENT` when set), and those
+`catalog.AZURE_PICTURE_MODEL` (by `ADFORGE_AZURE_PICTURES_DEPLOYMENT` when set), and those
 calls are recorded and priced under 2.5.
 
 Why, from about 440 by-hand pictures on the same requests (Dec 14 and Dec 16):
