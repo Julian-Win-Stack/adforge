@@ -33,6 +33,7 @@ from pydantic import (
     WrapValidator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from gateway.types import MOST_EXAMPLE_PICTURES, MOST_PIECE_SECONDS, PieceTrim, Word
 from jobs import cards, on_screen_check
@@ -125,6 +126,14 @@ Sentence = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 Key = Annotated[str, StringConstraints(min_length=1)]
 
 
+type PersonInPicture = Literal["none", "hands only", "body"]
+PERSON_IN_PICTURE_FIELD = (
+    'person: "none" when nobody shows, "hands only" when only hands or fingers show, '
+    'or "body" when any other part of a person shows, including a face, head, hair, ear, '
+    "neck, arm, torso or legs. Hands alone do not count as a body."
+)
+
+
 class PictureLabel(_Shape):
     """The picker's fixed fields for one picture: what the labelling call answers for an
     owner photo too, and what every library item carries."""
@@ -132,6 +141,9 @@ class PictureLabel(_Shape):
     kind: Kind
     side: Side
     alone: Alone = Field(description="yes: the product alone on a plain background.")
+    person: PersonInPicture | SkipJsonSchema[Literal[""]] = Field(
+        default="", exclude_if=lambda value: value == ""
+    )
     colour: Colour = Field(description="The product's colour in the picture, one short word.")
     printed_text: PrintedText | Literal[""] = ""
     target: str = Field(

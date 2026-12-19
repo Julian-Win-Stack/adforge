@@ -2349,8 +2349,12 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
         for idea in ideas
         if idea is not None and (block := _idea_photos(idea, titled=len(ideas) > 1))
     )
-    if job is not None and (pictures := real_pictures.list_for(job)):
-        guidance.extend((pictures, ONE_PHOTO_PLAN_FACT))
+    if job is not None:
+        pictures, shows_person = real_pictures.plan_list(job)
+        if pictures:
+            guidance.extend((pictures, ONE_PHOTO_PLAN_FACT))
+        if shows_person:
+            guidance.append(real_pictures.SHOP_PERSON_PLAN_FACT)
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
         guidance.append(PEOPLE_BEFORE_PLAN)

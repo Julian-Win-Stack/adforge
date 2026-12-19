@@ -63,6 +63,7 @@ from jobs import (
 )
 from jobs.frame_sheets import FrameSheet
 from jobs.library import (
+    PERSON_IN_PICTURE_FIELD,
     VIDEO_API_MOST_PIECE_SECONDS,
     Colour,
     FilterRefusal,
@@ -139,7 +140,8 @@ Look frames: for each state the product is shown in (such as closed, open, in us
 result), the one second where that state is seen best, with that frame's fields: its kind, \
 the side of the product it shows, whether the product is alone on a plain background, the \
 product's colour in it, the product's place in a line-up when it is one, and one sentence \
-saying what the frame shows, as a caption would.
+saying what the frame shows, as a caption would. For each frame, also answer this field:
+{PERSON_IN_PICTURE_FIELD}
 
 Colour: the product's colour in the video, in one word.
 
@@ -980,6 +982,7 @@ def _prepare_watch(
             )
             if clean is not None:
                 still = clean
+                label = label.model_copy(update={"person": ""})
         kept.append(_Frame(still, label, frame_sharpness(still.picture) if is_page else 0.0))
     if candidates:
         post_notice(

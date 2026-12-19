@@ -12,6 +12,8 @@ from . import (
     cut_and_send,
     frame_words,
     library_items,
+    notices,
+    photo_people,
     photo_polish,
     photo_quality,
     product_edges,
@@ -29,6 +31,15 @@ CHECKS_AT_ONCE = 8
 PLAN_GUIDANCE_VERSION = 2
 IN_USE = "In use"
 PRODUCT_ALONE = "Product alone"
+SHOWS_SHOP_PERSON = "Shows the shop's own person."
+SHOP_PERSON_PLAN_FACT = (
+    'A real picture marked "Shows the shop\'s own person" holds whoever the shop photographed. '
+    "Kept as a shot (use_shop_photo, or a plan photo that code keeps) it shows that person, "
+    "who will not look like this ad's own cast in the other shots. Drawing the shot from that "
+    "same picture (draw_product_shots with its number in photo_this_way) keeps the product as "
+    "photographed and shows the ad's own person. In an ad with no cast of its own, keeping it "
+    "is fine."
+)
 REAL_PIXEL_WIDTH = "real pixels across."
 UNDER_DETAIL_LINE = (
     "Under the {minimum} pixel detail line: it can start a drawing, it can't be kept as the shot."
@@ -76,7 +87,7 @@ def real_width(job: Job, item: LibraryEntry) -> float | None:
     return measurement.measured_width / measurement.enlargement
 
 
-def prepare(job: Job) -> None:
+def prepare(job: Job, *, mark_people: bool = False) -> None:
     """Make the list's model checks now, for every real picture of every option and several
     at once, so a later list inside a held transaction (the owner's plan card answer) only
     reads saved answers."""
@@ -89,11 +100,13 @@ def prepare(job: Job) -> None:
             _prepare_one(job, item)
         return
     with ThreadPoolExecutor(max_workers=CHECKS_AT_ONCE) as pool:
-        list(pool.map(partial(_prepare_in_thread, job), items))
+        list(pool.map(partial(_prepare_in_thread, job, mark_people=mark_people), items))
 
 
-def _prepare_in_thread(job: Job, item: LibraryEntry) -> None:
+def _prepare_in_thread(job: Job, item: LibraryEntry, *, mark_people: bool) -> None:
     try:
+        if mark_people:
+            photo_people.mark(job, item)
         _prepare_one(job, item)
     finally:
         connection.close()
@@ -106,19 +119,22 @@ def _prepare_one(job: Job, item: LibraryEntry) -> None:
 
 def list_for(job: Job, *, saved_only: bool = False) -> str:
     """List usable photos. A caller holding an ad lock uses saved visual checks only."""
+    return plan_list(job, saved_only=saved_only)[0]
+
+
+def plan_list(job: Job, *, saved_only: bool = False) -> tuple[str, bool]:
+    """The list's text and whether one of the photos actually listed shows a person."""
     items = real_pictures(job)
     if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
         items = real_pictures(job)
     if not items:
-        return ""
-    lines = [
-        LIST_HEADING,
-        *(_line(job, item, saved_only=saved_only) for item in items[:MOST_LINES]),
-    ]
+        return "", False
+    listed = items[:MOST_LINES]
+    lines = [LIST_HEADING, *(_line(job, item, saved_only=saved_only) for item in listed)]
     if len(items) > MOST_LINES:
         lines.append(MORE_PICTURES.format(count=len(items) - MOST_LINES))
     lines.append(product_edges.LIST_FACT)
-    return "\n".join(lines)
+    return "\n".join(lines), any(item.person == "body" for item in listed)
 
 
 def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
@@ -127,6 +143,12 @@ def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
     facts = [f"{item.number}. {use}. {label}"]
     if side := library_items.photo_side_label(item.side):
         facts.append(side)
+    if item.person == "body":
+        facts.append(SHOWS_SHOP_PERSON)
+    elif not item.person:
+        notices.post_once(
+            job, notices.PHOTO_PERSON_UNANSWERED, f"Library photo {item.number}: no person label."
+        )
     facts.append(f"Colour {item.colour}.")
     width = real_width(job, item)
     if width is not None:

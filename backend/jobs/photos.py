@@ -23,7 +23,15 @@ from gateway.types import Handoff
 
 from . import colours, product_options
 from .colours import NONE, entries, entry
-from .library import Alone, Kind, PictureLabel, PrintedText, Side
+from .library import (
+    PERSON_IN_PICTURE_FIELD,
+    Alone,
+    Kind,
+    PersonInPicture,
+    PictureLabel,
+    PrintedText,
+    Side,
+)
 from .models import Job
 from .photo_urls import from_reviews
 from .photo_urls import full_size as full_size
@@ -58,6 +66,7 @@ from them; empty for every other kind.
 - label: one sentence saying what the picture shows, as you would tell someone who can't see \
 it: the product, its state, what else is in it. For a before/after, say which part is before \
 and which is after."""
+LABEL_FIELDS += f"\n- {PERSON_IN_PICTURE_FIELD}"
 
 # The picker's product option (#780): it finds the options and names one in the same answer.
 OPTION_FIELD = """\
@@ -221,6 +230,7 @@ class PickedPicture(BaseModel):
     kind: Kind
     side: Side
     alone: Alone
+    person: PersonInPicture | SkipJsonSchema[None] = None
     colour: str = Field(
         description="The product's colour in the picture: one entry of colours, or none when "
         "the product's own body isn't in it."
@@ -254,6 +264,7 @@ class PickedPicture(BaseModel):
             kind=self.kind,
             side=self.side,
             alone=self.alone,
+            person=self.person or "",
             colour=colour,
             target=self.target,
             option=option,
@@ -334,6 +345,7 @@ class PhotoLabel(BaseModel):
     kind: Kind
     side: Side
     alone: Alone
+    person: PersonInPicture | SkipJsonSchema[None] = None
     colour: str = Field(
         description="The product's colour in the picture, one word; two joined by a hyphen."
     )
@@ -367,6 +379,7 @@ class PhotoLabel(BaseModel):
             kind=self.kind,
             side=self.side,
             alone=self.alone,
+            person=self.person or "",
             colour=entry(self.colour),
             target=self.target,
             option=product_options.kept_as(answered, options or []),
