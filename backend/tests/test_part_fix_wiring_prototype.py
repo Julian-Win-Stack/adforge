@@ -14,6 +14,7 @@ from agents import look_check, part_fix_tool
 from agents.scene_agent import part_fix, product_flags
 from chat.models import Attachment
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from jobs import notices
 from jobs.models import ProducedItem
 
@@ -227,3 +228,79 @@ def test_moment_b_blank_part_is_refused_and_nothing_saved(
     answer = results_of("check_product_look")[-1]
     assert answer.startswith("Refused") and "part is empty" in answer and not engine
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).count() == 2
+
+
+# --- With Builder A's real engine (models faked) -------------------------------------------------
+
+from .test_part_fix_prototype import BIG, SMALL, drawing, finder, picked  # noqa: E402, F401
+
+
+@pytest.mark.usefixtures("saved_plan", "drawing")
+def test_real_engine_moment_a_zoom_way_from_the_picked_photo(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    finder(fake_model, SMALL)
+    picked(fake_model, lambda numbers: numbers[-1])
+    fake_model.respond("check_scene_picture", PRODUCT_FAILS, PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    first = answer_after(fake_model, say, steps)
+    assert part_fix_tool.FIRST_FLAG_PART_LINE in first
+    told(fake_model, say, "Fix the handle.", fix_call())
+    fixed = results_of(part_fix_tool.TOOL)[-1]
+    print("\nREAL ENGINE, MOMENT A:", fixed)
+    old, new = pictures_of(1)
+    record = new.sent["part_fix"]  # type: ignore[index]
+    print("RECORD:", {k: v for k, v in record.items() if k not in ("first_file",)})
+    assert record["way"] == "zoom" and record["moment"] == part_fix_tool.CHECK
+    assert '"status": "passed"' in fixed and "from library photo" in fixed
+    ran = recorded(api, session_id, kind=notices.PART_FIX_RAN.name)
+    print("NOTICES:", ran)
+    assert len(ran) == 1
+
+
+@pytest.mark.usefixtures("six_scenes", "drawing")
+def test_real_engine_moment_b_whole_way_from_the_owners_photo(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    finder(fake_model, BIG)
+    picked(fake_model, lambda numbers: numbers[0])
+    drawn(fake_model, say, steps, shots(1, 2))
+    fake_model.respond("produce", turn(calls=[filed()]))
+    say(OWNER, ("handle.png", MUG_SIDE))
+    told(fake_model, say, "Fix it.", part_checked())
+    answer = results_of("check_product_look")[-1]
+    print("\nREAL ENGINE, MOMENT B:", answer)
+    old, new = pictures_of(2)
+    record = new.sent["part_fix"]  # type: ignore[index]
+    print("RECORD:", {k: v for k, v in record.items() if k not in ("first_file",)})
+    assert record["way"] == "whole" and record["photo"]["from"] == "owner"
+    assert "from the owner's photo" in answer
+    assert not ModelCall.objects.filter(purpose=part_fix.PICK_PURPOSE).exists()
+
+
+@pytest.mark.usefixtures("saved_plan", "drawing")
+def test_real_engine_moment_a_picker_answers_none(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    finder(fake_model, SMALL)
+    picked(fake_model, lambda numbers: 0)
+    fake_model.respond("check_scene_picture", PRODUCT_FAILS)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    answer_after(fake_model, say, steps)
+    told(fake_model, say, "Fix the handle.", fix_call())
+    answer = results_of(part_fix_tool.TOOL)[-1]
+    print("\nREAL ENGINE, NO PHOTO:", answer)
+    assert "no real photo shows the handle" in answer and len(pictures_of(1)) == 1
+    assert len(recorded(api, session_id, kind=notices.PART_FIX_NO_PHOTO.name)) == 1
