@@ -14,10 +14,11 @@ from rest_framework.test import APIClient
 from agents import look_check
 from agents.models import AskedChangeFiling, ToolCall
 from agents.one_agent_scenes import ONE_STEP_BLANK
+from agents.scene_agent import part_fix, product_flags
 from agents.scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_NEXT_FACT, DRAW_PURPOSE
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from jobs import new_place, notices
+from jobs import new_place, notices, part_photos, real_pictures
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Product, SceneStep
 from jobs.picture_rules import BEFORE_FILM_FACT, FIRST_FLAG_FACT
@@ -40,6 +41,7 @@ from .test_owner_says_product_looks_wrong import (
     shot_requests,
     told,
 )
+from .test_part_fix import measurements
 from .test_real_product_in_scene import NECK, ON, in_chat, made, unlike
 from .test_scene_pictures import PICTURE_PASSES
 from .test_use_shop_photo_new_place import plain_photo
@@ -170,6 +172,25 @@ def test_a_drawn_picture_failed_on_the_product_includes_the_bare_first_fact(
         < answer.index(BEFORE_FILM_FACT)
         < answer.index(FIRST_FLAG_FACT)
     )
+    assert "fix_product_part" in answer
+    [old] = pictures_of(1)
+    selected = real_pictures.real_pictures(old.job)[0]
+    fake_model.respond(part_photos.PURPOSE, {"number": selected.number})
+    measurements(fake_model, 0.6, 0.6)
+    repair = ("fix_product_part", {"scene": 1, "part": "handle", "what": "One handle."})
+
+    told(fake_model, say, "Fix the handle.", repair)
+
+    [request] = handoffs(part_fix.WHOLE_PURPOSE)
+    assert request["pictures"][0] == old.file and len(request["pictures"]) == 2
+    [repair_answer] = results_of("fix_product_part")
+    assert product_flags.SECOND_FLAG_FACT.format(count=2) in repair_answer
+    assert repair_answer.endswith(look_check.PART_STILL_FLAGGED)
+    assert look_check.END_AGAIN not in repair_answer
+    told(fake_model, say, "Try the same fix again.", repair, draw())
+    assert product_flags.REFUSAL.format(count=2) in results_of("fix_product_part")[-1]
+    assert product_flags.REFUSAL.format(count=2) in results_of("draw_scene_picture")[-1]
+    assert len(handoffs(part_fix.WHOLE_PURPOSE)) == 1
 
 
 @pytest.mark.usefixtures("saved_plan")

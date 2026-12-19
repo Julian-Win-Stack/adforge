@@ -75,3 +75,33 @@ def test_the_part_fix_names_what_was_kept_or_why_the_scene_still_waits() -> None
     assert look_check.PART_ZOOM == "zoomed-crop"
     assert look_check.PART_CHECK_PHOTO == "The real photo used to fix the named part."
     assert look_check.PART_SHOWN == "Starting picture {picture}, after fixing the named part"
+
+
+def test_the_producer_part_fix_words_match_the_agreed_order() -> None:
+    from jobs.picture_rules import PART_FIX_ORDER
+
+    assert PART_FIX_ORDER == (
+        "When the product is in the wrong place or used the wrong way, fix that first by drawing "
+        "the shot again by a more exact way. If the place and use are right and a part looks wrong "
+        "in a drawn product that is not tiny, use fix_product_part. It copies that part from one "
+        "real photo and keeps everything else. A tiny product keeps its own automatic redraw."
+    )
+    assert look_check.CHECK_PART_HELP == (
+        "Fix a named part of the product in a scene's current drawn starting picture. Use it "
+        "when the product is in the right place and use, but a part looks wrong. Code picks one "
+        "real shop photo, repairs the part and checks the new picture."
+    )
+    assert look_check.CHECK_PART_NO_PHOTO == (
+        "No real photo was found showing that part from this side, so the picture model would "
+        "make it up. Nothing was drawn or charged for a drawing. Change the shot with edit_scene "
+        "to keep that part out of view: turn the product, frame closer on another part, or put "
+        "something in front of it."
+    )
+    assert look_check.CHECK_PART_REAL == (
+        "This starting picture does not show a drawn product. Keep a real picture that shows "
+        "the product as it should appear, or draw the shot again when it needs a new picture."
+    )
+    assert look_check.CHECK_PART_TINY == (
+        "This product is tiny. Its own product redraw already runs when a new drawing fails the "
+        "product check. Change the shot or draw it again by a more exact way when needed."
+    )
