@@ -289,6 +289,17 @@ def test_the_more_exact_ways_match_the_agreed_text() -> None:
     )
 
 
+def test_the_first_product_flag_matches_the_agreed_text() -> None:
+    from agents.scene_agent.product_flags import FIRST_FLAG_FACT
+    from jobs.picture_rules import MORE_EXACT_WAYS
+
+    assert FIRST_FLAG_FACT == (
+        "The check failed this picture on the product. Drawing or editing the same way again "
+        "mostly gives the same fault, so the next try for this shot goes by a more exact way when "
+        f"the shot has one, not another edit of this drawing. {MORE_EXACT_WAYS}"
+    )
+
+
 def test_picture_fix_facts_match_the_agreed_text() -> None:
     from jobs.picture_rules import PICTURE_FIX_FACTS
 

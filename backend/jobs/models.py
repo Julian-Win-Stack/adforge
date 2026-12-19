@@ -881,6 +881,7 @@ NOT_THE_SCENES_PLAN = {
     # This choice is metadata until it is used to draw a new picture. Older paused
     # steps have a fingerprint calculated before the column existed.
     "photo_this_way",
+    "last_shot_edit_at",
 }
 
 
@@ -978,6 +979,9 @@ class Scene(models.Model):
         db_default="",
         help_text="Library number of an original photo showing the product as used in this shot, "
         '"none" when no photo does, or blank when not asked.',
+    )
+    last_shot_edit_at = models.DateTimeField(
+        null=True, blank=True, help_text="When edit_scene last changed this shot's plan."
     )
     draw_reason = models.TextField(
         blank=True,

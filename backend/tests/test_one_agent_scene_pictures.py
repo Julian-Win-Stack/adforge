@@ -23,13 +23,21 @@ from agents.one_agent_scenes import (
     REAL_SIZE_LINE,
 )
 from agents.plan_words import ROOM_CHECK
-from agents.scene_agent import draw_starting_picture, page_views
+from agents.scene_agent import draw_starting_picture, page_views, product_flags
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, StepFinished
-from jobs import draw_around, library_items, notices, on_screen_check, plan_form, product_look
+from jobs import (
+    draw_around,
+    library_items,
+    notices,
+    on_screen_check,
+    plan_form,
+    product_look,
+    real_pictures,
+)
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import BEFORE_FILM_FACT
@@ -126,7 +134,11 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     detail = file_store.save("plan-draw-source.png", _png(_detailed_photo(1200)))
     job.product.library.filter(number=2).update(file=detail)
     job.scenes.filter(number=2).update(photo_this_way="2")
-    fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_PASSES)
+    product_fails = {
+        **PICTURE_PASSES,
+        "product_same": {"passes": False, "says": "The handle is the wrong shape."},
+    }
+    fake_model.respond("check_scene_picture", product_fails, PICTURE_PASSES)
     fake_model.respond(
         "produce",
         turn(
@@ -152,7 +164,10 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert len(steps.held) == 1
     assert "scene 1" in first.text.lower()
     assert '"status": "failed"' in first.text
-    assert "The handle floats beside the product." in first.text
+    assert "The handle is the wrong shape." in first.text
+    expected_guidance = f"{product_flags.FIRST_FLAG_FACT}\n{real_pictures.LIST_HEADING}"
+    assert expected_guidance in first.text
+    assert len(recorded(api, session_id, kind="first_product_flag")) == 1
     assert "starting pictures 1 of 6" in first.text
     [picture] = first.pictures
     number, chat = picture.label.removeprefix("Starting picture ").split(" (chat picture ")
@@ -178,6 +193,7 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
         if isinstance(event, StepFinished) and event.pictures and "scene 2" in event.text.lower()
     )
     assert '"status": "passed"' in second.text
+    assert product_flags.FIRST_FLAG_FACT not in second.text
     assert KEPT_AROUND.format(scene=2, photo=2) in second.text
     assert len(handoffs("draw_around_real_photo")) == 1
     assert SECOND_DESCRIPTION in handoffs("draw_around_real_photo")[0]["prompt"]
