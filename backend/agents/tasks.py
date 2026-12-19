@@ -886,6 +886,8 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                 Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
             if not _still_running(step):
                 return
+            if isinstance(error, loop.Refused):
+                error.record_after_rollback()
             _fail(
                 step,
                 str(error) if refused else why_it_failed(error, "the step"),

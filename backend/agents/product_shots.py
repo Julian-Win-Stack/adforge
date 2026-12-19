@@ -46,7 +46,7 @@ from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
-from .scene_agent import lifecycle, page_views, product_redraw
+from .scene_agent import lifecycle, page_views, product_flags, product_redraw
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -314,7 +314,12 @@ class DrawProductShots(AdTool):
                 override = each.photo_this_way
                 planned = one_agent_scenes.planned_photo(locked) if draw_around_plan else None
                 person = one_agent_scenes.around_person(locked, cast_names.get(each.scene, []))
-                keep, _ = one_agent_scenes.around_picture(locked, planned, person)
+                flags = product_flags.drawing_limit(locked)
+                keep, _ = one_agent_scenes.around_picture(
+                    locked, planned, person, saved_only=flags >= product_flags.SECOND_FLAG
+                )
+                if keep is None:
+                    product_flags.refuse_another_drawing(call, locked, flags)
                 planned_item = originals.get(planned) if planned is not None else None
                 real_source = planned_item is not None and library_items.is_original_shop_photo(
                     planned_item.model_copy(update={"words": None})
@@ -490,8 +495,12 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 pick.person for pick in self.picks if isinstance(pick, one_agent_scenes.CastPick)
             ]
             person = one_agent_scenes.around_person(scene, named)
-            keep, _ = one_agent_scenes.around_picture(scene, self.around_photo, person)
+            flags = product_flags.drawing_limit(scene)
+            keep, _ = one_agent_scenes.around_picture(
+                scene, self.around_photo, person, saved_only=flags >= product_flags.SECOND_FLAG
+            )
             if keep is None:
+                product_flags.refuse_another_drawing(call, scene, flags)
                 start, _ = _starting_photo(scene, self.photo_this_way)
                 _reference_rows(scene, self, start)
             one_agent_scenes.start_making_step(
@@ -711,6 +720,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         )
         if isinstance(made, ProducedItem):
             return made
+        if not call.model_calls.filter(purpose=SHOT_PURPOSE).exists():
+            product_flags.refuse_another_drawing(call, scene, product_flags.drawing_limit(scene))
         not_laid = made
     colour = cut_and_send.planned_colour(scene)
     previous = (

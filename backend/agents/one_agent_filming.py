@@ -73,7 +73,7 @@ from .loop import Refused, ToolResult
 from .models import PLAN_DETAIL, ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
-from .scene_agent import lifecycle, small_in_frame
+from .scene_agent import lifecycle, product_flags, small_in_frame
 from .scene_agent.film import (
     judge_picture_references,
     note_a_judge_failed_pair,
@@ -142,6 +142,7 @@ SAME_PICTURE_REASON_BLANK = (
     "picture give a different result? Nothing was filmed and no try was used."
 )
 SAME_PICTURE_REASON_FORM_VERSION = 1
+CHECK_WRONG_PROOF_FORM_VERSION = 2
 FILM_SECONDS_HELP = (
     "The video model stretches the action to fill its time. Ask a little more than the "
     "action takes at real speed so you can trim the spare time. Null asks a little more than "
@@ -332,7 +333,7 @@ class FilmScene(AdTool):
     )
 
     name = "film"
-    form_version = SAME_PICTURE_REASON_FORM_VERSION
+    form_version = CHECK_WRONG_PROOF_FORM_VERSION
     scene: int
     description: str = Field(
         description="Describe the opening frame. Start with 'Live-action' and the shot size, "
@@ -382,6 +383,7 @@ class FilmScene(AdTool):
         default=None,
         description="Optional reason for an exact last frame.",
     )
+    check_wrong_proof: str | None = Field(default=None, description=product_flags.PROOF_BOX)
     move: ClipMove = Field(
         default="action", description="Use a previewed frame for a push in or pull back."
     )
@@ -394,6 +396,7 @@ class FilmScene(AdTool):
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
     _saved_before_same_picture_reason: bool = PrivateAttr(default=False)
+    _saved_before_check_wrong_proof: bool = PrivateAttr(default=False)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -408,6 +411,10 @@ class FilmScene(AdTool):
             tool._saved_before_same_picture_reason = (
                 context.get("form_version", 0) < SAME_PICTURE_REASON_FORM_VERSION
                 and "same_picture_reason" not in data
+            )
+            tool._saved_before_check_wrong_proof = (
+                context.get("form_version", 0) < CHECK_WRONG_PROOF_FORM_VERSION
+                and "check_wrong_proof" not in data
             )
         return tool
 
@@ -517,6 +524,10 @@ class FilmScene(AdTool):
                     self._refuse_an_unpinned_clip(
                         call, scene, picture, has_last_frame=last is not None
                     )
+                    if not self._saved_before_check_wrong_proof:
+                        product_flags.require_proof_line(
+                            call, scene, picture, self.check_wrong_proof
+                        )
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )

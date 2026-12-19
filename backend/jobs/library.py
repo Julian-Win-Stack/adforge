@@ -184,10 +184,12 @@ class GraphicCut(_Shape):
 
 class OwnerPhoto(_Shape):
     """A photo the shop owner sent, cleaned: the item's file is the clean picture and
-    `original` the file store key of the photo as sent."""
+    `original` the file store key of the photo as sent. A raw correction attachment is
+    kept for the part pick, outside the pool of real shop photos."""
 
     came_from: Literal["owner_photo"] = "owner_photo"
     original: Key
+    correction_only: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class LookFrame(_Shape):
@@ -616,6 +618,7 @@ def add_to_library(
     *,
     pixel_note: str = "",
     words: FrameWords | None = None,
+    check_on_screen: bool = True,
 ) -> LibraryEntry:
     """Put a picture in `job`'s library at the next number and give back the item."""
     with transaction.atomic():
@@ -632,7 +635,8 @@ def add_to_library(
             }
         )
         product.library.create(**item.model_dump())
-    on_screen_check.check_soon(job)
+    if check_on_screen:
+        on_screen_check.check_soon(job)
     return item
 
 
