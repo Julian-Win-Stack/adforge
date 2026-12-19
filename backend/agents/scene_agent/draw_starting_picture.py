@@ -404,8 +404,8 @@ def draw_starting_picture(
         )
 
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
-    # Imported here: new_place_photo imports this module.
-    from . import new_place_photo, real_product_again
+    # Imported here: real_product_again imports new_place_photo, which imports this module.
+    from . import real_product_again
 
     # An edit of a picture holding the shop's real product gets it pasted again; the model's
     # product redraw never runs on real pixels (spec #1640 part 8.3).
@@ -419,7 +419,7 @@ def draw_starting_picture(
         redrawn = product_redraw.Redrawn(
             pasted.file,
             {
-                **new_place_photo.held(checked(pasted.file)),
+                **checked(pasted.file),
                 **real_product_again.measured(pasted.record),
             },
         )

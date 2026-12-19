@@ -673,7 +673,7 @@ def make(
         # Marked by code for the film rule (small_in_frame) and the later steps; the Producer
         # reads it in words, not in the ruling.
         ruling = {
-            **held(ruling),
+            **ruling,
             REAL_PRODUCT: True,
             PRODUCT_HEIGHT: made.body_box[3] - made.body_box[1],
             PICTURE_HEIGHT: FRAME_HEIGHT,
@@ -737,27 +737,3 @@ def pasted_fact(number: object, error: float | None = None) -> str:
         f"model's copy, where the model drew it{off}. Its shape and details are the photo's, "
         "not redrawn."
     )
-
-
-def held(ruling: dict[str, object]) -> dict[str, object]:
-    """The check's ruling on a picture whose product is the shop photo's own pixels: it is not
-    failed for the product looking unlike its photos (measured: the check flagged pasted real
-    pixels for the photo's own light and the scene's reflections), and the check's words are
-    kept. Its other answers stand."""
-    answers = ruling.get("answers")
-    if not isinstance(answers, dict) or not isinstance(answers.get("product_same"), dict):
-        return ruling
-    same = answers["product_same"]
-    if same.get("passes"):
-        return ruling
-    answers = {
-        **answers,
-        "product_same": {
-            "passes": True,
-            "says": "Passed by code: the product is the shop photo's own pixels pasted over "
-            f"the model's copy. The check had said: {same.get('says', '')}",
-        },
-    }
-    others = [a for k, a in answers.items() if k != "product_same" and isinstance(a, dict)]
-    status = "passed" if all(a.get("passes") for a in others) else ruling.get("status")
-    return {**ruling, "answers": answers, "status": status}

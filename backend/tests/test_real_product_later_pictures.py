@@ -38,7 +38,7 @@ from jobs.models import Job, ProducedItem
 from .conftest import ScriptedProducer, StandInCutOut, recorded, results_of
 from .test_close_frame_sharpening import _shop_photo_in_chat
 from .test_one_agent_scene_pictures import recent_results
-from .test_real_product_in_scene import NECK, ON, in_chat, made
+from .test_real_product_in_scene import NECK, ON, in_chat, made, unlike
 from .test_use_shop_photo_new_place import plain_photo
 
 pytestmark = [
@@ -161,6 +161,7 @@ def test_an_edit_of_a_pasted_picture_gets_the_real_product_pasted_again(
 ) -> None:
     start = pasted_start(producer, fake_model, product_page_url)
     drawing(fake_model, redrawn_copy)
+    unlike(fake_model)
 
     answer = run(producer, fake_model, EDIT)
 
@@ -174,6 +175,12 @@ def test_an_edit_of_a_pasted_picture_gets_the_real_product_pasted_again(
     # The pasted fact leads the answer.
     assert answer.index(new_place_photo.pasted_fact(2)) < answer.index("Starting picture ")
     ruling = edit.ruling or {}
+    assert ruling["status"] == "failed"
+    assert ruling["answers"]["product_same"] == {
+        "passes": False,
+        "says": "The clasp is a different shape.",
+    }
+    assert '"product_same": {"passes": false, "says": "The clasp is a different shape."}' in answer
     assert ruling[REAL_PRODUCT] is True
     assert ruling[PRODUCT_HEIGHT] == box[3] - box[1]
     assert ruling[PICTURE_HEIGHT] == FRAME_HEIGHT
@@ -290,6 +297,7 @@ def test_an_end_picture_of_a_pasted_picture_gets_the_real_product_pasted_again(
 ) -> None:
     start = pasted_start(producer, fake_model, product_page_url)
     drawing(fake_model, redrawn_copy)
+    unlike(fake_model)
 
     answer = run(producer, fake_model, END)
 
@@ -300,6 +308,13 @@ def test_an_end_picture_of_a_pasted_picture_gets_the_real_product_pasted_again(
     holds_the_real_pixels(end, start, box_of(end, "real_product_pasted"))
     assert f" {new_place_photo.pasted_fact(2)}" in answer
     assert f"End picture {end.pk}: " in answer
+    ruling = end.ruling or {}
+    assert ruling["status"] == "failed"
+    assert ruling["answers"]["product_same"] == {
+        "passes": False,
+        "says": "The clasp is a different shape.",
+    }
+    assert '"product_same": {"passes": false, "says": "The clasp is a different shape."}' in answer
     assert redraws == []
 
 

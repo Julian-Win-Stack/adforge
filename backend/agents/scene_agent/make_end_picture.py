@@ -15,7 +15,7 @@ from jobs import cut_and_send, product_look
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import lifecycle, new_place_photo, page_views, product_redraw, real_product_again
+from . import lifecycle, page_views, product_redraw, real_product_again
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
@@ -92,7 +92,7 @@ def make_end_picture(
         else None
     )
     if isinstance(pasted, real_product_again.Pasted):
-        redrawn = product_redraw.Redrawn(pasted.file, new_place_photo.held(checked(pasted.file)))
+        redrawn = product_redraw.Redrawn(pasted.file, checked(pasted.file))
     else:
         redrawn = product_redraw.on_product_flag(
             scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
