@@ -57,7 +57,8 @@ class GatewayConfig(AppConfig):
             )
         elif any(azure_setting(os.environ, name) for name in _SECOND_AZURE_SETTINGS):
             logger.warning(
-                "Not all of %s are set, so every model stays on the main account",
+                "Not all of %s (or the old AZURE_OPENAI_SECOND_*) are set, so every model "
+                "stays on the main account",
                 ", ".join(f"ADFORGE_AZURE_{name}" for name in _SECOND_AZURE_SETTINGS),
             )
         tracing.say_if_off()

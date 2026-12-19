@@ -29,7 +29,7 @@ No answer at all means the box, Caddy or the backend is down.
 There is no SSH. Two ways in:
 
 - A Claude Code / Codex session running on the VM (Julian starts it).
-- `az vm run-command invoke -g adforge -n adforge-vm --command-id RunShellScript --scripts "<cmd>"`, signed in as the `adforge-deploy` service principal (Julian adds the certificate).
+- `az vm run-command invoke -g adforge -n adforge-vm --command-id RunShellScript --scripts "<cmd>"`, signed in as the `adforge-deploy` service principal (Julian adds the certificate). With a client secret instead, as in a Codex Cloud environment (which refuses names starting with `AZURE_`): `az login --service-principal -u "$ADFORGE_AZURE_CLIENT_ID" -p "$ADFORGE_AZURE_CLIENT_SECRET" --tenant "$ADFORGE_AZURE_TENANT_ID"`.
 
 ## Reading a test machine from elsewhere
 

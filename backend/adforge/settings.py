@@ -344,7 +344,8 @@ CELERY_BEAT_SCHEDULE = {
 
 # Codex Cloud refuses environment names that start with AZURE_ (Julian, Dec 19 2026), so each
 # Azure setting is read as ADFORGE_AZURE_<name> first, then by its old name, which the live
-# boxes' .env still uses.
+# boxes' .env still uses. Each setting falls back on its own: set an account's settings all
+# under the new names or all under the old ones, or a key may pair with another account's address.
 _OLD_AZURE_NAMES = {
     "OPENAI_KEY": "AZUREE_OPENAI_KEY",
     "OPENAI_BASE_URL": "AZUREE_OPENAI_BASE_URL",
