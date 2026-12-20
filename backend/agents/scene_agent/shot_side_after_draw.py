@@ -1,0 +1,321 @@
+"""Check which side a one-photo shot shows and recover its optional redraw."""
+
+import logging
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, cast, get_args
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from pydantic import BaseModel
+
+from chat.models import Message
+from gateway.gateway import call_model, edit_picture
+from gateway.models import ModelCall
+from gateway.types import Handoff, Image
+from jobs import frame_words, library_items, notices, product_card, product_edges, real_pictures
+from jobs.library import LibraryEntry, LookFrame, Side
+from jobs.models import Scene, SceneStep
+
+from .photos import COLOUR_PHOTO_LINE, SelectedPhoto
+
+logger = logging.getLogger(__name__)
+PURPOSE = "shot_side_after_draw"
+CHECKPOINT = "side_after_draw"
+REDRAW_MARKER = "side_redraw"
+REDRAW_REQUEST = Q(handoff__details__side_redraw__isnull=False, handoff__details__side_redraw=True)
+SIDES = tuple(get_args(get_args(Side)[0]))
+QUESTION = (
+    "This picture is one shot of a video ad for this product: {product}. Which side of the "
+    "product faces the camera?\n"
+    f"Answer side: exactly one of these words: {', '.join(SIDES)}. When the product is turned "
+    "between two\n"
+    "sides, give the side the camera sees more of. Also answer second_side: the other side when "
+    "it is turned between\n"
+    "two, else none."
+)
+REDRAW_LINE = (
+    "Scene {scene}: the first drawing came out seen from the {side}, and library photo {first} "
+    "shows the {label}. It was drawn again from library photo {photo}, which shows the {side}; "
+    "that is now this shot's photo."
+)
+GUESSED_LINE = (
+    "What only library photo {first} shows is guessed in this picture, not copied. Ways on: to "
+    "show it as it really is, keep library photo {first} itself as the shot; or keep this picture "
+    "and do not make that part the point of the shot."
+)
+NO_MATCH_LINE = (
+    "Scene {scene}: this drawing came out seen from the {side}, and no shop photo shows the "
+    "product's {side}, so that side is guessed, not copied. Ways on: change the action or the "
+    "camera so the {label} that library photo {photo} shows faces the camera, or keep a shop "
+    "photo itself as the shot."
+)
+
+
+class _Product(Handoff):
+    product: str
+
+
+class _Answer(BaseModel):
+    side: Side
+    second_side: Side
+
+
+class Record(BaseModel):
+    first_photo: int | None
+    first_label: Side
+    side: Side | None = None
+    second_side: Side | None = None
+    redraw_photo: int | None = None
+    ran: bool = False
+    kept: bool = False
+    reason: str = ""
+
+    def line(self, scene: int) -> str:
+        if self.kept:
+            line = REDRAW_LINE.format(
+                scene=scene,
+                side=self.side,
+                label=self.first_label,
+                first=self.first_photo,
+                photo=self.redraw_photo,
+            )
+            return f"{line} {GUESSED_LINE.format(first=self.first_photo)}"
+        if self.reason == "no matching photo":
+            return NO_MATCH_LINE.format(
+                scene=scene, side=self.side, label=self.first_label, photo=self.first_photo
+            )
+        return ""
+
+
+@dataclass(frozen=True)
+class Result:
+    file: str
+    prompt: str
+    photos: list[SelectedPhoto]
+    record: Record
+
+
+def with_label(scene: Scene, source: SelectedPhoto) -> SelectedPhoto:
+    """Save the label of the actual library source, including after a swap or a crop."""
+    if source.side in SIDES:
+        return source
+    original = source.original_file or source.file
+    item = next(
+        (
+            item
+            for item in library_items.originals(scene.job)
+            if item.number == source.library_number and item.file == original
+        ),
+        None,
+    )
+    side = item.side if item is not None and item.side in SIDES else "none"
+    return source.model_copy(update={"side": side})
+
+
+def check(
+    step: SceneStep,
+    key: str,
+    prompt: str,
+    files: Sequence[str],
+    photos: list[SelectedPhoto],
+    *,
+    purpose: str,
+    group: str,
+    drawing_source: Callable[[int], SelectedPhoto | None],
+) -> Result | None:
+    """Use receipts from this shot to avoid asking or drawing twice after a restart."""
+    from agents.pause import StoppedByPause
+
+    scene = step.scene
+    calls = step.tool_call.model_calls
+    question = calls.filter(purpose=PURPOSE)
+    receipt = question.first()
+    if receipt is None and not settings.SIDE_CHECK_AFTER_DRAW:
+        return None
+    redrawing = calls.filter(REDRAW_REQUEST, purpose=purpose)
+    previous = redrawing.first()
+    if receipt is not None and isinstance(saved := (receipt.output or {}).get(CHECKPOINT), dict):
+        record = Record.model_validate(saved)
+        return _result(key, prompt, photos, record, previous)
+
+    source = photos[0]
+    label = source.side if source.side in SIDES else with_label(scene, source).side
+    record = Record(first_photo=source.library_number, first_label=cast(Side, label))
+    try:
+        if receipt is None:
+            product = product_card.card_of(scene.job).name
+            answer = call_model(
+                job=scene.job,
+                purpose=PURPOSE,
+                instructions=QUESTION.format(product=product),
+                handoff=_Product(product=product),
+                output=_Answer,
+                images=[Image("The drawn picture", key)],
+                single_attempt=True,
+                save_intent=True,
+            )
+            receipt = question.first()
+        elif receipt.outcome == ModelCall.Outcome.SUCCEEDED:
+            answer = _Answer.model_validate(receipt.output)
+        else:
+            answer = None
+            record.reason = _why(receipt)
+    except StoppedByPause:
+        raise
+    except Exception as error:
+        logger.warning("Scene step %s: side question failed: %s", step.pk, error)
+        answer = None
+        record.reason = type(error).__name__
+        receipt = question.first()
+    if answer is not None:
+        record.side, record.second_side = answer.side, answer.second_side
+        if answer.side not in ("none", record.first_label) and record.first_label != "none":
+            if previous is None:
+                replacement = _best_photo(scene, answer.side, drawing_source)
+                if replacement is not None:
+                    record.ran = True
+                    record.redraw_photo = replacement.library_number
+                    sent_prompt, sent_files, sent_photos = _replace(
+                        prompt, files, photos, replacement
+                    )
+                    try:
+                        edit_picture(
+                            job=scene.job,
+                            purpose=purpose,
+                            prompt=sent_prompt,
+                            pictures=sent_files,
+                            details={
+                                "group": group,
+                                "scene": scene.number,
+                                "start_from": replacement.library_number,
+                                "selected_photos": [
+                                    photo.model_dump(exclude_none=True) for photo in sent_photos
+                                ],
+                                REDRAW_MARKER: True,
+                            },
+                            single_attempt=True,
+                        )
+                    except StoppedByPause:
+                        raise
+                    except Exception as error:
+                        logger.warning("Scene step %s: side redraw failed: %s", step.pk, error)
+                        record.reason = type(error).__name__
+                    previous = redrawing.first()
+                else:
+                    record.reason = "no matching photo"
+            if previous is not None:
+                record.ran = True
+                record.redraw_photo = previous.handoff["details"]["start_from"]
+                record.kept = previous.outcome == ModelCall.Outcome.SUCCEEDED
+                record.reason = "" if record.kept else _why(previous)
+    _finish(step, receipt, record)
+    return _result(key, prompt, photos, record, previous)
+
+
+def _why(receipt: ModelCall) -> str:
+    if receipt.outcome == ModelCall.Outcome.STARTED:
+        return "request interrupted"
+    return receipt.error.partition(":")[0] or "unanswered"
+
+
+def _best_photo(
+    scene: Scene, side: Side, drawing_source: Callable[[int], SelectedPhoto | None]
+) -> SelectedPhoto | None:
+    job = scene.job
+    candidates = sorted(
+        (
+            photo
+            for photo in real_pictures.real_pictures(job)
+            if photo.side == side
+            and (mark := product_edges.saved_mark(job, photo)) is not None
+            and mark.whole
+            and _caption_ready(photo)
+        ),
+        key=lambda photo: (-(real_pictures.real_width(job, photo) or 0), photo.number),
+    )
+    for photo in candidates:
+        if source := drawing_source(photo.number):
+            return source.model_copy(update={"side": side})
+    return None
+
+
+def _caption_ready(photo: LibraryEntry) -> bool:
+    """Select only a whole source that needs no additional paid caption work."""
+    if photo.words is None:
+        return not (frame_words.is_photo(photo) or isinstance(photo.source, LookFrame))
+    return not frame_words.needs_erase(photo, None)
+
+
+def _replace(
+    prompt: str, files: Sequence[str], photos: list[SelectedPhoto], source: SelectedPhoto
+) -> tuple[str, list[str], list[SelectedPhoto]]:
+    """Replace the first reference and leave the people, place and shot words in place."""
+    if len(photos) < 2 or not photos[1].line.startswith(
+        f"Image 2: {COLOUR_PHOTO_LINE.split('{colour}', 1)[0]}"
+    ):
+        return prompt, [source.file, *files[1:]], [source, *photos[1:]]
+    # The redraw has just one product photo. Keep the colour words in the request, with no
+    # second product reference, and fix the numbers of the other input pictures.
+    head, divider, shot = prompt.partition("\nDraw one new photo:")
+    head = head.replace(f"\n{photos[1].line}", "", 1)
+
+    def renumber(line: str) -> str:
+        return re.sub(r"(?m)^Image (\d+):", lambda found: f"Image {int(found[1]) - 1}:", line)
+
+    head, first, later = head.partition(photos[0].line)
+    return (
+        f"{head}{first}{renumber(later)}{divider}{shot}",
+        [source.file, *files[2:]],
+        [
+            source,
+            *(photo.model_copy(update={"line": renumber(photo.line)}) for photo in photos[2:]),
+        ],
+    )
+
+
+def _result(
+    key: str, prompt: str, photos: list[SelectedPhoto], record: Record, redraw: ModelCall | None
+) -> Result:
+    if record.kept and redraw is not None and isinstance(redraw.output, dict):
+        handoff = redraw.handoff
+        return Result(
+            str(redraw.output["file"]),
+            str(handoff["prompt"]),
+            [SelectedPhoto.model_validate(row) for row in handoff["details"]["selected_photos"]],
+            record,
+        )
+    return Result(key, prompt, photos, record)
+
+
+def _finish(step: SceneStep, receipt: ModelCall | None, record: Record) -> None:
+    scene = step.scene
+    kind = None
+    line = record.line(scene.number)
+    if record.side is None:
+        kind = notices.SHOT_SIDE_AFTER_DRAW_UNANSWERED
+        line = f"Scene {scene.number}: the drawn picture's side was unanswered ({record.reason})."
+    elif record.ran:
+        kind = notices.SHOT_SIDE_REDRAWN
+        if not record.kept:
+            line = (
+                f"Scene {scene.number}: the redraw from library photo {record.redraw_photo} "
+                f"did not finish ({record.reason}). The first drawing was kept."
+            )
+    elif line:
+        kind = notices.SHOT_SIDE_NO_MATCH
+    with transaction.atomic():
+        if kind is not None:
+            notices.post_notice(
+                scene.job,
+                kind,
+                line,
+                Message.Level.PROBLEM if kind.failure else Message.Level.INFO,
+                scene=scene.number,
+            )
+        if receipt is not None:
+            output: dict[str, Any] = receipt.output or {}
+            receipt.output = {**output, CHECKPOINT: record.model_dump(mode="json")}
+            receipt.save(update_fields=["output"])

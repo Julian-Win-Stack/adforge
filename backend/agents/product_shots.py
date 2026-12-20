@@ -68,6 +68,7 @@ from .scene_agent import (
     product_flags,
     product_redraw,
     shot_photo,
+    shot_side_after_draw,
     zoom_after_draw,
 )
 from .scene_agent.draw_starting_picture import (
@@ -1067,6 +1068,7 @@ def _draw_one_photo(
         assert isinstance(previous.output, dict)
         key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
+        files = list(previous.handoff["pictures"])
     else:
         if _filter_refused(call, SHOT_PURPOSE):
             raise Refused(SHOT_REFUSED)
@@ -1118,6 +1120,8 @@ def _draw_one_photo(
                 look=tool.photo_preparation == "draw",
                 drawing_source=lambda number: _bigger_source(scene, tool, number),
             )
+        if settings.SIDE_CHECK_AFTER_DRAW:
+            source = shot_side_after_draw.with_label(scene, source)
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
@@ -1213,6 +1217,20 @@ def _draw_one_photo(
                 )
                 raise Refused(SHOT_REFUSED) from None
 
+    facing = shot_side_after_draw.check(
+        step,
+        key,
+        prompt,
+        files,
+        sent,
+        purpose=SHOT_PURPOSE,
+        group=group["group"],
+        drawing_source=lambda number: _starting_photo(scene, number, clean=True)[0],
+    )
+    if facing is not None:
+        key, prompt, sent = facing.file, facing.prompt, facing.photos
+        source = sent[0]
+
     zoomed = zoom_after_draw.redraw(scene.job, key, source.file, scene=scene.number)
     key = zoomed.file
 
@@ -1247,6 +1265,7 @@ def _draw_one_photo(
                 sized.line if sized else "",
                 STARTED_FROM_PHOTO.format(number=source.library_number),
                 *(preparation.lines(scene.number) if preparation is not None else ()),
+                facing.record.line(scene.number) if facing is not None else "",
             ),
         )
     )
@@ -1268,6 +1287,11 @@ def _draw_one_photo(
             "start_from": source.library_number,
             "small_zoom": zoomed.record,
             **(
+                {"side_after_draw": facing.record.model_dump(mode="json")}
+                if facing is not None
+                else {}
+            ),
+            **(
                 {"source_preparation": preparation.model_dump(mode="json")}
                 if preparation is not None
                 else {}
@@ -1280,7 +1304,10 @@ def _draw_one_photo(
         code_changes=told,
         product_redraw=redrawn.record,
         chosen_shop_photo=(
-            source.library_number if preparation is not None and preparation.swapped else None
+            source.library_number
+            if (facing is not None and facing.record.kept)
+            or (preparation is not None and preparation.swapped)
+            else None
         ),
     )
 
@@ -1337,6 +1364,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         call.model_calls.filter(
             purpose=SHOT_PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
         )
+        .exclude(shot_side_after_draw.REDRAW_REQUEST)
         .order_by("created_at", "pk")
         .first()
     )
