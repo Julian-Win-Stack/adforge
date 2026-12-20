@@ -9,7 +9,15 @@ from collections.abc import Iterable, Set
 from dataclasses import dataclass
 
 from . import library_items, notices, side_photos
-from .library import GraphicCut, LibraryEntry, LookFrame, OwnerPhoto, PagePhoto, TrueCrop
+from .library import (
+    CustomerPhoto,
+    GraphicCut,
+    LibraryEntry,
+    LookFrame,
+    OwnerPhoto,
+    PagePhoto,
+    TrueCrop,
+)
 from .models import Job
 
 # When none of the planned product photos is real, this many of the ad's real photos go.
@@ -125,7 +133,7 @@ def sent_as(job: Job, item: LibraryEntry) -> LibraryEntry:
 
 def real_photos(job: Job) -> list[LibraryEntry]:
     """The ad's real pictures, close-ups first, excluding how-to pictures."""
-    owner_files = set(job.product.photos.values_list("file", flat=True))
+    owner_files = set(job.product.photos.filter(from_customer=False).values_list("file", flat=True))
     return _close_ups_first(
         item
         for item in library_items.originals(job)
@@ -141,9 +149,13 @@ def has_face(job: Job, item: LibraryEntry) -> bool:
     if isinstance(item.source, GraphicCut):
         return item.source.has_face
     if isinstance(item.source, PagePhoto):
-        return photos.filter(position=item.source.photo, has_face=True).exists()
+        return photos.filter(
+            position=item.source.photo, from_customer=False, has_face=True
+        ).exists()
+    if isinstance(item.source, CustomerPhoto):
+        return photos.filter(position=item.source.photo, from_customer=True, has_face=True).exists()
     if isinstance(item.source, OwnerPhoto):
-        return photos.filter(file=item.source.original, has_face=True).exists()
+        return photos.filter(file=item.source.original, from_customer=False, has_face=True).exists()
     if isinstance(item.source, LookFrame):
         return frame_face_status(job, item.source) is True
     return False

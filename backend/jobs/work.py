@@ -1224,7 +1224,9 @@ def save_photos(
     of each. Persist the winners with their known copy links and the picker's usable labels.
     A photo the picker saw only small is labelled from its own file.
     """
-    earlier = list(job.product.photos.exclude(source_url="").filter(from_video=None))
+    earlier = list(
+        job.product.photos.filter(from_video=None, from_customer=False).exclude(source_url="")
+    )
     capacity = max(0, page.MAX_PHOTOS - len(earlier))
     if not capacity:
         return []
@@ -1400,7 +1402,7 @@ def prepare_video_pictures(
     that repeat an existing page photo or another picture from the video."""
     seen = [
         photos.fingerprint_of(file_store.read(photo.file))
-        for photo in job.product.photos.exclude(source_url="")
+        for photo in job.product.photos.filter(from_customer=False).exclude(source_url="")
     ]
     saved: list[ProductPhoto] = []
     for moment in kept:

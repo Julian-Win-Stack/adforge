@@ -450,7 +450,13 @@ def _page(now: datetime) -> list[Incident]:
     photoless = (
         Product.objects.filter(session__in=chats)
         .exclude(page_text="")
-        .exclude(Exists(ProductPhoto.objects.filter(product=OuterRef("pk"), from_video=None)))
+        .exclude(
+            Exists(
+                ProductPhoto.objects.filter(
+                    product=OuterRef("pk"), from_video=None, from_customer=False
+                )
+            )
+        )
         .select_related("session__owner")
     )
     for product in photoless:

@@ -639,7 +639,7 @@ def _product_photo(job: Job, *, skip_how_to: bool) -> str:
         # Only the photo chosen is cut out, when it needs it (#273 point 5).
         return product_only.to_send(job, chosen[0]).file
     # An ad whose photos were kept before it had a library.
-    saved = job.product.photos.filter(from_video=None)
+    saved = job.product.photos.filter(from_video=None, from_customer=False)
     if skip_how_to:
         saved = saved.exclude(kind="how-to").exclude(
             file__in=job.product.library.filter(kind="how-to").values("file")

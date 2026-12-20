@@ -22,6 +22,7 @@ from chat.models import Message
 from jobs import body_measure, new_place, notices, product_cut_out, real_photo
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
+from jobs.library import available_library
 from jobs.models import ProducedItem
 
 from . import new_place_photo
@@ -81,7 +82,11 @@ def holds_own_photo(picture: ProducedItem | None) -> bool:
         or form.get("polished_from") is not None
     ):
         return False
-    return picture.job.product.library.filter(number=form["real_photo"], alone="yes").exists()
+    return (
+        available_library(picture.job.product)
+        .filter(number=form["real_photo"], alone="yes")
+        .exists()
+    )
 
 
 def paste_into(source: ProducedItem, key: str, name: str) -> Pasted | str:

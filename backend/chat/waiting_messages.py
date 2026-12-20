@@ -7,6 +7,7 @@ from django.db.models import Q, QuerySet
 
 from adforge import file_store
 from jobs import notices
+from jobs.library import available_library
 from jobs.models import OwnerQuestion, SceneAgentRun
 
 from .messages import name_from, next_change
@@ -55,9 +56,9 @@ def can_change(message: Message, locked: Session) -> bool:
     return not (
         questions.filter(answers).exists()
         or any(
-            job.product.photos.filter(file__in=keys).exists()
+            job.product.photos.filter(file__in=keys, from_customer=False).exists()
             or job.product.videos.filter(file__in=keys).exists()
-            or job.product.library.filter(Q(file__in=keys) | originals).exists()
+            or available_library(job.product).filter(Q(file__in=keys) | originals).exists()
             for job in locked.jobs.all()
         )
     )

@@ -14,6 +14,8 @@ of the job:
 - `add_owner_photo(job, original, file, shows)`: one photo the shop owner sent, as `file`
   (the clean picture drawn from it, or the photo itself), labelled by the labelling call.
   None when the call fails, which is said in the chat: the caller goes on without an item.
+- `add_customer_photo(job, file, source_url)`: a buyer's photo from the page, labelled from
+  the file and stored with its own source. Its saved verdict forbids it on screen.
 - `label_photo(job, key, source, shows, named=...)`: the labelling call alone, for a photo
   the picker never saw.
 - `needs_product_only(item)`: whether a photo gets a product-only version (spec #210 point
@@ -21,9 +23,9 @@ of the job:
 - `originals(job)` and `version_of(job, item)`: a sender chooses among the originals only
   (never a ProductOnly or Recoloured item on its own), then sends, for each, its product-only
   version when it has one, else the item itself.
-Each is safe to run again, as after a worker stopped: an item already in the library is
-handed back, and the labelling call pays once per photo. Each holds the job's library lock
-while it checks, labels and adds, so two steps adding the same photo at once add it once.
+Adding photos can be retried after a worker stopped. Shop and owner uploads hold the
+library lock while checking, labelling and adding. Customer photos are prepared before
+locking the product to check and add them.
 
 The video pictures cut from page videos are not library items: the watcher's look frames
 take their place (#221) and count as real pictures. An owner part's picture enters as an
@@ -36,6 +38,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import assert_never
 
+from django.db import transaction
 from pydantic import ValidationError
 
 from adforge.retry import OutsideServiceDown
@@ -52,6 +55,7 @@ from gateway.types import (
 from . import frame_words, notices, on_screen_check, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
+    CustomerPhoto,
     FaceSwapped,
     GraphicCut,
     LibraryEntry,
@@ -69,6 +73,7 @@ from .library import (
     add_to_library,
     entry,
     library_of,
+    lock_picture_positions,
 )
 from .models import Job, ProductPhoto
 from .notices import post_notice
@@ -78,6 +83,8 @@ logger = logging.getLogger(__name__)
 
 # What a product photo is kept to show, as the labelling call is told it.
 THE_PRODUCT = "the product the advert is for"
+CUSTOMER_PHOTO_ORIGIN = "a customer's photo on the shop's page"
+CUSTOMER_PHOTO_RECEIPT = "customer_photo:{file}"
 # The labelling call is given at most this much of the product's own text off its page.
 MOST_PRODUCT_TEXT = 4_000
 
@@ -119,7 +126,9 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
     relabelled: list[int] = []
     with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
         waiting = []
-        for photo in job.product.photos.filter(from_video=None).order_by("position"):
+        for photo in job.product.photos.filter(from_video=None, from_customer=False).order_by(
+            "position"
+        ):
             on_the_page = _on_the_page(photo)
             source = (
                 PagePhoto(photo=photo.position) if on_the_page else OwnerPhoto(original=photo.file)
@@ -208,6 +217,52 @@ def add_owner_photo(job: Job, original: str, file: str, shows: str) -> LibraryEn
         return add_to_library(
             job, file, label, source, pixel_note=photo_quality.pixel_note(job, file)
         )
+
+
+def add_customer_photo(job: Job, file: str, source_url: str) -> LibraryEntry | None:
+    """Keep a customer photo at its stored key, once per link on the current page."""
+    from .work import note_face, save_prepared_photo
+
+    def existing() -> LibraryEntry | None:
+        photo = job.product.photos.filter(from_customer=True, source_url=source_url).first()
+        return in_the_library(job, CustomerPhoto(photo=photo.position)) if photo else None
+
+    page = (job.product.product_url, job.product.page_html_key)
+    if (item := existing()) is not None:
+        return item
+    # The download's storage key identifies its pixels. A page can replace the bytes at a
+    # link, and the same link can also appear in the shop gallery.
+    receipt = CUSTOMER_PHOTO_RECEIPT.format(file=file)
+    label = label_photo(
+        job, file, receipt, THE_PRODUCT, named=f"{CUSTOMER_PHOTO_ORIGIN} at {source_url}"
+    )
+    if label is None:
+        return None
+    photo = ProductPhoto(
+        product_id=job.product_id,
+        file=file,
+        source_url=source_url,
+        from_customer=True,
+        has_face=note_face(job, receipt, file),
+        pixel_note=photo_quality.pixel_note(job, file),
+        **label.model_dump(),
+    )
+    with transaction.atomic():
+        product = lock_picture_positions(job.product_id)
+        if (product.product_url, product.page_html_key) == page:
+            if (item := existing()) is not None:
+                return item
+            save_prepared_photo(photo)
+            return add_to_library(
+                job, file, label, CustomerPhoto(photo=photo.position), pixel_note=photo.pixel_note
+            )
+    post_notice(
+        job,
+        notices.CUSTOMER_PHOTO_PAGE_REPLACED,
+        f"The customer's photo at {source_url} was left out because the product's page changed.",
+        Message.Level.INFO,
+    )
+    return None
 
 
 def label_photo(
@@ -346,7 +401,7 @@ def originals_in(
     return [
         item
         for item in product_options.usable(job, items, option=option)
-        if not isinstance(item.source, Version)
+        if not isinstance(item.source, (CustomerPhoto, Version))
     ]
 
 
@@ -451,7 +506,9 @@ def shown_to_pick(library: list[LibraryEntry]) -> list[LibraryEntry]:
             item = by_number.get(item.source.of)
         return False
 
-    return [item for item in library if not a_crop(item)]
+    return [
+        item for item in library if not isinstance(item.source, CustomerPhoto) and not a_crop(item)
+    ]
 
 
 def library_text(job: Job) -> str:
@@ -491,8 +548,10 @@ def not_for_on_screen_use(on_screen: str, reason: str) -> str:
 
 
 def from_customer(item: LibraryEntry) -> bool:
-    """Whether the item is a frame from a customer section of the product's page."""
-    return isinstance(item.source, LookFrame) and item.source.customer
+    """Whether the item is a photo or frame from a customer section of the product's page."""
+    return isinstance(item.source, CustomerPhoto) or (
+        isinstance(item.source, LookFrame) and item.source.customer
+    )
 
 
 def came_from(source: Source) -> str:
@@ -500,6 +559,8 @@ def came_from(source: Source) -> str:
     match source:
         case PagePhoto(photo=photo):
             return f"the page, product photo {photo}"
+        case CustomerPhoto():
+            return CUSTOMER_PHOTO_ORIGIN
         case GraphicCut(of=number):
             return f"a photo cut out of page picture {number}"
         case OwnerPhoto(original=original):

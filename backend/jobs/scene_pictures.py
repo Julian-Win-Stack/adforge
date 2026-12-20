@@ -98,7 +98,9 @@ def mismatch(picture: ProducedItem, scene: Scene) -> str:
             return "the place picture it was drawn from changed"
     entries = library_items.originals(scene.job)
     originals = {item.number: item.file for item in entries}
-    page_photos = dict(scene.job.product.photos.values_list("position", "file"))
+    page_photos = dict(
+        scene.job.product.photos.filter(from_customer=False).values_list("position", "file")
+    )
     for item in entries:
         if isinstance(item.source, PagePhoto) and page_photos.get(item.source.photo) != item.file:
             originals.pop(item.number, None)

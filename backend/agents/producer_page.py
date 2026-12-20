@@ -440,9 +440,10 @@ class ReadPage(Tool):
                 )
             # A product read before the look line existed, or left pending by a restart.
             product_look.start(job)
+            kept = job.product.photos.filter(from_video=None, from_customer=False).count()
             return (
                 f"{self.link} was already read for this ad, so it was not read again. The ad has "
-                f"{_photos(job.product.photos.filter(from_video=None).count())}."
+                f"{_photos(kept)}."
             )
         if existing_ad:
             # The page before wasn't read successfully, so nothing has been made from it: the
@@ -576,7 +577,12 @@ class ReadPage(Tool):
                     seen_small=picked.seen_small,
                     copy_groups=picked.copy_groups,
                 )
-                if skipped and not job.product.photos.exclude(source_url="").exists():
+                if (
+                    skipped
+                    and not job.product.photos.filter(from_customer=False)
+                    .exclude(source_url="")
+                    .exists()
+                ):
                     post_notice(
                         job,
                         notices.PAGE_PHOTOS_NOT_KEPT,
@@ -592,7 +598,11 @@ class ReadPage(Tool):
                         _not_downloaded(skipped),
                         Message.Level.PROBLEM,
                     )
-            progress.kept(job.product.photos.exclude(source_url="").filter(from_video=None).count())
+            progress.kept(
+                job.product.photos.filter(from_video=None, from_customer=False)
+                .exclude(source_url="")
+                .count()
+            )
             # The job's library starts from the page's photos, labelled, before the videos' look
             # frames join it.
             add_kept_photos(job, product_text=filtered.text)
@@ -611,7 +621,7 @@ class ReadPage(Tool):
                 wants_pasted_page=False,
             )
         # The pictures cut from its videos are the planner's, not news to the owner.
-        kept = job.product.photos.filter(from_video=None).count()
+        kept = job.product.photos.filter(from_video=None, from_customer=False).count()
         missing = kept == 0 and not picked.videos
         if missing:
             post_notice(
@@ -671,7 +681,7 @@ class UsePhotos(Tool):
                 "once, by number."
             )
         others = [number for number, shows in said.items() if shows == "something else"]
-        kept = set(job.product.photos.values_list("file", flat=True))
+        kept = set(job.product.photos.filter(from_customer=False).values_list("file", flat=True))
         added = 0
         for number in sorted(said):
             attached = attached_photos[number]
@@ -688,7 +698,7 @@ class UsePhotos(Tool):
         # Each joins the job's library at the next number, after the page's photos.
         add_kept_photos(job)
         page_video_watch.resume(job)
-        count = job.product.photos.filter(from_video=None).count()
+        count = job.product.photos.filter(from_video=None, from_customer=False).count()
         told = f"Added {added} of the shop owner's photos. The job now has {_photos(count)}."
         kept_before = [number for number in others if attached_photos[number].file in kept]
         presenter_files = ProducedItem.objects.filter(

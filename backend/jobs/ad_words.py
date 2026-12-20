@@ -159,7 +159,7 @@ def screen_states(product: Product) -> tuple[list[ScreenPicture], str]:
     words-page name, and the shop logo's name (or ""). Cast portraits are left out: they are
     drawn from, never shown as they are."""
     pictures = []
-    for item in product.library.order_by("number"):
+    for item in library.available_library(product).order_by("number"):
         name = _picture_name(f"picture-{item.number}", item.file)
         if name is None or cast.is_portrait_label(item.label):
             continue

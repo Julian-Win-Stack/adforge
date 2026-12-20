@@ -300,7 +300,10 @@ def _page_read(job: Job) -> bool:
     """Whether the job's page has been read successfully: it was found to show its product,
     and the job has a product photo, from the page or from the shop owner (a picture cut
     from its video isn't enough on its own)."""
-    return _page_checked(job) and job.product.photos.filter(from_video=None).exists()
+    return (
+        _page_checked(job)
+        and job.product.photos.filter(from_video=None, from_customer=False).exists()
+    )
 
 
 def _with_its_page(call: ToolCall, needs_it: str, *, ad: int | None) -> Job:
