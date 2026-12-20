@@ -20,6 +20,11 @@ from pydantic import (
 
 from . import pace
 
+OWNER_ASKED_FOR_BOX = (
+    "The shop owner's own words asking for this shot, quoted exactly. Only when the "
+    "owner asked for a shot the photo does not show."
+)
+
 
 def speech_budget() -> str:
     """Describe the speech limits using the same pace as the plan checks."""
@@ -249,6 +254,7 @@ class ProductShotChoices(BaseModel):
         "product_setting around it. The product can only appear in the view the photo has.",
     )
     photo_this_way: PhotoShowingShot | None = Field(default=None, description=PHOTO_THIS_WAY_BOX)
+    owner_asked_for: str | None = Field(default=None, description=OWNER_ASKED_FOR_BOX)
     draw_reason: str = Field(
         default="",
         description="For a product shot: only when photo_showing_shot names a photo and "
@@ -386,6 +392,7 @@ class FreeScenePlan(ProductShotChoices):
             distance=self.distance,
             photo_showing_shot=self.photo_showing_shot,
             photo_this_way=self.photo_this_way,
+            owner_asked_for=self.owner_asked_for or "",
             draw_reason=self.draw_reason,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
