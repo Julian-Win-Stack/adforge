@@ -204,6 +204,7 @@ class SystemNote(models.Model):
         SUMMARY_RECOVERY = "summary_recovery"
         # The page's words, when the conversation as shown has none (#1390).
         PAGE_WORDS = "page_words"
+        CUSTOMER_PHOTOS = "customer_photos"
         # A fact that changes with no tool call (date, page facts, on-screen list...), told
         # once and again when it changes (#1423, agents/changing_facts.py).
         CHANGING_FACT = "changing_fact"
@@ -237,8 +238,8 @@ class SystemNote(models.Model):
     fact = models.JSONField(
         null=True,
         blank=True,
-        help_text="For a changing fact: its key and what the Producer holds of it once this note "
-        "is given (agents/changing_facts.py).",
+        help_text="Evidence this note has given the Producer, such as a changing fact's value "
+        "or the library rows on a customer photo sheet.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -16,7 +16,7 @@ from django.utils import timezone
 from adforge.retry import OutsideServiceDown
 from chat.models import Message, Session
 from gateway.gateway import charged_to
-from jobs import customer_photo_screen, library_items, notices, page
+from jobs import customer_photo_screen, library_items, notices, page, real_pictures
 from jobs.models import Job, PageCustomerPhotoRun
 from jobs.photo_urls import customer_full_size
 from jobs.threads import closing_its_connection
@@ -170,6 +170,8 @@ def _read(
             break
         if library_items.add_customer_photo(job, photo.file, photo.source_url) is not None:
             kept += 1
+    if kept and owned.exists():
+        real_pictures.prepare_customer_photos(job)
     return result.looked_at, result.passed, kept
 
 

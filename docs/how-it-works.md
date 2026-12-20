@@ -495,7 +495,13 @@ count as advice the Producer has read.
 
 The owner's approval carries the unseen-state fact again, followed by any sides in the
 saved product description, the chosen ideas' pictures by shot, and the ad's usable real
-pictures. Next come the six ways to make
+pictures. The list gives the shop's photos first and gives customer photos of the right
+option their own group, with the space left under the shared 40-photo cap. The Producer is
+told that the customer photos passed an automatic check that can be wrong. It can draw a
+new shot from one when the shop's photos lack the side or use it needs. That photo can
+never be kept as the shot, pasted or shown on screen. Numbered customer sheets reach the
+Producer when it first receives the page or in a note at its next turn after the photos
+arrive. The note never starts a turn or changes an earlier answer. Next come the six ways to make
 a product shot, in order of how exactly they show the product. The Producer can keep the
 picture as the shot, draw around it, draw around it with a colour change, paste the photographed
 product into a drawn scene, redraw it from a matching view, or draw a view no real picture shows.

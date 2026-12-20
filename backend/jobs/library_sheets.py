@@ -25,6 +25,7 @@ from jobs.notices import warnings_for_ad
 from . import notices, picker_grids, product_options
 from .clip_judge import MOST_PICTURES
 from .library import (
+    CustomerPhoto,
     FaceSwapped,
     GraphicCut,
     LibraryEntry,
@@ -44,6 +45,7 @@ from .notices import post_notice
 
 # Each picture on a sheet is fitted in a square this many px a side.
 SHEET_TILE = 600
+CUSTOMER_SHEET = "Customers' photos {numbers} (numbered on their sheet)"
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,11 @@ def sheets_for_producer(
             f"{sheets.not_shown} are available starting at library number {next_number}.",
         )
     return sheets, next_number
+
+
+def customer_sheets(job: Job, items: list[LibraryEntry]) -> Sheets:
+    """The accepted customer photos, on separate numbered sheets."""
+    return _sheets_of(job, items, skip_unreadable=True)
 
 
 def _sheets_of(
@@ -280,14 +287,16 @@ def _sheet(job: Job, items: list[LibraryEntry], *, across: int) -> Image:
     """`items` on one sheet, `across` to a row, kept in the file store under a name made from
     what is on it, so the same sheet asked for again is made once."""
     first, last = items[0].number, items[-1].number
-    if first == last:
+    which = (
+        f"{first} to {last}"
+        if first != last and last - first + 1 == len(items)
+        else ", ".join(str(item.number) for item in items)
+    )
+    if isinstance(items[0].source, CustomerPhoto):
+        label = CUSTOMER_SHEET.format(numbers=which)
+    elif first == last:
         label = f"Library picture {first} (numbered and labelled under it)"
     else:
-        which = (
-            f"{first} to {last}"
-            if last - first + 1 == len(items)
-            else ", ".join(str(item.number) for item in items)
-        )
         label = f"Library pictures {which} (each numbered and labelled under it)"
     return Image(label=label, key=_kept_sheet(job, items, across))
 

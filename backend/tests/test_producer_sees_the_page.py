@@ -22,6 +22,7 @@ from agents.producer_history import CUSTOMER_VIDEO_WORDS_HEADING
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter
 from jobs.library import (
+    CustomerPhoto,
     Made,
     Moment,
     PictureLabel,
@@ -267,12 +268,23 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
     for item in library_of(job):
         assert library_line(item, show_photo_side=True) in first["result"]
 
+    turns_before = len(producer_turns())
     add_to_library(
         job,
         file_store.save(f"jobs/{job.pk}/drawn.png", photo(21)),
         PictureLabel(kind="side", side="front", alone="yes", label="A new mug view.", colour="red"),
         Made(references=[]),
     )
+    for number in (22, 23):
+        add_to_library(
+            job,
+            file_store.save(f"jobs/{job.pk}/review-{number}.png", photo(number)),
+            PictureLabel(
+                kind="side", side="front", alone="yes", label="A buyer's mug.", colour="red"
+            ),
+            CustomerPhoto(photo=number),
+        )
+    assert len(producer_turns()) == turns_before
     producer.told("Show the library again", ("see_page", {}), "Here it is.")
 
     (first_after_refresh,) = given_tool("read_page")
@@ -282,9 +294,23 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
     assert first_after_refresh == first
     assert all(f"{label} {SHOWN_EARLIER}" in refreshed["result"] for label, _ in shown(first))
 
+    (customer_note,) = _customer_photo_notes()
+    assert customer_note["text"].count("A buyer's mug.") == 2
+    assert sheet_labels(customer_note) == ["Customers' photos 22 to 23 (numbered on their sheet)"]
+
     producer.told("What stood out?", "The different views of the mug.")
     assert shown(given_tool("read_page")[0]) == shown(first)
     assert shown(given_tool("see_page")[0]) == shown(refreshed)
+    assert _customer_photo_notes() == [customer_note]
+
+
+def _customer_photo_notes() -> list[dict[str, Any]]:
+    return [
+        item
+        for item in given_to_the_producer(producer_turns())
+        if item.get("kind") == "step_finished"
+        and "Customers' photos of this product" in item.get("text", "")
+    ]
 
 
 def test_a_large_library_still_uses_picture_pages(read: None, producer: ScriptedProducer) -> None:

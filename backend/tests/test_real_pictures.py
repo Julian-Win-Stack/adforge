@@ -4,7 +4,7 @@ import pytest
 
 from adforge import file_store
 from gateway.fake import FakeModel
-from jobs.library import Made, OwnerPhoto, PagePhoto, Source
+from jobs.library import CustomerPhoto, Made, OwnerPhoto, PagePhoto, Source
 from jobs.library_items import PICTURE_SIDE, came_from, not_for_on_screen_use
 from jobs.models import Job, LibraryItem, Product
 
@@ -111,6 +111,87 @@ def test_the_list_gives_at_most_40_pictures(job: Job, fake_model: FakeModel) -> 
     assert len(lines) == 43
     assert lines[40].startswith(f"40. {PRODUCT_ALONE}.")
     assert lines[-2] == MORE_PICTURES.format(count=1)
+
+
+def test_the_list_puts_usable_customer_photos_after_the_shop_photos(
+    job: Job, fake_model: FakeModel
+) -> None:
+    from jobs.real_pictures import plan_list
+
+    file = file_store.save("test.png", MUG_FRONT)
+    _keep(job, 1, file=file)
+    before, _ = plan_list(job)
+    for number, option in ((2, "Green"), (3, ""), (4, "Blue")):
+        row = _keep(job, number, file=file, source=CustomerPhoto(photo=number), option=option)
+        row.on_screen = "no"
+        row.on_screen_note = "a customer's photo"
+        row.save(update_fields=["on_screen", "on_screen_note"])
+
+    after, shows_shop_person = plan_list(job)
+    previous = before.splitlines()
+    lines = after.splitlines()
+    assert lines[:2] == previous[:2]
+    assert lines[2] == previous[2]
+    heading, fact, first, second = lines[3:7]
+    assert heading.startswith("Customers' photos")
+    assert fact.count("drawn from it") == 1
+    assert first.startswith("2. Product alone. Photo 2. Side front. Colour green.")
+    assert second.startswith("3. Product alone. Photo 3.")
+    assert all(
+        line.endswith("From a customer's photo on the shop's page.") for line in (first, second)
+    )
+    assert "Photo 4" not in after
+    assert not shows_shop_person
+    assert fake_model.asked == []
+
+
+def test_customer_photos_take_only_the_space_left_by_shop_photos(job: Job) -> None:
+    from jobs.real_pictures import MORE_PICTURES, plan_list
+
+    for number in range(1, 45):
+        source = CustomerPhoto(photo=number) if number >= 40 else PagePhoto(photo=number)
+        _keep(job, number, source=source)
+
+    text, _ = plan_list(job)
+    lines = text.splitlines()
+    assert lines[39].startswith("39. ")
+    assert any(line.startswith("40. ") for line in lines)
+    assert MORE_PICTURES.format(count=4) in lines
+    assert not any(line.startswith("41. ") for line in lines)
+
+
+def test_the_first_page_giving_includes_the_customer_sheet_once(job: Job) -> None:
+    from agents.models import SystemNote
+    from agents.page_for_producer import PAGE_HEADING, give_customer_photos
+    from chat.models import Session
+    from gateway.types import ToolUse
+    from jobs.models import PageCustomerPhotoRun
+
+    session = Session.objects.create()
+    job.session = session
+    job.save(update_fields=["session"])
+    job.product.session = session
+    job.product.page_html_key = "accepted-page.html"
+    job.product.save(update_fields=["session", "page_html_key"])
+    scan = PageCustomerPhotoRun.objects.create(
+        job=job, product=job.product, page_key=job.product.page_html_key
+    )
+    file = file_store.save("customer.png", MUG_FRONT)
+    _keep(job, 1, file=file, source=CustomerPhoto(photo=1), option="Green")
+    _keep(job, 2, file=file, source=CustomerPhoto(photo=2), option="Blue")
+    page = ToolUse(call_id="page", tool="read_page", arguments={}, result=PAGE_HEADING)
+
+    assert not give_customer_photos(session, [page])
+    scan.status = PageCustomerPhotoRun.Status.DONE
+    scan.save(update_fields=["status"])
+    assert give_customer_photos(session, [page])
+    note = session.system_notes.get(kind=SystemNote.Kind.CUSTOMER_PHOTOS)
+    assert "Photo 1." in note.text
+    assert "Photo 2." not in note.text
+    assert [image["label"] for image in note.pictures] == [
+        "Customers' photos 1 (numbered on their sheet)"
+    ]
+    assert not give_customer_photos(session, [page])
 
 
 def test_a_multiline_label_keeps_one_line_per_picture(job: Job, fake_model: FakeModel) -> None:
