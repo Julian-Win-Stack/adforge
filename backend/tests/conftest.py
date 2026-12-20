@@ -61,6 +61,7 @@ from jobs import (
     assembly,
     beat_tracking,
     body_measure,
+    listing_size,
     notices,
     on_screen_check,
     product_card,
@@ -927,6 +928,7 @@ def fake_model(
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
     fake.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
+    fake.answer_unscripted(listing_size.PURPOSE, lambda _: {"measurements": []})
     # No person wears or holds the product in a picture, unless a test says.
     fake.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
     with use_model(fake), _product_card_workers(monkeypatch):
@@ -1897,6 +1899,7 @@ class OpenAIText(FakeModel):
         self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
         self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
         self.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
+        self.answer_unscripted(listing_size.PURPOSE, lambda _: {"measurements": []})
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
@@ -1908,6 +1911,7 @@ class OpenAIText(FakeModel):
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
             product_look.BOX_PURPOSE,
+            listing_size.PURPOSE,
         ):
             return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)

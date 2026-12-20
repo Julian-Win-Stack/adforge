@@ -25,6 +25,7 @@ from . import colours, product_options
 from .colours import NONE, entries, entry
 from .library import (
     PERSON_IN_PICTURE_FIELD,
+    STATES_MEASUREMENT_FIELD,
     Alone,
     Kind,
     PersonInPicture,
@@ -173,7 +174,8 @@ You look at one photo for an advert of a shop's product, to say what it shows, a
 picked off the product's page are labelled. You get the photo, what it was sent or kept to \
 show (shows), and the product's own text off its page. "The product" below is what the photo \
 shows. Answer these fields:
-{LABEL_FIELDS}"""
+{LABEL_FIELDS}
+- {STATES_MEASUREMENT_FIELD}"""
 
 # At most this many of the record's official photos are shown, each picture once.
 MOST_RECORD_PHOTOS = 24
@@ -346,6 +348,7 @@ class PhotoLabel(BaseModel):
     side: Side
     alone: Alone
     person: PersonInPicture | SkipJsonSchema[None] = None
+    states_measurement: bool = False
     colour: str = Field(
         description="The product's colour in the picture, one word; two joined by a hyphen."
     )
@@ -380,6 +383,7 @@ class PhotoLabel(BaseModel):
             side=self.side,
             alone=self.alone,
             person=self.person or "",
+            states_measurement=self.states_measurement,
             colour=entry(self.colour),
             target=self.target,
             option=product_options.kept_as(answered, options or []),
