@@ -26,6 +26,7 @@ from . import (
     body_measure,
     job_locks,
     library_items,
+    listing_size,
     notices,
     page,
     product_card,
@@ -59,13 +60,19 @@ OWNER_LINE = (
     "How I read your product from its photos (I add this to every picture I draw of it; tell "
     "me if anything is wrong and I'll fix it):\n{look}"
 )
+LONGEST_SIDE_RULE = """\
+- longest_side_mm: the main part's longest side in millimetres, as a number, from the page's
+  size or a size the photos make plain; null when neither says. Count only a length of the
+  whole main part itself. A chain's, cord's or strap's length, a band's or wire's thickness,
+  a weight, a capacity, a clothing size, packaging or a count is never its size. A set of
+  sizes the buyer picks from is not one size."""
 
 MEASURE_INSTRUCTIONS = """These are the shop's real photos of one product. Pick the measuring
 photo: the one that shows the product largest and sharpest, front on, in its true colour. Give
 its library number and a tight box around the whole product in it (left, top, right, bottom as
 shares of the photo's width and height, 0 to 1)."""
 
-WRITER_INSTRUCTIONS = """Write what this product really looks like, so a picture model that never
+WRITER_INSTRUCTIONS = f"""Write what this product really looks like, so a picture model that never
 saw it draws it exactly. You see the shop's real photos and the measuring cut: the product cut
 out of the measuring photo and enlarged.
 
@@ -100,8 +107,7 @@ Answer each part from the photos and the page:
   measuring cut, each a share of the main part's longest side or of another named part, with
   a plain name that can be measured again on another picture ("arm width / cross height"),
   and its value as a number (0.24).
-- longest_side_mm: the main part's longest side in millimetres, as a number, from the page's
-  size or a size the photos make plain; null when neither says.
+{LONGEST_SIDE_RULE}
 
 Word rules: no soft or sales words (dainty, delicate, elegant, sleek and the like). For every
 shape fact say what it is and what it is not ("short and chunky, not slim"). Only what the
@@ -407,8 +413,9 @@ def ensure(job: Job) -> str:
             logger.exception("Job %s: the look line couldn't be written", job.pk)
             _failed(product, str(error) or type(error).__name__)
             return ""
-        if _keep_unless_ready(product, written.parts):
+        if written.parts.longest_side_mm is None and not listing_size.keep(job, product):
             _size_from_photos(job)
+        _keep_unless_ready(product, written.parts)
     # A plan card shown while it was written left the owner's message to whoever saves it.
     _shown_once_planned(job)
     return look_of(Product.objects.get(pk=job.product_id))
@@ -567,7 +574,8 @@ def _keep_unless_ready(product: Product, written: WrittenLook) -> bool:
         kept = Product.objects.select_for_update().get(pk=product.pk)
         if kept.product_look_status == READY:
             return False
-        kept.longest_side_mm = written.longest_side_mm
+        if kept.longest_side_mm is None:
+            kept.longest_side_mm = written.longest_side_mm
         _keep(
             kept, LookParts.model_validate(written.model_dump(include=set(LookParts.model_fields)))
         )
@@ -707,6 +715,7 @@ def clear(product: Product) -> list[str]:
     product.product_look_status = ""
     product.longest_side_mm = None
     product.longest_side_from = ""
+    product.longest_side_range_mm = []
     product.longest_side_photos = []
     return [
         "product_look",
@@ -714,5 +723,6 @@ def clear(product: Product) -> list[str]:
         "product_look_status",
         "longest_side_mm",
         "longest_side_from",
+        "longest_side_range_mm",
         "longest_side_photos",
     ]

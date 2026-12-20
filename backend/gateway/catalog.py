@@ -55,6 +55,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # the labelling call's vision model.
     "pick_measuring_photo": "gpt-6.2-sol",
     "write_product_look": "gpt-6.2-sol",
+    "read_listing_size": "gpt-6.2-sol",
     # The drawn product found in a picture (jobs.product_look.BOX_PURPOSE).
     "find_drawn_product": "gpt-6.2-sol",
     # Whether a library picture may be shown on screen as it is (jobs.on_screen_check): the

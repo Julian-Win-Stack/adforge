@@ -194,17 +194,24 @@ class Product(models.Model):
     longest_side_mm = models.FloatField(
         null=True,
         blank=True,
-        help_text="The main part's longest side in millimetres, as the look line's writer read it "
-        "from the page or the photos; empty when neither says (jobs.tiny_product).",
+        help_text="The main part's longest side in millimetres, empty when no size was read "
+        "(jobs.product_look).",
     )
     longest_side_from = models.CharField(
         max_length=10,
         blank=True,
         default="",
         db_default="",
-        help_text="Where the longest side came from: photos when it was read from the shop's own "
-        "photos of the product worn or held (jobs.body_measure.size_from_photos); blank when the "
-        "look line's writer gave it or there is none.",
+        help_text="Where the longest side came from: listing for a stated measurement, photos "
+        "for a measurement from the product worn or held, or blank when the look line's writer "
+        "gave it or there is none.",
+    )
+    longest_side_range_mm = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Smallest and largest dimension in millimetres from buyer-picked sizes in "
+        "the listing, or an empty list. This range is not the product's size.",
     )
     longest_side_photos = models.JSONField(
         default=list,
@@ -614,6 +621,7 @@ class ProductPhoto(models.Model):
         help_text="yes when it shows the product alone on a plain background, else no.",
     )
     person = models.CharField(max_length=10, blank=True, default="")
+    states_measurement = models.BooleanField(default=False, db_default=False)
     # Text, not a capped field: a model's answer has no length limit, and a value too long
     # for its column would stop the page read at this photo on every try.
     colour = models.TextField(
@@ -755,6 +763,7 @@ class LibraryItem(models.Model):
         max_length=3, help_text="yes: the product alone on a plain background; else no."
     )
     person = models.CharField(max_length=10, blank=True, default="")
+    states_measurement = models.BooleanField(default=False, db_default=False)
     colour = models.TextField(
         help_text="The product's colour, one word (two joined by a hyphen), as the picker's."
     )
