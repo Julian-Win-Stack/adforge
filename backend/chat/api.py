@@ -529,7 +529,7 @@ def sessions(request: Request) -> Response:
     user = signed_in(request)
     listed = sessions_visible_to(user).select_related("owner")
     if user.is_staff:
-        listed = listed.select_related("staff_note")
+        listed = listed.select_related("staff_note").prefetch_related("staff_note__statuses")
     visible = list(listed)
     context = {
         "request": request,
@@ -538,11 +538,11 @@ def sessions(request: Request) -> Response:
     }
     rows = SessionSerializer(visible, many=True, context=context).data
     if user.is_staff:
-        # Staff's status on the chat (#1749), by its StaffStatus id: never sent to an account
-        # that is not staff.
+        # Staff's statuses on the chat (#1749), by StaffStatus id in the menu's order: never
+        # sent to an account that is not staff.
         for row, session in zip(rows, visible, strict=True):
             note = getattr(session, "staff_note", None)
-            row["staff_status"] = note.status_id if note else None
+            row["staff_statuses"] = [one.pk for one in note.ordered_statuses()] if note else []
         # How many ads staff can copy share links of from the row (#1755).
         files = newest_ad_files(visible)
         for row, session in zip(rows, visible, strict=True):

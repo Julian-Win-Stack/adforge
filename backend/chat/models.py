@@ -759,15 +759,14 @@ class StaffStatus(models.Model):
 
 
 class StaffNote(models.Model):
-    """A staff account's private text on one session, for faults to fix later (#1749), and a
-    status set by hand. Shop owners and the Producer never see either: it is not a
-    message, and only staff answers carry it. A blank text means no note."""
+    """A staff account's private text on one session, for faults to fix later (#1749), and
+    the statuses set on it by hand, any number of them. Shop owners and the Producer never
+    see either: it is not a message, and only staff answers carry it. A blank text means no
+    note."""
 
     session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="staff_note")
     text = models.TextField(blank=True)
-    status = models.ForeignKey(
-        StaffStatus, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
-    )
+    statuses = models.ManyToManyField(StaffStatus, blank=True, related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -775,6 +774,10 @@ class StaffNote(models.Model):
 
     def __str__(self) -> str:
         return f"Staff note on {self.session}"
+
+    def ordered_statuses(self) -> list[StaffStatus]:
+        """The statuses in the menu's order (StaffStatus.Meta.ordering, prefetched ones too)."""
+        return list(self.statuses.all())
 
 
 class DevNote(models.Model):

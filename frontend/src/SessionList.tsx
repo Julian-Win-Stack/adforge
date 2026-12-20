@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -350,7 +351,8 @@ export function SessionList({
     const confirming = removing?.kind === "session" && removing.id === session.id;
     const menuOpen = menu?.for === session.id;
     const theirs = Boolean(session.owner_email);
-    const staffStatus = staffStatuses.find((one) => one.id === session.staff_status);
+    const picked = session.staff_statuses ?? [];
+    const chips = staffStatuses.filter((one) => picked.includes(one.id));
     return (
       <li
         key={session.id}
@@ -392,12 +394,12 @@ export function SessionList({
               }}
             >
               <span className="session-name">{sessionTitle(session)}</span>
-              {staffStatus && (
-                <>
+              {chips.map((one) => (
+                <Fragment key={one.id}>
                   {" "}
-                  <StatusChip status={staffStatus} />
-                </>
-              )}
+                  <StatusChip status={one} />
+                </Fragment>
+              ))}
               {/* The space keeps the words apart in the row's name; flex layout hides it. */}
               {session.waiting && (
                 <>

@@ -357,8 +357,9 @@ export type Session = {
   /** The longest video the app watches and the safety stop on a video's bytes, the same for
    * every chat; older servers send none. */
   video_limits?: { most_seconds: number; most_bytes: number };
-  /** The id of staff's status on the chat (#1749), set by hand; only staff lists carry it. */
-  staff_status?: number | null;
+  /** The ids of staff's statuses on the chat (#1749), set by hand, in the menu's order; only
+   * staff lists carry them. */
+  staff_statuses?: number[];
   /** For staff, how many of the chat's ads have a finished video to copy a share link of
    * (#1755); only staff lists carry it. */
   copyable_ads?: number;
@@ -1754,18 +1755,18 @@ export async function getIdeasWait(sessionId: string): Promise<IdeasWait | null>
 
 /** A staff account's private note on one chat (#1749): blank, with no time, when it has none.
  * Only staff may read or write it; the shop owner and the agent never see it. */
-export type StaffNote = { text: string; status: number | null; updated_at: string | null };
+export type StaffNote = { text: string; statuses: number[]; updated_at: string | null };
 
 export async function getStaffNote(sessionId: string): Promise<StaffNote> {
   return readJson<StaffNote>(await apiFetch(`/api/sessions/${sessionId}/notes/`));
 }
 
-/** Saves the note's text, its status (by id; null clears it) or both; what is left out stays
- * as it was.
+/** Saves the note's text, its statuses (by id; the list sent replaces the chat's, and an
+ * empty one clears them) or both; what is left out stays as it was.
  * `keepalive` lets the save finish while the page closes. */
 export async function saveStaffNote(
   sessionId: string,
-  changes: { text?: string; status?: number | null },
+  changes: { text?: string; statuses?: number[] },
   { keepalive = false } = {},
 ): Promise<StaffNote> {
   return readJson<StaffNote>(

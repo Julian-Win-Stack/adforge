@@ -28,7 +28,7 @@ import {
   type ShopOffer,
   type StaffStatus,
 } from "./api";
-import type { StatusesChange } from "./StaffNotes";
+import { NO_STATUSES, type StatusesChange } from "./StaffNotes";
 import { goTo } from "./goTo";
 import { keepSavedVideosFor } from "./savedVideos";
 
@@ -355,7 +355,11 @@ function Workspace({
     setStaffStatuses(update);
     if (removed === undefined) return;
     setSessions((all) =>
-      all.map((one) => (one.staff_status === removed ? { ...one, staff_status: null } : one)),
+      all.map((one) =>
+        one.staff_statuses?.includes(removed)
+          ? { ...one, staff_statuses: one.staff_statuses.filter((id) => id !== removed) }
+          : one,
+      ),
     );
   }
 
@@ -370,7 +374,8 @@ function Workspace({
               ? one
               : {
                   ...session,
-                  staff_status: "staff_status" in session ? session.staff_status : one.staff_status,
+                  staff_statuses:
+                    "staff_statuses" in session ? session.staff_statuses : one.staff_statuses,
                   copyable_ads: "copyable_ads" in session ? session.copyable_ads : one.copyable_ads,
                 },
           )
@@ -600,12 +605,12 @@ function Workspace({
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
         staff={account.is_staff}
-        fixStatus={open?.staff_status ?? null}
+        fixStatuses={open?.staff_statuses ?? NO_STATUSES}
         staffStatuses={staffStatuses}
-        onFixStatusChanged={(id, status) => {
+        onFixStatusesChanged={(id, picked) => {
           setSessions((all) =>
             all.map((session) =>
-              session.id === id ? { ...session, staff_status: status } : session,
+              session.id === id ? { ...session, staff_statuses: picked } : session,
             ),
           );
         }}

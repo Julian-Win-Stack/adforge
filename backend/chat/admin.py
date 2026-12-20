@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db.models import QuerySet
 from django.http import HttpRequest
 
 from .models import Attachment, Message, Session, StaffNote
@@ -43,11 +44,18 @@ class MessageAdmin(admin.ModelAdmin[Message]):
 class StaffNoteAdmin(admin.ModelAdmin[StaffNote]):
     """Read-only: staff write notes in the app."""
 
-    list_display = ["session", "status", "updated_at", "updated_by"]
-    list_filter = ["status"]
-    list_select_related = ["session", "status", "updated_by"]
+    list_display = ["session", "status_names", "updated_at", "updated_by"]
+    list_filter = ["statuses"]
+    list_select_related = ["session", "updated_by"]
     search_fields = ["text"]
-    readonly_fields = ["session", "text", "status", "updated_at", "updated_by"]
+    readonly_fields = ["session", "text", "statuses", "updated_at", "updated_by"]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[StaffNote]:
+        return super().get_queryset(request).prefetch_related("statuses")
+
+    @admin.display(description="Statuses")
+    def status_names(self, note: StaffNote) -> str:
+        return ", ".join(one.name for one in note.ordered_statuses())
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
