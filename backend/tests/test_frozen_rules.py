@@ -534,6 +534,18 @@ def test_the_small_product_zoom_matches_the_agreed_text() -> None:
     )
 
 
+def test_the_rough_size_and_text_guess_use_the_agreed_words() -> None:
+    from jobs import rough_product_size, tiny_product
+
+    assert rough_product_size.GUESS_INSTRUCTIONS == (
+        "Estimate the main part's longest side in mm, one number."
+    )
+    assert tiny_product.FROM_BESIDE_WORDS == (
+        "at its longest, measured roughly against a person or a thing beside the product in "
+        "the shop's photos (the page gives no size)."
+    )
+
+
 def test_the_person_measure_reads_worn_bands_and_boxes_only_the_product() -> None:
     from jobs import body_measure
 

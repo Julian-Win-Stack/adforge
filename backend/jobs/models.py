@@ -203,8 +203,8 @@ class Product(models.Model):
         default="",
         db_default="",
         help_text="Where the longest side came from: listing for a stated measurement, photos "
-        "for a measurement from the product worn or held, or blank when the look line's writer "
-        "gave it or there is none.",
+        "for a measurement from the product worn or held, beside for a rough measurement against "
+        "a person or thing beside the product, or blank for a size from the page or no size.",
     )
     longest_side_range_mm = models.JSONField(
         default=list,
@@ -212,6 +212,11 @@ class Product(models.Model):
         blank=True,
         help_text="Smallest and largest dimension in millimetres from buyer-picked sizes in "
         "the listing, or an empty list. This range is not the product's size.",
+    )
+    longest_side_guess_mm = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="A text-only guess for the Ideas card. Pictures never use it for size.",
     )
     longest_side_status = models.CharField(
         max_length=7,

@@ -110,6 +110,9 @@ def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_mode
               pick_measuring_photo (generation)
               write_product_look (generation)
               read_listing_size (generation)
+              measure_product_beside (generation)
+              measure_product_beside (generation)
+              guess_product_size (generation)
           producer turn (agent)
             produce (generation)"""
     )
@@ -723,6 +726,8 @@ def test_a_turn_answered_from_its_record_shows_as_such_with_no_cost(
         "pick_measuring_photo",
         "write_product_look",
         "read_listing_size",
+        "measure_product_beside",
+        "guess_product_size",
     )
     answered, checked_after, copied_after, *noted, paid = [
         call

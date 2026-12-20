@@ -29,6 +29,7 @@ from jobs import (
     real_pictures,
     scene_references,
     step_lines,
+    tiny_product,
 )
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PACKAGING_FACT
@@ -288,7 +289,10 @@ class UseShopPhoto(AdTool, PhotoFit):
                     return Refused(new_place_photo.NO_PLACE.format(number=self.library_item))
                 mm = self.true_size(scene.job)
                 if mm is not None and self.frame_shows_cm is None:
-                    return Refused(new_place_photo.FRAME_CM_BLANK.format(mm=mm))
+                    guidance = new_place_photo.FRAME_CM_BLANK.format(mm=mm)
+                    if note := tiny_product.rough_note(scene.job):
+                        guidance += f" {note}"
+                    return Refused(guidance)
                 laid = self.laid(original, scene.job)
                 changes = [self.ignored_note(original), *(laid.changed if laid else ())]
             elif self.fit_used(original) is None:
