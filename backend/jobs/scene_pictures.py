@@ -5,7 +5,7 @@ from typing import Literal
 from django.db.models import Q
 
 from . import cut_and_send, library_items
-from .library import PagePhoto
+from .library import CustomerPhoto, PagePhoto
 from .models import (
     HISTORICAL_SCENE_WORK,
     PICTURE_PLAN_CHOICES,
@@ -96,14 +96,19 @@ def mismatch(picture: ProducedItem, scene: Scene) -> str:
 
         if drawn_from not in place_inputs_now(scene):
             return "the place picture it was drawn from changed"
-    entries = library_items.originals(scene.job)
+    entries = library_items.drawing_photos(scene.job)
     originals = {item.number: item.file for item in entries}
-    page_photos = dict(
-        scene.job.product.photos.filter(from_customer=False).values_list("position", "file")
-    )
+    page_photos = {
+        (customer, position): file
+        for customer, position, file in scene.job.product.photos.values_list(
+            "from_customer", "position", "file"
+        )
+    }
     for item in entries:
-        if isinstance(item.source, PagePhoto) and page_photos.get(item.source.photo) != item.file:
-            originals.pop(item.number, None)
+        if isinstance(item.source, (CustomerPhoto, PagePhoto)):
+            key = isinstance(item.source, CustomerPhoto), item.source.photo
+            if page_photos.get(key) != item.file:
+                originals.pop(item.number, None)
     if not _photos_match(picture, originals):
         return "a library photo it was made from changed or is no longer in the library"
     return ""

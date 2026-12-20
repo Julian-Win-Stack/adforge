@@ -886,7 +886,7 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
     fake_model: FakeModel, steps: HeldSteps, api: APIClient, session_id: str
 ) -> None:
     job = Job.objects.get()
-    photo = customer_photo(job, side="inside", face=True)
+    photo = customer_photo(job, side="top", face=True)
     portrait = file_store.save("ad-presenter.png", MUG_FRONT)
     job.produced.create(kind=ProducedItem.Kind.PORTRAIT, file=portrait)
     Scene.objects.filter(number=1).update(saved_person_in_shot=True)
@@ -895,7 +895,7 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
     )
     fake_model.draws("swap_face", lambda _: MUG_SIDE)
     fake_model.respond("check_face_swap", {"features": "Different nose.", "verdict": "pass"})
-    facing = {"side": "inside", "second_side": "none"}
+    facing = {"side": "top", "second_side": "none"}
     fake_model.respond("shot_side_after_draw", facing, facing)
 
     start_shots(shots(shots=[shot(1, photo_this_way=photo.number)])[1])
