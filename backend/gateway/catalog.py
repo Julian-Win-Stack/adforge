@@ -12,6 +12,7 @@ PRODUCER_MODELS = (PRODUCER_MODEL, "gpt-6.3-astra")
 CLAUDE_MAX_OUTPUT_TOKENS = 64_000
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
+PHOTO_LABEL_MODEL = "gpt-6.2-sol"
 
 MODEL_FOR_PURPOSE: dict[str, str] = {
     "eval_judge_P1": "gpt-6.2-sol",
@@ -48,7 +49,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "note_face": "gpt-6.2-sol",
     # A photo the picker never saw gets the picker's fixed fields from the same model, as the
     # picker gives them for the photos it picks (spec #210 point 1).
-    "label_photo": "gpt-6.2-sol",
+    "label_photo": PHOTO_LABEL_MODEL,
+    "screen_customer_photo": PHOTO_LABEL_MODEL,
     "label_photo_person": "gpt-6.2-sol",
     "cut_graphic": "gpt-6.2-sol",
     # The look line (jobs.product_look): the measuring photo and its box, then the writer, on
