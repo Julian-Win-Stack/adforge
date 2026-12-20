@@ -8,6 +8,7 @@ answer reaches write_plan's owner_size_mm box and is kept as the product's real 
 Off with OWNER_SIZE_ASK=0 (the fact is not told; a size written in the box is still kept)."""
 
 import os
+from uuid import UUID
 
 from django.db import transaction
 
@@ -64,7 +65,9 @@ def asked_size(product: Product) -> float | None:
 def card_can_ask(product: Product) -> bool:
     """Whether an Ideas card can still carry the question: the chat's latest card is not
     answered yet, or none was shown. Once the owner answered it, nothing is asked."""
-    latest = PlanCard.objects.filter(session_id=product.session_id).order_by("-created_at").first()
+    if (session_id := product.session_id) is None:
+        return True
+    latest = PlanCard.objects.filter(session_id=session_id).order_by("-created_at").first()
     return latest is None or latest.answered_at is None
 
 
@@ -75,7 +78,7 @@ def ask_fact(product: Product) -> str:
     return ASK_FACT.format(size=plain(size))
 
 
-def keep_owner_size(product_id: object, mm: float | None) -> bool:
+def keep_owner_size(product_id: UUID, mm: float | None) -> bool:
     """Keep a size the owner gave as the product's real size from `owner`. A blank or
     non-positive box keeps nothing. Whether it was kept."""
     if mm is None or mm <= 0:
