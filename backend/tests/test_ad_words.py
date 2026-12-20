@@ -385,7 +385,11 @@ def test_shipping_offers_do_not_count_as_the_product_price(
         "Check the price on the end card.",
         (
             "write_words_page",
-            {"end_card_line": "Made to last.", "ad": 1, "html": f"<p>{card_text}</p>"},
+            {
+                "end_card_line": "Made to last.",
+                "ad": 1,
+                "html": f'<p data-start="end-card:start">{card_text}</p>',
+            },
         ),
         "The page is ready.",
     )

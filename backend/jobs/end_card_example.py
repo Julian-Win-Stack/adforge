@@ -413,21 +413,21 @@ def working_card(job: Job) -> str:
 
 
 def without_typed_card(html: str) -> tuple[str, bool]:
-    """Leave out every part of the page that starts on the end card or lasts to its end: the
-    app draws the card. Words that end as the card starts stay."""
+    """Leave out every part of the page that starts on the end card, and end anything that
+    lasts to the card's end as the card starts, keeping its words over the scenes: the app
+    draws the card."""
     soup = BeautifulSoup(html, "html.parser")
-    typed = [
-        tag
-        for tag in soup.find_all(True)
-        if str(tag.get("data-start", "")).strip().startswith("end-card:")
-        or str(tag.get("data-end", "")).strip().startswith("end-card:end")
-    ]
-    if not typed:
-        return html, False
-    for tag in typed:
-        if not tag.decomposed:
+    changed = False
+    for tag in soup.find_all(True):
+        if tag.decomposed:
+            continue
+        if str(tag.get("data-start", "")).strip().startswith("end-card:"):
             tag.decompose()
-    return str(soup), True
+            changed = True
+        elif str(tag.get("data-end", "")).strip().startswith("end-card:end"):
+            tag["data-end"] = "end-card:start"
+            changed = True
+    return (str(soup), True) if changed else (html, False)
 
 
 def with_app_card(words_html: str, card: AppCard) -> str:

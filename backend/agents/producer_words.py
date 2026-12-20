@@ -108,7 +108,9 @@ class WriteWordsPage(AdTool):
         if call.answer == "made" and call.result:
             return ToolResult(call.result, [Image(**picture) for picture in call.pictures])
         job = _a_planned_job(call, ad=self.ad)
-        by_app = ad_words.card_by_app(job)
+        # An ad whose page was written before the app placed its card keeps the card it
+        # types; a new page that types none gets the app's card, so the ad never ends blank.
+        by_app = ad_words.card_by_app(job) or not end_card_example.without_typed_card(self.html)[1]
         line = " ".join(self.end_card_line.split())
         if by_app and not line and not job.end_card_line:
             raise Refused(NO_FACT_LINE)

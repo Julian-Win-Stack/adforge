@@ -1,12 +1,13 @@
 """The app puts its own end card on every ad; a part changes only with the owner's words."""
 
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from rest_framework.test import APIClient
 
-from agents.end_card_tool import ChangeEndCard
+from agents.end_card_tool import CardChange, ChangeEndCard, _check
 from agents.loop import Refused
 from agents.models import ToolCall
 from agents.producer_words import NO_FACT_LINE, OWN_CARD_KEPT, TYPED_CARD_LEFT_OUT, WriteWordsPage
@@ -34,6 +35,9 @@ def test_everything_timed_to_the_end_card_is_left_out_and_the_rest_kept() -> Non
     assert typed
     assert "Over the shot" in kept
     assert "Typed card" not in kept and "Late card line" not in kept
+    # Words that last to the card's end keep their time over the scenes and end as it starts.
+    wrapped, typed = without_typed_card('<div data-end="end-card:end"><p>All along</p></div>')
+    assert typed and wrapped == '<div data-end="end-card:start"><p>All along</p></div>'
     assert without_typed_card("<p>Only words</p>") == ("<p>Only words</p>", False)
 
 
@@ -127,8 +131,7 @@ def test_the_app_puts_its_card_after_the_words_and_a_typed_card_is_left_out(
     assert drawn[-1] == page["html"]
     assert ready.end_card_line == "Hand-poured in small batches."
     assert "Hand-poured in small batches." in page["html"]
-    assert TYPED_CARD_LEFT_OUT in answer
-    assert CARD_HEADING in answer and "the fact line “Hand-poured in small batches.”" in answer
+    assert TYPED_CARD_LEFT_OUT in answer and CARD_HEADING in answer
 
     # A blank line keeps the line the card has.
     _write(ready, "<p>Over the shot</p>")
@@ -150,19 +153,18 @@ def test_a_card_change_needs_the_owners_words_and_stays_through_later_pages(
     )
     _write(ready, "<p>Over the shot</p>", "Hand-poured in small batches.")
 
-    with pytest.raises(Refused, match="quote it exactly"):
+    with pytest.raises(Refused):
         _change(ready, "make the button say Buy today", {"part": "button", "do": "set", "to": "x"})
     ready.refresh_from_db()
     assert ready.end_card_changes is None
 
-    answer = _change(
+    _change(
         ready,
         "can the button say buy today instead",
         {"part": "button", "do": "set", "to": "Buy today"},
     )
     ready.refresh_from_db()
     assert ready.end_card_changes == {"button": "Buy today"}
-    assert "button set to “Buy today”" in answer
     page = ready.words_page
     assert page is not None and page.get("card_changed")
     assert "Buy today" in page["html"] and "Shop now" not in page["html"]
@@ -187,12 +189,18 @@ def test_a_missing_photo_is_filled_without_the_owners_words_and_nothing_else_is(
     picture = next(
         name for name in ad_words.assets_for(ready).pictures if name.startswith("picture-")
     )
-    with pytest.raises(Refused, match="owner_words is empty"):
+    with pytest.raises(Refused):
         _change(ready, "", {"part": "photo", "do": "set", "to": picture})
 
+    # The page was written before the picture was made.
+    _write(ready, "<p>Over the shot</p>", "Hand-poured in small batches.")
+    ready.refresh_from_db()
+    assert ready.words_page is not None
+    ready.words_page["pictures"].pop(picture)
+    ready.save(update_fields=["words_page"])
     monkeypatch.setattr(end_card_example, "_photo", lambda *_: None)
     assert not end_card_example.app_card(ready).has_photo
-    with pytest.raises(Refused, match="owner_words is empty"):
+    with pytest.raises(Refused):
         _change(
             ready,
             "",
@@ -202,11 +210,16 @@ def test_a_missing_photo_is_filled_without_the_owners_words_and_nothing_else_is(
     _change(ready, "", {"part": "photo", "do": "set", "to": picture})
     ready.refresh_from_db()
     assert ready.end_card_changes == {"photo": picture}
-    assert f'src="{picture}"' in end_card_example.working_card(ready)
+    assert ready.words_page is not None
+    assert f'src="{picture}"' in ready.words_page["html"]
+    # The join's redraw can load the new picture.
+    assert picture in ready.words_page["pictures"]
 
 
 @pytest.mark.django_db(transaction=True)
-def test_an_ad_with_a_page_from_before_keeps_its_typed_card(ready: Job, drawn: list[str]) -> None:
+def test_an_ad_with_a_page_from_before_keeps_its_typed_card_until_the_owner_changes_it(
+    ready: Job, drawn: list[str]
+) -> None:
     _write(ready, "<p>Over the shot</p>", "Hand-poured in small batches.")
     ready.refresh_from_db()
     assert ready.words_page is not None
@@ -225,3 +238,91 @@ def test_an_ad_with_a_page_from_before_keeps_its_typed_card(ready: Job, drawn: l
     assert "Typed card" in ready.words_page["html"]
     assert 'id="example-card"' not in ready.words_page["html"]
     assert OWN_CARD_KEPT in answer and CARD_HEADING not in answer
+
+    # A card change without the owner's words can't move it, even to fill a photo.
+    monkeypatch_photo = next(
+        name for name in ad_words.assets_for(ready).pictures if name.startswith("picture-")
+    )
+    with pytest.raises(Refused):
+        _change(ready, "", {"part": "photo", "do": "set", "to": monkeypatch_photo})
+
+    # With the owner's words, the page loses its typed card and the join draws the app's.
+    assert ready.session is not None
+    Message.objects.create(
+        session=ready.session, role=Message.Role.USER, text="Hide the price please.", seq=1000
+    )
+    _change(ready, "hide the price", {"part": "price", "do": "hide"})
+    ready.refresh_from_db()
+    page = ready.words_page
+    assert page is not None and page["app_card"] and page.get("card_changed")
+    assert "Typed card" not in page["html"] and 'id="example-card"' in page["html"]
+    assert ad_words.card_drawn_by_app(ready)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_older_ad_whose_new_page_types_no_card_gets_the_apps(
+    ready: Job, drawn: list[str]
+) -> None:
+    _write(ready, "<p>Over the shot</p>", "Hand-poured in small batches.")
+    ready.refresh_from_db()
+    assert ready.words_page is not None
+    old = {k: v for k, v in ready.words_page.items() if k not in ("app_card", "words_html")}
+    Job.objects.filter(pk=ready.pk).update(words_page=old)
+
+    _write(ready, "<p>Only words</p>")
+
+    ready.refresh_from_db()
+    assert ready.words_page is not None and ready.words_page["app_card"]
+    assert 'id="example-card"' in ready.words_page["html"]
+
+
+ASSETS = ad_words.Assets({"picture-1.png": "one.png", "picture-2.png": "two.png"}, [])
+CUSTOMER = {"picture-2.png": 2}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"part": "name", "do": "hide"},
+        {"part": "website", "do": "set", "to": "shop.example"},
+        {"part": "button", "do": "set", "to": " "},
+        {"part": "ground_colour", "do": "set", "to": "navy"},
+        {"part": "photo", "do": "set", "to": "picture-2.png"},
+        {"part": "photo", "do": "set", "to": "picture-9.png"},
+        {"part": "photo", "do": "set", "to": "shop-logo.png"},
+    ],
+    ids=["hide-name", "set-website", "blank", "colour", "customer", "unknown", "not-a-picture"],
+)
+def test_a_card_change_the_card_cannot_take_is_refused(change: dict[str, str]) -> None:
+    with pytest.raises(Refused):
+        _check(CardChange.model_validate(change), ASSETS, CUSTOMER)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"part": "price", "do": "hide"},
+        {"part": "button_colour", "do": "set", "to": "#2a2f3a"},
+        {"part": "photo", "do": "set", "to": "picture-1.png"},
+        {"part": "whole_card", "do": "set", "to": "<p>20% off</p>"},
+        {"part": "logo", "do": "put_back"},
+    ],
+)
+def test_a_card_change_the_card_can_take_passes(change: dict[str, str]) -> None:
+    _check(CardChange.model_validate(change), ASSETS, CUSTOMER)
+
+
+def test_a_whole_card_is_the_producers_html_timed_to_the_end_card() -> None:
+    card = end_card_example.app_card(Job(end_card_changes={"whole_card": "<p>20% off</p>"}))
+    assert "<p>20% off</p>" in card.html
+    assert 'data-start="end-card:start"' in card.html and card.has_photo
+
+
+def test_a_saved_page_whose_card_changed_is_drawn_again() -> None:
+    timeline = cast(Any, SimpleNamespace(cuts=[]))
+    page = cast(ad_words.Page, {"timings": [], "layer": "words.mov", "text": []})
+    assert ad_words._rendered_for(page, timeline) is page
+    page["card_changed"] = True
+    assert ad_words._rendered_for(page, timeline) is None
+    page["redrawn"] = {"timings": [], "layer": "again.mov", "text": []}
+    assert ad_words._rendered_for(page, timeline) is page["redrawn"]

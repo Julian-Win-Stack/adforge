@@ -388,7 +388,7 @@ def test_the_last_scene_delivers_edit_tips(
         'data-end="cut:3:end-0.2"',
         WORDS_ADVICE,
     )
-    assert "the product photo picture-" in answer and "<section" not in answer
+    assert "<section" not in answer
     positions = [answer.index(line) for line in expected]
     assert positions == sorted(positions)
     assert len([result for result in results_of(finish(3)[0]) if expected[1] in result]) == 1

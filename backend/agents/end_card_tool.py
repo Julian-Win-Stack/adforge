@@ -111,12 +111,25 @@ class ChangeEndCard(AdTool):
             card = end_card_example.app_card(current)
             fields = ["end_card_changes"]
             page = current.words_page
-            if page is not None and page.get("app_card") and "words_html" in page:
-                html, _ = words_page.without_named_pictures(
-                    end_card_example.with_app_card(page["words_html"], card), customer
+            if page is not None:
+                # A page from before the app placed its card loses the card it typed, so the
+                # next join draws the app's card with this change.
+                words_html = (
+                    page["words_html"]
+                    if page.get("app_card") and "words_html" in page
+                    else end_card_example.without_typed_card(page["html"])[0]
                 )
+                html, _ = words_page.without_named_pictures(
+                    end_card_example.with_app_card(words_html, card), customer
+                )
+                newest = ad_words.assets_for(current)
                 updated = page.copy()
                 updated["html"] = html
+                updated["words_html"] = words_html
+                updated["app_card"] = True
+                # A picture made after the page was written, such as a new card photo.
+                updated["pictures"] = newest.pictures
+                updated["brand_colours"] = newest.colours
                 updated["card_changed"] = True
                 updated.pop("redrawn", None)
                 current.words_page = updated
@@ -133,8 +146,8 @@ class ChangeEndCard(AdTool):
         done = "; ".join(_described(change) for change in self.changes)
         if moved:
             then = (
-                "From now on the app puts its end card on this ad. Write the words page again "
-                "with only the words over the scenes, then join."
+                "From now on the app puts its end card on this ad, in place of the card the "
+                "words page typed; the next join draws it."
             )
         elif page is not None:
             then = (
@@ -175,8 +188,10 @@ def _check(change: CardChange, assets: ad_words.Assets, customer: dict[str, int]
 
 
 def _fills_a_missing_photo(job: Job, changes: list[CardChange]) -> bool:
-    return all(change.part == PHOTO and change.do == "set" for change in changes) and (
-        not end_card_example.app_card(job).has_photo
+    return (
+        ad_words.card_by_app(job)
+        and all(change.part == PHOTO and change.do == "set" for change in changes)
+        and not end_card_example.app_card(job).has_photo
     )
 
 
