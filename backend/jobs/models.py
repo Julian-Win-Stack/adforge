@@ -213,6 +213,13 @@ class Product(models.Model):
         help_text="Smallest and largest dimension in millimetres from buyer-picked sizes in "
         "the listing, or an empty list. This range is not the product's size.",
     )
+    longest_side_status = models.CharField(
+        max_length=7,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Pending or done for the size read. Blank before it starts and on older looks.",
+    )
     longest_side_photos = models.JSONField(
         default=list,
         db_default=[],

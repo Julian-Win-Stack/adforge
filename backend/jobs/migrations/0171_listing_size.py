@@ -30,6 +30,18 @@ class Migration(migrations.Migration):
             name="states_measurement",
             field=models.BooleanField(db_default=False, default=False),
         ),
+        migrations.AddField(
+            model_name="product",
+            name="longest_side_status",
+            field=models.CharField(
+                blank=True,
+                db_default="",
+                default="",
+                help_text="Pending or done for the size read. Blank before it starts and on "
+                "older looks.",
+                max_length=7,
+            ),
+        ),
         migrations.AlterField(
             model_name="product",
             name="longest_side_from",
