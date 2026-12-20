@@ -776,8 +776,8 @@ class StaffNote(models.Model):
         return f"Staff note on {self.session}"
 
     def ordered_statuses(self) -> list[StaffStatus]:
-        """The statuses in the menu's order, sorted here so prefetched ones cost no query."""
-        return sorted(self.statuses.all(), key=lambda one: (one.position, one.pk))
+        """The statuses in the menu's order (StaffStatus.Meta.ordering, prefetched ones too)."""
+        return list(self.statuses.all())
 
 
 class DevNote(models.Model):

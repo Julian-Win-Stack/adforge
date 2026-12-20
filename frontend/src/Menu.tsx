@@ -193,14 +193,14 @@ export function Menu({
           if (choice.kind !== "check") onClose();
           choice.onPick();
         };
-        const ticked = choice.kind === "radio" || choice.kind === "check" ? choice.checked : false;
+        const tickable = choice.kind === "radio" || choice.kind === "check" ? choice : null;
         return (
           <button
             key={i}
             type="button"
             tabIndex={-1}
             className={`menu-item${choice.kind === "item" && choice.danger ? " danger" : ""}`}
-            data-tone={choice.kind === "radio" || choice.kind === "check" ? choice.tone : undefined}
+            data-tone={tickable?.tone}
             {...(choice.kind === "radio"
               ? { role: "menuitemradio", "aria-checked": choice.checked }
               : choice.kind === "check"
@@ -210,7 +210,7 @@ export function Menu({
           >
             {choice.icon && <span className="menu-icon">{choice.icon}</span>}
             <span className="menu-label">{choice.label}</span>
-            {ticked && (
+            {tickable?.checked && (
               <span className="menu-check" aria-hidden>
                 ✓
               </span>

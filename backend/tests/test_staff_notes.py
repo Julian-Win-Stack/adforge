@@ -308,15 +308,15 @@ def test_statuses_alone_keep_the_text_and_text_alone_keeps_the_statuses() -> Non
     assert client.get(url).json()["statuses"] == both
 
 
-def test_a_status_that_does_not_exist_is_refused() -> None:
+def test_a_status_that_was_removed_is_dropped_and_the_rest_saved() -> None:
     one = chat()
+    fixing = named("Fixing").pk
 
     answer = signed_in_client(staff()).put(
-        f"/api/sessions/{one.pk}/notes/", {"statuses": [999_999]}, format="json"
+        f"/api/sessions/{one.pk}/notes/", {"statuses": [999_999, fixing]}, format="json"
     )
 
-    assert answer.status_code == 400
-    assert not StaffNote.objects.exists()
+    assert (answer.status_code, answer.json()["statuses"]) == (200, [fixing])
 
 
 def test_the_notes_list_names_a_chats_statuses() -> None:

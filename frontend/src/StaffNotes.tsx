@@ -324,7 +324,7 @@ export function FixStatusPill({
         data-tone={shown.length === 1 ? shown[0].tone : undefined}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
-        title={failed ? "Couldn't save the status" : "Status (only admins see this)"}
+        title={failed ? "Couldn't save the status" : "Statuses (only admins see these)"}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
       >
         {shown.length === 0 && "Set status"}

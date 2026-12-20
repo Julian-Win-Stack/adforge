@@ -35,9 +35,9 @@ class NoteSerializer(serializers.Serializer[None]):
         max_length=MOST_NOTE_CHARACTERS,
         validators=[ProhibitNullCharactersValidator(), ProhibitSurrogateCharactersValidator()],
     )
-    statuses = serializers.PrimaryKeyRelatedField(
-        queryset=StaffStatus.objects.all(), many=True, required=False
-    )
+    # Ids, not checked one by one: an id another staff page just removed is dropped, so a
+    # page that still shows it can keep saving.
+    statuses = serializers.ListField(child=serializers.IntegerField(), required=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if not attrs:
@@ -73,7 +73,7 @@ def session_note(request: Request, session_id: str) -> Response:
             session=session, defaults={**changes, "updated_by": signed_in(request)}
         )
         if statuses is not None:
-            note.statuses.set(statuses)
+            note.statuses.set(StaffStatus.objects.filter(pk__in=statuses))
     return Response(_shown(note))
 
 
