@@ -14,18 +14,21 @@ from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
-from jobs import real_pictures
+from jobs import product_look, real_pictures
 from jobs.models import Job, Scene
 from jobs.picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT, split_picture_answer
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
     LABELLED,
+    LOOK_WRITTEN,
     NO_CHOICES,
     READABLE,
     ScriptedProducer,
+    handoffs,
     paid_for,
     results_of,
+    told_text,
 )
 from .test_one_agent_scene_pictures import draw
 from .test_people_picture_rules import people_scenes_in
@@ -505,6 +508,9 @@ def test_an_unknown_option_cannot_override_the_owners_choice(
     kept: str,
     usable: list[int],
 ) -> None:
+    fake_model.answer_unscripted(
+        product_look.PURPOSE, lambda _: {**LOOK_WRITTEN, "longest_side_mm": 110}
+    )
     _read_with_options(
         producer,
         labelled_page,
@@ -512,6 +518,8 @@ def test_an_unknown_option_cannot_override_the_owners_choice(
         turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Page read."})]),
     )
     card = _the_card(api, producer.session_id)
+    assert Job.objects.get().product.longest_side_mm == 110
+    assert "No real size was found" not in told_text(handoffs("produce")[-1])
     drawn = {**MIXED_SCENES[2], "on_screen": "product", "starts_from": "drawn"}
     bad = plan(
         scenes=[{**drawn, "start_photo": 2}, {**drawn, "start_photo": 90}],

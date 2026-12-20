@@ -33,6 +33,7 @@ TINY_LINE = (
 # worn or held (jobs.body_measure.size_from_photos), and the words the tiny line then says it with.
 FROM_PHOTOS = "photos"
 FROM_BESIDE = "beside"
+FROM_OWNER = "owner"
 AT_ITS_LONGEST = "at its longest."
 FROM_PHOTOS_WORDS = (
     "at its longest, read from the shop's own photos of it worn (the page gives no size)."
@@ -46,6 +47,7 @@ BESIDE_SOURCE = (
 FROM_BESIDE_WORDS = f"at its longest, {BESIDE_SOURCE}."
 ROUGH_SIZE_LINE = f"Size in the picture: this product is about {{mm}} mm {FROM_BESIDE_WORDS}"
 ROUGH_SIZE_NOTE = f"The product's size was {BESIDE_SOURCE}."
+OWNER_SIZE_LINE = "Size in the picture: the owner gave {mm} mm as the product's longest side."
 
 
 def is_tiny(product: Product) -> bool:
@@ -74,11 +76,13 @@ def tiny_line(product: Product) -> str:
 
 
 def size_line(product: Product) -> str:
-    """The line about a tiny product, or the rough size of a larger product."""
+    """The line about a tiny product, a rough measurement or a size the owner gave."""
     if line := tiny_line(product):
         return line
     if product.longest_side_from == FROM_BESIDE and product.longest_side_mm is not None:
         return ROUGH_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
+    if product.longest_side_from == FROM_OWNER and product.longest_side_mm is not None:
+        return OWNER_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
     return ""
 
 

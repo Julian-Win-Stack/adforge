@@ -204,7 +204,8 @@ class Product(models.Model):
         db_default="",
         help_text="Where the longest side came from: listing for a stated measurement, photos "
         "for a measurement from the product worn or held, beside for a rough measurement against "
-        "a person or thing beside the product, or blank for a size from the page or no size.",
+        "a person or thing beside the product, owner for a size the owner gave, or blank for a "
+        "size from the page or no size.",
     )
     longest_side_range_mm = models.JSONField(
         default=list,

@@ -28,7 +28,7 @@ from django.utils import timezone
 from chat.models import Session
 from gateway.models import ModelCall
 from gateway.types import Happened, Said, StepFinished, ToolUse
-from jobs import ad_words, library_items, product_card, product_options
+from jobs import ad_words, library_items, product_card, product_look, product_options, tiny_product
 from jobs.models import Job, Product
 
 from . import dropped_ads, free_ads, gift_season
@@ -41,6 +41,13 @@ REPLACES = "This replaces what you were told of it before:"
 SCREEN_CHANGED = (
     "Library pictures on screen, changed since the list you were given (picture-N is library "
     "item N; every other picture stays as that list said):"
+)
+
+IDEAS_SIZE_FACT = (
+    "No real size was found for this product on the page, in the listing or in the photos. "
+    "The app's guess is about {size} at its longest, rough. Ask the owner on this card, as "
+    "one question with the guess as your pick. Leave the question out for a soft product that "
+    "takes its size from the body wearing it, such as clothing."
 )
 
 
@@ -242,7 +249,31 @@ def facts_now(session: Session, read_up_to: int) -> list[Fact]:
             "The gift season is over: the gift-idea note no longer applies.",
         ),
     ]
+    if product is not None:
+        found.append(Fact("ideas_size", _ideas_size(product), ""))
     return found
+
+
+def _ideas_size(product: Product) -> str:
+    """Give the card's suggested size from a completed read without waiting for one."""
+    if product.longest_side_status == product_look.SIZE_PENDING:
+        return ""
+    if product.longest_side_from == tiny_product.FROM_OWNER:
+        return ""
+    mm = product.longest_side_mm
+    if mm is not None and product.longest_side_from != tiny_product.FROM_BESIDE:
+        return ""
+    if mm is None:
+        mm = product.longest_side_guess_mm
+    if mm is None:
+        return ""
+    if mm >= 1000:
+        size = f"{mm / 1000:g} m"
+    elif mm >= 100:
+        size = f"{mm / 10:g} cm"
+    else:
+        size = f"{mm:g} mm"
+    return IDEAS_SIZE_FACT.format(size=size)
 
 
 def _product_facts(product: Product) -> list[Fact]:
