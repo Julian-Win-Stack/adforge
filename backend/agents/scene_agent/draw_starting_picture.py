@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Max
 from pydantic import BaseModel, Field
@@ -39,7 +40,14 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame
+from . import (
+    lifecycle,
+    page_views,
+    product_logo,
+    product_redraw,
+    small_in_frame,
+    zoom_after_draw,
+)
 from .photos import REPLACEMENT_PHOTO, SelectedPhoto, edit_photos, evidence_photos, one_photo
 from .picture_check import check, told
 
@@ -412,6 +420,23 @@ def draw_starting_picture(
             )
         raise Refused(refusal) from None
 
+    # PROTOTYPE #1938: an edit redraws the whole picture, the product too; a small product of a
+    # one-photo shot is redrawn from that photo again, as right after the draw.
+    zoom_record = None
+    if (
+        settings.ZOOM_SMALL_AFTER_EDIT
+        and editing is not None
+        and shot is not None
+        and replacement is None
+        and editing.kind == ProducedItem.Kind.STARTING_PICTURE
+    ):
+        from . import real_product_again as _real
+
+        if not _real.holds_real(editing):
+            zoomed = zoom_after_draw.redraw(scene.job, key, shot.source.file, scene=scene.number)
+            key = zoomed.file
+            zoom_record = zoomed.record
+
     def checked(picture: str) -> dict[str, Any]:
         return check(
             scene.job,
@@ -427,6 +452,8 @@ def draw_starting_picture(
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
     if replacement is not None:
         kept_form = {**kept_form, "start_from": replacement.library_number, REPLACEMENT_PHOTO: True}
+    if zoom_record is not None:
+        kept_form = {**kept_form, "small_zoom": zoom_record}
     # Imported here: real_product_again imports new_place_photo, which imports this module.
     from . import real_product_again
 

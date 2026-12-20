@@ -232,6 +232,10 @@ POSE_FIT_BEFORE_PASTE = os.environ.get("POSE_FIT_BEFORE_PASTE", "1").strip() != 
 
 # One optional zoom of a small product after drawing from its real photo (#1896).
 ZOOM_SMALL_AFTER_DRAW = os.environ.get("ZOOM_SMALL_AFTER_DRAW", "1").strip() != "0"
+# PROTOTYPE #1933 lane C: the same small-product redraw after an edit (#1938) and after a
+# draw-around that lost the laid photo (#1939). Both also need ZOOM_SMALL_AFTER_DRAW on.
+ZOOM_SMALL_AFTER_EDIT = os.environ.get("ZOOM_SMALL_AFTER_EDIT", "1").strip() != "0"
+ZOOM_SMALL_AFTER_DRAW_AROUND = os.environ.get("ZOOM_SMALL_AFTER_DRAW_AROUND", "1").strip() != "0"
 
 # A real product pasted into a drawn picture is relit once to the picture's light by a picture
 # model at fal (jobs/paste_relight.py, spec #1640 part 6). On unless RELIGHT=0; with it off, or

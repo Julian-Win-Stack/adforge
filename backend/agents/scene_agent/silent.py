@@ -8,6 +8,7 @@ from functools import partial
 from typing import Literal
 
 import PIL.Image
+from django.conf import settings
 from pydantic import BaseModel, Field
 
 from adforge import file_store
@@ -41,7 +42,7 @@ from jobs.drawn_size import product_mm
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.tiny_product import VIDEO_FACT
 
-from . import new_place_photo, small_in_frame
+from . import new_place_photo, small_in_frame, zoom_after_draw
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
@@ -705,9 +706,19 @@ class PhotoFit(BaseModel):
         shot = photo_polish.for_step(step, picture, original)
         if shot.note:
             changes.append(shot.note)
+        # PROTOTYPE #1939: the laid photo did not stay, so the product is the model's copy;
+        # a small one is redrawn from the photo the check is shown.
+        kept_file = shot.file
+        zoom_record = None
+        if settings.ZOOM_SMALL_AFTER_DRAW_AROUND and (
+            placement is None or not placement.stayed_in_place
+        ):
+            zoomed = zoom_after_draw.redraw(job, shot.file, caption_photo, scene=scene.number)
+            kept_file = zoomed.file
+            zoom_record = zoomed.record
         ruling = check(
             job,
-            shot.file,
+            kept_file,
             photos,
             scene_step=step,
             colour=colour,
@@ -716,7 +727,7 @@ class PhotoFit(BaseModel):
         )
         return keep_picture(
             call,
-            shot.file,
+            kept_file,
             prompt=prompt,
             ruling=ruling,
             photos=photos,
@@ -732,6 +743,7 @@ class PhotoFit(BaseModel):
                 **({"by_default": True} if default_changes else {}),
                 **details,
                 **(shot.form or {}),
+                **({"small_zoom": zoom_record} if zoom_record is not None else {}),
             },
             previous_picture=current_picture(call),
             window=window,
