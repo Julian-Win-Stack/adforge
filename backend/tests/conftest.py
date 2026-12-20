@@ -872,6 +872,10 @@ def fake_model(
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
     fake.answer_unscripted("mark_product_edges", lambda _: {"edges_cut": [], "whole_product": True})
     fake.answer_unscripted(
+        "count_shot_source_product",
+        lambda _: {"box": {"left": 0, "top": 0, "right": 1, "bottom": 1}, "worn": True},
+    )
+    fake.answer_unscripted(
         "shot_side_check",
         lambda _: {
             "photo_shows": "the front",
@@ -881,6 +885,9 @@ def fake_model(
             "what_hidden": "",
             "why": "The shot uses the side shown.",
         },
+    )
+    fake.answer_unscripted(
+        "shot_side_after_draw", lambda _: {"side": "none", "second_side": "none"}
     )
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
     fake.answer_unscripted("cut_graphic", lambda _: {"photos": []})

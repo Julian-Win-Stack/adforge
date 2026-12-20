@@ -3,23 +3,25 @@ Outside services are faked."""
 
 from collections.abc import Callable
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
 from django.db.models import F
 from django.utils import timezone
+from PIL import Image
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import one_agent_scenes, product_shots, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
-from agents.one_agent_pictures import UseShopPhoto
+from agents.one_agent_pictures import EditScenePicture, UseShopPhoto
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
-from agents.scene_agent import page_views
+from agents.scene_agent import page_views, shot_photo
 from agents.scene_agent.picture_check import check
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from bench.redo import redo as redo_on_bench
@@ -257,6 +259,122 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
     ]
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert form(starting_pictures()[1])["start_from"] == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("cut_source", [False, True])
+def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
+    fake_model: FakeModel, api: APIClient, session_id: str, cut_source: bool
+) -> None:
+    from django.db import connection
+
+    from agents.scene_agent.photos import one_photo
+
+    job = Job.objects.get()
+    photo = LibraryItem.objects.get(number=1).file
+    replacement = LibraryItem.objects.get(number=2).file
+    LibraryItem.objects.filter(number=2).update(words=FrameWords().model_dump(mode="json"))
+    fake_model.respond(product_edges.PURPOSE, {"edges_cut": [], "whole_product": True})
+    [candidate] = [item for item in real_pictures.real_pictures(job) if item.number == 2]
+    assert product_edges.mark(job, candidate).whole
+    if cut_source:
+        fake_model.respond(
+            "count_shot_source_product",
+            {"box": {"left": 0.25, "top": 0.25, "right": 0.5, "bottom": 0.5}, "worn": False},
+        )
+    fake_model.respond(
+        product_look.BOX_PURPOSE,
+        {"box": {"left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}},
+        {"box": {"left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}},
+    )
+
+    def facing(request: Any) -> dict[str, str]:
+        assert not connection.in_atomic_block
+        assert request.model == catalog.SCENE_PICTURE_VISION_MODEL
+        assert len(request.images) == 1
+        return {"side": "side", "second_side": "front"}
+
+    fake_model.answer_unscripted("shot_side_after_draw", facing)
+    fake_model.draws(product_shots.SHOT_PURPOSE, lambda _: picture(1152, 2048, (30, 50, 70)))
+    Scene.objects.filter(number=1).update(photo_this_way="1")
+    start_shots(shots(shots=[shot(1, on_product=HAND)])[1])
+    tasks.run_scene_step(SceneStep.objects.get().pk)
+
+    first, redraw = handoffs(product_shots.SHOT_PURPOSE)
+    [first_source] = first["pictures"]
+    assert (first_source != photo) is cut_source
+    assert redraw["pictures"] == [replacement]
+    assert redraw["prompt"] == first["prompt"]
+    [question] = ModelCall.objects.filter(purpose="shot_side_after_draw")
+    first_draw = ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE).first()
+    assert first_draw is not None and isinstance(first_draw.output, dict)
+    assert [image["key"] for image in question.images] == [first_draw.output["file"]]
+    made = starting_pictures()[1]
+    chosen = one_photo(made)
+    assert chosen is not None and chosen.source.file == replacement
+    assert form(made)["side_after_draw"]["second_side"] == "front"
+    assert form(made)["side_after_draw"]["kept"] is True
+    assert len(handoffs("count_shot_source_product")) == 1
+    assert form(made)["source_preparation"]["cut"] is cut_source
+    assert handoffs("zoom_small_product")[0]["pictures"][1:] == [replacement]
+    checked = ModelCall.objects.get(purpose="check_scene_picture")
+    assert [image["key"] for image in checked.images] == [made.file, replacement]
+    assert Scene.objects.get(number=1).photo_this_way == "2"
+    assert SceneAgentRun.objects.get().starting_pictures == 1
+    assert any(
+        "What only library photo 1 shows is guessed" in line and "Ways on:" in line
+        for line in sent_record(made)["code_changes"]
+    )
+    assert all("cut in close" not in line for line in sent_record(made)["code_changes"])
+    assert recorded(api, session_id, kind="shot_side_redrawn")
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+) -> None:
+    from agents.scene_agent.photos import one_photo
+
+    fake_model.respond(
+        "count_shot_source_product",
+        {"box": {"left": 0.25, "top": 0.25, "right": 0.5, "bottom": 0.5}, "worn": False},
+    )
+    small = {"box": {"left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}}
+    fake_model.respond(product_look.BOX_PURPOSE, small, small)
+    fake_model.draws(product_shots.SHOT_PURPOSE, lambda _: picture(1152, 2048, (30, 50, 70)))
+    fake_model.respond("shot_side_after_draw", {"side": "front", "second_side": "none"})
+    start_shots(shots(1)[1])
+    steps.run_next()
+
+    photo = LibraryItem.objects.get(number=1).file
+    [draw] = handoffs(product_shots.SHOT_PURPOSE)
+    [cut] = draw["pictures"]
+    assert cut != photo
+    assert Image.open(BytesIO(file_store.read(cut))).size == (1024, 764)
+    made = starting_pictures()[1]
+    source = one_photo(made)
+    assert source is not None and source.source.file == photo
+    checked = ModelCall.objects.get(purpose="check_scene_picture")
+    assert [image["key"] for image in checked.images][1:] == [photo]
+    [zoom] = handoffs("zoom_small_product")
+    assert zoom["pictures"][1:] == [photo]
+    preparation = form(made)["source_preparation"]
+    assert form(made)["side_after_draw"]["first_label"] == "front"
+    assert preparation["pixels"] == 100
+    assert preparation["cut_edges"] == [85, 64, 215, 161]
+    assert any(shot_photo.GUESSED_LINE in line for line in sent_record(made)["code_changes"])
+
+    arguments = {"scene": 1, "picture": made.pk, "change": "Darken the wall.", "keep": []}
+    edit = EditScenePicture.model_validate(arguments)
+    call = side_check_call("edit-after-cropped-draw", arguments)
+    call.tool = edit.name
+    call.save(update_fields=["tool"])
+    edit.run(call)
+    steps.run_next()
+    [sent_edit] = handoffs("draw_scene_picture")
+    assert sent_edit["pictures"] == [made.file, photo]
+    assert len(handoffs("count_shot_source_product")) == 1
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -567,6 +685,11 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     keepable = LibraryItem.objects.get(number=2).file
+    fake_model.respond(
+        "count_shot_source_product",
+        {"box": {"left": 0, "top": 0, "right": 1, "bottom": 1}, "worn": False},
+    )
+    fake_model.respond("shot_side_after_draw", {"side": "side", "second_side": "none"})
     fake_model.answer_unscripted(
         product_edges.PURPOSE,
         lambda request: (
@@ -580,7 +703,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2)]),
+        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2, photo_this_way=2)]),
     )
     first = starting_pictures()[1]
     assert form(first)["how"] == "drawn_around"
@@ -592,6 +715,11 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert PEOPLE in widened["prompt"]
     [side_question] = handoffs("shot_side_check")
     assert side_question["shot"] == shot(2)["description"]
+    [count] = handoffs("count_shot_source_product")
+    assert count["shot"] == side_question["shot"]
+    assert form(starting_pictures()[2])["source_preparation"]["pixels"] >= 500
+    assert form(starting_pictures()[2])["side_after_draw"]["side"] == "side"
+    assert len(handoffs("shot_side_after_draw")) == 1
     [second] = handoffs(product_shots.SHOT_PURPOSE)
     assert first.file in second["pictures"]
     assert Scene.objects.get(number=1).photo_this_way == "2"

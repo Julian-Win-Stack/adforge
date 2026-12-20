@@ -474,3 +474,33 @@ def test_the_small_product_zoom_matches_the_agreed_text() -> None:
         "loose items or room around it.\n"
         "Everything else in picture 1 stays exactly as it is."
     )
+
+
+def test_the_post_draw_side_check_matches_the_agreed_text() -> None:
+    from agents.scene_agent import shot_side_after_draw as check
+
+    assert check.QUESTION == (
+        "This picture is one shot of a video ad for this product: {product}. Which side of the "
+        "product faces the camera?\n"
+        "Answer side: exactly one of these words: front, back, side, top, none. When the product "
+        "is turned between two\n"
+        "sides, give the side the camera sees more of. Also answer second_side: the other side "
+        "when it is turned between\n"
+        "two, else none."
+    )
+    assert check.REDRAW_LINE == (
+        "Scene {scene}: the first drawing came out seen from the {side}, and library photo {first} "
+        "shows the {label}. It was drawn again from library photo {photo}, which shows the {side}; "
+        "that is now this shot's photo."
+    )
+    assert check.GUESSED_LINE == (
+        "What only library photo {first} shows is guessed in this picture, not copied. Ways on: to "
+        "show it as it really is, keep library photo {first} itself as the shot; or keep this "
+        "picture and do not make that part the point of the shot."
+    )
+    assert check.NO_MATCH_LINE == (
+        "Scene {scene}: this drawing came out seen from the {side}, and no shop photo shows the "
+        "product's {side}, so that side is guessed, not copied. Ways on: change the action or the "
+        "camera so the {label} that library photo {photo} shows faces the camera, or keep a shop "
+        "photo itself as the shot."
+    )
