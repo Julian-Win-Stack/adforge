@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("jobs", "0172_merge_customer_photo_and_owner_request"),
+        ("jobs", "0173_listing_size"),
     ]
 
     operations = [
