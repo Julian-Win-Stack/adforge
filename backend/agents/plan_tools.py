@@ -387,6 +387,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     key_moment_action=action,
                     key_moment_face=face,
                     detail=detail,
+                    side_review=side_review,
                 )
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
@@ -535,6 +536,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     != photo_showing_shot_saved(previous.planned_product_photo)
                 ):
                     changed.append("the photo showing the product this way")
+                if (requested.owner_asked_for or "") != previous.owner_asked_for:
+                    changed.append("the owner's request for the shot")
             if cast is not None and isinstance(requested, _StoredReplannedScene):
                 if requested.people != ad_cast.visible(previous):
                     changed.append("the people on screen")
@@ -597,6 +600,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         key_moment_action: str,
         key_moment_face: str,
         detail: dict[str, Any] | None,
+        side_review: SideReview,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -764,6 +768,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if call.form_version >= real_pictures.PLAN_GUIDANCE_VERSION
             else (),
         )
+        result += side_review.feedback(job, saved=True)
         call.result = result
         call.answer = "made"
         call.save(update_fields=["result", "answer", "asked_about"])
@@ -936,7 +941,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         """Save the plan. The first plan of an ad no Ideas card or take counted is counted
         under the free ad limit, or refused with ad_limit.LimitReached when none is left; a
         re-plan of an ad that has scenes is a fix and is never checked."""
-        side_review = SideReview()
+        side_review = SideReview(through=call.read_up_to)
 
         def save() -> str:
             # Keep the detail, look and checkpoint together, including after a worker stops.
@@ -962,8 +967,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
 
         try:
             return side_review.run(save)
-        except Refused:
-            side_review.record_refusals(job)
+        except Refused as refused:
+            if feedback := side_review.feedback(job, saved=False):
+                raise Refused(str(refused) + feedback) from None
             raise
 
     def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
@@ -1189,6 +1195,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "photo_this_way": photo_showing_shot_saved(previous.planned_product_photo),
             "draw_reason": previous.draw_reason,
+            "owner_asked_for": previous.owner_asked_for,
             "owner_video": previous.owner_video,
         }
     return choices

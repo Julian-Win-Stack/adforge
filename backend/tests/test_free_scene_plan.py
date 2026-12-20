@@ -108,6 +108,8 @@ def test_a_moving_product_with_small_print_warns_without_refusing_the_plan(
             "photo_shows": "the front",
             "shot_needs": "the front",
             "unseen_side": False,
+            "hidden_state": False,
+            "what_hidden": "",
             "why": "The photo shows the printed front.",
         }
 

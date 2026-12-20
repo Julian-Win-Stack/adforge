@@ -54,7 +54,7 @@ from jobs.library import (
 )
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import ONE_PHOTO_FACT, PICTURE_FIX_FACTS
-from jobs.plan_form import restoring_archived_plan
+from jobs.plan_form import OWNER_ASKED_FOR_BOX, restoring_archived_plan
 from jobs.scene_look import with_ad_look
 
 from . import hard_list, one_agent_changes, one_agent_scenes
@@ -267,6 +267,7 @@ class Shot(BaseModel):
         "real photo of the piece this shot shows.",
     )
     photo_this_way: int | None = Field(description=START_PHOTO_BOX)
+    owner_asked_for: str | None = Field(default=None, description=OWNER_ASKED_FOR_BOX)
     same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
 
@@ -277,6 +278,7 @@ class Redo(BaseModel):
     scene: int
     change: str = Field(description="What to change in this shot.")
     photo_this_way: int | None = Field(default=None, description=REDO_PHOTO_BOX)
+    owner_asked_for: str | None = Field(default=None, description=OWNER_ASKED_FOR_BOX)
     same_picture_reason: str = Field(default="", description=SAME_PICTURE_REASON_HELP)
     drawn_because: str = Field(default="", description=one_agent_scenes.DRAWN_BECAUSE_BOX)
 
@@ -284,13 +286,14 @@ class Redo(BaseModel):
 @dataclass
 class _DrawPreparation:
     job: Job
-    plans: dict[int, tuple[int, str, str, int | None]]
+    plans: dict[int, tuple[int, str, str, int | None, str]]
     originals: dict[int, LibraryEntry]
     groups: list[tuple[dict[str, Any], dict[int, str]]]
     start_photos: dict[int, int]
     around_photos: dict[int, int]
     kept: set[int]
     side_questions: list[tuple[int, int, str, str]]
+    owner_quotes: dict[int, str]
     replacements: dict[int, SelectedPhoto]
     ignored: list[tuple[Scene, int, str]]
     changes: list[str]
@@ -360,7 +363,7 @@ class DrawProductShots(AdTool):
                 call.refresh_from_db(fields=["result"])
                 return call.result
             prepared = self._prepare(call, named)
-            unseen = self._unseen(prepared)
+            refusals, quote_notes = self._check_sides(call, prepared)
             with transaction.atomic():
                 locked = {
                     number: one_agent_scenes.locked_scene(
@@ -384,14 +387,13 @@ class DrawProductShots(AdTool):
                     continue
                 for scene in locked.values():
                     one_agent_changes.refuse_until_look_checked(scene)
-                if not unseen:
-                    return self._start_prepared(call, prepared, locked)
+                if not refusals:
+                    return self._start_prepared(call, prepared, locked, quote_notes)
             # Keep the notices after the admission transaction so a refusal cannot roll them back.
-            for number, line in unseen:
-                notices.post_notice(
-                    job, notices.SHOT_SIDE_NOT_IN_PHOTO, line, Message.Level.INFO, scene=number
-                )
-            raise Refused(side_check.refusal(job, [line for _, line in unseen]))
+            findings = [*refusals, *(note for note in quote_notes.values() if not note.owner_asked)]
+            for finding in findings:
+                finding.record(job)
+            raise Refused(side_check.refusal(job, [finding.line for finding in findings]))
 
     def _started(self, call: ToolCall) -> bool:
         return ToolCall.objects.filter(
@@ -427,6 +429,7 @@ class DrawProductShots(AdTool):
         around_photos: dict[int, int] = {}
         kept: set[int] = set()
         questions: list[tuple[int, int, str, str]] = []
+        owner_quotes: dict[int, str] = {}
         replacements = self._replacements(scenes)
         ignored: list[tuple[Scene, int, str]] = []
         draw_around_plan = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
@@ -438,6 +441,7 @@ class DrawProductShots(AdTool):
         }
         for each in named:
             scene = scenes[each.scene]
+            owner_quotes[each.scene] = (each.owner_asked_for or "").strip() or scene.owner_asked_for
             group, entry, change = grouped[each.scene]
             override = each.photo_this_way
             drawn_because = each.drawn_because
@@ -507,6 +511,7 @@ class DrawProductShots(AdTool):
             around_photos,
             kept,
             questions,
+            owner_quotes,
             replacements,
             ignored,
             changes,
@@ -520,18 +525,34 @@ class DrawProductShots(AdTool):
             and not key_moment.replaying_archived_clip()
         )
 
-    def _unseen(self, prepared: _DrawPreparation) -> list[tuple[int, str]]:
-        if not self._side_check_enabled():
-            return []
-        unseen = []
-        for scene, number, file, words in prepared.side_questions:
-            answer = side_check.ask(prepared.job, file, words, scene=scene)
-            if answer is not None and answer.unseen_side:
-                unseen.append((scene, side_check.refusal_line(scene, number, answer)))
-        return unseen
+    def _check_sides(
+        self, call: ToolCall, prepared: _DrawPreparation
+    ) -> tuple[list[side_check.Finding], dict[int, side_check.Finding]]:
+        refusals: list[side_check.Finding] = []
+        notes: dict[int, side_check.Finding] = {}
+        if self._side_check_enabled():
+            for scene, number, file, words in prepared.side_questions:
+                note = side_check.owner_request(
+                    call.session,
+                    prepared.owner_quotes[scene],
+                    through=call.read_up_to,
+                    scene=scene,
+                    photo=number,
+                )
+                if note is not None:
+                    notes[scene] = note
+                    if note.owner_asked:
+                        continue
+                answer = side_check.ask(prepared.job, file, words, scene=scene)
+                refusals.extend(side_check.refusals(scene, number, answer))
+        return refusals, notes
 
     def _start_prepared(
-        self, call: ToolCall, prepared: _DrawPreparation, locked: dict[int, Scene]
+        self,
+        call: ToolCall,
+        prepared: _DrawPreparation,
+        locked: dict[int, Scene],
+        quote_notes: dict[int, side_check.Finding],
     ) -> str:
         older_form = self._restarted and call.form_version < SAME_PICTURE_REASON_FORM_VERSION
         for each in self.shots or self.redo:
@@ -552,6 +573,8 @@ class DrawProductShots(AdTool):
             if self._side_check_enabled()
             else {}
         )
+        for note in quote_notes.values():
+            note.record(prepared.job)
         for group, wanted in prepared.groups:
             for index, each in enumerate(group["shots"]):
                 number = each["scene"]
@@ -570,6 +593,10 @@ class DrawProductShots(AdTool):
                         replacement=prepared.replacements.get(number),
                         check_side_on_fallback=self._side_check_enabled()
                         and number in prepared.kept,
+                        fallback_owner_quote=prepared.owner_quotes[number]
+                        if number in prepared.kept
+                        else "",
+                        owner_quote_note=quote_notes[number].line if number in quote_notes else "",
                     )
         started = ", ".join(map(str, locked))
         call.result = " ".join([STARTED.format(scenes=started), *changes])
@@ -593,7 +620,8 @@ class DrawProductShots(AdTool):
         shots = []
         for each in self.shots:
             dumped = each.model_dump(
-                exclude_none=True, exclude={"photo_this_way", "same_picture_reason"}
+                exclude_none=True,
+                exclude={"photo_this_way", "same_picture_reason", "owner_asked_for"},
             )
             if each.product_photo is not None and each.product_photo not in real:
                 dumped.pop("product_photo")
@@ -665,6 +693,8 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     # Admission checks the original library file before the worker prepares the drawing input.
     side_source_file: str = ""
     check_side_on_fallback: bool = False
+    fallback_owner_quote: str = ""
+    owner_quote_note: str = ""
     replacement_photo: SelectedPhoto | None = None
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
@@ -730,6 +760,8 @@ def _start_shot(
     source_file: str = "",
     side_source_file: str = "",
     check_side_on_fallback: bool = False,
+    fallback_owner_quote: str = "",
+    owner_quote_note: str = "",
     replacement: SelectedPhoto | None = None,
 ) -> None:
     each = group["shots"][index]
@@ -748,6 +780,8 @@ def _start_shot(
         **({"source_file": source_file} if source_file else {}),
         **({"side_source_file": side_source_file} if side_source_file else {}),
         **({"check_side_on_fallback": True} if check_side_on_fallback else {}),
+        **({"fallback_owner_quote": fallback_owner_quote} if fallback_owner_quote else {}),
+        **({"owner_quote_note": owner_quote_note} if owner_quote_note else {}),
         **({REPLACEMENT_PHOTO: replacement.model_dump(exclude_none=True)} if replacement else {}),
         **({"change": change} if change else {}),
     }
@@ -799,9 +833,15 @@ def _is_shop_photo(photo: LibraryEntry | None) -> bool:
     )
 
 
-def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None]:
-    # The held-step fingerprint leaves out photo choices for backward compatibility.
-    return scene.pk, scene.plan_print(), scene.photo_this_way, one_agent_scenes.planned_photo(scene)
+def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None, str]:
+    # The held-step fingerprint leaves out admission choices for backward compatibility.
+    return (
+        scene.pk,
+        scene.plan_print(),
+        scene.photo_this_way,
+        one_agent_scenes.planned_photo(scene),
+        scene.owner_asked_for,
+    )
 
 
 def _originals(job: Job) -> dict[int, LibraryEntry]:
@@ -992,7 +1032,9 @@ def _side_words(description: str, change: str) -> str:
     return SIDE_CHECK_REDO.format(description=description, change=change) if change else description
 
 
-def _check_fallback_side(scene: Scene, tool: ShotPicture, number: int, file: str) -> None:
+def _check_fallback_side(
+    call: ToolCall, scene: Scene, tool: ShotPicture, number: int, file: str
+) -> str:
     if not (
         settings.SIDE_CHECK_BEFORE_DRAW
         and not side_check.is_worker_pickup()
@@ -1000,16 +1042,30 @@ def _check_fallback_side(scene: Scene, tool: ShotPicture, number: int, file: str
         and not key_moment.replaying_archived_clip()
         and real_pictures.shows_the_product(scene)
     ):
-        return
+        return ""
+    note = side_check.owner_request(
+        call.session,
+        tool.fallback_owner_quote,
+        through=call.read_up_to,
+        scene=scene.number,
+        photo=number,
+    )
+    if note is not None:
+        note.record(scene.job)
+        if note.owner_asked:
+            return note.line
     answer = side_check.ask(
         scene.job, file, _side_words(tool.description.strip(), tool.change), scene=scene.number
     )
-    if answer is not None and answer.unseen_side:
-        line = side_check.refusal_line(scene.number, number, answer)
-        notices.post_notice(
-            scene.job, notices.SHOT_SIDE_NOT_IN_PHOTO, line, Message.Level.INFO, scene=scene.number
-        )
-        raise Refused(side_check.fallback_refusal(scene.job, line))
+    refusals = side_check.refusals(scene.number, number, answer)
+    if refusals:
+        for finding in refusals:
+            finding.record(scene.job)
+        lines = [finding.line for finding in refusals]
+        if note is not None:
+            lines.append(note.line)
+        raise Refused(side_check.fallback_refusal(scene.job, lines))
+    return note.line if note is not None else ""
 
 
 def _draw_one_photo(
@@ -1024,8 +1080,10 @@ def _draw_one_photo(
     assert window is not None
     group = tool.wide
     colour = cut_and_send.planned_colour(scene)
+    owner_quote_note = tool.owner_quote_note
     if previous is not None:
         details = previous.handoff["details"]
+        owner_quote_note = str(details.get("owner_quote_note") or owner_quote_note)
         sent = [SelectedPhoto.model_validate(photo) for photo in details["selected_photos"]]
         source = sent[0]
         assert isinstance(previous.output, dict)
@@ -1072,7 +1130,9 @@ def _draw_one_photo(
             raise Refused(SIDE_SOURCE_CHANGED)
         if not_laid and tool.check_side_on_fallback:
             assert source.library_number is not None
-            _check_fallback_side(scene, tool, source.library_number, source.file)
+            owner_quote_note = _check_fallback_side(
+                call, scene, tool, source.library_number, source.file
+            )
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
@@ -1152,6 +1212,7 @@ def _draw_one_photo(
                         "scene": scene.number,
                         "start_from": source.library_number,
                         "selected_photos": records,
+                        **({"owner_quote_note": owner_quote_note} if owner_quote_note else {}),
                     },
                 )
             except BlockedBySafetyFilter:
@@ -1193,6 +1254,7 @@ def _draw_one_photo(
                 redrawn.line,
                 sized.line if sized else "",
                 STARTED_FROM_PHOTO.format(number=source.library_number),
+                owner_quote_note,
             ),
         )
     )

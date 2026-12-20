@@ -142,6 +142,9 @@ SHOT_PHOTO_CAPTIONS_UNAVAILABLE = _developer("shot_photo_captions_unavailable", 
 SHOT_REDO_SOURCE_CHANGED = _developer("shot_redo_source_changed", failure=False)
 SHOT_START_PHOTO_LEFT_OUT = _developer("shot_start_photo_left_out", failure=False)
 SHOT_SIDE_NOT_IN_PHOTO = _developer("shot_side_not_in_photo", failure=False)
+SHOT_HIDDEN_STATE_NOT_IN_PHOTO = _developer("shot_hidden_state_not_in_photo", failure=False)
+SHOT_DRAWN_ON_OWNER_REQUEST = _developer("shot_drawn_on_owner_request", failure=False)
+SHOT_OWNER_QUOTE_NOT_FOUND = _developer("shot_owner_quote_not_found", failure=False)
 SIDE_CHECK_UNANSWERED = _developer("side_check_unanswered")
 SHOT_SIDE_SOURCE_CHANGED = _developer("shot_side_source_changed", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product

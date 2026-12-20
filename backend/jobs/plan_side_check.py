@@ -5,11 +5,8 @@ from dataclasses import dataclass
 
 from django.conf import settings
 
-from chat.models import Message
-
 from . import (
     library_items,
-    notices,
     photo_polish,
     product_card,
     product_edges,
@@ -36,6 +33,7 @@ class _Question:
     scene: int
     photo: LibraryEntry
     words: str
+    owner_quote: str = ""
 
     def key(self, product: str) -> _AnswerKey:
         return product, self.photo.file, self.words
@@ -51,9 +49,11 @@ class _AwaitingAnswers(Exception):
 class SideReview:
     """Validate the current normalized inputs, asking only after the plan lock is released."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, through: int | None = None) -> None:
+        self._through = through
         self._answers: dict[_AnswerKey, side_check.SideAnswer | None] = {}
-        self._refusals: list[tuple[int, str]] = []
+        self._refusals: list[side_check.Finding] = []
+        self._quote_notes: list[side_check.Finding] = []
 
     def run[Result](self, save: Callable[[], Result]) -> Result:
         while True:
@@ -77,6 +77,7 @@ class SideReview:
         previous: ScenePlan | None = None,
     ) -> list[str]:
         self._refusals = []
+        self._quote_notes = []
         if (
             not settings.SIDE_CHECK_BEFORE_DRAW
             or restoring_archived_plan()
@@ -85,37 +86,59 @@ class SideReview:
             return []
         photos = {photo.number: photo for photo in originals}
         questions = [
-            _Question(number, photo, scene.shows.strip())
+            _Question(number, photo, scene.shows.strip(), _owner_quote(scene))
             for number, scene in scenes
             if (choice := _drawn_from(scene)) is not None
             and (photo := photos.get(choice)) is not None
             and library_items.is_original_shop_photo(photo.model_copy(update={"words": None}))
             and _needs_question(job, number, scene, photo, current=current, previous=previous)
         ]
-        if not questions:
+        needs_vision: list[_Question] = []
+        for question in questions:
+            note = side_check.owner_request(
+                job.session,
+                question.owner_quote,
+                through=self._through,
+                scene=question.scene,
+                photo=question.photo.number,
+            )
+            if note is not None:
+                self._quote_notes.append(note)
+                if note.owner_asked:
+                    continue
+            needs_vision.append(question)
+        if not needs_vision:
             return []
         product = product_card.card_of(job).name
-        pending = [q for q in questions if q.key(product) not in self._answers]
+        pending = [q for q in needs_vision if q.key(product) not in self._answers]
         if pending:
             raise _AwaitingAnswers(job, product, pending)
         self._refusals = [
-            (q.scene, side_check.refusal_line(q.scene, q.photo.number, answer))
-            for q in questions
-            if (answer := self._answers[q.key(product)]) is not None and answer.unseen_side
+            note
+            for q in needs_vision
+            for note in side_check.refusals(q.scene, q.photo.number, self._answers[q.key(product)])
         ]
         if not self._refusals:
             return []
         return [
-            *(line for _, line in self._refusals),
+            *(note.line for note in self._refusals),
             side_check.refusal(job, [], inventory=originals),
         ]
 
-    def record_refusals(self, job: Job) -> None:
-        """Keep the notices after the rejected plan or edit transaction has rolled back."""
-        for scene, line in self._refusals:
-            notices.post_notice(
-                job, notices.SHOT_SIDE_NOT_IN_PHOTO, line, Message.Level.INFO, scene=scene
-            )
+    def feedback(self, job: Job, *, saved: bool) -> str:
+        # Refusal notices belong outside the transaction that rejected a plan or edit.
+        for finding in self._refusals:
+            finding.record(job)
+        notes = []
+        for finding in self._quote_notes:
+            if saved or not finding.owner_asked:
+                finding.record(job)
+                notes.append("\n" + finding.line)
+        return "".join(notes)
+
+
+def _owner_quote(plan: ScenePlan) -> str:
+    return (plan.owner_asked_for or "").strip() if isinstance(plan, SceneWithPurpose) else ""
 
 
 def _needs_question(
@@ -134,7 +157,7 @@ def _needs_question(
         scene.owner_part_picture_id = current.owner_part_picture_id
     if real_pictures.picture_reference_why(scene, photo) or _saved_keep(scene, photo):
         return False
-    if current is None or previous is None:
+    if current is None or previous is None or _owner_quote(plan) != _owner_quote(previous):
         return True
     saved = photo_showing_shot_saved(current.planned_product_photo)
     return not (

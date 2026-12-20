@@ -7,11 +7,13 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
+from agents import one_agent_scenes, product_shots
 from agents.loop import Refused
 from agents.models import ToolCall
 from agents.plan_tools import OneAgentWritePlan
 from agents.producer_scenes import OneAgentAddScene, OneAgentEditScene
 from agents.product_shots import DrawProductShots
+from chat.models import Message
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import (
@@ -25,12 +27,20 @@ from jobs import (
 )
 from jobs.key_moment import replay_archived_clip
 from jobs.library import LookFrame, entry
-from jobs.models import Job, LibraryItem, ProducedItem
+from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 from jobs.plan_form import FreeScenePlan, restore_archived_plan
 from jobs.plan_side_check import SideReview
 
 from .conftest import HeldSteps, recorded
-from .test_draw_product_shots import shot, shots, six_scenes  # noqa: F401
+from .test_draw_product_shots import (  # noqa: F401
+    redo,
+    sent_record,
+    shot,
+    shots,
+    six_scenes,
+    start_shots,
+    starting_pictures,
+)
 from .test_free_scene_plan import free_plan, free_scene
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("six_scenes")]
@@ -58,11 +68,15 @@ def tool_call(job: Job, name: str, arguments: dict[str, Any]) -> ToolCall:
     )
 
 
-def new_plan(job: Job, **changes: Any) -> str:
+def new_plan(job: Job, *, quote: str = "", shows: str = SHOT, **changes: Any) -> str:
     job.scenes.all().delete()
     job.product.page_html_key = file_store.save("mug.html", b"<title>Mug</title>")
     job.product.save(update_fields=["page_html_key"])
-    arguments = free_plan(free_scene(shows=SHOT, photo_this_way=1), product_option=None, **changes)
+    arguments = free_plan(
+        free_scene(shows=shows, photo_this_way=1, owner_asked_for=quote),
+        product_option=None,
+        **changes,
+    )
     return OneAgentWritePlan.model_validate(arguments).run(tool_call(job, "write_plan", arguments))
 
 
@@ -359,3 +373,174 @@ def test_archive_operations_and_the_kill_switch_skip_the_question(
             == []
         )
     assert not ModelCall.objects.filter(purpose=side_check.PURPOSE).exists()
+
+
+OPEN_SHOT = "Show the inside of the closed pack."
+HIDDEN = {**SEEN, "hidden_state": True, "what_hidden": "the inside of the pack"}
+
+
+@pytest.mark.parametrize("entry_point", ["plan", "edit", "add", "draw"])
+def test_a_hidden_state_refuses_before_a_picture_is_drawn(
+    entry_point: str, fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    fake_model.respond(side_check.PURPOSE, HIDDEN)
+    scene = free_scene(shows=OPEN_SHOT, photo_this_way=1)
+
+    with pytest.raises(Refused) as refusal:
+        if entry_point == "plan":
+            new_plan(job, shows=OPEN_SHOT, key_moment=2)
+        elif entry_point == "edit":
+            arguments = {"scene": 1, "scene_plan": scene}
+            edit = OneAgentEditScene.model_validate(arguments)
+            edit.run(tool_call(job, edit.name, arguments))
+        elif entry_point == "add":
+            arguments = {"at": 7, "scene_plan": scene}
+            add = OneAgentAddScene.model_validate(arguments)
+            add.run(tool_call(job, add.name, arguments))
+        else:
+            arguments = shots(shots=[shot(1, description=OPEN_SHOT, photo_this_way=1)])[1]
+            draw = DrawProductShots.model_validate(arguments)
+            draw.run(tool_call(job, draw.name, arguments))
+
+    number = 7 if entry_point == "add" else 1
+    assert f"Scene {number}: the shot shows the inside of the pack" in str(refusal.value)
+    assert "Nothing was drawn and nothing was charged." in str(refusal.value)
+    assert "front: 1; side: 2" in str(refusal.value)
+    assert ("Key moment:" in str(refusal.value)) is (entry_point == "plan")
+    assert not job.scenes.filter(shows=OPEN_SHOT).exists()
+    assert not SceneStep.objects.exists()
+    assert not ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE).exists()
+    assert ModelCall.objects.get(purpose=side_check.PURPOSE).tool_call_id is None
+    assert len(recorded(api, session_id, kind="shot_hidden_state_not_in_photo")) == 1
+
+
+@pytest.mark.parametrize("source", ["owner request", "agent words", "clipped negation"])
+def test_only_an_owner_quote_skips_both_questions(
+    source: str, fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    assert job.session is not None
+    role = Message.Role.AGENT if source == "agent words" else Message.Role.USER
+    text = f"Please do not {OPEN_SHOT.lower()}" if source == "clipped negation" else OPEN_SHOT
+    job.session.messages.create(seq=100, text=text, role=role)
+    fake_model.respond(
+        side_check.PURPOSE,
+        {**HIDDEN, **UNSEEN},
+    )
+
+    if source != "owner request":
+        with pytest.raises(Refused) as refused:
+            new_plan(job, quote=OPEN_SHOT, shows=OPEN_SHOT)
+        assert "were not found in the owner's messages" in str(refused.value)
+        assert "the shot's camera sees the back" in str(refused.value)
+        assert "the shot shows the inside of the pack" in str(refused.value)
+        assert ModelCall.objects.filter(purpose=side_check.PURPOSE).count() == 1
+        assert recorded(api, session_id, kind="shot_owner_quote_not_found")
+        return
+
+    answer = new_plan(job, quote=OPEN_SHOT, shows=OPEN_SHOT)
+
+    line = "Scene 1 was drawn as the owner asked."
+    assert answer.count(line) == 1
+    assert job.scenes.get().owner_asked_for == OPEN_SHOT
+    assert not ModelCall.objects.filter(purpose=side_check.PURPOSE).exists()
+    assert len(recorded(api, session_id, kind="shot_drawn_on_owner_request")) == 1
+
+
+def test_old_side_answer_is_reused_without_the_new_fields(fake_model: FakeModel) -> None:
+    job = Job.objects.get()
+    file = LibraryItem.objects.get(number=1).file
+    fake_model.respond(side_check.PURPOSE, SEEN)
+    side_check.ask(job, file, SHOT, scene=1)
+    ModelCall.objects.filter(purpose=side_check.PURPOSE).update(output=SEEN)
+
+    answer = side_check.ask(job, file, SHOT, scene=1)
+
+    assert answer is not None and answer.hidden_state is False
+    assert answer.what_hidden == ""
+    assert ModelCall.objects.filter(purpose=side_check.PURPOSE).count() == 1
+
+
+@pytest.mark.parametrize("redo_draw", [False, True])
+def test_a_draw_uses_the_saved_quote_after_a_blank_scene_edit(
+    redo_draw: bool, fake_model: FakeModel, steps: HeldSteps, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    assert job.session is not None
+    if redo_draw:
+        start_shots(shots(1)[1])
+        steps.run_held()
+    job.session.messages.create(seq=100, text=OPEN_SHOT, role=Message.Role.USER)
+    job.scenes.filter(number=1).update(owner_asked_for=OPEN_SHOT)
+    arguments = {
+        "scene": 1,
+        "scene_plan": free_scene(shows=OPEN_SHOT, photo_this_way=1, owner_asked_for="   "),
+    }
+    edit = OneAgentEditScene.model_validate(arguments)
+    edit.run(tool_call(job, edit.name, arguments))
+    assert job.scenes.get(number=1).owner_asked_for == OPEN_SHOT
+    before = ModelCall.objects.filter(purpose=side_check.PURPOSE).count()
+
+    arguments = redo((1, OPEN_SHOT))[1] if redo_draw else shots(1)[1]
+    draw = DrawProductShots.model_validate(arguments)
+    draw.run(tool_call(job, draw.name, arguments))
+    steps.run_held()
+
+    assert ModelCall.objects.filter(purpose=side_check.PURPOSE).count() == before
+    line = side_check.OWNER_LINE.format(scene=1, photo=1)
+    assert sent_record(starting_pictures()[1])["code_changes"].count(line) == 1
+    assert recorded(api, session_id, kind="shot_drawn_on_owner_request")
+
+
+@pytest.mark.parametrize("owner_asked", [False, True])
+def test_a_draw_around_fallback_checks_hidden_state_unless_the_owner_asked(
+    owner_asked: bool, fake_model: FakeModel, steps: HeldSteps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = Job.objects.get()
+    assert job.session is not None
+    if owner_asked:
+        job.session.messages.create(seq=100, text=OPEN_SHOT, role=Message.Role.USER)
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+    fake_model.respond(side_check.PURPOSE, HIDDEN)
+    monkeypatch.setattr(
+        one_agent_scenes,
+        "draw_around_by_default",
+        lambda *_a, **_k: "Could not keep it.",
+    )
+    arguments = shots(shots=[shot(1, owner_asked_for=OPEN_SHOT if owner_asked else None)])[1]
+
+    start_shots(arguments)
+    assert not ModelCall.objects.filter(purpose=side_check.PURPOSE).exists()
+    steps.run_held()
+
+    if owner_asked:
+        assert not ModelCall.objects.filter(purpose=side_check.PURPOSE).exists()
+        line = side_check.OWNER_LINE.format(scene=1, photo=1)
+        assert sent_record(starting_pictures()[1])["code_changes"].count(line) == 1
+    else:
+        assert ModelCall.objects.filter(purpose=side_check.PURPOSE).count() == 1
+        assert not ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE).exists()
+        assert "the shot shows the inside of the pack" in SceneStep.objects.get().result
+
+
+def test_a_quote_from_after_the_tool_call_does_not_skip_the_check(
+    fake_model: FakeModel, steps: HeldSteps, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    assert job.session is not None
+    job.session.messages.create(seq=100, text=OPEN_SHOT, role=Message.Role.USER)
+    arguments = shots(shots=[shot(1, owner_asked_for=OPEN_SHOT)])[1]
+    call = tool_call(job, DrawProductShots.name, arguments)
+    call.read_up_to = 99
+    fake_model.respond(side_check.PURPOSE, SEEN)
+
+    DrawProductShots.model_validate(arguments).run(call)
+    steps.run_held()
+
+    assert ModelCall.objects.filter(purpose=side_check.PURPOSE).count() == 1
+    line = side_check.QUOTE_NOT_FOUND.format(scene=1)
+    assert sent_record(starting_pictures()[1])["code_changes"].count(line) == 1
+    assert len(recorded(api, session_id, kind="shot_owner_quote_not_found")) == 1

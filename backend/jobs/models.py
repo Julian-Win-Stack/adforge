@@ -885,6 +885,7 @@ NOT_THE_SCENES_PLAN = {
     "photo_this_way",
     "last_shot_edit_at",
     "plan_photo_this_way",
+    "owner_asked_for",
 }
 
 
@@ -999,6 +1000,12 @@ class Scene(models.Model):
         default="",
         db_default="",
         help_text="Why a product-only shot a shop photo shows is drawn anyway.",
+    )
+    owner_asked_for = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The owner's quoted request to draw the shot even if its photo does not show it.",
     )
     owner_shot_quote = models.TextField(
         blank=True, help_text="Verified owner request for this shot."
