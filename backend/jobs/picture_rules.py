@@ -57,9 +57,13 @@ ONE_PHOTO_FACT = (
 )
 ONE_PHOTO_PLAN_FACT = (
     f"{ONE_PHOTO_FACT} So plan each product shot around one real picture's side: the shot's "
-    "camera sees the product from a side a picture above shows (its Side), in the same state "
-    "(worn, held, standing, lying), and that picture's number goes in the shot's photo_this_way. "
-    "Pick the picture that shows the most of what the shot's camera will see. When no picture "
+    "camera sees the product from a side a picture above shows (its Side), and that picture's "
+    "number goes in the shot's photo_this_way. What the person in that picture does, who they "
+    "are and where they are does not matter: the picture model changes those. The product's own "
+    "shape is copied as photographed (bent, folded, opened), so pick a picture where its shape is "
+    "what the shot needs. Among the pictures that show that side, pick the one that shows the "
+    "most of what the shot's camera will see, with the product largest and sharpest in it. When "
+    "no picture "
     "shows the side a shot needs, turning the camera or changing the action to a side a picture "
     "shows keeps the product right."
 )

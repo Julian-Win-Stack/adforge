@@ -98,8 +98,7 @@ PROMPT = (
 # The line told with a picture whose pasted product was relit.
 RELIT = (
     "code relit the pasted product to this picture's light with a picture model, and laid the "
-    "photo's outline back on it to check that its shape, size and place did not move; colours "
-    "of the scene seen in its shiny surface are reflections, natural, not a colour fault"
+    "photo's outline back on it to check that its shape, size and place did not move"
 )
 NOT_RELIT = "the pasted product was not relit (the plain paste was kept): {why}"
 
