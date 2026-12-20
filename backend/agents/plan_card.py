@@ -256,8 +256,8 @@ class _ReasonFirst(BaseModel):
         "Say who or what is on screen and what happens, or the line of on-screen words when a "
         "camera cannot show it. A reason about a person is shown through that person, with the "
         "item in the same moment: the person and the item share the shot. Examples, for "
-        "invented products: a scarf picked for a dad who cycles: he is wheeling his bike in, "
-        "still in his helmet, when she hands it over; a tee's printed joke: the joke is "
+        "invented products: a scarf for cyclists: he pulls it up over his chin as he wheels "
+        "his bike out into the cold; a tee's printed joke: the joke is "
         "readable when he turns around."
     )
     special_shot: str = Field(
@@ -273,7 +273,7 @@ class OneAgentIdea(Idea, _ReasonFirst):
         description="The idea's name, about 5 plain words saying who does what. The shop owner "
         "reads it as the idea's headline on the card, and it names the ad afterwards, so write "
         "what a person watching would see, not a slogan. Example for an invented scarf: "
-        "'A father gives it to his daughter'."
+        "'A father wraps up his daughter'."
     )
     opens: str = Field(
         description="The whole ad in one sentence for the shop owner, about 15 words: who does "
@@ -329,7 +329,7 @@ class OneAgentIdea(Idea, _ReasonFirst):
     sells: str = Field(
         description="For the shop owner only: the reason to buy this idea is built on, in a few "
         "plain words. The owner reads it after 'Sells:' on the card, so write what a shopper "
-        "gets, without ad words. Example for an invented scarf: 'a gift that keeps her warm'."
+        "gets, without ad words. Example for an invented scarf: 'a scarf that keeps her warm'."
     )
 
     @model_validator(mode="wrap")
@@ -740,7 +740,7 @@ class OneAgentShowPlanCard(ShowPlanCard):
         "ask wins. The owner reads it as one line under your pick, so write one short line, "
         "about 12 words, with only the reason, in plain words. Name another idea by its name, "
         "never by a number: the card shows no numbers. Example for an invented scarf: "
-        "'A gift from a parent is why most people buy it.'",
+        "'Keeping a child warm outside is why most people buy it.'",
     )
     questions: list[Question] = Field(
         description="Your questions, each with your pick. The card asks about length itself."

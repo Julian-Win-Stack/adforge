@@ -26,7 +26,7 @@ One or two ordinary props that belong in the room can tell the story from a blur
 - Say who is there, their age, what they wear and where they sit or stand. Concrete details help avoid a stock pose and distinguish the person from the product.
 - List the product's visible parts and make the real product photo the first reference so the model has its real shape and material. Code adds the product lock.
 - Show the instant before the move. For a single reach, show the hand rising before it touches. That gives the clip an action to play.
-- Add one blurred prop to place the scene or suggest the season.
+- Add one blurred prop to place the scene.
 
 **Example request for an invented folding book stand**
 

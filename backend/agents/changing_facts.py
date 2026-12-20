@@ -31,7 +31,7 @@ from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs import ad_words, library_items, product_card, product_look, product_options, tiny_product
 from jobs.models import Job, Product
 
-from . import dropped_ads, free_ads, gift_season
+from . import dropped_ads, free_ads
 from .models import SystemNote
 
 # How a changed fact begins, so the Producer reads the earlier note as replaced.
@@ -246,15 +246,18 @@ def facts_now(session: Session, read_up_to: int) -> list[Fact]:
             dropped_ads.NONE_DROPPED,
             marker=dropped_ads.DROPPED_AT,
         ),
-        Fact(
-            "gift_season",
-            gift_season.note_for(today),
-            "The gift season is over: the gift-idea note no longer applies.",
-        ),
+        GIFT_NOTE_GONE,
     ]
     if product is not None:
         found.append(_ideas_size_fact(product, session, read_up_to))
     return found
+
+
+# Chats told the old gift-idea note (Nov 1 to Dec 24) hear once that it no longer applies
+# (Julian, Dec 20 2026: the app stops pushing gift ideas). Chats never told it hear nothing.
+GIFT_NOTE_GONE = Fact(
+    "gift_season", "", "The gift-idea note you were given earlier no longer applies."
+)
 
 
 def _ideas_size_fact(product: Product, session: Session, read_up_to: int) -> Fact:

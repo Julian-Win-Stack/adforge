@@ -109,7 +109,6 @@
 "tests/test_frozen_watcher_rules.py": [0.0, 1],
 "tests/test_gateway.py": [4.4, 60],
 "tests/test_gift_box_ask.py": [14.1, 6],
-"tests/test_gift_season.py": [40.3, 11],
 "tests/test_h3_assembly.py": [36.6, 4],
 "tests/test_h3_clip_length.py": [0.1, 21],
 "tests/test_h3_leading_words.py": [24.6, 4],

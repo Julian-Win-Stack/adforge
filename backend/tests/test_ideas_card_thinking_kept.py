@@ -10,7 +10,7 @@ from gateway.gateway import _arguments_schema
 
 # The show_plan_card form as the Producer was offered it before #1347, with the shot-length
 # wording of #1393 and #1472, the note pointers of #1426 (no status note), and the
-# opening examples removed by #1781.
+# opening examples removed by #1781, and a non-gift reason_seen example (Julian, Dec 20 2026).
 BEFORE = Path(__file__).parent / "fixtures" / "show_plan_card_form_before_1347.json"
 # Lines written only for the shop owner, whose wording #1347 may change.
 OWNER_LINES = {("OneAgentIdea", "title"), ("OneAgentIdea", "opens"), ("Shot", "shows")}
