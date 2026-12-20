@@ -125,6 +125,7 @@ def test_draw_around_redraws_a_small_copy_before_the_check(
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
     settings.ZOOM_SMALL_AFTER_DRAW = enabled
     job = Job.objects.get()
+    assert job.session is not None
     scene = job.scenes.get(number=1)
     original = next(item for item in library.library_of(job) if item.number == 2)
     call = ToolCall.objects.create(
