@@ -7,6 +7,7 @@ from django.db.migrations.executor import MigrationExecutor
 from adforge import file_store
 from agents.models import ToolCall
 from agents.page_video_watch import resetting_page
+from agents.scene_agent import real_product_again
 from chat import ideas_wait, owner_waiting
 from chat.models import Session
 from gateway.fake import FakeModel
@@ -18,13 +19,14 @@ from jobs import (
     library_items,
     notices,
     on_screen_check,
+    plan_edits,
     product_options,
     real_pictures,
     work,
 )
 from jobs.library import library_of
 from jobs.library_sheets import sheets_for_producer
-from jobs.models import Job, Product, ProductPhoto
+from jobs.models import Job, ProducedItem, Product, ProductPhoto, Scene
 
 from .conftest import LABELLED, photo
 from .library_photos import label, page_photo
@@ -68,6 +70,10 @@ def test_a_customer_photo_has_its_own_source_and_is_labelled_from_its_file(
     assert library_items.add_kept_photos(job) == []
     assert library_items.originals(job) == []
     assert library_items.library_text(job) == ""
+    scene = Scene(job=job, number=1)
+    assert plan_edits.packaging_missing(scene, number=item.number) is not None
+    proposed = ProducedItem(job=job, sent={"form": {"how": "cropped", "real_photo": item.number}})
+    assert not real_product_again.holds_own_photo(proposed)
 
 
 def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: FakeModel) -> None:
