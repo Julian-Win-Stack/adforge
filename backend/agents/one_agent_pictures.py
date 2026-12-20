@@ -78,6 +78,11 @@ CUSTOMER_FACE_PERSON = (
     "Library picture {number} is a customer's and shows their face, which the ad can't use. "
     "Name in person the cast member whose face it gets: draw_around redraws it as them."
 )
+CUSTOMER_PHOTO_KEEP_REFUSAL = (
+    "Library photo {photo} is a customer's photo: it can start a drawing, it can't be the shot "
+    "and it can't be pasted. Nothing was charged. To show the product this way, draw the shot "
+    "from it: draw_product_shots with photo_this_way {photo}."
+)
 AROUND_IGNORED = (
     "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."
 )
@@ -217,6 +222,18 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+        if scene.job.product.library.filter(
+            number=self.library_item, source__came_from=library.CUSTOMER_PHOTO_SOURCE
+        ).exists():
+            refusal = CUSTOMER_PHOTO_KEEP_REFUSAL.format(photo=self.library_item)
+            notices.post_notice(
+                scene.job,
+                notices.CUSTOMER_PHOTO_KEEP_REFUSED,
+                refusal,
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+            return Refused(refusal)
         original = library_photo = self.photo(scene)
         customer = customer_face.must_replace(scene.job, original)
         if customer:

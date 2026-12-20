@@ -11,7 +11,7 @@ from adforge import file_store
 from agents import one_agent_scenes
 from agents.models import ToolCall
 from agents.on_screen_gate import note_failed_start
-from agents.producer_words import WORDS_PAGE_RULES
+from agents.producer_words import CUSTOMER_PHOTO_LEFT_OUT, WORDS_PAGE_RULES, WriteWordsPage
 from agents.shop_photo_detail import owner_asked_for_shot
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
@@ -27,7 +27,7 @@ from jobs import (
     product_look,
     words_page,
 )
-from jobs.models import Job, LibraryItem, ProducedItem
+from jobs.models import Job, LibraryItem, ProducedItem, Scene
 from jobs.notices import (
     ON_SCREEN_CHECK_FAILED,
     ON_SCREEN_FAILED_SHOWN,
@@ -38,6 +38,7 @@ from jobs.work import end_card_photo
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
 from .test_ad_words import _ready_ad, _stub_join
+from .test_draw_product_shots import customer_photo, six_scenes  # noqa: F401
 from .test_one_agent_scene_media import write_shop_photo_plan
 
 pytestmark = [
@@ -97,6 +98,54 @@ def _drawn(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def _card(name: str) -> tuple[str, dict[str, Any]]:
     return "write_words_page", {"ad": 1, "html": f'<p>Shop now</p><img src="{name}">'}
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_the_words_tool_omits_customer_assets_in_html_and_css(
+    api: APIClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = Job.objects.get()
+    photo = customer_photo(job)
+    job.scenes.update(kind=Scene.Kind.TEXT, status=Scene.Status.FINISHED)
+    job.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.wav", seconds=30)
+    job.scenes.filter(number=1).update(photo_this_way=str(photo.number))
+    job.product_photos = [photo.number]
+    job.save(update_fields=["product_photos"])
+    name = f"picture-{photo.number}.png"
+    other = _name(job, 1)
+    _answered(job, 1, "yes", "A clean shop photo.")
+    assert f"{name} (a customer's photo)" in ad_words.screen_pictures(job.product)
+    assert end_card_photo(job, say=False).file != photo.file  # type: ignore[union-attr]
+    assert ad_words.product_photo_colours(job, card_pictures=[photo.file]) == []
+
+    def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        assert name not in html and name not in options["files"]
+        assert other in html and other in options["files"]
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ("Shop now",)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    html = (
+        f'<style>p {{ background-image: url("/{name}"); }}</style>'
+        f'<p>Shop now</p><img src="{name}" srcset="{name} 1x, {other} 2x">'
+    )
+    tool = WriteWordsPage(html=html)
+    call = ToolCall.objects.create(
+        session_id=session_id,
+        job=job,
+        agent="producer",
+        tool=tool.name,
+        call_id="customer-words",
+        arguments={"html": html},
+    )
+
+    result = tool.run(call)
+
+    assert CUSTOMER_PHOTO_LEFT_OUT.format(photo=photo.number) in result.text
+    assert recorded(api, session_id, kind="customer_photo_left_off_page")
+    job.refresh_from_db()
+    assert job.words_page is not None and name not in job.words_page["html"]
+    assert not ModelCall.objects.filter(purpose=on_screen_check.PURPOSE).exists()
 
 
 def test_a_failing_picture_is_drawn_and_reported_before_a_passing_one_joins(

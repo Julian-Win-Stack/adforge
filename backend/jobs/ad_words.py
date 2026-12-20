@@ -159,9 +159,12 @@ def screen_states(product: Product) -> tuple[list[ScreenPicture], str]:
     words-page name, and the shop logo's name (or ""). Cast portraits are left out: they are
     drawn from, never shown as they are."""
     pictures = []
-    for item in library.available_library(product).order_by("number"):
+    for item in product.library.order_by("number"):
         name = _picture_name(f"picture-{item.number}", item.file)
         if name is None or cast.is_portrait_label(item.label):
+            continue
+        if item.source.get("came_from") == library.CUSTOMER_PHOTO_SOURCE:
+            pictures.append(ScreenPicture(name, FAILED, library.CUSTOMER_PHOTO_ON_SCREEN_NOTE))
             continue
         # A picture of one product option is shown only in an ad featuring that option.
         if item.option:
@@ -256,6 +259,16 @@ def photo_colours(data: bytes) -> list[str]:
 def _picture_name(named: str, key: str) -> str | None:
     suffix = Path(key).suffix.lower()
     return f"{named}{suffix}" if suffix in _PICTURE_SUFFIXES else None
+
+
+def customer_assets(product: Product) -> dict[str, int]:
+    """Names reserved for customer photos, whose files the page may never load."""
+    rows = product.library.filter(source__came_from=library.CUSTOMER_PHOTO_SOURCE)
+    return {
+        name: number
+        for number, file in rows.values_list("number", "file")
+        if (name := _picture_name(f"picture-{number}", file)) is not None
+    }
 
 
 def loads(pictures: dict[str, str]) -> dict[str, words_page.Picture]:

@@ -162,7 +162,7 @@ def normalize_photo_this_way[Plan: ScenePlan](
     if not isinstance(photo, int):
         return scene, ""
     if originals is None:
-        originals = {item.number for item in library_items.originals(job)}
+        originals = {item.number for item in library_items.drawing_photos(job)}
     if photo in originals:
         return scene, ""
     note = PHOTO_THIS_WAY_OUTSIDE_LIBRARY.format(number=number, photo=photo)

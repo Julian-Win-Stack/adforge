@@ -266,7 +266,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
             cast_references = library_items.originals_in(
                 job, library, option=checked.product_option
             )
-            originals = {photo.number for photo in cast_references}
+            drawing_references = library_items.drawing_photos(job, option=checked.product_option)
+            originals = {photo.number for photo in drawing_references}
             if cast is not None:
                 earlier = {person.name: person for person in ad_cast.members(job)}
                 for member in cast:
@@ -365,7 +366,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 side_review.problems(
                     job,
                     ((number, planned_scenes[number - 1]) for number in sorted(new)),
-                    cast_references,
+                    drawing_references,
                 )
             )
             if not checked.problems:

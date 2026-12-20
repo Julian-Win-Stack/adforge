@@ -13,6 +13,7 @@ from jobs.models import ProducedItem
 MOST_EDIT_PHOTOS = 15
 REPLACEMENT_PHOTO = "replacement_photo"
 ONE_PHOTO_LINE = "Image 1: the shop's real photo of the product."
+CUSTOMER_PHOTO_LINE = "Image 1: a customer's photo of the product."
 COLOUR_PHOTO_LINE = (
     "The same product in the ad's colour, {colour}. Take only its colour from this photo."
 )
@@ -80,7 +81,8 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
                     (
                         photo
                         for photo in photos
-                        if photo.library_number == source_number and photo.line == ONE_PHOTO_LINE
+                        if photo.library_number == source_number
+                        and photo.line in (ONE_PHOTO_LINE, CUSTOMER_PHOTO_LINE)
                     ),
                     None,
                 )

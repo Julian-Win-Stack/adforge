@@ -14,6 +14,7 @@ from agents.product_shots import SHOT_TOOL, START_PHOTO_LINE
 from agents.scene_agent import part_fix_zoom, zoom_after_draw
 from agents.scene_agent.photos import (
     COLOUR_PHOTO_LINE,
+    CUSTOMER_PHOTO_LINE,
     ONE_PHOTO_LINE,
     SelectedPhoto,
     edit_photos,
@@ -24,12 +25,13 @@ from gateway.fake import FakeModel
 from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from jobs import notices, product_look
-from jobs.library import PagePhoto, PictureLabel, add_to_library
+from jobs.library import CustomerPhoto, LibraryEntry, PagePhoto, PictureLabel, add_to_library, entry
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
 from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, picture, recorded
 from .test_draw_product_shots import (
     PEOPLE,
+    customer_photo,
     shot,
     six_scenes,  # noqa: F401
 )
@@ -41,7 +43,7 @@ ZOOM, PUT_BACK = zoom_after_draw.PICTURE_PURPOSES
 EMPTY_BOX = {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
 
 
-def recorded_start(job: Job, *, colour: bool) -> ProducedItem:
+def recorded_start(job: Job, *, colour: bool, photo: LibraryEntry | None = None) -> ProducedItem:
     scene = job.scenes.get(number=1)
     session = job.session
     assert session is not None
@@ -59,10 +61,15 @@ def recorded_start(job: Job, *, colour: bool) -> ProducedItem:
         tool_call=call,
         **SceneStep.snapshot(scene),
     )
-    source = LibraryItem.objects.get(number=1)
+    source = photo or entry(job.product.library.get(number=1))
     photos = [
         SelectedPhoto(
-            file=source.file, line=ONE_PHOTO_LINE, library_number=1, original_file=source.file
+            file=source.file,
+            line=CUSTOMER_PHOTO_LINE
+            if isinstance(source.source, CustomerPhoto)
+            else ONE_PHOTO_LINE,
+            library_number=source.number,
+            original_file=source.file,
         )
     ]
     if colour:
@@ -81,7 +88,10 @@ def recorded_start(job: Job, *, colour: bool) -> ProducedItem:
         kind=ProducedItem.Kind.STARTING_PICTURE,
         file=file_store.save("one-photo-start.png", MUG_FRONT),
         ruling={"status": "passed"},
-        sent={"form": {"start_from": 1}, "photos": [photo.model_dump() for photo in photos]},
+        sent={
+            "form": {"start_from": source.number},
+            "photos": [photo.model_dump() for photo in photos],
+        },
     )
 
 
@@ -112,9 +122,13 @@ def edit_start(start: ProducedItem) -> ProducedItem:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("six_scenes")
-@pytest.mark.parametrize("colour", [False, True], ids=["one-photo", "with-colour-photo"])
+@pytest.mark.parametrize(
+    ("colour", "customer"),
+    [(False, False), (True, False), (False, True)],
+    ids=["one-photo", "with-colour-photo", "customer-photo"],
+)
 def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
-    steps: HeldSteps, fake_model: FakeModel, colour: bool
+    steps: HeldSteps, fake_model: FakeModel, colour: bool, customer: bool
 ) -> None:
     job = Job.objects.get()
     other_side = add_to_library(
@@ -123,8 +137,9 @@ def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
         PictureLabel(kind="side", side="back", alone="yes", colour="green", label="Mug back."),
         PagePhoto(photo=3),
     )
-    start = recorded_start(job, colour=colour)
-    photo = LibraryItem.objects.get(number=1).file
+    chosen = customer_photo(job) if customer else entry(job.product.library.get(number=1))
+    start = recorded_start(job, colour=colour, photo=chosen)
+    photo = chosen.file
     extra = LibraryItem.objects.get(number=2).file
     edited = picture(1152, 2048, (20, 40, 60))
     zoomed = picture(1152, 2048, (80, 100, 120))
@@ -367,19 +382,27 @@ def test_a_redo_never_draws_from_replacement_pixels_at_the_saved_library_number(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("six_scenes")
-def test_edit_and_end_keep_the_named_photo_from_the_part_fix(steps: HeldSteps) -> None:
+@pytest.mark.parametrize(
+    "customer", [False, True], ids=["named-shop-photo", "saved-customer-photo"]
+)
+def test_edit_and_end_keep_the_photo_from_the_part_fix(steps: HeldSteps, customer: bool) -> None:
     job = Job.objects.get()
     session = job.session
     assert session is not None
-    old = recorded_start(job, colour=True)
-    named = add_to_library(
-        job,
-        file_store.save("other-mug-side.png", MUG_SIDE),
-        PictureLabel(kind="side", side="back", alone="yes", colour="green", label="Mug back."),
-        PagePhoto(photo=3),
-    )
-    job.product.photos.create(position=3, file=named.file)
-    repair_args = {"scene": 1, "part": "the handle", "what": "one handle", "photo": named.number}
+    repair_args: dict[str, object] = {"scene": 1, "part": "the handle", "what": "one handle"}
+    if customer:
+        named = customer_photo(job)
+        old = recorded_start(job, colour=False, photo=named)
+    else:
+        old = recorded_start(job, colour=True)
+        named = add_to_library(
+            job,
+            file_store.save("other-mug-side.png", MUG_SIDE),
+            PictureLabel(kind="side", side="back", alone="yes", colour="green", label="Mug back."),
+            PagePhoto(photo=3),
+        )
+        job.product.photos.create(position=3, file=named.file)
+        repair_args["photo"] = named.number
     repair_call = ToolCall.objects.create(
         session=session,
         job=job,
@@ -411,7 +434,11 @@ def test_edit_and_end_keep_the_named_photo_from_the_part_fix(steps: HeldSteps) -
         )
         tool.run(call)
         steps.run_next()
-        assert handoffs(purpose)[-1]["pictures"] == [repaired.file, named.file, colour]
+        assert handoffs(purpose)[-1]["pictures"] == [
+            repaired.file,
+            named.file,
+            *([] if customer else [colour]),
+        ]
         check = ModelCall.objects.filter(job=job, purpose="check_scene_picture").latest("pk")
         assert [each["key"] for each in check.images][1:] == [named.file]
         repaired = call.scene_steps.get().produced.get()
