@@ -90,7 +90,8 @@ def test_clearer_photo_is_saved_and_used_until_a_redo_explicitly_replaces_it(
             "Library photo 3",
         ]
         marked, candidate = (Image.open(BytesIO(item.data)) for item in request.images)
-        assert marked.convert("RGB").getpixel((0, 0))[0] > 200
+        red = marked.getchannel("R").getpixel((0, 0))
+        assert isinstance(red, int) and red > 200
         assert candidate.width == 768
         return {"numbers": [3], "why": "The same subject is clearer from the same side."}
 
