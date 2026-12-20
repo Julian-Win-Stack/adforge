@@ -8,6 +8,30 @@ from jobs.photos import PICK_INSTRUCTIONS
 from .test_frozen_fact_check_rules import FACT_CHECK_VIDEO_WORDS
 
 
+def test_the_ideas_size_fact_and_owner_size_box_keep_the_agreed_words() -> None:
+    from agents.changing_facts import IDEAS_SIZE_FACT, IDEAS_SIZE_KNOWN
+    from agents.plan_tools import OWNER_SIZE_BOX, OneAgentWritePlan
+    from jobs.tiny_product import OWNER_SIZE_LINE
+
+    assert IDEAS_SIZE_FACT.format(size="20 mm") == (
+        "No real size was found for this product on the page, in the listing or in the photos. "
+        "The app's guess is about 20 mm at its longest, rough. When you write a new Ideas "
+        "card, ask the owner one size question with the guess as your pick. Leave the question "
+        "out for a soft product that takes its size from the body wearing it, such as clothing."
+    )
+    assert OWNER_SIZE_BOX == (
+        "The product's longest side in millimetres, as the owner gave it. A tap on the "
+        "suggested size on the Ideas card counts as their answer. Leave null if they gave no size."
+    )
+    assert OneAgentWritePlan.model_fields["owner_longest_side_mm"].description == OWNER_SIZE_BOX
+    assert IDEAS_SIZE_KNOWN == (
+        "The owner gave the product's size. The Ideas card no longer needs a size question."
+    )
+    assert OWNER_SIZE_LINE.format(mm="110") == (
+        "Size in the picture: the owner gave 110 mm as the product's longest side."
+    )
+
+
 def test_the_listing_measurement_questions_and_size_rule() -> None:
     from jobs import library, listing_size, product_look
 

@@ -17,11 +17,12 @@ from jobs import (
     product_options,
     real_pictures,
     stale,
+    tiny_product,
     work,
 )
 from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
-from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import (
     CheckedPlan,
@@ -779,6 +780,10 @@ class _SavedPlan(_PlanTarget, PlanForm):
 PER_SHOT_PLACE = "per shot:"
 _PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot", "clip_look")
 _CONTAINER_BOX = "product_container"
+OWNER_SIZE_BOX = (
+    "The product's longest side in millimetres, as the owner gave it. A tap on the "
+    "suggested size on the Ideas card counts as their answer. Leave null if they gave no size."
+)
 CONTAINER_ADVICE = (
     "\n\nThis plan says a container holds or hides the product, so two facts about the "
     "models matter for it:\n"
@@ -853,6 +858,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
 
     name = "write_plan"
     form_version = real_pictures.PLAN_GUIDANCE_VERSION
+    owner_longest_side_mm: float | None = Field(default=None, description=OWNER_SIZE_BOX)
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
         description="The ad's idea in one sentence, in your own words. Name who is on screen "
@@ -946,7 +952,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         side_review = SideReview(through=call.read_up_to)
 
         def save() -> str:
-            # Keep the detail, look and checkpoint together, including after a worker stops.
+            # Keep the plan, any size the owner gave and the checkpoint together.
             with transaction.atomic():
                 locked = Job.with_dropped.select_for_update().get(pk=job.pk)
                 _check_ad_can_work(call, locked)
@@ -957,7 +963,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                 look = (
                     self.look if detail is None else _look_with_place(self.look or "", self.place)
                 )
-                return self._save_plan(
+                result = self._save_plan(
                     call,
                     locked,
                     earlier,
@@ -966,6 +972,12 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     detail=detail,
                     side_review=side_review,
                 )
+                if self.owner_longest_side_mm is not None:
+                    Product.objects.filter(pk=locked.product_id).update(
+                        longest_side_mm=self.owner_longest_side_mm,
+                        longest_side_from=tiny_product.FROM_OWNER,
+                    )
+                return result
 
         try:
             return side_review.run(save)
@@ -1046,6 +1058,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     "key_moment",
                     "key_moment_action",
                     "key_moment_face",
+                    "owner_longest_side_mm",
                     *_PLAN_DETAIL_BOXES,
                     _CONTAINER_BOX,
                 }
