@@ -18,7 +18,7 @@ from chat.models import Attachment, Message
 
 from . import library_items, pace, product_options, stale
 from .cast import members
-from .library import library_of
+from .library import available_library, library_of
 from .models import (
     BROLL_FIELDS,
     PLANNED_FOR_THE_ACTION,
@@ -800,7 +800,7 @@ def packaging_missing(scene: Scene, *, number: int | None = None) -> str | None:
     """Why the scene's packaging photo isn't a picture its ad's library holds, or None."""
     if number is None and scene.kind != Scene.Kind.BROLL:
         number = scene.packaging_photo
-    if number is None or scene.job.product.library.filter(number=number).exists():
+    if number is None or available_library(scene.job.product).filter(number=number).exists():
         return None
     return (
         f"scene {scene.number or 'new'} names picture {number} as its packaging "
