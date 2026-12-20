@@ -37,6 +37,8 @@ The flow is one function with four seams, each its own module, each built and te
 - **Light** (`jobs/paste_relight.py`) makes one relight call. It keeps the relight only when the
   product's outline, the scene's colour drift and the product's tint pass their tests. Excessive
   scene drift can make the colour correction tint a product whose original colour the model kept.
+  When the app keeps a relight, it tells the Producer that it laid the photo's outline back on
+  the relit product to check that its shape, size and place did not move.
 
 Every later picture made from a pasted one keeps the real product: an edit and an end picture get
 it pasted again over the model's new copy (`new_place.find_and_paste`,
