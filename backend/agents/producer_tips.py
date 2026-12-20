@@ -9,7 +9,7 @@ from django.db.models import Q, QuerySet
 
 from chat.models import Attachment, Message, Session
 from gateway.types import Happened, StepFinished, ToolUse
-from jobs.end_card_example import EXAMPLE_HEADING, working_card
+from jobs.end_card_example import EXAMPLE_HEADING, EXAMPLE_NOTE, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
 from jobs.picture_rules import BEFORE_IDEAS, OLD_BEFORE_IDEAS_ALL, split_picture_answer
 
@@ -115,9 +115,7 @@ def append_to(call: ToolCall) -> str:
         ).exists()
     ):
         call.result += (
-            f"\n\n{EXAMPLE_HEADING}. Change it freely or discard it. "
-            "It is drawn only if you put it in the words page.\n\n"
-            f"```html\n{working_card(call.job)}\n```"
+            f"\n\n{EXAMPLE_HEADING}. {EXAMPLE_NOTE}\n\n```html\n{working_card(call.job)}\n```"
         )
         # write_plan may have saved the detail on a different instance of this ad.
         call.job.refresh_from_db(fields=["chosen_plan"])

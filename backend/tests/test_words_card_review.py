@@ -1,5 +1,6 @@
 """Review what the browser actually drew on the end card."""
 
+import re
 import subprocess
 from dataclasses import replace
 from io import BytesIO
@@ -210,7 +211,9 @@ def _case_ad(
         "Prepare the final edit.", ("edit_scene", {"scene": 1, "overlay": "For the daily trip"})
     )
     [answer] = results_of("edit_scene")
-    assert "Working end card for this ad" in answer and "discard it" in answer
+    assert (
+        "Working end card for this ad" in answer and "Put it in the words page as it is" in answer
+    )
     _, _, block = answer.partition("```html\n")
     example, _, _ = block.partition("\n```")
     assert (
@@ -398,6 +401,8 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     assert findings.count("centered at 486 across") == 2
     assert findings.count("54 left of the frame's middle (540)") == 2
     assert MEASURED_AT_JOIN not in results_of("assemble_ad")[-1]
+    # The example card kept whole, as drawn, has every part the example had.
+    assert "Your end card left out" not in written
 
     def written_before_the_measurement(**changes: Any) -> None:
         job.refresh_from_db()
@@ -424,3 +429,11 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     producer.told("Join the ad again.", join)
     redrawn = results_of("assemble_ad")[-1]
     assert redrawn.splitlines()[-1].startswith(MEASURED_AT_JOIN), redrawn
+
+    # A card that drops the example's button and website hears both, to put back.
+    plainer = re.sub(r'<div class="card-row card-(action|url)">.*?</div></div>', "", example)
+    producer.told("Save a plainer card.", ("write_words_page", {"html": plainer}))
+    assert (
+        "Your end card left out the Shop now button and the website"
+        in results_of("write_words_page")[-1]
+    )

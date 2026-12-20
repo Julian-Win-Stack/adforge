@@ -46,7 +46,7 @@ This playbook gives advice. A line that code checks says so.
 
 ### End card
 
-- Choose the words and end card with the ad's saved look in view. A loud price can break the mood of a quiet ad.
+- Choose the words and end card with the ad's saved look in view.
 - Show the shop logo when available, a product photo (the product alone when there is such a photo), the product name and price, one or two trust points from the page, a call to action and the shop website. Trust points can include the rating and count, a guarantee, returns or shipping.
 - Use the planned option's price. If options have different prices and the ad shows no single option, use “From” with the lowest price.
 - Cover the entire frame with the background for the entire card. Cut straight to it on a strong beat, without a crossfade.

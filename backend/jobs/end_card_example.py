@@ -1,7 +1,9 @@
 """Fill an editable end-card example from one ad's saved facts and pictures."""
 
+import re
 from colorsys import hls_to_rgb, rgb_to_hls
 from dataclasses import dataclass
+from decimal import Decimal
 from html import escape
 from io import BytesIO
 from math import dist
@@ -30,6 +32,10 @@ from .models import Job
 from .work import END_CARD_SMALLEST_CROP
 
 EXAMPLE_HEADING = "Working end card for this ad"
+EXAMPLE_NOTE = (
+    "This is the ad's end card. Put it in the words page as it is. Change a part of it only "
+    "when the owner asked for that change, and change only that part."
+)
 
 _BOTTOM_STRIP = assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM
 # The stack fills the frame between the covered top and bottom strips, clear of the right
@@ -283,4 +289,99 @@ def working_card(job: Job) -> str:
         '<section id="example-card" data-start="end-card:start" data-end="end-card:end" '
         f'style="background:{ground};color:{ink}">\n<div class="card-stack">\n{logo_html}\n'
         f'{photo_html}\n<div class="card-copy">\n{parts}\n</div>\n</div></section>'
+    )
+
+
+@dataclass(frozen=True)
+class ExampleParts:
+    """What the example end card shows for one ad: each part, or blank when it has none."""
+
+    name: str
+    price: str
+    prices: tuple[frozenset[Decimal], frozenset[Decimal]]
+    fact: bool
+    rating: bool
+    website: str
+    logo: str
+
+
+def example_parts(job: Job) -> ExampleParts:
+    """The parts `working_card` puts on this ad's example, read without drawing it."""
+    logo = next(
+        (name for name in ad_words.assets_for(job).pictures if name.startswith("shop-logo.")), ""
+    )
+    rating = job.product.selling_facts.get("rating")
+    return ExampleParts(
+        name=job.product.product_name,
+        price=ad_words.display_card_price(job),
+        prices=ad_words.card_prices(job),
+        fact=bool(job.end_card_line),
+        rating=bool(rating) and isinstance(rating, str),
+        website=assembly.website_of(job.product.product_url),
+        logo=logo,
+    )
+
+
+_ACTION = "shop now"
+_WORD = re.compile(r"[^\W\d_]{2,}")
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _shows(texts: list[str], part: str) -> bool:
+    return any(_plain(part) in text for text in texts)
+
+
+def _other_line(texts: list[str], parts: ExampleParts) -> bool:
+    """Whether the card shows any words besides the name, price, button and website."""
+    known = [_plain(part) for part in (parts.name, parts.price, _ACTION, parts.website) if part]
+    for text in texts:
+        for part in known:
+            text = text.replace(part, " ")
+        if _WORD.search(ad_words.without_prices(text)):
+            return True
+    return False
+
+
+def left_out(parts: ExampleParts, review: words_page.ReviewRecord, html: str) -> list[str]:
+    """Name each part the example card had that the drawn end card does not show.
+
+    The fact line and rating may be reworded: any other line on the card counts for both.
+    The logo is read from the page's HTML, since the drawing review sees only product pictures.
+    """
+    texts = [_plain(text) for text in review["card_text"]]
+    missing = []
+    if parts.logo and parts.logo not in html:
+        missing.append("the shop logo")
+    if not review["product_picture"]:
+        missing.append("the product photo")
+    if parts.name and not _shows(texts, parts.name):
+        missing.append("the product name")
+    other = _other_line(texts, parts)
+    if parts.fact and not other:
+        missing.append("the fact line")
+    if (
+        parts.price
+        and parts.prices[0]
+        and not ad_words.shows_price(review["card_text"], parts.prices)
+    ):
+        missing.append("the price")
+    if parts.rating and not other:
+        missing.append("the rating")
+    if not _shows(texts, _ACTION):
+        missing.append("the Shop now button")
+    if parts.website and not _shows(texts, parts.website):
+        missing.append("the website")
+    return missing
+
+
+def left_out_line(missing: list[str]) -> str:
+    """Tell the Producer which example parts its card left out, to put back."""
+    named = missing[0] if len(missing) == 1 else f"{', '.join(missing[:-1])} and {missing[-1]}"
+    them = "it" if len(missing) == 1 else "them"
+    return (
+        f"Your end card left out {named}, which the example card has. "
+        f"Put {them} back unless the owner asked to remove {them}."
     )

@@ -13,7 +13,7 @@ from pydantic import Field
 from adforge import file_store
 from chat.models import Message
 from gateway.types import Image
-from jobs import ad_words, assembly, notices, pace, words_page, work
+from jobs import ad_words, assembly, end_card_example, notices, pace, words_page, work
 from jobs.models import Job
 
 from .loop import Failed, Refused, ToolResult
@@ -197,6 +197,15 @@ class WriteWordsPage(AdTool):
                     reply.extend(_scene_pictures_note(pictured))
                     reply.extend(missing_planned(html, current, rendered=draft.rendered_text))
                     reply.extend(_direct_words_advice(current, assets, draft.review))
+                    card_left_out = (
+                        end_card_example.left_out(
+                            end_card_example.example_parts(current), review, html
+                        )
+                        if review is not None
+                        else []
+                    )
+                    if card_left_out:
+                        reply.append(end_card_example.left_out_line(card_left_out))
                     if findings:
                         reply.extend(["Findings to fix before joining:", *findings])
                     current.words_page = page
@@ -213,6 +222,13 @@ class WriteWordsPage(AdTool):
                             current,
                             notices.ON_SCREEN_FAILED_SHOWN,
                             f"write_words_page: {failed_note}",
+                            Message.Level.INFO,
+                        )
+                    if card_left_out:
+                        notices.post_notice(
+                            current,
+                            notices.END_CARD_PARTS_LEFT_OUT,
+                            "write_words_page: " + end_card_example.left_out_line(card_left_out),
                             Message.Level.INFO,
                         )
                     for line in left_out:
