@@ -208,7 +208,7 @@ def test_a_label_persists_the_measurement_field_and_old_labels_default_to_no(
             == "boolean"
         )
         assert library.STATES_MEASUREMENT_FIELD in request.instructions
-        return {**LABELLED, "kind": "chart", "states_measurement": True}
+        return {**LABELLED, "kind": "chart", "option": 0, "states_measurement": True}
 
     fake_model.answer_unscripted("label_photo", label)
     library_items.add_kept_photos(listing_job)

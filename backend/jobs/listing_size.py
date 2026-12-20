@@ -11,7 +11,6 @@ from django.db import transaction
 from pydantic import BaseModel, Field, FiniteFloat
 
 from adforge import file_store
-from chat.models import Message
 from gateway.gateway import call_model, charged_to
 from gateway.types import Handoff, Image
 
@@ -127,12 +126,11 @@ def keep(job: Job, product: Product) -> bool:
         size = _read(job, product)
     except Exception as error:
         logger.exception("Product %s: the listing's size could not be read", product.pk)
-        notices.post_notice(
+        notices.post_once(
             product,
             notices.LISTING_SIZE_FAILED,
             f"The listing's size could not be read ({error or type(error).__name__}). "
             "The shop's photos are measured next.",
-            Message.Level.PROBLEM,
         )
         return False
 
