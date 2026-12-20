@@ -36,7 +36,7 @@ import {
 } from "./icons";
 import { Menu, type MenuChoice } from "./Menu";
 import { CopyAdLinksButton } from "./CopyAdLinks";
-import { StatusChip } from "./StaffNotes";
+import { sameIds, StatusChip } from "./StaffNotes";
 
 /** Where the open folders are remembered between visits, in this browser only. */
 const OPEN_FOLDERS_KEY = "adforge.open-folders";
@@ -164,6 +164,17 @@ export function SessionList({
   const folderStatusesSaved = useRef(new Map<string, number[]>());
   const folderStatusesWanted = useRef(new Map<string, number[]>());
   const folderStatusesSaving = useRef(new Set<string>());
+  // The folders as they are now, so a status save that ends late doesn't put back an old name.
+  const latestFolders = useRef(folders);
+  useEffect(() => {
+    latestFolders.current = folders;
+  }, [folders]);
+
+  /** Shows these statuses on the folder as it is now, if it is still there. */
+  function showFolderStatuses(id: string, statuses: number[]) {
+    const now = latestFolders.current.find((one) => one.id === id);
+    if (now !== undefined) onFolderSaved({ ...now, staff_statuses: statuses });
+  }
 
   function tickFolderStatuses(folder: Folder, next: number[]) {
     const id = folder.id;
@@ -173,26 +184,26 @@ export function SessionList({
     const ordered = staffStatuses.map((one) => one.id).filter((one) => next.includes(one));
     folderStatusesWanted.current.set(id, ordered);
     onFolderSaved({ ...folder, staff_statuses: ordered });
-    void saveFolderStatuses(folder);
+    void saveFolderStatuses(id);
   }
 
-  async function saveFolderStatuses(folder: Folder) {
-    const id = folder.id;
+  async function saveFolderStatuses(id: string) {
     if (folderStatusesSaving.current.has(id)) return;
     folderStatusesSaving.current.add(id);
     try {
       for (;;) {
         const sending = folderStatusesWanted.current.get(id) ?? [];
-        const saved = folderStatusesSaved.current.get(id) ?? [];
-        if (sending.length === saved.length && sending.every((one, i) => one === saved[i])) break;
+        if (sameIds(sending, folderStatusesSaved.current.get(id) ?? [])) break;
         await setFolderStatuses(id, sending);
         folderStatusesSaved.current.set(id, sending);
       }
+      // A rename answered during the save can carry the older statuses: show the saved ones.
+      showFolderStatuses(id, folderStatusesSaved.current.get(id) ?? []);
       setError(null);
     } catch {
       const saved = folderStatusesSaved.current.get(id) ?? [];
       folderStatusesWanted.current.set(id, saved);
-      onFolderSaved({ ...folder, staff_statuses: saved });
+      showFolderStatuses(id, saved);
       setError("Couldn't save the folder's status. Try again.");
     } finally {
       folderStatusesSaving.current.delete(id);
