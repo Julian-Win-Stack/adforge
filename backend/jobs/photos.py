@@ -25,6 +25,7 @@ from . import colours, product_options
 from .colours import NONE, entries, entry
 from .library import (
     PERSON_IN_PICTURE_FIELD,
+    STATES_MEASUREMENT_FIELD,
     Alone,
     Kind,
     PersonInPicture,
@@ -66,7 +67,7 @@ from them; empty for every other kind.
 - label: one sentence saying what the picture shows, as you would tell someone who can't see \
 it: the product, its state, what else is in it. For a before/after, say which part is before \
 and which is after."""
-LABEL_FIELDS += f"\n- {PERSON_IN_PICTURE_FIELD}"
+LABEL_FIELDS += f"\n- {PERSON_IN_PICTURE_FIELD}\n- {STATES_MEASUREMENT_FIELD}"
 
 # The picker's product option (#780): it finds the options and names one in the same answer.
 OPTION_FIELD = """\
@@ -231,6 +232,7 @@ class PickedPicture(BaseModel):
     side: Side
     alone: Alone
     person: PersonInPicture | SkipJsonSchema[None] = None
+    states_measurement: bool = False
     colour: str = Field(
         description="The product's colour in the picture: one entry of colours, or none when "
         "the product's own body isn't in it."
@@ -265,6 +267,7 @@ class PickedPicture(BaseModel):
             side=self.side,
             alone=self.alone,
             person=self.person or "",
+            states_measurement=self.states_measurement,
             colour=colour,
             target=self.target,
             option=option,
@@ -346,6 +349,7 @@ class PhotoLabel(BaseModel):
     side: Side
     alone: Alone
     person: PersonInPicture | SkipJsonSchema[None] = None
+    states_measurement: bool = False
     colour: str = Field(
         description="The product's colour in the picture, one word; two joined by a hyphen."
     )
@@ -380,6 +384,7 @@ class PhotoLabel(BaseModel):
             side=self.side,
             alone=self.alone,
             person=self.person or "",
+            states_measurement=self.states_measurement,
             colour=entry(self.colour),
             target=self.target,
             option=product_options.kept_as(answered, options or []),

@@ -26,10 +26,12 @@ from . import (
     body_measure,
     job_locks,
     library_items,
+    listing_size,
     notices,
     page,
     product_card,
     product_options,
+    rough_size,
     tiny_product,
 )
 from .library import LibraryEntry, LookFrame, library_of
@@ -45,6 +47,8 @@ BOX_PURPOSE = "find_drawn_product"
 PENDING = "pending"
 READY = "ready"
 FAILED = "failed"
+SIZE_PENDING = "pending"
+SIZE_DONE = "done"
 # The writer sees at most this many real photos, close-ups first.
 MOST_PHOTOS = 8
 # The writer waits this long at most for the Product card's real size, written beside it.
@@ -59,13 +63,19 @@ OWNER_LINE = (
     "How I read your product from its photos (I add this to every picture I draw of it; tell "
     "me if anything is wrong and I'll fix it):\n{look}"
 )
+LONGEST_SIDE_RULE = """\
+- longest_side_mm: the main part's longest side in millimetres, as a number, from the page's
+  size or a size the photos make plain; null when neither says. Count only a length of the
+  whole main part itself. A chain's, cord's or strap's length, a band's or wire's thickness,
+  a weight, a capacity, a clothing size, packaging or a count is never its size. A set of
+  sizes the buyer picks from is not one size."""
 
 MEASURE_INSTRUCTIONS = """These are the shop's real photos of one product. Pick the measuring
 photo: the one that shows the product largest and sharpest, front on, in its true colour. Give
 its library number and a tight box around the whole product in it (left, top, right, bottom as
 shares of the photo's width and height, 0 to 1)."""
 
-WRITER_INSTRUCTIONS = """Write what this product really looks like, so a picture model that never
+WRITER_INSTRUCTIONS = f"""Write what this product really looks like, so a picture model that never
 saw it draws it exactly. You see the shop's real photos and the measuring cut: the product cut
 out of the measuring photo and enlarged.
 
@@ -100,8 +110,7 @@ Answer each part from the photos and the page:
   measuring cut, each a share of the main part's longest side or of another named part, with
   a plain name that can be measured again on another picture ("arm width / cross height"),
   and its value as a number (0.24).
-- longest_side_mm: the main part's longest side in millimetres, as a number, from the page's
-  size or a size the photos make plain; null when neither says.
+{LONGEST_SIDE_RULE}
 
 Word rules: no soft or sales words (dainty, delicate, elegant, sleek and the like). For every
 shape fact say what it is and what it is not ("short and chunky, not slim"). Only what the
@@ -348,7 +357,11 @@ def start(job: Job) -> None:
     from agents.page_video_watch import in_progress
 
     product = Product.objects.get(pk=job.product_id)
-    if product.product_look_status in (READY, FAILED) or in_progress(job) or not real_photos(job):
+    if product.product_look_status == FAILED or in_progress(job):
+        return
+    if product.product_look_status == READY and product.longest_side_status != SIZE_PENDING:
+        return
+    if product.product_look_status != READY and not real_photos(job):
         return
     Product.objects.filter(pk=product.pk, product_look_status="").update(
         product_look_status=PENDING
@@ -383,35 +396,80 @@ def ensure(job: Job) -> str:
 
     with job_locks.one_at_a_time(job_locks.PRODUCT_LOOK_LOCK, str(job.product_id)):
         product = Product.objects.get(pk=job.product_id)
-        if product.product_look_status in (READY, FAILED):
+        if product.product_look_status == FAILED:
             return look_of(product)
         if in_progress(job):
-            return ""
-        product = _after_the_card(product)
-        if product.product_card_status == product_card.PENDING:
-            notices.post_notice(
-                product,
-                notices.PRODUCT_LOOK_WITHOUT_CARD,
-                f"The Product card was still being written after {CARD_WAIT_SECONDS} s, so the "
-                "look line is written without the card's real size.",
-                Message.Level.INFO,
-            )
-        photos = real_photos(job)[:MOST_PHOTOS]
-        if not photos:
-            _failed(product, "no real photo of the product is in the library")
-            return ""
+            return look_of(product)
+        if product.product_look_status != READY:
+            _write_look(job, product)
+
+    product = Product.objects.get(pk=job.product_id)
+    if product.product_look_status == READY:
+        _shown_once_planned(job)
+        _finish_size(job, product)
+    return look_of(product)
+
+
+def _write_look(job: Job, product: Product) -> None:
+    product = _after_the_card(product)
+    if product.product_card_status == product_card.PENDING:
+        notices.post_notice(
+            product,
+            notices.PRODUCT_LOOK_WITHOUT_CARD,
+            f"The Product card was still being written after {CARD_WAIT_SECONDS} s, so the "
+            "look line is written without the card's real size.",
+            Message.Level.INFO,
+        )
+    photos = real_photos(job)[:MOST_PHOTOS]
+    if not photos:
+        _failed(product, "no real photo of the product is in the library")
+        return
+    try:
+        with charged_to(None):
+            written = write(job, product, photos)
+    except Exception as error:
+        logger.exception("Job %s: the look line couldn't be written", job.pk)
+        _failed(product, str(error) or type(error).__name__)
+        return
+    _keep_unless_ready(product, written.parts)
+
+
+def _finish_size(job: Job, product: Product) -> None:
+    if product.longest_side_status != SIZE_PENDING:
+        return
+    with job_locks.try_one_at_a_time(job_locks.PRODUCT_SIZE_LOCK, str(product.pk)) as available:
+        if not available:
+            return
+        product.refresh_from_db()
+        if product.longest_side_status != SIZE_PENDING:
+            return
         try:
-            with charged_to(None):
-                written = write(job, product, photos)
+            if not listing_size.keep(job, product):
+                _size_from_photos(job)
+                if not rough_size.keep_beside(job, real_photos(job)):
+                    rough_size.keep_guess(job)
         except Exception as error:
-            logger.exception("Job %s: the look line couldn't be written", job.pk)
-            _failed(product, str(error) or type(error).__name__)
-            return ""
-        if _keep_unless_ready(product, written.parts):
-            _size_from_photos(job)
-    # A plan card shown while it was written left the owner's message to whoever saves it.
-    _shown_once_planned(job)
-    return look_of(Product.objects.get(pk=job.product_id))
+            logger.exception("Product %s: the size read stopped", product.pk)
+            notices.post_once(
+                product, notices.PRODUCT_SIZE_FAILED, f"The size read stopped: {error}"
+            )
+        Product.objects.filter(pk=product.pk, longest_side_status=SIZE_PENDING).update(
+            longest_side_status=SIZE_DONE
+        )
+
+
+def resume_interrupted() -> None:
+    """Resume size work for the shown products whose look lines are already ready."""
+    jobs = (
+        Job.with_dropped.filter(
+            product__longest_side_status=SIZE_PENDING, session__deleted_at__isnull=True
+        )
+        .select_related("product")
+        .order_by("product_id", "number")
+        .distinct("product_id")
+    )
+    for job in jobs.iterator():
+        start(job)
 
 
 def _size_from_photos(job: Job) -> None:
@@ -559,19 +617,19 @@ def _scaled(picture: PIL.Image.Image, name: str) -> str:
     return file_store.save(name, data.getvalue())
 
 
-def _keep_unless_ready(product: Product, written: WrittenLook) -> bool:
+def _keep_unless_ready(product: Product, written: WrittenLook) -> None:
     """Keep the written parts, their look line and the size as ready, never over a look line
-    already ready (the owner's correction may have saved one meanwhile). Whether they were
-    kept."""
+    already ready (the owner's correction may have saved one meanwhile)."""
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=product.pk)
         if kept.product_look_status == READY:
-            return False
-        kept.longest_side_mm = written.longest_side_mm
+            return
+        if kept.longest_side_mm is None:
+            kept.longest_side_mm = written.longest_side_mm
+        kept.longest_side_status = SIZE_DONE if kept.longest_side_mm is not None else SIZE_PENDING
         _keep(
             kept, LookParts.model_validate(written.model_dump(include=set(LookParts.model_fields)))
         )
-    return True
 
 
 def change_part(product: Product, part: str, text: str) -> str:
@@ -684,6 +742,7 @@ def _keep(product: Product, parts: LookParts) -> None:
             "product_look",
             "product_look_status",
             "longest_side_mm",
+            "longest_side_status",
         ]
     )
 
@@ -707,6 +766,9 @@ def clear(product: Product) -> list[str]:
     product.product_look_status = ""
     product.longest_side_mm = None
     product.longest_side_from = ""
+    product.longest_side_range_mm = []
+    product.longest_side_guess_mm = None
+    product.longest_side_status = ""
     product.longest_side_photos = []
     return [
         "product_look",
@@ -714,5 +776,8 @@ def clear(product: Product) -> list[str]:
         "product_look_status",
         "longest_side_mm",
         "longest_side_from",
+        "longest_side_range_mm",
+        "longest_side_guess_mm",
+        "longest_side_status",
         "longest_side_photos",
     ]

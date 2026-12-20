@@ -12,7 +12,9 @@ from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Session
 from gateway.fake import FakeModel
+from gateway.gateway import call_model
 from gateway.models import ModelCall
+from gateway.types import Handoff, Image
 from jobs import body_measure, notices
 from jobs.body_measure import BodyScale, Measured, scale_of
 from jobs.models import Job
@@ -180,7 +182,7 @@ def test_a_person_who_wears_the_product_gives_a_scale_at_the_frames_size(
     assert found.per_cm == pytest.approx(10.8)
     [asked] = [r for r in fake_model.asked if r.purpose == body_measure.PURPOSE]
     assert asked.instructions == body_measure.INSTRUCTIONS
-    assert asked.handoff.model_dump() == {"product_name": "Silver pendant"}
+    assert asked.handoff.model_dump() == {"product_name": "Silver pendant", "rules_version": 2}
     assert [image.label for image in asked.images] == ["The picture"]
 
 
@@ -230,3 +232,34 @@ def test_the_same_picture_is_measured_once_and_recorded_against_the_ad(
         purpose=body_measure.PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED
     )
     assert call.job_id == job.pk
+
+
+def test_the_new_measure_ignores_an_answer_saved_with_the_old_words_once(
+    job: Job, picture: str, fake_model: FakeModel
+) -> None:
+    class OldHandoff(Handoff):
+        product_name: str
+
+    measuring(fake_model, side_on(pupils=63), answer(pupils=63))
+    old = call_model(
+        job=job,
+        purpose=body_measure.PURPOSE,
+        instructions="Measure the person and the product using the old rules.",
+        handoff=OldHandoff(product_name="Silver pendant"),
+        output=Measured,
+        images=[Image("The picture", picture)],
+        pay_once=True,
+    )
+    assert not old.longest_side_readable
+
+    first = body_measure.person_scale(job, picture)
+    second = body_measure.person_scale(job, picture)
+
+    assert isinstance(first, BodyScale)
+    assert first == second
+    assert (
+        ModelCall.objects.filter(
+            purpose=body_measure.PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED
+        ).count()
+        == 2
+    )

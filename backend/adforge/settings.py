@@ -220,6 +220,11 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 SIDE_CHECK_BEFORE_DRAW = os.environ.get("SIDE_CHECK_BEFORE_DRAW", "1").strip() != "0"
 SIDE_CHECK_AFTER_DRAW = os.environ.get("SIDE_CHECK_AFTER_DRAW", "1").strip() != "0"
 BIGGER_PHOTO_BEFORE_DRAW = os.environ.get("BIGGER_PHOTO_BEFORE_DRAW", "1").strip() != "0"
+LISTING_PRODUCT_SIZE = os.environ.get("LISTING_PRODUCT_SIZE", "1").strip() != "0"
+# PROTOTYPE #1942 off switches (jobs.rough_size): step 4, a rough size beside the product;
+# step 5, a text guess kept apart for the owner's size question.
+SIZE_BESIDE_PHOTOS = os.environ.get("SIZE_BESIDE_PHOTOS", "1").strip() != "0"
+SIZE_GUESS = os.environ.get("SIZE_GUESS", "1").strip() != "0"
 
 # A pictures-only test (issue #1593): with STOP_BEFORE_FILMING=1 the Producer's film tool pays
 # for no clip and answers that the pictures are the result (agents/one_agent_filming.py). For

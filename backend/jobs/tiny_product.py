@@ -38,6 +38,15 @@ FROM_PHOTOS_WORDS = (
 )
 
 
+# PROTOTYPE #1942: a rough size measured against a person or an everyday thing beside the product
+# (jobs.rough_size), and the words the tiny line then says it with.
+FROM_BESIDE = "beside"
+FROM_BESIDE_WORDS = (
+    "at its longest, measured roughly against a person or a thing beside it in the shop's "
+    "photos (the page gives no size)."
+)
+
+
 def is_tiny(product: Product) -> bool:
     """Whether the product is tiny; a product of no known size is not."""
     mm = product.longest_side_mm
@@ -57,4 +66,6 @@ def tiny_line(product: Product) -> str:
     line = TINY_LINE.format(mm=f"{product.longest_side_mm:g}")
     if product.longest_side_from == FROM_PHOTOS:
         line = line.replace(AT_ITS_LONGEST, FROM_PHOTOS_WORDS, 1)
+    elif product.longest_side_from == FROM_BESIDE:
+        line = line.replace(AT_ITS_LONGEST, FROM_BESIDE_WORDS, 1)
     return line

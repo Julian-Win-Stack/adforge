@@ -146,6 +146,9 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
                                 relabelled.append(photo.position)
                         label = from_file
                 if label is not None:
+                    if photo.states_measurement != label.states_measurement:
+                        photo.states_measurement = label.states_measurement
+                        photo.save(update_fields=["states_measurement"])
                     added.append(
                         add_to_library(
                             job, photo.file, label, kept.source, pixel_note=photo.pixel_note

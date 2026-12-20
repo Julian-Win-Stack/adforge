@@ -31,7 +31,15 @@ from gateway.types import (
     Shown,
     UnusableReply,
 )
-from jobs import customer_face, notices, photo_polish, product_card, side_check, step_lines
+from jobs import (
+    customer_face,
+    notices,
+    photo_polish,
+    product_card,
+    product_look,
+    side_check,
+    step_lines,
+)
 from jobs.models import (
     HISTORICAL_SCENE_WORK,
     AgentFix,
@@ -1423,6 +1431,7 @@ def carry_on_after_the_worker_starts() -> None:
             Session.objects.filter(pk=session.pk).update(producer_seen_at=None, **LET_GO)
             wake_producer(str(session.pk))
     product_card.resume_interrupted()
+    product_look.resume_interrupted()
 
 
 def _owner_unanswered_on_hold(session: Session) -> bool:

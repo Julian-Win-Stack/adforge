@@ -56,6 +56,8 @@ SHOT_SIDE_CHECK_LOCK = 31
 OWNER_PART_REPAIR_LOCK = 34
 # One source-photo question for exactly these images and words, shared by a product's ads.
 SHOT_PHOTO_QUESTION_LOCK = 1936
+# The shared size read runs after the look line is ready, one per product at a time.
+PRODUCT_SIZE_LOCK = 35
 
 
 @contextmanager

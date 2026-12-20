@@ -8,6 +8,43 @@ from jobs.photos import PICK_INSTRUCTIONS
 from .test_frozen_fact_check_rules import FACT_CHECK_VIDEO_WORDS
 
 
+def test_the_listing_measurement_questions_and_size_rule() -> None:
+    from jobs import library, listing_size, product_look
+
+    assert listing_size.READER_INSTRUCTIONS.format(
+        name="Product", where=listing_size.TEXT_SOURCES
+    ) == (
+        "This is a shop's listing for one product: Product. List every size or measurement the "
+        "listing\ngives for the product. For each: the words as written, the number and unit, "
+        "which part it\nmeasures (the whole product, the main piece, a chain, cord or strap, the "
+        "packaging, a pack count,\na clothing size), and where it stands (the title, an option "
+        "or variant name, the description).\nWhen it is a ring size or a bracelet or bangle "
+        "size, also give the width across in millimetres\nthat size stands for. List nothing "
+        "the listing does not state. An empty list when it states none."
+    )
+    assert listing_size.PICTURE_SOURCE == "a picture"
+    assert listing_size.PICTURE_INSTRUCTION == "Sizes printed in the listing's pictures count too."
+    assert listing_size.PICTURE_LABEL == "Library picture {number}"
+    assert (
+        listing_size.BUYER_PICKED_FIELD
+        == "True when this is one of a set of sizes the buyer can choose from."
+    )
+    assert library.STATES_MEASUREMENT_FIELD == (
+        "states_measurement: true when the picture itself states a measurement of the product "
+        "in numbers, such as a size chart, a drawing with dimensions, or a ruler or tape laid "
+        "beside it. False otherwise."
+    )
+    assert product_look.LONGEST_SIDE_RULE == (
+        "- longest_side_mm: the main part's longest side in millimetres, as a number, from the "
+        "page's\n  size or a size the photos make plain; null when neither says. Count only a "
+        "length of the\n  whole main part itself. A chain's, cord's or strap's length, a band's "
+        "or wire's thickness,\n  a weight, a capacity, a clothing size, packaging or a count is "
+        "never its size. A set of\n"
+        "  sizes the buyer picks from is not one size."
+    )
+    assert product_look.LONGEST_SIDE_RULE in product_look.WRITER_INSTRUCTIONS
+
+
 def test_the_real_picture_list_heading_matches_the_agreed_text() -> None:
     from jobs.real_pictures import LIST_HEADING
 
@@ -504,3 +541,18 @@ def test_the_post_draw_side_check_matches_the_agreed_text() -> None:
         "camera so the {label} that library photo {photo} shows faces the camera, or keep a shop "
         "photo itself as the shot."
     )
+def test_the_person_measure_reads_worn_bands_and_boxes_only_the_product() -> None:
+    from jobs import body_measure
+
+    assert (
+        "0-1000 numbers.\n"
+        "Box the product itself, never its packaging or a printed picture of it.\n\n"
+        "Then say whether"
+    ) in body_measure.INSTRUCTIONS
+    assert (
+        "Give a short reason either way.\n"
+        "A ring or bangle worn on a finger or wrist counts as readable when its full width "
+        "across that finger or wrist is in view: that width is its longest side, and the part "
+        "of the band behind the finger does not matter; box only that visible width. If no\n"
+        'person wears or holds the product, say person "none".'
+    ) in body_measure.INSTRUCTIONS
