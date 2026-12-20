@@ -1,3 +1,4 @@
+import datetime
 import json
 import mimetypes
 import uuid
@@ -140,11 +141,26 @@ ATTACH_A_PHOTO = "Attach at least one photo of the product with the page's text.
 
 class _FinishedAd(NamedTuple):
     """A session's finished ad as the chat shows it: its ad number, its cuts and its whole
-    length in seconds, end card included (None when not kept)."""
+    length in seconds, end card included (None when not kept), its version, and for staff
+    where and from which code it was made (spec #1974)."""
 
     number: int
     cuts: list[dict[str, Any]]
     seconds: float | None
+    version: int
+    made_on: dict[str, str] | None
+    created_at: datetime.datetime
+
+
+def scene_spans(cuts: list[dict[str, Any]]) -> dict[int, tuple[float, float]]:
+    """Where each scene of a finished ad plays, by its number in the cuts: a scene cut in
+    several places spans from its first start to its last end."""
+    spans: dict[int, tuple[float, float]] = {}
+    for cut in cuts:
+        scene, start, end = int(cut["scene"]), float(cut["start"]), float(cut["end"])
+        had = spans.get(scene, (start, end))
+        spans[scene] = (min(had[0], start), max(had[1], end))
+    return spans
 
 
 class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
@@ -181,7 +197,23 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             ad = finished.number
         if ad is not None:
             data["ad"] = ad
+        if (finished := self._finished_ad(instance)) is not None:
+            data["ad_version"] = finished.version
+            if self._staff() and finished.made_on:
+                data["made_on"] = {
+                    "machine": str(finished.made_on.get("machine", "")),
+                    "branch": str(finished.made_on.get("branch", "")),
+                    "commit": str(finished.made_on.get("commit", "")),
+                    "at": finished.created_at.isoformat(),
+                }
         return data
+
+    def _staff(self) -> bool:
+        """Whether the answer goes to staff: only theirs say which code made a video."""
+        if "staff" in self.context:
+            return bool(self.context["staff"])
+        user = getattr(self.context.get("request"), "user", None)
+        return bool(getattr(user, "is_staff", False))
 
     def get_sent(self, attachment: Attachment) -> dict[str, object] | None:
         """What the clip a video shows was sent, for the scene's card; null for any other
@@ -207,15 +239,14 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         if finished is None or not finished.cuts:
             return None
         cuts = finished.cuts
-        spans: dict[int, tuple[float, float]] = {}
+        spans = scene_spans(cuts)
         current: dict[int, int | None] = {}
         numbers = self._cut_scene_numbers(attachment.message.session_id)
         for cut in cuts:
-            scene, start, end = int(cut["scene"]), float(cut["start"]), float(cut["end"])
-            had = spans.get(scene, (start, end))
-            spans[scene] = (min(had[0], start), max(had[1], end))
             clip = cut.get("clip")
-            current.setdefault(scene, numbers.get(clip) if isinstance(clip, int) else None)
+            current.setdefault(
+                int(cut["scene"]), numbers.get(clip) if isinstance(clip, int) else None
+            )
         return [
             {"scene": scene, "start": start, "end": end, "current_scene": current[scene]}
             for scene, (start, end) in sorted(spans.items(), key=lambda span: span[1][0])
@@ -241,10 +272,16 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         )
         if session_id not in kept:
             kept[session_id] = {
-                file: _FinishedAd(number, cuts, seconds)
-                for file, number, cuts, seconds in ProducedItem.objects.filter(
-                    kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
-                ).values_list("file", "job__number", "cuts", "seconds")
+                file: _FinishedAd(number, cuts, seconds, version, made_on, created_at)
+                for file, number, cuts, seconds, version, made_on, created_at in (
+                    ProducedItem.objects.filter(
+                        kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
+                    )
+                    .order_by("version")
+                    .values_list(
+                        "file", "job__number", "cuts", "seconds", "version", "made_on", "created_at"
+                    )
+                )
             }
         return kept[session_id]
 
@@ -596,7 +633,7 @@ def session(request: Request, session_id: str) -> Response:
     return Response(
         {
             **SessionSerializer(found, context={"request": request}).data,
-            "messages": MessageSerializer(history, many=True).data,
+            "messages": MessageSerializer(history, many=True, context={"request": request}).data,
         }
     )
 
@@ -1008,7 +1045,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         )
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
-    shown = MessageSerializer(newer, many=True).data
+    shown = MessageSerializer(newer, many=True, context={"request": request}).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
     # Read the mark afterwards so the reply can't come with a mark from before it.
     found.refresh_from_db(fields=["name", "paused_at", "producer_read_up_to", "producer_running"])
@@ -1193,7 +1230,10 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         wake_producer(str(found.pk))
     found.refresh_from_db(fields=["name", "paused_at"])
     return Response(
-        {"session": SessionSerializer(found).data, "message": MessageSerializer(message).data},
+        {
+            "session": SessionSerializer(found).data,
+            "message": MessageSerializer(message, context={"request": request}).data,
+        },
         status=status.HTTP_201_CREATED,
     )
 
@@ -1244,7 +1284,7 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         waiting_messages.edit(message, locked, words)
-        return Response(MessageSerializer(message).data)
+        return Response(MessageSerializer(message, context={"request": request}).data)
 
 
 # Send now refused because the agent stopped on a safety block: only a new message starts it.
@@ -1279,7 +1319,7 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
         pause.clear(locked, message)
         wake_producer(str(locked.pk))
     message.refresh_from_db()
-    return Response(MessageSerializer(message).data)
+    return Response(MessageSerializer(message, context={"request": request}).data)
 
 
 def _scene_plan_revisions(session: Session) -> dict[int, int]:
@@ -1409,7 +1449,7 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
     return Response(
         {
             "session": SessionSerializer(session).data,
-            "message": MessageSerializer(message).data,
+            "message": MessageSerializer(message, context={"staff": actor.is_staff}).data,
         },
         status=status.HTTP_201_CREATED,
     )
@@ -1984,6 +2024,9 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         wake_producer(str(found.pk))
     found.refresh_from_db(fields=["name", "paused_at"])
     return Response(
-        {"session": SessionSerializer(found).data, "message": MessageSerializer(message).data},
+        {
+            "session": SessionSerializer(found).data,
+            "message": MessageSerializer(message, context={"request": request}).data,
+        },
         status=status.HTTP_201_CREATED,
     )

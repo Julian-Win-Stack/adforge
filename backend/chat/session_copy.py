@@ -158,6 +158,8 @@ IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
 NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (Job, "music_mix"),
     (ProducedItem, "music_mix"),
+    # The machine and code that made a finished ad, in words: a copy keeps where it was made.
+    (ProducedItem, "made_on"),
     (PlannerQuestion, "items"),
     (ToolCall, "arguments"),
     # Send now's line names calls and scenes in words, never by row.

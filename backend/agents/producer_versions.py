@@ -783,6 +783,7 @@ def _assemble_current(
                             music_beat_cuts=ad.music_beat_cuts,
                             music_ending=ad.music_ending,
                             audio_mastering_attempted=True,
+                            made_on=ad.made_on,
                         )
                     if show_now:
                         _show(session, ad, made_for)

@@ -775,3 +775,44 @@ class StaffNote(models.Model):
 
     def __str__(self) -> str:
         return f"Staff note on {self.session}"
+
+
+class DevNote(models.Model):
+    """A staff account's private note on one spot of an ad (spec #1974): one scene, or the
+    whole ad, of one finished video, or of the ad before it has one. Only staff answers carry
+    it: it is never a message, so the shop owner and the Producer never see it. A blank text
+    means no note; the row stays, so a link copied earlier still opens it."""
+
+    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="dev_notes")
+    finished = models.ForeignKey(
+        "jobs.ProducedItem",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="dev_notes",
+        help_text="The finished video watched when it was written. Blank for an ad with none.",
+    )
+    scene = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="The scene as numbered in that video's cuts (or on the ad's cards when it "
+        "has no video). Blank for the whole ad.",
+    )
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["job", "finished", "scene"],
+                nulls_distinct=False,
+                name="one_dev_note_per_spot",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Dev note on {self.job}, scene {self.scene or 'all'}"

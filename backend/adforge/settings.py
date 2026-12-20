@@ -523,6 +523,13 @@ LANGFUSE_BASE_URL = os.environ.get("LANGFUSE_BASE_URL", "https://cloud.langfuse.
 # Azure box: lowercase letters, digits, "-" and "_", not starting with "langfuse".
 LANGFUSE_ENVIRONMENT = os.environ.get("LANGFUSE_ENVIRONMENT", "development")
 
+# Which machine and code made each finished video (spec #1974), kept on it for staff: the
+# machine's name (falls back to Langfuse's), and the commit and branch deploy/deploy.sh built.
+# A local run without them keeps blanks.
+MACHINE_NAME = os.environ.get("MACHINE_NAME", "") or LANGFUSE_ENVIRONMENT
+GIT_COMMIT = os.environ.get("GIT_COMMIT", "")
+GIT_BRANCH = os.environ.get("GIT_BRANCH", "")
+
 # Sentry, where every failure and fallback is sent, grouped by kind, for the developer to look
 # at and be emailed about (adforge/monitoring.py). Off unless the DSN is set; never set in tests.
 # Its environment is Langfuse's, so each machine's failures are kept apart the same way.

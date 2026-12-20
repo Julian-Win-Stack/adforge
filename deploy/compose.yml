@@ -18,6 +18,10 @@ x-backend: &backend
     DATABASE_URL: postgres://adforge:adforge@db:5432/adforge
     CELERY_BROKER_URL: redis://redis:6379/0
     MEDIA_ROOT: /app/media
+    # The code running, set by deploy/deploy.sh and kept on each finished video (spec #1974).
+    # Blank when compose is run by hand.
+    GIT_COMMIT: ${GIT_COMMIT:-}
+    GIT_BRANCH: ${GIT_BRANCH:-}
   volumes:
     - media:/app/media
   depends_on:

@@ -16,6 +16,7 @@ from activity.models import Row as ActivityRow
 from agents.models import ReadProgress, ToolCall
 from chat import messages, session_copy
 from chat.models import (
+    DevNote,
     Folder,
     MarkedVideo,
     Message,
@@ -414,8 +415,9 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
     # An ask for more ads is the account's, and only names the chat it was asked from; so
     # are a Stripe card page, which names the chat it returns to, and its card. What a page
     # read has found so far only tells the original's ideas wait. A staff note stays with
-    # the chat it was written on. What a person did stays with the chat it was done in, and
-    # so does what they answered under its ads, and where its pointer at Mark a fix ended.
+    # the chat it was written on, and so does a dev note on its ads. What a person did stays
+    # with the chat it was done in, and so does what they answered under its ads, and where its
+    # pointer at Mark a fix ended.
     assert set(session_copy.MODELS) == belongs - {
         StepLine,
         ReadProgress,
@@ -425,6 +427,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         CardPage,
         Card,
         StaffNote,
+        DevNote,
         ActivityRow,
         PostAnswer,
         FixPointerEnd,

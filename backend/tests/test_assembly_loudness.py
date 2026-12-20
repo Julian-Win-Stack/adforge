@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from django.conf import settings
+from pytest_django import Settings
 
 from adforge import file_store
 from agents.models import ToolCall
@@ -66,7 +67,11 @@ def test_speaking_clips_are_matched_before_the_mix(tmp_path: Path) -> None:
 
 @pytest.mark.django_db
 @pytest.mark.real_ffmpeg
-def test_named_speakers_share_one_voice_level_in_the_finished_ad(tmp_path: Path) -> None:
+def test_named_speakers_share_one_voice_level_in_the_finished_ad(
+    tmp_path: Path, settings: Settings
+) -> None:
+    # Which machine and code made it is kept on the ad for staff (spec #1974).
+    settings.MACHINE_NAME, settings.GIT_BRANCH, settings.GIT_COMMIT = "proto", "try-x", "abc123"
     session = Session.objects.create()
     job = Job.start(session, product_url="https://shop.example/mug")
     call = ToolCall.objects.create(
@@ -126,6 +131,7 @@ def test_named_speakers_share_one_voice_level_in_the_finished_ad(tmp_path: Path)
     ]
     assert max(levels) - min(levels) <= 2
     assert timeline.matches(made.cuts)
+    assert made.made_on == {"machine": "proto", "branch": "try-x", "commit": "abc123"}
 
 
 def test_voice_matching_limits_the_gain_on_near_silent_audio() -> None:
