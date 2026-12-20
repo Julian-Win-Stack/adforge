@@ -302,3 +302,7 @@ def test_matching_side_prefers_a_shop_photo_and_draws_from_a_customer_photo_as_n
     if not shop_matches:
         assert "a customer's photo" in line
         assert recorded(api, session_id, kind="customer_photo_side_source")
+        [named, fallback] = recorded(api, session_id, kind="customer_photo_drawn_from")
+        assert f"customer photo {first.number}" in named[1]
+        assert f"customer photo {alternate.number}" in fallback[1]
+        assert "same side and a usable option exists: yes." in fallback[1]

@@ -19,7 +19,7 @@ from jobs import library_items, notices, product_card, product_edges, real_pictu
 from jobs.library import CUSTOMER_PHOTO_SOURCE, Side
 from jobs.models import Scene, SceneStep
 
-from .photos import COLOUR_PHOTO_LINE, SelectedPhoto
+from .photos import COLOUR_PHOTO_LINE, SelectedPhoto, record_customer_source
 
 logger = logging.getLogger(__name__)
 PURPOSE = "shot_side_after_draw"
@@ -132,7 +132,7 @@ def _label(scene: Scene, source: SelectedPhoto) -> Side:
 def _customer_source(scene: Scene, source: SelectedPhoto) -> bool:
     # Older draw receipts have the original file and number but no explicit source flag.
     return (
-        bool(getattr(source, "customer_photo", False))
+        source.customer_photo
         or scene.job.product.library.filter(
             number=source.library_number,
             file=source.original_file or source.file,
@@ -255,6 +255,7 @@ def _redraw(
     record.redraw_customer = _customer_source(scene, replacement)
     sent_prompt, sent_files, sent_photos = _replace(prompt, files, photos, replacement)
     try:
+        record_customer_source(scene, replacement)
         edit_picture(
             job=scene.job,
             purpose=purpose,
