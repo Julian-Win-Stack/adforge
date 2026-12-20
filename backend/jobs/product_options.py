@@ -17,7 +17,7 @@ from typing import Any
 from django.db.models import Q, QuerySet
 
 from . import choice_numbers
-from .library import PictureLabel
+from .library import PictureLabel, available_library
 from .models import Job, PhotoInAd, Product
 
 # What a picture shows when it shows no single option, as the picker and the labelling call
@@ -155,16 +155,16 @@ def usable_photos(job: Job, photos: QuerySet[PhotoInAd]) -> QuerySet[PhotoInAd]:
 def shown_in(job: Job, option: str) -> bool:
     """Whether any product photo of `job` shows `option` itself: one labelled with it."""
     return (
-        job.product.library.filter(option=option).exists()
-        or job.product.photos.filter(option=option).exists()
+        available_library(job.product).filter(option=option).exists()
+        or job.product.photos.filter(option=option, from_customer=False).exists()
     )
 
 
 def any_labelled(job: Job) -> bool:
     """Whether any product photo of `job` shows a single option: one labelled with one."""
     return (
-        job.product.library.exclude(option="").exists()
-        or job.product.photos.exclude(option="").exists()
+        available_library(job.product).exclude(option="").exists()
+        or job.product.photos.filter(from_customer=False).exclude(option="").exists()
     )
 
 
@@ -174,8 +174,12 @@ def shown_names(job: Job) -> list[str]:
 
 
 def _labels(product: Product) -> list[str]:
-    library_labels = product.library.exclude(option="").values_list("option", flat=True)
-    photo_labels = product.photos.exclude(option="").values_list("option", flat=True)
+    library_labels = available_library(product).exclude(option="").values_list("option", flat=True)
+    photo_labels = (
+        product.photos.filter(from_customer=False)
+        .exclude(option="")
+        .values_list("option", flat=True)
+    )
     return list(dict.fromkeys([*library_labels, *photo_labels]))
 
 
@@ -207,7 +211,10 @@ def in_the_photos(product: Product) -> str:
         return ""
     numbers: dict[str, list[int]] = {}
     for option, number in (
-        product.library.exclude(option="").order_by("number").values_list("option", "number")
+        available_library(product)
+        .exclude(option="")
+        .order_by("number")
+        .values_list("option", "number")
     ):
         numbers.setdefault(option, []).append(number)
     shown = [

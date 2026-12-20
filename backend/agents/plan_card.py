@@ -1383,7 +1383,10 @@ def _owners_latest_length(job: Job) -> int | None:
 
 def page_read(job: Job) -> bool:
     """Whether the job has a read product page with a product photo."""
-    return bool(job.product.page_html_key) and job.product.photos.filter(from_video=None).exists()
+    return (
+        bool(job.product.page_html_key)
+        and job.product.photos.filter(from_video=None, from_customer=False).exists()
+    )
 
 
 def shown(card: PlanCard) -> dict[str, object]:

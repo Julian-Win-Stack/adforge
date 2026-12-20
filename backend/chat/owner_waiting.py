@@ -41,7 +41,11 @@ def _with_asks(sessions: QuerySet[Session]) -> QuerySet[Session]:
         panel_wanted=messages.page_panel_wanted_in(OuterRef("pk")),
         no_product_photo=Exists(
             product.exclude(page_text="").exclude(
-                Exists(ProductPhoto.objects.filter(product=OuterRef("pk"), from_video=None))
+                Exists(
+                    ProductPhoto.objects.filter(
+                        product=OuterRef("pk"), from_video=None, from_customer=False
+                    )
+                )
             )
         ),
         product_warnings=Subquery(product.values("warnings")[:1], output_field=JSONField()),

@@ -13,7 +13,7 @@ from jobs import (
     owner_answers,
     owner_parts,
 )
-from jobs.library import LibraryEntry, library_of
+from jobs.library import LibraryEntry, available_library, library_of
 from jobs.library_items import library_line
 from jobs.made_pictures import PictureNotMade, make_picture
 from jobs.models import (
@@ -83,7 +83,7 @@ class MakePicture(Tool):
         standalone = job is None or self.standalone_request is not None
         library_job = (
             job
-            if job is not None and (_page_checked(job) or job.product.library.exists())
+            if job is not None and (_page_checked(job) or available_library(job.product).exists())
             else None
         )
         library = {item.number: item for item in library_of(library_job)} if library_job else {}

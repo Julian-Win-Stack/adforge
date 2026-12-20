@@ -46,7 +46,9 @@ def get_job(request: Request, job_id: str) -> Response:
     return Response(
         {
             **JobSerializer(job).data,
-            "photos": ProductPhotoSerializer(job.product.photos.all(), many=True).data,
+            "photos": ProductPhotoSerializer(
+                job.product.photos.filter(from_customer=False), many=True
+            ).data,
             "scenes": SceneSerializer(job.scenes.all(), many=True).data,
         }
     )

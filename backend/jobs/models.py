@@ -566,6 +566,9 @@ class ReferenceAdBreakdown(models.Model):
 class ProductPhoto(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="photos")
     position = models.PositiveSmallIntegerField()
+    from_customer = models.BooleanField(
+        default=False, help_text="A photo from a customer section of the product's page."
+    )
     source_url = models.URLField(
         max_length=2000,
         blank=True,

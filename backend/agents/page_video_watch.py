@@ -17,7 +17,7 @@ from chat.models import Attachment, Message, Session, StepLine
 from gateway.catalog import SLOW_ANSWER_SECONDS
 from jobs import notices, plan_checks, product_look, watcher
 from jobs.job_locks import PAGE_VIDEO_WATCH_LOCK, one_at_a_time, try_one_at_a_time
-from jobs.library import library_of
+from jobs.library import CUSTOMER_PHOTO_SOURCE, library_of, lock_picture_positions
 from jobs.models import Job, PageVideoWatch
 from jobs.notices import post_notice
 
@@ -54,6 +54,9 @@ def resetting_page(job: Job, *, replace_gallery: bool) -> Iterator[None]:
     with one_at_a_time(PAGE_VIDEO_WATCH_LOCK, str(job.product_id)), transaction.atomic():
         PageVideoWatch.objects.filter(product_id=job.product_id).delete()
         _retire_notes(job)
+        product = lock_picture_positions(job.product_id)
+        product.library.filter(source__came_from=CUSTOMER_PHOTO_SOURCE).delete()
+        product.photos.filter(from_customer=True).delete()
         if replace_gallery:
             # Keep uploads. Only the old link's videos and pictures are being replaced.
             videos = job.product.videos.all()
@@ -253,7 +256,7 @@ def _failed(watch: PageVideoWatch, reason: str) -> None:
 def _missing_product_photo(job: Job) -> bool:
     """Whether neither the page nor its videos gave a usable picture."""
     return not job.product.photos.filter(
-        from_video=None
+        from_video=None, from_customer=False
     ).exists() and not plan_checks.usable_shop_photos(library_of(job))
 
 

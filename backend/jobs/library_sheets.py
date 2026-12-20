@@ -355,7 +355,7 @@ def photo_positions(job: Job) -> dict[int, int]:
     position: a page photo's own, the photo the shop owner sent, the video picture kept for a
     look frame, and for a graphic cut or a version of another picture that picture's.
     A picture with no product photo, such as an owner part's, isn't in it."""
-    photos = list(job.product.photos.select_related("from_video"))
+    photos = list(job.product.photos.filter(from_customer=False).select_related("from_video"))
     by_number: dict[int, int] = {}
     for item in library_of(job):
         position: int | None = None

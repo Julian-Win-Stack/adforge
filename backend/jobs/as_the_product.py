@@ -9,7 +9,15 @@ from collections.abc import Iterable, Set
 from dataclasses import dataclass
 
 from . import library_items, notices, side_photos
-from .library import GraphicCut, LibraryEntry, LookFrame, OwnerPhoto, PagePhoto, TrueCrop
+from .library import (
+    CustomerPhoto,
+    GraphicCut,
+    LibraryEntry,
+    LookFrame,
+    OwnerPhoto,
+    PagePhoto,
+    TrueCrop,
+)
 from .models import Job
 
 # When none of the planned product photos is real, this many of the ad's real photos go.
@@ -142,6 +150,8 @@ def has_face(job: Job, item: LibraryEntry) -> bool:
         return item.source.has_face
     if isinstance(item.source, PagePhoto):
         return photos.filter(position=item.source.photo, has_face=True).exists()
+    if isinstance(item.source, CustomerPhoto):
+        return photos.filter(position=item.source.photo, from_customer=True, has_face=True).exists()
     if isinstance(item.source, OwnerPhoto):
         return photos.filter(file=item.source.original, has_face=True).exists()
     if isinstance(item.source, LookFrame):

@@ -125,7 +125,9 @@ def _kept_photos(call: ToolCall) -> list[ProductPhoto]:
     if call.job is None:
         return []
     return list(
-        ProductPhoto.objects.filter(product_id=call.job.product_id, from_video=None)
+        ProductPhoto.objects.filter(
+            product_id=call.job.product_id, from_video=None, from_customer=False
+        )
         .exclude(source_url="")
         .order_by("position")
     )

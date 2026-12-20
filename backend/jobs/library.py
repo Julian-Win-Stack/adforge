@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal, Self, get_args
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, QuerySet
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -174,6 +174,17 @@ class PagePhoto(_Shape):
     photo: int
 
 
+CUSTOMER_PHOTO_SOURCE: Literal["customer_photo"] = "customer_photo"
+CUSTOMER_PHOTO_ON_SCREEN_NOTE = "a customer's photo"
+
+
+class CustomerPhoto(_Shape):
+    """A buyer's photo from the page, by its product photo's position."""
+
+    came_from: Literal["customer_photo"] = CUSTOMER_PHOTO_SOURCE
+    photo: int
+
+
 class GraphicCut(_Shape):
     """A real photo cut from the pixels of an earlier page picture, by library number."""
 
@@ -257,6 +268,7 @@ class Made(_Shape):
 
 Source = Annotated[
     PagePhoto
+    | CustomerPhoto
     | GraphicCut
     | OwnerPhoto
     | LookFrame
@@ -624,6 +636,7 @@ def add_to_library(
     with transaction.atomic():
         product = lock_picture_positions(job.product_id)
         last = product.library.aggregate(last=Max("number"))["last"] or 0
+        customer_photo = isinstance(source, CustomerPhoto)
         item = LibraryEntry.model_validate(
             {
                 "number": last + 1,
@@ -631,11 +644,13 @@ def add_to_library(
                 **label.model_dump(),
                 "source": source.model_dump(),
                 "pixel_note": pixel_note,
+                "on_screen": on_screen_check.FAILS if customer_photo else "",
+                "on_screen_note": CUSTOMER_PHOTO_ON_SCREEN_NOTE if customer_photo else "",
                 "words": words,
             }
         )
         product.library.create(**item.model_dump())
-    if check_on_screen:
+    if check_on_screen and not customer_photo:
         on_screen_check.check_soon(job)
     return item
 
@@ -657,6 +672,12 @@ def entry(row: LibraryItem) -> LibraryEntry:
     )
 
 
-def library_of(job: Job) -> list[LibraryEntry]:
-    """Every item in `job`'s library, by number."""
-    return [entry(row) for row in job.product.library.order_by("number")]
+def available_library(product: Product) -> QuerySet[LibraryItem]:
+    """The library's items available to existing readers."""
+    return product.library.exclude(source__came_from=CUSTOMER_PHOTO_SOURCE)
+
+
+def library_of(job: Job, *, include_customer_photos: bool = False) -> list[LibraryEntry]:
+    """Read `job`'s library by number, with customer photos available by explicit opt-in."""
+    rows = job.product.library.all() if include_customer_photos else available_library(job.product)
+    return [entry(row) for row in rows.order_by("number")]
