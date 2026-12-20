@@ -21,7 +21,7 @@ from agents.one_agent_pictures import EditScenePicture, UseShopPhoto
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
-from agents.scene_agent import page_views
+from agents.scene_agent import page_views, shot_photo
 from agents.scene_agent.picture_check import check
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from bench.redo import redo as redo_on_bench
@@ -293,10 +293,7 @@ def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
     preparation = form(made)["source_preparation"]
     assert preparation["pixels"] == 100
     assert preparation["cut_edges"] == [85, 64, 215, 161]
-    assert any(
-        "Its print and small parts in this picture are guessed" in line
-        for line in sent_record(made)["code_changes"]
-    )
+    assert any(shot_photo.GUESSED_LINE in line for line in sent_record(made)["code_changes"])
 
     arguments = {"scene": 1, "picture": made.pk, "change": "Darken the wall.", "keep": []}
     edit = EditScenePicture.model_validate(arguments)
