@@ -290,7 +290,7 @@ def test_same_photo_and_words_reuse_the_count_and_discount_enlargement(
     assert first == again
     with Image.open(BytesIO(file_store.read(first))) as cut:
         assert cut.mode == "RGBA"
-        assert cut.getpixel((0, 0))[-1] == 0
+        assert cut.getchannel("A").getextrema() == (0, 0)
 
 
 def test_switching_off_source_preparation_keeps_the_whole_named_photo(
