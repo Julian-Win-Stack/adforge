@@ -49,7 +49,9 @@ def _customer(number: int) -> customer_photo_screen.CustomerPhoto:
 
 def _photo_number(request: ModelRequest[Any]) -> int:
     with Image.open(io.BytesIO(request.images[0].data)) as picture:
-        return picture.convert("RGB").getpixel((0, 0))[1]
+        rgb = picture.convert("RGB").getpixel((0, 0))
+    assert isinstance(rgb, tuple)
+    return rgb[1]
 
 
 @pytest.fixture
