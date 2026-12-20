@@ -486,6 +486,12 @@ class DrawProductShots(AdTool):
             if saved_redo and override is None and scene.photo_this_way.isdecimal():
                 override = int(scene.photo_this_way)
             planned = one_agent_scenes.planned_photo(scene) if draw_around_plan else None
+            override_photo = originals.get(override) if override is not None else None
+            customer_override = (
+                override is not None
+                and _customer_photo(override_photo)
+                and not _start_photo_problem(scene, override, override_photo)
+            )
             flags = product_flags.drawing_limit(scene)
             keep = None
             if (
@@ -493,7 +499,7 @@ class DrawProductShots(AdTool):
                 and not saved_redo
                 and not _start_photo_problem(scene, planned, originals.get(planned))
                 and not _customer_photo(originals.get(planned))
-                and not _customer_photo(originals.get(override) if override is not None else None)
+                and not customer_override
             ):
                 around_photos[each.scene] = planned
                 person = one_agent_scenes.around_person(

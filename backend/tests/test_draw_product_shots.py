@@ -890,6 +890,9 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
     portrait = file_store.save("ad-presenter.png", MUG_FRONT)
     job.produced.create(kind=ProducedItem.Kind.PORTRAIT, file=portrait)
     Scene.objects.filter(number=1).update(saved_person_in_shot=True)
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
     fake_model.draws("swap_face", lambda _: MUG_SIDE)
     fake_model.respond("check_face_swap", {"features": "Different nose.", "verdict": "pass"})
     facing = {"side": "inside", "second_side": "none"}

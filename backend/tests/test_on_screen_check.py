@@ -38,6 +38,7 @@ from jobs.work import end_card_photo
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
 from .test_ad_words import _ready_ad, _stub_join
+from .test_assembly import music
 from .test_draw_product_shots import customer_photo, six_scenes  # noqa: F401
 from .test_one_agent_scene_media import write_shop_photo_plan
 
@@ -102,12 +103,16 @@ def _card(name: str) -> tuple[str, dict[str, Any]]:
 
 @pytest.mark.usefixtures("six_scenes")
 def test_the_words_tool_omits_customer_assets_in_html_and_css(
-    api: APIClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+    api: APIClient, session_id: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     job = Job.objects.get()
     photo = customer_photo(job)
     job.scenes.update(kind=Scene.Kind.TEXT, status=Scene.Status.FINISHED)
-    job.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.wav", seconds=30)
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        file=file_store.save("customer-words.wav", music(tmp_path, seconds=4).read_bytes()),
+        seconds=4,
+    )
     job.scenes.filter(number=1).update(photo_this_way=str(photo.number))
     job.product_photos = [photo.number]
     job.save(update_fields=["product_photos"])
