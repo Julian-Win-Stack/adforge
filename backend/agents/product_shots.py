@@ -266,6 +266,10 @@ STARTED = (
     "Started scenes {scenes}. Each drawn starting picture uses one shop photo, is checked "
     "against it and arrives on its own."
 )
+STARTED_WITH_CUSTOMER_PHOTOS = (
+    "Started scenes {scenes}. Each drawn starting picture uses its one photo, is checked "
+    "against it and arrives on its own."
+)
 
 
 class Shot(BaseModel):
@@ -622,7 +626,14 @@ class DrawProductShots(AdTool):
                         and quote_notes[number].owner_asked,
                     )
         started = ", ".join(map(str, locked))
-        call.result = " ".join([STARTED.format(scenes=started), *changes])
+        started_line = (
+            STARTED_WITH_CUSTOMER_PHOTOS
+            if any(
+                _customer_photo(prepared.originals.get(n)) for n in prepared.start_photos.values()
+            )
+            else STARTED
+        )
+        call.result = " ".join([started_line.format(scenes=started), *changes])
         call.answer = "made"
         call.save(update_fields=["result", "answer"])
         return call.result

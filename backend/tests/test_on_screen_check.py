@@ -113,9 +113,11 @@ def test_the_words_tool_omits_customer_assets_in_html_and_css(
     job.save(update_fields=["product_photos"])
     name = f"picture-{photo.number}.png"
     other = _name(job, 1)
-    _answered(job, 1, "yes", "A clean shop photo.")
+    for number in (1, 2):
+        _answered(job, number, "yes", "A clean shop photo.")
     assert f"{name} (a customer's photo)" in ad_words.screen_pictures(job.product)
-    assert end_card_photo(job, say=False).file != photo.file  # type: ignore[union-attr]
+    end = end_card_photo(job, say=False)
+    assert end is not None and end.file != photo.file
     assert ad_words.product_photo_colours(job, card_pictures=[photo.file]) == []
 
     def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
@@ -145,7 +147,9 @@ def test_the_words_tool_omits_customer_assets_in_html_and_css(
     assert recorded(api, session_id, kind="customer_photo_left_off_page")
     job.refresh_from_db()
     assert job.words_page is not None and name not in job.words_page["html"]
-    assert not ModelCall.objects.filter(purpose=on_screen_check.PURPOSE).exists()
+    assert not ModelCall.objects.filter(
+        purpose="check_on_screen", images__contains=[{"key": photo.file}]
+    ).exists()
 
 
 def test_a_failing_picture_is_drawn_and_reported_before_a_passing_one_joins(

@@ -58,6 +58,7 @@ from .scene_agent.draw_starting_picture import BARE_FIRST_FACT, DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
 from .scene_agent.part_repair_receipts import RepairEdits
 from .scene_agent.photos import (
+    CUSTOMER_PHOTO_LINE,
     REPLACEMENT_PHOTO,
     SelectedPhoto,
     evidence_photos,
@@ -77,6 +78,7 @@ REDRAW_SOURCE_FACT = (
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
     "draw_product_shots is drawn new from its one shop photo."
 )
+REDRAW_FROM_CUSTOMER = "from its saved shot and its customer's photo"
 PART_FIX_CHOICE = (
     f"{PART_FIX_TOOL} redraws only the part of the product you name, from the shot's own shop "
     "photo (or the owner's photo, or the library photo you name in photo), and keeps everything "
@@ -614,7 +616,11 @@ class CheckProductLook(AdTool):
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
-                    how = "from its saved shot and its one shop photo"
+                    how = (
+                        REDRAW_FROM_CUSTOMER
+                        if photo is not None and photo.source.line == CUSTOMER_PHOTO_LINE
+                        else "from its saved shot and its one shop photo"
+                    )
                     earlier = str(root.arguments.get("change") or "").strip()
                     _shot(
                         call,
