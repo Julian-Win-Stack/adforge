@@ -163,6 +163,7 @@ def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
 
 def test_the_unseen_side_question_and_refusal_match_the_agreed_words() -> None:
     from jobs import side_check
+    from jobs.plan_form import FreeScenePlan
 
     assert (
         side_check.QUESTION
@@ -177,7 +178,12 @@ Does the shot's camera see a side of the product that this photo does not show a
 example the back when the photo shows the front, the other ear's side of a headset, the other
 face of a two-faced product)?
 Answer: photo_shows (the side or sides this photo shows, a few words), shot_needs (the side
-the shot's camera sees, a few words), unseen_side (true or false), why (one short sentence)."""
+the shot's camera sees, a few words), unseen_side (true or false), why (one short sentence).
+A second question, apart from sides. Does the shot show the product opened up or taken apart in
+a way this photo does not show at all: its inside, what is under a lid or cap, what is inside a
+closed box or pack, or its contents out of it? A product only cropped by the photo's edge, or
+worn, held, standing or lying in a new way, is not a reason.
+Answer: hidden_state (true or false), what_hidden (a few words, empty when false)."""
     )
     assert side_check.PHOTO_LABEL == "The shop photo"
     assert product_shots.SIDE_CHECK_REDO == "{description}\nChange: {change}"
@@ -190,14 +196,30 @@ the shot's camera sees, a few words), unseen_side (true or false), why (one shor
         "({why}). The picture model draws only the sides its one photo shows, so it would make "
         "that side up."
     )
-    assert side_check.WAYS == (
-        "Nothing was drawn and nothing was charged. Turn the camera or change the action to a "
-        "side a photo shows, or name in photo_this_way a photo of the side the shot needs. "
-        "The shop's real photos by side: {sides}."
+    assert side_check.HIDDEN == (
+        "Scene {scene}: the shot shows {what_hidden}, and library photo {photo} does not show "
+        "that at all. The picture model draws only what its one photo shows, so it would make "
+        "that up."
     )
-
-    assert side_check.FALLBACK_WAYS == (
-        "The fallback was not drawn. Turn the camera or change the action to a side a photo "
-        "shows, or name in photo_this_way a photo of the side the shot needs. "
-        "The shop's real photos by side: {sides}."
+    assert side_check.DIRECTIONS == (
+        "Turn the camera or change the action to what a photo shows, name in photo_this_way "
+        "a photo that shows it, or tell that moment without the product in frame. If the "
+        "shop owner asked for this shot in their own words, quote them in owner_asked_for "
+        "and it is drawn; then tell the owner in one line that the product in that shot is "
+        "guessed. The shop's real photos by side: {sides}."
     )
+    assert side_check.WAYS == f"Nothing was drawn and nothing was charged. {side_check.DIRECTIONS}"
+    assert side_check.FALLBACK_WAYS == f"The fallback was not drawn. {side_check.DIRECTIONS}"
+    assert side_check.OWNER_LINE == (
+        "Scene {scene} was drawn as the owner asked. Library photo {photo} may not show "
+        "everything that shot shows, so part of the product in it may be guessed. Tell the "
+        "owner so in one line."
+    )
+    assert side_check.QUOTE_NOT_FOUND == (
+        "Scene {scene}: the words in owner_asked_for were not found in the owner's messages."
+    )
+    for form in (FreeScenePlan, product_shots.Shot, product_shots.Redo):
+        assert form.model_fields["owner_asked_for"].description == (
+            "The shop owner's own words asking for this shot, quoted exactly. Only when the "
+            "owner asked for a shot the photo does not show."
+        )

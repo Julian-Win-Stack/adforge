@@ -877,6 +877,8 @@ def fake_model(
             "photo_shows": "the front",
             "shot_needs": "the front",
             "unseen_side": False,
+            "hidden_state": False,
+            "what_hidden": "",
             "why": "The shot uses the side shown.",
         },
     )
