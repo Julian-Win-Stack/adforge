@@ -5,6 +5,7 @@ request it runs in: a write that fails is reported to Sentry and dropped.
 Staff and the machine account are never recorded. A shared link's opens, plays and
 downloads are recorded whoever made the link, unless the viewer is signed in as staff."""
 
+import re
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -52,7 +53,15 @@ _FROM_THE_APP = {
     Row.Kind.OUT_OF_ADS_SHOWN,
 }
 # What a shared video's page may report, and the kind each is stored as.
-_FROM_A_SHARED_PAGE = {"play": Row.Kind.SHARED_PLAY, "click": Row.Kind.SHARED_DOWNLOAD}
+_FROM_A_SHARED_PAGE = {
+    "play": Row.Kind.SHARED_PLAY,
+    "click": Row.Kind.SHARED_DOWNLOAD,
+    "pressed": Row.Kind.SHARED_PRESSED,
+    "video_failed": Row.Kind.SHARED_FAILED,
+}
+# A viewer id is a plain id the watch page made (a UUID, or its fallback); anything else is
+# kept blank.
+_PLAIN_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 
 def records(user: AbstractBaseUser | AnonymousUser | None) -> bool:
@@ -81,10 +90,12 @@ def record(
     user_agent: str = "",
     shared_video: SharedVideo | None = None,
     sign_up_link: SignUpLink | Invite | None = None,
+    viewer: object = None,
 ) -> None:
     """One row the server records itself, now: a sign-in or sign-out of `user`, a shared
     link opened, a sign-up or invite link opened. With `user_agent`, the row keeps the
-    device and browser. A link's rows have no account; staff's own are left out."""
+    device and browser; with `viewer`, a shared link's row keeps who opened it (spec #1971).
+    A link's rows have no account; staff's own are left out."""
     if not settings.ACTIVITY_RECORDING:
         return
     if user is not None and not records(user):
@@ -98,13 +109,20 @@ def record(
             session_id=shared_video.attachment.message.session_id if shared_video else None,
             sign_up_link=sign_up_link if isinstance(sign_up_link, SignUpLink) else None,
             invite=sign_up_link if isinstance(sign_up_link, Invite) else None,
+            viewer=viewer_id(viewer),
         )
         if user_agent:
-            row.details = {
-                "device": devices.device(user_agent),
-                "browser": devices.browser(user_agent),
-            }
+            row.details = _device(user_agent)
         row.save()
+
+
+def viewer_id(given: object) -> str:
+    """The viewer id a watch page sent, or blank when it is missing or not a plain id."""
+    return given if isinstance(given, str) and _PLAIN_ID.fullmatch(given) else ""
+
+
+def _device(user_agent: str) -> dict[str, str]:
+    return {"device": devices.device(user_agent), "browser": devices.browser(user_agent)}
 
 
 def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_agent: str) -> None:
@@ -130,14 +148,16 @@ def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_age
         _store(rows, _OwnVideos(user))
 
 
-def shared_report(link: SharedVideo, report: object) -> None:
-    """What a shared video's page reports to POST /api/shared/<token>/seen/: its plays and
-    downloads only, stored on the link with no account."""
+def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> None:
+    """What a shared video's page reports to POST /api/shared/<token>/seen/: its plays,
+    downloads, presses of the round play button and videos that failed to load, stored on
+    the link with no account, with the viewer's id, device and browser (spec #1971)."""
     if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
         return
     with _never_breaks("shared_seen"):
         now = timezone.now()
         page = _text(report.get("page"), ID_LIMIT)
+        viewer = viewer_id(report.get("viewer"))
         rows = []
         for raw in _listed(report.get("rows")):
             kind = _FROM_A_SHARED_PAGE.get(str(raw.get("kind")))
@@ -149,7 +169,10 @@ def shared_report(link: SharedVideo, report: object) -> None:
             row.kind = kind
             row.shared_video = link
             row.session_id = link.attachment.message.session_id
+            row.viewer = viewer
             row.details.pop("session", None)
+            if user_agent:
+                row.details |= _device(user_agent)
             rows.append(row)
         _store(rows, None)
 
@@ -263,6 +286,9 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
             }
         case "out_of_ads_shown":
             pass
+        case "pressed":
+            kind = Row.Kind.SHARED_PRESSED
+            details["video"] = _text(raw.get("video"), ADDRESS_LIMIT)
         case "play":
             play = _text(raw.get("play"), ID_LIMIT)
             if not play:
@@ -272,6 +298,8 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 "furthest": _number(raw.get("furthest")) or 0.0,
                 "length": _number(raw.get("length")),
                 "ended": raw.get("ended") is True,
+                # When the page last reported the play: watch emails wait until it stops.
+                "reported": now.isoformat(),
             }
         case "offer_seen":
             details["where"] = _text(raw.get("where"), WORD_LIMIT)
@@ -364,6 +392,7 @@ def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
             "furthest": max(earlier.details["furthest"], row.details["furthest"]),
             "ended": earlier.details["ended"] or row.details["ended"],
             "length": row.details.get("length") or earlier.details.get("length"),
+            "reported": row.details.get("reported"),
         }
     if videos is not None:
         videos.look_up(kept)
@@ -386,7 +415,8 @@ ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || jsonb
         OR COALESCE((EXCLUDED."details"->>'ended')::boolean, false),
     'length', COALESCE(
         NULLIF(EXCLUDED."details"->'length', 'null'::jsonb), "activity_row"."details"->'length'
-    )
+    ),
+    'reported', COALESCE(EXCLUDED."details"->'reported', "activity_row"."details"->'reported')
 )
 WHERE "activity_row"."user_id" IS NOT DISTINCT FROM EXCLUDED."user_id"
     AND "activity_row"."shared_video_id" IS NOT DISTINCT FROM EXCLUDED."shared_video_id"

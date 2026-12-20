@@ -160,14 +160,53 @@ const LINKS: ActivityLinks = {
       stopped_at: null,
       link: "https://app.example/watch/abc",
       opens: 3,
+      people: 2,
       plays: 2,
       furthest: 19,
       length: 19,
       downloads: 1,
       last_opened_at: "2026-12-16T08:00:00Z",
+      not_recorded_before: null,
       seen: [
-        { at: "2026-12-16T08:00:00Z", kind: "shared_opened", device: "phone", browser: "Chrome" },
+        {
+          id: 41,
+          at: "2026-12-16T08:01:00Z",
+          kind: "shared_pressed",
+          mine: false,
+          person: "Person 2",
+          what: "pressed play, but it never started",
+          device: "computer",
+          browser: "Chrome",
+        },
+        {
+          id: 40,
+          at: "2026-12-16T08:00:00Z",
+          kind: "shared_opened",
+          mine: false,
+          person: "Person 1",
+          what: "opened",
+          device: "phone",
+          browser: "Chrome",
+        },
       ],
+    },
+    {
+      session: { id: "session-2", name: "Old Ring" },
+      owner_email: "shop@example.com",
+      made_by_email: "staff@example.com",
+      video: "Ad 2",
+      made_at: "2026-12-10T22:20:00Z",
+      stopped_at: null,
+      link: "https://app.example/watch/old",
+      opens: 0,
+      people: 0,
+      plays: 0,
+      furthest: null,
+      length: null,
+      downloads: 0,
+      last_opened_at: null,
+      not_recorded_before: "Dec 16, 6:05 PM PT",
+      seen: [],
     },
   ],
 };
@@ -181,7 +220,8 @@ function fakeBackend({ staff }: { staff: boolean }) {
     not_confirmed: [{ email: "waiting@example.com", at: "2026-12-16T10:30:05Z" }],
   };
   let rows = [...NEWEST];
-  vi.stubGlobal("fetch", async (url: string) => {
+  const mine = new Set<number>();
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     requests.push(url);
     const asked = new URL(url, "http://app.example");
     const path = asked.pathname;
@@ -212,7 +252,22 @@ function fakeBackend({ staff }: { staff: boolean }) {
       return Response.json({ detail: "Staff only." }, { status: 403 });
     }
     if (path === "/api/activity/") return Response.json(list);
-    if (path === "/api/activity/links/") return Response.json(LINKS);
+    const marking = path.match(/^\/api\/activity\/rows\/(\d+)\/mine\/$/);
+    if (marking && init?.method === "POST") {
+      const said = JSON.parse(init.body as string) as { mine: boolean };
+      if (said.mine) mine.add(Number(marking[1]));
+      else mine.delete(Number(marking[1]));
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/activity/links/") {
+      return Response.json({
+        ...LINKS,
+        shared_videos: LINKS.shared_videos.map((video) => ({
+          ...video,
+          seen: video.seen.map((one) => ({ ...one, mine: mine.has(one.id) })),
+        })),
+      });
+    }
     if (path === "/api/activity/12/") {
       const before = asked.searchParams.get("before");
       if (before) return Response.json({ person: SHOP, more: false, rows: OLDER });
@@ -427,11 +482,38 @@ test("the Links tab lists sign-up links and shared videos, and a row unfolds its
 
   const videos = within(await dialog.findByRole("table", { name: "Shared videos" }));
   expect(videos.getByText("0:19 of 0:19")).toBeTruthy();
+  expect(videos.getByRole("columnheader", { name: "People" })).toBeTruthy();
   expect(videos.queryByText(/Chrome/)).toBeNull();
   await user.click(videos.getByRole("button", { name: "Double Knot Ring" }));
-  expect(videos.getByText(/Opened · phone · Chrome/)).toBeTruthy();
+  expect(videos.getByText(/Person 1 · opened · phone · Chrome/)).toBeTruthy();
+  expect(
+    videos.getByText(/Person 2 · pressed play, but it never started · computer · Chrome/),
+  ).toBeTruthy();
+
+  await user.click(videos.getByRole("button", { name: "Old Ring" }));
+  expect(videos.getByText("Not recorded before Dec 16, 6:05 PM PT.")).toBeTruthy();
 
   const links = within(dialog.getByRole("table", { name: "Sign-up links" }));
   await user.click(links.getByRole("button", { name: "one-person link" }));
   expect(links.getByText(/phone · Safari/).textContent).toBe("Dec 15, 9:49:00 PM · phone · Safari");
+});
+
+test("This was me greys a shared link's row as yours, and Undo brings it back", async () => {
+  const backend = fakeBackend({ staff: true });
+  const user = setup();
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  await user.click(dialog.getByRole("tab", { name: "Links" }));
+  const videos = within(await dialog.findByRole("table", { name: "Shared videos" }));
+  await user.click(videos.getByRole("button", { name: "Double Knot Ring" }));
+
+  const opened = videos.getByText(/Person 1 · opened/).closest("li")!;
+  await user.click(within(opened).getByRole("button", { name: "This was me" }));
+
+  const mine = (await videos.findByText(/you · opened/)).closest("li")!;
+  expect(mine.className).toBe("activity-mine");
+  expect(backend.requests).toContain("/api/activity/rows/40/mine/");
+  await user.click(within(mine).getByRole("button", { name: "Undo" }));
+  expect(await videos.findByText(/Person 1 · opened/)).toBeTruthy();
 });

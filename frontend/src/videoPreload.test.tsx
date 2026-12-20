@@ -254,7 +254,7 @@ test("the ads panel's ad starts loading as soon as it is shown", async () => {
 
 test("a shared link's video starts loading as soon as it is shown", async () => {
   vi.stubGlobal("fetch", async (url: string) =>
-    url === "/api/shared/code-1/"
+    url.split("?")[0] === "/api/shared/code-1/"
       ? Response.json({ video: "/shared/code-1/video.mp4" })
       : new Response(null, { status: 401 }),
   );

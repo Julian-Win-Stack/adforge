@@ -946,3 +946,76 @@ def test_links_list_shared_videos_newest_opened_first_with_plays_and_downloads()
     ]
     assert videos[1]["made_by_email"] == "staff@example.com"
     assert videos[1]["opens"] == 0 and never_opened.pk
+
+
+def test_links_count_people_number_them_per_chat_and_word_what_happened() -> None:
+    """Spec #1971: People per link, Person N by each viewer's first row on any of the chat's
+    links, a press with a play in its page load read as the play, and the words."""
+    owner = shop()
+    ring = chat(owner, 2, name="Ring")
+    finished(ring, 20, number=1)
+    finished(ring, 21, number=2)
+    first, second = Attachment.objects.filter(kind=Attachment.Kind.VIDEO).order_by("message__seq")
+    Attachment.objects.filter(pk=first.pk).update(ad=1)
+    Attachment.objects.filter(pk=second.pk).update(ad=2)
+    one = SharedVideo.objects.create(attachment=first, made_by=owner, made_at=at(22))
+    two = SharedVideo.objects.create(attachment=second, made_by=owner, made_at=at(22))
+    phone = {"device": "phone", "browser": "Safari"}
+    shared = {"session": ring, "details": phone}
+    row(None, Row.Kind.SHARED_OPENED, 30, shared_video=two, viewer="b", page="p0", **shared)
+    row(None, Row.Kind.SHARED_OPENED, 31, shared_video=one, viewer="a", page="p1", **shared)
+    row(None, Row.Kind.SHARED_OPENED, 32, shared_video=one, viewer="b", page="p2", **shared)
+    row(None, Row.Kind.SHARED_PRESSED, 33, shared_video=one, viewer="b", page="p2", **shared)
+    row(
+        None,
+        Row.Kind.SHARED_PLAY,
+        34,
+        shared_video=one,
+        viewer="b",
+        page="p2",
+        play="b-1",
+        session=ring,
+        details=phone | {"furthest": 22.0, "length": 22.0, "ended": True},
+    )
+    row(None, Row.Kind.SHARED_PRESSED, 35, shared_video=one, viewer="a", page="p1", **shared)
+    row(None, Row.Kind.SHARED_FAILED, 36, shared_video=one, page="p9", **shared)
+
+    videos = {video["video"]: video for video in timeline.links("https://a.test/")["shared_videos"]}
+
+    ad1 = videos["Ad 1"]
+    assert (ad1["opens"], ad1["people"], ad1["plays"]) == (2, 2, 1)
+    assert [(seen["person"], seen["what"], seen["device"]) for seen in ad1["seen"]] == [
+        (None, "the video wouldn't load", "phone"),
+        ("Person 2", "pressed play, but it never started", "phone"),
+        ("Person 1", "played to 0:22 of 0:22", "phone"),
+        ("Person 1", "opened", "phone"),
+        ("Person 2", "opened", "phone"),
+    ]
+    assert videos["Ad 2"]["people"] == 1
+    assert videos["Ad 2"]["seen"][0]["person"] == "Person 1"
+    labels = [
+        one["label"]
+        for one in timeline.person_timeline(owner)["rows"]
+        if one["kind"] in ("shared_pressed", "shared_failed", "shared_play")
+    ]
+    assert labels == [
+        "Person 1 played the shared ad 1 to 0:22 of 0:22",
+        "Person 2 pressed play on the shared ad 1, but it never started",
+        "The shared ad 1 wouldn't load for someone",
+    ]
+
+
+def test_a_link_made_before_recording_began_says_so() -> None:
+    owner = shop()
+    ring = chat(owner, -30)
+    finished(ring, -20)
+    old = SharedVideo.objects.create(
+        attachment=Attachment.objects.get(kind=Attachment.Kind.VIDEO),
+        made_by=owner,
+        made_at=at(-10),
+    )
+
+    found = timeline.links("https://a.test/")["shared_videos"]
+
+    assert found[0]["not_recorded_before"] == "Dec 10, 4:00 AM PT"
+    assert old.pk

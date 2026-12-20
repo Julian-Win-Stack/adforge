@@ -70,12 +70,29 @@ export type SharedVideoActivity = {
   stopped_at: string | null;
   link: string;
   opens: number;
+  /** Distinct viewer ids among the link's rows that count (spec #1971). */
+  people: number;
   plays: number;
   furthest: number | null;
   length: number | null;
   downloads: number;
   last_opened_at: string | null;
-  seen: { at: string; kind: string; device: string; browser: string }[];
+  /** For a link made before recording began: that time, in Pacific words. */
+  not_recorded_before: string | null;
+  seen: SharedLinkRow[];
+};
+
+/** One thing that happened on a shared link: "Person 2 · played to 0:22 of 0:22". A `mine`
+ * row is staff's own (This was me) and counts nowhere. */
+export type SharedLinkRow = {
+  id: number;
+  at: string;
+  kind: string;
+  mine: boolean;
+  person: string | null;
+  what: string;
+  device: string;
+  browser: string;
 };
 
 export type ActivityLinks = {
@@ -108,4 +125,14 @@ export async function personActivity(
 /** Sign-up links and shared videos, with their opens. */
 export async function activityLinks(): Promise<ActivityLinks> {
   return answer<ActivityLinks>(await apiFetch("/api/activity/links/"));
+}
+
+/** This was me (`mine`) or Undo on one shared link's row (spec #1971). */
+export async function markMine(id: number, mine: boolean): Promise<void> {
+  const response = await apiFetch(`/api/activity/rows/${id}/mine/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mine }),
+  });
+  if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
 }

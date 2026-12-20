@@ -3,12 +3,14 @@ import { ApiError } from "./api";
 import {
   activityLinks,
   listActivity,
+  markMine,
   personActivity,
   type ActivityLinks,
   type ActivityList,
   type ActivityPerson,
   type ActivityRow,
   type ActivityStep,
+  type SharedLinkRow,
 } from "./activityApi";
 import { CloseIcon } from "./icons";
 
@@ -628,6 +630,8 @@ function LinksTab() {
   const [links, setLinks] = useState<ActivityLinks | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  // Bumped after This was me or Undo, to read the links again.
+  const [marked, setMarked] = useState(0);
 
   useEffect(() => {
     let stale = false;
@@ -645,14 +649,15 @@ function LinksTab() {
       stale = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [marked]);
 
   const toggle = (key: string) => setOpen((now) => (now === key ? null : key));
-  const seenWords: Record<string, string> = {
-    shared_opened: "Opened",
-    shared_play: "Played",
-    shared_download: "Downloaded",
-  };
+  const mark = (one: SharedLinkRow) =>
+    markMine(one.id, !one.mine)
+      .then(() => setMarked((now) => now + 1))
+      .catch((e: unknown) =>
+        setError(e instanceof ApiError ? e.message : "Couldn't mark the row."),
+      );
 
   if (error) {
     return (
@@ -742,6 +747,7 @@ function LinksTab() {
               <th>Video</th>
               <th>Made</th>
               <th>Opens</th>
+              <th>People</th>
               <th>Plays</th>
               <th>Watched to</th>
               <th>Downloads</th>
@@ -777,6 +783,7 @@ function LinksTab() {
                     <When at={video.made_at} />
                   </td>
                   <td>{video.opens}</td>
+                  <td>{video.people}</td>
                   <td>{video.plays}</td>
                   <td>
                     {video.furthest !== null &&
@@ -787,19 +794,39 @@ function LinksTab() {
                 </tr>
                 {open === key && (
                   <tr className="activity-unfolded">
-                    <td colSpan={9}>
+                    <td colSpan={10}>
                       <p className="activity-quiet">Made by {video.made_by_email}</p>
                       {video.seen.length === 0 ? (
-                        "Never opened."
+                        video.not_recorded_before ? (
+                          `Not recorded before ${video.not_recorded_before}.`
+                        ) : (
+                          "Never opened."
+                        )
                       ) : (
-                        <ul>
-                          {video.seen.map((one, at) => (
-                            <li key={at}>
-                              <When at={one.at} /> · {seenWords[one.kind] ?? one.kind} ·{" "}
-                              {one.device} · {one.browser}
-                            </li>
-                          ))}
-                        </ul>
+                        <>
+                          <ul>
+                            {video.seen.map((one) => (
+                              <li key={one.id} className={one.mine ? "activity-mine" : undefined}>
+                                <When at={one.at} /> ·{" "}
+                                {one.mine ? "you" : (one.person ?? "Someone")} · {one.what}
+                                {one.device && ` · ${one.device}`}
+                                {one.browser && ` · ${one.browser}`}{" "}
+                                <button
+                                  type="button"
+                                  className="text-button activity-mine-button tap-area"
+                                  onClick={() => void mark(one)}
+                                >
+                                  {one.mine ? "Undo" : "This was me"}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                          {video.not_recorded_before && (
+                            <p className="activity-quiet">
+                              Not recorded before {video.not_recorded_before}.
+                            </p>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>

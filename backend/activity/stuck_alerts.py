@@ -81,11 +81,7 @@ def told_top(ads: int) -> int:
     return ADS_READY_TOP.get(max(ads, 1), ADS_READY_TOP_MORE)
 
 
-def pacific(when: datetime) -> str:
-    """`when` in Pacific time, like "Dec 18, 12:19 AM PT"."""
-    local = when.astimezone(PACIFIC)
-    hour = local.strftime("%I").lstrip("0")
-    return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
+pacific = timeline.pacific
 
 
 def pacific_day(now: datetime) -> str:
@@ -106,7 +102,7 @@ def cut(text: str | None, limit: int = _CUT) -> str:
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
 
 
-def _claim(user: User | None, kind: str, key: str, *, sent: bool, now: datetime) -> bool:
+def claim(user: User | None, kind: str, key: str, *, sent: bool, now: datetime) -> bool:
     """Records the alert as handled; False when it was already."""
     try:
         with transaction.atomic():
@@ -116,10 +112,10 @@ def _claim(user: User | None, kind: str, key: str, *, sent: bool, now: datetime)
     return True
 
 
-def sent_today(now: datetime) -> int:
-    """How many stuck emails went since Pacific midnight."""
+def sent_today(now: datetime, kinds: Iterable[str] = KINDS) -> int:
+    """How many emails of `kinds` (the stuck ones) went since Pacific midnight."""
     return Mailed.objects.filter(
-        kind__in=KINDS, sent=True, at__gte=_pacific_midnight(now), at__lte=now
+        kind__in=list(kinds), sent=True, at__gte=_pacific_midnight(now), at__lte=now
     ).count()
 
 
@@ -135,17 +131,44 @@ def send(
     """Emails staff one stuck alert unless (`user`, `kind`, `key`) was handled before. With
     STUCK_ALERTS off, or once DAILY_CAP went today, it is claimed as not sent and never goes
     later. True when it went now."""
-    now = now or timezone.now()
-    if not settings.STUCK_ALERTS:
-        _claim(user, kind, key, sent=False, now=now)
+    return send_capped(
+        user,
+        kind,
+        key,
+        subject=subject,
+        lines=lines,
+        now=now or timezone.now(),
+        switched_on=settings.STUCK_ALERTS,
+        kinds=KINDS,
+        what="stuck alerts",
+    )
+
+
+def send_capped(
+    user: User | None,
+    kind: str,
+    key: str,
+    *,
+    subject: str,
+    lines: list[str],
+    now: datetime,
+    switched_on: bool,
+    kinds: Iterable[str],
+    what: str,
+) -> bool:
+    """Emails staff once for (`user`, `kind`, `key`), with its own off switch and a cap of
+    DAILY_CAP a Pacific day counted over `kinds`. Switched off, or past the cap, it is claimed
+    as not sent (past the cap, logged) and never goes later. True when it went now."""
+    if not switched_on:
+        claim(user, kind, key, sent=False, now=now)
         return False
-    if sent_today(now) >= DAILY_CAP:
-        if _claim(user, kind, key, sent=False, now=now):
+    if sent_today(now, kinds) >= DAILY_CAP:
+        if claim(user, kind, key, sent=False, now=now):
             logger.error(
-                "Today's %s stuck alerts went already; not sent: %s %s", DAILY_CAP, kind, subject
+                "Today's %s %s went already; not sent: %s %s", DAILY_CAP, what, kind, subject
             )
         return False
-    if not _claim(user, kind, key, sent=True, now=now):
+    if not claim(user, kind, key, sent=True, now=now):
         return False
     send_to_staff(subject=subject, lines=lines)
     return True
@@ -171,12 +194,12 @@ def send_due(*, now: datetime | None = None) -> None:
     """Mails staff every stuck incident due and not yet handled. On the first run, and for an
     incident that began over LOOK_BACK ago, only claims it, so nothing already past goes."""
     now = now or timezone.now()
-    first_run = _claim(None, _FIRST_RUN, "", sent=False, now=now)
+    first_run = claim(None, _FIRST_RUN, "", sent=False, now=now)
     for incident in _due(now):
         if handled(incident.user, incident.kind, incident.key):
             continue
         if first_run or incident.began < now - LOOK_BACK:
-            _claim(incident.user, incident.kind, incident.key, sent=False, now=now)
+            claim(incident.user, incident.kind, incident.key, sent=False, now=now)
             continue
         subject, lines = incident.write()
         send(incident.user, incident.kind, incident.key, subject=subject, lines=lines, now=now)

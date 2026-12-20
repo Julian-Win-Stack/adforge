@@ -17,6 +17,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db.migrations.recorder import MigrationRecorder
@@ -37,6 +38,7 @@ from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 
+from . import staff_looks
 from .models import PostAnswer, Row, Visit
 
 # A visit with no call for this long is read as ended at its last call.
@@ -72,7 +74,21 @@ _NEEDS_RECORDS = {
     "came_back": "ad_finished",
     "offer_seen": "signed_up",
 }
-_SHARED_KINDS = (Row.Kind.SHARED_OPENED, Row.Kind.SHARED_PLAY, Row.Kind.SHARED_DOWNLOAD)
+SHARED_KINDS = (
+    Row.Kind.SHARED_OPENED,
+    Row.Kind.SHARED_PLAY,
+    Row.Kind.SHARED_DOWNLOAD,
+    Row.Kind.SHARED_PRESSED,
+    Row.Kind.SHARED_FAILED,
+)
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+
+def pacific(when: datetime) -> str:
+    """`when` in Pacific time, like "Dec 18, 12:19 AM PT"."""
+    local = when.astimezone(PACIFIC)
+    hour = local.strftime("%I").lstrip("0")
+    return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
 
 
 def recorded_from() -> datetime:
@@ -754,13 +770,26 @@ def _recorded_lines(user: User, visits: list[Visit]) -> list[_Line]:
                     f"Left the app after {duration(ended - one.started_at)}",
                 )
             )
-    recorded = Row.objects.filter(
-        Q(user=user) | Q(kind__in=_SHARED_KINDS, session__owner=user)
-    ).select_related("shared_video__attachment")
+    recorded = list(
+        Row.objects.filter(
+            Q(user=user) | Q(kind__in=SHARED_KINDS, session__owner=user)
+        ).select_related("shared_video__attachment")
+    )
+    viewers = staff_looks.staff_viewers()
+    recorded = [
+        done
+        for done in recorded
+        if done.kind not in SHARED_KINDS or staff_looks.counts(done, viewers)
+    ]
+    shared = [done for done in recorded if done.kind in SHARED_KINDS]
+    numbers = person_numbers(shared)
+    played = started(shared)
     for done in recorded:
-        label, text = _recorded_label(done)
+        if done.kind == Row.Kind.SHARED_PRESSED and not never_started(done, played):
+            continue
+        label, text = _recorded_label(done, person_name(done, numbers))
         details = {key: value for key, value in done.details.items() if key != "session"}
-        by = "visitor" if done.kind in _SHARED_KINDS else "owner"
+        by = "visitor" if done.kind in SHARED_KINDS else "owner"
         lines.append(_Line(done.at, done.kind, by, label, text, done.session_id, details))
     return lines
 
@@ -770,9 +799,11 @@ def row_words(row: Row) -> str:
     return _recorded_label(row)[0]
 
 
-def _recorded_label(row: Row) -> tuple[str, str | None]:
-    """The sentence a recorded row reads as, and the control's name or what was said."""
+def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | None]:
+    """The sentence a recorded row reads as, and the control's name or what was said. A
+    shared link's row names `person` ("Person 2"), or "Someone"."""
     said = row.details
+    who = person or "Someone"
     name = str(said.get("name") or "")
     area = f" in {said['area']}" if said.get("area") else ""
     match row.kind:
@@ -811,11 +842,18 @@ def _recorded_label(row: Row) -> tuple[str, str | None]:
             return f"Saw the founding offer{where}", None
         case Row.Kind.SHARED_OPENED:
             on = f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
-            return f"Someone opened the shared link to {_shared_video(row)}{on}", None
+            return f"{who} opened the shared link to {_shared_video(row)}{on}", None
         case Row.Kind.SHARED_PLAY:
-            return f"Someone played the shared {_shared_video(row)} to {_played(said)}", None
+            return f"{who} played the shared {_shared_video(row)} to {_played(said)}", None
         case Row.Kind.SHARED_DOWNLOAD:
-            return f"Someone downloaded the shared {_shared_video(row)}", None
+            return f"{who} downloaded the shared {_shared_video(row)}", None
+        case Row.Kind.SHARED_PRESSED:
+            return (
+                f"{who} pressed play on the shared {_shared_video(row)}, but it never started",
+                None,
+            )
+        case Row.Kind.SHARED_FAILED:
+            return f"The shared {_shared_video(row)} wouldn't load for {person or 'someone'}", None
         case _:
             return row.kind.replace("_", " ").capitalize(), None
 
@@ -859,6 +897,64 @@ def video_name(ad: int | None, scene: int | None) -> str:
     if ad is None:
         return "a video"
     return f"scene {scene} of ad {ad}" if scene else f"ad {ad}"
+
+
+# --- People on shared links (spec #1971) ---------------------------------------------------
+
+
+def person_numbers(rows: Iterable[Row]) -> dict[tuple[uuid.UUID | None, str], int]:
+    """Each viewer's number in each chat: Person 1 is the viewer whose first row on any of
+    the chat's shared links came first. Give every shared row of the chats to number. Rows
+    with no viewer id count toward no person."""
+    numbers: dict[tuple[uuid.UUID | None, str], int] = {}
+    counted: dict[uuid.UUID | None, int] = defaultdict(int)
+    for row in sorted((one for one in rows if one.viewer), key=lambda one: (one.at, one.pk or 0)):
+        key = (row.session_id, row.viewer)
+        if key not in numbers:
+            counted[row.session_id] += 1
+            numbers[key] = counted[row.session_id]
+    return numbers
+
+
+def person_name(row: Row, numbers: dict[tuple[uuid.UUID | None, str], int]) -> str | None:
+    """ "Person 2" for a row with a viewer id, else None."""
+    number = numbers.get((row.session_id, row.viewer)) if row.viewer else None
+    return f"Person {number}" if number else None
+
+
+def started(rows: Iterable[Row]) -> set[tuple[int | None, str]]:
+    """The (link, page load) pairs that have a play among `rows`."""
+    return {
+        (row.shared_video_id, row.page)
+        for row in rows
+        if row.kind == Row.Kind.SHARED_PLAY and row.page
+    }
+
+
+def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
+    """Whether a press of a shared video's play button got no play in its page load. Read
+    when shown, never stored: a play reported later makes it read as that play."""
+    return (press.shared_video_id, press.page) not in played
+
+
+def shared_words(row: Row, *, to_the_end: bool = False) -> str:
+    """What happened on a shared link, as the Links tab says it: "opened", "played to 0:22 of
+    0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
+    it never started", "the video wouldn't load"."""
+    match row.kind:
+        case Row.Kind.SHARED_OPENED:
+            return "opened"
+        case Row.Kind.SHARED_PLAY:
+            ended = ", to the end" if to_the_end and row.details.get("ended") else ""
+            return f"played to {_played(row.details)}{ended}"
+        case Row.Kind.SHARED_DOWNLOAD:
+            return "downloaded"
+        case Row.Kind.SHARED_PRESSED:
+            return "pressed play, but it never started"
+        case Row.Kind.SHARED_FAILED:
+            return "the video wouldn't load"
+        case _:
+            return row.kind.replace("_", " ")
 
 
 def _played(said: dict[str, Any]) -> str:
@@ -942,13 +1038,21 @@ def links(base_url: str, *, now: datetime | None = None) -> dict[str, Any]:
         )
     sign_ups.sort(key=lambda one: one["made_at"], reverse=True)
 
+    rows = list(
+        Row.objects.filter(kind__in=SHARED_KINDS, shared_video__isnull=False).order_by("-at")
+    )
+    viewers = staff_looks.staff_viewers()
+    counted = [one for one in rows if staff_looks.counts(one, viewers)]
+    numbers = person_numbers(counted)
+    played = started(rows)
     seen: dict[int | None, list[Row]] = defaultdict(list)
-    for one in Row.objects.filter(kind__in=_SHARED_KINDS, shared_video__isnull=False).order_by(
-        "-at"
-    ):
+    for one in rows:
+        if one.kind == Row.Kind.SHARED_PRESSED and not never_started(one, played):
+            continue
         seen[one.shared_video_id].append(one)
+    began = recorded_from()
     videos = [
-        _shared(shared, seen[shared.pk], base_url)
+        _shared(shared, seen[shared.pk], base_url, numbers, viewers, began)
         for shared in SharedVideo.objects.filter(
             attachment__message__session__deleted_at__isnull=True
         ).select_related("attachment__message__session__owner", "made_by")
@@ -985,10 +1089,20 @@ def _sign_up_link(
     }
 
 
-def _shared(link: SharedVideo, seen: list[Row], base_url: str) -> dict[str, Any]:
+def _shared(
+    link: SharedVideo,
+    seen: list[Row],
+    base_url: str,
+    numbers: dict[tuple[uuid.UUID | None, str], int],
+    viewers: set[str],
+    began: datetime,
+) -> dict[str, Any]:
+    """One shared link with its counts, which leave out staff's own rows (This was me, staff
+    viewer ids), and its rows newest first, staff's own among them marked `mine`."""
     chat = link.attachment.message.session
-    opens = [one for one in seen if one.kind == Row.Kind.SHARED_OPENED]
-    plays = [one for one in seen if one.kind == Row.Kind.SHARED_PLAY]
+    counted = [one for one in seen if staff_looks.counts(one, viewers)]
+    opens = [one for one in counted if one.kind == Row.Kind.SHARED_OPENED]
+    plays = [one for one in counted if one.kind == Row.Kind.SHARED_PLAY]
     furthest = [float(one.details["furthest"]) for one in plays if one.details.get("furthest")]
     lengths = [float(one.details["length"]) for one in plays if one.details.get("length")]
     return {
@@ -1000,15 +1114,22 @@ def _shared(link: SharedVideo, seen: list[Row], base_url: str) -> dict[str, Any]
         "stopped_at": link.stopped_at,
         "link": watch_link(base_url, link),
         "opens": len(opens),
+        "people": len({one.viewer for one in counted if one.viewer}),
         "plays": len(plays),
         "furthest": max(furthest, default=None),
         "length": max(lengths, default=None),
-        "downloads": sum(one.kind == Row.Kind.SHARED_DOWNLOAD for one in seen),
+        "downloads": sum(one.kind == Row.Kind.SHARED_DOWNLOAD for one in counted),
         "last_opened_at": opens[0].at if opens else None,
+        # Opens before recording began were never kept (spec #1971).
+        "not_recorded_before": pacific(began) if link.made_at < began else None,
         "seen": [
             {
+                "id": one.pk,
                 "at": one.at,
                 "kind": one.kind,
+                "mine": not staff_looks.counts(one, viewers),
+                "person": person_name(one, numbers),
+                "what": shared_words(one),
                 "device": one.details.get("device", ""),
                 "browser": one.details.get("browser", ""),
             }

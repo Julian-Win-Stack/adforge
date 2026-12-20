@@ -11,4 +11,5 @@ urlpatterns = [
     path("activity/", api.Everyone.as_view()),
     path("activity/links/", api.Links.as_view()),
     path("activity/<int:user_id>/", api.PersonTimeline.as_view()),
+    path("activity/rows/<int:row_id>/mine/", api.Mine.as_view()),
 ]
