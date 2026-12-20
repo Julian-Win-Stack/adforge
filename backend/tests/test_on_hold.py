@@ -279,7 +279,8 @@ def test_after_resume_a_finished_step_is_shown_and_wakes_the_producer(
 
     assert step_of(1).status == "finished"
     assert not step_of(1).result.startswith(FINISHED_ON_HOLD)
-    assert pictures_shown(api, session_id) == shown + 1
+    # Shown in the chat only when filmed (#1970).
+    assert pictures_shown(api, session_id) == shown
     assert producer_turns() == turns + 1
 
 
@@ -549,7 +550,9 @@ def test_resume_puts_its_line_in_the_chat_before_the_results_that_finished_on_ho
     assert said[go + 1] == ("notice", line)
     assert messages[go + 1]["level"] == "info"
     assert messages[go + 1].get("ad") is None
-    assert any(each["attachments"] for each in messages[go + 2 :])
+    # The picture that finished on hold tells its card it is made; filming posts it (#1970).
+    assert any((each["step"] or {}).get("state") == "made" for each in messages[go + 2 :])
+    assert not any(each["attachments"] for each in messages[go + 2 :])
     # The producer never reads the line: its conversation is unchanged by it.
     given = given_to_the_producer(turns + 2)
     assert not any("Resumed." in str(each.get("text")) for each in given)

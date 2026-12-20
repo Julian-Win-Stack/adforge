@@ -4,6 +4,7 @@ on the product, and check_product_look's third choice "I draw it myself". Outsid
 faked."""
 
 import io
+import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -11,7 +12,7 @@ import PIL.Image
 import pytest
 from rest_framework.test import APIClient
 
-from agents import look_check
+from agents import look_check, show_pictures
 from agents.models import AskedChangeFiling, ToolCall
 from agents.one_agent_scenes import ONE_STEP_BLANK
 from agents.scene_agent import part_fix, product_flags
@@ -68,6 +69,13 @@ def answer_after(fake_model: FakeModel, say: Callable[..., None], steps: HeldSte
 
 
 # --- one_step_because on draw_scene_picture ---------------------------------------------------
+
+
+def without_unposted_line(answer: str) -> str:
+    """`answer` without its line saying the new picture shows once filmed (#1970)."""
+    line = re.escape(show_pictures.shows_when_filmed("Starting picture 0")).replace("0", r"\d+")
+    assert re.search(line, answer)
+    return re.sub(f" {line}", "", answer)
 
 
 @pytest.mark.usefixtures("saved_plan")
@@ -217,7 +225,7 @@ def test_an_edit_of_a_drawn_picture_failed_on_the_product_ends_with_the_fact(
     answer = answer_after(fake_model, say, steps)
 
     # The fact ends what the picture's answer says; the earlier picture's note follows it.
-    assert f"{DRAW_NEXT_FACT}\nPrevious starting picture" in answer
+    assert f"{DRAW_NEXT_FACT}\nPrevious starting picture" in without_unposted_line(answer)
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -250,7 +258,7 @@ def test_a_pasted_picture_failed_on_physics_includes_the_bare_first_fact(
 
     _, answer = made(producer, fake_model, place_and_light=NECK, **ON)
 
-    assert answer.endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
+    assert without_unposted_line(answer).endswith(f"{DRAW_NEXT_FACT}\n\n{BEFORE_FILM_FACT}")
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")

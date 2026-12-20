@@ -16,7 +16,6 @@ copy.
 import hashlib
 import io
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
@@ -26,7 +25,6 @@ import PIL.Image
 from adforge import file_store
 from agents.loop import Refused
 from agents.models import ToolCall
-from chat import picture_progress
 from chat.models import Message
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
@@ -527,11 +525,6 @@ def _drawn(
     and the person in the picture is measured for the product's size."""
     scene = step.scene
     drawn = recover_picture(step, new_place.PURPOSE)
-    on_drawing: Callable[[], None] | None = None
-    if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
-        on_drawing = partial(
-            picture_progress.start, call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=step
-        )
     try:
         return new_place.make(
             scene.job,
@@ -547,7 +540,6 @@ def _drawn(
             mm=product_mm(scene.job) if in_scene else None,
             drawn_before=str(drawn.output["file"]) if drawn and drawn.output else None,
             before_drawing=partial(mark_picture_request, step),
-            on_drawing=on_drawing,
             checkpoint_key=f"new-place-step-{step.pk}.png",
             source_photo=original.file
             if original.words is not None or isinstance(original.source, library.LookFrame)

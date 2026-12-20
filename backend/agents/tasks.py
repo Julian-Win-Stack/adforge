@@ -714,13 +714,13 @@ def _made_for_the_scene_before(number: int) -> str:
 
 @dataclass(frozen=True)
 class StepWork:
-    """What one kind of scene step does: the work itself, what the producer is told when it
-    finishes, and what the chat shows then."""
+    """What one kind of scene step does: the work itself, and what the producer is told when
+    it finishes. The chat shows none of what a step makes when it finishes: filming posts the
+    starting picture it films (#1970), and a clip is posted when the Producer keeps it."""
 
     # Gives what it made.
     make: Callable[[SceneStep], ProducedItem | None]
     finished: Callable[[SceneStep, ProducedItem | None], str | loop.ToolResult]
-    shown: Callable[[SceneStep, ProducedItem | None], list[messages.AttachedFile]]
     pictures: Callable[[SceneStep, ProducedItem | None], Sequence[Image | Shown]] | None = None
 
 
@@ -740,7 +740,6 @@ def _retired_step(step: SceneStep) -> ProducedItem | None:
 RETIRED_STEP = StepWork(
     make=_retired_step,
     finished=lambda _step, _made: "",
-    shown=lambda _step, _made: [],
 )
 
 
@@ -748,18 +747,15 @@ STEP_WORK: dict[str, StepWork] = {
     SceneStep.Kind.DRAW_SCENE_PICTURE: StepWork(
         make=one_agent_pictures.starting_picture_work,
         finished=one_agent_scenes.finished,
-        shown=one_agent_scenes.shown,
         pictures=one_agent_scenes.pictures,
     ),
     SceneStep.Kind.END_SCENE_PICTURE: StepWork(
         make=one_agent_pictures.make_end,
         finished=one_agent_pictures.end_finished,
-        shown=lambda _step, _picture: [],
     ),
     SceneStep.Kind.FILM_SCENE: StepWork(
         make=one_agent_filming.film,
         finished=one_agent_filming.finished,
-        shown=lambda _step, _clip: [],
     ),
 }
 
@@ -1022,7 +1018,6 @@ def _finish(
             .exists()
         )
         silent = ad.dropped_at is not None or held
-        posted = None if silent else _post_made(step, work, made, session)
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
         result = work.finished(step, made)
@@ -1038,14 +1033,13 @@ def _finish(
                 {"label": picture.label, "key": picture.key}
                 for picture in work.pictures(step, made)
             ]
-        # A picture it just posted says its chat picture number (#1424). One held finishes
-        # unposted: resume's answer says its number once it is posted.
+        # A picture already in the chat (posted with show_pictures, or filmed) says its chat
+        # picture number (#1424).
         step.pictures = messages.with_chat_picture_numbers(session, step.pictures)
-        if not silent and posted is None and (unseen := show_pictures.name_of(made)):
-            # The owner can't see it: the Producer posts it if it wants them to (#1761).
-            step.result = with_picture_answer_detail(
-                step.result, show_pictures.not_in_chat(unseen), separator=" "
-            )
+        if not silent and (unseen := show_pictures.unposted(made)):
+            # The owner can't see it yet: the Producer posts it if it wants them to (#1761),
+            # and filming posts a starting picture (#1970).
+            step.result = with_picture_answer_detail(step.result, unseen, separator=" ")
         if held:
             step.result = f"{FINISHED_ON_HOLD} {step.result}"
             # Looked at when the producer resumes the work (show_held_results).
@@ -1058,30 +1052,12 @@ def _finish(
             wake_producer(str(session.pk))
 
 
-def _post_made(
-    step: SceneStep, work: StepWork, made: ProducedItem | None, session: Session
-) -> Message | None:
-    """Show in the chat what the step made, if the chat shows it: the message that did."""
-    shown = work.shown(step, made)
-    if not shown:
-        return None
-    posted = messages.add(
-        session,
-        role=Message.Role.AGENT,
-        carrying=shown,
-        step=step_signals.signal(step, Message.StepState.MADE),
-    )
-    if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
-        picture_progress.land(step.tool_call, posted)
-    return posted
-
-
 class HeldResults(NamedTuple):
     """What resume did with the results that finished on hold, each as "scene N's work"."""
 
     shown: list[str]
     kept: list[str]
-    # A new picture the chat didn't post, each as `show_pictures.not_in_chat` says it (#1761).
+    # A new picture the chat didn't post, each as `show_pictures.unposted` says it (#1761).
     not_in_chat: list[str]
 
 
@@ -1116,18 +1092,12 @@ def show_held_results(session: Session) -> HeldResults:
             )
         else:
             step.held_result = SceneStep.HeldResult.CARRIED_ON
-            work = STEP_WORK.get(step.kind, RETIRED_STEP)
-            posted = _post_made(step, work, made, session)
-            # Its result was saved before it was posted, and may have been given already, so
-            # its number is said here (#1424).
-            numbers = messages.chat_picture_numbers(posted) if posted is not None else {}
-            if posted is None and (unseen := show_pictures.name_of(made)):
-                looked.not_in_chat.append(show_pictures.not_in_chat(unseen))
+            if unseen := show_pictures.unposted(made):
+                looked.not_in_chat.append(unseen)
             else:
-                looked.shown.append(name + messages.as_chat_pictures(list(numbers.values())))
-            if posted is None:
-                # A clip or end picture: the chat shows nothing, but its card is told.
-                step_signals.say_made(step)
+                looked.shown.append(name)
+            # The chat posts nothing it made (#1970), but its card is told.
+            step_signals.say_made(step)
         step.save(update_fields=["held_result"])
     return looked
 

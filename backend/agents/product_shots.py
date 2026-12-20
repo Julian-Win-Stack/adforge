@@ -21,9 +21,8 @@ from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from adforge import file_store
-from chat import picture_progress
 from chat.models import Message
-from gateway.gateway import EDIT_SIZE, charged_to, edit_picture
+from gateway.gateway import charged_to, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
@@ -1312,8 +1311,6 @@ def _draw_one_photo(
             preparation.note(scene)
         record_customer_source(scene, source)
         with step_lines.showing(scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=step):
-            if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
-                picture_progress.start(call, EDIT_SIZE, step=step)
             try:
                 key = edit_picture(
                     job=scene.job,

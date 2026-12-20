@@ -1,8 +1,8 @@
 """Current scene-picture inputs and the pictures the owner can name."""
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from . import cut_and_send, library_items
 from .library import CustomerPhoto, PagePhoto
@@ -14,6 +14,9 @@ from .models import (
     Scene,
     SceneStep,
 )
+
+if TYPE_CHECKING:
+    from chat.models import Attachment
 
 type PictureKind = Literal["starting_picture", "end_picture"]
 DRAWING_STEPS = (
@@ -182,4 +185,39 @@ def visible(picture: ProducedItem) -> bool:
         .order_by("-created_at", "-pk")
         .first()
     )
-    return newest == picture
+    # Not filmed yet: shown only once it is in the chat with its scene's label, posted by
+    # the film call or by show_pictures, never as a try is drawn (spec #1970, Julian
+    # Dec 19 2026: "Hide them too").
+    return newest == picture and in_the_chat(picture.file, scene)
+
+
+def in_the_chat(file: str, scene: Scene) -> bool:
+    """Whether the chat shows `file` labelled as `scene`'s picture."""
+    return _scene_files(scene).filter(file=file).exists()
+
+
+def newest_in_the_chat(scene: Scene) -> str | None:
+    """The file of the newest picture the chat shows labelled as `scene`'s: the one its scene
+    card shows as the picture its next clip is filmed from."""
+    return (
+        _scene_files(scene)
+        .order_by("-message__seq", "-position")
+        .values_list("file", flat=True)
+        .first()
+    )
+
+
+def _scene_files(scene: Scene) -> QuerySet[Attachment]:
+    from chat.models import Attachment  # noqa: PLC0415 (chat imports jobs)
+
+    number = scene.job.number
+    session = scene.job.session_id
+    if session is None:
+        return Attachment.objects.none()
+    ad = (Q(ad=number) | Q(ad__isnull=True)) if number == 1 else Q(ad=number)
+    return Attachment.objects.filter(
+        ad,
+        message__session_id=session,
+        kind=Attachment.Kind.PICTURE,
+        scene=scene.number,
+    )

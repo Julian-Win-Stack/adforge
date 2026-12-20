@@ -1,6 +1,7 @@
 """show_pictures (spec #1761): the Producer posts the starting and end pictures it names into
 the chat, in its order, and is answered with their chat picture numbers. A new starting or end
-picture the chat didn't post tells the Producer it isn't in the chat. Direct, no model calls."""
+picture the chat didn't post tells the Producer so: a starting picture shows when it is filmed
+(spec #1970). Direct, no model calls."""
 
 import uuid
 
@@ -229,17 +230,22 @@ def no_wake(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("no_wake")
-def test_a_new_starting_picture_of_a_filmed_scene_says_it_isnt_in_the_chat(
-    session: Session,
+@pytest.mark.parametrize("filmed", [False, True], ids=["first", "filmed-scene"])
+def test_a_new_starting_picture_is_not_posted_and_says_it_shows_when_filmed(
+    session: Session, filmed: bool
 ) -> None:
     scene = a_scene(an_ad(session))
     step = a_step(scene, session, SceneStep.Status.RUNNING)
     made = a_picture(scene, step=step)
-    result = finish(step, made, filmed=True)
+    result = finish(step, made, filmed=filmed)
     assert result.endswith(
-        show_pictures.not_in_chat(f"Starting picture {made.pk}") + f"\n\n{BEFORE_FILM_FACT}"
+        show_pictures.shows_when_filmed(f"Starting picture {made.pk}") + f"\n\n{BEFORE_FILM_FACT}"
     )
-    assert not posted(session)
+    # No picture in the chat: only the wordless notice that tells its card it is made.
+    [notice] = posted(session)
+    assert notice.role == Message.Role.NOTICE and not notice.text
+    assert notice.step_state == Message.StepState.MADE and notice.step_scene == scene.number
+    assert not Attachment.objects.exists()
 
 
 @pytest.mark.usefixtures("no_wake")
@@ -380,16 +386,6 @@ def test_explicitly_rereading_an_answer_only_leaves_out_the_film_fact(
 
 
 @pytest.mark.usefixtures("no_wake")
-def test_a_new_starting_picture_the_chat_posted_says_nothing_of_it(session: Session) -> None:
-    scene = a_scene(an_ad(session))
-    step = a_step(scene, session, SceneStep.Status.RUNNING)
-    made = a_picture(scene, step=step)
-    result = finish(step, made, filmed=False)
-    assert "show_pictures" not in result
-    assert len(posted(session)) == 1
-
-
-@pytest.mark.usefixtures("no_wake")
 def test_a_picture_that_finished_on_hold_keeps_its_own_line(session: Session) -> None:
     Session.objects.filter(pk=session.pk).update(on_hold_since=timezone.now())
     scene = a_scene(an_ad(session))
@@ -409,7 +405,6 @@ def test_a_new_end_picture_says_it_isnt_in_the_chat(session: Session) -> None:
     work = tasks.StepWork(
         make=lambda _step: made,
         finished=lambda _step, _made: "Scene 1. End picture ready.",
-        shown=tasks.STEP_WORK[SceneStep.Kind.END_SCENE_PICTURE].shown,
     )
     tasks._finish(step, work, made, session, tracing.Traced())
     step.refresh_from_db()
@@ -417,7 +412,7 @@ def test_a_new_end_picture_says_it_isnt_in_the_chat(session: Session) -> None:
 
 
 @pytest.mark.usefixtures("no_wake")
-def test_resume_says_a_held_picture_the_chat_didnt_post_isnt_in_the_chat(
+def test_resume_posts_no_held_starting_picture_and_says_it_shows_when_filmed(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     Session.objects.filter(pk=session.pk).update(on_hold_since=timezone.now())
@@ -429,5 +424,5 @@ def test_resume_says_a_held_picture_the_chat_didnt_post_isnt_in_the_chat(
     monkeypatch.setattr(tasks, "_why_not_shown", lambda _step, _made: None)
     held = tasks.show_held_results(session)
     assert held.shown == []
-    assert held.not_in_chat == [show_pictures.not_in_chat(f"Starting picture {made.pk}")]
-    assert not posted(session)
+    assert held.not_in_chat == [show_pictures.shows_when_filmed(f"Starting picture {made.pk}")]
+    assert not Attachment.objects.exists()

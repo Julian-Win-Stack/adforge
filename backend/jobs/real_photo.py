@@ -219,7 +219,6 @@ def fit(
     method: FitChoice | None = None,
     continues_above: str = "",
     continues_below: str = "",
-    on_drawing: Callable[[], None] | None = None,
     before_extension: Callable[[str], None] | None = None,
     checkpoint_key: str | None = None,
 ) -> Fitted:
@@ -238,7 +237,6 @@ def fit(
         picture,
         extended,
         prompt,
-        on_drawing=on_drawing,
         before_extension=before_extension,
         checkpoint_key=checkpoint_key,
     )
@@ -257,7 +255,6 @@ def _extended(
     drawn_before: str | None,
     prompt: str,
     *,
-    on_drawing: Callable[[], None] | None = None,
     before_extension: Callable[[str], None] | None = None,
     checkpoint_key: str | None = None,
 ) -> tuple[str, tuple[Edge, ...]]:
@@ -273,8 +270,6 @@ def _extended(
         canvas_file = save_picture(canvas, "real-photo-canvas.png")
         if before_extension is not None:
             before_extension(prompt)
-        if on_drawing is not None:
-            on_drawing()
         key = edit_picture(
             job=job,
             purpose="extend_real_photo",

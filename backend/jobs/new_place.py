@@ -239,7 +239,6 @@ def make(
     mm: float | None = None,
     drawn_before: str | None = None,
     before_drawing: Callable[[str], None] | None = None,
-    on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
     source_photo: str | None = None,
     source_words_note: str = "",
@@ -252,7 +251,7 @@ def make(
     when nothing else finds it (by default the copy finder, for an ad). `measure_person` (with
     `mm`) measures the person in the picture for its size. `drawn_before` reuses a picture the
     model drew for this call before. `before_drawing` is given the request just before the
-    paid call and `on_drawing` called as it starts; the result is saved once under
+    paid call; the result is saved once under
     `checkpoint_key` when one is given. `source_photo` and `source_words_note` record
     the prepared picture and any caption fact, so a worker can reuse them on recovery."""
     if locate is None and job is not None:
@@ -268,8 +267,6 @@ def make(
         )
         if before_drawing is not None:
             before_drawing(prompt)
-        if on_drawing is not None:
-            on_drawing()
         key = edit_picture(
             job=job,
             purpose=PURPOSE,

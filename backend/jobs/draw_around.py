@@ -183,7 +183,6 @@ def make(
     details: dict[str, str | None],
     drawn_before: str | None,
     before_drawing: Callable[[str], None],
-    on_drawing: Callable[[], None] | None,
 ) -> tuple[str, Placement | None]:
     """Send the canvas for editing and save the model's output whole."""
     original = real_photo.opened_or_raise(photo, PictureUnavailable, "the photo file")
@@ -196,8 +195,6 @@ def make(
     if key is None:
         canvas_file = real_photo.save_picture(canvas, "draw-around-canvas.png")
         before_drawing(prompt)
-        if on_drawing is not None:
-            on_drawing()
         key = edit_picture(
             job=job,
             purpose=PURPOSE,

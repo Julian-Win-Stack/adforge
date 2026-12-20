@@ -110,7 +110,7 @@ def test_the_note_is_seen_with_its_starting_picture_and_filed_in_exact_words(
         for each in conversation[: conversation.index(answer)]
         for picture in each.get("pictures", [])
         if picture["key"] == noted.picture.file
-    ] == [f"Starting picture {noted.picture.pk} (chat picture 3)"]
+    ] == [f"Starting picture {noted.picture.pk}"]
     assert all(picture["key"] != noted.picture.file for picture in answer["pictures"])
     assert any(
         "starting picture" in line.lower() and line.endswith(SHOWN_EARLIER)

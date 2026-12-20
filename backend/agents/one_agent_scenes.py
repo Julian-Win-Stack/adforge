@@ -16,8 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from chat import messages
-from chat.models import Attachment, Message
+from chat.models import Message
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -32,7 +31,6 @@ from jobs import (
     real_pictures,
     scene_pictures,
     scene_references,
-    work,
 )
 from jobs import cast as ad_cast
 from jobs.library import LibraryEntry
@@ -64,6 +62,7 @@ from . import (
     plan_words,
     reusable_media,
     scene_agent,
+    step_signals,
 )
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
@@ -1075,6 +1074,8 @@ def prepare_owner_part(scene: Scene) -> None:
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
     assert made is not None
+    # The chat shows the picture only when it is filmed (#1970); its card is told it is made.
+    step_signals.say_made(step)
     size = str(step.tool_call.arguments.get("real_size") or "").strip()
     reminder = (
         f'The real size you gave for this picture: "{size}". Compare the sizes in the '
@@ -1139,14 +1140,3 @@ def polished_not_filmed(job: Job) -> str:
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:
     assert made is not None
     return result(made).pictures
-
-
-def shown(step: SceneStep, made: ProducedItem | None) -> list[messages.AttachedFile]:
-    assert made is not None
-    if step.scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
-        return []
-    return [
-        messages.AttachedFile(
-            Attachment.Kind.PICTURE, made.file, step.scene.number, work.version_label(made)
-        )
-    ]

@@ -1,15 +1,14 @@
 """The Producer's show_pictures tool (spec #1761): it posts the starting and end pictures it
 names into the chat, so the shop owner sees them. A new starting picture is posted by itself
-only while its scene has no clip (`one_agent_scenes.shown`), and an end picture never is, so a
-picture the Producer wants the owner to see or OK is often not in the chat: the answer that
-hands it such a picture says so (`not_in_chat`)."""
+only when it is filmed (spec #1970, `post_filmed`), and an end
+picture never is: the answer that hands the Producer such a picture says so (`unposted`)."""
 
 from pydantic import Field, StrictInt
 
 from chat import messages
-from chat.models import Attachment, Message
-from jobs import product_look, work
-from jobs.models import ProducedItem
+from chat.models import Attachment, Message, Session
+from jobs import product_look, scene_pictures, work
+from jobs.models import ProducedItem, Scene
 
 from .loop import Refused, Tool
 from .models import ToolCall
@@ -36,20 +35,41 @@ EMPTY = "pictures is empty. Name the starting or end pictures to post."
 
 
 def not_in_chat(name: str) -> str:
-    """What the Producer is told of a new picture the chat didn't post: `name` as it was
-    given the picture, such as "Starting picture 12"."""
+    """What the Producer is told of a new end picture the chat didn't post: `name` as it was
+    given the picture, such as "End picture 12"."""
     return (
         f"{name} is not in the chat: the shop owner can't see it until you post it with "
         "show_pictures."
     )
 
 
+def shows_when_filmed(name: str) -> str:
+    """What the Producer is told of a new starting picture, which the chat posts only when it
+    is filmed (spec #1970): `name` as it was given the picture, such as "Starting picture 12"."""
+    return (
+        f"{name} shows in the chat when it is filmed. Post it earlier with show_pictures only "
+        "if you want the shop owner to see or OK it before filming."
+    )
+
+
+def unposted(item: ProducedItem | None) -> str:
+    """What the Producer is told of a new starting or end picture the chat didn't post; blank
+    for anything else."""
+    name = name_of(item)
+    if not name:
+        return ""
+    assert item is not None
+    if item.kind == ProducedItem.Kind.STARTING_PICTURE:
+        return shows_when_filmed(name)
+    return not_in_chat(name)
+
+
 class ShowPictures(Tool):
     """Post starting or end pictures into the chat, in the order given, so the shop owner sees
-    them. A new starting picture is posted by itself only while its scene has no clip, and an
-    end picture never is: use this whenever you want the owner to see or OK a picture that
-    isn't in the chat. Say in your reply what you want them to look at. The answer gives each
-    picture's chat picture number."""
+    them. A starting picture is posted by itself only when it is filmed, and an end picture
+    never is: use this when you want the owner to see or OK a picture before filming. Say in
+    your reply what you want them to look at. The answer gives each picture's chat picture
+    number."""
 
     name = "show_pictures"
     # Free: it posts what is already made and starts no work.
@@ -116,3 +136,30 @@ def _attached(item: ProducedItem) -> messages.AttachedFile:
             ad=item.job.number,
         )
     return messages.AttachedFile(Attachment.Kind.PICTURE, item.file, ad=item.job.number)
+
+
+def post_filmed(session: Session, scene: Scene, picture: ProducedItem) -> str:
+    """Post `picture`, the starting picture `scene` is filmed from, in the chat labelled with
+    the scene and its version, so the scene card shows it as the picture its clip is filmed
+    from (spec #1970); what the Producer is told of it. Nothing is posted, and nothing said,
+    when it already is the newest picture the chat shows for this scene, as when
+    show_pictures posted it or it was filmed last. Called inside the film call's
+    transaction, so a refused call posts nothing. Another scene's picture (a pictures-only
+    test films it without adopting it) carries no version label of this scene's."""
+    if scene_pictures.newest_in_the_chat(scene) == picture.file:
+        return ""
+    job = scene.job
+    version = work.version_label(picture) if picture.scene_id == scene.pk else ""
+    message = messages.add(
+        session,
+        role=Message.Role.AGENT,
+        ad=job.number,
+        carrying=[
+            messages.AttachedFile(
+                Attachment.Kind.PICTURE, picture.file, scene.number, version, ad=job.number
+            )
+        ],
+    )
+    numbers = list(messages.chat_picture_numbers(message).values())
+    name = name_of(picture) or "Its starting picture"
+    return f"{name} is now in the chat{messages.as_chat_pictures(numbers)}."

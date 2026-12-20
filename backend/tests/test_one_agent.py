@@ -71,7 +71,6 @@ def test_when_background_work_finishes_the_right_chats_wake(
         tasks.StepWork(
             make=make,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
-            shown=lambda *_: [],
         ),
     )
     fake_model.respond(
@@ -112,7 +111,6 @@ def test_steps_that_finish_during_a_turn_arrive_together_on_the_next_turn(
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
-            shown=lambda *_: [],
         ),
     )
     fake_model.respond(
@@ -152,7 +150,6 @@ def test_pictures_keep_their_first_place_as_new_results_arrive(
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
-            shown=lambda *_: [],
             pictures=lambda step, _: pictures[:3] if step.scene.number == 1 else pictures[2:],
         ),
     )
@@ -206,7 +203,6 @@ def test_a_single_result_can_still_be_read_by_page(
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
-            shown=lambda *_: [],
             pictures=lambda step, _: pictures if step.scene.number == 1 else [],
         ),
     )
@@ -272,7 +268,6 @@ def test_a_legacy_hidden_step_picture_can_be_read_again(
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
-            shown=lambda *_: [],
             pictures=lambda step, _: [images[step.scene.number]],
         ),
     )

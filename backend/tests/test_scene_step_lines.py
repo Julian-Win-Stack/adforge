@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from chat.models import StepLine
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter
-from jobs.models import AgentFixTry
+from jobs.models import AgentFixTry, ProducedItem
 
 from .conftest import CLIP_PRODUCT_OK, HeldSteps, recorded
 from .test_one_agent_film import film, product_plan
@@ -194,5 +194,5 @@ def test_a_broken_step_line_is_recorded_and_the_picture_still_finishes(
     assert any(warning["kind"] == "step_line_failed" for warning in warnings)
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert problem not in str(messages)
-    cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
-    assert cards[0]["pictures"]
+    # The picture still finishes; its card shows it once it is filmed (#1970).
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()

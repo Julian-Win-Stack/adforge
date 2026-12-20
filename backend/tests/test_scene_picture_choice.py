@@ -4,6 +4,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents.loop import SHOWN_EARLIER
+from chat import messages
 from gateway.fake import FakeModel, turn
 from gateway.types import Shown, UnusableReply
 from jobs.models import Job, ProducedItem
@@ -40,9 +41,10 @@ def repair(edit: bool, picture: Shown) -> tuple[str, dict[str, object]]:
     return draw(2, description=HANDLE)
 
 
-def previous_picture_reference(picture: Shown) -> str:
+def previous_picture_reference(picture: Shown, chat_picture: int | None = None) -> str:
     number = picture.label.removeprefix("Starting picture ")
-    return f"Previous starting picture {number} {SHOWN_EARLIER}"
+    posted = messages.as_chat_pictures([chat_picture] if chat_picture else [])
+    return f"Previous starting picture {number}{posted} {SHOWN_EARLIER}"
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["redraw", "edit"])
@@ -158,7 +160,8 @@ def test_repair_after_filming_compares_against_the_picture_that_was_filmed(
     assert results[0].pictures == [first]
     comparison = results[-1]
     [new] = comparison.pictures
-    assert previous_picture_reference(first) in comparison.text
+    # Filming posted it in the chat (#1970).
+    assert previous_picture_reference(first, chat_picture=1) in comparison.text
     assert new.key != first.key
     if edit:
         assert handoffs("draw_scene_picture")[-1]["pictures"][0] == first.key

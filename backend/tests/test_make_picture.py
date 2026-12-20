@@ -17,6 +17,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import show_pictures
 from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Message
@@ -27,7 +28,7 @@ from gateway.types import BlockedBySafetyFilter, Picture, PictureQuality, Refuse
 from jobs import cut_out
 from jobs.library import Made, OwnerPart, PictureLabel, ProductOnly, add_to_library, library_of
 from jobs.library_items import library_text
-from jobs.models import Job, LibraryItem, Scene
+from jobs.models import Job, LibraryItem, ProducedItem, Scene
 from jobs.notices import warnings_for_ad
 
 from .conftest import LABELLED, HeldSteps, handoffs, photo, told_text
@@ -546,6 +547,12 @@ def test_a_picture_made_from_an_owner_part_is_drawn_only_by_a_scene_holding_that
     assert derived.file in drawing.handoff["pictures"]
     assert drawing.output is not None
     starting_file = drawing.output["file"]
+    # Posted for the owner to see before filming (#1970: drawing alone doesn't post it).
+    starting = ProducedItem.objects.get(file=starting_file)
+    show = ToolCall.objects.create(
+        session_id=session_id, agent="producer", tool="show_pictures", call_id="s", arguments={}
+    )
+    show_pictures.ShowPictures(pictures=[starting.pk]).run(show)
     conversation = api.get(f"/api/sessions/{session_id}/messages/").json()
     urls = [
         file["url"]

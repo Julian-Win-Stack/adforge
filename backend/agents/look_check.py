@@ -1148,9 +1148,7 @@ def _keep(scene: Scene, fixed: Fixed, call: ToolCall) -> tuple[str, ProducedItem
         else:
             told += f" {END_AGAIN}"
     # Kept, never posted: the Producer posts them if it wants the owner to see them (#1761).
-    unseen = [
-        show_pictures.not_in_chat(show_pictures.name_of(each)) for each in (start, end) if each
-    ]
+    unseen = [show_pictures.unposted(each) for each in (start, end) if each]
     return f"{told} {OUT_OF_DATE} {' '.join(unseen)}", start
 
 

@@ -42,22 +42,23 @@ class Progress(TypedDict):
     landed: list[Landing]
 
 
-def start(call: ToolCall, size: str, *, step: SceneStep | None = None) -> None:
-    """Keep the first start. A replay of the paid work never creates a second frame."""
+def start(call: ToolCall, size: str) -> None:
+    """Keep the first start. A replay of the paid work never creates a second frame. Only an
+    owner-requested picture has one: a scene's starting picture shows in the chat only when
+    it is filmed (#1970). Frames saved with a scene step before then still close as before."""
     try:
-        claim = step_lines.producer_claim() if step is None else None
-        if claim is None and step is None:
+        claim = step_lines.producer_claim()
+        if claim is None:
             return
         width, height = (int(side) for side in size.split("x", maxsplit=1))
         with transaction.atomic():
             drawing, new = PictureProgress.objects.get_or_create(
                 tool_call=call,
                 defaults={
-                    "scene_step": step,
                     "producer_copy": claim,
                     "width": width,
                     "height": height,
-                    "usual_seconds": _recent_usual(scene=step is not None),
+                    "usual_seconds": _recent_usual(scene=False),
                 },
             )
             if not new and drawing.landing_id is None:

@@ -327,4 +327,5 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     starting = job.scenes.get(number=1).current_picture()
     assert starting is not None and job.session is not None
     numbers = {picture.file: number for number, picture in chat_pictures(job.session).items()}
-    assert f"(chat picture {numbers[starting.file]})" in told_before("film")
+    # Filming posted the picture it films (#1970).
+    assert f"(chat picture {numbers[starting.file]})" in "".join(results_of("film"))
