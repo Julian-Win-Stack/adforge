@@ -210,10 +210,18 @@ def keep_beside(job: Job, photos: Sequence[LibraryEntry]) -> bool:
         return True
     if not settings.SIZE_BESIDE_PHOTOS:
         return False
+    # The photos step 3 measured come first, in its order (`body_measure.size_from_photos`).
     first = [
-        int(entry["photo"])
-        for entry in product.longest_side_photos
-        if isinstance(entry, dict) and isinstance(entry.get("photo"), int)
+        item.number
+        for item in sorted(
+            (
+                item
+                for item in photos
+                if item.person in ("hands only", "body")
+                or (item.person == "" and item.alone != "yes" and item.kind != "chart")
+            ),
+            key=lambda item: (body_measure._PERSON_ORDER[item.person], item.number),
+        )[: body_measure.MOST_SIZE_PHOTOS]
     ]
     with charged_to(None):
         read = size_beside(job, photos, first)
