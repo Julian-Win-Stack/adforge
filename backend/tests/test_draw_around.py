@@ -7,6 +7,7 @@ import PIL.Image
 import pytest
 from django.db import connection
 from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
@@ -18,7 +19,7 @@ from gateway.models import ModelCall
 from jobs import draw_around, frame_words, library
 from jobs.models import AgentFix, Job, SceneAgentRun, SceneStep
 
-from .conftest import ScriptedProducer, handoffs, picture
+from .conftest import ScriptedProducer, handoffs, picture, recorded
 from .test_part_fix_zoom import AT_LINE, BEFORE, found
 from .test_use_shop_photo_new_place import (
     made,
@@ -115,6 +116,7 @@ def test_draw_around_redraws_a_small_copy_before_the_check(
     product_page_url: str,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
     placement: draw_around.Placement | None,
     boxes: list[dict[str, float]],
     enabled: bool,
@@ -165,6 +167,10 @@ def test_draw_around_redraws_a_small_copy_before_the_check(
     assert record["reason"] == reason
     assert record["kept"] is (not reason)
     assert saved.sent["code_changes"] == [draw_around.place_fact(placement, original.number)]
+    assert len(handoffs("find_drawn_product")) == len(boxes)
+    assert recorded(api, producer.session_id, kind="draw_around_not_in_place")
+    if reason in {"size", "size_unmeasured", "failed"}:
+        assert recorded(api, producer.session_id, kind="small_product_zoom_dropped")
     assert file_store.read(saved.file) == (drawn if reason else redrawn)
     check = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in check.images[:2]] == [saved.file, original.file]
