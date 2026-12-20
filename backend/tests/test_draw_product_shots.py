@@ -17,7 +17,7 @@ from adforge import file_store
 from agents import one_agent_scenes, product_shots, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
-from agents.one_agent_pictures import UseShopPhoto
+from agents.one_agent_pictures import EditScenePicture, UseShopPhoto
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
@@ -264,6 +264,7 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
 @pytest.mark.usefixtures("six_scenes")
 def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
     fake_model: FakeModel,
+    steps: HeldSteps,
 ) -> None:
     from agents.scene_agent.photos import one_photo
 
@@ -271,8 +272,11 @@ def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
         "count_shot_source_product",
         {"box": {"left": 0.25, "top": 0.25, "right": 0.5, "bottom": 0.5}, "worn": False},
     )
+    small = {"box": {"left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}}
+    fake_model.respond(product_look.BOX_PURPOSE, small, small)
+    fake_model.draws(product_shots.SHOT_PURPOSE, lambda _: picture(1152, 2048, (30, 50, 70)))
     start_shots(shots(1)[1])
-    tasks.run_scene_step(SceneStep.objects.get().pk)
+    steps.run_next()
 
     photo = LibraryItem.objects.get(number=1).file
     [draw] = handoffs(product_shots.SHOT_PURPOSE)
@@ -284,6 +288,8 @@ def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
     assert source is not None and source.source.file == photo
     checked = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in checked.images][1:] == [photo]
+    [zoom] = handoffs("zoom_small_product")
+    assert zoom["pictures"][1:] == [photo]
     preparation = form(made)["source_preparation"]
     assert preparation["pixels"] == 100
     assert preparation["cut_edges"] == [85, 64, 215, 161]
@@ -291,6 +297,17 @@ def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
         "Its print and small parts in this picture are guessed" in line
         for line in sent_record(made)["code_changes"]
     )
+
+    arguments = {"scene": 1, "picture": made.pk, "change": "Darken the wall.", "keep": []}
+    edit = EditScenePicture.model_validate(arguments)
+    call = side_check_call("edit-after-cropped-draw", arguments)
+    call.tool = edit.name
+    call.save(update_fields=["tool"])
+    edit.run(call)
+    steps.run_next()
+    [sent_edit] = handoffs("draw_scene_picture")
+    assert sent_edit["pictures"] == [made.file, photo]
+    assert len(handoffs("count_shot_source_product")) == 1
 
 
 @pytest.mark.usefixtures("six_scenes")
