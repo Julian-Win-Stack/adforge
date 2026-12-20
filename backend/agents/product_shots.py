@@ -20,6 +20,7 @@ from django.db.models import Q
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
+from adforge import file_store
 from chat import picture_progress
 from chat.models import Message
 from gateway.gateway import EDIT_SIZE, charged_to, edit_picture
@@ -864,9 +865,10 @@ def _start_photo_problem(scene: Scene, number: int, photo: LibraryEntry | None) 
     return ""
 
 
-def _captionless_file(scene: Scene, photo: LibraryEntry) -> str:
+def _captionless_file(scene: Scene, photo: LibraryEntry, *, saved_only: bool = False) -> str:
     """Prepare an actual drawing input outside the ad lock without changing its library identity."""
-    photo = frame_words.draw_source_words(scene.job, photo)
+    if not saved_only:
+        photo = frame_words.draw_source_words(scene.job, photo)
     words = photo.words
     if words is None:
         if frame_words.is_photo(photo) or isinstance(photo.source, LookFrame):
@@ -880,6 +882,10 @@ def _captionless_file(scene: Scene, photo: LibraryEntry) -> str:
         raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
     if not words.blocks:
         return photo.file
+    if saved_only:
+        if words.erased and file_store.used(words.erased):
+            return words.erased
+        raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
     file = frame_words.ready_file(scene.job, photo, None)
     if file == photo.file:
         raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
@@ -897,7 +903,12 @@ def _caption_failure(scene: Scene, photo: int, why: str) -> None:
 
 
 def _starting_photo(
-    scene: Scene, number: int | None, *, clean: bool = False, exact_shop_photo: bool = False
+    scene: Scene,
+    number: int | None,
+    *,
+    clean: bool = False,
+    exact_shop_photo: bool = False,
+    saved_cleanup_only: bool = False,
 ) -> tuple[SelectedPhoto | None, str]:
     if number is None:
         return None, ""
@@ -912,7 +923,7 @@ def _starting_photo(
     file = photo.file
     if clean:
         try:
-            file = _captionless_file(scene, photo)
+            file = _captionless_file(scene, photo, saved_only=saved_cleanup_only)
         except frame_words.WordsRemain as error:
             _caption_failure(scene, number, str(error))
             return None, str(error)
@@ -1006,6 +1017,17 @@ def _side_words(description: str, change: str) -> str:
     return SIDE_CHECK_REDO.format(description=description, change=change) if change else description
 
 
+def _bigger_source(scene: Scene, tool: ShotPicture, number: int) -> SelectedPhoto | None:
+    source, _ = _starting_photo(scene, number, clean=True, saved_cleanup_only=True)
+    if source is not None:
+        try:
+            _one_photo_rows(scene, tool, source)
+        except Refused:
+            # The second colour reference can fill a request whose named source fit.
+            return None
+    return source
+
+
 def _check_fallback_side(scene: Scene, tool: ShotPicture, number: int, file: str) -> None:
     if not (
         settings.SIDE_CHECK_BEFORE_DRAW
@@ -1097,7 +1119,7 @@ def _draw_one_photo(
                 source,
                 _side_words(tool.description.strip(), tool.change),
                 look=tool.photo_preparation == "draw",
-                drawing_source=lambda number: _starting_photo(scene, number, clean=True)[0],
+                drawing_source=lambda number: _bigger_source(scene, tool, number),
             )
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)

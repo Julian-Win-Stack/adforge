@@ -11,13 +11,13 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import product_shots, tasks
-from agents.scene_agent import shot_photo
+from agents.scene_agent import page_views, shot_photo
 from agents.scene_agent.photos import ONE_PHOTO_LINE, SelectedPhoto, one_photo
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import photo_quality, product_edges
-from jobs.library import PagePhoto, PictureLabel, Side, add_to_library
+from jobs.library import FrameWords, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, LibraryItem, Scene, SceneStep
 
 from .conftest import HeldSteps, handoffs, picture, recorded
@@ -49,6 +49,7 @@ def _photo(number: int, width: int, side: Side = "front") -> str:
         file,
         PictureLabel(kind="side", side=side, alone="yes", colour="green", label="A mug."),
         PagePhoto(photo=number),
+        words=FrameWords(),
     )
     return file
 
@@ -59,6 +60,10 @@ def _allow_whole(fake: FakeModel, *files: str) -> None:
         return {"edges_cut": [] if whole else ["right"], "whole_product": whole}
 
     fake.answer_unscripted(product_edges.PURPOSE, edge_mark)
+    job = Job.objects.get()
+    for photo in library_of(job):
+        if photo.file in files:
+            assert product_edges.mark(job, photo).whole
 
 
 @pytest.mark.parametrize("override", [None, 1])
@@ -231,6 +236,27 @@ def test_look_offers_at_most_twelve_whole_photos_in_real_width_order(fake_model:
     row = ModelCall.objects.get(purpose=shot_photo.LOOK_PURPOSE)
     assert len(row.images) == 13
     assert not any(image["key"] == cut_off for image in row.images)
+
+
+def test_a_clearer_photo_that_would_overfill_the_request_keeps_the_named_source(
+    fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bigger = _photo(3, 1000)
+    _allow_whole(fake_model, bigger)
+    Job.objects.update(product_colour="green")
+    LibraryItem.objects.filter(number=3).update(colour="blue")
+    monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
+    fake_model.respond(shot_photo.COUNT_PURPOSE, _box(right=0.25), _box(right=0.75))
+    fake_model.respond(shot_photo.LOOK_PURPOSE, {"numbers": [3], "why": "The subject is bigger."})
+
+    start_shots(shots(1)[1])
+    tasks.run_scene_step(SceneStep.objects.get().pk)
+
+    [draw] = handoffs(product_shots.SHOT_PURPOSE)
+    assert len(draw["pictures"]) == 1
+    result = form(starting_pictures()[1])["source_preparation"]
+    assert result["cut"] and not result["swapped"]
+    assert Scene.objects.get(number=1).photo_this_way == "1"
 
 
 def test_same_photo_and_words_reuse_the_count_and_discount_enlargement(

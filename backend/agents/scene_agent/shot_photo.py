@@ -2,7 +2,7 @@
 
 import io
 import json
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 
@@ -194,7 +194,7 @@ def prepare(
         )
         return source, source.file, record
     if look:
-        candidates = list(_candidates(scene, source.library_number))
+        candidates = _candidates(scene, source.library_number)
         if candidates:
             candidate = _look(scene, source, count.found.box, candidates, record)
             if candidate is not None:
@@ -223,7 +223,7 @@ def prepare(
     return source, draw_file, record
 
 
-def _candidates(scene: Scene, named: int) -> Iterator[LibraryEntry]:
+def _candidates(scene: Scene, named: int) -> list[LibraryEntry]:
     job = scene.job
     photos = real_pictures.real_pictures(job)
     side = next(
@@ -235,15 +235,11 @@ def _candidates(scene: Scene, named: int) -> Iterator[LibraryEntry]:
         if photo.number != named
         and (side == "none" or photo.side in (side, "none"))
         and not real_pictures.picture_reference_why(scene, photo)
+        and (mark := product_edges.saved_mark(job, photo)) is not None
+        and mark.whole
     ]
     eligible.sort(key=lambda photo: (-(real_pictures.real_width(job, photo) or 0), photo.number))
-    offered = 0
-    for photo in eligible:
-        if product_edges.mark(job, photo).whole:
-            yield photo
-            offered += 1
-            if offered == MOST_CANDIDATES:
-                return
+    return eligible[:MOST_CANDIDATES]
 
 
 def _count(scene: Scene, file: str, shot: _Shot) -> _Count | None:
