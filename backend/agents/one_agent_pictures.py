@@ -225,15 +225,15 @@ class UseShopPhoto(AdTool, PhotoFit):
         if scene.job.product.library.filter(
             number=self.library_item, source__came_from=library.CUSTOMER_PHOTO_SOURCE
         ).exists():
-            refusal = CUSTOMER_PHOTO_KEEP_REFUSAL.format(photo=self.library_item)
+            line = CUSTOMER_PHOTO_KEEP_REFUSAL.format(photo=self.library_item)
             notices.post_notice(
                 scene.job,
                 notices.CUSTOMER_PHOTO_KEEP_REFUSED,
-                refusal,
+                line,
                 Message.Level.INFO,
                 scene=scene.number,
             )
-            return Refused(refusal)
+            return Refused(line)
         original = library_photo = self.photo(scene)
         customer = customer_face.must_replace(scene.job, original)
         if customer:

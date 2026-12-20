@@ -894,7 +894,9 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
         product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
     )
     fake_model.draws("swap_face", lambda _: MUG_SIDE)
-    fake_model.respond("check_face_swap", {"features": "Different nose.", "verdict": "pass"})
+    fake_model.respond(
+        "check_face_swap", {"features": "Different nose.", "verdict": "pass", "problem": None}
+    )
     facing = {"side": "top", "second_side": "none"}
     fake_model.respond("shot_side_after_draw", facing, facing)
 
