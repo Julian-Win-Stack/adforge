@@ -218,3 +218,18 @@ def test_a_label_persists_the_measurement_field_and_old_labels_default_to_no(
     assert library.library_of(listing_job)[-1].states_measurement
     assert not library_items.add_kept_photos(listing_job)
     assert ModelCall.objects.filter(purpose="label_photo").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("number", "unit", "expected_mm"),
+    [(2, "centimetres", 20), (2, "inches", 50.8), (2, "feet", 609.6)],
+)
+def test_the_listing_length_is_converted_to_millimetres(
+    listing_job: Job, fake_model: FakeModel, number: float, unit: str, expected_mm: float
+) -> None:
+    fake_model.respond(PURPOSE, {"measurements": [_measurement(number, unit)]})
+    assert listing_size.keep(listing_job, listing_job.product)
+
+    listing_job.product.refresh_from_db()
+    assert listing_job.product.longest_side_mm == pytest.approx(expected_mm)

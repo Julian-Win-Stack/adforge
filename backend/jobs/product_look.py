@@ -413,9 +413,11 @@ def ensure(job: Job) -> str:
             logger.exception("Job %s: the look line couldn't be written", job.pk)
             _failed(product, str(error) or type(error).__name__)
             return ""
-        if written.parts.longest_side_mm is None and not listing_size.keep(job, product):
-            _size_from_photos(job)
-        _keep_unless_ready(product, written.parts)
+        product.refresh_from_db(fields=["product_look_status", "longest_side_mm"])
+        if product.product_look_status != READY:
+            if written.parts.longest_side_mm is None and not listing_size.keep(job, product):
+                _size_from_photos(job)
+            _keep_unless_ready(product, written.parts)
     # A plan card shown while it was written left the owner's message to whoever saves it.
     _shown_once_planned(job)
     return look_of(Product.objects.get(pk=job.product_id))
@@ -566,20 +568,18 @@ def _scaled(picture: PIL.Image.Image, name: str) -> str:
     return file_store.save(name, data.getvalue())
 
 
-def _keep_unless_ready(product: Product, written: WrittenLook) -> bool:
+def _keep_unless_ready(product: Product, written: WrittenLook) -> None:
     """Keep the written parts, their look line and the size as ready, never over a look line
-    already ready (the owner's correction may have saved one meanwhile). Whether they were
-    kept."""
+    already ready (the owner's correction may have saved one meanwhile)."""
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=product.pk)
         if kept.product_look_status == READY:
-            return False
+            return
         if kept.longest_side_mm is None:
             kept.longest_side_mm = written.longest_side_mm
         _keep(
             kept, LookParts.model_validate(written.model_dump(include=set(LookParts.model_fields)))
         )
-    return True
 
 
 def change_part(product: Product, part: str, text: str) -> str:
