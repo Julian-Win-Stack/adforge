@@ -1,7 +1,7 @@
 """The URL identity of a product photo, usable before Django is set up."""
 
 import re
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlparse, urlunparse
 
 # The size Shopify's image server was asked for in a file name, just before its type:
 # `_<w>x<h>`, `_x<h>` or one of its old size names, with any crop and pixel density (`@2x`)
@@ -103,3 +103,17 @@ def from_reviews(url: str) -> bool:
     if _host_is(host, "etsystatic.com"):
         return parts.path.casefold().startswith("/iap/")
     return any(_host_is(host, domain) for domain in REVIEW_PHOTO_HOSTS)
+
+
+def customer_full_size(url: str) -> str:
+    """Ask review image hosts for the original, retaining their other query fields."""
+    if not from_reviews(url):
+        return full_size(url)
+    parts = urlparse(full_size(url))
+    size_keys = {"width", "height", "quality", "crop"}
+    query = "&".join(
+        part
+        for part in parts.query.split("&")
+        if unquote_plus(part.partition("=")[0]).casefold() not in size_keys
+    )
+    return urlunparse(parts._replace(query=query))

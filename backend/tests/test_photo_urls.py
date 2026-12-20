@@ -97,3 +97,25 @@ def test_etsy_review_path_is_distinct_from_a_shop_photo(url: str, review: bool) 
 )
 def test_a_wix_sized_link_gives_the_uploaded_photo(link: str, original: str) -> None:
     assert photo_urls.full_size(link) == original
+
+
+@pytest.mark.parametrize(
+    ("url", "full_size"),
+    [
+        (
+            "https://cdn.loox.io/photo.jpg?width=160&height=100&quality=70&crop=center"
+            "&image=full%20size&image=&keep#part",
+            "https://cdn.loox.io/photo.jpg?image=full%20size&image=&keep#part",
+        ),
+        (
+            "https://not-loox.io/photo.jpg?width=160&quality=70",
+            "https://not-loox.io/photo.jpg?width=160&quality=70",
+        ),
+        (
+            "https://cdn.shopify.com/s/files/photo_200x200.jpg?v=1&width=400",
+            "https://cdn.shopify.com/s/files/photo.jpg?v=1",
+        ),
+    ],
+)
+def test_customer_photo_full_size_uses_each_image_servers_rule(url: str, full_size: str) -> None:
+    assert photo_urls.customer_full_size(url) == full_size
