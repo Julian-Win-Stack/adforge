@@ -57,6 +57,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "write_product_look": "gpt-6.2-sol",
     # The drawn product found in a picture (jobs.product_look.BOX_PURPOSE).
     "find_drawn_product": "gpt-6.2-sol",
+    "count_shot_source_product": "gpt-6.2-sol",
+    "look_for_bigger_shot_photo": "gpt-6.2-sol",
     # Whether a library picture may be shown on screen as it is (jobs.on_screen_check): the
     # labelling call's model, which sees the same pictures.
     "check_on_screen": "gpt-6.2-sol",

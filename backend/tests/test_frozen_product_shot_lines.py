@@ -1,6 +1,7 @@
 """draw_product_shots' approved sentences (spec #1688 part 16), pinned word for word."""
 
 from agents import one_agent_scenes, product_shots
+from agents.scene_agent import shot_photo
 
 
 def test_the_on_product_box_reads_as_approved() -> None:
@@ -104,6 +105,42 @@ def test_the_first_shot_match_line_reads_as_approved() -> None:
         "loose things and light only. The product comes from image 1 alone, not from this picture."
     )
     assert (product_shots.MATCH_LOOK_SECONDS, product_shots.MATCH_WAIT_SECONDS) == (3, 420)
+
+
+def test_source_photo_questions_and_findings_read_as_approved() -> None:
+    assert shot_photo.COUNT_QUESTION == (
+        "Give a tight box around the thing this shot shows from this photo: the product itself as "
+        "it appears in the photo (not a printed picture of it, not its packaging, unless the shot "
+        "is about the packaging). Give it in the picture (left, top, right, bottom as shares of "
+        "the picture's width and height, 0 to 1). If it is not there, give a box of zero size."
+    )
+    assert shot_photo.WORN_DESCRIPTION == (
+        "true when the thing is worn on a person's body in this photo (on a finger, wrist, neck, "
+        "ear or head, or as clothing); false when it is held in a hand, lies or stands somewhere, "
+        "or no person is in the photo"
+    )
+    assert shot_photo._Found.model_fields["worn"].description == shot_photo.WORN_DESCRIPTION
+    assert shot_photo.LOOK_QUESTION == (
+        "The first picture is a shop photo with a red box around what a video ad shot will show. "
+        "The other pictures are numbered photos from the same shop.\n"
+        "Which of these photos show the same thing from the same side, and in which is it largest "
+        "and sharpest? List numbers best first, none if none."
+    )
+    assert shot_photo.SWAP_LINE.format(scene=3, first=4, pixels=200, photo=7, more=600) == (
+        "Scene 3: in library photo 4 what this shot shows is only 200 pixels across, too few for "
+        "its print and small parts to be copied. Library photo 7 shows it from the same side at "
+        "600 pixels, so the shot was drawn from photo 7; that is now this shot's photo. To draw "
+        "it from photo 4 after all, name 4 in a redo."
+    )
+    assert shot_photo.CUT_LINE.format(scene=3, photo=4, pixels=200) == (
+        "Scene 3: in library photo 4 what this shot shows is only 200 pixels across and no shop "
+        "photo shows it larger from that side, so the shot was drawn from photo 4 cut in close "
+        "on it."
+    )
+    assert (
+        shot_photo.GUESSED_LINE
+        == "Its print and small parts in this picture are guessed, not copied."
+    )
 
 
 def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:

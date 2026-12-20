@@ -20,6 +20,7 @@ from django.db.models import Q
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
+from adforge import file_store
 from chat import picture_progress
 from chat.models import Message
 from gateway.gateway import EDIT_SIZE, charged_to, edit_picture
@@ -61,7 +62,14 @@ from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool, _a_planned_scene
-from .scene_agent import lifecycle, page_views, product_flags, product_redraw, zoom_after_draw
+from .scene_agent import (
+    lifecycle,
+    page_views,
+    product_flags,
+    product_redraw,
+    shot_photo,
+    zoom_after_draw,
+)
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -573,6 +581,7 @@ class DrawProductShots(AdTool):
                         replacement=prepared.replacements.get(number),
                         check_side_on_fallback=self._side_check_enabled()
                         and number in prepared.kept,
+                        photo_preparation="redo" if self.redo else "draw",
                     )
         started = ", ".join(map(str, locked))
         call.result = " ".join([STARTED.format(scenes=started), *changes])
@@ -669,6 +678,7 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     side_source_file: str = ""
     check_side_on_fallback: bool = False
     replacement_photo: SelectedPhoto | None = None
+    photo_preparation: Literal["draw", "redo"] | None = None
     # The shot's group: its name, every shot of it with its on_product, the people, place and
     # light and the cast picks. Named `wide` because saved calls carry that name.
     wide: dict[str, Any]
@@ -734,6 +744,7 @@ def _start_shot(
     side_source_file: str = "",
     check_side_on_fallback: bool = False,
     replacement: SelectedPhoto | None = None,
+    photo_preparation: Literal["draw", "redo"] | None = None,
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -752,6 +763,7 @@ def _start_shot(
         **({"side_source_file": side_source_file} if side_source_file else {}),
         **({"check_side_on_fallback": True} if check_side_on_fallback else {}),
         **({REPLACEMENT_PHOTO: replacement.model_dump(exclude_none=True)} if replacement else {}),
+        **({"photo_preparation": photo_preparation} if photo_preparation is not None else {}),
         **({"change": change} if change else {}),
     }
     tool = ShotPicture.model_validate(arguments)
@@ -853,9 +865,10 @@ def _start_photo_problem(scene: Scene, number: int, photo: LibraryEntry | None) 
     return ""
 
 
-def _captionless_file(scene: Scene, photo: LibraryEntry) -> str:
+def _captionless_file(scene: Scene, photo: LibraryEntry, *, saved_only: bool = False) -> str:
     """Prepare an actual drawing input outside the ad lock without changing its library identity."""
-    photo = frame_words.draw_source_words(scene.job, photo)
+    if not saved_only:
+        photo = frame_words.draw_source_words(scene.job, photo)
     words = photo.words
     if words is None:
         if frame_words.is_photo(photo) or isinstance(photo.source, LookFrame):
@@ -869,6 +882,10 @@ def _captionless_file(scene: Scene, photo: LibraryEntry) -> str:
         raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
     if not words.blocks:
         return photo.file
+    if saved_only:
+        if words.erased and file_store.used(words.erased):
+            return words.erased
+        raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
     file = frame_words.ready_file(scene.job, photo, None)
     if file == photo.file:
         raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
@@ -886,7 +903,12 @@ def _caption_failure(scene: Scene, photo: int, why: str) -> None:
 
 
 def _starting_photo(
-    scene: Scene, number: int | None, *, clean: bool = False, exact_shop_photo: bool = False
+    scene: Scene,
+    number: int | None,
+    *,
+    clean: bool = False,
+    exact_shop_photo: bool = False,
+    saved_cleanup_only: bool = False,
 ) -> tuple[SelectedPhoto | None, str]:
     if number is None:
         return None, ""
@@ -901,7 +923,7 @@ def _starting_photo(
     file = photo.file
     if clean:
         try:
-            file = _captionless_file(scene, photo)
+            file = _captionless_file(scene, photo, saved_only=saved_cleanup_only)
         except frame_words.WordsRemain as error:
             _caption_failure(scene, number, str(error))
             return None, str(error)
@@ -995,6 +1017,17 @@ def _side_words(description: str, change: str) -> str:
     return SIDE_CHECK_REDO.format(description=description, change=change) if change else description
 
 
+def _bigger_source(scene: Scene, tool: ShotPicture, number: int) -> SelectedPhoto | None:
+    source, _ = _starting_photo(scene, number, clean=True, saved_cleanup_only=True)
+    if source is not None:
+        try:
+            _one_photo_rows(scene, tool, source)
+        except Refused:
+            # The second colour reference can fill a request whose named source fit.
+            return None
+    return source
+
+
 def _check_fallback_side(scene: Scene, tool: ShotPicture, number: int, file: str) -> None:
     if not (
         settings.SIDE_CHECK_BEFORE_DRAW
@@ -1027,10 +1060,13 @@ def _draw_one_photo(
     assert window is not None
     group = tool.wide
     colour = cut_and_send.planned_colour(scene)
+    preparation = None
     if previous is not None:
         details = previous.handoff["details"]
         sent = [SelectedPhoto.model_validate(photo) for photo in details["selected_photos"]]
         source = sent[0]
+        if saved := details.get("source_preparation"):
+            preparation = shot_photo.Record.model_validate(saved)
         assert isinstance(previous.output, dict)
         key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
@@ -1076,6 +1112,15 @@ def _draw_one_photo(
         if not_laid and tool.check_side_on_fallback:
             assert source.library_number is not None
             _check_fallback_side(scene, tool, source.library_number, source.file)
+        draw_file = source.file
+        if settings.BIGGER_PHOTO_BEFORE_DRAW and tool.photo_preparation is not None:
+            source, draw_file, preparation = shot_photo.prepare(
+                scene,
+                source,
+                _side_words(tool.description.strip(), tool.change),
+                look=tool.photo_preparation == "draw",
+                drawing_source=lambda number: _bigger_source(scene, tool, number),
+            )
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
@@ -1099,7 +1144,8 @@ def _draw_one_photo(
         sent.extend(_scene_photos(scene, others, len(sent) + 1))
         sent.extend(_cast(cast_picks, len(sent) + 1))
         records = [photo.model_dump(exclude_none=True) for photo in sent]
-        files = [photo.file for photo in sent]
+        # The crop goes only to the draw. The handoff keeps the whole evidence for a pickup.
+        files = [draw_file, *(photo.file for photo in sent[1:])]
         lines = [photo.line for photo in sent]
         if tool.index and len(files) < page_views.MOST_PICTURES:
             if match := _first_shot_picture(call, group):
@@ -1141,6 +1187,8 @@ def _draw_one_photo(
             pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at, prompt=""
         ).update(prompt=prompt):
             raise DrawRequestInterrupted
+        if preparation is not None:
+            preparation.note(scene)
         with step_lines.showing(scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=step):
             if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
                 picture_progress.start(call, EDIT_SIZE, step=step)
@@ -1155,6 +1203,11 @@ def _draw_one_photo(
                         "scene": scene.number,
                         "start_from": source.library_number,
                         "selected_photos": records,
+                        **(
+                            {"source_preparation": preparation.model_dump(mode="json")}
+                            if preparation is not None
+                            else {}
+                        ),
                     },
                 )
             except BlockedBySafetyFilter:
@@ -1196,6 +1249,7 @@ def _draw_one_photo(
                 redrawn.line,
                 sized.line if sized else "",
                 STARTED_FROM_PHOTO.format(number=source.library_number),
+                *(preparation.lines(scene.number) if preparation is not None else ()),
             ),
         )
     )
@@ -1216,6 +1270,11 @@ def _draw_one_photo(
             },
             "start_from": source.library_number,
             "small_zoom": zoomed.record,
+            **(
+                {"source_preparation": preparation.model_dump(mode="json")}
+                if preparation is not None
+                else {}
+            ),
             **({REPLACEMENT_PHOTO: True} if tool.replacement_photo is not None else {}),
             **({"body_size": sized.record} if sized else {}),
         },
@@ -1223,6 +1282,9 @@ def _draw_one_photo(
         previous_picture=current_picture(call),
         code_changes=told,
         product_redraw=redrawn.record,
+        chosen_shop_photo=(
+            source.library_number if preparation is not None and preparation.swapped else None
+        ),
     )
 
 

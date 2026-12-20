@@ -54,6 +54,8 @@ PHOTO_PERSON_LOCK = 29
 SHOT_SIDE_CHECK_LOCK = 31
 # One owner repair may prepare and save a picture for a scene at a time.
 OWNER_PART_REPAIR_LOCK = 34
+# One source-photo question for exactly these images and words, shared by a product's ads.
+SHOT_PHOTO_QUESTION_LOCK = 1936
 
 
 @contextmanager
