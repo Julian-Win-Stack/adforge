@@ -330,12 +330,13 @@ def _keep_free_uuids(model: Model, rows: list[models.Model], copies: list[models
 
 
 def _settled(session: models.Model, owner: User | None, folder: str | None) -> None:
-    """The imported session belongs to `owner` here, in their folder named `folder`, idle."""
+    """The imported session belongs to `owner` here, in their top-level folder named
+    `folder`, idle."""
     assert isinstance(session, Session)
     session.owner = owner
     session.folder = None
     if folder is not None:
-        found = Folder.objects.filter(owner=owner, name__iexact=folder).first()
+        found = Folder.objects.filter(owner=owner, parent=None, name__iexact=folder).first()
         session.folder = found or Folder.objects.create(name=folder, owner=owner)
     session.producer_running = False
     session.producer_seen_at = None

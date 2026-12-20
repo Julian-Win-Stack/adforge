@@ -667,6 +667,21 @@ button:disabled {
   border-left: 1px solid var(--border);
 }
 
+/* Folders inside a folder sit indented under it, on the same guide line as its chats. */
+.folder-list.in-folder {
+  margin: 2px 0 0 20px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.folder-list.in-folder + .session-list.in-folder {
+  margin-top: 0;
+}
+
+.folder-item.dragging > .folder-row {
+  opacity: 0.45;
+}
+
 .folder-empty {
   margin: 0 0 6px 28px;
   padding: 4px 10px;

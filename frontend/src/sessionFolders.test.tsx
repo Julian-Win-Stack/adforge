@@ -7,8 +7,9 @@ import type { Folder, Session } from "./api";
 const NOW = "2026-09-20T10:00:00Z";
 
 /** Stands in for Django's /api/sessions/ and /api/folders/ endpoints, as chat/api.py keeps
- * them: a session is in one folder or none, a folder name is taken once whatever its case,
- * and a removed folder's sessions are kept in none. */
+ * them: a session is in one folder or none, a folder sits at the top or in one folder, a
+ * folder name is taken once in a place whatever its case, and what was in a removed folder
+ * moves up to where it was. */
 function fakeBackend() {
   const sessions: Session[] = [];
   const folders: Folder[] = [];
@@ -28,14 +29,17 @@ function fakeBackend() {
     if (url === "/api/folders/") {
       if (method === "GET") return Response.json(folders);
       const name = String(body.name).trim();
-      const clash = folders.find((one) => one.name.toLowerCase() === name.toLowerCase());
+      const parent = body.parent ?? null;
+      const clash = folders.find(
+        (one) => one.name.toLowerCase() === name.toLowerCase() && (one.parent ?? null) === parent,
+      );
       if (clash) {
         return Response.json(
           { name: [`There's already a folder called ${clash.name}.`] },
           { status: 400 },
         );
       }
-      const folder = { id: `folder-${folders.length + 1}`, name, created_at: NOW };
+      const folder = { id: `folder-${folders.length + 1}`, name, parent, created_at: NOW };
       folders.push(folder);
       return Response.json(folder, { status: 201 });
     }
@@ -44,15 +48,17 @@ function fakeBackend() {
       const index = folders.findIndex((one) => one.id === folderUrl[1]);
       if (method === "DELETE") {
         if (deleteRefusal) return Response.json({ detail: deleteRefusal }, { status: 409 });
-        folders.splice(index, 1);
+        const [removed] = folders.splice(index, 1);
+        const up = removed.parent ?? null;
         for (let i = sessions.length - 1; i >= 0; i--) {
           if (sessions[i].folder !== folderUrl[1]) continue;
           if (folderUrl[2]) sessions.splice(i, 1);
-          else sessions[i].folder = null;
+          else sessions[i].folder = up;
         }
+        for (const child of folders) if (child.parent === removed.id) child.parent = up;
         return new Response(null, { status: 204 });
       }
-      folders[index] = { ...folders[index], name: body.name };
+      folders[index] = { ...folders[index], ...body };
       return Response.json(folders[index]);
     }
     const sessionUrl = url.match(/^\/api\/sessions\/([\w-]+)\/$/);
@@ -86,10 +92,14 @@ function fakeBackend() {
 
   return {
     requests,
-    folder(name: string) {
-      const folder = { id: `folder-${folders.length + 1}`, name, created_at: NOW };
+    /** A folder named so, at the top or inside the folder given. */
+    folder(name: string, parent: string | null = null) {
+      const folder = { id: `folder-${folders.length + 1}`, name, parent, created_at: NOW };
       folders.push(folder);
       return folder.id;
+    },
+    parentOf(id: string) {
+      return folders.find((one) => one.id === id)?.parent ?? null;
     },
     /** A session named so, in the folder given; each one added is newer than the last. */
     session(name: string, folder: string | null = null) {
@@ -791,4 +801,175 @@ test("the menu works by keyboard: arrows move, Enter picks, Escape closes", asyn
 
   await waitFor(() => expect(backend.folderOf(mug)).toBe("folder-2"));
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("a folder inside a folder shows when its folder opens, counting every chat inside", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  const round1 = backend.folder("Round 1", december);
+  backend.session("Mug ad", round1);
+  backend.session("Kettle ad", december);
+  const user = setup();
+  await renderApp();
+
+  expect(sidebar().queryByRole("button", { name: /^Round 1/ })).toBeNull();
+  await user.click(await sidebar().findByRole("button", { name: "December, 2 chats" }));
+
+  const inside = screen.getByRole("list", { name: "Folders in December" });
+  await user.click(within(inside).getByRole("button", { name: "Round 1, 1 chat" }));
+  expect(within(screen.getByRole("list", { name: "Round 1" })).getByText("Mug ad")).toBeTruthy();
+  expect(
+    within(screen.getByRole("list", { name: "December" })).getByText("Kettle ad"),
+  ).toBeTruthy();
+});
+
+test("makes a folder inside a folder from its menu", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  const user = setup();
+  await renderApp();
+
+  const row = (await sidebar().findByRole("button", { name: "December, 0 chats" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Folder options" }));
+  await user.click(screen.getByRole("menuitem", { name: "New folder inside" }));
+  await user.type(screen.getByLabelText("Folder name"), "Round 1{Enter}");
+
+  const inside = await screen.findByRole("list", { name: "Folders in December" });
+  within(inside).getByRole("button", { name: "Round 1, 0 chats" });
+  expect(backend.requests).toContainEqual({
+    method: "POST",
+    url: "/api/folders/",
+    body: { name: "Round 1", parent: december },
+  });
+});
+
+test("drops a dragged folder onto another folder to put it inside", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  const round1 = backend.folder("Round 1");
+  await renderApp();
+
+  const dragged = await sidebar().findByRole("button", { name: "Round 1, 0 chats" });
+  const target = sidebar().getByRole("button", { name: "December, 0 chats" });
+  fireEvent.dragStart(dragged);
+  fireEvent.dragOver(target);
+  expect(target.closest("li")?.classList.contains("drop-target")).toBe(true);
+  fireEvent.drop(target);
+  fireEvent.dragEnd(dragged);
+
+  await waitFor(() => expect(backend.parentOf(round1)).toBe(december));
+  await screen.findByRole("list", { name: "Folders in December" });
+});
+
+test("a folder can't be dropped inside itself or a folder inside it", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  backend.folder("Round 1", december);
+  localStorage.setItem("adforge.open-folders", JSON.stringify([december]));
+  await renderApp();
+
+  const outer = await sidebar().findByRole("button", { name: "December, 0 chats" });
+  const inner = sidebar().getByRole("button", { name: "Round 1, 0 chats" });
+  fireEvent.dragStart(outer);
+  for (const target of [outer, inner]) {
+    fireEvent.dragOver(target);
+    expect(target.closest("li")?.classList.contains("drop-target")).toBe(false);
+    fireEvent.drop(target);
+  }
+  fireEvent.dragEnd(outer);
+
+  expect(backend.requests.some((r) => r.method === "PATCH")).toBe(false);
+});
+
+test("drops a folder from inside a folder onto the loose list to bring it to the top", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  const round1 = backend.folder("Round 1", december);
+  localStorage.setItem("adforge.open-folders", JSON.stringify([december]));
+  await renderApp();
+
+  const dragged = await sidebar().findByRole("button", { name: "Round 1, 0 chats" });
+  const loose = screen.getByRole("region", { name: "Not in a folder" });
+  fireEvent.dragStart(dragged);
+  fireEvent.dragOver(loose);
+  fireEvent.drop(loose);
+
+  await waitFor(() => expect(backend.parentOf(round1)).toBeNull());
+});
+
+test("a closed folder opens when a drag rests on it", async () => {
+  const backend = fakeBackend();
+  backend.folder("December");
+  backend.session("Mug ad");
+  await renderApp();
+
+  const session = await sidebar().findByRole("button", { name: "Mug ad" });
+  const folder = sidebar().getByRole("button", { name: "December, 0 chats" });
+  fireEvent.dragStart(session);
+  fireEvent.dragOver(folder);
+  expect(folder.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => {
+    vi.advanceTimersByTime(700);
+  });
+
+  expect(folder.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.dragEnd(session);
+});
+
+test("moves a folder into another from its menu, the list naming each folder's place", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  backend.folder("Round 1", december);
+  const shopA = backend.folder("Shop A");
+  const user = setup();
+  await renderApp();
+
+  const row = (await sidebar().findByRole("button", { name: "Shop A, 0 chats" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Folder options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
+  const choices = screen.getAllByRole("menuitemradio").map((one) => one.textContent);
+  expect(choices).toEqual(["December", "December / Round 1"]);
+  await user.click(screen.getByRole("menuitemradio", { name: "December / Round 1" }));
+
+  await waitFor(() => expect(backend.parentOf(shopA)).toBe("folder-2"));
+});
+
+test("removing a folder inside a folder moves its chats up into that folder", async () => {
+  const backend = fakeBackend();
+  const december = backend.folder("December");
+  const round1 = backend.folder("Round 1", december);
+  const mug = backend.session("Mug ad", round1);
+  localStorage.setItem("adforge.open-folders", JSON.stringify([december]));
+  const user = setup();
+  await renderApp();
+
+  const row = (await sidebar().findByRole("button", { name: "Round 1, 1 chat" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Folder options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Remove folder" }));
+  expect(row.textContent).toContain("Its 1 chat moves into “December”.");
+  await user.click(within(row).getByRole("button", { name: "Remove" }));
+
+  await waitFor(() => expect(backend.folderOf(mug)).toBe(december));
+  expect(
+    within(await screen.findByRole("list", { name: "December" })).getByText("Mug ad"),
+  ).toBeTruthy();
+});
+
+test("a closed folder a drag only passes over stays closed", async () => {
+  const backend = fakeBackend();
+  backend.folder("December");
+  backend.session("Mug ad");
+  await renderApp();
+
+  const session = await sidebar().findByRole("button", { name: "Mug ad" });
+  const folder = sidebar().getByRole("button", { name: "December, 0 chats" });
+  fireEvent.dragStart(session);
+  fireEvent.dragOver(folder);
+  fireEvent.dragOver(screen.getByRole("navigation", { name: "Chats" }));
+  await act(async () => {
+    vi.advanceTimersByTime(700);
+  });
+
+  expect(folder.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.dragEnd(session);
 });

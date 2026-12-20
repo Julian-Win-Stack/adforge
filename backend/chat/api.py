@@ -679,18 +679,43 @@ class FolderSerializer(serializers.ModelSerializer[Folder]):
 
     class Meta:
         model = Folder
-        fields = ["id", "name", "created_at"]
+        fields = ["id", "name", "parent", "created_at"]
         read_only_fields = ["id", "created_at"]
+        # "parent" can't be declared above: serializers already use that name.
+        extra_kwargs = {
+            "parent": {"error_messages": {"does_not_exist": "That folder isn't there any more."}}
+        }
 
-    def validate_name(self, name: str) -> str:
-        # The field has already trimmed it and refused a blank one.
-        taken = folders_of(signed_in(self.context["request"])).filter(name__iexact=name)
-        if self.instance is not None:
-            taken = taken.exclude(pk=self.instance.pk)
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # A folder only goes inside another folder of the same person's.
+        cast(Any, self.fields["parent"]).queryset = folders_of(signed_in(self.context["request"]))
+
+    def validate(self, data: dict[str, Any]) -> dict[str, Any]:
+        moving = self.instance
+        parent = data["parent"] if "parent" in data else getattr(moving, "parent", None)
+        owner = moving.owner_id if moving is not None else signed_in(self.context["request"]).pk
+        if parent is not None and parent.owner_id != owner:
+            # Staff also see the folders made before accounts; one account's folder never
+            # goes inside another's, so removing or deleting a folder only touches its owner's.
+            raise serializers.ValidationError(
+                {"parent": "A folder can only go inside a folder of the same account."}
+            )
+        if moving is not None and parent is not None:
+            if moving.pk in _ancestry(parent):
+                raise serializers.ValidationError(
+                    {"parent": "A folder can't go inside itself or a folder inside it."}
+                )
+        name = data.get("name", getattr(moving, "name", ""))
+        taken = folders_of(signed_in(self.context["request"])).filter(
+            name__iexact=name, parent=parent
+        )
+        if moving is not None:
+            taken = taken.exclude(pk=moving.pk)
         clash = taken.first()
         if clash is not None:
-            raise serializers.ValidationError(_name_taken(clash.name))
-        return name
+            raise serializers.ValidationError({"name": _name_taken(clash.name, parent)})
+        return data
 
     def to_representation(self, instance: Folder) -> dict[str, Any]:
         shown = super().to_representation(instance)
@@ -701,8 +726,19 @@ class FolderSerializer(serializers.ModelSerializer[Folder]):
         return shown
 
 
-def _name_taken(name: str) -> str:
-    return f"There's already a folder called {name}."
+def _ancestry(folder: Folder) -> list[object]:
+    """The ids of `folder` and every folder it sits in, up to the top."""
+    seen: list[object] = []
+    current: Folder | None = folder
+    while current is not None and current.pk not in seen:
+        seen.append(current.pk)
+        current = current.parent
+    return seen
+
+
+def _name_taken(name: str, parent: Folder | None = None) -> str:
+    where = f" in {parent.name}" if parent is not None else ""
+    return f"There's already a folder called {name}{where}."
 
 
 def _save_folder(saving: FolderSerializer, **extra: object) -> Response | None:
@@ -712,19 +748,24 @@ def _save_folder(saving: FolderSerializer, **extra: object) -> Response | None:
         with transaction.atomic():
             saving.save(**extra)
     except IntegrityError:
-        name = saving.validated_data["name"]
-        return Response({"name": [_name_taken(name)]}, status=status.HTTP_400_BAD_REQUEST)
+        name = saving.validated_data.get("name") or getattr(saving.instance, "name", "")
+        parent = saving.validated_data.get("parent", getattr(saving.instance, "parent", None))
+        return Response({"name": [_name_taken(name, parent)]}, status=status.HTTP_400_BAD_REQUEST)
     return None
 
 
 @api_view(["GET", "POST"])
 def folders(request: Request) -> Response:
-    """The user's folders, oldest first, or a new one with the name they gave it."""
+    """The user's folders, oldest first, or a new one with the name they gave it, at the top
+    or inside the folder given as its parent."""
     if request.method == "POST":
-        making = FolderSerializer(data=request.data, context={"request": request})
-        making.is_valid(raise_exception=True)
-        if (refused := _save_folder(making, owner=signed_in(request))) is not None:
-            return refused
+        with transaction.atomic():
+            # The parent cannot be removed while the new folder goes in it.
+            hold_one_at_a_time_lock()
+            making = FolderSerializer(data=request.data, context={"request": request})
+            making.is_valid(raise_exception=True)
+            if (refused := _save_folder(making, owner=signed_in(request))) is not None:
+                return refused
         return Response(making.data, status=status.HTTP_201_CREATED)
     listed = folders_of(signed_in(request)).prefetch_related("staff_statuses")
     return Response(FolderSerializer(listed, many=True, context={"request": request}).data)
@@ -732,7 +773,8 @@ def folders(request: Request) -> Response:
 
 @api_view(["PATCH", "DELETE"])
 def folder(request: Request, folder_id: str) -> Response:
-    """Rename or remove a folder, optionally hiding its sessions together."""
+    """Rename a folder or move it into another (null for the top), or remove it, optionally
+    hiding every session inside it, its folders' included."""
     if request.method == "DELETE":
         return _delete_folder(
             request, folder_id, with_sessions=request.query_params.get("sessions") == "delete"
@@ -749,12 +791,49 @@ def folder(request: Request, folder_id: str) -> Response:
         return Response(renaming.data)
 
 
+def _folders_inside(found: Folder) -> list[Folder]:
+    """`found` and every folder inside it, at any depth."""
+    tree = [found]
+    level = [found]
+    while level:
+        level = list(
+            Folder.objects.filter(parent__in=level, owner=found.owner_id).exclude(
+                pk__in=[f.pk for f in tree]
+            )
+        )
+        tree.extend(level)
+    return tree
+
+
+def _free_name(name: str, parent: Folder | None, owner_folders: Any, leaving: Folder) -> str:
+    """`name`, or `name 2`, `name 3`… when a folder already in `parent`, other than the one
+    `leaving` it, has it."""
+    taken = {
+        one.lower()
+        for one in owner_folders.filter(parent=parent)
+        .exclude(pk=leaving.pk)
+        .values_list("name", flat=True)
+    }
+    candidate, number = name, 1
+    while candidate.lower() in taken:
+        number += 1
+        suffix = f" {number}"
+        candidate = name[: 100 - len(suffix)] + suffix
+    return candidate
+
+
 def _delete_folder(request: Request, folder_id: str, *, with_sessions: bool) -> Response:
     with ExitStack() as card_locks, transaction.atomic():
         hold_one_at_a_time_lock()
-        found = get_object_or_404(folders_of(signed_in(request)).select_for_update(), pk=folder_id)
+        owner_folders = folders_of(signed_in(request))
+        found = get_object_or_404(owner_folders.select_for_update(), pk=folder_id)
+        tree = _folders_inside(found)
         members = (
-            list(found.sessions.filter(deleted_at__isnull=True).select_for_update().order_by("pk"))
+            list(
+                Session.objects.filter(folder__in=tree, deleted_at__isnull=True)
+                .select_for_update()
+                .order_by("pk")
+            )
             if with_sessions
             else []
         )
@@ -764,6 +843,13 @@ def _delete_folder(request: Request, folder_id: str, *, with_sessions: bool) -> 
                 Session.objects.filter(pk__in=[member.pk for member in members]).update(
                     deleted_at=timezone.now()
                 )
+            if not with_sessions:
+                # What was inside moves up to where the folder was.
+                found.sessions.update(folder=found.parent)
+                for child in found.children.order_by("created_at"):
+                    child.name = _free_name(child.name, found.parent, owner_folders, found)
+                    child.parent = found.parent
+                    child.save(update_fields=["name", "parent"])
             found.delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
     return _delete_refused(

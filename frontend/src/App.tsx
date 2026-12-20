@@ -417,11 +417,19 @@ function Workspace({
         setError("The folder was deleted, but your chats couldn't be refreshed.");
       }
     } else {
+      // What was inside moves up to where the folder was.
+      const parent = folders.find((one) => one.id === folderId)?.parent ?? null;
       setSessions((all) =>
-        all.map((one) => (one.folder === folderId ? { ...one, folder: null } : one)),
+        all.map((one) => (one.folder === folderId ? { ...one, folder: parent } : one)),
       );
     }
     setFolders((all) => all.filter((one) => one.id !== folderId));
+    // Folders inside it moved up (renamed when a name was taken there) or went with it.
+    try {
+      setFolders(await listFolders());
+    } catch {
+      setError("The folder was removed, but your folders couldn't be refreshed.");
+    }
   }
 
   const open = sessions.find((one) => one.id === openId) ?? null;

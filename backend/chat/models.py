@@ -14,12 +14,14 @@ if TYPE_CHECKING:
 
 
 class Folder(models.Model):
-    """A named place in the sidebar the user files sessions into, as one per test round.
-    Removing it keeps its sessions; they go back to having no folder."""
+    """A named place in the sidebar the user files sessions into, as one per test round. A
+    folder may sit inside another. Removing it keeps its sessions and folders; they move up
+    to the folder it sat in."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(
-        max_length=100, help_text="Unique for its owner, whatever the letters' case."
+        max_length=100,
+        help_text="Unique among its owner's folders in the same place, whatever the letters' case.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     owner = models.ForeignKey(
@@ -37,6 +39,14 @@ class Folder(models.Model):
         related_name="+",
         help_text="Staff's statuses on the folder, set by hand; only staff see them.",
     )
+    parent = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="children",
+        help_text="The folder it sits in. Blank for the top of the sidebar.",
+    )
 
     class Meta:
         ordering = ["created_at"]
@@ -44,7 +54,8 @@ class Folder(models.Model):
             models.UniqueConstraint(
                 Lower("name"),
                 "owner",
-                name="folder_name_unique_per_owner_any_case",
+                "parent",
+                name="folder_name_unique_per_place_any_case",
                 nulls_distinct=False,
             )
         ]
