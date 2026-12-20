@@ -97,6 +97,7 @@ def test_clearer_photo_is_saved_and_used_until_a_redo_explicitly_replaces_it(
 
     fake_model.answer_unscripted(shot_photo.COUNT_PURPOSE, count)
     fake_model.answer_unscripted(shot_photo.LOOK_PURPOSE, look)
+    fake_model.respond("shot_side_after_draw", {"side": "back", "second_side": "front"})
     start_shots(shots(1)[1])
     steps.run_held()
 
@@ -108,6 +109,9 @@ def test_clearer_photo_is_saved_and_used_until_a_redo_explicitly_replaces_it(
     assert ModelCall.objects.get(purpose="check_scene_picture").images[-1]["key"] == better
     assert Scene.objects.get(number=1).photo_this_way == "3"
     assert Scene.objects.get(number=1).planned_product_photo == "1"
+    facing = form(made)["side_after_draw"]
+    assert (facing["first_photo"], facing["first_label"], facing["side"]) == (3, "none", "back")
+    assert not recorded(api, session_id, kind="shot_side_no_match")
     preparation = form(made)["source_preparation"]
     assert (preparation["pixels"], preparation["picked"], preparation["picked_pixels"]) == (
         100,
