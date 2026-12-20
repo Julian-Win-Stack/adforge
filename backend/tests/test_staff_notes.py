@@ -13,7 +13,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from chat.api import SessionSerializer
-from chat.models import Session, StaffNote, StaffStatus
+from chat.models import Folder, Session, StaffNote, StaffStatus
 from jobs.models import Job, ProducedItem, Product
 
 from .conftest import shop_owner, signed_in_client
@@ -338,3 +338,48 @@ def test_an_empty_list_clears_the_statuses() -> None:
 
     assert (answer["text"], answer["statuses"]) == ("clasp", [])
     assert client.get("/api/sessions/").json()[0]["staff_statuses"] == []
+
+
+def test_staff_put_several_statuses_on_a_folder_and_see_them_in_the_list() -> None:
+    julian = staff()
+    client = signed_in_client(julian)
+    round_one = Folder.objects.create(name="Round 1", owner=julian)
+    Folder.objects.create(name="Round 2", owner=julian)
+    url = f"/api/folders/{round_one.pk}/staff-statuses/"
+    # Given out of the menu's order, with an id another page removed.
+    sent = [named("Already sent").pk, 999_999, named("Fixing").pk]
+
+    answer = client.put(url, {"statuses": sent}, format="json")
+
+    both = [named("Fixing").pk, named("Already sent").pk]
+    assert (answer.status_code, answer.json()) == (200, {"statuses": both})
+    listed = client.get("/api/folders/").json()
+    assert {row["name"]: row["staff_statuses"] for row in listed} == {
+        "Round 1": both,
+        "Round 2": [],
+    }
+    assert client.put(url, {"statuses": []}, format="json").json() == {"statuses": []}
+
+
+def test_an_owner_cannot_set_or_see_a_folders_statuses() -> None:
+    owner = shop_owner()
+    theirs = Folder.objects.create(name="Mine", owner=owner)
+    theirs.staff_statuses.set([named("Fixing")])
+    client = signed_in_client(owner)
+
+    answer = client.put(
+        f"/api/folders/{theirs.pk}/staff-statuses/", {"statuses": []}, format="json"
+    )
+
+    assert answer.status_code == 403
+    assert "staff_statuses" not in client.get("/api/folders/").json()[0]
+
+
+def test_staff_cannot_set_statuses_on_a_folder_they_cannot_see() -> None:
+    theirs = Folder.objects.create(name="Shop's", owner=shop_owner())
+
+    answer = signed_in_client(staff()).put(
+        f"/api/folders/{theirs.pk}/staff-statuses/", {"statuses": []}, format="json"
+    )
+
+    assert answer.status_code == 404

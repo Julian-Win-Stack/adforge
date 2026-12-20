@@ -1,7 +1,8 @@
 """Staff notes (#1749): one private text and any number of statuses per chat that only staff
 read and write, for faults to fix later and where each chat stands. Nothing else the app answers
 carries them, and they are not messages, so the shop owner and the Producer never see them.
-Staff make the statuses themselves (`statuses`, `staff_status`)."""
+Staff make the statuses themselves (`statuses`, `staff_status`) and can put them on folders
+too (`folder_statuses`)."""
 
 from typing import Any
 
@@ -19,7 +20,13 @@ from rest_framework.validators import ProhibitSurrogateCharactersValidator
 from accounts.auth import signed_in
 
 from .api import _session_for_view
-from .models import MOST_STATUS_CHARACTERS, StaffNote, StaffStatus, sessions_visible_to
+from .models import (
+    MOST_STATUS_CHARACTERS,
+    StaffNote,
+    StaffStatus,
+    folders_of,
+    sessions_visible_to,
+)
 
 # Far more than a list of faults needs; keeps one runaway paste from filling a row.
 MOST_NOTE_CHARACTERS = 100_000
@@ -132,6 +139,23 @@ class StatusSerializer(serializers.ModelSerializer[StaffStatus]):
         last = StaffStatus.objects.aggregate(last=Max("position"))["last"]
         validated_data["position"] = 0 if last is None else last + 1
         return super().create(validated_data)
+
+
+class StatusIdsSerializer(serializers.Serializer[None]):
+    # Ids, not checked one by one: an id another staff page just removed is dropped.
+    statuses = serializers.ListField(child=serializers.IntegerField())
+
+
+@api_view(["PUT"])
+@permission_classes([permissions.IsAdminUser])
+def folder_statuses(request: Request, folder_id: str) -> Response:
+    """PUT {"statuses": [ids]}: the folder's statuses become these; an empty list clears
+    them. Answers the folder's statuses by id, in the menu's order."""
+    found = get_object_or_404(folders_of(signed_in(request)), pk=folder_id)
+    given = StatusIdsSerializer(data=request.data)
+    given.is_valid(raise_exception=True)
+    found.staff_statuses.set(StaffStatus.objects.filter(pk__in=given.validated_data["statuses"]))
+    return Response({"statuses": [one.pk for one in found.staff_statuses.all()]})
 
 
 @api_view(["GET", "POST"])

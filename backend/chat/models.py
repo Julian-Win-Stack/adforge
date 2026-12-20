@@ -1,5 +1,5 @@
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import models
@@ -29,6 +29,13 @@ class Folder(models.Model):
         on_delete=models.PROTECT,
         related_name="folders",
         help_text="Whose sidebar it is in. Blank for folders made before accounts.",
+    )
+    # In the menu's order (StaffStatus.Meta.ordering), prefetched ones too.
+    staff_statuses: models.ManyToManyField[StaffStatus, Any] = models.ManyToManyField(
+        "StaffStatus",
+        blank=True,
+        related_name="+",
+        help_text="Staff's statuses on the folder, set by hand; only staff see them.",
     )
 
     class Meta:

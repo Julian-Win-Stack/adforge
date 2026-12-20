@@ -18,6 +18,7 @@ import {
   moveSession,
   removeFolder,
   renameFolder,
+  setFolderStatuses,
   renameSession,
   type Account,
   type Folder,
@@ -87,7 +88,8 @@ export function SessionList({
   /** Staff only: opens Dev notes, every note on an ad or scene on this machine. */
   onDevNotes?: () => void;
   sessions: Session[];
-  /** Staff only: every status a chat can have, for the chips on the rows. */
+  /** Staff only: every status a chat or folder can have, for the chips on the rows and the
+   * folders' Status menu. */
   staffStatuses?: StaffStatus[];
   /** Copies made from the list stay below their source, including in its day group. */
   copiedAfter?: Record<string, string>;
@@ -99,7 +101,7 @@ export function SessionList({
   onSessionSaved: (session: Session) => void;
   onSessionDeleted: (sessionId: string) => void;
   onCopied: (original: Session, copy: Session) => void;
-  /** A folder made or renamed. */
+  /** A folder made or renamed, or whose statuses changed. */
   onFolderSaved: (folder: Folder) => void;
   onFolderRemoved: (folderId: string, withSessions: boolean) => void | Promise<void>;
   onHide: () => void;
@@ -156,6 +158,46 @@ export function SessionList({
       // Storage is off, as in a private window: folders just start closed next time.
     }
   }, [opened]);
+
+  // Each folder's statuses as the server last saved them, and the newest ticks: saves go one
+  // at a time per folder, and one that fails puts back what was saved.
+  const folderStatusesSaved = useRef(new Map<string, number[]>());
+  const folderStatusesWanted = useRef(new Map<string, number[]>());
+  const folderStatusesSaving = useRef(new Set<string>());
+
+  function tickFolderStatuses(folder: Folder, next: number[]) {
+    const id = folder.id;
+    const now = folder.staff_statuses ?? [];
+    if (!folderStatusesSaving.current.has(id)) folderStatusesSaved.current.set(id, now);
+    // Kept in the menu's order, whatever order they were ticked in.
+    const ordered = staffStatuses.map((one) => one.id).filter((one) => next.includes(one));
+    folderStatusesWanted.current.set(id, ordered);
+    onFolderSaved({ ...folder, staff_statuses: ordered });
+    void saveFolderStatuses(folder);
+  }
+
+  async function saveFolderStatuses(folder: Folder) {
+    const id = folder.id;
+    if (folderStatusesSaving.current.has(id)) return;
+    folderStatusesSaving.current.add(id);
+    try {
+      for (;;) {
+        const sending = folderStatusesWanted.current.get(id) ?? [];
+        const saved = folderStatusesSaved.current.get(id) ?? [];
+        if (sending.length === saved.length && sending.every((one, i) => one === saved[i])) break;
+        await setFolderStatuses(id, sending);
+        folderStatusesSaved.current.set(id, sending);
+      }
+      setError(null);
+    } catch {
+      const saved = folderStatusesSaved.current.get(id) ?? [];
+      folderStatusesWanted.current.set(id, saved);
+      onFolderSaved({ ...folder, staff_statuses: saved });
+      setError("Couldn't save the folder's status. Try again.");
+    } finally {
+      folderStatusesSaving.current.delete(id);
+    }
+  }
 
   function failed(e: unknown) {
     setError(e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.");
@@ -473,8 +515,43 @@ export function SessionList({
     const folder = folders.find((one) => `folder:${one.id}` === key);
     if (folder !== undefined) {
       const count = inFolder(folder.id).length;
+      const picked = folder.staff_statuses ?? [];
+      const statusMenu: MenuChoice[] =
+        account.is_staff && staffStatuses.length > 0
+          ? [
+              {
+                kind: "submenu",
+                label: "Status",
+                choices: [
+                  { kind: "heading", label: "Statuses (only admins see these)" },
+                  ...staffStatuses.map((one): MenuChoice => {
+                    const on = picked.includes(one.id);
+                    return {
+                      kind: "check",
+                      label: one.name,
+                      tone: one.tone,
+                      checked: on,
+                      onPick: () =>
+                        tickFolderStatuses(
+                          folder,
+                          on ? picked.filter((id) => id !== one.id) : [...picked, one.id],
+                        ),
+                    };
+                  }),
+                  { kind: "separator" },
+                  {
+                    kind: "item",
+                    label: "No status",
+                    disabled: picked.length === 0,
+                    onPick: () => tickFolderStatuses(folder, []),
+                  },
+                ],
+              },
+            ]
+          : [];
       return [
         { kind: "item", label: "Rename folder", onPick: () => startNaming(folder) },
+        ...statusMenu,
         {
           kind: "item",
           label: "Remove folder",
@@ -637,6 +714,14 @@ export function SessionList({
                         </span>
                         <FolderIcon size={15} />
                         <span className="folder-name">{folder.name}</span>
+                        {staffStatuses
+                          .filter((one) => folder.staff_statuses?.includes(one.id))
+                          .map((one) => (
+                            <Fragment key={one.id}>
+                              {" "}
+                              <StatusChip status={one} />
+                            </Fragment>
+                          ))}
                         <span className="folder-count">{members.length}</span>
                       </button>
                       <button
