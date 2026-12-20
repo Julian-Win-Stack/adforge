@@ -114,6 +114,24 @@ if [[ $# -gt 0 ]]; then
   git checkout --detach FETCH_HEAD
 fi
 
+# Which code the containers run, kept on each finished video (spec #1974; deploy/compose.yml
+# passes both on): the full commit, and the branch it came from. A commit given by its sha
+# counts as main when origin's main holds it, else no branch is named; with no argument, the
+# branch checked out, or none when detached.
+GIT_COMMIT=$(git rev-parse HEAD)
+GIT_BRANCH=""
+if [[ $# -gt 0 ]]; then
+  if [[ ! "$1" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
+    GIT_BRANCH=$1
+  elif git fetch -q origin main 2>/dev/null && git merge-base --is-ancestor HEAD FETCH_HEAD; then
+    GIT_BRANCH=main
+  fi
+else
+  GIT_BRANCH=$(git symbolic-ref -q --short HEAD || true)
+fi
+export GIT_COMMIT GIT_BRANCH
+echo "Building $GIT_COMMIT${GIT_BRANCH:+ from $GIT_BRANCH}"
+
 "${compose[@]}" build
 check_migrations
 

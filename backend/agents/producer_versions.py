@@ -783,6 +783,10 @@ def _assemble_current(
                             music_beat_cuts=ad.music_beat_cuts,
                             music_ending=ad.music_ending,
                             audio_mastering_attempted=True,
+                            # The code that made the video, and when, not this copy's time.
+                            made_on={**ad.made_on, "at": ad.created_at.isoformat()}
+                            if ad.made_on
+                            else None,
                         )
                     if show_now:
                         _show(session, ad, made_for)

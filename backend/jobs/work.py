@@ -5255,6 +5255,7 @@ def assemble_ad(
         music_beat_cuts=[],
         music_ending=timeline.ending_record(),
         audio_mastering_attempted=True,
+        made_on=made_on_now(),
     )
     if page is None and job.scenes.exclude(on_screen="").exists():
         post_notice(
@@ -5453,6 +5454,15 @@ def end_card_record(card: assembly.EndCard, kept: CardParts) -> dict[str, Any]:
 def _next_version(scene: Scene, kind: ProducedItem.Kind) -> int:
     last = scene.produced.filter(kind=kind).aggregate(last=Max("version"))["last"]
     return (last or 0) + 1
+
+
+def made_on_now() -> dict[str, str]:
+    """The machine and code a finished ad made now is made on (spec #1974)."""
+    return {
+        "machine": settings.MACHINE_NAME,
+        "branch": settings.GIT_BRANCH,
+        "commit": settings.GIT_COMMIT,
+    }
 
 
 def latest(job: Job, kind: ProducedItem.Kind) -> ProducedItem | None:

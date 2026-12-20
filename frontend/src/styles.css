@@ -8419,3 +8419,297 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     font-size: var(--font-size-16) !important;
   }
 }
+
+/* Staff's dev notes (spec #1974): violet, so they never read as the owner's Ember note marks. */
+:root {
+  --dev-note: #b9a0ff;
+  --dev-note-soft: rgba(185, 160, 255, 0.12);
+}
+
+.dev-note-mark {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 0;
+  background: var(--dev-note);
+  vertical-align: middle;
+}
+
+/* A scene with a dev note: a violet square in its top corner. */
+.scene-bar-part.dev-noted::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  background: var(--dev-note);
+}
+
+.dev-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--dev-note);
+  border-radius: var(--radius-8);
+  background: var(--dev-note-soft);
+}
+
+.dev-strip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dev-strip-name {
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.dev-strip-note {
+  color: var(--text-3);
+}
+
+.dev-strip-note.noted,
+.dev-strip-note[aria-expanded="true"] {
+  color: var(--dev-note);
+}
+
+.dev-strip-made {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.dev-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.panel-scene .dev-note {
+  padding: 8px 10px;
+  border-left: 2px solid var(--dev-note);
+  border-radius: var(--radius-8);
+  background: var(--dev-note-soft);
+}
+
+.dev-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-12);
+}
+
+.dev-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dev-note);
+  font-weight: 600;
+}
+
+.dev-note-who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-note-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+}
+
+.dev-note-copy:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.dev-note-box {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-13);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.dev-note-box:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.dev-note-before {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.dev-note-before p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dev-note-state {
+  min-height: 16px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.dev-note-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(720px, 100%);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.dev-note-back {
+  align-self: flex-start;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.dev-note-where,
+.dev-note-stamp,
+.dev-note-none,
+.dev-note-problem {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.dev-note-where strong {
+  color: var(--text);
+}
+
+.dev-note-stamp {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  overflow-wrap: anywhere;
+}
+
+.dev-note-text {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--dev-note);
+  border-radius: var(--radius-8);
+  background: var(--dev-note-soft);
+  color: var(--text);
+  font-size: var(--font-size-14);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dev-note-video {
+  width: 100%;
+  max-height: 60vh;
+  border-radius: var(--radius-12);
+  background: #000;
+}
+
+.dev-note-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(760px, 100%);
+  max-height: 88vh;
+}
+
+.dev-notes-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.dev-notes-rows li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dev-notes-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-8);
+  text-align: left;
+}
+
+.dev-notes-row:hover {
+  background: var(--surface-3);
+}
+
+.dev-notes-row img,
+.dev-notes-row i {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-6);
+  background: var(--surface-2);
+  object-fit: cover;
+}
+
+.dev-notes-row-words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dev-notes-row-top {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.dev-notes-row-text {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

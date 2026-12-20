@@ -56,6 +56,7 @@ export function SessionList({
   onPeople,
   onActivity,
   onOffer,
+  onDevNotes,
   sessions,
   staffStatuses = [],
   copiedAfter = {},
@@ -82,6 +83,8 @@ export function SessionList({
   onActivity?: () => void;
   /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
   onOffer?: () => void;
+  /** Staff only: opens Dev notes, every note on an ad or scene on this machine. */
+  onDevNotes?: () => void;
   sessions: Session[];
   /** Staff only: every status a chat can have, for the chips on the rows. */
   staffStatuses?: StaffStatus[];
@@ -461,6 +464,7 @@ export function SessionList({
         ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
         ...(onActivity ? [{ kind: "item" as const, label: "Activity", onPick: onActivity }] : []),
         ...(onOffer ? [{ kind: "item" as const, label: "Offer", onPick: onOffer }] : []),
+        ...(onDevNotes ? [{ kind: "item" as const, label: "Dev notes", onPick: onDevNotes }] : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
     }

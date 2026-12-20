@@ -4,7 +4,10 @@ import fcntl
 import os
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -13,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
 args=" $* "
+[[ "$args" == *" up -d "* ]] && echo "${GIT_COMMIT-unset}|${GIT_BRANCH-unset}" > "$CODE"
 if [[ "$args" == *" ps --status running "* ]]; then
   printf 'backend\ndb\n'
 elif [[ "$args" == *" exec -T backend "* ]]; then
@@ -43,7 +47,12 @@ echo "sleep $*" >> "$CALLS"
 
 
 def _deploy(
-    tmp_path: Path, busy: list[int], **env: str
+    tmp_path: Path,
+    busy: list[int],
+    *,
+    args: tuple[str, ...] = (),
+    setup: Callable[[list[str]], object] | None = None,
+    **env: str,
 ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     repo = tmp_path / "repo"
     (repo / "deploy").mkdir(parents=True)
@@ -52,6 +61,11 @@ def _deploy(
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-qm", "start"], check=True)
+    if setup is not None:
+        given = setup(git)
+        # A setup may name what to deploy, once it has made it.
+        if isinstance(given, tuple):
+            args = given
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -69,12 +83,13 @@ def _deploy(
         lock = os.open(repo / ".git", os.O_RDONLY)
         fcntl.flock(lock, fcntl.LOCK_EX)
     result = subprocess.run(
-        ["bash", str(repo / "deploy/deploy.sh")],
+        ["bash", str(repo / "deploy/deploy.sh"), *args],
         env={
             **os.environ,
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "HOME": str(home),
             "CALLS": str(calls),
+            "CODE": str(tmp_path / "code.txt"),
             "BUSY_COUNTS": str(tmp_path / "busy-counts"),
             **env,
         },
@@ -234,3 +249,78 @@ def test_an_older_docker_caps_the_build_files_with_its_own_flag(tmp_path: Path) 
         "cap build files (old docker)",
     ]
     assert "Couldn't trim" not in result.stderr
+
+
+def _code(tmp_path: Path) -> tuple[str, str]:
+    """The commit and branch the restarted containers were given (spec #1974)."""
+    commit, branch = (tmp_path / "code.txt").read_text().strip().split("|")
+    return commit, branch
+
+
+def _sha(git: list[str], what: str = "HEAD") -> str:
+    return subprocess.run([*git, "rev-parse", what], capture_output=True, text=True).stdout.strip()
+
+
+def test_with_no_argument_the_containers_get_the_commit_and_the_branch_checked_out(
+    tmp_path: Path,
+) -> None:
+    seen: dict[str, str] = {}
+
+    def on_a_branch(git: list[str]) -> None:
+        subprocess.run([*git, "checkout", "-qb", "try-real-photo"], check=True)
+        seen["sha"] = _sha(git)
+
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=on_a_branch)
+
+    assert result.returncode == 0, result.stderr
+    assert _code(tmp_path) == (seen["sha"], "try-real-photo")
+
+
+def test_a_detached_checkout_names_no_branch(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=lambda git: subprocess.run([*git, "checkout", "-q", "--detach"])
+    )
+
+    assert result.returncode == 0, result.stderr
+    commit, branch = _code(tmp_path)
+    assert len(commit) == 40
+    assert branch == ""
+
+
+def _with_origin(tmp_path: Path, seen: dict[str, str]) -> Callable[[list[str]], None]:
+    """An origin whose main has one more commit, and a branch off it with another."""
+
+    def setup(git: list[str]) -> None:
+        origin = tmp_path / "origin"
+        work = [*git[:-1], str(tmp_path / "work")]
+        subprocess.run(["git", "clone", "-q", git[-1], str(tmp_path / "work")], check=True)
+        subprocess.run([*work, "checkout", "-qB", "main"], check=True)
+        subprocess.run([*work, "commit", "-q", "--allow-empty", "-m", "on main"], check=True)
+        seen["main"] = _sha(work)
+        subprocess.run([*work, "checkout", "-qb", "try-x"], check=True)
+        subprocess.run([*work, "commit", "-q", "--allow-empty", "-m", "on try-x"], check=True)
+        seen["try-x"] = _sha(work)
+        subprocess.run(["git", "clone", "-q", "--bare", str(tmp_path / "work"), str(origin)])
+        subprocess.run([*git, "remote", "add", "origin", str(origin)], check=True)
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    ("given", "branch"),
+    [("try-x", "try-x"), ("main-sha", "main"), ("try-x-sha", "")],
+    ids=["a branch", "a commit main holds", "a commit off main"],
+)
+def test_a_given_branch_or_commit_names_its_branch(tmp_path: Path, given: str, branch: str) -> None:
+    seen: dict[str, str] = {}
+    setup = _with_origin(tmp_path, seen)
+    target = {"try-x": "try-x", "main-sha": "main", "try-x-sha": "try-x"}[given]
+
+    def args_after_setup(git: list[str]) -> tuple[str, ...]:
+        setup(git)
+        return (seen[target] if given.endswith("-sha") else given,)
+
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=args_after_setup)
+
+    assert result.returncode == 0, result.stderr
+    assert _code(tmp_path) == (seen[target], branch)

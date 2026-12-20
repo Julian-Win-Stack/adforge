@@ -2036,6 +2036,14 @@ class ProducedItem(models.Model):
         help_text="For a starting picture or clip brought back by going back, the scene "
         "version gone back to. Blank otherwise.",
     )
+    made_on = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For a finished ad, the machine and code that made it (spec #1974): "
+        '{"machine", "branch", "commit"}, blank where a setting was unset. The row\'s '
+        'created_at is when, unless "at" says so: a version shown again from an older one '
+        "keeps that one's time. Blank for an ad made before it was kept.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

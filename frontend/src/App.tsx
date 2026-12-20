@@ -11,6 +11,7 @@ import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { TermsPage, termsInPath } from "./TermsPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
 import { WatchPage, watchCode } from "./WatchPage";
+import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
   listFolders,
   listSessions,
@@ -121,6 +122,13 @@ function AccountApp() {
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [activityLink] = useState(activityInPath);
+  const [devNotesLink] = useState(devNotesInPath);
+  // A dev note's Go to chat link: `/chats/<id>?ad=N&version=V&scene=S` (spec #1974).
+  const [spotLink] = useState(() => {
+    const chat = chatInPath();
+    const spot = chat === null ? null : spotInQuery();
+    return chat !== null && spot !== null ? { chat, spot } : null;
+  });
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -162,6 +170,7 @@ function AccountApp() {
         peopleInPath() ||
         offerInPath() ||
         activityInPath() !== null ||
+        devNotesInPath() !== null ||
         backFromCardPage() !== null)
     ) {
       window.history.replaceState(null, "", "/");
@@ -227,6 +236,8 @@ function AccountApp() {
             peopleLink={peopleLink}
             offerLink={offerLink}
             activityLink={activityLink}
+            devNotesLink={devNotesLink}
+            spotLink={spotLink}
             backFromCard={backFromCard}
             onCardChecked={() => setBackFromCard(null)}
             onSignOut={() => void leave()}
@@ -246,6 +257,8 @@ function Workspace({
   peopleLink = false,
   offerLink = false,
   activityLink = null,
+  devNotesLink = null,
+  spotLink = null,
   backFromCard = null,
   onCardChecked,
   onSignOut,
@@ -261,6 +274,10 @@ function Workspace({
   offerLink?: boolean;
   /** The page was opened at `/activity` or `/activity/<user id>`: staff see Activity at once. */
   activityLink?: ActivityLink | null;
+  /** The page was opened at `/dev-notes` or `/dev-notes/<id>`: staff see it at once. */
+  devNotesLink?: { note: number | null } | null;
+  /** The page was opened at a chat's spot from a dev note: staff see that spot. */
+  spotLink?: ChatSpot | null;
   /** Where Stripe's card page sent the shop back to, which checks for the card. */
   backFromCard?: BackFromCard | null;
   /** The check on the way back from Stripe has answered: its line shows only that once. */
@@ -277,6 +294,18 @@ function Workspace({
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
+  );
+  // Staff's dev notes (spec #1974): the list (note null) or one note's page, and whether the
+  // page was opened from the list.
+  const [seeingDevNotes, setSeeingDevNotes] = useState<{
+    note: number | null;
+    fromList: boolean;
+  } | null>(() =>
+    account.is_staff && devNotesLink ? { note: devNotesLink.note, fromList: false } : null,
+  );
+  // The spot a dev note's link opens in its chat; each Go to chat is a new request.
+  const [chatSpot, setChatSpot] = useState<(ChatSpot & { request: number }) | null>(() =>
+    account.is_staff && spotLink ? { ...spotLink, request: 0 } : null,
   );
   // The account's free ad limit for the meter (ticket #1585): first as the server said who
   // is signed in, then as the open chat of their own or the card check last heard it.
@@ -421,9 +450,19 @@ function Workspace({
 
   /** On a phone the sidebar covers the chat, so picking a session puts it away. */
   function go(sessionId: string | null) {
+    setChatSpot(null);
     setOpenId(sessionId);
     if (isNarrow()) setSidebarOpen(false);
   }
+
+  /** A dev note's Go to chat: the chat opens at the note's spot. */
+  function goToSpot(to: ChatSpot) {
+    setSeeingDevNotes(null);
+    setChatSpot((before) => ({ ...to, request: (before?.request ?? 0) + 1 }));
+    setOpenId(to.chat);
+    if (isNarrow()) setSidebarOpen(false);
+  }
+  const spotHere = chatSpot !== null && chatSpot.chat === openId ? chatSpot : null;
 
   /** The session list's copy opens the new session below its source, named after it. */
   function openCopy(original: Session, copy: Session) {
@@ -454,6 +493,24 @@ function Workspace({
           onOpenChat={go}
         />
       )}
+      {seeingDevNotes &&
+        (seeingDevNotes.note === null ? (
+          <DevNotesList
+            onClose={() => setSeeingDevNotes(null)}
+            onOpen={(note) => setSeeingDevNotes({ note, fromList: true })}
+          />
+        ) : (
+          <DevNotePage
+            id={seeingDevNotes.note}
+            onClose={() => setSeeingDevNotes(null)}
+            onGoToChat={goToSpot}
+            onBack={
+              seeingDevNotes.fromList
+                ? () => setSeeingDevNotes({ note: null, fromList: false })
+                : undefined
+            }
+          />
+        ))}
       {seeingPricing && limit && (
         <PricingWindow
           limit={limit}
@@ -468,6 +525,9 @@ function Workspace({
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
         onActivity={account.is_staff ? () => setSeeingActivity({ person: null }) : undefined}
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
+        onDevNotes={
+          account.is_staff ? () => setSeeingDevNotes({ note: null, fromList: false }) : undefined
+        }
         meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing(true)} />}
         sessions={sessions}
         staffStatuses={staffStatuses}
@@ -535,7 +595,8 @@ function Workspace({
         </>
       )}
       <Chat
-        key={openId ?? "new"}
+        key={`${openId ?? "new"}${spotHere ? `:${spotHere.request}` : ""}`}
+        spot={spotHere?.spot ?? null}
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
         staff={account.is_staff}
