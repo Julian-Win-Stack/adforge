@@ -12,6 +12,7 @@ from jobs import cast as ad_cast
 from jobs import (
     colours,
     library_items,
+    owner_size,
     pace,
     plan_edits,
     product_options,
@@ -887,6 +888,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         description="The named people in the ad. To change a person who already has a portrait "
         "or a filmed clip, use remake_person.",
     )
+    owner_size_mm: float | None = Field(default=None, description=owner_size.OWNER_SIZE_BOX)
 
     @model_validator(mode="before")
     @classmethod
@@ -923,6 +925,8 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
+        # Ticket #1943 (prototype): the owner's size wins and is kept for later ads.
+        owner_size.keep_owner_size(job.product_id, self.owner_size_mm)
         # The free ad limit (spec #1535): stop before waiting on the page's video.
         if _first_plan(job) and job.session is not None:
             limit = ad_limit.state(job.session)
@@ -1046,6 +1050,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     "key_moment_face",
                     *_PLAN_DETAIL_BOXES,
                     _CONTAINER_BOX,
+                    "owner_size_mm",
                 }
             )
             | {"scenes": scenes, "look": look}
