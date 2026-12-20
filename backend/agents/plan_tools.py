@@ -53,7 +53,7 @@ from jobs.plan_form import (
 )
 from jobs.plan_side_check import SideReview
 
-from . import free_ads, page_video_watch, plan_words
+from . import free_ads, page_customer_photos, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .one_agent_note import with_before_pictures
@@ -932,6 +932,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
         )
+        page_customer_photos.wait_for_run(job)
         try:
             return self._save_counted(call, job, needs_watch=needs_watch)
         except ad_limit.LimitReached:

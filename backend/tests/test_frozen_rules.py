@@ -230,9 +230,11 @@ products, any picture linking to another product's page, ads for something else,
 icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
 whether a photo is a distraction, keep it.
 
-Leave out photos from reviews, customer photos, buyer, creator, social, "shop the look" and \
-shoppable sections, even when they show the product. That includes photos next to a buyer's \
-name, rating or review."""
+Leave out of gallery_images and more_images photos from reviews, customer, buyer, creator, \
+social, "shop the look" and shoppable sections, even when they show the product. That includes \
+photos next to a buyer's name, rating or review. Answer customer_images with the I numbers of \
+the photos in the reviews, customer, buyer, creator, social or shoppable sections of this \
+product's own page. Leave out "shop the look" rows and rows that lead to other products."""
 
 
 def test_the_photo_picker_keeps_selling_pictures_as_approved() -> None:
@@ -265,7 +267,7 @@ sit inside a scroll box or behind a carousel slide, so you only see their number
 Those are given to you as their own small pictures, labelled "I<n> (hidden)". The hidden-picture \
 list says which box each one sits in and which drawn pictures share that box: a hidden picture \
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
-by the same rules and answer with their I numbers in gallery_images or more_images.
+by the same rules as the drawn pictures.
 
 - Official photos R1, R2, ... are the shop's own gallery list and can include photos the \
 screenshot didn't show. Every one of them is kept, so put every R number in record_images and \

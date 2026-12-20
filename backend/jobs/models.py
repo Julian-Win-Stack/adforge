@@ -560,6 +560,30 @@ class PageVideoWatch(models.Model):
         return f"Page video watch for product {self.product_id}: {self.status}"
 
 
+class PageCustomerPhotoRun(models.Model):
+    """The review photos queued with a product's accepted page."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued"
+        RUNNING = "running"
+        DONE = "done"
+        FAILED = "failed"
+
+    product = models.OneToOneField(
+        Product, on_delete=models.CASCADE, related_name="page_customer_photo_run"
+    )
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="page_customer_photo_runs")
+    page_key = models.CharField(max_length=500)
+    product_name = models.TextField()
+    urls = models.JSONField(default=list)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+    seen_at = models.DateTimeField(default=timezone.now)
+    taken_at = models.DateTimeField(null=True)
+
+    def __str__(self) -> str:
+        return f"Customer photo run for product {self.product_id}: {self.status}"
+
+
 class ReferenceAdBreakdown(models.Model):
     """A measured and labelled owner video, kept for the Producer in its session."""
 

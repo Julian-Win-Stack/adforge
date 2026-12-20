@@ -211,6 +211,9 @@ LISTING_PRODUCT_SIZE = os.environ.get("LISTING_PRODUCT_SIZE", "1").strip() != "0
 ROUGH_PRODUCT_SIZE = os.environ.get("ROUGH_PRODUCT_SIZE", "1").strip() != "0"
 PRODUCT_SIZE_GUESS = os.environ.get("PRODUCT_SIZE_GUESS", "1").strip() != "0"
 
+# Screen the accepted page's numbered customer photos in the background.
+CUSTOMER_PHOTOS = os.environ.get("CUSTOMER_PHOTOS", "1").strip() != "0"
+
 # New plans use H3's voice. The opt-out remains only until the old-provider contract.
 
 # How often a working producer says it is still alive, and how long it can go unseen before

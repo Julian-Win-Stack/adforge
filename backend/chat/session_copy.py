@@ -37,6 +37,7 @@ from jobs.models import (
     Job,
     LibraryItem,
     OwnerQuestion,
+    PageCustomerPhotoRun,
     PageVideoDownloadBudget,
     PageVideoWatch,
     PlanCard,
@@ -83,6 +84,7 @@ MODELS: tuple[Model, ...] = (
     PageVideoDownloadBudget,
     ReferenceAdBreakdown,
     PageVideoWatch,
+    PageCustomerPhotoRun,
     LibraryItem,
     Scene,
     ReferencePhoto,
@@ -172,6 +174,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     # A changing fact's key and the words told, never a row.
     (SystemNote, "fact"),
     (PageVideoWatch, "players"),
+    (PageCustomerPhotoRun, "urls"),
     (ReferenceAdBreakdown, "shots"),
     (ProducerSummary, "block"),
     (ProducerSummary, "tip_files"),
@@ -266,6 +269,10 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
 # Rows are read and written this many at a time, so a long session's model calls never sit in
 # memory all at once.
 CHUNK = 500
+ACTIVE_CUSTOMER_PHOTO_RUN = (
+    PageCustomerPhotoRun.Status.QUEUED,
+    PageCustomerPhotoRun.Status.RUNNING,
+)
 
 
 class StillWorking(Exception):
@@ -360,6 +367,11 @@ def copy(session: Session, *, owner: User | None = None) -> Session:
 
 
 def _copied(session: Session) -> Session:
+    # The reader saves each customer photo and its numbered library entry together
+    # under this same product lock. Keep the two tables in the same snapshot.
+    Product.objects.select_for_update(of=("self",)).filter(
+        session=session, page_customer_photo_run__status__in=ACTIVE_CUSTOMER_PHOTO_RUN
+    ).only("pk").first()
     rows = rows_of(session)
     new: dict[Model, dict[Any, Any]] = defaultdict(dict)
     for model in _in_order():
@@ -421,6 +433,11 @@ def _copy_of(row: models.Model, new: dict[Model, dict[Any, Any]]) -> models.Mode
     if isinstance(made, Product):
         # Pending page work belongs to the original session; the copy keeps its snapshot.
         made.page_branding_queued_at = None
+    if isinstance(made, PageCustomerPhotoRun):
+        # The copy has the saved photos. Only the original should finish the work.
+        if made.status in ACTIVE_CUSTOMER_PHOTO_RUN:
+            made.status = PageCustomerPhotoRun.Status.DONE
+        made.taken_at = None
     return made
 
 

@@ -40,6 +40,7 @@ from jobs.work import (
 from . import (
     first_reply,
     hard_list,
+    page_customer_photos,
     page_for_producer,
     page_video_watch,
 )
@@ -433,6 +434,7 @@ class ReadPage(Tool):
             # job's library: they join it now.
             add_kept_photos(job)
             product_card.resume(job)
+            page_customer_photos.resume(job)
             if page_video_watch.resume(job, retry_failed=True):
                 return (
                     f"{self.link} was already read for this ad. "
@@ -612,6 +614,9 @@ class ReadPage(Tool):
         with transaction.atomic():
             keep_page(job, download, product_page, filtered)
             page_video_watch.prepare(job, picked.videos, page_url=download.final_url)
+            page_customer_photos.prepare(
+                job, picked.customer_photo_urls, product_name=product_page.name
+            )
         if messages.page_panel_wanted(call.session):
             post_notice(
                 job,

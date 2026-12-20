@@ -45,6 +45,7 @@ from jobs.models import (
     AgentFix,
     AgentFixTry,
     Job,
+    PageCustomerPhotoRun,
     PageVideoWatch,
     ProducedItem,
     Scene,
@@ -64,6 +65,7 @@ from . import (
     one_agent_filming,
     one_agent_pictures,
     one_agent_scenes,
+    page_customer_photos,
     page_panel,
     page_video_watch,
     pause,
@@ -665,8 +667,8 @@ def working_chats(chats: QuerySet[Session]) -> QuerySet[Session]:
     """The chats among `chats` that are working, the one definition both the one-at-a-time
     rule and the chats-at-once limit (accounts/ad_limit.py) read. A producer marked running
     counts however long ago it was seen: one that died is always started again, so it works
-    or soon will. Nothing starts a scene step or a page video watch again, so a running one
-    only counts while its heartbeat is recent. A deleted chat never counts, and a chat
+    or soon will. A running scene step or background page read only counts while its
+    heartbeat is recent. A deleted chat never counts, and a chat
     waiting for its owner's answer isn't working."""
     since = _step_dead_since()
     steps = SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=since).values(
@@ -679,8 +681,17 @@ def working_chats(chats: QuerySet[Session]) -> QuerySet[Session]:
         )
         .values("product__session")
     )
+    customer_photos = (
+        page_customer_photos.accepted_runs()
+        .filter(
+            status=PageCustomerPhotoRun.Status.RUNNING,
+            seen_at__gt=since,
+            product__session__isnull=False,
+        )
+        .values("product__session")
+    )
     return chats.filter(deleted_at__isnull=True).filter(
-        Q(producer_running=True) | Q(pk__in=steps) | Q(pk__in=watches)
+        Q(producer_running=True) | Q(pk__in=steps) | Q(pk__in=watches) | Q(pk__in=customer_photos)
     )
 
 
@@ -1325,6 +1336,11 @@ def run_page_video_watch(watch_id: int) -> None:
 
 
 @shared_task
+def run_page_customer_photos(run_id: int) -> None:
+    page_customer_photos.run(run_id)
+
+
+@shared_task
 def fail_dead_steps() -> None:
     """Fail every scene step whose worker was killed: one taken, whose heartbeat hasn't been
     seen for STEP_FAILED_AFTER_SECONDS. Nothing else ever ends it, and while it runs its
@@ -1360,6 +1376,7 @@ def fail_dead_steps() -> None:
         dead, "Its work stopped partway, and it was never heard from again.", _told_it_ended
     )
     page_video_watch.recover()
+    page_customer_photos.recover()
 
 
 def carry_on_after_the_worker_starts() -> None:
@@ -1369,6 +1386,7 @@ def carry_on_after_the_worker_starts() -> None:
     straight away rather than once its heartbeat has been missed, unless another session
     started while the worker was down."""
     page_video_watch.recover(worker_started=True)
+    page_customer_photos.recover(worker_started=True)
     with transaction.atomic():
         hold_one_at_a_time_lock()
         step_lines.clear_abandoned_chat_lines()

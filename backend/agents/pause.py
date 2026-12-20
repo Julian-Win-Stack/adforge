@@ -25,7 +25,7 @@ from chat.models import Message, Session
 from gateway.models import ModelCall
 from jobs.models import Job, SceneStep
 
-from . import cut, page_video_watch, step_signals
+from . import cut, page_customer_photos, page_video_watch, step_signals
 from .loop import PAUSE_NOTE_ENDS, PAUSE_NOTE_TOLD
 from .loop import PAUSE_NOTE_OPENS as PAUSE_NOTE_OPENS
 from .models import SystemNote, step_agents
@@ -178,6 +178,7 @@ def clear(session: Session, message: Message) -> None:
     """End the pause on the owner's next message; continue without repeating old asks."""
     if Session.objects.filter(pk=session.pk, paused_at__isnull=False).update(paused_at=None):
         page_video_watch.resume_for_session(session)
+        page_customer_photos.resume_for_session(session)
 
 
 def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:

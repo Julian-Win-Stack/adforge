@@ -21,7 +21,7 @@ from jobs.library import CUSTOMER_PHOTO_SOURCE, library_of, lock_picture_positio
 from jobs.models import Job, PageVideoWatch
 from jobs.notices import post_notice
 
-from . import page_for_producer
+from . import page_customer_photos, page_for_producer
 from .models import SystemNote
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def resetting_page(job: Job, *, replace_gallery: bool) -> Iterator[None]:
         PageVideoWatch.objects.filter(product_id=job.product_id).delete()
         _retire_notes(job)
         product = lock_picture_positions(job.product_id)
+        page_customer_photos.retire(job, replace_gallery=replace_gallery)
         product.library.filter(source__came_from=CUSTOMER_PHOTO_SOURCE).delete()
         product.photos.filter(from_customer=True).delete()
         if replace_gallery:

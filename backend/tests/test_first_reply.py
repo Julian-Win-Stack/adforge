@@ -20,7 +20,7 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
-from agents import tasks
+from agents import page_customer_photos, tasks
 from chat import messages
 from chat.models import Message, Session
 from evals.regression.budget import SpendLedger
@@ -32,7 +32,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
 from gateway.types import BlockedBySafetyFilter, ModelRequest, Turn, TurnRequest
-from jobs.models import Job
+from jobs.models import Job, PageCustomerPhotoRun
 
 from .conftest import (
     READABLE,
@@ -46,6 +46,7 @@ from .conftest import (
     signed_in_client,
 )
 from .test_plan_card import CARD, _answer, _the_card
+from .test_producer_page_media import hidden_picture, mark, marks_of
 from .test_producer_restarts import (
     WorkerStopped,
     the_producer_died,
@@ -143,6 +144,7 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
     shampoo_page_url: str,
     api: APIClient,
     session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     first_reply = (
         "This is a clarifying shampoo. Which price is live? I’d use the sale price. "
@@ -155,6 +157,27 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
     marked_started, release_marked = Event(), Event()
     first_reply_posted, producer_started, release_producer = Event(), Event(), Event()
     picker_started = Event()
+    publish_started, release_publish = Event(), Event()
+    reviews = [
+        "https://cdn.airreviews.io/cdn/image/submitReview/one.webp?width=200",
+        f"{firecrawl.shop}/review-two.png",
+        f"{firecrawl.shop}/review-three.png",
+    ]
+    marks = marks_of(firecrawl)
+    marks["imgs"] += [
+        hidden_picture(firecrawl, num, src=src, shown=True, vis=1)
+        for num, src in enumerate(reviews, 40)
+    ]
+    mark(firecrawl, marks)
+    queued: list[int] = []
+
+    def hold_publish(*, args: tuple[int], retry: bool) -> None:
+        assert not retry
+        queued.extend(args)
+        publish_started.set()
+        release_publish.wait(30)
+
+    monkeypatch.setattr(tasks.run_page_customer_photos, "apply_async", hold_publish)
 
     def hold_marked() -> None:
         marked_started.set()
@@ -188,10 +211,14 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
 
     def picker(_: ModelRequest[Any]) -> dict[str, Any]:
         picker_started.set()
-        return SHAMPOO_PICKED
+        return {**SHAMPOO_PICKED, "customer_images": [42, 40, 41]}
 
     fake_model.answer_unscripted("pick_photos", picker)
-    with ThreadPoolExecutor(max_workers=1) as workers:
+    with (
+        ThreadPoolExecutor(max_workers=1) as workers,
+        ThreadPoolExecutor(max_workers=1) as publisher,
+    ):
+        monkeypatch.setattr(page_customer_photos, "_publishing", publisher)
         post_save.connect(mark_reply, sender=Message)
         sent = workers.submit(post_link)
         try:
@@ -221,11 +248,24 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
             post_save.disconnect(mark_reply, sender=Message)
             release_marked.set()
             release_producer.set()
-        sent.result(timeout=15)
+        try:
+            sent.result(timeout=15)
+            assert publish_started.wait(15)
+            assert _the_card(api, session_id)["opening"] == revised_opening
+            assert PageCustomerPhotoRun.objects.get(pk=queued[0]).status == (
+                PageCustomerPhotoRun.Status.QUEUED
+            )
+        finally:
+            release_publish.set()
 
     assert "X-Step-Line" not in api.get(url).headers
     assert "X-Step-Line" not in api.get(url, headers={"X-Step-Line-Format": "parts"}).headers
     assert _the_card(api, session_id)["opening"] == revised_opening
+    (run_id,) = queued
+    run = PageCustomerPhotoRun.objects.get(pk=run_id)
+    assert run.status == PageCustomerPhotoRun.Status.QUEUED
+    assert run.urls == reviews
+    assert not run.product.photos.filter(source_url__in=reviews).exists()
     assert _the_card(api, session_id)["questions"][0]["key"] == "plan"
     assert [question["key"] for question in _the_card(api, session_id)["questions"]] == [
         "plan",

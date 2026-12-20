@@ -453,6 +453,9 @@ The second call of a product shot, made when its `on_product` names something: a
 A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.
 _Avoid_: Image, picture (for these), asset
 
+**Customer photo**:
+A numbered photo in a reviews, customer, buyer, creator, social or shoppable section of the product's own page that passed the background check against shop photos. It has its own library source and can only guide a drawing.
+
 **Hidden picture**:
 A picture on the product page that the screenshot can't show because a scroll box or carousel clips it; shown to the photo picker beside the screenshot.
 _Avoid_: Off-screen image, lazy image
