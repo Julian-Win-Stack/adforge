@@ -300,3 +300,4 @@ def prepare_real_pictures(job_id: str) -> None:
         # Charged to the ad, never to whatever step queued it.
         with gateway.charged_to(None):
             real_pictures.prepare(job, mark_people=True)
+            real_pictures.prepare_customer_photos(job)

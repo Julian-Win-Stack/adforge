@@ -2355,7 +2355,7 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
         if idea is not None and (block := _idea_photos(idea, titled=len(ideas) > 1))
     )
     if job is not None:
-        pictures, shows_person = real_pictures.plan_list(job)
+        pictures, shows_person = real_pictures.plan_list(job, include_customer_fact=False)
         if pictures:
             guidance.extend((pictures, ONE_PHOTO_PLAN_FACT))
         if shows_person:

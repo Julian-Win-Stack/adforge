@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
+from django.conf import settings
 from django.db import connection
 
 from . import (
@@ -125,13 +126,12 @@ def prepare(job: Job, *, mark_people: bool = False) -> None:
         for item in items:
             _prepare_one(job, item)
         return
-    items.extend(_customer_pictures(job))
     _prepare_in_parallel(job, items, mark_people=mark_people)
 
 
 def prepare_customer_photos(job: Job) -> None:
     """Prepare photos that arrived after the card's background checks started."""
-    _prepare_in_parallel(job, _customer_pictures(job), mark_people=True)
+    _prepare_in_parallel(job, customer_pictures(job), mark_people=True)
 
 
 def _prepare_in_parallel(job: Job, items: list[LibraryEntry], *, mark_people: bool) -> None:
@@ -154,7 +154,10 @@ def _prepare_one(job: Job, item: LibraryEntry) -> None:
         photo_polish.product_pixels(job, item)
 
 
-def _customer_pictures(job: Job) -> list[LibraryEntry]:
+def customer_pictures(job: Job) -> list[LibraryEntry]:
+    """The saved customer photos before filtering to an ad option."""
+    if not settings.CUSTOMER_PHOTOS:
+        return []
     return [
         entry(row) for row in job.product.library.filter(source__came_from=CUSTOMER_PHOTO_SOURCE)
     ]
@@ -165,12 +168,14 @@ def list_for(job: Job, *, saved_only: bool = False) -> str:
     return plan_list(job, saved_only=saved_only)[0]
 
 
-def plan_list(job: Job, *, saved_only: bool = True) -> tuple[str, bool]:
+def plan_list(
+    job: Job, *, saved_only: bool = True, include_customer_fact: bool = True
+) -> tuple[str, bool]:
     """The list's text and whether one of the listed shop photos shows a person."""
     items = real_pictures(job)
     if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
         items = real_pictures(job)
-    customer = product_options.usable(job, _customer_pictures(job))
+    customer = product_options.usable(job, customer_pictures(job))
     if not items and not customer:
         return "", False
     listed = items[:MOST_LINES]
@@ -184,7 +189,7 @@ def plan_list(job: Job, *, saved_only: bool = True) -> tuple[str, bool]:
     if customer_listed:
         if listed:
             lines.append(product_edges.LIST_FACT)
-        lines.extend(customer_lines(job, customer_listed))
+        lines.extend(customer_lines(job, customer_listed, include_fact=include_customer_fact))
     if hidden:
         lines.append(MORE_PICTURES.format(count=hidden))
     if listed and not customer_listed:

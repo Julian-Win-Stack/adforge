@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
                 blank=True,
                 help_text=(
                     "Evidence this note has given the Producer, such as a changing fact's value "
-                    "or the library rows on a customer photo sheet."
+                    "or the library pictures on a customer photo sheet."
                 ),
                 null=True,
             ),

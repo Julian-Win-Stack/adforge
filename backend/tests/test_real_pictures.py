@@ -1,12 +1,15 @@
 """The Producer's list of real pictures for the ad's chosen product option."""
 
 import pytest
+import pytest_django
 
 from adforge import file_store
 from gateway.fake import FakeModel
 from jobs.library import CustomerPhoto, Made, OwnerPhoto, PagePhoto, Source
 from jobs.library_items import PICTURE_SIDE, came_from, not_for_on_screen_use
+from jobs.library_sheets import CUSTOMER_SHEET
 from jobs.models import Job, LibraryItem, Product
+from jobs.real_pictures import CUSTOMER_HEADING, CUSTOMER_ORIGIN_LINE, CUSTOMER_PHOTO_FACT
 
 from .conftest import MUG_FRONT, picture
 
@@ -133,13 +136,11 @@ def test_the_list_puts_usable_customer_photos_after_the_shop_photos(
     assert lines[:2] == previous[:2]
     assert lines[2] == previous[2]
     heading, fact, first, second = lines[3:7]
-    assert heading.startswith("Customers' photos")
-    assert fact.count("drawn from it") == 1
+    assert heading == CUSTOMER_HEADING
+    assert fact == CUSTOMER_PHOTO_FACT
     assert first.startswith("2. Product alone. Photo 2. Side front. Colour green.")
     assert second.startswith("3. Product alone. Photo 3.")
-    assert all(
-        line.endswith("From a customer's photo on the shop's page.") for line in (first, second)
-    )
+    assert all(line.endswith(CUSTOMER_ORIGIN_LINE) for line in (first, second))
     assert "Photo 4" not in after
     assert not shows_shop_person
     assert fake_model.asked == []
@@ -160,7 +161,9 @@ def test_customer_photos_take_only_the_space_left_by_shop_photos(job: Job) -> No
     assert not any(line.startswith("41. ") for line in lines)
 
 
-def test_the_first_page_giving_includes_the_customer_sheet_once(job: Job) -> None:
+def test_the_first_page_giving_includes_the_customer_sheet_once(
+    job: Job, settings: pytest_django.Settings
+) -> None:
     from agents.models import SystemNote
     from agents.page_for_producer import PAGE_HEADING, give_customer_photos
     from chat.models import Session
@@ -188,10 +191,46 @@ def test_the_first_page_giving_includes_the_customer_sheet_once(job: Job) -> Non
     note = session.system_notes.get(kind=SystemNote.Kind.CUSTOMER_PHOTOS)
     assert "Photo 1." in note.text
     assert "Photo 2." not in note.text
-    assert [image["label"] for image in note.pictures] == [
-        "Customers' photos 1 (numbered on their sheet)"
-    ]
+    assert [image["label"] for image in note.pictures] == [CUSTOMER_SHEET.format(numbers="1")]
     assert not give_customer_photos(session, [page])
+
+    from agents.plan_card import _plan_guidance
+    from jobs.real_pictures import plan_list
+
+    guidance = _plan_guidance(job, [])
+    assert CUSTOMER_HEADING in guidance
+    assert CUSTOMER_PHOTO_FACT not in guidance
+
+    # A copy of the same numbered file keeps its identity even if the DB row changes.
+    job.product.library.get(number=1).delete()
+    row = _keep(job, 1, file=file, source=CustomerPhoto(photo=1), option="Green")
+    assert not give_customer_photos(session, [page])
+    row.file = file_store.save("replacement.png", MUG_FRONT)
+    row.save(update_fields=["file"])
+    settings.CUSTOMER_PHOTOS = False
+    assert not give_customer_photos(session, [page])
+    assert not plan_list(job)[0]
+    settings.CUSTOMER_PHOTOS = True
+    assert give_customer_photos(session, [page])
+    latest = session.system_notes.filter(kind=SystemNote.Kind.CUSTOMER_PHOTOS).last()
+    assert latest is not None
+    assert latest.fact == {"photos": [[1, row.file]]}
+    assert CUSTOMER_PHOTO_FACT not in latest.text
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sync_preparation_skips_customer_photos(job: Job, fake_model: FakeModel) -> None:
+    from agents.plan_card import prepare_for_answer
+    from chat.models import Session
+    from jobs import product_edges
+
+    session = Session.objects.create()
+    job.session = session
+    job.save(update_fields=["session"])
+    file = file_store.save("customer.png", MUG_FRONT)
+    _keep(job, 1, file=file, source=CustomerPhoto(photo=1), option="Green")
+    prepare_for_answer(session)
+    assert not any(request.purpose == product_edges.PURPOSE for request in fake_model.asked)
 
 
 def test_a_multiline_label_keeps_one_line_per_picture(job: Job, fake_model: FakeModel) -> None:

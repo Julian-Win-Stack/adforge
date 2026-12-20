@@ -32,7 +32,9 @@ from jobs.library import (
     library_of,
 )
 from jobs.library_items import library_line
+from jobs.library_sheets import CUSTOMER_SHEET
 from jobs.models import Job, LibraryItem, ProductVideo
+from jobs.real_pictures import CUSTOMER_HEADING
 
 from .conftest import (
     PRODUCT_PAGE,
@@ -296,7 +298,7 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
 
     (customer_note,) = _customer_photo_notes()
     assert customer_note["text"].count("A buyer's mug.") == 2
-    assert sheet_labels(customer_note) == ["Customers' photos 22 to 23 (numbered on their sheet)"]
+    assert sheet_labels(customer_note) == [CUSTOMER_SHEET.format(numbers="22 to 23")]
 
     producer.told("What stood out?", "The different views of the mug.")
     assert shown(given_tool("read_page")[0]) == shown(first)
@@ -308,8 +310,7 @@ def _customer_photo_notes() -> list[dict[str, Any]]:
     return [
         item
         for item in given_to_the_producer(producer_turns())
-        if item.get("kind") == "step_finished"
-        and "Customers' photos of this product" in item.get("text", "")
+        if item.get("kind") == "step_finished" and CUSTOMER_HEADING in item.get("text", "")
     ]
 
 
