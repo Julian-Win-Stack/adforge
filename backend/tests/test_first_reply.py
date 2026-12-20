@@ -20,7 +20,7 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
-from agents import tasks
+from agents import page_customer_photos, tasks
 from chat import messages
 from chat.models import Message, Session
 from evals.regression.budget import SpendLedger
@@ -157,6 +157,7 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
     marked_started, release_marked = Event(), Event()
     first_reply_posted, producer_started, release_producer = Event(), Event(), Event()
     picker_started = Event()
+    publish_started, release_publish = Event(), Event()
     reviews = [
         "https://cdn.airreviews.io/cdn/image/submitReview/one.webp?width=200",
         f"{firecrawl.shop}/review-two.png",
@@ -169,9 +170,14 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
     ]
     mark(firecrawl, marks)
     queued: list[int] = []
-    monkeypatch.setattr(
-        tasks.run_page_customer_photos, "apply_async", lambda *, args, retry: queued.extend(args)
-    )
+
+    def hold_publish(*, args: tuple[int], retry: bool) -> None:
+        assert not retry
+        queued.extend(args)
+        publish_started.set()
+        release_publish.wait(30)
+
+    monkeypatch.setattr(tasks.run_page_customer_photos, "apply_async", hold_publish)
 
     def hold_marked() -> None:
         marked_started.set()
@@ -208,7 +214,11 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
         return {**SHAMPOO_PICKED, "customer_images": [42, 40, 41]}
 
     fake_model.answer_unscripted("pick_photos", picker)
-    with ThreadPoolExecutor(max_workers=1) as workers:
+    with (
+        ThreadPoolExecutor(max_workers=1) as workers,
+        ThreadPoolExecutor(max_workers=1) as publisher,
+    ):
+        monkeypatch.setattr(page_customer_photos, "_publishing", publisher)
         post_save.connect(mark_reply, sender=Message)
         sent = workers.submit(post_link)
         try:
@@ -238,7 +248,15 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
             post_save.disconnect(mark_reply, sender=Message)
             release_marked.set()
             release_producer.set()
-        sent.result(timeout=15)
+        try:
+            sent.result(timeout=15)
+            assert publish_started.wait(15)
+            assert _the_card(api, session_id)["opening"] == revised_opening
+            assert PageCustomerPhotoRun.objects.get(pk=queued[0]).status == (
+                PageCustomerPhotoRun.Status.QUEUED
+            )
+        finally:
+            release_publish.set()
 
     assert "X-Step-Line" not in api.get(url).headers
     assert "X-Step-Line" not in api.get(url, headers={"X-Step-Line-Format": "parts"}).headers

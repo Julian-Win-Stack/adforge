@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal, NamedTuple, Self
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from PIL import Image, ImageChops, ImageOps, ImageStat
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
@@ -586,12 +586,23 @@ def picked_customer_links(
     selected = set(picked.customer_images)
     by_full_size: dict[str, str] = {}
     for picture in numbered(marks):
-        if picture["n"] not in selected or other_page(str(picture.get("href") or ""), page_url):
+        if picture["n"] not in selected or _links_to_another_product(picture, page_url):
             continue
         url = widest_url(picture)
-        if urlparse(url).scheme in ("http", "https"):
+        try:
             by_full_size.setdefault(customer_full_size(url), url)
+        except ValueError:
+            by_full_size.setdefault(url, url)
     return tuple(by_full_size.values())
+
+
+PRODUCT_LINK_PATH = re.compile(r"/(?:products?|dp|itm|listing)/[^/]+", re.IGNORECASE)
+
+
+def _links_to_another_product(picture: dict[str, Any], page_url: str) -> bool:
+    href = urljoin(page_url, str(picture.get("href") or ""))
+    other = other_page(href, page_url)
+    return bool(other and PRODUCT_LINK_PATH.search(urlparse(href).path))
 
 
 def record_photo_urls(record: dict[str, Any]) -> list[str]:

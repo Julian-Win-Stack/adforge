@@ -71,13 +71,16 @@ def test_customer_numbers_only_supply_the_customer_photo_run() -> None:
     review = "https://cdn.airreviews.io/cdn/image/submitReview/one.webp"
     shop_review = "https://shop.example/review.png"
     review_copy = "https://shop.example/review-elsewhere.png"
-    urls = [gallery, review, shop_review, review_copy]
+    urls = [gallery, review, shop_review, review_copy, "blob:an-inline-photo"]
     marks = {
         "imgs": [
             {
                 "n": index,
                 "src": url,
-                "href": "https://shop.example/products/another" if index == 4 else "",
+                "href": {
+                    3: "https://shop.example/review/12/photo-viewer",
+                    4: "/products/another",
+                }.get(index, ""),
             }
             for index, url in enumerate(urls, 1)
         ]
@@ -90,13 +93,17 @@ def test_customer_numbers_only_supply_the_customer_photo_run() -> None:
             "notes": "",
             "face_images": [],
             "page_blocked": False,
-            "customer_images": [4, 3, 2, 20, 2],
+            "customer_images": [4, 3, 2, 20, 2, 5],
         }
     )
     gallery_links, excluded = photos.picked_links(answer, marks, [shop_review])
     assert [link.url for link in gallery_links] == [gallery]
     assert photos.same_key(shop_review) in excluded
-    assert photos.picked_customer_links(answer, marks, page_url=shop) == (review, shop_review)
+    assert photos.picked_customer_links(answer, marks, page_url=shop) == (
+        review,
+        shop_review,
+        urls[4],
+    )
 
 
 @pytest.mark.parametrize(

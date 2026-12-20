@@ -1,6 +1,7 @@
 """The page's customer photos are read once in background work owned by the ad."""
 
 import io
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from pytest_django import Settings
 
 from adforge import file_store
 from agents import page_customer_photos, page_video_watch, tasks
+from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import ModelRequest
@@ -18,6 +20,7 @@ from jobs import library_items, notices, page
 from jobs.library import CustomerPhoto, library_of
 from jobs.models import Job, PageCustomerPhotoRun, Product
 
+from .conftest import WrittenAtOnce
 from .library_photos import label, page_photo
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -50,6 +53,11 @@ def queued(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         tasks.run_page_customer_photos, "apply_async", lambda *, args, retry: calls.extend(args)
     )
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _queue_in_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(page_customer_photos, "_publishing", WrittenAtOnce())
 
 
 def test_the_background_run_downloads_three_photos_and_keeps_two(
@@ -209,6 +217,75 @@ def test_a_restart_resends_a_queued_read_and_replacing_the_page_retires_it(
     assert replacement.status == STATUS.QUEUED
 
 
+def test_a_same_link_without_shop_photos_keeps_the_completed_run(
+    read_job: Job, queued: list[int]
+) -> None:
+    page_customer_photos.prepare(read_job, [REVIEW], product_name="Mug")
+    (original,) = queued
+    tasks.run_page_customer_photos(original)
+    assert PageCustomerPhotoRun.objects.get().status == STATUS.DONE
+
+    for page_key, has_photo in [("reread.html", False), ("has-photo.html", True)]:
+        with page_video_watch.resetting_page(read_job, replace_gallery=False):
+            read_job.product.page_html_key = ""
+            read_job.product.save(update_fields=["page_html_key"])
+        if has_photo:
+            page_photo(read_job, label("side", "front", "green", "The mug."))
+        read_job.product.page_html_key = page_key
+        read_job.product.save(update_fields=["page_html_key"])
+        page_customer_photos.prepare(read_job, [REVIEW], product_name="Mug")
+        assert (PageCustomerPhotoRun.objects.get().pk != original) == has_photo
+    assert queued == [original, PageCustomerPhotoRun.objects.get().pk]
+
+
+def test_a_paused_or_busy_chat_leaves_its_customer_photos_queued(
+    read_job: Job, queued: list[int], settings: Settings
+) -> None:
+    settings.ONE_AD_AT_A_TIME = True
+    session = Session.objects.create(paused_at=timezone.now())
+    read_job.product.session = session
+    read_job.product.save(update_fields=["session"])
+    page_customer_photos.prepare(read_job, [REVIEW], product_name="Mug")
+    (run_id,) = queued
+    tasks.run_page_customer_photos(run_id)
+    assert PageCustomerPhotoRun.objects.get().status == STATUS.QUEUED
+    Session.objects.filter(pk=session.pk).update(paused_at=None)
+    page_customer_photos.resume_for_session(session)
+    assert queued == [run_id, run_id]
+
+    busy = Session.objects.create(producer_running=True)
+    tasks.run_page_customer_photos(run_id)
+    assert PageCustomerPhotoRun.objects.get().status == STATUS.QUEUED
+    busy.delete()
+    tasks.run_page_customer_photos(run_id)
+    assert PageCustomerPhotoRun.objects.get().status == STATUS.DONE
+
+
+def test_a_dead_childs_running_read_stops_counting_as_work(
+    read_job: Job, queued: list[int], settings: Settings
+) -> None:
+    session = Session.objects.create()
+    read_job.product.session = session
+    read_job.product.save(update_fields=["session"])
+    page_customer_photos.prepare(read_job, [REVIEW], product_name="Mug")
+    running = PageCustomerPhotoRun.objects.filter(pk=queued[0])
+    now = timezone.now()
+    running.update(status=STATUS.RUNNING, taken_at=now, seen_at=now)
+    assert tasks.working_chats(Session.objects.filter(pk=session.pk)).exists()
+    page_customer_photos.recover()
+    assert running.get().status == STATUS.RUNNING
+    stale = now - timedelta(seconds=settings.STEP_FAILED_AFTER_SECONDS + 1)
+    running.update(seen_at=stale)
+    page_customer_photos.recover()
+    assert running.get().status == STATUS.FAILED
+    assert not tasks.working_chats(Session.objects.filter(pk=session.pk)).exists()
+    read_job.refresh_from_db()
+    assert any(
+        warning["kind"] == notices.CUSTOMER_PHOTOS_FAILED.name
+        for warning in notices.warnings_for_ad(read_job)
+    )
+
+
 def test_a_run_failure_is_recorded_and_planning_continues(
     read_job: Job,
     queued: list[int],
@@ -237,7 +314,7 @@ def test_a_run_failure_is_recorded_and_planning_continues(
 def test_the_run_caps_downloads_and_records_unreadable_files(
     read_job: Job, queued: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    links = [f"https://shop.example/review-{number}.png" for number in range(31)]
+    links = ["blob:an-inline-photo", *(f"https://shop.example/review-{n}.png" for n in range(30))]
 
     def unreadable(url: str, **_: object) -> page.Download:
         checked.append(url)
@@ -249,7 +326,7 @@ def test_the_run_caps_downloads_and_records_unreadable_files(
     page_customer_photos.prepare(read_job, links, product_name="Mug")
     (run_id,) = queued
     tasks.run_page_customer_photos(run_id)
-    assert checked == links[:30]
+    assert checked == links[1:30]
     assert PageCustomerPhotoRun.objects.get().status == STATUS.DONE
     read_job.refresh_from_db()
     kinds = [row["kind"] for row in notices.warnings_for_ad(read_job)]

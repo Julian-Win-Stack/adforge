@@ -45,6 +45,7 @@ from jobs.models import (
     AgentFix,
     AgentFixTry,
     Job,
+    PageCustomerPhotoRun,
     PageVideoWatch,
     ProducedItem,
     Scene,
@@ -666,8 +667,8 @@ def working_chats(chats: QuerySet[Session]) -> QuerySet[Session]:
     """The chats among `chats` that are working, the one definition both the one-at-a-time
     rule and the chats-at-once limit (accounts/ad_limit.py) read. A producer marked running
     counts however long ago it was seen: one that died is always started again, so it works
-    or soon will. Nothing starts a scene step or a page video watch again, so a running one
-    only counts while its heartbeat is recent. A deleted chat never counts, and a chat
+    or soon will. A running scene step or background page read only counts while its
+    heartbeat is recent. A deleted chat never counts, and a chat
     waiting for its owner's answer isn't working."""
     since = _step_dead_since()
     steps = SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=since).values(
@@ -680,8 +681,17 @@ def working_chats(chats: QuerySet[Session]) -> QuerySet[Session]:
         )
         .values("product__session")
     )
+    customer_photos = (
+        page_customer_photos.accepted_runs()
+        .filter(
+            status=PageCustomerPhotoRun.Status.RUNNING,
+            seen_at__gt=since,
+            product__session__isnull=False,
+        )
+        .values("product__session")
+    )
     return chats.filter(deleted_at__isnull=True).filter(
-        Q(producer_running=True) | Q(pk__in=steps) | Q(pk__in=watches)
+        Q(producer_running=True) | Q(pk__in=steps) | Q(pk__in=watches) | Q(pk__in=customer_photos)
     )
 
 
