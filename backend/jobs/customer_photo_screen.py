@@ -32,7 +32,7 @@ from gateway.types import (
     UnusableReply,
 )
 
-from . import notices, page, photo_polish, photo_quality, photos, product_look
+from . import notices, page, photo_polish, photo_quality, photos
 from .models import Job
 from .threads import closing_its_connection
 
@@ -57,6 +57,15 @@ MAX_LOOKS = 30
 MAX_KEPT = 12
 LOOKS_AT_ONCE = 8
 BLACK_BAR_LEVEL = 16
+DROP_TEXT = {
+    "no_shop_photos": "there were no shop photos for comparison",
+    "different_product": "they showed a different product",
+    "uncertain_product": "the product could not be identified",
+    "unsharp": "the visible product was not sharp enough",
+    "too_few_pixels": "the visible product had too few real pixels",
+    "same_group": "another photo shows the same thing",
+    "over_keep_limit": "the library reached the customer photo limit for the page",
+}
 
 type Percent = Annotated[float, Field(ge=0, le=100, strict=True)]
 
@@ -124,7 +133,9 @@ def screen(
     if not customer_files:
         return ScreenResult((), 0, 0, {})
     if not shop_files:
-        return ScreenResult((), 0, 0, {"no_shop_photos": len(customer_files)})
+        no_shop_photos = {"no_shop_photos": len(customer_files)}
+        _record_drops(job, no_shop_photos)
+        return ScreenResult((), 0, 0, no_shop_photos)
     if connection.in_atomic_block:
         raise RuntimeError("Screen customer photos outside the page's transaction")
     shop = [
@@ -154,16 +165,14 @@ def screen(
             )
             dropped["unanswered"] += 1
             continue
-        left, top, right, bottom = (point / 100 for point in answer.box)
-        box = product_look.Box(left=left, top=top, right=right, bottom=bottom)
-        pixels = (
-            photo_polish.pixels_across(box, photo.measured) if right > left and bottom > top else 0
-        )
+        pixels = _product_pixels(answer, photo.measured)
         if reason := _drop_reason(answer, pixels):
             dropped[reason] += 1
         else:
             passed.append(KeptPhoto(photo.source_url, photo.file, answer, pixels))
-    return ScreenResult(_select(passed, dropped), len(prepared), len(passed), dict(dropped))
+    kept = _select(passed, dropped)
+    _record_drops(job, dropped)
+    return ScreenResult(kept, len(prepared), len(passed), dict(dropped))
 
 
 def _prepare(
@@ -195,16 +204,21 @@ def _without_black_bars(readable: photos.Readable) -> photos.Readable:
     """Strip two dark horizontal borders from an upright screenshot."""
     with PillowImage.open(io.BytesIO(readable.content)) as source:
         picture = ImageOps.exif_transpose(source)
-    # Transparent edges are not the black bars of a screenshot.
+    analysis = picture
     if picture.has_transparency_data:
-        return readable
-    light = np.asarray(picture.convert("L"))
+        # A transparent edge looks white, so only opaque black borders count as bars.
+        analysis = PillowImage.new("RGBA", picture.size, "white")
+        analysis.alpha_composite(picture.convert("RGBA"))
+    light = np.asarray(analysis.convert("L"))
     lit_rows = np.flatnonzero(light.max(axis=1) > BLACK_BAR_LEVEL)
     if not lit_rows.size or lit_rows[0] == 0 or lit_rows[-1] == picture.height - 1:
         return readable
     box = (0, int(lit_rows[0]), picture.width, int(lit_rows[-1]) + 1)
     png = io.BytesIO()
-    picture.crop(box).convert("RGB").save(png, format="PNG")
+    cropped = picture.crop(box)
+    if cropped.mode not in photos.PNG_MODES:
+        cropped = cropped.convert("RGBA" if cropped.has_transparency_data else "RGB")
+    cropped.save(png, format="PNG")
     return photos.Readable(png.getvalue(), "image/png")
 
 
@@ -234,6 +248,28 @@ def _drop_reason(look: Look, pixels: float) -> str:
     if pixels < photo_polish.POLISH_MIN_PRODUCT_PIXELS:
         return "too_few_pixels"
     return ""
+
+
+def _product_pixels(look: Look, measured: photo_quality.PhotoMeasure) -> float:
+    left, top, right, bottom = look.box
+    if right == left or bottom == top:
+        return 0
+    width = (right - left) * measured.width
+    height = (bottom - top) * measured.height
+    return round(max(width, height) / (100 * measured.enlargement), 6)
+
+
+def _record_drops(job: Job, dropped: dict[str, int]) -> None:
+    reasons = [
+        f"{DROP_TEXT[reason]} ({count})" for reason, count in dropped.items() if reason in DROP_TEXT
+    ]
+    if reasons:
+        notices.post_notice(
+            job,
+            notices.CUSTOMER_PHOTO_SCREEN_DROPS,
+            f"Customer photos left out during screening because {', '.join(reasons)}.",
+            Message.Level.INFO,
+        )
 
 
 def _unreadable(job: Job, photo: CustomerPhoto, reason: str) -> None:

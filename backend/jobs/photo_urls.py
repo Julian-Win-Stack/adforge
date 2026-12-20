@@ -109,7 +109,7 @@ def customer_full_size(url: str) -> str:
     """Ask review image hosts for the original, retaining their other query fields."""
     if not from_reviews(url):
         return full_size(url)
-    parts = urlparse(full_size(url))
+    parts = urlparse(url)
     size_keys = {"width", "height", "quality", "crop"}
     query = "&".join(
         part

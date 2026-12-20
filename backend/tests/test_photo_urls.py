@@ -112,6 +112,10 @@ def test_a_wix_sized_link_gives_the_uploaded_photo(link: str, original: str) -> 
             "https://not-loox.io/photo.jpg?width=160&quality=70",
         ),
         (
+            "https://cdn.loox.io/cdn/shop/photo_200x200.jpg?width=160&v=%20",
+            "https://cdn.loox.io/cdn/shop/photo_200x200.jpg?v=%20",
+        ),
+        (
             "https://cdn.shopify.com/s/files/photo_200x200.jpg?v=1&width=400",
             "https://cdn.shopify.com/s/files/photo.jpg?v=1",
         ),
