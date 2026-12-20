@@ -2,6 +2,8 @@
 
 from decimal import Decimal
 
+import pytest
+
 from jobs import end_card_example
 from jobs.end_card_example import ExampleParts, left_out, left_out_line
 from jobs.words_page import ReviewRecord
@@ -59,8 +61,15 @@ def test_the_fact_line_and_rating_count_as_kept_when_any_other_line_shows() -> N
     assert left_out(FULL, review, HTML_WITH_LOGO) == []
 
 
-def test_a_card_without_any_other_line_names_the_fact_line_and_the_rating() -> None:
-    review = _review("Aster Carry Case 32.00 USD Shop now everyday-case.example")
+@pytest.mark.parametrize(
+    "card",
+    [
+        "Aster Carry Case 32.00 USD Shop now everyday-case.example",
+        "Aster Carry Case From $32.00 20% off Shop now www.everyday-case.example",
+    ],
+)
+def test_a_card_without_any_other_line_names_the_fact_line_and_the_rating(card: str) -> None:
+    review = _review(card)
     assert left_out(FULL, review, HTML_WITH_LOGO) == ["the fact line", "the rating"]
 
 

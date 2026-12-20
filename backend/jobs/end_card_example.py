@@ -324,6 +324,8 @@ def example_parts(job: Job) -> ExampleParts:
 
 _ACTION = "shop now"
 _WORD = re.compile(r"[^\W\d_]{2,}")
+# Words that ride along with the website or price and are not a line of their own.
+_PART_WORDS = re.compile(r"\b(?:www|from|off)\b")
 
 
 def _plain(text: str) -> str:
@@ -340,7 +342,7 @@ def _other_line(texts: list[str], parts: ExampleParts) -> bool:
     for text in texts:
         for part in known:
             text = text.replace(part, " ")
-        if _WORD.search(ad_words.without_prices(text)):
+        if _WORD.search(_PART_WORDS.sub(" ", ad_words.without_prices(text))):
             return True
     return False
 
