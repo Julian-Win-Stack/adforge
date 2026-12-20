@@ -248,76 +248,93 @@ export function NotesPanel({
 /** The chip a chat's row in the list shows for its status. */
 export function StatusChip({ status }: { status: StaffStatus }) {
   return (
-    <span className="session-fix-status" data-tone={status.tone}>
+    <span className="session-fix-status" data-tone={status.tone} title={status.name}>
       {status.name}
     </span>
   );
 }
 
-/** Staff's visible status pill in the chat's top bar (#1749): a menu sets one of the statuses
- * staff made, or none, saved at once, and opens the box that edits the statuses. The page
- * shows the pick at once (here and on the chat's row, through `onChange`); a save that fails
- * puts back what was there and says so on the pill. */
+/** Staff's visible status pill in the chat's top bar (#1749): a menu ticks any number of the
+ * statuses staff made on or off, or clears them all, each saved at once, and opens the box
+ * that edits the statuses. The menu stays open while ticking. The page shows each change at
+ * once (here and on the chat's row, through `onChange`); saves go one at a time with the
+ * newest ticks, and one that fails puts back what was saved and says so on the pill. */
 export function FixStatusPill({
   sessionId,
-  status,
+  picked,
   statuses,
   onChange,
   onStatusesChanged,
 }: {
   sessionId: string;
-  /** The id of the chat's status, or null. */
-  status: number | null;
+  /** The ids of the chat's statuses, in the menu's order. */
+  picked: number[];
   statuses: StaffStatus[];
-  onChange: (status: number | null) => void;
+  onChange: (picked: number[]) => void;
   onStatusesChanged: (change: StatusesChange) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [failed, setFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  // The newest pick, and what the server last saved: a failed save puts back the saved status,
-  // and only when no newer pick came after it.
-  const picks = useRef(0);
-  const inFlight = useRef(0);
-  const savedStatus = useRef(status);
-  // The list can bring the chat's status after the pill shows: that is what the server holds.
+  // What the server last saved and the newest ticks: a failed save puts back the saved ones.
+  const savedPicks = useRef(picked);
+  const wanted = useRef(picked);
+  const saving = useRef(false);
+  // The list can bring the chat's statuses after the pill shows: that is what the server holds.
   useEffect(() => {
-    if (inFlight.current === 0) savedStatus.current = status;
-  }, [status]);
+    if (!saving.current) savedPicks.current = wanted.current = picked;
+  }, [picked]);
 
-  async function pick(next: number | null) {
-    if (next === status) return;
-    const mine = ++picks.current;
-    setFailed(false);
-    onChange(next);
-    inFlight.current += 1;
+  async function save() {
+    if (saving.current) return;
+    saving.current = true;
     try {
-      await saveStaffNote(sessionId, { status: next });
-      savedStatus.current = next;
+      while (!sameIds(wanted.current, savedPicks.current)) {
+        const sending = wanted.current;
+        await saveStaffNote(sessionId, { statuses: sending });
+        savedPicks.current = sending;
+      }
     } catch {
-      if (mine !== picks.current) return;
-      onChange(savedStatus.current);
+      wanted.current = savedPicks.current;
+      onChange(savedPicks.current);
       setFailed(true);
     } finally {
-      inFlight.current -= 1;
+      saving.current = false;
     }
   }
 
-  const shown = statuses.find((one) => one.id === status) ?? null;
+  function choose(next: number[]) {
+    // Kept in the menu's order, whatever order they were ticked in.
+    const ordered = statuses.map((one) => one.id).filter((id) => next.includes(id));
+    if (sameIds(ordered, wanted.current)) return;
+    setFailed(false);
+    wanted.current = ordered;
+    onChange(ordered);
+    void save();
+  }
+
+  const shown = statuses.filter((one) => picked.includes(one.id));
   return (
     <>
       <button
         ref={button}
         type="button"
         className="chat-fix-status tap-area"
-        data-tone={shown?.tone}
+        data-tone={shown.length === 1 ? shown[0].tone : undefined}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         title={failed ? "Couldn't save the status" : "Status (only admins see this)"}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
       >
-        {shown ? shown.name : "Set status"}
+        {shown.length === 0 && "Set status"}
+        {shown.length === 1 && shown[0].name}
+        {shown.length > 1 &&
+          shown.map((one) => (
+            <span key={one.id} className="chat-fix-status-name" data-tone={one.tone}>
+              {one.name}
+            </span>
+          ))}
         <ChevronIcon size={14} />
       </button>
       {anchor && (
@@ -326,21 +343,24 @@ export function FixStatusPill({
           label="Status"
           onClose={() => setAnchor(null)}
           choices={[
-            { kind: "heading", label: "Status (only admins see this)" },
-            ...statuses.map((one): MenuChoice => ({
-              kind: "radio",
-              label: one.name,
-              tone: one.tone,
-              checked: status === one.id,
-              onPick: () => void pick(one.id),
-            })),
+            { kind: "heading", label: "Statuses (only admins see these)" },
+            ...statuses.map((one): MenuChoice => {
+              const on = picked.includes(one.id);
+              return {
+                kind: "check",
+                label: one.name,
+                tone: one.tone,
+                checked: on,
+                onPick: () =>
+                  choose(on ? picked.filter((id) => id !== one.id) : [...picked, one.id]),
+              };
+            }),
             { kind: "separator" },
             {
-              kind: "radio",
+              kind: "item",
               label: "No status",
-              tone: "grey",
-              checked: shown === null,
-              onPick: () => void pick(null),
+              disabled: shown.length === 0,
+              onPick: () => choose([]),
             },
             { kind: "item", label: "Edit statuses…", onPick: () => setEditing(true) },
           ]}
@@ -363,8 +383,15 @@ export function FixStatusPill({
   );
 }
 
-/** What changed in the statuses: how the list changes, and the id of one removed, whose chats
- * then have none. */
+/** A chat with no statuses, one list for all, so a pill's saved ticks don't reset each render. */
+export const NO_STATUSES: number[] = [];
+
+function sameIds(one: number[], other: number[]): boolean {
+  return one.length === other.length && one.every((id, i) => id === other[i]);
+}
+
+/** What changed in the statuses: how the list changes, and the id of one removed, which then
+ * leaves every chat that had it. */
 export type StatusesChange = {
   update: (statuses: StaffStatus[]) => StaffStatus[];
   removed?: number;
@@ -445,7 +472,7 @@ function StatusEditor({
                 )
               }
               onRemove={() => {
-                if (!window.confirm(`Remove "${one.name}"? Chats with it will have no status.`)) {
+                if (!window.confirm(`Remove "${one.name}"? It comes off every chat that has it.`)) {
                   return;
                 }
                 void run(async () => {

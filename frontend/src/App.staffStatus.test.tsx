@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
-// Staff's status on each chat (#1749): a visible pill in the chat's top bar sets one of the
-// statuses staff made, and each chat's row in the list shows it as a chip. Staff add,
+// Staff's statuses on each chat (#1749): a visible pill in the chat's top bar ticks any of the
+// statuses staff made, and each chat's row in the list shows them as chips. Staff add,
 // rename, recolour and remove statuses in the "Edit statuses" box.
 
 const NOW = "2026-12-15T10:00:00Z";
@@ -26,12 +26,7 @@ const STARTING: Status[] = [
 ];
 
 /** A server with two chats, `cuff` (open) and `hoops`, for a staff or owner account. */
-function serve({
-  staff = true,
-  cuff = null as number | null,
-  hoops = 2 as number | null,
-  failPuts = false,
-}) {
+function serve({ staff = true, cuff = [] as number[], hoops = [2] as number[], failPuts = false }) {
   const statuses = STARTING.map((one) => ({ ...one }));
   const calls: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -43,12 +38,12 @@ function serve({
     }
     if (url === "/api/folders/") return Response.json([]);
     if (url === "/api/sessions/") {
-      const row = (id: string, name: string, status: number | null) => ({
+      const row = (id: string, name: string, picked: number[]) => ({
         id,
         name,
         created_at: NOW,
         folder: null,
-        ...(staff ? { staff_status: status } : {}),
+        ...(staff ? { staff_statuses: picked } : {}),
       });
       return Response.json([row("cuff", "Copper cuff", cuff), row("hoops", "Silver hoops", hoops)]);
     }
@@ -81,9 +76,9 @@ function serve({
     if (url.endsWith("/notes/")) {
       if (method === "PUT") {
         if (failPuts) return new Response("", { status: 502 });
-        return Response.json({ text: "", status: body.status, updated_at: NOW });
+        return Response.json({ text: "", statuses: body.statuses, updated_at: NOW });
       }
-      return Response.json({ text: "", status: cuff, updated_at: null });
+      return Response.json({ text: "", statuses: cuff, updated_at: null });
     }
     return Response.json([]);
   });
@@ -109,20 +104,26 @@ function chip(name: string) {
   return row(name).querySelector<HTMLElement>(".session-fix-status");
 }
 
-test("staff see each chat's status as a chip in its colour in the list", async () => {
-  serve({ cuff: 1, hoops: 4 });
+function chips(name: string) {
+  return [...row(name).querySelectorAll<HTMLElement>(".session-fix-status")].map(
+    (one) => one.textContent,
+  );
+}
+
+test("staff see each chat's statuses as chips in their colours in the list", async () => {
+  serve({ cuff: [1], hoops: [3, 4] });
   render(<App />);
 
   await screen.findByRole("navigation", { name: "Chats" });
   await waitFor(() => expect(chip("Copper cuff")).not.toBeNull());
   expect(chip("Copper cuff")!.textContent).toBe("Fixing");
   expect(chip("Copper cuff")!.dataset.tone).toBe("amber");
-  expect(chip("Silver hoops")!.textContent).toBe("Already sent");
-  expect(chip("Silver hoops")!.dataset.tone).toBe("violet");
+  expect(chips("Silver hoops")).toEqual(["Ready to send", "Already sent"]);
+  expect(chip("Silver hoops")!.dataset.tone).toBe("blue");
 });
 
-test("picking a status in the top bar saves it and changes the row's chip at once", async () => {
-  const calls = serve({ cuff: null });
+test("ticking statuses in the top bar saves each and keeps the menu open", async () => {
+  const calls = serve({ cuff: [] });
   render(<App />);
 
   const shown = await pill();
@@ -131,35 +132,61 @@ test("picking a status in the top bar saves it and changes the row's chip at onc
   expect(chip("Copper cuff")).toBeNull();
   await userEvent.click(shown);
   const menu = screen.getByRole("menu");
-  expect(within(menu).getByText("Status (only admins see this)")).toBeTruthy();
+  expect(within(menu).getByText("Statuses (only admins see these)")).toBeTruthy();
   expect(
     within(menu)
-      .getAllByRole("menuitemradio")
+      .getAllByRole("menuitemcheckbox")
       .map((item) => item.querySelector(".menu-label")!.textContent),
-  ).toEqual(["Fixing", "Fixed", "Ready to send", "Already sent", "No status"]);
-  await userEvent.click(within(menu).getByRole("menuitemradio", { name: "Ready to send" }));
+  ).toEqual(["Fixing", "Fixed", "Ready to send", "Already sent"]);
+  await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Already sent" }));
+  await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Fixing" }));
 
-  expect(chip("Copper cuff")!.textContent).toBe("Ready to send");
-  expect((await pill()).textContent).toBe("Ready to send");
-  expect((await pill()).dataset.tone).toBe("blue");
+  // Shown in the menu's order, whatever order they were ticked in.
+  expect(chips("Copper cuff")).toEqual(["Fixing", "Already sent"]);
+  expect((await pill()).textContent).toBe("FixingAlready sent");
+  expect(
+    within(screen.getByRole("menu"))
+      .getByRole("menuitemcheckbox", { name: "Fixing" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
   await waitFor(() =>
-    expect(calls).toEqual([
-      { method: "PUT", url: "/api/sessions/cuff/notes/", body: { status: 3 } },
-    ]),
+    expect(calls.map((call) => call.body)).toEqual([{ statuses: [4] }, { statuses: [1, 4] }]),
   );
+  expect(calls[0].url).toBe("/api/sessions/cuff/notes/");
 });
 
-test("a status that doesn't save goes back and says so", async () => {
-  serve({ cuff: 1, failPuts: true });
+test("one status colours the whole pill", async () => {
+  serve({ cuff: [3] });
   render(<App />);
 
   await waitFor(() => row("Copper cuff"));
+  await waitFor(async () => expect((await pill()).textContent).toBe("Ready to send"));
+  expect((await pill()).dataset.tone).toBe("blue");
+});
+
+test("unticking a status takes it off", async () => {
+  const calls = serve({ cuff: [1, 2] });
+  render(<App />);
+
+  await waitFor(() => expect(chips("Copper cuff")).toEqual(["Fixing", "Fixed"]));
   await userEvent.click(await pill());
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "Fixed" }));
+  await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Fixing" }));
+
+  expect(chips("Copper cuff")).toEqual(["Fixed"]);
+  await waitFor(() => expect(calls.map((call) => call.body)).toEqual([{ statuses: [2] }]));
+});
+
+test("a status that doesn't save goes back and says so", async () => {
+  serve({ cuff: [1], failPuts: true });
+  render(<App />);
+
+  await waitFor(() => expect(chips("Copper cuff")).toEqual(["Fixing"]));
+  await userEvent.click(await pill());
+  await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Fixed" }));
 
   const back = await screen.findByTitle("Couldn't save the status");
   expect(back.textContent).toBe("Fixing");
-  expect(chip("Copper cuff")!.textContent).toBe("Fixing");
+  expect(chips("Copper cuff")).toEqual(["Fixing"]);
 });
 
 test("a shop owner sees neither the pill nor the chips", async () => {
@@ -172,17 +199,17 @@ test("a shop owner sees neither the pill nor the chips", async () => {
   expect(document.querySelector(".session-fix-status")).toBeNull();
 });
 
-test("No status clears it on the pill and the row", async () => {
-  const calls = serve({ cuff: 1 });
+test("No status clears them all on the pill and the row", async () => {
+  const calls = serve({ cuff: [1, 3] });
   render(<App />);
 
-  await waitFor(() => row("Copper cuff"));
+  await waitFor(() => expect(chips("Copper cuff")).toEqual(["Fixing", "Ready to send"]));
   await userEvent.click(await pill());
-  await userEvent.click(screen.getByRole("menuitemradio", { name: "No status" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "No status" }));
 
   expect((await pill()).textContent).toBe("Set status");
   expect(chip("Copper cuff")).toBeNull();
-  await waitFor(() => expect(calls.map((call) => call.body)).toEqual([{ status: null }]));
+  await waitFor(() => expect(calls.map((call) => call.body)).toEqual([{ statuses: [] }]));
 });
 
 /** Opens the "Edit statuses" box from the pill's menu. */
@@ -207,7 +234,7 @@ test("staff add a status, and it shows in the menu at once", async () => {
   expect((within(box).getByLabelText("New status") as HTMLInputElement).value).toBe("");
   await userEvent.click(within(box).getByRole("button", { name: "Done" }));
   await userEvent.click(await pill());
-  expect(screen.getByRole("menuitemradio", { name: "Waiting on shop" })).toBeTruthy();
+  expect(screen.getByRole("menuitemcheckbox", { name: "Waiting on shop" })).toBeTruthy();
 });
 
 test("a name another status has is refused with the server's reason", async () => {
@@ -221,7 +248,7 @@ test("a name another status has is refused with the server's reason", async () =
 });
 
 test("renaming and recolouring a status changes every chip and the pill", async () => {
-  const calls = serve({ cuff: 2, hoops: 2 });
+  const calls = serve({ cuff: [2], hoops: [2] });
   render(<App />);
 
   const box = await editor();
@@ -240,8 +267,8 @@ test("renaming and recolouring a status changes every chip and the pill", async 
   ]);
 });
 
-test("removing a status takes it off the chats that had it", async () => {
-  const calls = serve({ cuff: 2, hoops: 1 });
+test("removing a status takes it off the chats that had it and keeps the rest", async () => {
+  const calls = serve({ cuff: [2], hoops: [1, 2] });
   render(<App />);
 
   const box = await editor();
@@ -249,7 +276,7 @@ test("removing a status takes it off the chats that had it", async () => {
   await userEvent.click(within(box).getByRole("button", { name: "Remove Fixed" }));
 
   await waitFor(() => expect(chip("Copper cuff")).toBeNull());
-  expect(chip("Silver hoops")!.textContent).toBe("Fixing");
+  expect(chips("Silver hoops")).toEqual(["Fixing"]);
   expect((await pill()).textContent).toBe("Set status");
   expect(within(box).queryByDisplayValue("Fixed")).toBeNull();
   expect(calls).toEqual([{ method: "DELETE", url: "/api/staff-statuses/2/", body: undefined }]);

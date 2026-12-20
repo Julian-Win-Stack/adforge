@@ -61,6 +61,7 @@ import { initialPictureActivity, updatePictureActivity } from "./pictureProgress
 import { RepliesProvider } from "./Passages";
 import {
   FixStatusPill,
+  NO_STATUSES,
   type StatusesChange,
   NotesButton,
   NotesPanel,
@@ -96,9 +97,9 @@ export function Chat({
   onCardChecked,
   onLimitChanged,
   staff = false,
-  fixStatus = null,
+  fixStatuses = NO_STATUSES,
   staffStatuses = [],
-  onFixStatusChanged,
+  onFixStatusesChanged,
   onStaffStatusesChanged,
   spot = null,
 }: {
@@ -134,10 +135,10 @@ export function Chat({
   /** A staff account: it sees the chat's private notes button and panel (#1749). */
   staff?: boolean;
   /** The id of staff's status on this chat, as the chat list holds it (#1749). */
-  fixStatus?: number | null;
+  fixStatuses?: number[];
   /** Every status staff can put on a chat. */
   staffStatuses?: StaffStatus[];
-  onFixStatusChanged?: (sessionId: string, status: number | null) => void;
+  onFixStatusesChanged?: (sessionId: string, picked: number[]) => void;
   onStaffStatusesChanged?: (change: StatusesChange) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -1018,9 +1019,9 @@ export function Chat({
         {notesShown && (
           <FixStatusPill
             sessionId={sessionId}
-            status={fixStatus}
+            picked={fixStatuses}
             statuses={staffStatuses}
-            onChange={(status) => onFixStatusChanged?.(sessionId, status)}
+            onChange={(picked) => onFixStatusesChanged?.(sessionId, picked)}
             onStatusesChanged={(change) => onStaffStatusesChanged?.(change)}
           />
         )}

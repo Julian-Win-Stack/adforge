@@ -420,13 +420,25 @@ button:disabled {
   font-size: var(--font-size-12);
 }
 
-/* Staff's fix status on a chat's row (#1749): the name shortens before it does. */
+/* Staff's statuses on a chat's row (#1749). With several, the chips shorten too, so the
+   chat's name always keeps room to be read. */
 .session-fix-status {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-inline-start: 8px;
   padding: 1px 8px;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-12);
+}
+
+.session-fix-status + .session-fix-status {
+  margin-inline-start: 4px;
+}
+
+.session-open:has(.session-fix-status) .session-name {
+  min-width: 72px;
 }
 
 .session-item:hover .session-open,
@@ -5338,6 +5350,19 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--tone-soft);
   color: var(--tone);
   font-weight: 600;
+}
+
+/* Several statuses on one chat: each name in its own colour inside the plain pill. */
+.chat-fix-status-name {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.chat-fix-status-name + .chat-fix-status-name::before {
+  content: "·";
+  margin-inline: 0 4px;
+  color: var(--text-3);
+  font-weight: 400;
 }
 
 .chat-fix-status + .chat-notes-button {

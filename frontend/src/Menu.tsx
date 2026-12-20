@@ -2,8 +2,9 @@ import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { StatusTone } from "./api";
 
-/** One choice in a menu. A `checked` one is a pick among several, as the folder a chat is
- * in; a `submenu` shows its own choices in the same menu, with a way back; the rest are
+/** One choice in a menu. A `radio` one is a pick among several, as the folder a chat is
+ * in; a `check` one is ticked on or off and leaves the menu open, so several can be ticked;
+ * a `submenu` shows its own choices in the same menu, with a way back; the rest are
  * plain actions. A `disabled` action shows but does nothing, as while it is already running. */
 export type MenuChoice =
   | {
@@ -16,6 +17,15 @@ export type MenuChoice =
     }
   | {
       kind: "radio";
+      label: string;
+      checked: boolean;
+      onPick: () => void;
+      icon?: ReactNode;
+      /** A coloured choice, as staff's statuses. */
+      tone?: StatusTone;
+    }
+  | {
+      kind: "check";
       label: string;
       checked: boolean;
       onPick: () => void;
@@ -180,24 +190,27 @@ export function Menu({
         const disabled = choice.kind === "item" && choice.disabled === true;
         const pick = () => {
           if (disabled) return;
-          onClose();
+          if (choice.kind !== "check") onClose();
           choice.onPick();
         };
+        const ticked = choice.kind === "radio" || choice.kind === "check" ? choice.checked : false;
         return (
           <button
             key={i}
             type="button"
             tabIndex={-1}
             className={`menu-item${choice.kind === "item" && choice.danger ? " danger" : ""}`}
-            data-tone={choice.kind === "radio" ? choice.tone : undefined}
+            data-tone={choice.kind === "radio" || choice.kind === "check" ? choice.tone : undefined}
             {...(choice.kind === "radio"
               ? { role: "menuitemradio", "aria-checked": choice.checked }
-              : { role: "menuitem", "aria-disabled": disabled || undefined })}
+              : choice.kind === "check"
+                ? { role: "menuitemcheckbox", "aria-checked": choice.checked }
+                : { role: "menuitem", "aria-disabled": disabled || undefined })}
             onClick={pick}
           >
             {choice.icon && <span className="menu-icon">{choice.icon}</span>}
             <span className="menu-label">{choice.label}</span>
-            {choice.kind === "radio" && choice.checked && (
+            {ticked && (
               <span className="menu-check" aria-hidden>
                 ✓
               </span>

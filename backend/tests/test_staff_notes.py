@@ -1,4 +1,5 @@
-"""Staff notes (#1749): one private text per chat, read and written by staff only."""
+"""Staff notes (#1749): one private text and any number of statuses per chat, read and written
+by staff only."""
 
 import importlib
 from datetime import timedelta
@@ -47,6 +48,12 @@ def chat(name: str = "Copper cuff", owner: User | None = None) -> Session:
     return Session.objects.create(name=name, owner=owner)
 
 
+def noted(session: Session, *statuses: str, text: str = "") -> StaffNote:
+    note = StaffNote.objects.create(session=session, text=text)
+    note.statuses.set([named(name) for name in statuses])
+    return note
+
+
 def test_staff_save_a_note_and_read_it_back() -> None:
     julian = staff()
     client = signed_in_client(julian)
@@ -54,7 +61,7 @@ def test_staff_save_a_note_and_read_it_back() -> None:
 
     empty = client.get(f"/api/sessions/{one.pk}/notes/")
     assert empty.status_code == 200
-    assert empty.json() == {"text": "", "status": None, "updated_at": None}
+    assert empty.json() == {"text": "", "statuses": [], "updated_at": None}
 
     saved = client.put(
         f"/api/sessions/{one.pk}/notes/", {"text": "Ad 2: clasp wrong."}, format="json"
@@ -125,7 +132,7 @@ def test_the_list_skips_blank_notes_and_puts_the_newest_first() -> None:
         "name": "Newer",
         "owner_email": "owner@shop.test",
         "text": "new fault",
-        "status": "",
+        "statuses": [],
         "updated_at": listed[0]["updated_at"],
     }
     assert listed[1]["owner_email"] is None
@@ -227,21 +234,22 @@ def test_an_account_that_is_not_staff_cannot_read_or_change_statuses() -> None:
     assert StaffStatus.objects.count() == 4
 
 
-def test_removing_a_status_leaves_its_chats_with_none_and_keeps_their_text() -> None:
+def test_removing_a_status_leaves_its_chats_their_text_and_other_statuses() -> None:
     one = chat()
-    StaffNote.objects.create(session=one, text="clasp", status=named("Fixed"))
+    noted(one, "Fixing", "Fixed", text="clasp")
 
     signed_in_client(staff()).delete(f"/api/staff-statuses/{named('Fixed').pk}/")
 
     note = StaffNote.objects.get(session=one)
-    assert (note.text, note.status) == ("clasp", None)
+    assert (note.text, [one.name for one in note.ordered_statuses()]) == ("clasp", ["Fixing"])
 
 
-def test_staff_see_each_chats_status_in_the_list_and_an_owner_sees_no_key() -> None:
+def test_staff_see_each_chats_statuses_in_the_list_and_an_owner_sees_no_key() -> None:
     owner = shop_owner()
     fixing, plain, sent = chat("Fixing", owner), chat("Plain", owner), chat("Sent", owner)
-    StaffNote.objects.create(session=fixing, text="clasp", status=named("Fixing"))
-    StaffNote.objects.create(session=sent, status=named("Already sent"))
+    noted(fixing, "Fixing", text="clasp")
+    # Given out of the menu's order: the list still follows the menu.
+    noted(sent, "Already sent", "Ready to send")
     ProducedItem.objects.create(
         job=Job.objects.create(
             session=sent, product=Product.objects.create(product_url="https://s.test/p")
@@ -252,10 +260,10 @@ def test_staff_see_each_chats_status_in_the_list_and_an_owner_sees_no_key() -> N
 
     listed = signed_in_client(staff()).get("/api/sessions/").json()
 
-    assert {row["name"]: row["staff_status"] for row in listed} == {
-        "Fixing": named("Fixing").pk,
-        "Plain": None,
-        "Sent": named("Already sent").pk,
+    assert {row["name"]: row["staff_statuses"] for row in listed} == {
+        "Fixing": [named("Fixing").pk],
+        "Plain": [],
+        "Sent": [named("Ready to send").pk, named("Already sent").pk],
     }
     # How many ads staff can copy share links of from the row (#1755).
     assert {row["name"]: row["copyable_ads"] for row in listed} == {
@@ -265,7 +273,7 @@ def test_staff_see_each_chats_status_in_the_list_and_an_owner_sees_no_key() -> N
     }
     assert "clasp" not in str(listed)
     for row in signed_in_client(owner).get("/api/sessions/").json():
-        assert "staff_status" not in row
+        assert "staff_statuses" not in row
         assert "copyable_ads" not in row
     assert StaffNote.objects.filter(session=plain).count() == 0
 
@@ -274,59 +282,59 @@ def test_the_list_asks_for_notes_in_the_same_query() -> None:
     owner = shop_owner()
     julian = signed_in_client(staff())
     for number in range(3):
-        StaffNote.objects.create(session=chat(f"Chat {number}", owner), status=named("Fixing"))
+        noted(chat(f"Chat {number}", owner), "Fixing")
     with CaptureQueriesContext(connection) as three:
         julian.get("/api/sessions/")
     for number in range(3):
-        StaffNote.objects.create(session=chat(f"More {number}", owner), status=named("Fixed"))
+        noted(chat(f"More {number}", owner), "Fixed", "Ready to send")
     with CaptureQueriesContext(connection) as six:
         julian.get("/api/sessions/")
 
     assert len(six) == len(three)
 
 
-def test_a_status_alone_keeps_the_text_and_text_alone_keeps_the_status() -> None:
+def test_statuses_alone_keep_the_text_and_text_alone_keeps_the_statuses() -> None:
     one = chat()
-    fixing = named("Fixing").pk
+    both = [named("Fixing").pk, named("Ready to send").pk]
     client = signed_in_client(staff())
     url = f"/api/sessions/{one.pk}/notes/"
     client.put(url, {"text": "clasp wrong"}, format="json")
 
-    answer = client.put(url, {"status": fixing}, format="json").json()
-    assert (answer["text"], answer["status"]) == ("clasp wrong", fixing)
+    answer = client.put(url, {"statuses": both}, format="json").json()
+    assert (answer["text"], answer["statuses"]) == ("clasp wrong", both)
 
     answer = client.put(url, {"text": "clasp fixed"}, format="json").json()
-    assert (answer["text"], answer["status"]) == ("clasp fixed", fixing)
-    assert client.get(url).json()["status"] == fixing
+    assert (answer["text"], answer["statuses"]) == ("clasp fixed", both)
+    assert client.get(url).json()["statuses"] == both
 
 
 def test_a_status_that_does_not_exist_is_refused() -> None:
     one = chat()
 
     answer = signed_in_client(staff()).put(
-        f"/api/sessions/{one.pk}/notes/", {"status": 999_999}, format="json"
+        f"/api/sessions/{one.pk}/notes/", {"statuses": [999_999]}, format="json"
     )
 
     assert answer.status_code == 400
     assert not StaffNote.objects.exists()
 
 
-def test_the_notes_list_names_a_chats_status() -> None:
-    StaffNote.objects.create(session=chat("Only status"), status=named("Ready to send"))
+def test_the_notes_list_names_a_chats_statuses() -> None:
+    noted(chat("Only status"), "Already sent", "Fixing")
 
     listed = signed_in_client(staff()).get("/api/notes/").json()
 
-    assert [(row["name"], row["text"], row["status"]) for row in listed] == [
-        ("Only status", "", "Ready to send")
+    assert [(row["name"], row["text"], row["statuses"]) for row in listed] == [
+        ("Only status", "", ["Fixing", "Already sent"])
     ]
 
 
-def test_no_status_clears_it() -> None:
+def test_an_empty_list_clears_the_statuses() -> None:
     one = chat()
-    StaffNote.objects.create(session=one, text="clasp", status=named("Fixed"))
+    noted(one, "Fixing", "Fixed", text="clasp")
     client = signed_in_client(staff())
 
-    answer = client.put(f"/api/sessions/{one.pk}/notes/", {"status": None}, format="json").json()
+    answer = client.put(f"/api/sessions/{one.pk}/notes/", {"statuses": []}, format="json").json()
 
-    assert (answer["text"], answer["status"]) == ("clasp", None)
-    assert client.get("/api/sessions/").json()[0]["staff_status"] is None
+    assert (answer["text"], answer["statuses"]) == ("clasp", [])
+    assert client.get("/api/sessions/").json()[0]["staff_statuses"] == []
