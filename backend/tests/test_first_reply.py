@@ -169,7 +169,9 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
     ]
     mark(firecrawl, marks)
     queued: list[int] = []
-    monkeypatch.setattr(tasks.run_page_customer_photos, "delay", queued.append)
+    monkeypatch.setattr(
+        tasks.run_page_customer_photos, "apply_async", lambda *, args, retry: queued.extend(args)
+    )
 
     def hold_marked() -> None:
         marked_started.set()

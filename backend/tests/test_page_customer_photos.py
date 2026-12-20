@@ -1,12 +1,15 @@
 """The page's customer photos are read once in background work owned by the ad."""
 
+import io
 from typing import Any
 
 import pytest
 from django.db import connection, transaction
 from django.utils import timezone
+from PIL import Image
 from pytest_django import Settings
 
+from adforge import file_store
 from agents import page_customer_photos, page_video_watch, tasks
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
@@ -15,7 +18,6 @@ from jobs import library_items, notices, page
 from jobs.library import CustomerPhoto, library_of
 from jobs.models import Job, PageCustomerPhotoRun, Product
 
-from .conftest import photo
 from .library_photos import label, page_photo
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -28,6 +30,12 @@ THIRD = "https://shop.example/third-review.png"
 STATUS = PageCustomerPhotoRun.Status
 
 
+def _image(colour: str) -> bytes:
+    image = io.BytesIO()
+    Image.new("RGB", (500, 400), colour).save(image, "PNG")
+    return image.getvalue()
+
+
 @pytest.fixture
 def read_job() -> Job:
     return Job.objects.create(
@@ -38,7 +46,9 @@ def read_job() -> Job:
 @pytest.fixture
 def queued(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
-    monkeypatch.setattr(tasks.run_page_customer_photos, "delay", calls.append)
+    monkeypatch.setattr(
+        tasks.run_page_customer_photos, "apply_async", lambda *, args, retry: calls.extend(args)
+    )
     return calls
 
 
@@ -53,9 +63,9 @@ def test_the_background_run_downloads_three_photos_and_keeps_two(
         page_photo(job, label("side", side, "green", f"The mug from the {side}."))
     shop_files = list(job.product.photos.order_by("position").values_list("file", flat=True))
     files = {
-        REVIEW_FULL: photo(201, 465, 400),
-        SHOP_REVIEW: photo(202, 465, 400),
-        THIRD: photo(203, 465, 400),
+        REVIEW_FULL: _image("orange"),
+        SHOP_REVIEW: _image("green"),
+        THIRD: _image("yellow"),
     }
     downloaded: list[str] = []
 
@@ -70,7 +80,7 @@ def test_the_background_run_downloads_three_photos_and_keeps_two(
         assert not connection.in_atomic_block
         assert "Mug" in request.instructions
         assert [image.key for image in request.images[1:]] == shop_files[:3]
-        image = request.images[0].data
+        image = file_store.read(request.images[0].key)
         return {
             "same_product": "no" if image == files[THIRD] else "yes",
             "box": [0, 0, 100, 100],
@@ -144,7 +154,7 @@ def test_a_restart_resumes_a_running_read_without_paying_for_the_same_look_twice
         raise WorkerStopped
 
     page_photo(read_job, label("side", "front", "green", "The mug."))
-    data = photo(204, 465, 400)
+    data = _image("orange")
     monkeypatch.setattr(
         page, "download", lambda url, **_: page.Download(url, data, "image/png", None)
     )
@@ -222,6 +232,45 @@ def test_a_run_failure_is_recorded_and_planning_continues(
     monkeypatch.setattr(page_customer_photos, "sleep", sleeps.append)
     page_customer_photos.wait_for_run(read_job)
     assert not sleeps
+
+
+def test_the_run_caps_downloads_and_records_unreadable_files(
+    read_job: Job, queued: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    links = [f"https://shop.example/review-{number}.png" for number in range(31)]
+
+    def unreadable(url: str, **_: object) -> page.Download:
+        checked.append(url)
+        raise page.PageUnreadable("file over the photo size limit")
+
+    checked: list[str] = []
+    page_photo(read_job, label("side", "front", "green", "The mug."))
+    monkeypatch.setattr(page, "download", unreadable)
+    page_customer_photos.prepare(read_job, links, product_name="Mug")
+    (run_id,) = queued
+    tasks.run_page_customer_photos(run_id)
+    assert checked == links[:30]
+    assert PageCustomerPhotoRun.objects.get().status == STATUS.DONE
+    read_job.refresh_from_db()
+    kinds = [row["kind"] for row in notices.warnings_for_ad(read_job)]
+    assert kinds.count(notices.CUSTOMER_PHOTOS_OVER_LIMIT.name) == 1
+    assert kinds.count(notices.CUSTOMER_PHOTO_UNREADABLE.name) == 30
+
+
+def test_a_queue_failure_keeps_the_run_queued_with_a_notice(
+    read_job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(**_: object) -> None:
+        raise OSError("broker unavailable")
+
+    monkeypatch.setattr(tasks.run_page_customer_photos, "apply_async", unavailable)
+    page_customer_photos.prepare(read_job, [REVIEW], product_name="Mug")
+    assert PageCustomerPhotoRun.objects.get().status == STATUS.QUEUED
+    read_job.refresh_from_db()
+    assert any(
+        warning["kind"] == notices.CUSTOMER_PHOTOS_NOT_QUEUED.name
+        for warning in notices.warnings_for_ad(read_job)
+    )
 
 
 def test_planning_waits_for_pending_customer_photos_up_to_the_limit(

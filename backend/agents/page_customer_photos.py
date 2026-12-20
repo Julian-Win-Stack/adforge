@@ -65,7 +65,7 @@ def _submit(photo_run: PageCustomerPhotoRun) -> None:
     from .tasks import run_page_customer_photos
 
     try:
-        run_page_customer_photos.delay(photo_run.pk)
+        run_page_customer_photos.apply_async(args=(photo_run.pk,), retry=False)
     except Exception as error:
         logger.exception("Couldn't queue customer photo run %s", photo_run.pk)
         notices.post_notice(
@@ -114,7 +114,16 @@ def _read(
             "were considered.",
             Message.Level.INFO,
         )
-    files = _download(job, photo_run.urls[:limit]) if shop_files else []
+    if not shop_files:
+        notices.post_notice(
+            job,
+            notices.CUSTOMER_PHOTO_SCREEN_DROPS,
+            f"The {len(photo_run.urls)} customer photos were left out because there were no "
+            "shop photos for comparison.",
+            Message.Level.INFO,
+        )
+        return 0, 0, 0
+    files = _download(job, photo_run.urls[:limit])
     if not owned.exists():
         return 0, 0, 0
     result = customer_photo_screen.screen(job, photo_run.product_name, shop_files, files)
