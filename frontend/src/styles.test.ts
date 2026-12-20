@@ -497,3 +497,15 @@ test("the Mark a fix video fills the free height only at phone width", () => {
   expect(mediaSetting(".mark-fix-list", "height")).toEqual(["(max-width: 720px)"]);
   expect(mediaSetting(".mark-fix-empty", "height")).toEqual(["(max-width: 720px)"]);
 });
+
+test("the Activity panel may shrink below its tables' width, so the Links tables scroll inside it", () => {
+  // The panel sits in the centring grid of .dialog-backdrop; without this its smallest
+  // width is the widest table's, and the Links tab runs off the right of the screen.
+  const found: string[] = [];
+  parse(readFileSync(resolve("src/styles.css"), "utf8")).walkRules(".activity-dialog", (rule) => {
+    rule.walkDecls("min-width", (decl) => {
+      found.push(decl.value);
+    });
+  });
+  expect(found).toEqual(["0"]);
+});
