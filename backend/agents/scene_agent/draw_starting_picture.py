@@ -509,6 +509,7 @@ def keep_picture(
     packaging_left_out: str = "",
     shop_person_kept: str = "",
     product_redraw: dict[str, Any] | None = None,
+    chosen_shop_photo: int | None = None,
 ) -> ProducedItem:
     """Keep this run's next starting picture and the evidence it was made from, and the
     record of its product redraw (agents/scene_agent/product_redraw.py) when one was tried."""
@@ -521,6 +522,10 @@ def keep_picture(
             .exists()
         ):
             raise Refused("This draw no longer holds the scene's work.")
+        if chosen_shop_photo is not None:
+            scene.plan_photo_this_way = scene.planned_product_photo
+            scene.photo_this_way = str(chosen_shop_photo)
+            scene.save(update_fields=["photo_this_way", "plan_photo_this_way"])
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).aggregate(
                 last=Max("version")
