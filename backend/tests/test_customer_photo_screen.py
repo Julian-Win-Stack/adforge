@@ -180,7 +180,7 @@ def test_largest_visible_product_wins_each_group_and_page_order_breaks_ties(
 ) -> None:
     job, shop = product_photos
     customer = [_customer(number) for number in range(6)]
-    answers = [
+    answers: list[dict[str, Any]] = [
         {},  # Smaller light gray.
         {"colour": "light gray", "box": [0, 0, 80, 80]},
         {"colour": "LIGHTGRAY", "box": [0, 0, 80, 80]},  # Ties with the preceding photo.
