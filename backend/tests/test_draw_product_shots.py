@@ -11,6 +11,7 @@ import pytest
 from django.db.models import F
 from django.utils import timezone
 from PIL import Image
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -821,10 +822,11 @@ def test_the_producers_conversation_holds_only_its_own_call(
 @pytest.mark.usefixtures("six_scenes")
 @pytest.mark.parametrize("method", ["crop", "extend", "draw_around", "real_product_in_scene"])
 def test_a_customer_photo_can_start_a_draw_but_cannot_be_kept_or_pasted(
-    method: str, api: APIClient, session_id: str
+    method: str, api: APIClient, session_id: str, settings: Settings
 ) -> None:
     job = Job.objects.get()
     photo = customer_photo(job)
+    settings.CUSTOMER_PHOTOS = False
     arguments: dict[str, Any] = {"scene": 1, "library_item": photo.number, "method": method}
     if method == "real_product_in_scene":
         arguments.update(method="crop", real_product_in_scene=True)
@@ -864,13 +866,17 @@ def test_a_plan_accepts_a_customer_photo_only_as_a_drawing_source() -> None:
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_a_customer_photo_of_another_option_is_left_out(steps: HeldSteps) -> None:
+@pytest.mark.parametrize("off", [False, True], ids=["another-option", "feature-off"])
+def test_an_unavailable_customer_photo_is_left_out(
+    steps: HeldSteps, off: bool, settings: Settings
+) -> None:
     job = Job.objects.get()
     job.product.product_options = ["Green", "Blue"]
     job.product.save(update_fields=["product_options"])
     job.product_option = "Green"
     job.save(update_fields=["product_option"])
-    photo = customer_photo(job, option="Blue")
+    photo = customer_photo(job, option="Green" if off else "Blue")
+    settings.CUSTOMER_PHOTOS = not off
 
     answer = start_shots(shots(shots=[shot(1, photo_this_way=photo.number)])[1])
 

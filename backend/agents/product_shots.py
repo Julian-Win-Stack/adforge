@@ -783,7 +783,9 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 product_flags.refuse_another_drawing(call, scene, flags)
                 start = self.replacement_photo
                 if start is None:
-                    start, _ = _starting_photo(scene, self.photo_this_way)
+                    start, _ = _starting_photo(
+                        scene, self.photo_this_way, include_retained=bool(self.source_file)
+                    )
                 _one_photo_rows(scene, self, start)
             one_agent_scenes.start_making_step(
                 call,
@@ -896,8 +898,11 @@ def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None, str]:
     )
 
 
-def _originals(job: Job) -> dict[int, LibraryEntry]:
-    return {photo.number: photo for photo in library_items.drawing_photos(job)}
+def _originals(job: Job, *, include_retained: bool = False) -> dict[int, LibraryEntry]:
+    return {
+        photo.number: photo
+        for photo in library_items.drawing_photos(job, include_retained=include_retained)
+    }
 
 
 def _resolve_one_photo(
@@ -985,10 +990,11 @@ def _starting_photo(
     clean: bool = False,
     repair_reference: bool = False,
     saved_cleanup_only: bool = False,
+    include_retained: bool = False,
 ) -> tuple[SelectedPhoto | None, str]:
     if number is None:
         return None, ""
-    photo = _originals(scene.job).get(number)
+    photo = _originals(scene.job, include_retained=include_retained).get(number)
     customer = _customer_photo(photo)
     if (
         repair_reference
@@ -1186,9 +1192,10 @@ def _draw_one_photo(
         if selected is None:
             number = tool.photo_this_way
             if number is None:
-                originals = _originals(scene.job)
+                originals = _originals(scene.job, include_retained=True)
                 number = _resolve_one_photo(scene, None, tool.around_photo, originals, [])
-            selected, reason = _starting_photo(scene, number, clean=True)
+            # The tool chose this reference when the paid scene step was admitted.
+            selected, reason = _starting_photo(scene, number, clean=True, include_retained=True)
             if selected is None:
                 raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
         source = selected

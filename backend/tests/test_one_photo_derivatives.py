@@ -129,7 +129,7 @@ def edit_start(start: ProducedItem) -> ProducedItem:
     ids=["one-photo", "with-colour-photo", "customer-photo"],
 )
 def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
-    steps: HeldSteps, fake_model: FakeModel, colour: bool, customer: bool
+    steps: HeldSteps, fake_model: FakeModel, colour: bool, customer: bool, settings: Settings
 ) -> None:
     job = Job.objects.get()
     other_side = add_to_library(
@@ -141,6 +141,8 @@ def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
     chosen = customer_photo(job) if customer else entry(job.product.library.get(number=1))
     start = recorded_start(job, colour=colour, photo=chosen)
     assert (start.sent or {})["photos"][0].get("customer_photo", False) is customer
+    if customer:
+        settings.CUSTOMER_PHOTOS = False
     photo = chosen.file
     extra = LibraryItem.objects.get(number=2).file
     edited = picture(1152, 2048, (20, 40, 60))

@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import assert_never
 
+from django.conf import settings
 from django.db import transaction
 from pydantic import ValidationError
 
@@ -402,12 +403,15 @@ def originals(job: Job) -> list[LibraryEntry]:
     return originals_in(job, library_of(job))
 
 
-def drawing_photos(job: Job, *, option: str | None = None) -> list[LibraryEntry]:
-    """The ad's original picks plus customer photos usable for its product option."""
+def drawing_photos(
+    job: Job, *, option: str | None = None, include_retained: bool = False
+) -> list[LibraryEntry]:
+    """Originals for a draw. Read retained references when validating previously accepted work."""
+    include_customer = include_retained or getattr(settings, "CUSTOMER_PHOTOS", True)
     return [
         item
         for item in product_options.usable(
-            job, library_of(job, include_customer_photos=True), option=option
+            job, library_of(job, include_customer_photos=include_customer), option=option
         )
         if not isinstance(item.source, Version)
     ]

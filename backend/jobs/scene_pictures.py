@@ -96,7 +96,7 @@ def mismatch(picture: ProducedItem, scene: Scene) -> str:
 
         if drawn_from not in place_inputs_now(scene):
             return "the place picture it was drawn from changed"
-    entries = library_items.drawing_photos(scene.job)
+    entries = library_items.drawing_photos(scene.job, include_retained=True)
     originals = {item.number: item.file for item in entries}
     page_photos = {
         (customer, position): file
