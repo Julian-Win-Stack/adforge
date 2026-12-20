@@ -1100,6 +1100,7 @@ def call_model[Out: BaseModel](
     handoff: Handoff,
     output: type[Out],
     images: Sequence[Image] = (),
+    full_size_images: bool = False,
     pay_once: bool | Literal["tool"] = False,
     images_may_move: bool = False,
     single_attempt: bool = False,
@@ -1108,7 +1109,8 @@ def call_model[Out: BaseModel](
 ) -> Out:
     """Ask a model for `output`. `images` are pictures shown alongside the handoff, read
     here from the file store so the record of which were shown can't disagree with what
-    was sent. With `pay_once`, what the job's model already answered for this same handoff
+    was sent. Set `full_size_images` for pictures whose fine print needs their stored
+    resolution. With `pay_once`, what the job's model already answered for this same handoff
     and images is handed back, and nothing is paid. With `images_may_move` too, the same
     handoff is enough: for pictures stored again under new keys, as a page's photos are when
     it is read again, and named in the handoff by where they came from. Use `"tool"` to
@@ -1125,7 +1127,7 @@ def call_model[Out: BaseModel](
         instructions=instructions,
         handoff=handoff,
         output=output,
-        images=tuple(_load(image) for image in images),
+        images=tuple(_load(image, full_size=full_size_images) for image in images),
     )
     tool = _running_tool.get() if pay_once == "tool" else None
     if tool is not None or (pay_once is True and job is not None):
@@ -2746,9 +2748,13 @@ def check_readable(image: Image) -> None:
     _load(image)
 
 
-def _load(image: Image) -> LoadedImage:
-    """Read an image, shrunk to fit what the model looks at. The stored file is unchanged."""
-    return shrunk_image(image, file_store.read(image.key))
+def _load(image: Image, *, full_size: bool = False) -> LoadedImage:
+    """Read an image, normally shrunk to fit the model. The stored file is unchanged."""
+    content = file_store.read(image.key)
+    if not full_size:
+        return shrunk_image(image, content)
+    media_type, data = _shrink(image, content, max_side=None)
+    return LoadedImage(label=image.label, key=image.key, media_type=media_type, data=data)
 
 
 def load_for_claude(image: Image) -> LoadedImage:
@@ -2863,8 +2869,10 @@ def shrunk_image(image: Image, content: bytes) -> LoadedImage:
     return LoadedImage(label=image.label, key=image.key, media_type=media_type, data=data)
 
 
-def _shrink(image: Image, content: bytes) -> tuple[str, bytes]:
-    """`content`'s media type, and its bytes shrunk to fit what the model looks at."""
+def _shrink(
+    image: Image, content: bytes, *, max_side: int | None = MAX_IMAGE_SIDE
+) -> tuple[str, bytes]:
+    """`content`'s media type and upright bytes, optionally shrunk to fit the model."""
     try:
         with PIL.Image.open(io.BytesIO(content)) as picture:
             # Judged by what the file holds, not by its name.
@@ -2875,7 +2883,10 @@ def _shrink(image: Image, content: bytes) -> tuple[str, bytes]:
                     f"{image.label} ({image.key}) is {media_type or 'an unknown format'}, "
                     "which models can't read"
                 )
-            picture.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+            if max_side is not None:
+                picture.thumbnail((max_side, max_side))
+            elif picture.getexif().get(PIL.ExifTags.Base.Orientation, 1) == 1:
+                return media_type, content
             # The copy drops the note a phone leaves saying which way is up, so turn it first.
             upright = PIL.ImageOps.exif_transpose(picture)
             shrunk = io.BytesIO()

@@ -31,6 +31,8 @@ FIRST_REPLY_LOCK = 15
 CLAUDE_FILE_LOCK = 16
 # A product's look line (jobs.product_look): written once, by one writer at a time.
 PRODUCT_LOOK_LOCK = 17
+# The shared size read runs after the look line is ready, one per product at a time.
+PRODUCT_SIZE_LOCK = 35
 # A tiny product's enlarged guides (jobs.product_guides): made once per product's photos.
 PRODUCT_GUIDES_LOCK = 19
 # A saved GPT compaction is rebuilt on the other service at most once at a time.
