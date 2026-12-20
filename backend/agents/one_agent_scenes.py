@@ -467,7 +467,7 @@ DRAWN_BECAUSE_BOX = (
 # written is read by no code (Julian, Dec 14 2026: told, not forced).
 ONE_STEP_BOX = (
     "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
-    'the product from one real shop photo. Write "no product" when this picture does not show '
+    'the product from one real photo. Write "no product" when this picture does not show '
     "the product. Any reason is taken as written."
 )
 ONE_STEP_BLANK = (
@@ -477,7 +477,7 @@ ONE_STEP_BLANK = (
 
 
 AROUND_TOOL_FACT = (
-    "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
+    "When a scene's plan names in photo_this_way a shop photo that shows the whole product, "
     "code keeps that picture and draws the scene around it. To draw the shot new instead, "
     "change the scene's plan first (edit_scene)."
 )

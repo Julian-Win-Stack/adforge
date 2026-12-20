@@ -20,7 +20,7 @@ from . import (
     product_options,
     scene_references,
 )
-from .library import LibraryEntry, library_of
+from .library import CustomerPhoto, LibraryEntry, library_of
 from .models import Job, Scene
 from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT
 
@@ -62,6 +62,10 @@ KEEP_SHOT = (
     "and draws the scene around it when you draw this scene, so write the shot as a "
     "wider view of that picture's own moment. To draw this shot new instead, change "
     "the scene's plan first."
+)
+CUSTOMER_SHOT = (
+    "customer's photo {number} shows the product this way: drawing this scene draws a new "
+    "picture from it, with the ad's own person and place. Nothing of the photo itself is shown."
 )
 CUT_SHOT = (
     "real picture {number} shows the product this way but {why}, so code does not draw around "
@@ -276,7 +280,7 @@ def before_pictures(job: Job, scenes: Iterable[Scene]) -> str:
     )
     if not shown:
         return ""
-    library = {item.number: item for item in library_items.originals(job)}
+    library = {item.number: item for item in library_items.drawing_photos(job)}
     lines = [BEFORE_PICTURES]
     guesses = False
     for scene in shown:
@@ -293,6 +297,10 @@ def _shot_line(scene: Scene, library: dict[int, LibraryEntry]) -> tuple[str, boo
         return EXACT_SHOT.format(number=number), False
     if (number := photo_number(scene.planned_product_photo)) is not None:
         item = library.get(number)
+        if item is not None and isinstance(item.source, CustomerPhoto):
+            if why := picture_reference_why(scene, item):
+                return _unavailable_plan_line(number, why), False
+            return CUSTOMER_SHOT.format(number=number), False
         why = not_kept_why(scene, item)
         if why:
             return _unavailable_plan_line(number, why), False

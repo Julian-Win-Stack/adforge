@@ -90,7 +90,7 @@ class SideReview:
             for number, scene in scenes
             if (choice := _drawn_from(scene)) is not None
             and (photo := photos.get(choice)) is not None
-            and library_items.is_original_shop_photo(photo.model_copy(update={"words": None}))
+            and library_items.is_drawing_photo(photo)
             and _needs_question(job, number, scene, photo, current=current, previous=previous)
         ]
         needs_vision: list[_Question] = []

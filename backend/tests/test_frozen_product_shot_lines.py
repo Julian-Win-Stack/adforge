@@ -59,10 +59,10 @@ def test_the_picture_lines_read_as_approved() -> None:
 def test_what_the_producer_is_told_reads_as_approved() -> None:
     assert product_shots.TOLD == (
         "Draw an ad's product shots, the shots whose starting picture shows the product, in one "
-        "call. Code draws each shot alone at full size from ONE real shop photo, named in "
+        "call. Code draws each shot alone at full size from ONE real photo, named in "
         "photo_this_way, plus the cast pictures and your words; no other product photo is sent. "
         "The picture model copies the product from the one photo it is given and mixes photos "
-        "when given several, so every product shot it draws is drawn from ONE real shop photo, "
+        "when given several, so every product shot it draws is drawn from ONE real photo, "
         "and only that product photo is sent. It can change the person, the pose, the place and "
         "the distance, but it draws only what that photo shows of the product: a side the photo "
         "does not show gets made up. A graphic with printed words gets its words copied. "
@@ -72,7 +72,8 @@ def test_what_the_producer_is_told_reads_as_approved() -> None:
         "the camera will see, with the product largest and sharpest. "
         "When no photo shows that side, turning the camera or changing the action to a side "
         "a photo "
-        "shows keeps the product right. When the plan's photo can be kept as it is, code draws the "
+        "shows keeps the product right. When the plan's shop photo can be kept as it is, code "
+        "draws the "
         "scene around it instead. People, clothes, room and light stay matched from shot to shot "
         "through people_place_light, written once for all the shots, and the cast pictures. Each "
         "full-size picture is checked against its one photo and arrives like a drawn "
@@ -87,7 +88,7 @@ def test_what_the_producer_is_told_reads_as_approved() -> None:
         "Write where the product is, how it is held or worn and how big it is in the frame, and "
         "leave what it looks like to the photo: a look written in words gives the picture model a "
         "second description to choose from. "
-        "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
+        "When a scene's plan names in photo_this_way a shop photo that shows the whole product, "
         "code keeps that picture and draws the scene around it. If it shows the shop's own person "
         "and this ad has its own cast, code draws from that photo with the ad's person instead, "
         "unless the photo is the one a cast member was made from. To draw a keepable shot new "
@@ -148,16 +149,18 @@ def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
     assert box.is_required()
     assert box.description == product_shots.START_PHOTO_BOX
     assert product_shots.START_PHOTO_BOX == (
-        "The library number of the ONE shop photo this shot is drawn from: the photo that shows "
-        "the product from the side the shot's camera sees, whatever the person in it is doing, "
-        "with the product's own shape as the shot needs it (bent, folded or opened only when "
-        "the shot shows it so), the one that shows the most of what the camera will see, with "
-        "the product largest and sharpest. Null takes the photo the plan names for the scene."
+        "The library number of the ONE real photo this shot is drawn from, a shop photo or a "
+        "customer's photo. Choose the photo that shows the product from the side the shot's "
+        "camera sees, whatever the person in it is doing, with the product's own shape as the "
+        "shot needs it (bent, folded or opened only when the shot shows it so), the one that "
+        "shows the most of what the camera will see, with the product largest and sharpest. "
+        "Null takes the photo the plan names for the scene."
     )
     redo = product_shots.Redo.model_fields["photo_this_way"]
     assert redo.default is None
     assert redo.description == (
-        "Leave null to draw again from the shot's photo. A library number here replaces it: "
+        "Leave null to draw again from the shot's photo. A library number here replaces it with "
+        "a shop photo or a customer's photo: "
         "the photo that shows the product from the side the shot's camera sees, the one that "
         "shows the most of what the camera will see."
     )

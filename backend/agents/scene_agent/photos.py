@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from chat.models import Message
-from jobs import as_the_product, notices, owner_parts
-from jobs.models import ProducedItem
+from jobs import as_the_product, library_items, notices, owner_parts
+from jobs.models import ProducedItem, Scene
 
 # The picture model takes 16 pictures at most: the picture being edited, then the photos.
 MOST_EDIT_PHOTOS = 15
 REPLACEMENT_PHOTO = "replacement_photo"
 ONE_PHOTO_LINE = "Image 1: the shop's real photo of the product."
+CUSTOMER_PHOTO_LINE = "Image 1: a customer's photo of the product."
 COLOUR_PHOTO_LINE = (
     "The same product in the ad's colour, {colour}. Take only its colour from this photo."
 )
@@ -33,6 +34,7 @@ class SelectedPhoto(BaseModel):
     side: str | None = Field(default=None, exclude_if=lambda value: value is None)
     shows: str | None = Field(default=None, exclude_if=lambda value: value is None)
     whole_shop_model: bool = Field(default=False, exclude_if=lambda value: not value)
+    customer_photo: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @field_validator("library_number", mode="before")
     @classmethod
@@ -80,7 +82,8 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
                     (
                         photo
                         for photo in photos
-                        if photo.library_number == source_number and photo.line == ONE_PHOTO_LINE
+                        if photo.library_number == source_number
+                        and (photo.customer_photo or photo.line == ONE_PHOTO_LINE)
                     ),
                     None,
                 )
@@ -109,6 +112,25 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
             current, saved, seen, "made_from", "redrawn_from", "edited_from"
         )
     return ShotPhoto(replacement, None, replaced=True) if replacement is not None else None
+
+
+def record_customer_source(scene: Scene, source: SelectedPhoto) -> None:
+    """Record a one-photo draw from a customer reference and its available shop alternative."""
+    if not source.customer_photo:
+        return
+    same_side = source.side not in (None, "", "none") and any(
+        item.side == source.side and library_items.is_original_shop_photo(item)
+        for item in library_items.originals(scene.job)
+    )
+    notices.post_notice(
+        scene.job,
+        notices.CUSTOMER_PHOTO_DRAWN_FROM,
+        f"Scene {scene.number} drew from customer photo {source.library_number}. "
+        "A shop photo with the same side and a usable option exists: "
+        f"{'yes' if same_side else 'no'}.",
+        Message.Level.INFO,
+        scene=scene.number,
+    )
 
 
 def _positive_id(raw: object) -> int | None:

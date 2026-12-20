@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import assert_never
 
+from django.conf import settings
 from django.db import transaction
 from pydantic import ValidationError
 
@@ -381,6 +382,13 @@ def is_original_shop_photo(item: LibraryEntry) -> bool:
     )
 
 
+def is_drawing_photo(item: LibraryEntry) -> bool:
+    """Whether an item can supply the product for a named one-photo drawing."""
+    return isinstance(item.source, CustomerPhoto) or is_original_shop_photo(
+        item.model_copy(update={"words": None})
+    )
+
+
 def needs_product_only(item: LibraryEntry) -> bool:
     """Whether `item` gets a product-only version, decided from its fields: a look photo
     (kind side or state) that isn't the product alone, or any line-up. This applies to page
@@ -396,6 +404,20 @@ def originals(job: Job) -> list[LibraryEntry]:
     each to the item that goes. Only the items usable for the product option the shop owner
     chose (jobs.product_options)."""
     return originals_in(job, library_of(job))
+
+
+def drawing_photos(
+    job: Job, *, option: str | None = None, include_retained: bool = False
+) -> list[LibraryEntry]:
+    """Originals for a draw. Read retained references when validating previously accepted work."""
+    include_customer = include_retained or getattr(settings, "CUSTOMER_PHOTOS", True)
+    return [
+        item
+        for item in product_options.usable(
+            job, library_of(job, include_customer_photos=include_customer), option=option
+        )
+        if not isinstance(item.source, Version)
+    ]
 
 
 def originals_in(

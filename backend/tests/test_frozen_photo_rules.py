@@ -144,16 +144,16 @@ def test_the_plan_box_explains_which_real_picture_to_start_from() -> None:
     from jobs.plan_form import PHOTO_THIS_WAY_BOX
 
     assert PHOTO_THIS_WAY_BOX == (
-        "For a shot that shows the product: the library number of the ONE real shop photo "
-        "this shot is drawn from. The picture model draws only what that photo shows of "
-        "the product, so pick the photo that shows the product from the side the shot's "
-        "camera sees, whatever the person in it is doing, with the product's own shape as "
-        "the shot needs it (bent, folded or opened only when the shot shows it so): the one "
-        "that shows the most of what the camera will see, with the product largest and "
-        "sharpest. When no photo shows that side, turn the camera or change the action to a "
-        "side a photo shows. With use_shop_photo's method draw_around the photo itself stays "
-        'in the frame and only the scene around it is drawn. "none" only when no photo '
-        "shows the product at all. Null for a shot that does not show the product."
+        "For a shot that shows the product: the library number of the ONE real photo this shot "
+        "is drawn from, a shop photo or a customer's photo. The picture model draws only what "
+        "that photo shows of the product, so pick the photo that shows the product from the "
+        "side the shot's camera sees, whatever the person in it is doing, with the product's "
+        "own shape as the shot needs it (bent, folded or opened only when the shot shows it "
+        "so): the one that shows the most of what the camera will see, with the product largest "
+        "and sharpest. When no photo shows that side, turn the camera or change the action to a "
+        "side a photo shows. With use_shop_photo's method draw_around the shop photo stays in "
+        'the frame and only the scene around it is drawn. "none" only when no photo shows the '
+        "product at all. Null for a shot that does not show the product."
     )
 
 
@@ -169,7 +169,7 @@ def test_the_one_photo_facts_match_the_agreed_text() -> None:
     base = (
         "The picture model copies the product from the one photo it is given and mixes "
         "photos when given several, so every product shot it draws is drawn from ONE real "
-        "shop photo, and only that product photo is sent. It can change the person, the "
+        "photo, and only that product photo is sent. It can change the person, the "
         "pose, the place and the distance, but it draws only what that photo shows of the "
         "product: a side the photo does not show gets made up. A graphic with printed "
         "words gets its words copied."

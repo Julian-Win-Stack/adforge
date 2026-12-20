@@ -1216,17 +1216,21 @@ def resolve_time(value: str, cuts: Sequence[TimelineCut], seconds: float) -> flo
 
 
 def _css_addresses(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[str]:
+    return (token.value for token in _css_resource_tokens(tokens, use_strings=use_strings))
+
+
+def _css_resource_tokens(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[Any]:
     after_import = False
     for token in tokens:
         if token.type in {"comment", "whitespace"}:
             continue
         if token.type == "url" or (token.type == "string" and (use_strings or after_import)):
-            yield token.value
+            yield token
         children = getattr(token, "content", ())
         if token.type == "function":
             children = token.arguments
         if children:
-            yield from _css_addresses(
+            yield from _css_resource_tokens(
                 children,
                 use_strings=token.type == "function"
                 and token.lower_name in {"url", "image-set", "-webkit-image-set"},
@@ -1359,21 +1363,93 @@ def _without_own_rules(tokens: list[Any], notes: list[str]) -> list[Any]:
 
 
 def _srcset_addresses(value: str) -> Iterator[str]:
+    return (address for address, _ in _srcset_candidates(value))
+
+
+def _srcset_candidates(value: str) -> Iterator[tuple[str, str]]:
     # A URL can contain commas (for example in data:). Its descriptor, when given,
     # ends at the next comma. A URL without a descriptor may end with a comma.
     while value := value.lstrip(" ,\t\n\f\r"):
         matched = re.match(r"[^\t\n\f\r ]+", value)
         assert matched is not None
         address = matched.group()
-        yield address.rstrip(",")
         remainder = value[matched.end() :]
-        value = remainder if address.endswith(",") else remainder.partition(",")[2]
+        if address.endswith(","):
+            yield address.rstrip(","), ""
+            value = remainder
+        else:
+            descriptor, _, value = remainder.partition(",")
+            yield address, descriptor
 
 
 def _asset_url(url: str) -> str:
     parsed = urlsplit(url)
     path = quote(unquote(parsed.path), safe="/")
     return parsed._replace(path=path, fragment="").geturl()
+
+
+def without_named_pictures(html: str, names: Collection[str]) -> tuple[str, tuple[str, ...]]:
+    """Omit forbidden local picture names before validating or loading page resources."""
+    if not names:
+        return html, ()
+    forbidden = {_asset_url(urljoin(_PAGE_URL, name)): name for name in names}
+    omitted: dict[str, None] = {}
+
+    def omit(address: str) -> bool:
+        address = re.sub(r"[\r\n\t]", "", address).strip()
+        try:
+            parsed = urlsplit(_asset_url(urljoin(_PAGE_URL, address)))
+        except ValueError:
+            return False  # The renderer still validates every remaining resource address.
+        if (name := forbidden.get(parsed._replace(query="").geturl())) is None:
+            return False
+        omitted.setdefault(name, None)
+        return True
+
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all(True):
+        stripped = False
+        for attribute, value in list(tag.attrs.items()):
+            if attribute in _URL_ATTRS and omit(str(value)):
+                del tag[attribute]
+                stripped = True
+            elif attribute in {"srcset", "imagesrcset"}:
+                candidates = list(_srcset_candidates(str(value)))
+                kept = [
+                    address + descriptor for address, descriptor in candidates if not omit(address)
+                ]
+                if len(kept) != len(candidates):
+                    stripped = True
+                    if kept:
+                        tag[attribute] = ", ".join(kept)
+                    else:
+                        del tag[attribute]
+            elif attribute == "style":
+                tokens = parse_component_value_list(str(value))
+                if _omit_css_pictures(tokens, omit):
+                    tag[attribute] = serialize(tokens)
+        if tag.name == "style":
+            tokens = parse_component_value_list(tag.get_text())
+            if _omit_css_pictures(tokens, omit):
+                tag.string = serialize(tokens)
+        if (
+            stripped
+            and tag.name == "img"
+            and not tag.has_attr("src")
+            and not tag.has_attr("srcset")
+        ):
+            tag.decompose()
+    return (str(soup), tuple(omitted)) if omitted else (html, ())
+
+
+def _omit_css_pictures(tokens: Iterable[Any], omit: Callable[[str], bool]) -> bool:
+    changed = False
+    for token in _css_resource_tokens(tokens):
+        if omit(token.value):
+            token.value = "#"
+            token.representation = 'url("#")' if token.type == "url" else '"#"'
+            changed = True
+    return changed
 
 
 def _unlisted(address: str, allowed: Collection[str]) -> str | None:

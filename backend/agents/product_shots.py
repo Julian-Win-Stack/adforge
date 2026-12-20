@@ -32,6 +32,7 @@ from jobs import (
     cut_and_send,
     draw_around,
     drawn_size,
+    face_swap,
     frame_words,
     key_moment,
     library_items,
@@ -45,6 +46,7 @@ from jobs import (
     step_lines,
 )
 from jobs.library import (
+    CustomerPhoto,
     GraphicCut,
     LibraryEntry,
     LookFrame,
@@ -78,8 +80,14 @@ from .scene_agent.draw_starting_picture import (
     swapped,
 )
 from .scene_agent.photos import COLOUR_PHOTO_LINE as COLOUR_PHOTO_LINE
+from .scene_agent.photos import (
+    CUSTOMER_PHOTO_LINE,
+    REPLACEMENT_PHOTO,
+    SelectedPhoto,
+    one_photo,
+    record_customer_source,
+)
 from .scene_agent.photos import ONE_PHOTO_LINE as ONE_PHOTO_LINE
-from .scene_agent.photos import REPLACEMENT_PHOTO, SelectedPhoto, one_photo
 from .scene_agent.picture_check import check
 from .scene_prompts import PRODUCT_DESIGN_LINE
 
@@ -119,14 +127,16 @@ BLANK_ON_PRODUCT = (
     "in this shot, or nothing."
 )
 START_PHOTO_BOX = (
-    "The library number of the ONE shop photo this shot is drawn from: the photo that shows "
-    "the product from the side the shot's camera sees, whatever the person in it is doing, "
-    "with the product's own shape as the shot needs it (bent, folded or opened only when "
-    "the shot shows it so), the one that shows the most of what the camera will see, with "
-    "the product largest and sharpest. Null takes the photo the plan names for the scene."
+    "The library number of the ONE real photo this shot is drawn from, a shop photo or a "
+    "customer's photo. Choose the photo that shows the product from the side the shot's camera "
+    "sees, whatever the person in it is doing, with the product's own shape as the shot needs "
+    "it (bent, folded or opened only when the shot shows it so), the one that shows the most of "
+    "what the camera will see, with the product largest and sharpest. Null takes the photo the "
+    "plan names for the scene."
 )
 REDO_PHOTO_BOX = (
-    "Leave null to draw again from the shot's photo. A library number here replaces it: "
+    "Leave null to draw again from the shot's photo. A library number here replaces it with "
+    "a shop photo or a customer's photo: "
     "the photo that shows the product from the side the shot's camera sees, the one that "
     "shows the most of what the camera will see."
 )
@@ -161,7 +171,7 @@ ONE_PHOTO_MATCH = (
 ONE_PHOTO_DESCRIPTION = "Draw one new photo: {description}"
 PEOPLE_PLACE_LIGHT = "People, place and light: {words}"
 PRODUCT_SHOT_AROUND_FACT = (
-    "When a scene's plan names in photo_this_way a real picture that shows the whole product, "
+    "When a scene's plan names in photo_this_way a shop photo that shows the whole product, "
     "code keeps that picture and draws the scene around it. If it shows the shop's own person "
     "and this ad has its own cast, code draws from that photo with the ad's person instead, "
     "unless the photo is the one a cast member was made from. To draw a keepable shot new "
@@ -188,6 +198,10 @@ START_PHOTO_LINE = (
 )
 ON_PRODUCT_LINE = "What touches, holds or lies on the product: {on_product}"
 STARTED_FROM_PHOTO = "Drawn starting from library photo {number}."
+STARTED_FROM_CUSTOMER_PHOTO = (
+    "Scene {scene}: library photo {photo} is a customer's photo, so the shot was drawn from "
+    "it and nothing of the photo itself is in the picture."
+)
 START_PHOTO_LEFT_OUT = (
     "Code ignored library photo {photo} for scene {scene}'s photo_this_way. {why}"
 )
@@ -234,7 +248,7 @@ PIECE_LINE = " This {what} shows the piece in library photo {number}."
 
 TOLD = (
     "Draw an ad's product shots, the shots whose starting picture shows the product, in one "
-    "call. Code draws each shot alone at full size from ONE real shop photo, named in "
+    "call. Code draws each shot alone at full size from ONE real photo, named in "
     "photo_this_way, plus the cast pictures and your words; no other product photo is sent. "
     f"{ONE_PHOTO_FACT} "
     "Pick the photo that shows the product from the side the shot's camera sees, whatever the "
@@ -242,8 +256,8 @@ TOLD = (
     "opened only when the shot shows it so), the one that shows the most of what the camera "
     "will see, with the product largest and sharpest. "
     "When no photo shows that side, turning the camera or changing the action to a side a photo "
-    "shows keeps the product right. When the plan's photo can be kept as it is, code draws the "
-    "scene around it instead. People, clothes, room and light stay matched from shot to shot "
+    "shows keeps the product right. When the plan's shop photo can be kept as it is, code draws "
+    "the scene around it instead. People, clothes, room and light stay matched from shot to shot "
     "through people_place_light, written once for all the shots, and the cast pictures. Each "
     "full-size picture is checked against its one photo and arrives like a drawn picture, ready to "
     "film. Shots in different places can be listed together, each with its place in its own "
@@ -258,6 +272,10 @@ TOLD = (
 )
 STARTED = (
     "Started scenes {scenes}. Each drawn starting picture uses one shop photo, is checked "
+    "against it and arrives on its own."
+)
+STARTED_WITH_CUSTOMER_PHOTOS = (
+    "Started scenes {scenes}. Each drawn starting picture uses its one photo, is checked "
     "against it and arrives on its own."
 )
 
@@ -476,12 +494,20 @@ class DrawProductShots(AdTool):
             if saved_redo and override is None and scene.photo_this_way.isdecimal():
                 override = int(scene.photo_this_way)
             planned = one_agent_scenes.planned_photo(scene) if draw_around_plan else None
+            override_photo = originals.get(override) if override is not None else None
+            customer_override = (
+                override is not None
+                and _customer_photo(override_photo)
+                and not _start_photo_problem(scene, override, override_photo)
+            )
             flags = product_flags.drawing_limit(scene)
             keep = None
             if (
                 planned is not None
                 and not saved_redo
                 and not _start_photo_problem(scene, planned, originals.get(planned))
+                and not _customer_photo(originals.get(planned))
+                and not customer_override
             ):
                 around_photos[each.scene] = planned
                 person = one_agent_scenes.around_person(
@@ -614,7 +640,14 @@ class DrawProductShots(AdTool):
                         and quote_notes[number].owner_asked,
                     )
         started = ", ".join(map(str, locked))
-        call.result = " ".join([STARTED.format(scenes=started), *changes])
+        started_line = (
+            STARTED_WITH_CUSTOMER_PHOTOS
+            if any(
+                _customer_photo(prepared.originals.get(n)) for n in prepared.start_photos.values()
+            )
+            else STARTED
+        )
+        call.result = " ".join([started_line.format(scenes=started), *changes])
         call.answer = "made"
         call.save(update_fields=["result", "answer"])
         return call.result
@@ -750,7 +783,9 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 product_flags.refuse_another_drawing(call, scene, flags)
                 start = self.replacement_photo
                 if start is None:
-                    start, _ = _starting_photo(scene, self.photo_this_way)
+                    start, _ = _starting_photo(
+                        scene, self.photo_this_way, include_retained=bool(self.source_file)
+                    )
                 _one_photo_rows(scene, self, start)
             one_agent_scenes.start_making_step(
                 call,
@@ -848,10 +883,8 @@ def _record_left_out(scene: Scene, number: int, why: str) -> str:
     return line
 
 
-def _is_shop_photo(photo: LibraryEntry | None) -> bool:
-    return photo is not None and library_items.is_original_shop_photo(
-        photo.model_copy(update={"words": None})
-    )
+def _customer_photo(photo: LibraryEntry | None) -> bool:
+    return photo is not None and isinstance(photo.source, CustomerPhoto)
 
 
 def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None, str]:
@@ -865,8 +898,11 @@ def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None, str]:
     )
 
 
-def _originals(job: Job) -> dict[int, LibraryEntry]:
-    return {photo.number: photo for photo in library_items.originals(job)}
+def _originals(job: Job, *, include_retained: bool = False) -> dict[int, LibraryEntry]:
+    return {
+        photo.number: photo
+        for photo in library_items.drawing_photos(job, include_retained=include_retained)
+    }
 
 
 def _resolve_one_photo(
@@ -894,9 +930,8 @@ def _resolve_one_photo(
 
 def _start_photo_problem(scene: Scene, number: int, photo: LibraryEntry | None) -> str:
     """Keep the existing rules for what a scene can send to the picture model."""
-    if not _is_shop_photo(photo):
+    if photo is None or not library_items.is_drawing_photo(photo):
         return START_PHOTO_UNAVAILABLE
-    assert photo is not None
     if why := frame_words.rejected_reason(photo):
         return why
     if number in cut_and_send.in_their_own_colour(scene.job, [photo]):
@@ -953,15 +988,19 @@ def _starting_photo(
     number: int | None,
     *,
     clean: bool = False,
-    exact_shop_photo: bool = False,
+    repair_reference: bool = False,
     saved_cleanup_only: bool = False,
+    include_retained: bool = False,
 ) -> tuple[SelectedPhoto | None, str]:
     if number is None:
         return None, ""
-    photo = next(
-        (item for item in library_items.originals(scene.job) if item.number == number), None
-    )
-    if exact_shop_photo and (photo is None or not library_items.is_original_shop_photo(photo)):
+    photo = _originals(scene.job, include_retained=include_retained).get(number)
+    customer = _customer_photo(photo)
+    if (
+        repair_reference
+        and not customer
+        and (photo is None or not library_items.is_original_shop_photo(photo))
+    ):
         return None, START_PHOTO_UNAVAILABLE
     if why := _start_photo_problem(scene, number, photo):
         return None, why
@@ -973,12 +1012,15 @@ def _starting_photo(
         except frame_words.WordsRemain as error:
             _caption_failure(scene, number, str(error))
             return None, str(error)
+        if customer:
+            file = face_swap.for_scene(scene, photo.model_copy(update={"file": file})).file
     return SelectedPhoto(
         file=file,
-        line=ONE_PHOTO_LINE,
+        line=CUSTOMER_PHOTO_LINE if customer else ONE_PHOTO_LINE,
         library_number=number,
         original_file=photo.file,
         side=photo.side,
+        customer_photo=customer,
     ), ""
 
 
@@ -1019,7 +1061,7 @@ def _shot_lines(each: dict[str, Any]) -> list[str]:
 
 
 def _colour_photo(scene: Scene, source: SelectedPhoto, colour: str) -> LibraryEntry | None:
-    if not colour:
+    if not colour or source.customer_photo:
         return None
     photos = library_items.originals(scene.job)
     item = next((photo for photo in photos if photo.number == source.library_number), None)
@@ -1150,9 +1192,10 @@ def _draw_one_photo(
         if selected is None:
             number = tool.photo_this_way
             if number is None:
-                originals = {item.number: item for item in library_items.originals(scene.job)}
+                originals = _originals(scene.job, include_retained=True)
                 number = _resolve_one_photo(scene, None, tool.around_photo, originals, [])
-            selected, reason = _starting_photo(scene, number, clean=True)
+            # The tool chose this reference when the paid scene step was admitted.
+            selected, reason = _starting_photo(scene, number, clean=True, include_retained=True)
             if selected is None:
                 raise Refused(PHOTO_UNUSABLE.format(scene=scene.number, photo=number, why=reason))
         source = selected
@@ -1265,6 +1308,7 @@ def _draw_one_photo(
             raise DrawRequestInterrupted
         if preparation is not None:
             preparation.note(scene)
+        record_customer_source(scene, source)
         with step_lines.showing(scene.job, step_lines.MAKING_STARTING_PICTURE, scene_step=step):
             if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
                 picture_progress.start(call, EDIT_SIZE, step=step)
@@ -1351,7 +1395,9 @@ def _draw_one_photo(
                 owner_quote_note,
                 redrawn.line,
                 sized.line if sized else "",
-                STARTED_FROM_PHOTO.format(number=source.library_number),
+                STARTED_FROM_CUSTOMER_PHOTO.format(scene=scene.number, photo=source.library_number)
+                if source.customer_photo
+                else STARTED_FROM_PHOTO.format(number=source.library_number),
                 *(
                     preparation.lines(scene.number)
                     if preparation is not None and (facing is None or not facing.record.kept)

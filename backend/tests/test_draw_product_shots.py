@@ -11,13 +11,14 @@ import pytest
 from django.db.models import F
 from django.utils import timezone
 from PIL import Image
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import one_agent_scenes, product_shots, tasks
 from agents.loop import Refused
 from agents.models import ToolCall
-from agents.one_agent_pictures import EditScenePicture, UseShopPhoto
+from agents.one_agent_pictures import CUSTOMER_PHOTO_KEEP_REFUSAL, EditScenePicture, UseShopPhoto
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
 from agents.replan_go import MAKING_A_REPLAN
@@ -33,7 +34,9 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, StepFinished
 from jobs import frame_words, notices, on_screen_check, product_edges, product_look, real_pictures
 from jobs.library import (
+    CustomerPhoto,
     FrameWords,
+    LibraryEntry,
     LookFrame,
     OwnerPhoto,
     PagePhoto,
@@ -180,6 +183,27 @@ def add_back_photo() -> str:
         PagePhoto(photo=3),
     )
     return back
+
+
+def customer_photo(
+    job: Job, *, side: Side = "side", option: str = "", face: bool = False
+) -> LibraryEntry:
+    file = file_store.save("customer-mug.png", MUG_SIDE)
+    photo = job.product.photos.create(position=3, file=file, from_customer=True, has_face=face)
+    return add_to_library(
+        job,
+        file,
+        PictureLabel(
+            kind="side",
+            side=side,
+            alone="yes",
+            colour="green",
+            option=option,
+            label="A view of the mug.",
+            person="none",
+        ),
+        CustomerPhoto(photo=photo.position),
+    )
 
 
 def sizes(fake_model: FakeModel, purpose: str) -> list[str]:
@@ -426,23 +450,26 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
 
 
 @pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("customer", [False, True], ids=["shop", "customer"])
 def test_an_unchecked_page_photo_is_checked_and_cleaned_before_the_draw(
-    fake_model: FakeModel,
+    fake_model: FakeModel, customer: bool
 ) -> None:
     scene = Scene.objects.get(number=1)
-    photo = scene.job.product.library.get(number=2)
+    number = customer_photo(scene.job).number if customer else 2
+    photo = scene.job.product.library.get(number=number)
     assert photo.words is None
     fake_model.respond(frame_words.PHOTO_PURPOSE, look_with(OVERLAY))
     fake_model.draws(frame_words.ERASE_PURPOSE, lambda _: MUG_SIDE)
     fake_model.respond(frame_words.PHOTO_ERASE_CHECK_PURPOSE, look_with())
 
-    selected, reason = product_shots._starting_photo(scene, 2, clean=True)
+    selected, reason = product_shots._starting_photo(scene, number, clean=True)
 
     assert not reason and selected is not None
     photo.refresh_from_db()
     assert photo.words is not None
     assert selected.file == photo.words["erased"] != photo.file
     assert selected.original_file == photo.file
+    assert selected.customer_photo is customer
     assert len(handoffs(frame_words.PHOTO_PURPOSE)) == len(handoffs(frame_words.ERASE_PURPOSE)) == 1
 
 
@@ -682,9 +709,14 @@ def test_anything_else_on_the_product_is_added(words: str) -> None:
 
 @pytest.mark.usefixtures("six_scenes")
 def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
 ) -> None:
     keepable = LibraryItem.objects.get(number=2).file
+    customer = customer_photo(Job.objects.get())
     fake_model.respond(
         "count_shot_source_product",
         {"box": {"left": 0, "top": 0, "right": 1, "bottom": 1}, "worn": False},
@@ -694,16 +726,17 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         product_edges.PURPOSE,
         lambda request: (
             {"edges_cut": [], "whole_product": True}
-            if request.images[0].key == keepable
+            if request.images[0].key in (keepable, customer.file)
             else {"edges_cut": ["right"], "whole_product": False}
         ),
     )
     Scene.objects.filter(number=1).update(photo_this_way="2")
+    Scene.objects.filter(number=2).update(photo_this_way=str(customer.number))
     drawn(
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2, photo_this_way=2)]),
+        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2)]),
     )
     first = starting_pictures()[1]
     assert form(first)["how"] == "drawn_around"
@@ -722,7 +755,12 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert form(starting_pictures()[2])["side_after_draw"]["side"] == "side"
     assert len(handoffs("shot_side_after_draw")) == 1
     [second] = handoffs(product_shots.SHOT_PURPOSE)
-    assert first.file in second["pictures"]
+    assert second["pictures"] == [customer.file, first.file]
+    checks = ModelCall.objects.filter(
+        purpose="check_scene_picture", tool_call__scene_steps__scene__number=2
+    )
+    [check] = checks
+    assert [image["key"] for image in check.images][1:] == [customer.file]
     assert Scene.objects.get(number=1).photo_this_way == "2"
     fake_model.respond("produce", turn(calls=[film(1)]))
     say("Film the first shot.")
@@ -740,6 +778,14 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     )
     assert all("Starting picture" in event.text and event.pictures for event in seen)
     assert SIZE in seen[1].text
+    assert (
+        seen[1].text.count(
+            product_shots.STARTED_FROM_CUSTOMER_PHOTO.format(scene=2, photo=customer.number)
+        )
+        == 1
+    )
+    [(_, use)] = recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_DRAWN_FROM.name)
+    assert use.endswith("exists: yes.")
     assert all(event.text.endswith(BEFORE_FILM_FACT) for event in seen)
     [answer] = results_of("film")
     assert answer.startswith("Started"), answer
@@ -771,6 +817,134 @@ def test_the_producers_conversation_holds_only_its_own_call(
     ]
     assert used.count("draw_product_shots") == 1
     assert product_shots.SHOT_TOOL not in used
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("method", ["crop", "extend", "draw_around", "real_product_in_scene"])
+def test_a_customer_photo_can_start_a_draw_but_cannot_be_kept_or_pasted(
+    method: str, api: APIClient, session_id: str, settings: Settings
+) -> None:
+    job = Job.objects.get()
+    photo = customer_photo(job)
+    settings.CUSTOMER_PHOTOS = False
+    arguments: dict[str, Any] = {"scene": 1, "library_item": photo.number, "method": method}
+    if method == "real_product_in_scene":
+        arguments.update(method="crop", real_product_in_scene=True)
+    call = ToolCall.objects.create(
+        session_id=session_id,
+        job=job,
+        agent="producer",
+        tool="use_shop_photo",
+        call_id="customer-photo-fit",
+        arguments=arguments,
+    )
+    with pytest.raises(Refused) as refused:
+        UseShopPhoto.model_validate(arguments).run(call)
+    assert str(refused.value) == CUSTOMER_PHOTO_KEEP_REFUSAL.format(photo=photo.number)
+    assert not call.scene_steps.exists()
+    assert not call.model_calls.exists()
+    assert recorded(api, session_id, kind="customer_photo_keep_refused")
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_plan_accepts_a_customer_photo_only_as_a_drawing_source() -> None:
+    from jobs import plan_edits
+    from jobs.plan_checks import normalize_photo_this_way
+
+    scene = Scene.objects.get(number=1)
+    photo = customer_photo(scene.job)
+    scene.photo_this_way = str(photo.number)
+    plan = plan_edits.scene_plan(scene)
+
+    normalized, changed = normalize_photo_this_way(scene.job, plan, 1)
+
+    assert normalized == plan and not changed
+    assert real_pictures.CUSTOMER_SHOT.format(number=photo.number) in real_pictures.before_pictures(
+        scene.job, [scene]
+    )
+    assert one_agent_scenes.around_picture(scene, photo.number, None)[0] is None
+
+
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("off", [False, True], ids=["another-option", "feature-off"])
+def test_an_unavailable_customer_photo_is_left_out(
+    steps: HeldSteps, off: bool, settings: Settings
+) -> None:
+    job = Job.objects.get()
+    job.product.product_options = ["Green", "Blue"]
+    job.product.save(update_fields=["product_options"])
+    job.product_option = "Green"
+    job.save(update_fields=["product_option"])
+    photo = customer_photo(job, option="Green" if off else "Blue")
+    settings.CUSTOMER_PHOTOS = not off
+
+    answer = start_shots(shots(shots=[shot(1, photo_this_way=photo.number)])[1])
+
+    assert (
+        product_shots.START_PHOTO_LEFT_OUT.format(
+            scene=1, photo=photo.number, why=product_shots.START_PHOTO_UNAVAILABLE
+        )
+        in answer
+    )
+    assert len(steps.held) == 1
+    assert Scene.objects.get(number=1).photo_this_way == "1"
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
+    fake_model: FakeModel, steps: HeldSteps, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    photo = customer_photo(job, side="top", face=True)
+    portrait = file_store.save("ad-presenter.png", MUG_FRONT)
+    job.produced.create(kind=ProducedItem.Kind.PORTRAIT, file=portrait)
+    Scene.objects.filter(number=1).update(saved_person_in_shot=True)
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+    fake_model.draws("swap_face", lambda _: MUG_SIDE)
+    fake_model.respond(
+        "check_face_swap", {"features": "Different nose.", "verdict": "pass", "problem": None}
+    )
+    facing = {"side": "top", "second_side": "none"}
+    fake_model.respond("shot_side_after_draw", facing, facing)
+
+    start_shots(shots(shots=[shot(1, photo_this_way=photo.number)])[1])
+    steps.run_next()
+
+    [swap] = handoffs("swap_face")
+    assert swap["pictures"] == [photo.file, portrait]
+    check = ModelCall.objects.get(purpose="check_face_swap")
+    replaced = check.images[1]["key"]
+    assert replaced != photo.file
+    [draw] = handoffs(product_shots.SHOT_PURPOSE)
+    assert draw["pictures"] == [replaced, portrait]
+    assert not job.product.library.filter(file=replaced).exists()
+    [(_, use)] = recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_DRAWN_FROM.name)
+    assert use.endswith("exists: no.")
+
+    _, arguments = redo((1, "Leave more space above the mug."))
+    call = side_check_call("redo-customer-draw", arguments)
+    product_shots.DrawProductShots.model_validate(arguments).run(call)
+    steps.run_next()
+    second = starting_pictures()[1]
+    assert form(second)["start_from"] == photo.number
+    assert handoffs(product_shots.SHOT_PURPOSE)[-1]["pictures"] == [replaced, portrait]
+    assert len(handoffs("swap_face")) == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_customer_reference_does_not_need_the_old_real_photos_presenter() -> None:
+    scene = Scene.objects.get(number=1)
+    photo = customer_photo(scene.job)
+    scene.starts_from = "real_photo"
+    scene.saved_person_in_shot = True
+
+    selected, reason = product_shots._starting_photo(scene, photo.number, clean=True)
+
+    assert not reason and selected is not None
+    assert selected.file == photo.file and selected.customer_photo
+    assert not handoffs("swap_face")
 
 
 # --- A bad shot redone alone ------------------------------------------------------------------

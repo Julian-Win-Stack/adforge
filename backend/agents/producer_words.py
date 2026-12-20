@@ -23,6 +23,11 @@ from .plan_words import lines_over_scenes, missing_planned
 from .producer_common import AdTool, _a_planned_job, _listed, listed_numbers
 from .producer_versions import assembly_inputs
 
+CUSTOMER_PHOTO_LEFT_OUT = (
+    "picture-{photo} is a customer's photo and may not be shown on screen, so it was left "
+    "out of the page. Use a picture from the may-be-shown list."
+)
+
 WORDS_PAGE_RULES = f"""\
 After the scenes are made, set the cuts if needed, write the words page, then join the ad.
 The frame is 9:16,
@@ -97,9 +102,13 @@ class WriteWordsPage(AdTool):
             timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
+            customer = ad_words.customer_assets(job.product)
+            html, omitted = words_page.without_named_pictures(self.html, customer)
+            left_out = [CUSTOMER_PHOTO_LEFT_OUT.format(photo=customer[name]) for name in omitted]
+            code_changed.extend(left_out)
             files = ad_words.loads(assets.pictures)
             referenced = words_page.referenced_pictures(
-                self.html, seconds=timeline.seconds, cuts=timeline.cuts, files=files
+                html, seconds=timeline.seconds, cuts=timeline.cuts, files=files
             )
             shown = {
                 name: file
@@ -110,7 +119,7 @@ class WriteWordsPage(AdTool):
             with TemporaryDirectory(prefix="ad-words-") as folder:
                 with ad_words.drawing(job):
                     drafted = words_page.draw_words_draft(
-                        self.html,
+                        html,
                         seconds=timeline.seconds,
                         output=Path(folder) / "words.mov",
                         cuts=timeline.cuts,
@@ -147,7 +156,7 @@ class WriteWordsPage(AdTool):
                     review = draft.review.record() if draft.review is not None else None
                     findings = ad_words.findings_for(current, review)
                     page: ad_words.Page = {
-                        "html": self.html,
+                        "html": html,
                         "end_card_seconds": seconds,
                         "timings": timings,
                         "pictures": assets.pictures,
@@ -182,11 +191,11 @@ class WriteWordsPage(AdTool):
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
                     if lines := lines_over_scenes(
-                        self.html, timeline.cuts, timeline.seconds, rendered=draft.rendered_text
+                        html, timeline.cuts, timeline.seconds, rendered=draft.rendered_text
                     ):
                         reply.extend(["On-screen words by scene:", *lines])
                     reply.extend(_scene_pictures_note(pictured))
-                    reply.extend(missing_planned(self.html, current, rendered=draft.rendered_text))
+                    reply.extend(missing_planned(html, current, rendered=draft.rendered_text))
                     reply.extend(_direct_words_advice(current, assets, draft.review))
                     if findings:
                         reply.extend(["Findings to fix before joining:", *findings])
@@ -205,6 +214,10 @@ class WriteWordsPage(AdTool):
                             notices.ON_SCREEN_FAILED_SHOWN,
                             f"write_words_page: {failed_note}",
                             Message.Level.INFO,
+                        )
+                    for line in left_out:
+                        notices.post_notice(
+                            current, notices.CUSTOMER_PHOTO_LEFT_OFF_PAGE, line, Message.Level.INFO
                         )
                     call.result = "\n".join(reply)
                     call.answer = "made"

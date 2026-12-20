@@ -10,13 +10,13 @@ def test_the_owner_part_fix_choices_are_told_with_their_reasons() -> None:
         "product. It can change the product's shape, parts and colour. It cannot change its size "
         'or where it sits. Everything else in the picture stays. "fix the named part" (with '
         "part and what): fix_product_part redraws only the part of the product you name, from "
-        "the shot's own shop photo (or the owner's photo, or the library photo you name in "
+        "the shot's own photo (or the owner's photo, or the library photo you name in "
         "photo), and keeps everything else in the picture: the people, the place, the light "
         'and the product\'s place, size and angle. "draw the picture again": '
         "the whole picture is drawn new. Use it first when the product is in the wrong place or "
         "used the wrong way, and when the size is wrong or something else in the picture must "
         "change. A picture from draw_scene_picture is drawn new in one step; a picture from "
-        "draw_product_shots is drawn new from its one shop photo. "
+        "draw_product_shots is drawn new from its one photo. "
         '"I draw it myself": code draws nothing and you '
         f"draw the scene's starting picture with the tool you choose. {BARE_FIRST_FACT}"
     )
@@ -32,8 +32,8 @@ def test_the_owner_part_fix_choices_are_told_with_their_reasons() -> None:
         'marks and no logo").'
     )
     assert look_check.PHOTO_BOX == (
-        "Leave null to redraw the part from the shop photo the shot was drawn from. A library "
-        "number here redraws it from that photo instead, and the shot is checked against that "
+        "Leave null to redraw the part from the shot's own photo. A library number here redraws "
+        "it from that shop or customer photo, and the shot is checked against that "
         "photo from then on. The photo shows the product from the same side as the picture; "
         "a graphic with printed words gets its words copied."
     )
@@ -109,7 +109,7 @@ def test_the_producer_part_fix_words_match_the_agreed_order() -> None:
         f"{look_check.PART_FIX_FACT}"
     )
     assert look_check.PART_FIX_FACT == (
-        "fix_product_part redraws only the part of the product you name, from the shot's own shop "
+        "fix_product_part redraws only the part of the product you name, from the shot's own "
         "photo (or the owner's photo, or the library photo you name in photo), and keeps "
         "everything else in the picture: the people, the place, the light and the product's "
         "place, size and angle. It works on a picture whose product the picture model drew; "

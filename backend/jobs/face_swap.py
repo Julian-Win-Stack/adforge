@@ -33,6 +33,7 @@ from . import notices
 from .checked_pictures import made_and_checked, tried_before
 from .job_locks import FACE_SWAP_LOCK, LIBRARY_LOCK, one_at_a_time
 from .library import (
+    CustomerPhoto,
     FaceSwapped,
     GraphicCut,
     LibraryEntry,
@@ -138,7 +139,10 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
         # A legacy silent scene keeps the photographed model unless the owner saved
         # a request to swap in a made-up person.
         return item
-    needs_swap = scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
+    customer = isinstance(item.source, CustomerPhoto)
+    needs_swap = (
+        not customer and scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
+    )
     what = _photo_with_a_face(job, item)
     if not needs_swap and what is None:
         return item
@@ -153,7 +157,10 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
     # Only the same photo waits: the ad's other swaps go on.
     with one_at_a_time(FACE_SWAP_LOCK, f"{job.product_id}:{item.number}"):
         if portrait is None:
-            _say_no_presenter(job, item, scene.number)
+            if customer:
+                _customer_swap_fallback(scene, item, "the ad has no saved portrait")
+            else:
+                _say_no_presenter(job, item, scene.number)
             return item
         source = FaceSwapped(of=item.number, portrait=portrait.file)
         if (made := _made_before(job, source)) is not None:
@@ -182,20 +189,32 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
             checked = made_and_checked(make, lambda file: _check(job, what, item.file, file))
         except (OutsideServiceDown, AnswerTookTooLong) as error:
             opening = f"The face swap for picture {item.number} was interrupted ({error})"
-            _say_once(
-                job,
-                notices.FACE_SWAP_INTERRUPTED,
-                scene.number,
-                opening,
-                f"{opening}. No starting picture was drawn from it; paid tries are kept "
-                "for another attempt.",
-            )
+            if customer:
+                notices.post_once(
+                    job, notices.CUSTOMER_PHOTO_FACE_FALLBACK, opening, scene=scene.number
+                )
+            else:
+                _say_once(
+                    job,
+                    notices.FACE_SWAP_INTERRUPTED,
+                    scene.number,
+                    opening,
+                    f"{opening}. No starting picture was drawn from it; paid tries are kept "
+                    "for another attempt.",
+                )
             raise
         if checked.file is None:
             if needs_swap:
                 raise SavedPersonUnavailable("the face swap did not succeed")
-            _say_it_failed(job, item, portrait, scene.number, checked.problems)
+            if customer:
+                _customer_swap_fallback(scene, item, "the face swap did not succeed")
+            else:
+                _say_it_failed(job, item, portrait, scene.number, checked.problems)
             return item
+        if customer:
+            # The reference's derived pixels are still for drawing only. The paid swap and
+            # check receipts let the same scene recover the file without adding a library item.
+            return item.model_copy(update={"file": checked.file})
         label = PictureLabel.model_validate(item.model_dump(include=set(PictureLabel.model_fields)))
         with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
             return add_to_library(job, checked.file, label, source)
@@ -239,12 +258,25 @@ def _photo_with_a_face(job: Job, item: LibraryEntry) -> str | None:
         case PagePhoto(photo=position):
             photos = job.product.photos.filter(position=position, from_customer=False)
             what = PAGE_PHOTO
+        case CustomerPhoto(photo=position):
+            photos = job.product.photos.filter(position=position, from_customer=True)
+            what = PAGE_PHOTO
         case OwnerPhoto(original=original) if item.file == original:
             photos = job.product.photos.filter(file=original, from_customer=False)
             what = OWNER_PHOTO
         case _:
             return None
     return what if photos.filter(has_face=True).exists() else None
+
+
+def _customer_swap_fallback(scene: Scene, item: LibraryEntry, why: str) -> None:
+    notices.post_once(
+        scene.job,
+        notices.CUSTOMER_PHOTO_FACE_FALLBACK,
+        f"Library photo {item.number}'s stranger's face could not be swapped ({why}). "
+        "The source is still only a drawing reference.",
+        scene=scene.number,
+    )
 
 
 def _made_before(job: Job, source: FaceSwapped) -> LibraryEntry | None:

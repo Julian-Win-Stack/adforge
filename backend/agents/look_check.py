@@ -75,10 +75,11 @@ WHOLE = "draw the picture again"
 SELF = "I draw it myself"
 REDRAW_SOURCE_FACT = (
     "A picture from draw_scene_picture is drawn new in one step; a picture from "
-    "draw_product_shots is drawn new from its one shop photo."
+    "draw_product_shots is drawn new from its one photo."
 )
+REDRAW_FROM_CUSTOMER = "from its saved shot and its customer's photo"
 PART_FIX_CHOICE = (
-    f"{PART_FIX_TOOL} redraws only the part of the product you name, from the shot's own shop "
+    f"{PART_FIX_TOOL} redraws only the part of the product you name, from the shot's own "
     "photo (or the owner's photo, or the library photo you name in photo), and keeps everything "
     "else in the picture: the people, the place, the light and the product's place, size and angle."
 )
@@ -110,8 +111,8 @@ WHAT_BOX = (
     'marks and no logo").'
 )
 PHOTO_BOX = (
-    "Leave null to redraw the part from the shop photo the shot was drawn from. A library "
-    "number here redraws it from that photo instead, and the shot is checked against that "
+    "Leave null to redraw the part from the shot's own photo. A library number here redraws "
+    "it from that shop or customer photo, and the shot is checked against that "
     "photo from then on. The photo shows the product from the same side as the picture; "
     "a graphic with printed words gets its words copied."
 )
@@ -614,7 +615,11 @@ class CheckProductLook(AdTool):
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
-                    how = "from its saved shot and its one shop photo"
+                    how = (
+                        REDRAW_FROM_CUSTOMER
+                        if photo is not None and photo.source.customer_photo
+                        else "from its saved shot and its one shop photo"
+                    )
                     earlier = str(root.arguments.get("change") or "").strip()
                     _shot(
                         call,
@@ -693,10 +698,10 @@ class NamedRepairPhoto:
 def _named_repair_photo(
     scene: Scene, number: int, *, expected: NamedRepairPhoto | None = None
 ) -> NamedRepairPhoto:
-    photo, why = product_shots._starting_photo(scene, number, exact_shop_photo=True)
+    photo, why = product_shots._starting_photo(scene, number, repair_reference=True)
     if photo is not None:
         row = (
-            scene.job.product.library.filter(number=number, file=photo.file)
+            scene.job.product.library.filter(number=number, file=photo.original_file or photo.file)
             .values_list("pk", flat=True)
             .first()
         )
@@ -892,6 +897,15 @@ def _repair_locked(
         if source == NAMED_SOURCE:
             assert named is not None and photo.library_number is not None
             _named_repair_photo(scene, photo.library_number, expected=named)
+            if photo.customer_photo:
+                prepared, why = product_shots._starting_photo(
+                    scene, photo.library_number, clean=True, repair_reference=True
+                )
+                if prepared is None:
+                    return _part_wait(
+                        call, scene, lines, target, why, notices.PART_FIX_PHOTO_UNAVAILABLE
+                    )
+                photo = prepared
         repair_target["photo"] = photo.file
         if edits.exclude(handoff__details__owner_part_repair__target=repair_target).exists():
             raise PartTargetChanged(PART_STALE)

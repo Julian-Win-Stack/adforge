@@ -50,7 +50,7 @@ PASTE_FITS = (
 
 ONE_PHOTO_FACT = (
     "The picture model copies the product from the one photo it is given and mixes photos "
-    "when given several, so every product shot it draws is drawn from ONE real shop photo, "
+    "when given several, so every product shot it draws is drawn from ONE real photo, "
     "and only that product photo is sent. It can change the person, the pose, the place and "
     "the distance, but it draws only what that photo shows of the product: a side the photo "
     "does not show gets made up. A graphic with printed words gets its words copied."

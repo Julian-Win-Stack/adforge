@@ -392,7 +392,7 @@ def _check_photo_side(
     previous: ScenePlan | None = None,
 ) -> None:
     if problems := side_review.problems(
-        job, [(number, plan)], library_items.originals(job), current=current, previous=previous
+        job, [(number, plan)], library_items.drawing_photos(job), current=current, previous=previous
     ):
         raise CantEdit("\n".join(problems))
 

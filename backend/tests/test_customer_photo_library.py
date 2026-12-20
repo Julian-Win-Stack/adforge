@@ -103,13 +103,13 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
             work.end_card_photo(job, say=False),
             end_card_example.working_card(job),
             ad_words.product_photo_colours(job),
-            ad_words.screen_pictures(product),
             ad_words.assets_for(job),
             ideas_wait.for_session(session),
             product_options.in_the_photos(product),
         )
 
     before = reads()
+    screen_before, logo_before = ad_words.screen_states(product)
     fake_model.respond(
         "label_photo", {**LABELLED, "option": "Tall"}, {**LABELLED, "option": "Short"}
     )
@@ -125,6 +125,10 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
     assert first.option == "Tall"
     assert product_options.usable(job, [first, second]) == [second]
     assert reads() == before
+    screen, logo = ad_words.screen_states(product)
+    assert screen[: len(screen_before)] == screen_before
+    assert logo == logo_before
+    assert [item.state for item in screen[len(screen_before) :]] == [ad_words.FAILED] * 2
     assert library_items.add_kept_photos(job) == []
     assert not owner_waiting.asks_the_owner(session, session.created_at)
     product.photos.filter(from_customer=False).delete()

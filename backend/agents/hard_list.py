@@ -33,7 +33,7 @@ def refuse_part_picture_elsewhere(scene: Scene, numbers: list[int]) -> None:
     """Refuse naming any of the library items `numbers` for `scene` when it is an owner part's
     picture, or a picture made from one, and `scene` doesn't hold that part: such a picture
     goes only to the scenes holding the part."""
-    library = {item.number: item for item in library_of(scene.job)}
+    library = {item.number: item for item in library_of(scene.job, include_customer_photos=True)}
     for number in numbers:
         part = owner_parts.part_not_held(scene, library[number], library)
         if part is not None:
@@ -49,7 +49,7 @@ def refuse_how_to_photo(job: Job, numbers: list[int]) -> None:
     """Refuse sending any of the library items `numbers` to the picture model when it is one
     of the page's how-to photos, or a version of one (Julian, Nov 10 2026 02:00): its posed
     hands and drape would be copied, so it is followed for its steps in words only."""
-    library = {item.number: item for item in library_of(job)}
+    library = {item.number: item for item in library_of(job, include_customer_photos=True)}
     for number in numbers:
         item = library.get(scene_references.original_number(job, number))
         if item is not None and item.kind == "how-to":
