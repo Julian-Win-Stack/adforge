@@ -5,6 +5,7 @@ from . import ad_links, api, dev_notes, notes, sharing
 urlpatterns = [
     path("folders/", api.folders),
     path("folders/<uuid:folder_id>/", api.folder),
+    path("folders/<uuid:folder_id>/staff-statuses/", notes.folder_statuses),
     path("sessions/", api.sessions),
     path("sessions/<uuid:session_id>/", api.session),
     path("sessions/<uuid:session_id>/messages/", api.session_messages),

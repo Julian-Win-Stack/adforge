@@ -414,7 +414,13 @@ export type ShopOffer = {
 };
 
 /** A named folder the owner files sessions into in the sidebar. */
-export type Folder = { id: string; name: string; created_at: string };
+export type Folder = {
+  id: string;
+  name: string;
+  created_at: string;
+  /** The ids of staff's statuses on the folder, in the menu's order; only staff get them. */
+  staff_statuses?: number[];
+};
 
 /** What the server answers when a message is sent: the message, and the session it landed
  * in, whose name the first message may just have set. */
@@ -1083,6 +1089,15 @@ export async function renameFolder(folderId: string, name: string): Promise<Fold
   return readJson<Folder>(
     await apiFetch(`/api/folders/${folderId}/`, jsonRequest("PATCH", { name })),
   );
+}
+
+/** Staff only: the folder's statuses become these ids (an empty list clears them). Answers
+ * the statuses saved, in the menu's order. */
+export async function setFolderStatuses(folderId: string, statuses: number[]): Promise<number[]> {
+  const saved = await readJson<{ statuses: number[] }>(
+    await apiFetch(`/api/folders/${folderId}/staff-statuses/`, jsonRequest("PUT", { statuses })),
+  );
+  return saved.statuses;
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {

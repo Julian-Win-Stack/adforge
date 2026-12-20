@@ -354,6 +354,13 @@ function Workspace({
   function statusesChanged({ update, removed }: StatusesChange) {
     setStaffStatuses(update);
     if (removed === undefined) return;
+    setFolders((all) =>
+      all.map((one) =>
+        one.staff_statuses?.includes(removed)
+          ? { ...one, staff_statuses: one.staff_statuses.filter((id) => id !== removed) }
+          : one,
+      ),
+    );
     setSessions((all) =>
       all.map((one) =>
         one.staff_statuses?.includes(removed)
