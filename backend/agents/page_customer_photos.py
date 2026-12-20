@@ -191,10 +191,12 @@ def _claim(run_id: int, taken_at: datetime) -> PageCustomerPhotoRun | None:
             session = Session.objects.select_for_update().get(pk=session_id)
             if session.deleted_at or session.paused_at or another_session_is_busy(session):
                 return None
-        claimed = PageCustomerPhotoRun.objects.filter(pk=run_id, status=STATUS.QUEUED).update(
-            status=STATUS.RUNNING, taken_at=taken_at, seen_at=taken_at
-        )
-        return photo_run if claimed else None
+        queued = PageCustomerPhotoRun.objects.filter(pk=run_id, status=STATUS.QUEUED)
+        # Page replacement may already hold this row before it needs the session.
+        if not queued.select_for_update(skip_locked=True).exists():
+            return None
+        queued.update(status=STATUS.RUNNING, taken_at=taken_at, seen_at=taken_at)
+        return photo_run
 
 
 def run(run_id: int) -> None:
