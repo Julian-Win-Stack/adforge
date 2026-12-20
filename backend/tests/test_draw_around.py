@@ -171,7 +171,9 @@ def test_draw_around_redraws_a_small_copy_before_the_check(
     assert recorded(api, producer.session_id, kind="draw_around_not_in_place")
     if reason in {"size", "size_unmeasured", "failed"}:
         assert recorded(api, producer.session_id, kind="small_product_zoom_dropped")
-    assert file_store.read(saved.file) == (drawn if reason else redrawn)
+    assert saved.file == record["first_file" if reason else "file"]
+    with PIL.Image.open(io.BytesIO(file_store.read(saved.file))) as image:
+        assert image.getpixel((500, 900)) == ((71, 80, 92) if reason else (80, 100, 120))
     check = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in check.images[:2]] == [saved.file, original.file]
     zooms = handoffs(zoom_after_draw.ZOOM_PURPOSE)
