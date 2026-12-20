@@ -9,6 +9,7 @@ from agents import product_shots
 from agents.models import ToolCall
 from agents.one_agent_pictures import EditScenePicture, edit_picture
 from agents.scene_agent import shot_side_after_draw
+from agents.scene_agent.picture_check import check as check_picture
 from gateway.fake import FakeModel
 from gateway.gateway import charged_to
 from gateway.models import ModelCall
@@ -102,9 +103,9 @@ def test_a_redraw_uses_the_widest_whole_photo_then_the_lower_number(fake_model: 
     candidates = []
     for number, (width, whole) in enumerate([(1800, True), (1800, True), (2000, False)], 3):
         key = file_store.save(f"side-{number}.png", picture(width, 1200, (number, 120, 70)))
-        made = add_to_library(job, key, label, PagePhoto(photo=number), words=FrameWords())
-        mark(fake_model, job, made, whole=whole)
-        candidates.append(made)
+        candidate = add_to_library(job, key, label, PagePhoto(photo=number), words=FrameWords())
+        mark(fake_model, job, candidate, whole=whole)
+        candidates.append(candidate)
 
     made = run(start())
 
@@ -131,6 +132,7 @@ def test_the_redraw_uses_one_product_photo_and_an_edit_inherits_it(fake_model: F
     assert redraw["pictures"] == [replacement.file]
     colour_line = f"Image 2: {product_shots.COLOUR_PHOTO_LINE.format(colour='blue')}\n"
     assert redraw["prompt"] == original["prompt"].replace(colour_line, "", 1)
+    assert made.step_id is not None
     SceneStep.objects.filter(pk=made.step_id).update(status=SceneStep.Status.FINISHED)
     args = {"scene": 1, "picture": made.pk, "change": "Brighten the light.", "keep": []}
     session = job.session
@@ -166,7 +168,6 @@ def test_a_restarted_step_reuses_the_side_answer_and_the_redraw(
     [replacement] = [photo for photo in real_pictures.real_pictures(job) if photo.number == 2]
     mark(fake_model, job, replacement)
     answer(fake_model, "side")
-    drawn_checks = product_shots.check
 
     def draw(references: Sequence[bytes]) -> bytes:
         if references[0] == file_store.read(replacement.file):
@@ -177,7 +178,7 @@ def test_a_restarted_step_reuses_the_side_answer_and_the_redraw(
         return picture(72, 128, (70, 80, 90))
 
     def stop_before_check(*_: object, **_kwargs: object) -> None:
-        monkeypatch.setattr(product_shots, "check", drawn_checks)
+        monkeypatch.setattr(product_shots, "check", check_picture)
         raise WorkerStopped
 
     fake_model.draws(product_shots.SHOT_PURPOSE, draw)
