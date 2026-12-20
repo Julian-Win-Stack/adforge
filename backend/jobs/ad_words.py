@@ -581,6 +581,25 @@ def _shows_price(texts: Sequence[str], known: set[Decimal], without_currency: se
     return False
 
 
+def card_prices(job: Job) -> tuple[frozenset[Decimal], frozenset[Decimal]]:
+    """The amounts an end card may show as this ad's price, and those given without a currency."""
+    known, without_currency = _product_prices(job)
+    return frozenset(known), frozenset(without_currency)
+
+
+def shows_price(
+    texts: Sequence[str], prices: tuple[frozenset[Decimal], frozenset[Decimal]]
+) -> bool:
+    """Whether any of the texts shows one of the prices, as the words-page findings read it."""
+    known, without_currency = prices
+    return _shows_price(texts, set(known), set(without_currency))
+
+
+def without_prices(text: str) -> str:
+    """The text with every price and bare amount taken out."""
+    return _BARE_AMOUNT.sub(" ", _PRICE.sub(" ", _standard_currency(text)))
+
+
 def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
     """Find gaps in the rendered page without judging or changing the ad."""
     if review is None:
