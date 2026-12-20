@@ -166,7 +166,7 @@ def list_for(job: Job, *, saved_only: bool = False) -> str:
 
 
 def plan_list(job: Job, *, saved_only: bool = True) -> tuple[str, bool]:
-    """The list's text and whether one of the photos actually listed shows a person."""
+    """The list's text and whether one of the listed shop photos shows a person."""
     items = real_pictures(job)
     if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
         items = real_pictures(job)

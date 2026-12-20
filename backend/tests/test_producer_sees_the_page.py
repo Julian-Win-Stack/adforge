@@ -268,7 +268,7 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
     for item in library_of(job):
         assert library_line(item, show_photo_side=True) in first["result"]
 
-    turns_before = len(producer_turns())
+    turns_before = producer_turns()
     add_to_library(
         job,
         file_store.save(f"jobs/{job.pk}/drawn.png", photo(21)),
@@ -284,7 +284,7 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
             ),
             CustomerPhoto(photo=number),
         )
-    assert len(producer_turns()) == turns_before
+    assert producer_turns() == turns_before
     producer.told("Show the library again", ("see_page", {}), "Here it is.")
 
     (first_after_refresh,) = given_tool("read_page")

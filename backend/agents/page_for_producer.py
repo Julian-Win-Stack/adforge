@@ -77,7 +77,9 @@ def give_customer_photos(session: Session, conversation: Sequence[Happened]) -> 
     if job is None:
         return False
     customer_rows = job.product.library.filter(source__came_from=CUSTOMER_PHOTO_SOURCE)
-    saved = list(product_options.usable_photos(job, customer_rows).order_by("number"))
+    if option := product_options.chosen(job):
+        customer_rows = customer_rows.filter(option__in=("", option))
+    saved = list(customer_rows.order_by("number"))
     if not saved:
         return False
     if accepted_runs().filter(product_id=job.product_id, status__in=ACTIVE).exists():
