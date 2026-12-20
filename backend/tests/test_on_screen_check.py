@@ -120,7 +120,9 @@ def test_the_words_tool_omits_customer_assets_in_html_and_css(
     other = _name(job, 1)
     for number in (1, 2):
         _answered(job, number, "yes", "A clean shop photo.")
-    assert f"{name} (a customer's photo)" in ad_words.screen_pictures(job.product)
+    assert f"{name} ({library.CUSTOMER_PHOTO_ON_SCREEN_NOTE})" in ad_words.screen_pictures(
+        job.product
+    )
     end = end_card_photo(job, say=False)
     assert end is not None and end.file != photo.file
     assert ad_words.product_photo_colours(job, card_pictures=[photo.file]) == []
@@ -133,7 +135,7 @@ def test_the_words_tool_omits_customer_assets_in_html_and_css(
 
     monkeypatch.setattr(words_page, "draw_words_draft", draw)
     html = (
-        f'<style>p {{ background-image: url("/{name}"); }}</style>'
+        f'<style>@import "{name}"; p {{ background-image: url("/{name}"); }}</style>'
         f'<p>Shop now</p><img src="{name}" srcset="{name} 1x, {other} 2x">'
     )
     tool = WriteWordsPage(html=html)

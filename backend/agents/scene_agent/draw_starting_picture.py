@@ -51,7 +51,7 @@ DRAW_PURPOSE = "draw_scene_picture"
 # product fix (agents.look_check). Told, never forced (Julian, Dec 14 2026).
 BARE_FIRST_FACT = (
     "The picture model copies the product from the photo it is given and mixes photos when "
-    "given several. draw_product_shots draws each product shot from ONE real shop photo that "
+    "given several. draw_product_shots draws each product shot from ONE real photo that "
     "shows the side the shot sees, so the product keeps that photo's look. draw_scene_picture "
     "draws the whole picture in one step from several photos and words."
 )

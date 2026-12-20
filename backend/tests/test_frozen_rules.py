@@ -468,7 +468,7 @@ def test_owner_redraw_names_the_saved_shop_photo() -> None:
 
     assert REDRAW_SOURCE_FACT == (
         "A picture from draw_scene_picture is drawn new in one step; a picture from "
-        "draw_product_shots is drawn new from its one shop photo."
+        "draw_product_shots is drawn new from its one photo."
     )
     assert REDRAW_SOURCE_FACT in FIX_FACTS
 

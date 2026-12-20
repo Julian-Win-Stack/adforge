@@ -449,23 +449,26 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
 
 
 @pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("customer", [False, True], ids=["shop", "customer"])
 def test_an_unchecked_page_photo_is_checked_and_cleaned_before_the_draw(
-    fake_model: FakeModel,
+    fake_model: FakeModel, customer: bool
 ) -> None:
     scene = Scene.objects.get(number=1)
-    photo = scene.job.product.library.get(number=2)
+    number = customer_photo(scene.job).number if customer else 2
+    photo = scene.job.product.library.get(number=number)
     assert photo.words is None
     fake_model.respond(frame_words.PHOTO_PURPOSE, look_with(OVERLAY))
     fake_model.draws(frame_words.ERASE_PURPOSE, lambda _: MUG_SIDE)
     fake_model.respond(frame_words.PHOTO_ERASE_CHECK_PURPOSE, look_with())
 
-    selected, reason = product_shots._starting_photo(scene, 2, clean=True)
+    selected, reason = product_shots._starting_photo(scene, number, clean=True)
 
     assert not reason and selected is not None
     photo.refresh_from_db()
     assert photo.words is not None
     assert selected.file == photo.words["erased"] != photo.file
     assert selected.original_file == photo.file
+    assert selected.customer_photo is customer
     assert len(handoffs(frame_words.PHOTO_PURPOSE)) == len(handoffs(frame_words.ERASE_PURPOSE)) == 1
 
 
@@ -922,6 +925,20 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
     assert form(second)["start_from"] == photo.number
     assert handoffs(product_shots.SHOT_PURPOSE)[-1]["pictures"] == [replaced, portrait]
     assert len(handoffs("swap_face")) == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_customer_reference_does_not_need_the_old_real_photos_presenter() -> None:
+    scene = Scene.objects.get(number=1)
+    photo = customer_photo(scene.job)
+    scene.starts_from = "real_photo"
+    scene.saved_person_in_shot = True
+
+    selected, reason = product_shots._starting_photo(scene, photo.number, clean=True)
+
+    assert not reason and selected is not None
+    assert selected.file == photo.file and selected.customer_photo
+    assert not handoffs("swap_face")
 
 
 # --- A bad shot redone alone ------------------------------------------------------------------

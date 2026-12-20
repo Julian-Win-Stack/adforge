@@ -6,7 +6,7 @@ from agents.scene_agent import draw_starting_picture, silent
 
 FACT = (
     "The picture model copies the product from the photo it is given and mixes photos when "
-    "given several. draw_product_shots draws each product shot from ONE real shop photo that "
+    "given several. draw_product_shots draws each product shot from ONE real photo that "
     "shows the side the shot sees, so the product keeps that photo's look. draw_scene_picture "
     "draws the whole picture in one step from several photos and words."
 )
@@ -31,7 +31,7 @@ def test_draw_scene_picture_keeps_the_bare_first_fact_before_the_plan_guidance()
 def test_the_one_step_box_and_its_refusal_read_as_approved() -> None:
     assert one_agent_scenes.ONE_STEP_BOX == (
         "Why this picture is drawn in one step here and not with draw_product_shots, which draws "
-        'the product from one real shop photo. Write "no product" when this picture does not show '
+        'the product from one real photo. Write "no product" when this picture does not show '
         "the product. Any reason is taken as written."
     )
     assert one_agent_scenes.ONE_STEP_BLANK == (

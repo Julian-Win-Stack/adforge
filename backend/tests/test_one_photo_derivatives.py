@@ -70,6 +70,7 @@ def recorded_start(job: Job, *, colour: bool, photo: LibraryEntry | None = None)
             else ONE_PHOTO_LINE,
             library_number=source.number,
             original_file=source.file,
+            customer_photo=isinstance(source.source, CustomerPhoto),
         )
     ]
     if colour:
@@ -139,6 +140,7 @@ def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
     )
     chosen = customer_photo(job) if customer else entry(job.product.library.get(number=1))
     start = recorded_start(job, colour=colour, photo=chosen)
+    assert (start.sent or {})["photos"][0].get("customer_photo", False) is customer
     photo = chosen.file
     extra = LibraryItem.objects.get(number=2).file
     edited = picture(1152, 2048, (20, 40, 60))
@@ -383,16 +385,19 @@ def test_a_redo_never_draws_from_replacement_pixels_at_the_saved_library_number(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("six_scenes")
 @pytest.mark.parametrize(
-    "customer", [False, True], ids=["named-shop-photo", "saved-customer-photo"]
+    "kind", ["named-shop-photo", "saved-customer-photo", "named-customer-photo"]
 )
-def test_edit_and_end_keep_the_photo_from_the_part_fix(steps: HeldSteps, customer: bool) -> None:
+def test_edit_and_end_keep_the_photo_from_the_part_fix(steps: HeldSteps, kind: str) -> None:
     job = Job.objects.get()
     session = job.session
     assert session is not None
     repair_args: dict[str, object] = {"scene": 1, "part": "the handle", "what": "one handle"}
+    customer = kind != "named-shop-photo"
     if customer:
         named = customer_photo(job)
-        old = recorded_start(job, colour=False, photo=named)
+        old = recorded_start(
+            job, colour=False, photo=named if kind == "saved-customer-photo" else None
+        )
     else:
         old = recorded_start(job, colour=True)
         named = add_to_library(
@@ -402,6 +407,7 @@ def test_edit_and_end_keep_the_photo_from_the_part_fix(steps: HeldSteps, custome
             PagePhoto(photo=3),
         )
         job.product.photos.create(position=3, file=named.file)
+    if kind != "saved-customer-photo":
         repair_args["photo"] = named.number
     repair_call = ToolCall.objects.create(
         session=session,

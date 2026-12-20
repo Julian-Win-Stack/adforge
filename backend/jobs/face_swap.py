@@ -139,9 +139,11 @@ def for_scene(scene: Scene, item: LibraryEntry) -> LibraryEntry:
         # A legacy silent scene keeps the photographed model unless the owner saved
         # a request to swap in a made-up person.
         return item
-    needs_swap = scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
-    what = _photo_with_a_face(job, item)
     customer = isinstance(item.source, CustomerPhoto)
+    needs_swap = (
+        not customer and scene.starts_from == "real_photo" and scene.saved_person_in_shot is True
+    )
+    what = _photo_with_a_face(job, item)
     if not needs_swap and what is None:
         return item
     portrait = _portrait(job)

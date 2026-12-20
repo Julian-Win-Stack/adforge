@@ -1216,17 +1216,21 @@ def resolve_time(value: str, cuts: Sequence[TimelineCut], seconds: float) -> flo
 
 
 def _css_addresses(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[str]:
+    return (token.value for token in _css_resource_tokens(tokens, use_strings=use_strings))
+
+
+def _css_resource_tokens(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[Any]:
     after_import = False
     for token in tokens:
         if token.type in {"comment", "whitespace"}:
             continue
         if token.type == "url" or (token.type == "string" and (use_strings or after_import)):
-            yield token.value
+            yield token
         children = getattr(token, "content", ())
         if token.type == "function":
             children = token.arguments
         if children:
-            yield from _css_addresses(
+            yield from _css_resource_tokens(
                 children,
                 use_strings=token.type == "function"
                 and token.lower_name in {"url", "image-set", "-webkit-image-set"},
@@ -1438,24 +1442,13 @@ def without_named_pictures(html: str, names: Collection[str]) -> tuple[str, tupl
     return (str(soup), tuple(omitted)) if omitted else (html, ())
 
 
-def _omit_css_pictures(
-    tokens: Iterable[Any], omit: Callable[[str], bool], *, strings: bool = False
-) -> bool:
+def _omit_css_pictures(tokens: Iterable[Any], omit: Callable[[str], bool]) -> bool:
     changed = False
-    for token in tokens:
-        if token.type == "url" or (token.type == "string" and strings):
-            if omit(token.value):
-                token.value = "#"
-                token.representation = 'url("#")' if token.type == "url" else '"#"'
-                changed = True
-        elif token.type == "function":
-            changed |= _omit_css_pictures(
-                token.arguments,
-                omit,
-                strings=token.lower_name in {"url", "image-set", "-webkit-image-set"},
-            )
-        elif (children := getattr(token, "content", None)) is not None:
-            changed |= _omit_css_pictures(children, omit)
+    for token in _css_resource_tokens(tokens):
+        if omit(token.value):
+            token.value = "#"
+            token.representation = 'url("#")' if token.type == "url" else '"#"'
+            changed = True
     return changed
 
 

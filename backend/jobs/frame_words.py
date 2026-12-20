@@ -29,6 +29,7 @@ from gateway.types import (
 from . import notices
 from .job_locks import ERASE_FRAME_WORDS_LOCK, LOOK_AT_PHOTO_WORDS_LOCK, one_at_a_time
 from .library import (
+    CustomerPhoto,
     FrameWords,
     LibraryEntry,
     LookFrame,
@@ -225,13 +226,13 @@ def find(job: Job, pictures: Sequence[bytes]) -> list[FrameWords]:
 
 
 def is_photo(item: LibraryEntry) -> bool:
-    return isinstance(item.source, PagePhoto) or (
+    return isinstance(item.source, (PagePhoto, CustomerPhoto)) or (
         isinstance(item.source, OwnerPhoto) and item.file == item.source.original
     )
 
 
 def look_at_photos(job: Job, items: Sequence[LibraryEntry]) -> bool:
-    """Save the caption check for the listed page photos and original owner photos."""
+    """Save the caption check for the listed page, customer and original owner photos."""
     candidates = [item for item in items if item.words is None and is_photo(item)]
     if not candidates:
         return False
