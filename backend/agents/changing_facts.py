@@ -25,7 +25,7 @@ from typing import Any
 
 from django.utils import timezone
 
-from chat.models import Session
+from chat.models import Message, Session
 from gateway.models import ModelCall
 from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs import ad_words, library_items, product_card, product_look, product_options, tiny_product
@@ -45,9 +45,12 @@ SCREEN_CHANGED = (
 
 IDEAS_SIZE_FACT = (
     "No real size was found for this product on the page, in the listing or in the photos. "
-    "The app's guess is about {size} at its longest, rough. Ask the owner on this card, as "
-    "one question with the guess as your pick. Leave the question out for a soft product that "
-    "takes its size from the body wearing it, such as clothing."
+    "The app's guess is about {size} at its longest, rough. When you write a new Ideas card, "
+    "ask the owner one size question with the guess as your pick. Leave the question out for "
+    "a soft product that takes its size from the body wearing it, such as clothing."
+)
+IDEAS_SIZE_KNOWN = (
+    "The owner gave the product's size. The Ideas card no longer needs a size question."
 )
 
 
@@ -250,8 +253,23 @@ def facts_now(session: Session, read_up_to: int) -> list[Fact]:
         ),
     ]
     if product is not None:
-        found.append(Fact("ideas_size", _ideas_size(product), ""))
+        found.append(_ideas_size_fact(product, session, read_up_to))
     return found
+
+
+def _ideas_size_fact(product: Product, session: Session, read_up_to: int) -> Fact:
+    text = _ideas_size(product)
+    if text and (
+        session.messages.filter(role=Message.Role.USER, seq__lte=read_up_to)
+        .order_by("-seq")
+        .values_list("answers_plan_card_id", flat=True)
+        .first()
+        is not None
+    ):
+        # An approval starts a plan. A size that arrived after this card belongs on a later card.
+        text = ""
+    gone = IDEAS_SIZE_KNOWN if product.longest_side_from == tiny_product.FROM_OWNER else ""
+    return Fact("ideas_size", text, gone)
 
 
 def _ideas_size(product: Product) -> str:
