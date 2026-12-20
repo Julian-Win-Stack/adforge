@@ -609,6 +609,8 @@ class DrawProductShots(AdTool):
                         if number in prepared.kept
                         else "",
                         owner_quote_note=quote_notes[number].line if number in quote_notes else "",
+                        owner_quote_verified=number in quote_notes
+                        and quote_notes[number].owner_asked,
                     )
         started = ", ".join(map(str, locked))
         call.result = " ".join([STARTED.format(scenes=started), *changes])
@@ -707,6 +709,7 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     check_side_on_fallback: bool = False
     fallback_owner_quote: str = ""
     owner_quote_note: str = ""
+    owner_quote_verified: bool = False
     replacement_photo: SelectedPhoto | None = None
     photo_preparation: Literal["draw", "redo"] | None = None
     # The shot's group: its name, every shot of it with its on_product, the people, place and
@@ -775,6 +778,7 @@ def _start_shot(
     check_side_on_fallback: bool = False,
     fallback_owner_quote: str = "",
     owner_quote_note: str = "",
+    owner_quote_verified: bool = False,
     replacement: SelectedPhoto | None = None,
     photo_preparation: Literal["draw", "redo"] | None = None,
 ) -> None:
@@ -796,6 +800,7 @@ def _start_shot(
         **({"check_side_on_fallback": True} if check_side_on_fallback else {}),
         **({"fallback_owner_quote": fallback_owner_quote} if fallback_owner_quote else {}),
         **({"owner_quote_note": owner_quote_note} if owner_quote_note else {}),
+        **({"owner_quote_verified": True} if owner_quote_verified else {}),
         **({REPLACEMENT_PHOTO: replacement.model_dump(exclude_none=True)} if replacement else {}),
         **({"photo_preparation": photo_preparation} if photo_preparation is not None else {}),
         **({"change": change} if change else {}),
@@ -1070,7 +1075,7 @@ def _bigger_source(scene: Scene, tool: ShotPicture, number: int) -> SelectedPhot
 
 def _check_fallback_side(
     call: ToolCall, scene: Scene, tool: ShotPicture, number: int, file: str
-) -> str:
+) -> side_check.Finding | None:
     if not (
         settings.SIDE_CHECK_BEFORE_DRAW
         and not side_check.is_worker_pickup()
@@ -1078,7 +1083,7 @@ def _check_fallback_side(
         and not key_moment.replaying_archived_clip()
         and real_pictures.shows_the_product(scene)
     ):
-        return ""
+        return None
     note = side_check.owner_request(
         call.session,
         tool.fallback_owner_quote,
@@ -1089,7 +1094,7 @@ def _check_fallback_side(
     if note is not None:
         note.record(scene.job)
         if note.owner_asked:
-            return note.line
+            return note
     answer = side_check.ask(
         scene.job, file, _side_words(tool.description.strip(), tool.change), scene=scene.number
     )
@@ -1101,7 +1106,7 @@ def _check_fallback_side(
         if note is not None:
             lines.append(note.line)
         raise Refused(side_check.fallback_refusal(scene.job, lines))
-    return note.line if note is not None else ""
+    return note
 
 
 def _draw_one_photo(
@@ -1118,9 +1123,11 @@ def _draw_one_photo(
     colour = cut_and_send.planned_colour(scene)
     preparation = None
     owner_quote_note = tool.owner_quote_note
+    owner_quote_verified = tool.owner_quote_verified
     if previous is not None:
         details = previous.handoff["details"]
         owner_quote_note = str(details.get("owner_quote_note") or owner_quote_note)
+        owner_quote_verified = bool(details.get("owner_quote_verified", owner_quote_verified))
         sent = [SelectedPhoto.model_validate(photo) for photo in details["selected_photos"]]
         source = sent[0]
         if saved := details.get("source_preparation"):
@@ -1169,9 +1176,12 @@ def _draw_one_photo(
             raise Refused(SIDE_SOURCE_CHANGED)
         if not_laid and tool.check_side_on_fallback:
             assert source.library_number is not None
-            owner_quote_note = _check_fallback_side(
+            fallback_note = _check_fallback_side(
                 call, scene, tool, source.library_number, source.file
             )
+            if fallback_note is not None:
+                owner_quote_note = fallback_note.line
+                owner_quote_verified = fallback_note.owner_asked
         draw_file = source.file
         if settings.BIGGER_PHOTO_BEFORE_DRAW and tool.photo_preparation is not None:
             source, draw_file, preparation = shot_photo.prepare(
@@ -1269,6 +1279,7 @@ def _draw_one_photo(
                             else {}
                         ),
                         **({"owner_quote_note": owner_quote_note} if owner_quote_note else {}),
+                        **({"owner_quote_verified": True} if owner_quote_verified else {}),
                     },
                 )
             except BlockedBySafetyFilter:
@@ -1302,16 +1313,20 @@ def _draw_one_photo(
         source=source,
     )
     sized = drawn_size.size_drawn(scene.job, redrawn.file)
+    if owner_quote_verified and source.library_number is not None:
+        owner_quote_note = side_check.OWNER_LINE.format(
+            scene=scene.number, photo=source.library_number
+        )
     told = tuple(
         filter(
             None,
             (
                 not_laid,
+                owner_quote_note,
                 redrawn.line,
                 sized.line if sized else "",
                 STARTED_FROM_PHOTO.format(number=source.library_number),
                 *(preparation.lines(scene.number) if preparation is not None else ()),
-                owner_quote_note,
             ),
         )
     )
