@@ -5,6 +5,7 @@ from typing import Any
 
 import PIL.Image
 import pytest
+from django.db.models.signals import post_save
 
 from adforge import file_store
 from gateway.fake import FakeModel
@@ -14,6 +15,7 @@ from jobs import body_measure, library, library_items, listing_size, product_loo
 from jobs.models import Job, Product, ProductPhoto
 
 from .conftest import LABELLED, LOOK_WRITTEN
+from .test_producer_restarts import WorkerStopped, the_worker_stops
 
 PURPOSE = "read_listing_size"
 
@@ -24,6 +26,7 @@ def listing_job() -> Job:
         product_url="https://example.test/product",
         page_html_key=file_store.save("tests/listing.html", b"<title>The listing title</title>"),
         page_text="The product is available in two finishes.",
+        page_text_full="The product is available in two finishes. Full listing description.",
         product_options=["Oak", "Walnut"],
         product_name="Name on the Product card",
     )
@@ -78,10 +81,14 @@ def test_the_reader_uses_the_largest_labelled_images_and_picks_the_longest_main_
         _put_photo(listing_job, position, width, measured=True)
 
     def read(request: ModelRequest[Any]) -> dict[str, Any]:
+        listing_job.product.refresh_from_db()
+        assert listing_job.product.product_look_status == product_look.READY
+        assert listing_job.product.longest_side_status == product_look.SIZE_PENDING
         assert request.handoff.model_dump() == {
+            "product_url": "https://example.test/product",
             "title": "The listing title",
             "options": ["Oak", "Walnut"],
-            "page_text": "The product is available in two finishes.",
+            "page_text": "The product is available in two finishes. Full listing description.",
         }
         assert listing_size.PICTURE_INSTRUCTION in request.instructions
         assert [image.label for image in request.images] == [
@@ -116,6 +123,7 @@ def test_the_reader_uses_the_largest_labelled_images_and_picks_the_longest_main_
     listing_job.product.refresh_from_db()
     assert listing_job.product.longest_side_mm == pytest.approx(279.4)
     assert listing_job.product.longest_side_from == "listing"
+    assert listing_job.product.longest_side_status == product_look.SIZE_DONE
     assert not ModelCall.objects.filter(purpose=body_measure.PURPOSE).exists()
     [call] = ModelCall.objects.filter(purpose=PURPOSE)
     assert call.job_id == listing_job.pk and call.tool_call_id is None
@@ -233,3 +241,58 @@ def test_the_listing_length_is_converted_to_millimetres(
 
     listing_job.product.refresh_from_db()
     assert listing_job.product.longest_side_mm == pytest.approx(expected_mm)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_another_ad_reuses_the_listings_paid_answer_after_the_worker_stops(
+    listing_job: Job, fake_model: FakeModel
+) -> None:
+    fake_model.respond(PURPOSE, {"measurements": [_measurement(20, "cm")]})
+    with (
+        pytest.raises(WorkerStopped),
+        the_worker_stops(
+            post_save,
+            ModelCall,
+            when=lambda call: (
+                call.purpose == PURPOSE and call.outcome == ModelCall.Outcome.SUCCEEDED
+            ),
+            after_commit=True,
+        ),
+    ):
+        product_look.ensure(listing_job)
+
+    product = listing_job.product
+    product.refresh_from_db()
+    assert product.product_look_status == product_look.READY
+    assert product.longest_side_status == product_look.SIZE_PENDING
+    assert product.longest_side_mm is None
+    another_ad = Job.objects.create(product=product, number=2)
+    product_look.ensure(another_ad)
+
+    product.refresh_from_db()
+    assert product.longest_side_mm == 200
+    assert product.longest_side_status == product_look.SIZE_DONE
+    [call] = ModelCall.objects.filter(purpose=PURPOSE)
+    assert call.job_id == listing_job.pk
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_listing_call_interrupted_after_dispatch_is_skipped_without_paying_again(
+    listing_job: Job, fake_model: FakeModel
+) -> None:
+    fake_model.respond(PURPOSE, WorkerStopped())
+    with pytest.raises(WorkerStopped):
+        product_look.ensure(listing_job)
+
+    another_ad = Job.objects.create(product=listing_job.product, number=2)
+    product_look.ensure(another_ad)
+
+    listing_job.product.refresh_from_db()
+    assert listing_job.product.longest_side_status == product_look.SIZE_DONE
+    assert ModelCall.objects.filter(purpose=PURPOSE).get().outcome == ModelCall.Outcome.STARTED
+    assert ModelCall.objects.filter(purpose=body_measure.PURPOSE).count() == 1
+    assert any(
+        notice["kind"] == "listing_size_failed"
+        and "the worker stopped before the listing reader answered" in notice["text"]
+        for notice in listing_job.product.warnings
+    )

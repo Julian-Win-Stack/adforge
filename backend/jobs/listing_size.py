@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, FiniteFloat
 
 from adforge import file_store
 from gateway.gateway import call_model, charged_to
+from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
 from . import notices, page
@@ -71,6 +72,7 @@ WEARABLE_SIZES = ("ring size", "bracelet or bangle size")
 
 
 class _Listing(Handoff):
+    product_url: str
     title: str
     options: list[str]
     page_text: str
@@ -147,6 +149,30 @@ def keep(job: Job, product: Product) -> bool:
 
 
 def _read(job: Job, product: Product) -> _Size:
+    answer = _recorded_answer(product) or _ask(job, product)
+    lengths, choices = [], []
+    for measurement in answer.measurements:
+        if (mm := measurement.as_mm()) is not None:
+            if measurement.buyer_picked or measurement.part in WEARABLE_SIZES:
+                choices.append(mm)
+            else:
+                lengths.append(mm)
+    return _Size(max(lengths, default=None), [min(choices), max(choices)] if choices else [])
+
+
+def _recorded_answer(product: Product) -> _Answer | None:
+    """Recover the receipt across ads, including an attempt interrupted after dispatch."""
+    attempt = ModelCall.objects.filter(
+        job__product=product, purpose=PURPOSE, handoff__product_url=product.product_url
+    ).last()
+    if attempt is None:
+        return None
+    if attempt.outcome == ModelCall.Outcome.SUCCEEDED:
+        return _Answer.model_validate(attempt.output)
+    raise ValueError(attempt.error or "the worker stopped before the listing reader answered")
+
+
+def _ask(job: Job, product: Product) -> _Answer:
     images = [
         Image(PICTURE_LABEL.format(number=item.number), item.file)
         for item in sorted(
@@ -161,27 +187,22 @@ def _read(job: Job, product: Product) -> _Size:
     if images:
         instructions = f"{instructions}\n{PICTURE_INSTRUCTION}"
     with charged_to(None):
-        answer = call_model(
+        return call_model(
             job=job,
             purpose=PURPOSE,
             instructions=instructions,
             handoff=_Listing(
-                title=title, options=product.product_options, page_text=product.page_text
+                product_url=product.product_url,
+                title=title,
+                options=product.product_options,
+                page_text=product.page_text_full or product.page_text,
             ),
             output=_Answer,
             images=images,
             full_size_images=True,
-            pay_once=True,
             single_attempt=True,
+            save_intent=True,
         )
-    lengths, choices = [], []
-    for measurement in answer.measurements:
-        if (mm := measurement.as_mm()) is not None:
-            if measurement.buyer_picked or measurement.part in WEARABLE_SIZES:
-                choices.append(mm)
-            else:
-                lengths.append(mm)
-    return _Size(max(lengths, default=None), [min(choices), max(choices)] if choices else [])
 
 
 def _title(product: Product) -> str:
