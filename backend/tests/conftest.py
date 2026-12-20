@@ -1386,9 +1386,9 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
     Exclude the Product card when asserting the order of the other steps of a page read.
-    The on-screen checks run in the background whenever a picture joins the library, and the
-    look line once a page is read (tests/test_product_look.py counts its calls), so they are
-    left out too."""
+    The on-screen checks run in the background whenever a picture joins the library. The
+    look line and listing size also run in the background after the page read and have their
+    own call-count assertions."""
     calls = ModelCall.objects.exclude(
         purpose__in=(
             "produce",
@@ -1396,6 +1396,7 @@ def paid_for(*, including_card: bool = True) -> list[str]:
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
             product_look.BOX_PURPOSE,
+            listing_size.PURPOSE,
         )
     )
     if not including_card:
