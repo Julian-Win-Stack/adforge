@@ -15,8 +15,8 @@ from chat.models import Message
 from gateway.gateway import call_model, edit_picture
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
-from jobs import frame_words, library_items, notices, product_card, product_edges, real_pictures
-from jobs.library import LibraryEntry, LookFrame, Side
+from jobs import library_items, notices, product_card, product_edges, real_pictures
+from jobs.library import Side
 from jobs.models import Scene, SceneStep
 
 from .photos import COLOUR_PHOTO_LINE, SelectedPhoto
@@ -71,6 +71,7 @@ class Record(BaseModel):
     redraw_photo: int | None = None
     ran: bool = False
     kept: bool = False
+    lookup_failed: bool = False
     reason: str = ""
 
     def line(self, scene: int) -> str:
@@ -98,10 +99,10 @@ class Result:
     record: Record
 
 
-def with_label(scene: Scene, source: SelectedPhoto) -> SelectedPhoto:
-    """Save the label of the actual library source, including after a swap or a crop."""
+def _label(scene: Scene, source: SelectedPhoto) -> Side:
+    """Read the saved label, falling back to the same file in an older shot's library."""
     if source.side in SIDES:
-        return source
+        return cast(Side, source.side)
     original = source.original_file or source.file
     item = next(
         (
@@ -111,8 +112,7 @@ def with_label(scene: Scene, source: SelectedPhoto) -> SelectedPhoto:
         ),
         None,
     )
-    side = item.side if item is not None and item.side in SIDES else "none"
-    return source.model_copy(update={"side": side})
+    return item.side if item is not None and item.side in SIDES else "none"
 
 
 def check(
@@ -142,9 +142,9 @@ def check(
         return _result(key, prompt, photos, record, previous)
 
     source = photos[0]
-    label = source.side if source.side in SIDES else with_label(scene, source).side
-    record = Record(first_photo=source.library_number, first_label=cast(Side, label))
+    record = Record(first_photo=source.library_number, first_label="none")
     try:
+        record.first_label = _label(scene, source)
         if receipt is None:
             product = product_card.card_of(scene.job).name
             answer = call_model(
@@ -173,39 +173,13 @@ def check(
     if answer is not None:
         record.side, record.second_side = answer.side, answer.second_side
         if answer.side not in ("none", record.first_label) and record.first_label != "none":
-            if previous is None:
-                replacement = _best_photo(scene, answer.side, drawing_source)
-                if replacement is not None:
-                    record.ran = True
-                    record.redraw_photo = replacement.library_number
-                    sent_prompt, sent_files, sent_photos = _replace(
-                        prompt, files, photos, replacement
-                    )
-                    try:
-                        edit_picture(
-                            job=scene.job,
-                            purpose=purpose,
-                            prompt=sent_prompt,
-                            pictures=sent_files,
-                            details={
-                                "group": group,
-                                "scene": scene.number,
-                                "start_from": replacement.library_number,
-                                "selected_photos": [
-                                    photo.model_dump(exclude_none=True) for photo in sent_photos
-                                ],
-                                REDRAW_MARKER: True,
-                            },
-                            single_attempt=True,
-                        )
-                    except StoppedByPause:
-                        raise
-                    except Exception as error:
-                        logger.warning("Scene step %s: side redraw failed: %s", step.pk, error)
-                        record.reason = type(error).__name__
-                    previous = redrawing.first()
-                else:
-                    record.reason = "no matching photo"
+            if previous is None and settings.SIDE_CHECK_AFTER_DRAW:
+                _redraw(
+                    step, prompt, files, photos, purpose, group, answer.side, drawing_source, record
+                )
+                previous = redrawing.first()
+            elif previous is None:
+                record.reason = "disabled before redraw"
             if previous is not None:
                 record.ran = True
                 record.redraw_photo = previous.handoff["details"]["start_from"]
@@ -213,6 +187,58 @@ def check(
                 record.reason = "" if record.kept else _why(previous)
     _finish(step, receipt, record)
     return _result(key, prompt, photos, record, previous)
+
+
+def _redraw(
+    step: SceneStep,
+    prompt: str,
+    files: Sequence[str],
+    photos: list[SelectedPhoto],
+    purpose: str,
+    group: str,
+    side: Side,
+    drawing_source: Callable[[int], SelectedPhoto | None],
+    record: Record,
+) -> None:
+    from agents.pause import StoppedByPause
+
+    scene = step.scene
+    try:
+        replacement = _best_photo(scene, side, drawing_source)
+    except StoppedByPause:
+        raise
+    except Exception as error:
+        logger.warning("Scene step %s: matching side photo lookup failed: %s", step.pk, error)
+        record.lookup_failed = True
+        record.reason = type(error).__name__
+        return
+    if replacement is None:
+        record.reason = "no matching photo"
+        return
+
+    record.ran = True
+    record.redraw_photo = replacement.library_number
+    sent_prompt, sent_files, sent_photos = _replace(prompt, files, photos, replacement)
+    try:
+        edit_picture(
+            job=scene.job,
+            purpose=purpose,
+            prompt=sent_prompt,
+            pictures=sent_files,
+            details={
+                "group": group,
+                "scene": scene.number,
+                "start_from": replacement.library_number,
+                "selected_photos": [photo.model_dump(exclude_none=True) for photo in sent_photos],
+                REDRAW_MARKER: True,
+            },
+            single_attempt=True,
+        )
+    except StoppedByPause:
+        raise
+    except Exception as error:
+        logger.warning("Scene step %s: side redraw failed: %s", step.pk, error)
+        record.reason = type(error).__name__
 
 
 def _why(receipt: ModelCall) -> str:
@@ -232,7 +258,6 @@ def _best_photo(
             if photo.side == side
             and (mark := product_edges.saved_mark(job, photo)) is not None
             and mark.whole
-            and _caption_ready(photo)
         ),
         key=lambda photo: (-(real_pictures.real_width(job, photo) or 0), photo.number),
     )
@@ -240,13 +265,6 @@ def _best_photo(
         if source := drawing_source(photo.number):
             return source.model_copy(update={"side": side})
     return None
-
-
-def _caption_ready(photo: LibraryEntry) -> bool:
-    """Select only a whole source that needs no additional paid caption work."""
-    if photo.words is None:
-        return not (frame_words.is_photo(photo) or isinstance(photo.source, LookFrame))
-    return not frame_words.needs_erase(photo, None)
 
 
 def _replace(
@@ -297,6 +315,12 @@ def _finish(step: SceneStep, receipt: ModelCall | None, record: Record) -> None:
     if record.side is None:
         kind = notices.SHOT_SIDE_AFTER_DRAW_UNANSWERED
         line = f"Scene {scene.number}: the drawn picture's side was unanswered ({record.reason})."
+    elif record.lookup_failed:
+        kind = notices.SHOT_SIDE_LOOKUP_FAILED
+        line = (
+            f"Scene {scene.number}: the matching side photo could not be looked up "
+            f"({record.reason}). The first drawing was kept."
+        )
     elif record.ran:
         kind = notices.SHOT_SIDE_REDRAWN
         if not record.kept:

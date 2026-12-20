@@ -66,6 +66,7 @@ def test_the_original_drawing_is_kept_when_a_side_cannot_be_matched(
     made = run(start())
 
     [original] = ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE)
+    assert isinstance(original.output, dict)
     assert made.file == original.output["file"]
     kept = form(made)
     assert kept["start_from"] == 1
@@ -157,6 +158,7 @@ def test_a_restarted_step_reuses_the_side_answer_and_the_redraw(
     api: APIClient,
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
     stop_at: str,
 ) -> None:
     job = Job.objects.get()
@@ -188,14 +190,55 @@ def test_a_restarted_step_reuses_the_side_answer_and_the_redraw(
         with pytest.raises(WorkerStopped):
             run(step)
         step.refresh_from_db()
+        if stop_at == "after redraw":
+            settings.SIDE_CHECK_AFTER_DRAW = False
         made = run(step)
 
     first, redraw = ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE).order_by("pk")
     assert len(handoffs(shot_side_after_draw.PURPOSE)) == 1
     if stop_at == "after redraw":
+        assert isinstance(redraw.output, dict)
         assert made.file == redraw.output["file"]
         assert form(made)["start_from"] == 2
     else:
+        assert isinstance(first.output, dict)
         assert made.file == first.output["file"]
         assert form(made)["start_from"] == 1
     assert len(recorded(api, session_id, kind=notices.SHOT_SIDE_REDRAWN.name)) == 1
+
+
+def test_turning_the_check_off_on_pickup_never_starts_a_new_redraw(
+    fake_model: FakeModel, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop_before_choosing(*_: object) -> None:
+        raise WorkerStopped
+
+    answer(fake_model, "side")
+    monkeypatch.setattr(shot_side_after_draw, "_best_photo", stop_before_choosing)
+    step = start()
+    with pytest.raises(WorkerStopped):
+        run(step)
+
+    settings.SIDE_CHECK_AFTER_DRAW = False
+    step.refresh_from_db()
+    made = run(step)
+
+    assert len(handoffs(shot_side_after_draw.PURPOSE)) == 1
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
+    assert form(made)["start_from"] == 1
+
+
+def test_failed_setup_keeps_the_first_drawing(
+    fake_model: FakeModel, api: APIClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(*_: object) -> None:
+        raise OSError("The photo store was unavailable.")
+
+    answer(fake_model, "side")
+    monkeypatch.setattr(shot_side_after_draw, "_best_photo", unavailable)
+
+    made = run(start())
+
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
+    assert form(made)["start_from"] == 1
+    assert recorded(api, session_id, kind=notices.SHOT_SIDE_LOOKUP_FAILED.name)
