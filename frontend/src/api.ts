@@ -413,10 +413,12 @@ export type ShopOffer = {
   terms_url: string;
 };
 
-/** A named folder the owner files sessions into in the sidebar. */
+/** A named folder the owner files sessions into in the sidebar, at the top or inside
+ * another folder (its parent). */
 export type Folder = {
   id: string;
   name: string;
+  parent?: string | null;
   created_at: string;
   /** The ids of staff's statuses on the folder, in the menu's order; only staff get them. */
   staff_statuses?: number[];
@@ -1081,8 +1083,18 @@ export async function listFolders(): Promise<Folder[]> {
   return readJson<Folder[]>(await apiFetch("/api/folders/"));
 }
 
-export async function makeFolder(name: string): Promise<Folder> {
-  return readJson<Folder>(await apiFetch("/api/folders/", jsonRequest("POST", { name })));
+/** Makes a folder at the top, or inside the folder given. */
+export async function makeFolder(name: string, parent: string | null = null): Promise<Folder> {
+  return readJson<Folder>(
+    await apiFetch("/api/folders/", jsonRequest("POST", parent ? { name, parent } : { name })),
+  );
+}
+
+/** Puts a folder inside another, or at the top with null. */
+export async function moveFolder(folderId: string, parent: string | null): Promise<Folder> {
+  return readJson<Folder>(
+    await apiFetch(`/api/folders/${folderId}/`, jsonRequest("PATCH", { parent })),
+  );
 }
 
 export async function renameFolder(folderId: string, name: string): Promise<Folder> {
@@ -1105,7 +1117,8 @@ export async function deleteSession(sessionId: string): Promise<void> {
   if (!response.ok) await refused(response);
 }
 
-/** Removes a folder and keeps its sessions loose, or hides them when asked. */
+/** Removes a folder and moves what was inside it up one level, or hides every session
+ * inside it, at any depth, when asked. */
 export async function removeFolder(folderId: string, withSessions = false): Promise<void> {
   const query = withSessions ? "?sessions=delete" : "";
   const response = await apiFetch(`/api/folders/${folderId}/${query}`, { method: "DELETE" });

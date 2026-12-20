@@ -15,6 +15,7 @@ import {
   deleteSession,
   getMessagesSince,
   makeFolder,
+  moveFolder,
   moveSession,
   removeFolder,
   renameFolder,
@@ -38,15 +39,18 @@ import { Menu, type MenuChoice } from "./Menu";
 import { CopyAdLinksButton } from "./CopyAdLinks";
 import { sameIds, StatusChip } from "./StaffNotes";
 
+/** How long a drag rests on a closed folder before it opens. */
+const OPEN_ON_HOLD_MS = 600;
 /** Where the open folders are remembered between visits, in this browser only. */
 const OPEN_FOLDERS_KEY = "adforge.open-folders";
 type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string };
 
 /** The sessions on the side, called chats on screen: the owner's folders, each holding the
- * sessions filed in it, then every session in no folder, newest first, a way to start
- * another and the one being read. A session has no name until its first message gives it
- * one. Each row has one ⋯ menu: Rename, Duplicate, Move to folder and Delete. A session is
- * filed by that menu or by dragging it onto a folder, and taken out the same ways. Staff
+ * folders and sessions filed in it, then every session in no folder, newest first, a way to
+ * start another and the one being read. A session has no name until its first message gives
+ * it one. Each row has one ⋯ menu: Rename, Duplicate, Move to folder and Delete. A session
+ * or a folder is filed by that menu or by dragging it onto a folder, and taken out the same
+ * ways; a closed folder held under a drag opens. Staff
  * also see other owners' chats, under each owner's email, below their own. At the foot, the
  * signed-in email and a menu to sign out, and for staff to invite someone; above it, for a
  * limited account, the free-ads meter. */
@@ -110,7 +114,8 @@ export function SessionList({
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<Set<string>>(readOpenFolders);
-  /** The folder whose name is being typed: "new" for one being made. */
+  /** The folder whose name is being typed: "new" for one being made at the top, and
+   * "new:" and its parent's id for one being made inside a folder. */
   const [naming, setNaming] = useState<string | null>(null);
   const [folderName, setFolderName] = useState("");
   const [removing, setRemoving] = useState<Removal | null>(null);
@@ -118,13 +123,27 @@ export function SessionList({
   /** A folder name on its way to the server, so a second Enter sends nothing. */
   const [savingFolder, setSavingFolder] = useState(false);
   const [menu, setMenu] = useState<{ anchor: HTMLElement; for: string } | null>(null);
+  /** What is being dragged: a session's id, or "folder:" and a folder's id. */
   const [dragging, setDraggingState] = useState<string | null>(null);
   // Drag events can come faster than the list redraws, so the drop zones read this.
   const draggingNow = useRef<string | null>(null);
-  function setDragging(sessionId: string | null) {
-    draggingNow.current = sessionId;
-    setDraggingState(sessionId);
+  function setDragging(key: string | null) {
+    draggingNow.current = key;
+    setDraggingState(key);
+    if (key === null) holdOpen(null);
   }
+  /** The closed folder a drag is held over, which opens after a moment, as in a file
+   * manager. */
+  const hovering = useRef<{ folderId: string; timer: number } | null>(null);
+  function holdOpen(folderId: string | null) {
+    if (hovering.current?.folderId === folderId) return;
+    if (hovering.current) window.clearTimeout(hovering.current.timer);
+    hovering.current =
+      folderId === null
+        ? null
+        : { folderId, timer: window.setTimeout(() => open(folderId), OPEN_ON_HOLD_MS) };
+  }
+  useEffect(() => () => holdOpen(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [dropOn, setDropOn] = useState<string | null>(null);
   const [copyable, setCopyable] = useState<Set<Session>>(() => new Set());
   /** Sessions whose copy is being made, so Duplicate can't be pressed twice. */
@@ -269,9 +288,24 @@ export function SessionList({
     }
   }
 
-  function startNaming(folder: Folder | null) {
-    setNaming(folder?.id ?? "new");
+  /** Moves a folder inside another, or to the top with null, unless it is there already. */
+  async function shelve(folderId: string, parent: string | null) {
+    const folder = folders.find((one) => one.id === folderId);
+    if (folder === undefined || placeOfFolder(folder) === parent) return;
+    if (parent !== null && insideOf(folderId).has(parent)) return;
+    try {
+      onFolderSaved(await moveFolder(folderId, parent));
+      if (parent !== null) open(parent);
+      setError(null);
+    } catch (e) {
+      failed(e);
+    }
+  }
+
+  function startNaming(folder: Folder | null, inside: string | null = null) {
+    setNaming(folder?.id ?? (inside === null ? "new" : `new:${inside}`));
     setFolderName(folder?.name ?? "");
+    if (inside !== null) open(inside);
     setRemoving(null);
     setError(null);
   }
@@ -289,7 +323,11 @@ export function SessionList({
     setSavingFolder(true);
     try {
       const saved =
-        naming === "new" ? await makeFolder(trimmed) : await renameFolder(naming, trimmed);
+        naming === "new"
+          ? await makeFolder(trimmed)
+          : naming.startsWith("new:")
+            ? await makeFolder(trimmed, naming.slice("new:".length))
+            : await renameFolder(naming, trimmed);
       onFolderSaved(saved);
       stopNaming();
     } catch (e) {
@@ -368,24 +406,66 @@ export function SessionList({
     [folders],
   );
   const known = new Set(folders.map((folder) => folder.id));
+  // A folder whose parent the list doesn't know yet shows at the top rather than vanishing.
+  const placeOfFolder = (folder: Folder) =>
+    folder.parent && known.has(folder.parent) ? folder.parent : null;
+  const foldersIn = (parent: string | null) =>
+    ordered.filter((folder) => placeOfFolder(folder) === parent);
+  /** The folder and every folder inside it, at any depth. */
+  function insideOf(folderId: string): Set<string> {
+    const found = new Set([folderId]);
+    for (let level = [folderId]; level.length > 0;) {
+      level = folders
+        .filter((one) => one.parent && level.includes(one.parent) && !found.has(one.id))
+        .map((one) => one.id);
+      level.forEach((id) => found.add(id));
+    }
+    return found;
+  }
+  /** Every folder, each followed by the folders inside it, with its path ("A / B"). */
+  const tree: { folder: Folder; path: string }[] = [];
+  (function walk(parent: string | null, path: string) {
+    for (const folder of foldersIn(parent)) {
+      const named = path ? `${path} / ${folder.name}` : folder.name;
+      tree.push({ folder, path: named });
+      walk(folder.id, named);
+    }
+  })(null, "");
   // Folders are the signed-in person's own, so only their own chats are filed in them.
   const own = sessions.filter((one) => !one.owner_email);
   const others = ownersOf(sessions);
   const inFolder = (folderId: string) => own.filter((one) => one.folder === folderId);
+  const chatsInside = (folderId: string) => {
+    const inside = insideOf(folderId);
+    return own.filter((one) => one.folder && inside.has(one.folder)).length;
+  };
   // A session whose folder the list doesn't know yet shows loose rather than vanishing.
   const loose = own.filter((one) => !one.folder || !known.has(one.folder));
-  const draggedFrom = sessions.find((one) => one.id === dragging)?.folder ?? null;
-  const folderOf = (sessionId: string | null) =>
-    sessions.find((one) => one.id === sessionId)?.folder ?? null;
+  /** Where a dragged session or folder is now: its folder, or null for none. */
+  function placeOf(key: string | null): string | null {
+    if (key?.startsWith("folder:")) {
+      const folder = folders.find((one) => `folder:${one.id}` === key);
+      return folder ? placeOfFolder(folder) : null;
+    }
+    const folder = sessions.find((one) => one.id === key)?.folder ?? null;
+    return folder !== null && known.has(folder) ? folder : null;
+  }
+  const draggedFrom = placeOf(dragging);
 
-  /** A dragged session may be dropped on a folder, or on the loose list (null), unless it
-   * is already there. */
+  /** A dragged session or folder may be dropped on a folder, or on the loose list (null),
+   * unless it is already there; a folder never goes inside itself. */
   function dragOver(event: DragEvent, target: string | null) {
     const moving = draggingNow.current;
     if (moving === null) return;
-    // Handled here, so the sidebar's own handler below doesn't clear the highlight.
+    // Handled here, so the sidebar's own handler below doesn't clear the highlight, and an
+    // outer folder doesn't take a drop meant for one inside it.
     event.stopPropagation();
-    if (folderOf(moving) === target) return setDropOn(null);
+    const intoItself =
+      moving.startsWith("folder:") &&
+      target !== null &&
+      insideOf(moving.slice("folder:".length)).has(target);
+    holdOpen(target !== null && !intoItself && !opened.has(target) ? target : null);
+    if (intoItself || placeOf(moving) === target) return setDropOn(null);
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
     setDropOn(target ?? "loose");
@@ -393,8 +473,10 @@ export function SessionList({
 
   function drop(event: DragEvent, target: string | null) {
     event.preventDefault();
+    event.stopPropagation();
     const moving = draggingNow.current;
-    if (moving !== null) void file(moving, target);
+    if (moving?.startsWith("folder:")) void shelve(moving.slice("folder:".length), target);
+    else if (moving !== null) void file(moving, target);
     setDragging(null);
     setDropOn(null);
   }
@@ -512,6 +594,124 @@ export function SessionList({
     );
   }
 
+  /** A folder's row, and when it is open, the folders and then the chats inside it. */
+  function folderItem(folder: Folder) {
+    const members = inFolder(folder.id);
+    const children = foldersIn(folder.id);
+    const isOpen = opened.has(folder.id);
+    const total = chatsInside(folder.id);
+    const count = chatCount(total);
+    const parent = folders.find((one) => one.id === placeOfFolder(folder));
+    const movedUp = [
+      ...(members.length > 0 ? [chatCount(members.length)] : []),
+      ...(children.length > 0
+        ? [`${children.length} folder${children.length === 1 ? "" : "s"}`]
+        : []),
+    ];
+    const one = movedUp.length === 1 && members.length + children.length === 1;
+    const key = `folder:${folder.id}`;
+    return (
+      <li
+        key={folder.id}
+        className={`folder-item${dropOn === folder.id ? " drop-target" : ""}${isOpen ? " open" : ""}${dragging === key ? " dragging" : ""}`}
+        onDragOver={(event) => dragOver(event, folder.id)}
+        onDrop={(event) => drop(event, folder.id)}
+      >
+        {naming === folder.id ? (
+          nameForm("Folder name")
+        ) : (
+          <div className="folder-row">
+            <button
+              className="folder-toggle"
+              aria-label={`${folder.name}, ${count}`}
+              aria-expanded={isOpen}
+              title={folder.name}
+              onClick={() => toggle(folder.id)}
+              draggable
+              onDragStart={(event) => {
+                event.stopPropagation();
+                setDragging(key);
+                event.dataTransfer?.setData("text/plain", folder.name);
+                if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => {
+                setDragging(null);
+                setDropOn(null);
+              }}
+            >
+              <span className="folder-chevron">
+                <ChevronIcon size={14} />
+              </span>
+              <FolderIcon size={15} />
+              <span className="folder-name">{folder.name}</span>
+              {staffStatuses
+                .filter((one) => folder.staff_statuses?.includes(one.id))
+                .map((one) => (
+                  <Fragment key={one.id}>
+                    {" "}
+                    <StatusChip status={one} />
+                  </Fragment>
+                ))}
+              <span className="folder-count">{total}</span>
+            </button>
+            <button
+              className={`icon-button tap-area${menu?.for === key ? " pressed" : ""}`}
+              aria-label="Folder options"
+              title="Folder options"
+              aria-haspopup="menu"
+              aria-expanded={menu?.for === key}
+              onClick={(event) =>
+                setMenu(menu?.for === key ? null : { anchor: event.currentTarget, for: key })
+              }
+            >
+              <MoreIcon />
+            </button>
+          </div>
+        )}
+        {removing?.id === folder.id &&
+          removing.kind === "folder" &&
+          confirmation(
+            removing,
+            "Remove folder",
+            `Remove “${folder.name}”? ${
+              movedUp.length === 0
+                ? "It's empty."
+                : `Its ${movedUp.join(" and ")} ${
+                    parent
+                      ? `${one ? "moves" : "move"} into “${parent.name}”`
+                      : `${one ? "stays" : "stay"}, outside any folder`
+                  }.${children.length > 0 ? " A folder whose name is taken there gets a number." : ""}`
+            }`,
+          )}
+        {removing?.id === folder.id &&
+          removing.kind === "folder-and-sessions" &&
+          confirmation(
+            removing,
+            "Delete folder and its chats",
+            `Delete this folder${children.length > 0 ? ", the folders inside it" : ""} and its ${count}? They will be gone from your list.`,
+          )}
+        {isOpen && (
+          <>
+            {naming === `new:${folder.id}` && nameForm("Folder name")}
+            {children.length > 0 && (
+              <ul aria-label={`Folders in ${folder.name}`} className="folder-list in-folder">
+                {children.map(folderItem)}
+              </ul>
+            )}
+            {members.length > 0 && (
+              <ul aria-label={folder.name} className="session-list in-folder">
+                {members.map(sessionRow)}
+              </ul>
+            )}
+            {members.length === 0 && children.length === 0 && naming !== `new:${folder.id}` && (
+              <p className="folder-empty">Empty</p>
+            )}
+          </>
+        )}
+      </li>
+    );
+  }
+
   function menuChoices(key: string): MenuChoice[] {
     if (key === ACCOUNT_MENU) {
       return [
@@ -525,7 +725,10 @@ export function SessionList({
     }
     const folder = folders.find((one) => `folder:${one.id}` === key);
     if (folder !== undefined) {
-      const count = inFolder(folder.id).length;
+      const count = chatsInside(folder.id);
+      const inside = insideOf(folder.id);
+      const parent = placeOfFolder(folder);
+      const places = tree.filter(({ folder: one }) => !inside.has(one.id));
       const picked = folder.staff_statuses ?? [];
       const statusMenu: MenuChoice[] =
         account.is_staff && staffStatuses.length > 0
@@ -561,8 +764,35 @@ export function SessionList({
             ]
           : [];
       return [
+        { kind: "item", label: "New folder inside", onPick: () => startNaming(null, folder.id) },
         { kind: "item", label: "Rename folder", onPick: () => startNaming(folder) },
         ...statusMenu,
+        ...(places.length > 0 || parent !== null
+          ? [
+              {
+                kind: "submenu" as const,
+                label: "Move to folder",
+                choices: [
+                  ...places.map(({ folder: one, path }): MenuChoice => ({
+                    kind: "radio",
+                    label: path,
+                    checked: one.id === parent,
+                    onPick: () => void shelve(folder.id, one.id),
+                  })),
+                  ...(parent !== null
+                    ? [
+                        {
+                          kind: "radio" as const,
+                          label: "No folder",
+                          checked: false,
+                          onPick: () => void shelve(folder.id, null),
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            ]
+          : []),
         {
           kind: "item",
           label: "Remove folder",
@@ -609,9 +839,9 @@ export function SessionList({
               kind: "submenu" as const,
               label: "Move to folder",
               choices: [
-                ...ordered.map((folder): MenuChoice => ({
+                ...tree.map(({ folder, path }): MenuChoice => ({
                   kind: "radio",
-                  label: folder.name,
+                  label: path,
                   checked: folder.id === current,
                   onPick: () => void file(session.id, folder.id),
                 })),
@@ -649,11 +879,17 @@ export function SessionList({
       className="sidebar"
       // A drag over no place to drop it (dragover fires all the time a drag goes on)
       // takes the highlight off; so does one leaving the sidebar.
-      onDragOver={() => setDropOn(null)}
+      onDragOver={() => {
+        setDropOn(null);
+        holdOpen(null);
+      }}
       onDragLeave={(event) => {
         const box = event.currentTarget.getBoundingClientRect();
         const { clientX: x, clientY: y } = event;
-        if (x <= box.left || x >= box.right || y <= box.top || y >= box.bottom) setDropOn(null);
+        if (x <= box.left || x >= box.right || y <= box.top || y >= box.bottom) {
+          setDropOn(null);
+          holdOpen(null);
+        }
       }}
     >
       <div className="sidebar-inner">
@@ -698,90 +934,7 @@ export function SessionList({
           </div>
           {naming === "new" && nameForm("Folder name")}
           <ul aria-label="Folders" className="folder-list">
-            {ordered.map((folder) => {
-              const members = inFolder(folder.id);
-              const isOpen = opened.has(folder.id);
-              const count = chatCount(members.length);
-              return (
-                <li
-                  key={folder.id}
-                  className={`folder-item${dropOn === folder.id ? " drop-target" : ""}${isOpen ? " open" : ""}`}
-                  onDragOver={(event) => dragOver(event, folder.id)}
-                  onDrop={(event) => drop(event, folder.id)}
-                >
-                  {naming === folder.id ? (
-                    nameForm("Folder name")
-                  ) : (
-                    <div className="folder-row">
-                      <button
-                        className="folder-toggle"
-                        aria-label={`${folder.name}, ${count}`}
-                        aria-expanded={isOpen}
-                        title={folder.name}
-                        onClick={() => toggle(folder.id)}
-                      >
-                        <span className="folder-chevron">
-                          <ChevronIcon size={14} />
-                        </span>
-                        <FolderIcon size={15} />
-                        <span className="folder-name">{folder.name}</span>
-                        {staffStatuses
-                          .filter((one) => folder.staff_statuses?.includes(one.id))
-                          .map((one) => (
-                            <Fragment key={one.id}>
-                              {" "}
-                              <StatusChip status={one} />
-                            </Fragment>
-                          ))}
-                        <span className="folder-count">{members.length}</span>
-                      </button>
-                      <button
-                        className={`icon-button tap-area${menu?.for === `folder:${folder.id}` ? " pressed" : ""}`}
-                        aria-label="Folder options"
-                        title="Folder options"
-                        aria-haspopup="menu"
-                        aria-expanded={menu?.for === `folder:${folder.id}`}
-                        onClick={(event) =>
-                          setMenu(
-                            menu?.for === `folder:${folder.id}`
-                              ? null
-                              : { anchor: event.currentTarget, for: `folder:${folder.id}` },
-                          )
-                        }
-                      >
-                        <MoreIcon />
-                      </button>
-                    </div>
-                  )}
-                  {removing?.id === folder.id &&
-                    removing.kind === "folder" &&
-                    confirmation(
-                      removing,
-                      "Remove folder",
-                      `Remove “${folder.name}”? ${
-                        members.length === 0
-                          ? "It's empty."
-                          : `Its ${count} ${members.length === 1 ? "stays" : "stay"}, outside any folder.`
-                      }`,
-                    )}
-                  {removing?.id === folder.id &&
-                    removing.kind === "folder-and-sessions" &&
-                    confirmation(
-                      removing,
-                      "Delete folder and its chats",
-                      `Delete this folder and its ${count}? They will be gone from your list.`,
-                    )}
-                  {isOpen &&
-                    (members.length > 0 ? (
-                      <ul aria-label={folder.name} className="session-list in-folder">
-                        {members.map(sessionRow)}
-                      </ul>
-                    ) : (
-                      <p className="folder-empty">Empty</p>
-                    ))}
-                </li>
-              );
-            })}
+            {foldersIn(null).map(folderItem)}
           </ul>
 
           <section

@@ -2,6 +2,7 @@
 session into it and out again, rename the folder, and remove it without losing a session."""
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import IntegrityError
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -10,9 +11,10 @@ from adforge import file_store
 from agents import page_video_watch
 from agents.models import ToolCall
 from chat import messages
-from chat.models import Attachment, Message, Session
+from chat.models import Attachment, Folder, Message, Session
 from gateway.models import ModelCall
 from jobs.models import Job, PageVideoWatch, SceneStep
+from tests.conftest import signed_in_client
 
 pytestmark = pytest.mark.django_db
 
@@ -349,3 +351,165 @@ def test_a_name_taken_while_the_folder_was_being_made_is_refused_not_a_crash(
 
     assert made.status_code == 400
     assert made.json() == {"name": ["There's already a folder called Round 3."]}
+
+
+def _folder_in(api: APIClient, name: str, parent: str) -> str:
+    made = api.post("/api/folders/", {"name": name, "parent": parent}, format="json")
+    assert made.status_code == 201, made.json()
+    assert made.json()["parent"] == parent
+    return str(made.json()["id"])
+
+
+def test_a_folder_goes_inside_another_and_moves_out_again(api: APIClient) -> None:
+    outer = _folder(api, "December")
+    inner = _folder_in(api, "Round 1", outer)
+    loose = _folder(api, "Round 2")
+
+    moved = api.patch(f"/api/folders/{loose}/", {"parent": inner}, format="json")
+
+    assert moved.status_code == 200
+    parents = {one["id"]: one["parent"] for one in api.get("/api/folders/").json()}
+    assert parents == {outer: None, inner: outer, loose: inner}
+    assert api.patch(f"/api/folders/{loose}/", {"parent": None}, format="json").status_code == 200
+    assert api.get("/api/folders/").json()[2]["parent"] is None
+
+
+def test_the_same_name_is_fine_in_another_folder_but_not_twice_in_one(api: APIClient) -> None:
+    first, second = _folder(api, "December"), _folder(api, "January")
+    _folder_in(api, "Round 1", first)
+    _folder_in(api, "Round 1", second)
+
+    again = api.post("/api/folders/", {"name": "round 1", "parent": first}, format="json")
+
+    assert again.status_code == 400
+    assert again.json() == {"name": ["There's already a folder called Round 1 in December."]}
+
+
+def test_moving_a_folder_where_its_name_is_taken_is_refused(api: APIClient) -> None:
+    outer = _folder(api, "December")
+    _folder_in(api, "Round 1", outer)
+    other = _folder(api, "Round 1")
+
+    moved = api.patch(f"/api/folders/{other}/", {"parent": outer}, format="json")
+
+    assert moved.status_code == 400
+    assert api.get("/api/folders/").json()[2]["parent"] is None
+
+
+def test_a_folder_cannot_go_inside_itself_or_a_folder_inside_it(api: APIClient) -> None:
+    outer = _folder(api, "December")
+    inner = _folder_in(api, "Round 1", outer)
+    deepest = _folder_in(api, "Shop A", inner)
+
+    for target in [outer, deepest]:
+        moved = api.patch(f"/api/folders/{outer}/", {"parent": target}, format="json")
+        assert moved.status_code == 400
+        assert moved.json() == {
+            "parent": ["A folder can't go inside itself or a folder inside it."]
+        }
+    assert api.get("/api/folders/").json()[0]["parent"] is None
+
+
+def test_a_folder_cannot_go_inside_someone_elses(api: APIClient) -> None:
+    someone = User.objects.create(username="someone@shop.test", email="someone@shop.test")
+    theirs = str(
+        signed_in_client(someone)
+        .post("/api/folders/", {"name": "Theirs"}, format="json")
+        .json()["id"]
+    )
+
+    made = api.post("/api/folders/", {"name": "Mine", "parent": theirs}, format="json")
+
+    assert made.status_code == 400
+
+
+def test_removing_a_folder_moves_what_was_inside_up_one_level(api: APIClient) -> None:
+    outer = _folder(api, "December")
+    middle = _folder_in(api, "Round 1", outer)
+    inner = _folder_in(api, "Shop A", middle)
+    clash = _folder_in(api, "Shop B", middle)
+    _folder_in(api, "Shop B", outer)
+    session = _session(api)
+    api.patch(f"/api/sessions/{session}/", {"folder": middle}, format="json")
+
+    assert api.delete(f"/api/folders/{middle}/").status_code == 204
+
+    left = {one["id"]: (one["name"], one["parent"]) for one in api.get("/api/folders/").json()}
+    assert left[inner] == ("Shop A", outer)
+    assert left[clash] == ("Shop B 2", outer)
+    assert middle not in left
+    assert api.get("/api/sessions/").json()[0]["folder"] == outer
+
+
+def test_deleting_a_folder_hides_the_sessions_in_every_folder_inside_it(
+    api: APIClient,
+) -> None:
+    outer = _folder(api, "December")
+    inner = _folder_in(api, "Round 1", outer)
+    top, nested, loose = (_session(api) for _ in range(3))
+    api.patch(f"/api/sessions/{top}/", {"folder": outer}, format="json")
+    api.patch(f"/api/sessions/{nested}/", {"folder": inner}, format="json")
+
+    assert api.delete(f"/api/folders/{outer}/?sessions=delete").status_code == 204
+
+    assert api.get("/api/folders/").json() == []
+    assert [session["id"] for session in api.get("/api/sessions/").json()] == [loose]
+
+
+def test_deleting_a_folder_is_refused_when_a_folder_inside_it_is_making_an_ad(
+    api: APIClient,
+) -> None:
+    outer = _folder(api, "December")
+    inner = _folder_in(api, "Round 1", outer)
+    busy = _session(api)
+    api.patch(f"/api/sessions/{busy}/", {"folder": inner, "name": "Kettle ad"}, format="json")
+    Session.objects.filter(pk=busy).update(producer_running=True)
+
+    refused = api.delete(f"/api/folders/{outer}/?sessions=delete")
+
+    assert refused.status_code == 409
+    assert len(api.get("/api/folders/").json()) == 2
+
+
+def test_a_folder_cannot_go_inside_a_folder_of_another_account(api: APIClient) -> None:
+    staff = User.objects.create(username="staff@shop.test", email="staff@shop.test", is_staff=True)
+    old = Folder.objects.create(name="Before accounts", owner=None)
+
+    made = signed_in_client(staff).post(
+        "/api/folders/", {"name": "Mine", "parent": str(old.pk)}, format="json"
+    )
+
+    assert made.status_code == 400
+    assert made.json() == {"parent": ["A folder can only go inside a folder of the same account."]}
+
+
+def test_a_name_taken_while_a_folder_was_moved_names_the_place(
+    api: APIClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer = _folder(api, "December")
+    other = _folder(api, "Round 1")
+
+    def taken(*args: object, **kwargs: object) -> None:
+        raise IntegrityError("folder_name_unique_per_place_any_case")
+
+    monkeypatch.setattr("chat.models.Folder.save", taken)
+
+    moved = api.patch(f"/api/folders/{other}/", {"parent": outer}, format="json")
+
+    assert moved.status_code == 400
+    assert moved.json() == {"name": ["There's already a folder called Round 1 in December."]}
+
+
+def test_an_imported_chat_goes_in_a_top_folder_not_a_same_named_one_inside() -> None:
+    from chat.session_import import _settled
+    from tests.conftest import shop_owner
+
+    owner = shop_owner()
+    december = Folder.objects.create(name="December", owner=owner)
+    Folder.objects.create(name="Round 15", owner=owner, parent=december)
+    session = Session.objects.create(owner=owner)
+
+    _settled(session, owner, "Round 15")
+
+    assert session.folder is not None
+    assert (session.folder.name, session.folder.parent) == ("Round 15", None)
