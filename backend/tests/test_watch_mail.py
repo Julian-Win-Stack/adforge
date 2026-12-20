@@ -100,9 +100,10 @@ def test_two_ads_played_a_minute_apart_make_one_email_two_minutes_after_the_last
 
     assert [str(email.subject) for email in sent] == ["Watched: Rogue Wave · hello@shop.test"]
     body = str(sent[0].body)
-    assert "Person 1 (first visit), on a phone in Safari:" in body
-    assert "Dec 20, 10:00 AM PT: Ad 1, played to 0:22 of 0:22, to the end" in body
-    assert "Dec 20, 10:01 AM PT: Ad 2, played to 0:22 of 0:22, to the end" in body
+    assert "Person 1 (first visit):" in body
+    end = "played to 0:22 of 0:22, to the end, on a phone in Safari"
+    assert f"Dec 20, 10:00 AM PT: Ad 1, {end}" in body
+    assert f"Dec 20, 10:01 AM PT: Ad 2, {end}" in body
     assert f"https://app.example.com/chats/{session.pk}" in body
     assert "https://app.example.com/activity" in body
     assert run(10) == []
@@ -229,3 +230,21 @@ def test_the_first_run_marks_every_row_already_there_and_old_rows_never_mail() -
     old = link(chat(User.objects.create_user("old@example.com"), name="Old"), 1)
     played(old, -25 * 60)
     assert run(6) == []
+
+
+def test_a_play_still_reporting_waits_until_its_reports_stop() -> None:
+    shipped()
+    one = link(chat(), 1)
+    row = played(one, 0)
+    Row.objects.filter(pk=row.pk).update(
+        details=row.details | {"furthest": 10.0, "ended": False, "reported": at(3).isoformat()}
+    )
+
+    assert run(4) == []
+    Row.objects.filter(pk=row.pk).update(
+        details=row.details | {"furthest": 22.0, "reported": at(4.5).isoformat()}
+    )
+    sent = run(7)
+
+    assert len(sent) == 1
+    assert "played to 0:22 of 0:22, to the end" in str(sent[0].body)

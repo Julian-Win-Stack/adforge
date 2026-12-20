@@ -681,3 +681,29 @@ test("where the browser refuses storage, the viewer id lasts the page load", asy
   expect(viewerId()).toBe(first);
   vi.restoreAllMocks();
 });
+
+test("a shared video playing a saved copy is still reported by its real address", async () => {
+  const sent = serve();
+  render(
+    <div className="play-through-frame">
+      <video
+        aria-label="Shared video"
+        src="blob:http://x/123"
+        data-video="/shared/code-1/video.mp4"
+      />
+      <button type="button" aria-label="Play video">
+        Play
+      </button>
+    </div>,
+  );
+  stop = startSharedRecording("code-1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Play video" }));
+  fakeVideo(screen.getByLabelText("Shared video"), 19)(0, "play");
+  await flush();
+
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({ kind: "pressed", video: "/shared/code-1/video.mp4" }),
+    expect.objectContaining({ kind: "play", video: "/shared/code-1/video.mp4" }),
+  ]);
+});

@@ -348,9 +348,14 @@ const onInput = swallow((event: Event) => {
 type Play = { id: string; video: string; furthest: number };
 const plays = new Map<HTMLVideoElement, Play>();
 
-/** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). */
+/** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). A
+ * player that plays a saved `blob:` copy names its real address in `data-video`. */
 function ownVideo(video: HTMLVideoElement): string | null {
-  const raw = video.currentSrc || video.getAttribute("src") || video.querySelector("source")?.src;
+  const raw =
+    video.getAttribute("data-video") ||
+    video.currentSrc ||
+    video.getAttribute("src") ||
+    video.querySelector("source")?.src;
   if (!raw) return null;
   let path = raw;
   try {

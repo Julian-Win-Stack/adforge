@@ -83,6 +83,8 @@ function SharedVideo({ url }: { url: string }) {
         className={`watch-video ${picture.className}`}
         style={picture.style}
         src={src}
+        // The real address, for the page's records when it plays a saved copy (spec #1971).
+        data-video={url}
         controls={look.controls}
         playsInline
         preload="auto"

@@ -522,3 +522,20 @@ def test_every_row_from_the_watch_page_keeps_viewer_device_and_browser() -> None
         assert (row.details["device"], row.details["browser"]) == ("phone", "Safari")
     assert kept["shared_failed"].details["error"] == 4
     assert kept["shared_play"].details["furthest"] == 4.0
+
+
+def test_a_shared_plays_later_report_keeps_when_it_was_last_heard() -> None:
+    link = shared_video()
+    client = APIClient()
+    client.post(
+        f"/api/shared/{link.token}/seen/", {"page": PAGE, "rows": [played(4.0)]}, format="json"
+    )
+    first = Row.objects.get().details["reported"]
+
+    client.post(
+        f"/api/shared/{link.token}/seen/", {"page": PAGE, "rows": [played(9.0)]}, format="json"
+    )
+
+    kept = Row.objects.get().details
+    assert kept["furthest"] == 9.0
+    assert kept["reported"] > first

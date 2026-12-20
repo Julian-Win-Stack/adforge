@@ -199,3 +199,31 @@ def test_a_shop_account_cannot_hide_a_row() -> None:
     assert answer.status_code == 403
     opened.refresh_from_db()
     assert opened.hidden_at is None
+
+
+def test_undo_on_a_row_with_a_viewer_id_shows_all_that_viewers_rows_again() -> None:
+    shared = link()
+    open_from(shared, "198.51.100.9")
+    open_from(shared, "198.51.100.10")
+    first, second = Row.objects.order_by("pk")
+    julian = staff()
+
+    staff_looks.hide(first, julian, True)
+    assert StaffViewer.objects.filter(viewer=VIEWER).exists()
+    staff_looks.hide(second, julian, False)
+
+    assert not StaffViewer.objects.exists()
+    assert list(Row.objects.filter(hidden_at__isnull=False)) == []
+
+
+def test_marking_a_row_needs_true_or_false() -> None:
+    shared = link()
+    open_from(shared, HOME)
+    julian = APIClient()
+    julian.force_login(staff())
+
+    answer = julian.post(
+        f"/api/activity/rows/{Row.objects.get().pk}/mine/", {"mine": "yes"}, format="json"
+    )
+
+    assert answer.status_code == 400

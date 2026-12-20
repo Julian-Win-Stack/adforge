@@ -125,8 +125,8 @@ def counts(row: Row, viewers: set[str]) -> bool:
 
 def hide(row: Row, by: User, mine: bool, *, now: datetime | None = None) -> None:
     """This was me (`mine`) or Undo on one shared link's row. This was me hides the row and
-    makes its viewer id staff's, hiding all its rows; Undo shows the row again and takes its
-    viewer id off staff's."""
+    makes its viewer id staff's, hiding all its rows; Undo shows the row again, takes its
+    viewer id off staff's and shows that viewer's other hidden rows too."""
     now = now or timezone.now()
     with transaction.atomic():
         if mine:
@@ -137,3 +137,6 @@ def hide(row: Row, by: User, mine: bool, *, now: datetime | None = None) -> None
             Row.objects.filter(pk=row.pk).update(hidden_at=None, hidden_by=None)
             if row.viewer:
                 StaffViewer.objects.filter(viewer=row.viewer).delete()
+                Row.objects.filter(viewer=row.viewer, hidden_at__isnull=False).update(
+                    hidden_at=None, hidden_by=None
+                )

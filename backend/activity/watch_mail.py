@@ -9,22 +9,18 @@ oldest waited LONGEST. One email lists them all, grouped by person; an `activity
 keyed by the chat and the newest row listed makes it go once, and the next email lists only
 rows after it. Staff's own rows (This was me, staff viewer ids) never count."""
 
-import logging
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
-from accounts.emails import send_to_staff
 from chat.models import Session
 
-from . import staff_looks, timeline
+from . import staff_looks, stuck_alerts, timeline
 from .models import Mailed, Row
-
-logger = logging.getLogger(__name__)
 
 WATCHED = "watched"
 # The row that says the first run is done: before it, every row already there was marked
@@ -52,14 +48,25 @@ def send_due(*, now: datetime | None = None) -> None:
     """Mails staff one email for each chat whose watch rows are due. On the first run every
     row already there is only marked."""
     now = now or timezone.now()
-    first_run = _claim(_FIRST_RUN, "", sent=False, now=now)
+    first_run = stuck_alerts.claim(None, _FIRST_RUN, "", sent=False, now=now)
     for chat, rows, newest in _due(now, every=first_run):
         key = f"{chat.pk}:{newest}"
         if first_run:
-            _claim(WATCHED, key, sent=False, now=now)
+            stuck_alerts.claim(None, WATCHED, key, sent=False, now=now)
             continue
         if rows:
-            _send(chat, rows, key, now)
+            subject, lines = write(chat, rows)
+            stuck_alerts.send_capped(
+                None,
+                WATCHED,
+                key,
+                subject=subject,
+                lines=lines,
+                now=now,
+                switched_on=settings.ACTIVITY_ALERTS,
+                kinds=[WATCHED],
+                what="watch emails",
+            )
 
 
 def _mailed_up_to() -> dict[uuid.UUID, int]:
@@ -109,42 +116,18 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
             for row in waiting
             if row.kind != Row.Kind.SHARED_PRESSED or timeline.never_started(row, played)
         ]
-        quiet = max(row.at for row in rows) <= now - QUIET
+        quiet = max(_last_report(row) for row in rows) <= now - QUIET
         waited = bool(listed) and min(row.at for row in listed) <= now - LONGEST
         if quiet or waited or every:
             found.append((rows[0].session, listed, max(row.pk for row in waiting)))
     return found  # type: ignore[return-value]
 
 
-def _claim(kind: str, key: str, *, sent: bool, now: datetime) -> bool:
-    try:
-        with transaction.atomic():
-            Mailed.objects.create(user=None, kind=kind, key=key[:80], sent=sent, at=now)
-    except IntegrityError:
-        return False
-    return True
-
-
-def sent_today(now: datetime) -> int:
-    """How many watch emails went since Pacific midnight."""
-    local = now.astimezone(timeline.PACIFIC)
-    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    return Mailed.objects.filter(kind=WATCHED, sent=True, at__gte=midnight, at__lte=now).count()
-
-
-def _send(chat: Session, rows: list[Row], key: str, now: datetime) -> None:
-    """Emails staff about the chat's rows, once. With ACTIVITY_ALERTS off, or once DAILY_CAP
-    went today, it is marked as not sent and never goes later."""
-    if not settings.ACTIVITY_ALERTS:
-        _claim(WATCHED, key, sent=False, now=now)
-        return
-    subject, lines = write(chat, rows)
-    if sent_today(now) >= DAILY_CAP:
-        if _claim(WATCHED, key, sent=False, now=now):
-            logger.error("Today's %s watch emails went already; not sent: %s", DAILY_CAP, subject)
-        return
-    if _claim(WATCHED, key, sent=True, now=now):
-        send_to_staff(subject=subject, lines=lines)
+def _last_report(row: Row) -> datetime:
+    """When the row last heard from its page: a play is reported again as it goes on, and
+    keeps the time of its latest report (recording.py:_PLAY_AGAIN)."""
+    reported = parse_datetime(str(row.details.get("reported") or ""))
+    return max(row.at, reported) if reported else row.at
 
 
 def write(chat: Session, rows: list[Row]) -> tuple[str, list[str]]:
@@ -180,9 +163,7 @@ def write(chat: Session, rows: list[Row]) -> tuple[str, list[str]]:
             visit = "first visit"
         else:
             visit = "no viewer id"
-        said = listed[-1].details
-        on = f", on a {said['device']} in {said.get('browser')}" if said.get("device") else ""
-        lines.append(f"{who} ({visit}){on}:")
+        lines.append(f"{who} ({visit}):")
         for row in listed:
             link = row.shared_video
             ad = (
@@ -190,9 +171,11 @@ def write(chat: Session, rows: list[Row]) -> tuple[str, list[str]]:
                 if link
                 else "a video"
             )
+            said = row.details
+            on = f", on a {said['device']} in {said.get('browser')}" if said.get("device") else ""
             lines.append(
                 f"{timeline.pacific(row.at)}: {ad.capitalize()}, "
-                f"{timeline.shared_words(row, to_the_end=True)}"
+                f"{timeline.shared_words(row, to_the_end=True)}{on}"
             )
     lines.append(f"The chat: {base}/chats/{chat.pk}")
     lines.append(f"Activity: {base}/activity")

@@ -298,6 +298,8 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 "furthest": _number(raw.get("furthest")) or 0.0,
                 "length": _number(raw.get("length")),
                 "ended": raw.get("ended") is True,
+                # When the page last reported the play: watch emails wait until it stops.
+                "reported": now.isoformat(),
             }
         case "offer_seen":
             details["where"] = _text(raw.get("where"), WORD_LIMIT)
@@ -390,6 +392,7 @@ def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
             "furthest": max(earlier.details["furthest"], row.details["furthest"]),
             "ended": earlier.details["ended"] or row.details["ended"],
             "length": row.details.get("length") or earlier.details.get("length"),
+            "reported": row.details.get("reported"),
         }
     if videos is not None:
         videos.look_up(kept)
@@ -412,7 +415,8 @@ ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || jsonb
         OR COALESCE((EXCLUDED."details"->>'ended')::boolean, false),
     'length', COALESCE(
         NULLIF(EXCLUDED."details"->'length', 'null'::jsonb), "activity_row"."details"->'length'
-    )
+    ),
+    'reported', COALESCE(EXCLUDED."details"->'reported', "activity_row"."details"->'reported')
 )
 WHERE "activity_row"."user_id" IS NOT DISTINCT FROM EXCLUDED."user_id"
     AND "activity_row"."shared_video_id" IS NOT DISTINCT FROM EXCLUDED."shared_video_id"
