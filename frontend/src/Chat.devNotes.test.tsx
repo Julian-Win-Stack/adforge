@@ -8,6 +8,8 @@ import { spotInQuery } from "./DevNotes";
 
 afterEach(() => {
   cleanup();
+  // The tests that copy put a fake clipboard on the page.
+  Reflect.deleteProperty(navigator, "clipboard");
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -111,7 +113,10 @@ async function renderAd({ staff = true, spot = null as DevNoteSpot | null } = {}
         saved.push(body);
         return Response.json(note(++id, body, body.text));
       }
-      return Response.json([note(7, { ad: 1, version: 2, scene: 2 }, "Clasp drawn wrong.")]);
+      return Response.json([
+        note(7, { ad: 1, version: 2, scene: 2 }, "Clasp drawn wrong."),
+        note(6, { ad: 1, version: null, scene: 1 }, "Waiting on the first video."),
+      ]);
     }
     if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
     if (path.pathname.endsWith("/notes/")) return Response.json({ text: "", status: null });
@@ -174,7 +179,8 @@ test("typing in a scene's dev note saves it on that video's version and scene", 
 
   expect(saved).toEqual([{ ad: 1, version: 2, scene: 1, text: "Hand looks fake." }]);
   expect(sceneButton(1).className).toContain("dev-noted");
-  expect(panel().getByRole("button", { name: "Copy link" })).toBeTruthy();
+  // Its own link, and the link of the note written before the first video.
+  expect(panel().getAllByRole("button", { name: "Copy link" })).toHaveLength(2);
 });
 
 test("an earlier version has its own notes, saved on its own version", async () => {
@@ -233,4 +239,14 @@ test("a chat link's query words are read as a spot", () => {
   expect(spotInQuery("?ad=2")).toEqual({ ad: 2, version: null, scene: null });
   expect(spotInQuery("?ad=x&scene=4")).toBeNull();
   expect(spotInQuery("?card=paid")).toBeNull();
+});
+
+test("a note written before the ad had a video still shows under that scene's box", async () => {
+  await renderAd();
+  fireEvent.click(sceneButton(1));
+
+  const box = panel().getByRole("group", { name: "Dev note on scene 1" });
+  expect(within(box).getByText("Written before the first video:")).toBeTruthy();
+  expect(within(box).getByText("Waiting on the first video.")).toBeTruthy();
+  expect((within(box).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
 });

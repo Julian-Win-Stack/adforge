@@ -1,6 +1,8 @@
 """Dev notes (spec #1974): staff's private notes on one scene or the whole ad of a finished
 video, each with its own link, read by staff and by a thread holding the machine key."""
 
+from typing import Any
+
 import pytest
 from django.contrib.auth.models import User
 from pytest_django import Settings
@@ -72,10 +74,11 @@ def finished(job: Job, version: int = 1, **made: object) -> ProducedItem:
     )
 
 
-def put(client: APIClient, chat: Session, **spot: object) -> dict:
+def put(client: APIClient, chat: Session, **spot: object) -> dict[str, Any]:
     answer = client.put(f"/api/sessions/{chat.pk}/dev-notes/", spot, format="json")
     assert answer.status_code == 200, answer.content
-    return answer.json()
+    found: dict[str, Any] = answer.json()
+    return found
 
 
 def test_a_scene_note_is_saved_per_spot_and_saved_again_in_place() -> None:
@@ -137,6 +140,9 @@ def test_a_whole_ad_note_plays_from_the_start_and_its_chat_link_names_no_scene()
     assert (note["start"], note["end"]) == (0, 9)
     assert note["links"]["chat"] == f"{BASE}/chats/{chat.pk}?ad=1&version=1"
     assert note["links"]["video"].endswith("#t=0")
+    # Its small picture and clip are the video's first scene's.
+    assert note["links"]["clip"] == f"{BASE}/media/clip_1.mp4"
+    assert note["links"]["picture"] == f"{BASE}/media/start_1.jpg"
 
 
 def test_an_ad_with_no_finished_video_notes_a_scene_and_shows_its_newest_clip() -> None:
@@ -231,10 +237,11 @@ def test_a_finished_ads_stamp_is_in_staff_answers_and_never_in_owners(
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, made.file)],
     )
 
-    def video_of(client: APIClient) -> dict:
+    def video_of(client: APIClient) -> dict[str, Any]:
         [message] = client.get(f"/api/sessions/{chat.pk}/").json()["messages"]
         [attachment] = message["attachments"]
-        return attachment
+        found: dict[str, Any] = attachment
+        return found
 
     for_staff = video_of(signed_in_client(staff()))
     for_owner = video_of(signed_in_client(owner))
@@ -250,3 +257,44 @@ def test_a_finished_ads_stamp_is_in_staff_answers_and_never_in_owners(
     # Polling for new messages answers the same way.
     polled = signed_in_client(owner).get(f"/api/sessions/{chat.pk}/messages/?after=0").json()
     assert polled and all("made_on" not in one for m in polled for one in m["attachments"])
+
+
+def test_a_finished_ad_is_stamped_with_the_machine_and_code_from_settings(
+    settings: Settings,
+) -> None:
+    settings.GIT_COMMIT, settings.GIT_BRANCH = "abc123", "try-x"
+
+    assert made_on_now() == {"machine": "prototype", "branch": "try-x", "commit": "abc123"}
+
+
+def test_an_ad_gone_back_to_an_earlier_cut_shows_each_message_its_own_version() -> None:
+    """Going back makes a new version on the old file (agents/producer_versions.py): each
+    message keeps the version it showed, and the copy keeps the old video's time."""
+    chat = Session.objects.create(name="Cuff")
+    job = ad(chat)
+
+    def show(version: int, file: str, made_on: dict[str, str] | None) -> None:
+        ProducedItem.objects.create(
+            job=job,
+            kind=ProducedItem.Kind.FINISHED_AD,
+            version=version,
+            file=file,
+            made_on=made_on,
+        )
+        messages.add(
+            chat,
+            role=Message.Role.AGENT,
+            text="Here is your ad.",
+            carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, file)],
+        )
+
+    show(1, "ad_one.mp4", {"machine": "live", "branch": "main", "commit": "aaa"})
+    show(2, "ad_two.mp4", None)
+    show(3, "ad_one.mp4", {"machine": "live", "branch": "main", "commit": "aaa", "at": "then"})
+
+    answer = signed_in_client(staff()).get(f"/api/sessions/{chat.pk}/").json()
+    shown = [one for m in answer["messages"] for one in m["attachments"]]
+
+    assert [one["ad_version"] for one in shown] == [1, 2, 3]
+    assert shown[2]["made_on"]["at"] == "then"
+    assert "made_on" not in shown[1]

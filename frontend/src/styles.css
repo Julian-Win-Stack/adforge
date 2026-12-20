@@ -8548,6 +8548,23 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-color: var(--border-focus);
 }
 
+.dev-note-before {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.dev-note-before p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .dev-note-state {
   min-height: 16px;
   margin: 0;

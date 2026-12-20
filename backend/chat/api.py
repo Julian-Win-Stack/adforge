@@ -152,6 +152,21 @@ class _FinishedAd(NamedTuple):
     created_at: datetime.datetime
 
 
+def made_on_stamp(
+    made_on: dict[str, str] | None, created_at: datetime.datetime
+) -> dict[str, str] | None:
+    """Where and from which code a finished video was made, and when (spec #1974): None
+    before it was kept. A video shown again from an older one keeps that one's time."""
+    if not made_on:
+        return None
+    return {
+        "machine": str(made_on.get("machine", "")),
+        "branch": str(made_on.get("branch", "")),
+        "commit": str(made_on.get("commit", "")),
+        "at": str(made_on.get("at") or created_at.isoformat()),
+    }
+
+
 def scene_spans(cuts: list[dict[str, Any]]) -> dict[int, tuple[float, float]]:
     """Where each scene of a finished ad plays, by its number in the cuts: a scene cut in
     several places spans from its first start to its last end."""
@@ -199,13 +214,8 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             data["ad"] = ad
         if (finished := self._finished_ad(instance)) is not None:
             data["ad_version"] = finished.version
-            if self._staff() and finished.made_on:
-                data["made_on"] = {
-                    "machine": str(finished.made_on.get("machine", "")),
-                    "branch": str(finished.made_on.get("branch", "")),
-                    "commit": str(finished.made_on.get("commit", "")),
-                    "at": finished.created_at.isoformat(),
-                }
+            if self._staff() and (made := made_on_stamp(finished.made_on, finished.created_at)):
+                data["made_on"] = made
         return data
 
     def _staff(self) -> bool:
@@ -261,28 +271,38 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
     def _finished_ad(self, attachment: Attachment) -> _FinishedAd | None:
         if attachment.kind != Attachment.Kind.VIDEO or attachment.scene is not None:
             return None
-        return self._finished_ads(attachment.message.session_id).get(attachment.file)
+        rows = self._finished_ads(attachment.message.session_id).get(attachment.file)
+        if not rows:
+            return None
+        # An ad gone back to an earlier cut is a new version on the same file (agents/
+        # producer_versions.py): each message shows the newest version made by its time.
+        posted = attachment.message.created_at
+        made_by_then = [row for row in rows if row.created_at <= posted]
+        return made_by_then[-1] if made_by_then else rows[0]
 
-    def _finished_ads(self, session_id: uuid.UUID) -> dict[str, _FinishedAd]:
-        """Each finished ad of the session's jobs, by its file, with its cuts: asked for once
+    def _finished_ads(self, session_id: uuid.UUID) -> dict[str, list[_FinishedAd]]:
+        """Each finished ad of the session's jobs, by its file, oldest version first (several
+        share a file when an ad went back to an earlier cut), with its cuts: asked for once
         per session however many messages are shown, and kept on the outermost serializer,
         which shows every message of the answer."""
-        kept: dict[uuid.UUID, dict[str, _FinishedAd]] = vars(self.root).setdefault(
+        kept: dict[uuid.UUID, dict[str, list[_FinishedAd]]] = vars(self.root).setdefault(
             "_finished_ads", {}
         )
         if session_id not in kept:
-            kept[session_id] = {
-                file: _FinishedAd(number, cuts, seconds, version, made_on, created_at)
-                for file, number, cuts, seconds, version, made_on, created_at in (
-                    ProducedItem.objects.filter(
-                        kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
-                    )
-                    .order_by("version")
-                    .values_list(
-                        "file", "job__number", "cuts", "seconds", "version", "made_on", "created_at"
-                    )
+            found: dict[str, list[_FinishedAd]] = {}
+            for file, number, cuts, seconds, version, made_on, created_at in (
+                ProducedItem.objects.filter(
+                    kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
                 )
-            }
+                .order_by("version")
+                .values_list(
+                    "file", "job__number", "cuts", "seconds", "version", "made_on", "created_at"
+                )
+            ):
+                found.setdefault(file, []).append(
+                    _FinishedAd(number, cuts, seconds, version, made_on, created_at)
+                )
+            kept[session_id] = found
         return kept[session_id]
 
     def _cut_scene_numbers(self, session_id: uuid.UUID) -> dict[int, int]:
@@ -291,7 +311,8 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         if session_id not in kept:
             ids = {
                 cut["clip"]
-                for finished in self._finished_ads(session_id).values()
+                for rows in self._finished_ads(session_id).values()
+                for finished in rows
                 for cut in finished.cuts
                 if cut.get("clip") is not None
             }

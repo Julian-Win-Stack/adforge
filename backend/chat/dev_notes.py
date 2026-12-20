@@ -21,7 +21,7 @@ from accounts.auth import signed_in
 from adforge import file_store
 from jobs.models import Job, ProducedItem
 
-from .api import _session_for_view, scene_spans
+from .api import _session_for_view, made_on_stamp, scene_spans
 from .models import DevNote, sessions_visible_to
 from .notes import MOST_NOTE_CHARACTERS
 
@@ -84,19 +84,6 @@ def _clip(note: DevNote) -> ProducedItem | None:
     return clips.select_related("picture").order_by("-created_at", "-pk").first()
 
 
-def stamp(finished: ProducedItem | None) -> dict[str, str] | None:
-    """Where and from which code a finished video was made, and when; None before it was kept."""
-    if finished is None or not finished.made_on:
-        return None
-    made = finished.made_on
-    return {
-        "machine": str(made.get("machine", "")),
-        "branch": str(made.get("branch", "")),
-        "commit": str(made.get("commit", "")),
-        "at": finished.created_at.isoformat(),
-    }
-
-
 def shown(note: DevNote, request: Request) -> dict[str, Any]:
     """A note as staff and Claude threads read it."""
     base = _base(request)
@@ -136,7 +123,9 @@ def shown(note: DevNote, request: Request) -> dict[str, Any]:
         "text": note.text,
         "created_at": note.created_at.isoformat(),
         "updated_at": note.updated_at.isoformat(),
-        "stamp": stamp(note.finished),
+        "stamp": made_on_stamp(note.finished.made_on, note.finished.created_at)
+        if note.finished
+        else None,
         "links": {
             "page": f"{base}/dev-notes/{note.pk}",
             "chat": f"{base}/chats/{session.pk}?{urlencode(query)}" if session else "",

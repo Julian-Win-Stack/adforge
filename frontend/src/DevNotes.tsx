@@ -82,14 +82,11 @@ export type ChatDevNotes = {
   has: (spot: DevNoteSpot) => boolean;
   /** Whether any spot of the ad has a note with words. */
   hasAny: (ad: number) => boolean;
-  /** Whether the first load answered: a box started before it takes its text then. */
-  loaded: boolean;
   save: (spot: DevNoteSpot, text: string, options?: { keepalive?: boolean }) => Promise<DevNote>;
 };
 
 export function useChatDevNotes(sessionId: string | null): ChatDevNotes | null {
   const [notes, setNotes] = useState<Map<string, DevNote>>(new Map());
-  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     if (sessionId === null) return;
@@ -103,11 +100,8 @@ export function useChatDevNotes(sessionId: string | null): ChatDevNotes | null {
           for (const [key, note] of saved) all.set(key, note);
           return all;
         });
-        setLoaded(true);
       },
-      () => {
-        if (live) setLoaded(true);
-      },
+      () => {},
     );
     return () => {
       live = false;
@@ -120,7 +114,6 @@ export function useChatDevNotes(sessionId: string | null): ChatDevNotes | null {
     get: (spot) => notes.get(spotKey(spot)),
     has: (spot) => written(notes.get(spotKey(spot))),
     hasAny: (ad) => [...notes.values()].some((note) => note.ad === ad && written(note)),
-    loaded,
     async save(spot, text, { keepalive = false } = {}) {
       const saved = await saveDevNote(sessionId, spot, text, { keepalive });
       setNotes((all) => new Map(all).set(spotKey(spot), saved));
@@ -150,6 +143,8 @@ export function DevNoteBox({
   label: string;
 }) {
   const stored = notes.get(spot);
+  // A note written on this spot before the ad had a video stays readable once it has one.
+  const before = spot.version === null ? undefined : notes.get({ ...spot, version: null });
   const [text, setText] = useState(stored?.text ?? "");
   const [state, setState] = useState<SaveState>("idle");
   const latest = useRef(text);
@@ -238,12 +233,19 @@ export function DevNoteBox({
       <p className="dev-note-state" role="status">
         {SAID[state]}
       </p>
+      {before && before.text.trim() !== "" && (
+        <div className="dev-note-before">
+          <span>Written before the first video:</span>
+          <p>{before.text}</p>
+          <CopyLinkButton link={before.links.page} />
+        </div>
+      )}
     </div>
   );
 }
 
 /** Copies a note's link; says Copied for a moment. */
-export function CopyLinkButton({ link, label = "Copy link" }: { link: string; label?: string }) {
+export function CopyLinkButton({ link }: { link: string }) {
   const [shown, setShown] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
     if (shown === null) return;
@@ -263,7 +265,7 @@ export function CopyLinkButton({ link, label = "Copy link" }: { link: string; la
       }}
     >
       <CopyIcon size={13} />
-      {shown === "copied" ? "Copied" : shown === "failed" ? "Couldn't copy" : label}
+      {shown === "copied" ? "Copied" : shown === "failed" ? "Couldn't copy" : "Copy link"}
     </button>
   );
 }
