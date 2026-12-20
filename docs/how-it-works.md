@@ -62,9 +62,12 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    Each scene says what the hands do, which words appear on screen and what carries its part of
    the message. The library shows each real photo's side when it is known. For a new shot
    showing the product, `photo_this_way` names the one real photo the shot is drawn from. The
-   Producer picks the photo that shows the most of what the camera will see, from the same side
-   and in the same state. `"none"` means no photo shows the product at all. The plan tools ask
-   the Producer to fill a blank box and report a number replaced with `"none"` under
+   Producer picks by the camera's side and the product's own shape, choosing the photo that
+   shows the most of what the camera will see with the product largest and sharpest. The action
+   in the photo can change for a new drawing. The same-action rule applies to shots that keep
+   the shop photo, draw around it or paste the real product into a scene. `"none"` means no
+   photo shows the product at all. The plan tools ask the Producer to fill a blank box and
+   report a number replaced with `"none"` under
    "Code changed" when it falls outside the ad's originals. A kept scene retains its choice.
    Words-only shots, shots with the product out of view, and the owner's own footage need no
    choice. The tool call's saved form version lets calls recorded before the box existed resume

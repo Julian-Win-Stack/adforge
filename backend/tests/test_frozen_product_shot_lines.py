@@ -65,10 +65,10 @@ def test_what_the_producer_is_told_reads_as_approved() -> None:
         "and only that product photo is sent. It can change the person, the pose, the place and "
         "the distance, but it draws only what that photo shows of the product: a side the photo "
         "does not show gets made up. A graphic with printed words gets its words copied. "
-        "Pick the photo that shows the product from the side the shot's camera sees and in "
-        "the same "
-        "state (worn, held, standing, lying), the one that shows the most of what the "
-        "camera will see. "
+        "Pick the photo that shows the product from the side the shot's camera sees, whatever "
+        "the person in it is doing, with the product's own shape as the shot needs it (bent, "
+        "folded or opened only when the shot shows it so), the one that shows the most of what "
+        "the camera will see, with the product largest and sharpest. "
         "When no photo shows that side, turning the camera or changing the action to a side "
         "a photo "
         "shows keeps the product right. When the plan's photo can be kept as it is, code draws the "
@@ -109,11 +109,13 @@ def test_the_first_shot_match_line_reads_as_approved() -> None:
 def test_the_new_photo_boxes_and_prompt_read_as_approved() -> None:
     box = product_shots.Shot.model_fields["photo_this_way"]
     assert box.is_required()
-    assert box.description == (
+    assert box.description == product_shots.START_PHOTO_BOX
+    assert product_shots.START_PHOTO_BOX == (
         "The library number of the ONE shop photo this shot is drawn from: the photo that shows "
-        "the product from the side the shot's camera sees and in the same state (worn, held, "
-        "standing, lying), the one that shows the most of what the camera will see. Null takes "
-        "the photo the plan names for the scene."
+        "the product from the side the shot's camera sees, whatever the person in it is doing, "
+        "with the product's own shape as the shot needs it (bent, folded or opened only when "
+        "the shot shows it so), the one that shows the most of what the camera will see, with "
+        "the product largest and sharpest. Null takes the photo the plan names for the scene."
     )
     redo = product_shots.Redo.model_fields["photo_this_way"]
     assert redo.default is None

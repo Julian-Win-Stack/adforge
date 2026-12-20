@@ -823,6 +823,29 @@ def test_plan_guidance_covers_people_when_a_chosen_idea_may_show_them(
     assert plan_card._plan_guidance(None, ideas).splitlines() == parts
 
 
+def test_a_saved_card_replays_the_photo_guidance_it_already_sent() -> None:
+    old_photo_guidance = (
+        f"{picture_rules.ONE_PHOTO_FACT} So plan each product shot around one real picture's "
+        "side: the shot's camera sees the product from a side a picture above shows (its Side), "
+        "in the same state (worn, held, standing, lying), and that picture's number goes in the "
+        "shot's photo_this_way. Pick the picture that shows the most of what the shot's camera "
+        "will see. When no picture shows the side a shot needs, turning the camera or changing "
+        "the action to a side a picture shows keeps the product right."
+    )
+    question = {
+        "key": "plan",
+        "asks": "Which idea?",
+        "choices": [an_idea("The commute"), an_idea("The first sip")],
+        "pick": 0,
+    }
+    card = PlanCard(
+        card={**CARD, "questions": [question]},
+        answer={"plan": 0, "producer_plan_guidance": old_photo_guidance},
+    )
+
+    assert plan_card.for_producer(card).partition("\n\n")[2] == old_photo_guidance
+
+
 @pytest.mark.django_db()
 @pytest.mark.parametrize("sides", ["", "A front view and the outside of the handle."])
 def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides: str) -> None:
