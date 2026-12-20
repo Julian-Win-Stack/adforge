@@ -198,12 +198,14 @@ type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["no
 PHOTO_THIS_WAY_BOX = (
     "For a shot that shows the product: the library number of the ONE real shop photo this "
     "shot is drawn from. The picture model draws only what that photo shows of the product, "
-    "so pick the photo that shows the product from the side the shot's camera sees and in the "
-    "same state (worn, held, standing, lying), the one that shows the most of what the camera "
-    "will see. When no photo shows that side, turn the camera or change the action to a side a "
-    "photo shows. With use_shop_photo's method draw_around the photo itself stays in the frame "
-    'and only the scene around it is drawn. "none" only when no photo shows the product at all. '
-    "Null for a shot that does not show the product."
+    "so pick the photo that shows the product from the side the shot's camera sees, whatever "
+    "the person in it is doing, with the product's own shape as the shot needs it (bent, "
+    "folded or opened only when the shot shows it so): the one that shows the most of what "
+    "the camera will see, with the product largest and sharpest. When no photo shows that "
+    "side, turn the camera or change the action to a side a photo shows. With use_shop_photo's "
+    "method draw_around the photo itself stays in the frame and only the scene around it is "
+    'drawn. "none" only when no photo shows the product at all. Null for a shot that does not '
+    "show the product."
 )
 
 

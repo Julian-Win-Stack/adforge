@@ -147,12 +147,13 @@ def test_the_plan_box_explains_which_real_picture_to_start_from() -> None:
         "For a shot that shows the product: the library number of the ONE real shop photo "
         "this shot is drawn from. The picture model draws only what that photo shows of "
         "the product, so pick the photo that shows the product from the side the shot's "
-        "camera sees and in the same state (worn, held, standing, lying), the one that "
-        "shows the most of what the camera will see. When no photo shows that side, turn "
-        "the camera or change the action to a side a photo shows. With use_shop_photo's "
-        "method draw_around the photo itself stays in the frame and only the scene around "
-        'it is drawn. "none" only when no photo shows the product at all. Null for a shot '
-        "that does not show the product."
+        "camera sees, whatever the person in it is doing, with the product's own shape as "
+        "the shot needs it (bent, folded or opened only when the shot shows it so): the one "
+        "that shows the most of what the camera will see, with the product largest and "
+        "sharpest. When no photo shows that side, turn the camera or change the action to a "
+        "side a photo shows. With use_shop_photo's method draw_around the photo itself stays "
+        'in the frame and only the scene around it is drawn. "none" only when no photo '
+        "shows the product at all. Null for a shot that does not show the product."
     )
 
 
@@ -176,9 +177,13 @@ def test_the_one_photo_facts_match_the_agreed_text() -> None:
     assert ONE_PHOTO_FACT == base
     assert ONE_PHOTO_PLAN_FACT == (
         f"{base} So plan each product shot around one real picture's side: the shot's camera "
-        "sees the product from a side a picture above shows (its Side), in the same state "
-        "(worn, held, standing, lying), and that picture's number goes in the shot's "
-        "photo_this_way. Pick the picture that shows the most of what the shot's camera "
-        "will see. When no picture shows the side a shot needs, turning the camera or "
-        "changing the action to a side a picture shows keeps the product right."
+        "sees the product from a side a picture above shows (its Side), and that picture's "
+        "number goes in the shot's photo_this_way. What the person in that picture does, "
+        "who they are and where they are does not matter: the picture model changes those. "
+        "The product's own shape is copied as photographed (bent, folded, opened), so pick "
+        "a picture where its shape is what the shot needs. Among the pictures that show that "
+        "side, pick the one that shows the most of what the shot's camera will see, with the "
+        "product largest and sharpest in it. When no picture shows the side a shot needs, "
+        "turning the camera or changing the action to a side a picture shows keeps the "
+        "product right."
     )

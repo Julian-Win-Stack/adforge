@@ -111,9 +111,10 @@ BLANK_ON_PRODUCT = (
 )
 START_PHOTO_BOX = (
     "The library number of the ONE shop photo this shot is drawn from: the photo that shows "
-    "the product from the side the shot's camera sees and in the same state (worn, held, "
-    "standing, lying), the one that shows the most of what the camera will see. Null takes "
-    "the photo the plan names for the scene."
+    "the product from the side the shot's camera sees, whatever the person in it is doing, "
+    "with the product's own shape as the shot needs it (bent, folded or opened only when "
+    "the shot shows it so), the one that shows the most of what the camera will see, with "
+    "the product largest and sharpest. Null takes the photo the plan names for the scene."
 )
 REDO_PHOTO_BOX = (
     "Leave null to draw again from the shot's photo. A library number here replaces it: "
@@ -227,8 +228,10 @@ TOLD = (
     "call. Code draws each shot alone at full size from ONE real shop photo, named in "
     "photo_this_way, plus the cast pictures and your words; no other product photo is sent. "
     f"{ONE_PHOTO_FACT} "
-    "Pick the photo that shows the product from the side the shot's camera sees and in the same "
-    "state (worn, held, standing, lying), the one that shows the most of what the camera will see. "
+    "Pick the photo that shows the product from the side the shot's camera sees, whatever the "
+    "person in it is doing, with the product's own shape as the shot needs it (bent, folded or "
+    "opened only when the shot shows it so), the one that shows the most of what the camera "
+    "will see, with the product largest and sharpest. "
     "When no photo shows that side, turning the camera or changing the action to a side a photo "
     "shows keeps the product right. When the plan's photo can be kept as it is, code draws the "
     "scene around it instead. People, clothes, room and light stay matched from shot to shot "
