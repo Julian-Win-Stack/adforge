@@ -62,8 +62,7 @@ def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_aga
     initial, comparison = recent_results(fake_model)[-2:]
     assert initial.pictures == [first]
     [new] = comparison.pictures
-    # Filming posted it in the chat (#1970).
-    assert previous_picture_reference(first, chat_picture=1) in comparison.text
+    assert previous_picture_reference(first) in comparison.text
     assert new.key != first.key
     assert "Say whether the change" in comparison.text
     if edit:

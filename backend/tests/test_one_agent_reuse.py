@@ -92,8 +92,10 @@ def test_draw_with_one_scenes_picture_then_film_another_from_it(
             "starting_pictures", "clips"
         )
     ) == [(1, 0), (1, 0), (0, 1)]
+    # Only the filmed scene has a card (#1970), showing the reused picture.
     cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
-    assert cards[0]["pictures"][0]["url"] == cards[2]["pictures"][0]["url"]
+    [card] = [each for each in cards if each["scene"] != 2]
+    assert card["scene"] == 3 and card["pictures"][0]["url"].endswith(first.file)
 
 
 @pytest.mark.real_ffmpeg

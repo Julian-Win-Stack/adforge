@@ -104,8 +104,6 @@ def test_a_saved_end_picture_still_shows_the_clip_that_used_it(
     starting = make_start(fake_model, steps, say)
     assert starting.scene is not None
     end = saved_picture(starting.scene, start=starting)
-    [start] = scene_card(api, session_id)["pictures"]
-    assert start["ends"] == [{"number": 1, "url": file_store.url(end.file), "clips": []}]
     clip = finish_scene(fake_model, steps, say, 2)
     clip.sent = {**(clip.sent or {}), "end_picture": {"file": end.file}}
     clip.save(update_fields=["sent"])

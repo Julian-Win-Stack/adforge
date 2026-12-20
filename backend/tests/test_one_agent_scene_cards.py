@@ -92,14 +92,20 @@ def test_card_shows_the_kept_clip_finding_and_a_give_up_alternative(
         turn(),
     )
     producer.steps.run_held()
-    first = _scene_card(api, producer.session_id, 1)["pictures"][0]
-    assert first["number"] == 1
-    assert [end["number"] for end in first["ends"]] == [1]
+    # No card before filming: the chat shows a starting picture once it is filmed (#1970).
+    assert not any(
+        card["scene"] == 1
+        for card in api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    )
 
     # Three takes leave the scene one try for the new opening below (#1130).
     for number in range(1, 4):
         producer.told("Film one take.", film(), turn())
         producer.steps.run_held()
+        if number == 1:
+            first = _scene_card(api, producer.session_id, 1)["pictures"][0]
+            assert first["number"] == 1
+            assert [end["number"] for end in first["ends"]] == [1]
         versions = _scene_card(api, producer.session_id, 1)["versions"]
         assert [version["number"] for version in versions] == list(range(1, number + 1))
         assert not any(version["in_ad"] for version in versions)
@@ -163,7 +169,9 @@ def test_card_shows_the_kept_clip_finding_and_a_give_up_alternative(
         product_plan()["scenes"][1] | {"shows": "The cup sits on the shelf by the door."}
     )
     producer.told("Rewrite scene 2.", ("edit_scene", {"scene": 2, "scene_plan": rewrite}), turn())
-    assert "gave_up" not in _scene_card(api, producer.session_id, 2)
+    # Its unfilmed picture isn't on a card (#1970), so scene 2 has no card left to say it.
+    cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
+    assert not any("gave_up" in card for card in cards if card["scene"] == 2)
 
     producer.told("Draw another opening.", draw(1), turn())
     producer.steps.run_held()

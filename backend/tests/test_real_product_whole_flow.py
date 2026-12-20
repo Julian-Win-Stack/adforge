@@ -21,6 +21,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents import show_pictures
 from agents.models import ToolCall
 from agents.scene_agent import new_place_photo, small_in_frame
 from agents.scene_agent.draw_starting_picture import WHICH_PRODUCT
@@ -399,7 +400,8 @@ def test_flow_2_a_stretched_copy_is_pasted_at_its_best_fit_with_the_leftover_cov
     assert closing == BEFORE_FILM_FACT
     told = told_lines(findings)
     assert told[0].startswith(WHICH_PRODUCT)
-    assert len(told) == 3 and told[2] == f"In this picture {paste_relight.RELIT}."
+    unposted = show_pictures.shows_when_filmed(f"Starting picture {start.pk}")
+    assert len(told) == 3 and told[2] == f"In this picture {paste_relight.RELIT}. {unposted}"
     assert (start.ruling or {})[REAL_PRODUCT] is True
     holds_the_real_print(start.file, form)
     # Where the stretched copy reached past the real product, the leftover is covered with the
