@@ -529,6 +529,14 @@ def _turns(
                     conversation, read_up_to, steps, notes = _conversation(
                         agent, session, freeze_legacy_folds=True
                     )
+                if (
+                    locked is not None
+                    and agent.name == "producer"
+                    and _give_customer_photos(locked, conversation)
+                ):
+                    conversation, read_up_to, steps, notes = _conversation(
+                        agent, session, freeze_legacy_folds=True
+                    )
                 gathered_at = timezone.now()
                 withdrawn_wake = (
                     locked is not None
@@ -1844,10 +1852,17 @@ def _tell_changing_facts(locked: Session, conversation: list[Happened], read_up_
     return tell_changes(locked, conversation, read_up_to)
 
 
+def _give_customer_photos(locked: Session, conversation: list[Happened]) -> bool:
+    from .page_for_producer import give_customer_photos
+
+    return give_customer_photos(locked, conversation)
+
+
 # Notes of evidence that join the Producer's next turn but never start one.
 _PASSIVE_NOTES = (
     SystemNote.Kind.PAGE_VIDEOS,
     SystemNote.Kind.PAGE_WORDS,
+    SystemNote.Kind.CUSTOMER_PHOTOS,
     SystemNote.Kind.CHANGING_FACT,
     SystemNote.Kind.CARRY_ON,
     SystemNote.Kind.PICTURE_FIX,

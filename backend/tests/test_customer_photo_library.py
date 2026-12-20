@@ -96,7 +96,6 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
 
     def reads() -> tuple[object, ...]:
         return (
-            real_pictures.plan_list(job),
             library_items.library_text(job),
             sheets_for_producer(job, from_library_number=1, most_sheets=4),
             as_the_product.chosen(job, job.product_photos),
@@ -109,6 +108,7 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
         )
 
     before = reads()
+    shop_list, shop_shows_person = real_pictures.plan_list(job)
     screen_before, logo_before = ad_words.screen_states(product)
     fake_model.respond(
         "label_photo", {**LABELLED, "option": "Tall"}, {**LABELLED, "option": "Short"}
@@ -125,6 +125,12 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
     assert first.option == "Tall"
     assert product_options.usable(job, [first, second]) == [second]
     assert reads() == before
+    picture_list, shows_person = real_pictures.plan_list(job)
+    shop, heading, customer = picture_list.partition(real_pictures.CUSTOMER_HEADING)
+    assert shop.rstrip() == shop_list
+    assert shows_person == shop_shows_person
+    assert heading and any(line.startswith(f"{second.number}. ") for line in customer.splitlines())
+    assert not any(line.startswith(f"{first.number}. ") for line in customer.splitlines())
     screen, logo = ad_words.screen_states(product)
     assert screen[: len(screen_before)] == screen_before
     assert logo == logo_before

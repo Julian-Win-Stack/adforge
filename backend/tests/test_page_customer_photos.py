@@ -16,7 +16,7 @@ from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import ModelRequest
-from jobs import library_items, notices, page
+from jobs import library_items, notices, page, product_edges
 from jobs.library import CustomerPhoto, library_of
 from jobs.models import Job, PageCustomerPhotoRun, Product
 
@@ -113,13 +113,13 @@ def test_the_background_run_downloads_three_photos_and_keeps_two(
         .order_by("position")
         .values_list("source_url", flat=True)
     ) == [REVIEW, SHOP_REVIEW]
-    assert (
-        sum(
-            isinstance(item.source, CustomerPhoto)
-            for item in library_of(job, include_customer_photos=True)
-        )
-        == 2
-    )
+    customer_photos = [
+        item
+        for item in library_of(job, include_customer_photos=True)
+        if isinstance(item.source, CustomerPhoto)
+    ]
+    assert len(customer_photos) == 2
+    assert all(product_edges.saved_mark(job, item) for item in customer_photos)
     assert (
         ModelCall.objects.filter(job=job, purpose="screen_customer_photo", tool_call=None).count()
         == 3

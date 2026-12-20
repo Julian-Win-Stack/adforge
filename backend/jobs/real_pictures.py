@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
+from django.conf import settings
 from django.db import connection
 
 from . import (
@@ -20,11 +21,21 @@ from . import (
     product_options,
     scene_references,
 )
-from .library import CustomerPhoto, LibraryEntry, library_of
+from .library import CUSTOMER_PHOTO_SOURCE, CustomerPhoto, LibraryEntry, entry, library_of
 from .models import Job, Scene
 from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT
 
 LIST_HEADING = "Real pictures of this product, by library number:"
+CUSTOMER_HEADING = "Customers' photos of this product, from the page's reviews, by library number:"
+CUSTOMER_PHOTO_FACT = (
+    "A customer's photo is a buyer's own picture of the product. It passed one automatic look "
+    "as this product, which can be wrong; the shop's photos are certain. Use one only when no "
+    "shop photo shows the side or the use a shot needs. A shot is drawn from it (its number in "
+    "photo_this_way): the product is copied and the person and place are drawn new. It is "
+    "never kept as the shot, pasted or shown on screen."
+)
+CUSTOMER_ORIGIN_LINE = f"From {library_items.CUSTOMER_PHOTO_ORIGIN}."
+CUSTOMER_PERSON = "Shows a person."
 MOST_LINES = 40
 # Edge checks made side by side when the plan card is shown or answered.
 CHECKS_AT_ONCE = 8
@@ -115,13 +126,22 @@ def prepare(job: Job, *, mark_people: bool = False) -> None:
         for item in items:
             _prepare_one(job, item)
         return
+    _prepare_in_parallel(job, items, mark_people=mark_people)
+
+
+def prepare_customer_photos(job: Job) -> None:
+    """Prepare photos that arrived after the card's background checks started."""
+    _prepare_in_parallel(job, customer_pictures(job), mark_people=True)
+
+
+def _prepare_in_parallel(job: Job, items: list[LibraryEntry], *, mark_people: bool) -> None:
     with ThreadPoolExecutor(max_workers=CHECKS_AT_ONCE) as pool:
         list(pool.map(partial(_prepare_in_thread, job, mark_people=mark_people), items))
 
 
 def _prepare_in_thread(job: Job, item: LibraryEntry, *, mark_people: bool) -> None:
     try:
-        if mark_people:
+        if mark_people or isinstance(item.source, CustomerPhoto):
             photo_people.mark(job, item)
         _prepare_one(job, item)
     finally:
@@ -130,7 +150,17 @@ def _prepare_in_thread(job: Job, item: LibraryEntry, *, mark_people: bool) -> No
 
 def _prepare_one(job: Job, item: LibraryEntry) -> None:
     product_edges.mark(job, item)
-    photo_polish.product_pixels(job, item)
+    if not isinstance(item.source, CustomerPhoto):
+        photo_polish.product_pixels(job, item)
+
+
+def customer_pictures(job: Job) -> list[LibraryEntry]:
+    """The saved customer photos before filtering to an ad option."""
+    if not settings.CUSTOMER_PHOTOS:
+        return []
+    return [
+        entry(row) for row in job.product.library.filter(source__came_from=CUSTOMER_PHOTO_SOURCE)
+    ]
 
 
 def list_for(job: Job, *, saved_only: bool = False) -> str:
@@ -138,27 +168,66 @@ def list_for(job: Job, *, saved_only: bool = False) -> str:
     return plan_list(job, saved_only=saved_only)[0]
 
 
-def plan_list(job: Job, *, saved_only: bool = True) -> tuple[str, bool]:
-    """The list's text and whether one of the photos actually listed shows a person."""
+def plan_list(
+    job: Job, *, saved_only: bool = True, include_customer_fact: bool = True
+) -> tuple[str, bool]:
+    """The list's text and whether one of the listed shop photos shows a person."""
     items = real_pictures(job)
     if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
         items = real_pictures(job)
-    if not items:
+    customer = product_options.usable(job, customer_pictures(job))
+    if not items and not customer:
         return "", False
     listed = items[:MOST_LINES]
-    lines = [LIST_HEADING, *(_line(job, item, saved_only=saved_only) for item in listed)]
-    if len(items) > MOST_LINES:
-        lines.append(MORE_PICTURES.format(count=len(items) - MOST_LINES))
-    lines.append(product_edges.LIST_FACT)
+    customer_listed = customer[: MOST_LINES - len(listed)]
+    lines = (
+        [LIST_HEADING, *(_line(job, item, saved_only=saved_only) for item in listed)]
+        if listed
+        else []
+    )
+    hidden = len(items) + len(customer) - len(listed) - len(customer_listed)
+    if customer_listed:
+        if listed:
+            lines.append(product_edges.LIST_FACT)
+        lines.extend(customer_lines(job, customer_listed, include_fact=include_customer_fact))
+    if hidden:
+        lines.append(MORE_PICTURES.format(count=hidden))
+    if listed and not customer_listed:
+        lines.append(product_edges.LIST_FACT)
     return "\n".join(lines), any(item.person == "body" for item in listed)
 
 
-def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
+def customer_lines(
+    job: Job, items: Iterable[LibraryEntry], *, include_fact: bool = True
+) -> list[str]:
+    """The customer group, using saved checks for an ad plan or a new evidence note."""
+    lines = [CUSTOMER_HEADING]
+    if include_fact:
+        lines.append(CUSTOMER_PHOTO_FACT)
+    for item in items:
+        facts = _description(item)
+        if item.person == "body":
+            facts.append(CUSTOMER_PERSON)
+        facts.append(f"Colour {item.colour}.")
+        if (width := real_width(job, item)) is not None:
+            facts.append(f"{round(width)} {REAL_PIXEL_WIDTH}")
+        edge = product_edges.saved_mark(job, item) or product_edges.UNKNOWN
+        facts.extend((edge.line(), CUSTOMER_ORIGIN_LINE))
+        lines.append(" ".join(facts))
+    return lines
+
+
+def _description(item: LibraryEntry) -> list[str]:
     use = IN_USE if item.alone == "no" else PRODUCT_ALONE
     label = " ".join(item.label.split())
     facts = [f"{item.number}. {use}. {label}"]
     if side := library_items.photo_side_label(item.side):
         facts.append(side)
+    return facts
+
+
+def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
+    facts = _description(item)
     if item.person == "body":
         facts.append(SHOWS_SHOP_PERSON)
     elif not item.person:

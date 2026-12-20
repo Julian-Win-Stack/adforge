@@ -2,9 +2,11 @@
 
 from collections.abc import Sequence
 
+from django.conf import settings
+
 from chat.models import Session
 from gateway.types import Happened, Image, ToolUse
-from jobs import library_sheets, page, selling_facts
+from jobs import library_sheets, page, product_options, real_pictures, selling_facts
 from jobs.library import LookFrame, library_of
 from jobs.library_items import library_line
 from jobs.models import Job, Product, ProductVideo
@@ -63,6 +65,43 @@ def give_page_once(session: Session, conversation: Sequence[Happened]) -> bool:
         return False
     SystemNote.objects.create(
         session=session, kind=SystemNote.Kind.PAGE_WORDS, text="\n".join(page_words(product))
+    )
+    return True
+
+
+def give_customer_photos(session: Session, conversation: Sequence[Happened]) -> bool:
+    """Give the new customer photos with the page, or as later passive evidence."""
+    from .page_customer_photos import ACTIVE, accepted_runs
+
+    if not settings.CUSTOMER_PHOTOS or not holds_the_page(conversation):
+        return False
+    job = session.jobs.select_related("product").order_by("-number").first()
+    if job is None:
+        return False
+    if accepted_runs().filter(product_id=job.product_id, status__in=ACTIVE).exists():
+        return False
+    photos = product_options.usable(job, real_pictures.customer_pictures(job))
+    if not photos:
+        return False
+    earlier = list(
+        session.system_notes.filter(kind=SystemNote.Kind.CUSTOMER_PHOTOS).values_list(
+            "fact", flat=True
+        )
+    )
+    seen = {tuple(photo) for fact in earlier for photo in (fact or {}).get("photos", [])}
+    unseen = [item for item in photos if (item.number, item.file) not in seen]
+    if not unseen:
+        return False
+    sheets = library_sheets.customer_sheets(job, unseen)
+    items = list(sheets.entries.values())
+    if not items:
+        return False
+    SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.CUSTOMER_PHOTOS,
+        text="\n".join(real_pictures.customer_lines(job, items, include_fact=not earlier)),
+        pictures=[{"label": image.label, "key": image.key} for image in sheets.images],
+        fact={"photos": [[item.number, item.file] for item in items]},
     )
     return True
 
