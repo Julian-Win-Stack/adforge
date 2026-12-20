@@ -165,7 +165,12 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    default) turns sharpening off.
    Photos below the line can still be drawing references. `edit_scene_picture`,
    `make_end_picture` and `show_close_frame` handle a single change, an exact ending and a
-   previewed crop. A close crop of a small shop photo is cut from the same sharpened copy, and
+   previewed crop. After drawing a shot from one shop photo and after each edit of that shot,
+   a small product is redrawn from its saved photo before the picture check. An edit redraws
+   the whole picture, so it can change small product details while making the requested change.
+   If the small-product redraw fails or changes the product's size by more than 20%, the
+   picture made just before it is kept. `ZOOM_SMALL_AFTER_DRAW=0` turns off the step.
+   A close crop of a small shop photo is cut from the same sharpened copy, and
    is kept at the closest closeness that holds 400 of the photo's own pixels across; when none
    does, no close frame is shown. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
