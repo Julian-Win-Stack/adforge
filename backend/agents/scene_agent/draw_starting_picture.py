@@ -39,7 +39,7 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame
+from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame, zoom_after_draw
 from .photos import REPLACEMENT_PHOTO, SelectedPhoto, edit_photos, evidence_photos, one_photo
 from .picture_check import check, told
 
@@ -449,6 +449,10 @@ def draw_starting_picture(
         kept_form = {**kept_form, **real_product_again.carried(editing, pasted.record)}
         told = real_product_again.told(editing, pasted.record)
     else:
+        if shot is not None and pasted is None:
+            zoomed = zoom_after_draw.redraw(scene.job, key, shot.source.file, scene=scene.number)
+            key = zoomed.file
+            kept_form["small_zoom"] = zoomed.record
         redrawn = product_redraw.on_product_flag(
             scene.job,
             key,

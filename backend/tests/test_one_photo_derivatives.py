@@ -1,12 +1,17 @@
+from collections.abc import Sequence
+
 import pytest
+from django.db import connection
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import product_shots
 from agents.look_check import FixProductPart
 from agents.models import ToolCall
-from agents.one_agent_pictures import EditScenePicture, MakeSceneEndPicture
+from agents.one_agent_pictures import EditScenePicture, MakeSceneEndPicture, edit_picture
 from agents.product_shots import SHOT_TOOL, START_PHOTO_LINE
+from agents.scene_agent import part_fix_zoom, zoom_after_draw
 from agents.scene_agent.photos import (
     COLOUR_PHOTO_LINE,
     ONE_PHOTO_LINE,
@@ -15,17 +20,25 @@ from agents.scene_agent.photos import (
     evidence_photos,
     one_photo,
 )
+from gateway.fake import FakeModel
+from gateway.gateway import charged_to
 from gateway.models import ModelCall
-from jobs import notices
+from jobs import notices, product_look
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
-from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, recorded
+from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, picture, recorded
 from .test_draw_product_shots import (
     PEOPLE,
     shot,
     six_scenes,  # noqa: F401
 )
+from .test_part_fix_zoom import AT_LINE, BEFORE, found
+
+EDIT_PURPOSE = "draw_scene_picture"
+CHECK_PURPOSE = "check_scene_picture"
+ZOOM, PUT_BACK = zoom_after_draw.PICTURE_PURPOSES
+EMPTY_BOX = {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
 
 
 def recorded_start(job: Job, *, colour: bool) -> ProducedItem:
@@ -72,15 +85,38 @@ def recorded_start(job: Job, *, colour: bool) -> ProducedItem:
     )
 
 
+def start_change(
+    start: ProducedItem, tool_class: type[EditScenePicture] | type[MakeSceneEndPicture]
+) -> SceneStep:
+    session = start.job.session
+    assert session is not None
+    arguments = {"scene": 1, "picture": start.pk, "change": "Move the mug closer.", "keep": []}
+    tool = tool_class.model_validate(arguments)
+    call = ToolCall.objects.create(
+        session=session,
+        job=start.job,
+        agent="producer",
+        tool=tool.name,
+        call_id=f"{tool.name}-{start.pk}",
+        arguments=arguments,
+    )
+    tool.run(call)
+    return call.scene_steps.get()
+
+
+def edit_start(start: ProducedItem) -> ProducedItem:
+    step = start_change(start, EditScenePicture)
+    with charged_to(step.tool_call, save_picture_intent=True):
+        return edit_picture(step)
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("six_scenes")
 @pytest.mark.parametrize("colour", [False, True], ids=["one-photo", "with-colour-photo"])
 def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
-    steps: HeldSteps, colour: bool
+    steps: HeldSteps, fake_model: FakeModel, colour: bool
 ) -> None:
     job = Job.objects.get()
-    session = job.session
-    assert session is not None
     other_side = add_to_library(
         job,
         file_store.save("other-mug-side.png", MUG_SIDE),
@@ -90,35 +126,131 @@ def test_edit_and_end_requests_and_checks_keep_the_shots_photo(
     start = recorded_start(job, colour=colour)
     photo = LibraryItem.objects.get(number=1).file
     extra = LibraryItem.objects.get(number=2).file
+    edited = picture(1152, 2048, (20, 40, 60))
+    zoomed = picture(1152, 2048, (80, 100, 120))
+
+    def find_outside_lock(_: object) -> dict[str, dict[str, float]]:
+        assert not connection.in_atomic_block
+        return {"box": BEFORE}
+
+    def put_back(images: Sequence[bytes]) -> bytes:
+        assert not connection.in_atomic_block
+        assert len(images) == 2
+        return zoomed
+
+    fake_model.draws(EDIT_PURPOSE, lambda _: edited)
+    fake_model.answer_unscripted(product_look.BOX_PURPOSE, find_outside_lock)
+    fake_model.draws(PUT_BACK, put_back)
 
     for tool_class, purpose in (
-        (EditScenePicture, "draw_scene_picture"),
-        (EditScenePicture, "draw_scene_picture"),
+        (EditScenePicture, EDIT_PURPOSE),
+        (EditScenePicture, EDIT_PURPOSE),
         (MakeSceneEndPicture, "make_end_picture"),
     ):
-        arguments = {"scene": 1, "picture": start.pk, "change": "Move the mug closer.", "keep": []}
-        tool = tool_class.model_validate(arguments)
-        call = ToolCall.objects.create(
-            session=session,
-            job=job,
-            agent="producer",
-            tool=tool.name,
-            call_id=f"{tool.name}-{start.pk}",
-            arguments=arguments,
-        )
-        tool.run(call)
+        step = start_change(start, tool_class)
         steps.run_next()
-
+        made = step.produced.get()
         sent = handoffs(purpose)[-1]
         assert sent["pictures"] == [start.file, photo, *([extra] if colour else [])]
-        check = ModelCall.objects.filter(job=job, purpose="check_scene_picture").last()
+        check = ModelCall.objects.filter(job=job, purpose=CHECK_PURPOSE).last()
         assert check is not None
         [drawing, reference] = [image["key"] for image in check.images]
-        assert drawing != start.file
+        assert drawing == made.file != start.file
         assert reference == photo
         assert other_side.file not in sent["pictures"]
-        if isinstance(tool, EditScenePicture):
-            start = call.scene_steps.get().produced.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+        assert made.sent is not None
+        if tool_class is EditScenePicture:
+            assert file_store.read(made.file) == zoomed
+            assert made.sent["form"]["small_zoom"]["kept"] is True
+            last_zoom = handoffs(ZOOM)[-1]
+            last_put_back = handoffs(PUT_BACK)[-1]
+            [crop, source] = last_zoom["pictures"]
+            assert crop != start.file and source == photo
+            assert last_zoom["prompt"] == zoom_after_draw.SMALL_WORDS
+            assert len(last_put_back["pictures"]) == 2
+            assert last_put_back["prompt"] == part_fix_zoom.PUT_BACK_WORDS
+            start = made
+        else:
+            assert "small_zoom" not in made.sent["form"]
+    assert len(handoffs(ZOOM)) == len(handoffs(PUT_BACK)) == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize(
+    ("reason", "before"),
+    [
+        ("at_or_over_zoom_line", AT_LINE),
+        ("not_found", EMPTY_BOX),
+        ("disabled", None),
+        ("no_source", None),
+    ],
+)
+def test_edit_skips_zoom_when_it_cannot_help(
+    fake_model: FakeModel,
+    settings: Settings,
+    reason: str,
+    before: dict[str, float] | None,
+) -> None:
+    start = recorded_start(Job.objects.get(), colour=False)
+    if reason == "no_source":
+        start.sent = {"form": {"description": "A mug on a table."}}
+        start.save(update_fields=["sent"])
+    settings.ZOOM_SMALL_AFTER_DRAW = reason != "disabled"
+    if before is not None:
+        found(fake_model, before)
+    edited = picture(1152, 2048, (20, 40, 60))
+    fake_model.draws(EDIT_PURPOSE, lambda _: edited)
+
+    made = edit_start(start)
+
+    assert made.sent is not None
+    assert file_store.read(made.file) == edited
+    if reason == "no_source":
+        assert "small_zoom" not in made.sent["form"]
+    else:
+        zoom = made.sent["form"]["small_zoom"]
+        assert zoom["reason"] == reason and zoom["ran"] is False
+    finders = [call for call in handoffs(product_look.BOX_PURPOSE) if call.get("whole")]
+    assert len(finders) == int(before is not None)
+    assert not handoffs(ZOOM) and not handoffs(PUT_BACK)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize(
+    ("reason", "after"),
+    [("size", {**BEFORE, "right": 0.27}), ("size_unmeasured", EMPTY_BOX), ("failed", None)],
+)
+def test_edit_keeps_and_checks_the_edited_picture_when_zoom_is_dropped(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    reason: str,
+    after: dict[str, float] | None,
+) -> None:
+    start = recorded_start(Job.objects.get(), colour=False)
+    edited = picture(1152, 2048, (20, 40, 60))
+    fake_model.draws(EDIT_PURPOSE, lambda _: edited)
+    if after is None:
+        found(fake_model, BEFORE)
+        fake_model.respond(ZOOM, RuntimeError("Picture service failed."))
+    else:
+        found(fake_model, BEFORE, after)
+        fake_model.draws(PUT_BACK, lambda _: picture(1152, 2048, (80, 100, 120)))
+
+    made = edit_start(start)
+
+    assert made.file != start.file and file_store.read(made.file) == edited
+    assert made.sent is not None
+    zoom = made.sent["form"]["small_zoom"]
+    assert zoom["reason"] == reason and zoom["kept"] is False
+    assert zoom["first_file"] == made.file
+    check = ModelCall.objects.get(job=start.job, purpose=CHECK_PURPOSE)
+    assert check.images[0]["key"] == made.file
+    assert len(handoffs(ZOOM)) == 1
+    assert len(handoffs(PUT_BACK)) == int(after is not None)
+    assert len(recorded(api, session_id, kind=notices.SMALL_PRODUCT_ZOOM_DROPPED.name)) == 1
 
 
 @pytest.mark.django_db
