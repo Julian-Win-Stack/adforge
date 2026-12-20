@@ -228,9 +228,7 @@ def test_a_relight_that_only_darkens_and_warms_the_product_is_kept(
     assert "1 relight call(s); sent crop and answers: " in notice
     assert paste_relight.RELIT == (
         "code relit the pasted product to this picture's light with a picture model, and laid "
-        "the photo's outline back on it to check that its shape, size and place did not move; "
-        "colours of the scene seen in its shiny surface are reflections, natural, not a colour "
-        "fault"
+        "the photo's outline back on it to check that its shape, size and place did not move"
     )
 
 
