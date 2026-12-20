@@ -244,6 +244,7 @@ def test_the_look_checks_redo_keeps_what_touches_the_product_in_the_same_call(
     )
     drawn(fake_model, say, steps, two)
     told(fake_model, say, OWNER, filed())
+    fake_model.respond("shot_side_after_draw", {"side": "back", "second_side": "none"})
     drawn(fake_model, say, steps, checked("right", "Draw one handle only."))
 
     *_, again = shot_requests()
@@ -253,6 +254,7 @@ def test_the_look_checks_redo_keeps_what_touches_the_product_in_the_same_call(
     assert again["pictures"][0] == LibraryItem.objects.get(number=1).file
     assert "Draw one handle only." in again["prompt"]
     assert len(pictures_of(2)) == 2
+    assert fake_model.left("shot_side_after_draw") == 1
 
 
 @pytest.mark.usefixtures("six_scenes")

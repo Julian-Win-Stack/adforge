@@ -886,6 +886,9 @@ def fake_model(
             "why": "The shot uses the side shown.",
         },
     )
+    fake.answer_unscripted(
+        "shot_side_after_draw", lambda _: {"side": "none", "second_side": "none"}
+    )
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
     fake.answer_unscripted("cut_graphic", lambda _: {"photos": []})
     fake.answer_unscripted("check_on_screen", lambda _: ON_SCREEN)

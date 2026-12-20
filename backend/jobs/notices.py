@@ -150,6 +150,10 @@ SHOT_HIDDEN_STATE_NOT_IN_PHOTO = _developer("shot_hidden_state_not_in_photo", fa
 SHOT_DRAWN_ON_OWNER_REQUEST = _developer("shot_drawn_on_owner_request", failure=False)
 SHOT_OWNER_QUOTE_NOT_FOUND = _developer("shot_owner_quote_not_found", failure=False)
 SHOT_SIDE_NOT_IN_PHOTO = _developer("shot_side_not_in_photo", failure=False)
+SHOT_SIDE_REDRAWN = _developer("shot_side_redrawn", failure=False)
+SHOT_SIDE_NO_MATCH = _developer("shot_side_no_match", failure=False)
+SHOT_SIDE_LOOKUP_FAILED = _developer("shot_side_lookup_failed")
+SHOT_SIDE_AFTER_DRAW_UNANSWERED = _developer("shot_side_after_draw_unanswered")
 SIDE_CHECK_UNANSWERED = _developer("side_check_unanswered")
 SHOT_SIDE_SOURCE_CHANGED = _developer("shot_side_source_changed", failure=False)
 # A real photo with a stranger's face went as the product whole: no crop around the product
