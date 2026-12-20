@@ -35,6 +35,7 @@ from jobs import (
     real_pictures,
     sharpen,
     step_lines,
+    tiny_product,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
@@ -212,7 +213,12 @@ class PhotoFit(BaseModel):
         mm = self.true_size(job)
         if mm is not None and self.frame_shows_cm is not None:
             return new_place_photo.true_size_laying(
-                original, mm, self.frame_shows_cm, self.photo_width, self.photo_middle
+                original,
+                mm,
+                self.frame_shows_cm,
+                self.photo_width,
+                self.photo_middle,
+                size_note=tiny_product.rough_note(job),
             )
         least = (
             new_place_photo.LEAST_WIDTH_IN_SCENE

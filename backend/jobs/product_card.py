@@ -21,7 +21,7 @@ from gateway.types import Handoff, Image
 from . import job_locks, notices, page
 from .models import Job, Product
 from .threads import closing_its_connection
-from .tiny_product import tiny_line
+from .tiny_product import size_line
 
 logger = logging.getLogger(__name__)
 
@@ -113,11 +113,12 @@ def for_producer(product: Product, *, with_look: bool = True) -> str:
 
 def look_for_producer(product: Product) -> str:
     """The Product card's Look line, or nothing before the look line is written; for a tiny
-    product, followed by what the picture and video models do to it (`tiny_product`)."""
+    product, followed by what the picture and video models do to it (`tiny_product`).
+    A rough measurement also states where it came from."""
     look = product.product_look.strip()
     if not look:
         return ""
-    return "\n".join(line for line in (LOOK_LINE.format(look=look), tiny_line(product)) if line)
+    return "\n".join(line for line in (LOOK_LINE.format(look=look), size_line(product)) if line)
 
 
 class CorrectionError(ValueError):

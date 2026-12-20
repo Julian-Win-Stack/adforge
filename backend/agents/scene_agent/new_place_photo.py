@@ -43,6 +43,7 @@ from jobs import (
     scene_pictures,
     sharpen,
     step_lines,
+    tiny_product,
 )
 from jobs import cast as ad_cast
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
@@ -452,6 +453,8 @@ def true_size_laying(
     frame_cm: float,
     width: int | None,
     middle: int | None,
+    *,
+    size_note: str = "",
 ) -> Laying | None:
     """The photo laid so its product's solid body is as long as `mm` makes it in a frame whose
     width shows `frame_cm` of the real scene (spec #1640 part 5.2); None when the photo cannot
@@ -481,9 +484,12 @@ def true_size_laying(
         changed.append(f"Code set photo_middle to {centre_y}.")
     placed = new_place.placement(size, share, centre_y)
     length = round(longest * placed.width / size[0])
-    changed.append(
-        f"Code laid the product {length} px long: its real {mm:g} mm in a frame showing {cm:g} cm."
+    qualifier = "" if size_note else "real "
+    laying_note = (
+        f"Code laid the product {length} px long: its {qualifier}{mm:g} mm in a frame showing "
+        f"{cm:g} cm."
     )
+    changed.append(f"{laying_note} {size_note}" if size_note else laying_note)
     if wanted > FRAME_WIDTH or length < round(target) - 1:
         changed.append(
             f"At this framing the real product would be {round(wanted)} px long, more than "
@@ -670,9 +676,15 @@ def make(
     )
     if made.lined_up and made.body_box is not None:
         told.append(pasted_fact(number, None if made.error is None else round(made.error, 1)))
-        told.extend(
-            f"In this picture {words}." for words in (made.loose, made.sized, made.relit) if words
-        )
+        if made.loose:
+            told.append(f"In this picture {made.loose}.")
+        if made.sized:
+            sized = f"In this picture {made.sized}."
+            if note := tiny_product.rough_note(scene.job):
+                sized += f" {note}"
+            told.append(sized)
+        if made.relit:
+            told.append(f"In this picture {made.relit}.")
         # Marked by code for the film rule (small_in_frame) and the later steps; the Producer
         # reads it in words, not in the ruling.
         ruling = {

@@ -67,6 +67,7 @@ from jobs import (
     product_card,
     product_cut_out,
     product_look,
+    rough_product_size,
     sharpen,
 )
 from jobs.library import SentList
@@ -932,6 +933,8 @@ def fake_model(
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
     fake.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
     fake.answer_unscripted(listing_size.PURPOSE, lambda _: {"measurements": []})
+    fake.answer_unscripted(rough_product_size.BESIDE_PURPOSE, lambda _: NO_BESIDE_MEASURED)
+    fake.answer_unscripted(rough_product_size.GUESS_PURPOSE, lambda _: {"longest_side_mm": 100})
     # No person wears or holds the product in a picture, unless a test says.
     fake.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
     with use_model(fake), _product_card_workers(monkeypatch):
@@ -992,6 +995,8 @@ NO_PERSON_MEASURED = {
     "fingertip": None,
     "face": None,
 }
+NO_BESIDE_MEASURED = {**NO_PERSON_MEASURED, "ruler": "none", "same_distance": False, "thing": None}
+
 # The drawn-product finder's answers, for every test that doesn't script it: the product fills
 # the picture's middle, or isn't there.
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
@@ -1395,9 +1400,8 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
     Exclude the Product card when asserting the order of the other steps of a page read.
-    The on-screen checks run in the background whenever a picture joins the library. The
-    look line and listing size also run in the background after the page read and have their
-    own call-count assertions."""
+    The on-screen checks, look line and product sizing run in the background. Their own
+    tests count their calls."""
     calls = ModelCall.objects.exclude(
         purpose__in=(
             "produce",
@@ -1406,8 +1410,10 @@ def paid_for(*, including_card: bool = True) -> list[str]:
             product_look.PURPOSE,
             product_look.BOX_PURPOSE,
             listing_size.PURPOSE,
+            rough_product_size.BESIDE_PURPOSE,
+            rough_product_size.GUESS_PURPOSE,
         )
-    )
+    ).exclude(purpose=body_measure.PURPOSE, tool_call__isnull=True)
     if not including_card:
         calls = calls.exclude(purpose=product_card.PURPOSE)
     paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))
@@ -1904,6 +1910,9 @@ class OpenAIText(FakeModel):
         self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
         self.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
         self.answer_unscripted(listing_size.PURPOSE, lambda _: {"measurements": []})
+        self.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
+        self.answer_unscripted(rough_product_size.BESIDE_PURPOSE, lambda _: NO_BESIDE_MEASURED)
+        self.answer_unscripted(rough_product_size.GUESS_PURPOSE, lambda _: {"longest_side_mm": 100})
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
@@ -1916,6 +1925,9 @@ class OpenAIText(FakeModel):
             product_look.PURPOSE,
             product_look.BOX_PURPOSE,
             listing_size.PURPOSE,
+            body_measure.PURPOSE,
+            rough_product_size.BESIDE_PURPOSE,
+            rough_product_size.GUESS_PURPOSE,
         ):
             return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)

@@ -40,13 +40,7 @@ WORN_BAND_IS_READABLE = (
     "behind the finger does not matter; box only that visible width."
 )
 
-INSTRUCTIONS = f"""The picture shows the product named in the handoff, maybe on or with a person.
-Measure the one person who wears or holds the product, as drawn, so the product's size can be
-compared with theirs. Every point is on that person only, never on anyone else in the picture.
-Give points as whole numbers from 0 to 1000: x across the picture's width (0 left edge, 1000
-right edge), y down its height (0 top, 1000 bottom). Be as exact as you can: each point on the
-exact pixel edge or centre named.
-
+BODY_POINTS = """\
 For each part below, give its two points whenever that part of that person shows in the picture,
 even when other parts (such as the face) are out of the picture. Leave a part out only when it is
 hidden, turned well away from the camera, or cut off by the picture's edge.
@@ -63,7 +57,16 @@ hidden, turned well away from the camera, or cut off by the picture's edge.
   when the face looks roughly toward the camera, as for the pupils.
 - thumbnail: across one thumbnail at its widest, the nail's own left and right edge (not the
   skin around it), straight across the thumb. Only when the nail faces the camera, not seen
-  from its side.
+  from its side."""
+
+INSTRUCTIONS = f"""The picture shows the product named in the handoff, maybe on or with a person.
+Measure the one person who wears or holds the product, as drawn, so the product's size can be
+compared with theirs. Every point is on that person only, never on anyone else in the picture.
+Give points as whole numbers from 0 to 1000: x across the picture's width (0 left edge, 1000
+right edge), y down its height (0 top, 1000 bottom). Be as exact as you can: each point on the
+exact pixel edge or centre named.
+
+{BODY_POINTS}
 
 Also say whether that person is an adult or a child, where the product is on them, and give a
 tight box around the product's main part (leaving out a chain, cord or strap), in the same
@@ -269,6 +272,19 @@ def person_scale(job: Job, picture_key: str) -> BodyScale | str | None:
     return unreadable(measured) or scale_of(measured, FRAME_WIDTH, FRAME_HEIGHT)
 
 
+def photos_for_size(photos: Sequence[LibraryEntry]) -> list[LibraryEntry]:
+    """The photos eligible for a worn or held measure, in the order they are tried."""
+    return sorted(
+        (
+            item
+            for item in photos
+            if item.person in ("hands only", "body")
+            or (item.person == "" and item.alone != "yes" and item.kind != "chart")
+        ),
+        key=lambda item: (_PERSON_ORDER[item.person], item.number),
+    )[:MOST_SIZE_PHOTOS]
+
+
 def size_from_photos(
     job: Job, photos: Sequence[LibraryEntry]
 ) -> tuple[float, list[dict[str, object]]] | None:
@@ -278,18 +294,9 @@ def size_from_photos(
     across up to eight photos, rounded to 0.1 mm, along with each attempt's result or reason.
     When no photo gives a size, return None. A failed call skips its photo with a developer
     notice."""
-    worn = sorted(
-        (
-            item
-            for item in photos
-            if item.person in ("hands only", "body")
-            or (item.person == "" and item.alone != "yes" and item.kind != "chart")
-        ),
-        key=lambda item: (_PERSON_ORDER[item.person], item.number),
-    )
     found: list[float] = []
     record: list[dict[str, object]] = []
-    for item in worn[:MOST_SIZE_PHOTOS]:
+    for item in photos_for_size(photos):
         try:
             with PIL.Image.open(io.BytesIO(file_store.read(item.file))) as opened:
                 width, height = opened.size

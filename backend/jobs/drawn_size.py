@@ -20,7 +20,7 @@ import PIL.Image
 
 from adforge import file_store
 
-from . import body_measure, notices, true_size
+from . import body_measure, notices, tiny_product, true_size
 from .models import Job, Product
 from .real_photo import save_picture
 
@@ -92,7 +92,7 @@ def size_drawn(job: Job, file: str) -> DrawnSizing | None:
     goal = true_size.floored(now, true) / now
     record.update(true_px=round(true, 1), s_asked=round(true / now, 3), s_done=1.0)
     if true_size.near_enough(goal, by_person=True, rough=scale.rough):
-        return DrawnSizing(file, f"In this picture {true_size.ABOUT_RIGHT}.", record)
+        return _sizing_with_source(job, file, true_size.ABOUT_RIGHT, record)
     if goal > 1:
         # A product drawn smaller than its true size is left as drawn, and nothing is said.
         record["why_not"] = ONLY_SHRUNK
@@ -102,9 +102,16 @@ def size_drawn(job: Job, file: str) -> DrawnSizing | None:
     if isinstance(warped, str):
         record["why_not"] = warped
         cannot = true_size.cannot_line(now / true, warped, beside)
-        return DrawnSizing(file, f"In this picture {cannot}.", record)
+        return _sizing_with_source(job, file, cannot, record)
     out, warp = warped
     record.update(s_done=warp[2], warp=list(warp))
     resized = save_picture(PIL.Image.fromarray(out), RESIZED_NAME)
     line = true_size.resized_line(now / true, (true / now) / warp[2], beside)
-    return DrawnSizing(resized, f"In this picture {line}.", record)
+    return _sizing_with_source(job, resized, line, record)
+
+
+def _sizing_with_source(job: Job, file: str, line: str, record: dict[str, object]) -> DrawnSizing:
+    said = f"In this picture {line}."
+    if note := tiny_product.rough_note(job):
+        said += f" {note}"
+    return DrawnSizing(file, said, record)

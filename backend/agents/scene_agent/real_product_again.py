@@ -19,7 +19,7 @@ import PIL.Image
 
 from adforge import file_store
 from chat.models import Message
-from jobs import body_measure, new_place, notices, product_cut_out, real_photo
+from jobs import body_measure, new_place, notices, product_cut_out, real_photo, tiny_product
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
 from jobs.library import available_library
@@ -137,10 +137,15 @@ def told(source: ProducedItem, record: dict[str, object]) -> tuple[str, ...]:
     """What the Producer is told after the real product was pasted again into a picture made
     from `source`: the pasted fact, then what was done about its size and light."""
     number = ((source.sent or {}).get("form") or {}).get("real_photo")
-    return (
-        new_place_photo.pasted_fact(number),
-        *(f"In this picture {record[key]}." for key in ("sized", "relit") if record.get(key)),
-    )
+    lines = [new_place_photo.pasted_fact(number)]
+    if size := record.get("sized"):
+        sized = f"In this picture {size}."
+        if note := tiny_product.rough_note(source.job):
+            sized += f" {note}"
+        lines.append(sized)
+    if relit := record.get("relit"):
+        lines.append(f"In this picture {relit}.")
+    return tuple(lines)
 
 
 def measured(record: dict[str, object]) -> dict[str, object]:

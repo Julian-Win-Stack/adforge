@@ -31,6 +31,7 @@ from . import (
     page,
     product_card,
     product_options,
+    rough_product_size,
     tiny_product,
 )
 from .library import LibraryEntry, LookFrame, library_of
@@ -450,9 +451,9 @@ def _finish_size(job: Job, product: Product) -> None:
             notices.post_once(
                 product, notices.PRODUCT_SIZE_FAILED, f"The size read stopped: {error}"
             )
-        Product.objects.filter(pk=product.pk, longest_side_status=SIZE_PENDING).update(
-            longest_side_status=SIZE_DONE
-        )
+        Product.objects.filter(
+            pk=product.pk, page_html_key=product.page_html_key, longest_side_status=SIZE_PENDING
+        ).update(longest_side_status=SIZE_DONE)
 
 
 def resume_interrupted() -> None:
@@ -471,21 +472,32 @@ def resume_interrupted() -> None:
 
 def _size_from_photos(job: Job) -> None:
     """With no size from the page, keep the size read from the shop's own photos of the
-    product worn or held (`body_measure.size_from_photos`), marked as read from the photos,
-    unless a size was kept meanwhile. Not charged to an ad."""
-    if Product.objects.get(pk=job.product_id).longest_side_mm is not None:
+    product worn or held, then look for a ruler beside it. A guess from text is kept
+    separately if neither gives a size. The calls are not charged to an ad."""
+    product = Product.objects.get(pk=job.product_id)
+    if product.longest_side_mm is not None:
         return
+    photos = real_photos(job)
+    source = tiny_product.FROM_PHOTOS
     with charged_to(None):
-        read = body_measure.size_from_photos(job, real_photos(job))
-    if read is None:
-        return
+        read = body_measure.size_from_photos(job, photos)
+        if read is None:
+            source = tiny_product.FROM_BESIDE
+            read = rough_product_size.size_from_photos(job, photos)
+        if read is None:
+            rough_product_size.keep_guess(job, product)
+            return
     mm, record = read
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=job.product_id)
-        if kept.longest_side_mm is not None:
+        if (
+            kept.longest_side_mm is not None
+            or kept.longest_side_status != SIZE_PENDING
+            or kept.page_html_key != product.page_html_key
+        ):
             return
         kept.longest_side_mm = mm
-        kept.longest_side_from = tiny_product.FROM_PHOTOS
+        kept.longest_side_from = source
         kept.longest_side_photos = record
         kept.save(update_fields=["longest_side_mm", "longest_side_from", "longest_side_photos"])
 
@@ -764,6 +776,7 @@ def clear(product: Product) -> list[str]:
     product.longest_side_mm = None
     product.longest_side_from = ""
     product.longest_side_range_mm = []
+    product.longest_side_guess_mm = None
     product.longest_side_status = ""
     product.longest_side_photos = []
     return [
@@ -773,6 +786,7 @@ def clear(product: Product) -> list[str]:
         "longest_side_mm",
         "longest_side_from",
         "longest_side_range_mm",
+        "longest_side_guess_mm",
         "longest_side_status",
         "longest_side_photos",
     ]

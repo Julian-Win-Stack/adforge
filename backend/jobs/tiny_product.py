@@ -32,10 +32,20 @@ TINY_LINE = (
 # `Product.longest_side_from` when the size was read from the shop's own photos of the product
 # worn or held (jobs.body_measure.size_from_photos), and the words the tiny line then says it with.
 FROM_PHOTOS = "photos"
+FROM_BESIDE = "beside"
 AT_ITS_LONGEST = "at its longest."
 FROM_PHOTOS_WORDS = (
     "at its longest, read from the shop's own photos of it worn (the page gives no size)."
 )
+
+
+BESIDE_SOURCE = (
+    "measured roughly against a person or a thing beside the product in the shop's photos "
+    "(the page gives no size)"
+)
+FROM_BESIDE_WORDS = f"at its longest, {BESIDE_SOURCE}."
+ROUGH_SIZE_LINE = f"Size in the picture: this product is about {{mm}} mm {FROM_BESIDE_WORDS}"
+ROUGH_SIZE_NOTE = f"The product's size was {BESIDE_SOURCE}."
 
 
 def is_tiny(product: Product) -> bool:
@@ -57,4 +67,22 @@ def tiny_line(product: Product) -> str:
     line = TINY_LINE.format(mm=f"{product.longest_side_mm:g}")
     if product.longest_side_from == FROM_PHOTOS:
         line = line.replace(AT_ITS_LONGEST, FROM_PHOTOS_WORDS, 1)
+
+    elif product.longest_side_from == FROM_BESIDE:
+        line = line.replace(AT_ITS_LONGEST, FROM_BESIDE_WORDS, 1)
     return line
+
+
+def size_line(product: Product) -> str:
+    """The line about a tiny product, or the rough size of a larger product."""
+    if line := tiny_line(product):
+        return line
+    if product.longest_side_from == FROM_BESIDE and product.longest_side_mm is not None:
+        return ROUGH_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
+    return ""
+
+
+def rough_note(job: Job) -> str:
+    """The source caveat to append where a picture uses a rough product size."""
+    product = Product.objects.only("longest_side_from").get(pk=job.product_id)
+    return ROUGH_SIZE_NOTE if product.longest_side_from == FROM_BESIDE else ""

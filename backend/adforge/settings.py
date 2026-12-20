@@ -208,6 +208,8 @@ GRAPHIC_CUTS = os.environ.get("GRAPHIC_CUTS", "1").strip() != "0"
 
 # Read stated dimensions from the product listing when the page gives no single size.
 LISTING_PRODUCT_SIZE = os.environ.get("LISTING_PRODUCT_SIZE", "1").strip() != "0"
+ROUGH_PRODUCT_SIZE = os.environ.get("ROUGH_PRODUCT_SIZE", "1").strip() != "0"
+PRODUCT_SIZE_GUESS = os.environ.get("PRODUCT_SIZE_GUESS", "1").strip() != "0"
 
 # New plans use H3's voice. The opt-out remains only until the old-provider contract.
 
