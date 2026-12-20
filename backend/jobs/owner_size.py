@@ -12,7 +12,7 @@ import os
 from django.db import transaction
 
 from . import tiny_product
-from .models import Product
+from .models import PlanCard, Product
 
 # `Product.longest_side_from` for a size the owner gave (ticket #1943).
 FROM_OWNER = "owner"
@@ -61,9 +61,16 @@ def asked_size(product: Product) -> float | None:
     return guess if guess else None
 
 
+def card_can_ask(product: Product) -> bool:
+    """Whether an Ideas card can still carry the question: the chat's latest card is not
+    answered yet, or none was shown. Once the owner answered it, nothing is asked."""
+    latest = PlanCard.objects.filter(session_id=product.session_id).order_by("-created_at").first()
+    return latest is None or latest.answered_at is None
+
+
 def ask_fact(product: Product) -> str:
     """The fact the Producer reads before it writes the Ideas card, or nothing."""
-    if not on() or (size := asked_size(product)) is None:
+    if not on() or not card_can_ask(product) or (size := asked_size(product)) is None:
         return ""
     return ASK_FACT.format(size=plain(size))
 
