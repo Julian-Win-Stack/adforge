@@ -8506,7 +8506,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .dev-note-who {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dev-note-copy {
