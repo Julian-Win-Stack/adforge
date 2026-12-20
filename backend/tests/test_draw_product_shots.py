@@ -586,7 +586,8 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert form(first)["how"] == "drawn_around"
     assert form(first)["real_photo"] == 2
     assert form(first)["by_default"] is True
-    assert "small_zoom" not in form(first)
+    assert form(first)["stayed_in_place"] is False
+    assert form(first)["small_zoom"]["reason"] == "at_or_over_zoom_line"
     [widened] = handoffs("draw_around_real_photo")
     assert shot(1)["description"] in widened["prompt"]
     assert PEOPLE in widened["prompt"]
