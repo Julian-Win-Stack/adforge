@@ -3,12 +3,14 @@ Outside services are faked."""
 
 from collections.abc import Callable
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
 from django.db.models import F
 from django.utils import timezone
+from PIL import Image
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -257,6 +259,38 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
     ]
     assert not handoffs(product_shots.ADD_PURPOSE)
     assert form(starting_pictures()[1])["start_from"] == 1
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_small_source_is_cropped_for_the_draw_and_saved_whole_as_evidence(
+    fake_model: FakeModel,
+) -> None:
+    from agents.scene_agent.photos import one_photo
+
+    fake_model.respond(
+        "count_shot_source_product",
+        {"box": {"left": 0.25, "top": 0.25, "right": 0.5, "bottom": 0.5}, "worn": False},
+    )
+    start_shots(shots(1)[1])
+    tasks.run_scene_step(SceneStep.objects.get().pk)
+
+    photo = LibraryItem.objects.get(number=1).file
+    [draw] = handoffs(product_shots.SHOT_PURPOSE)
+    [cut] = draw["pictures"]
+    assert cut != photo
+    assert Image.open(BytesIO(file_store.read(cut))).size == (1024, 764)
+    made = starting_pictures()[1]
+    source = one_photo(made)
+    assert source is not None and source.source.file == photo
+    checked = ModelCall.objects.get(purpose="check_scene_picture")
+    assert [image["key"] for image in checked.images][1:] == [photo]
+    preparation = form(made)["source_preparation"]
+    assert preparation["pixels"] == 100
+    assert preparation["cut_edges"] == [85, 64, 215, 161]
+    assert any(
+        "Its print and small parts in this picture are guessed" in line
+        for line in sent_record(made)["code_changes"]
+    )
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -567,6 +601,10 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     keepable = LibraryItem.objects.get(number=2).file
+    fake_model.respond(
+        "count_shot_source_product",
+        {"box": {"left": 0, "top": 0, "right": 1, "bottom": 1}, "worn": False},
+    )
     fake_model.answer_unscripted(
         product_edges.PURPOSE,
         lambda request: (
@@ -580,7 +618,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2)]),
+        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2, photo_this_way=2)]),
     )
     first = starting_pictures()[1]
     assert form(first)["how"] == "drawn_around"
@@ -592,6 +630,9 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert PEOPLE in widened["prompt"]
     [side_question] = handoffs("shot_side_check")
     assert side_question["shot"] == shot(2)["description"]
+    [count] = handoffs("count_shot_source_product")
+    assert count["shot"] == side_question["shot"]
+    assert form(starting_pictures()[2])["source_preparation"]["pixels"] >= 500
     [second] = handoffs(product_shots.SHOT_PURPOSE)
     assert first.file in second["pictures"]
     assert Scene.objects.get(number=1).photo_this_way == "2"
