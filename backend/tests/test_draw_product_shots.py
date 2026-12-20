@@ -909,7 +909,7 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
     replaced = check.images[1]["key"]
     assert replaced != photo.file
     [draw] = handoffs(product_shots.SHOT_PURPOSE)
-    assert draw["pictures"] == [replaced]
+    assert draw["pictures"] == [replaced, portrait]
     assert not job.product.library.filter(file=replaced).exists()
     [(_, use)] = recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_DRAWN_FROM.name)
     assert use.endswith("exists: no.")
@@ -920,7 +920,7 @@ def test_a_customer_face_goes_through_the_saved_presenter_swap_before_drawing(
     steps.run_next()
     second = starting_pictures()[1]
     assert form(second)["start_from"] == photo.number
-    assert handoffs(product_shots.SHOT_PURPOSE)[-1]["pictures"] == [replaced]
+    assert handoffs(product_shots.SHOT_PURPOSE)[-1]["pictures"] == [replaced, portrait]
     assert len(handoffs("swap_face")) == 1
 
 
