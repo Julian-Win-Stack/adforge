@@ -132,6 +132,11 @@ PERSON_IN_PICTURE_FIELD = (
     'or "body" when any other part of a person shows, including a face, head, hair, ear, '
     "neck, arm, torso or legs. Hands alone do not count as a body."
 )
+STATES_MEASUREMENT_FIELD = (
+    "states_measurement: true when the picture itself states a measurement of the product "
+    "in numbers, such as a size chart, a drawing with dimensions, or a ruler or tape laid "
+    "beside it. False otherwise."
+)
 
 
 class PictureLabel(_Shape):
@@ -144,6 +149,7 @@ class PictureLabel(_Shape):
     person: PersonInPicture | SkipJsonSchema[Literal[""]] = Field(
         default="", exclude_if=lambda value: value == ""
     )
+    states_measurement: bool = Field(default=False, exclude_if=lambda value: not value)
     colour: Colour = Field(description="The product's colour in the picture, one short word.")
     printed_text: PrintedText | Literal[""] = ""
     target: str = Field(

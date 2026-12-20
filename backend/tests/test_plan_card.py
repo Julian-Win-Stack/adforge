@@ -13,8 +13,9 @@ from agents.tasks import restart_dead_producers
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
+from gateway.models import ModelCall
 from gateway.types import ModelRequest
-from jobs import picture_rules, product_look, product_options
+from jobs import listing_size, picture_rules, product_look, product_options
 from jobs.library_items import PICTURE_SIDE
 from jobs.models import Job, PlanCard, ProducedItem, Product
 from jobs.notices import warnings_for_ad
@@ -29,6 +30,7 @@ from jobs.real_pictures import LIST_HEADING
 
 from .conftest import (
     LABELLED,
+    LOOK_WRITTEN,
     PLAN,
     READABLE,
     FakeFirecrawl,
@@ -682,6 +684,7 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     api: APIClient,
     session_id: str,
 ) -> None:
+    producer.fake_model.respond(product_look.PURPOSE, {**LOOK_WRITTEN, "longest_side_mm": 100})
     ideas = [*IDEAS[:2], _card_idea(an_idea("Ten-year guarantee", seconds=30, kind="Comparison"))]
     card = {
         **CARD,
@@ -714,6 +717,8 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
         f"I'll make “{title}”, about {card_seconds} seconds.\nOpens on {title}.",
     ) in chat(api, session_id)
     job = Job.objects.get()
+    assert job.product.longest_side_mm == 100
+    assert not ModelCall.objects.filter(purpose=listing_size.PURPOSE).exists()
     assert _chosen()["idea"]["title"] == title
     assert _chosen()["idea"]["why"]
     assert job.target_seconds == planned_seconds

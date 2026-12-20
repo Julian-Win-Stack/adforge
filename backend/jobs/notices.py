@@ -259,6 +259,8 @@ PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_w
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
 # The look line couldn't be written (jobs.product_look): drawings of the product go without it.
 PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
+LISTING_SIZE_FAILED = _developer("listing_size_failed", product_wide=True)
+PRODUCT_SIZE_FAILED = _developer("product_size_failed", product_wide=True)
 # A look line step fell back: its measuring pick failed, or it couldn't be queued.
 PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
 # No enlarged guide of a tiny product could be made: its main part was not found, or too

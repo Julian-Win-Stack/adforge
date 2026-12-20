@@ -54,6 +54,8 @@ PHOTO_PERSON_LOCK = 29
 SHOT_SIDE_CHECK_LOCK = 31
 # One owner repair may prepare and save a picture for a scene at a time.
 OWNER_PART_REPAIR_LOCK = 34
+# The shared size read runs after the look line is ready, one per product at a time.
+PRODUCT_SIZE_LOCK = 35
 
 
 @contextmanager
