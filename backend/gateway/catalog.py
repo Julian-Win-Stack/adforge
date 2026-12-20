@@ -29,6 +29,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "check_scene_picture": SCENE_PICTURE_VISION_MODEL,
     "pose_fit": SCENE_PICTURE_VISION_MODEL,
     "shot_side_check": SCENE_PICTURE_VISION_MODEL,
+    "shot_side_after_draw": SCENE_PICTURE_VISION_MODEL,
     "look_at_product_colour": "gpt-6.2-sol",
     "mark_product_edges": "gpt-6.2-sol",
     "describe_product_logo": SCENE_PICTURE_VISION_MODEL,
