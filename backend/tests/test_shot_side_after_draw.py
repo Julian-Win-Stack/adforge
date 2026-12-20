@@ -281,7 +281,7 @@ def test_matching_side_prefers_a_shop_photo_and_draws_from_a_customer_photo_as_n
                     label="The mug in a customer review.",
                 ),
                 CustomerPhoto(photo=number),
-                words=FrameWords(),
+                words=None,
             )
         )
     first, alternate = refs
@@ -297,10 +297,15 @@ def test_matching_side_prefers_a_shop_photo_and_draws_from_a_customer_photo_as_n
     assert (CUSTOMER_PHOTO_LINE in redraw["prompt"]) is not shop_matches
     assert made.sent is not None
     line = " ".join(made.sent["code_changes"])
-    assert f"photo_this_way set to {first.number}" in line
-    assert f"keep library photo {first.number} itself" not in line
+    assert shot_side_after_draw.GUESSED_CUSTOMER_LINE.format(first=first.number) in line
+    assert shot_side_after_draw.GUESSED_LINE.format(first=first.number) not in line
     if not shop_matches:
-        assert "a customer's photo" in line
+        assert (
+            shot_side_after_draw.CUSTOMER_REDRAW_LINE.format(
+                scene=1, side="side", first=first.number, label="front", photo=alternate.number
+            )
+            in line
+        )
         assert recorded(api, session_id, kind="customer_photo_side_source")
         [named, fallback] = recorded(api, session_id, kind="customer_photo_drawn_from")
         assert f"customer photo {first.number}" in named[1]

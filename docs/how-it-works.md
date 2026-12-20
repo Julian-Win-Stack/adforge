@@ -423,8 +423,10 @@ polish. [Polish guidance and requests](../backend/jobs/photo_polish.py)
   takes a shop photo when one fits, then a customer photo of that side. If a redraw
   leaves a detail that only the first customer photo shows, the Producer can redraw
   from that photo with its library number in `photo_this_way`. For a wrong-part repair
-  without an owner's attachment or a single saved reference, a confirmed no-match
-  from the shop pool triggers one more pick over customer photos. Both the worn and
+  without an owner's attachment, the app first checks whether the saved one-photo
+  reference shows the part when there is another eligible customer photo. If the
+  saved reference does not show the part, or there is no saved reference, it tries
+  the shop's photos and only then the customer's photos. Both the worn and
   beside-product size checks try their customer pool after the shop pool gives no
   measurement. The listing size reader uses shop photos only. Customer sources are
   named in the step's answer and recorded for developers. [Ticket](https://github.com/Julian-Win-Stack/adforge/issues/1950)

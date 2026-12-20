@@ -1008,7 +1008,9 @@ def _starting_photo(
     file = photo.file
     if clean:
         try:
-            file = _captionless_file(scene, photo, saved_only=saved_cleanup_only)
+            # The automatic choosers reach this only for a winning reference. Fresh
+            # customer photos still need their existing caption check before drawing.
+            file = _captionless_file(scene, photo, saved_only=saved_cleanup_only and not customer)
         except frame_words.WordsRemain as error:
             _caption_failure(scene, number, str(error))
             return None, str(error)

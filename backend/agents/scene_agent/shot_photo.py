@@ -216,17 +216,15 @@ def prepare(
                 "none",
             )
         shop = _candidates(scene, record.photo, side, real_pictures.real_pictures(job))
-        better = _pick_larger(scene, source, count, shot, shop, record, drawing_source)
-        if better is None and record.fallback in (
-            "",
-            "candidate too small to swap",
-            "candidate unavailable for drawing",
-        ):
+        better, no_shop_fit = _pick_larger(scene, source, count, shot, shop, record, drawing_source)
+        if no_shop_fit:
             customers = _candidates(scene, record.photo, side, real_pictures.customer_photos(job))
             if customers:
                 record.picked = record.picked_pixels = None
                 record.fallback = ""
-                better = _pick_larger(scene, source, count, shot, customers, record, drawing_source)
+                better, _ = _pick_larger(
+                    scene, source, count, shot, customers, record, drawing_source
+                )
         if better is not None:
             record.swapped = True
             return better, better.file, record
@@ -251,26 +249,27 @@ def _pick_larger(
     candidates: list[LibraryEntry],
     record: Record,
     drawing_source: Callable[[int], SelectedPhoto | None],
-) -> SelectedPhoto | None:
+) -> tuple[SelectedPhoto | None, bool]:
+    """Return a replacement and whether the look established there was no suitable photo."""
     if not candidates:
-        return None
-    candidate = _look(scene, source, count.found.box, candidates, record)
+        return None, True
+    candidate, no_match = _look(scene, source, count.found.box, candidates, record)
     if candidate is None:
-        return None
+        return None, no_match
     other = _count(scene, candidate.file, shot)
     if other is None:
         record.fallback = "candidate count unanswered"
-        return None
+        return None, False
     record.picked_pixels = other.pixels
     if other.pixels < SWAP_FACTOR * count.pixels:
         record.fallback = "candidate too small to swap"
-        return None
+        return None, True
     better = drawing_source(candidate.number)
     if better is None:
         record.fallback = "candidate unavailable for drawing"
     else:
         record.customer_swap = isinstance(candidate.source, CustomerPhoto)
-    return better
+    return better, False
 
 
 def _candidates(
@@ -314,7 +313,7 @@ def _look(
     box: product_look.Box,
     candidates: list[LibraryEntry],
     record: Record,
-) -> LibraryEntry | None:
+) -> tuple[LibraryEntry | None, bool]:
     try:
         picture = _read_photo(source.file)
         ImageDraw.Draw(picture).rectangle(_edges(box, picture.size, 0), outline="red", width=5)
@@ -326,22 +325,22 @@ def _look(
     except (OSError, ValueError, SyntaxError, PILImage.DecompressionBombError) as error:
         record.fallback = "look photos unavailable"
         _unanswered(scene, f"look from library photo {record.photo}", type(error).__name__)
-        return None
+        return None, False
     record.look_ran = True
     asked = _PhotoNumbers(photos=[photo.number for photo in candidates])
     ranked = _ask(scene, LOOK_PURPOSE, LOOK_QUESTION, asked, _Ranked, photos)
     if ranked is None:
         record.fallback = "look unanswered"
-        return None
+        return None, False
     record.listed = ranked.numbers
     if not ranked.numbers:
-        return None
+        return None, True
     record.picked = ranked.numbers[0]
     chosen = next((photo for photo in candidates if photo.number == record.picked), None)
     if chosen is None:
         record.fallback = "look named a photo it was not shown"
         _unanswered(scene, f"look from library photo {record.photo}", record.fallback)
-    return chosen
+    return chosen, False
 
 
 def _ask[Answer: BaseModel](

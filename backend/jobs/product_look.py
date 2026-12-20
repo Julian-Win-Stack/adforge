@@ -474,12 +474,21 @@ def resume_interrupted() -> None:
 
 def resume_after_customer_photos(job: Job) -> None:
     """Restart a size read deferred for customer photos, after its current attempt leaves."""
-    with job_locks.one_at_a_time(job_locks.PRODUCT_SIZE_LOCK, str(job.product_id)):
-        pending = Product.objects.filter(
-            pk=job.product_id, longest_side_status=SIZE_PENDING
-        ).exists()
-    if pending:
-        start(job)
+    try:
+        with job_locks.one_at_a_time(job_locks.PRODUCT_SIZE_LOCK, str(job.product_id)):
+            pending = Product.objects.filter(
+                pk=job.product_id, longest_side_status=SIZE_PENDING
+            ).exists()
+        if pending:
+            start(job)
+    except Exception as error:
+        logger.exception("Product %s: its deferred size read could not be resumed", job.product_id)
+        notices.post_once(
+            job,
+            notices.PRODUCT_SIZE_FAILED,
+            f"The size read could not resume after the customer photos finished ({error}). "
+            "It stays pending for the next drawing or worker restart.",
+        )
 
 
 def _size_from_photos(job: Job) -> bool:
@@ -505,7 +514,11 @@ def _size_from_photos(job: Job) -> bool:
     customers: list[LibraryEntry] = []
     from_customer = False
     with charged_to(None):
-        read = body_measure.size_from_photos(reader, shop)
+        read = (
+            body_measure.size_from_photos(reader, shop, resume_size=True)
+            if run is not None
+            else body_measure.size_from_photos(reader, shop)
+        )
         if read is None:
             if (
                 run is not None
@@ -516,7 +529,7 @@ def _size_from_photos(job: Job) -> bool:
                 return False
             customers = real_pictures.customer_photos(job, option="")
             if customers:
-                read = body_measure.size_from_photos(reader, customers)
+                read = body_measure.size_from_photos(reader, customers, resume_size=True)
                 from_customer = read is not None
         if read is None:
             source = tiny_product.FROM_BESIDE

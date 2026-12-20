@@ -1,5 +1,8 @@
 """One real photo to guide a repair of a drawn product part."""
 
+from typing import Literal
+
+from django.conf import settings
 from pydantic import BaseModel, Field, StrictInt
 
 from chat.models import Attachment, Message
@@ -32,11 +35,17 @@ class _Selection(Handoff):
     owner_message: int | None
     numbers: list[int]
     retry_call: int | None = None
-    customer: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    group: Literal["saved", "customer"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    saved_file: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    saved_number: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def around_images(self) -> tuple[str, str | None]:
-        # The retry key belongs to the saved receipt, not to the picture question.
-        return self.model_dump_json(exclude={"retry_call", "customer"}), None
+        # Receipt scope belongs to the saved answer, not to the picture question.
+        return self.model_dump_json(
+            exclude={"retry_call", "group", "saved_file", "saved_number"}
+        ), None
 
 
 class _Answer(BaseModel):
@@ -64,6 +73,7 @@ def pick_or_raise(
     owner_message: Message | None = None,
     *,
     retry_call: int | None = None,
+    saved: LibraryEntry | None = None,
 ) -> LibraryEntry | None:
     """Return the exact selected file, with None reserved for a confirmed no-match."""
     from agents.pause import StoppedByPause
@@ -73,7 +83,15 @@ def pick_or_raise(
         if len(attached) == 1:
             return attached[0]
         message_id = owner_message.pk if attached and owner_message is not None else None
-        selected = _ask(job, picture, part.strip(), message_id, attached, retry_call)
+        selected = _ask(
+            job,
+            picture,
+            part.strip(),
+            message_id,
+            attached,
+            retry_call,
+            saved=None if attached else saved,
+        )
     except StoppedByPause:
         raise
     except Exception as error:
@@ -97,13 +115,17 @@ def pick_or_raise(
     return selected
 
 
-def _eligible(job: Job, photos: list[LibraryEntry]) -> list[LibraryEntry]:
+def _colour_matches(job: Job, photos: list[LibraryEntry]) -> list[LibraryEntry]:
     colour = cut_and_send.ad_colour(job)
-    return [
-        photo.model_copy(update={"file": as_the_product.sent_as(job, photo).file})
-        for photo in photos
-        if not colour or photo.colour in (colour, "none", "")
-    ]
+    return [photo for photo in photos if not colour or photo.colour in (colour, "none", "")]
+
+
+def has_customer_fallback(job: Job, saved_number: int) -> bool:
+    """Whether checking the saved photo can lead to a different eligible customer photo."""
+    return any(
+        photo.number != saved_number
+        for photo in _colour_matches(job, real_pictures.customer_photos(job))
+    )
 
 
 def _ask(
@@ -113,6 +135,8 @@ def _ask(
     message_id: int | None,
     attached: list[LibraryEntry],
     retry_call: int | None,
+    *,
+    saved: LibraryEntry | None,
 ) -> LibraryEntry | None:
     key = f"{job.pk}:{picture}:{message_id}:{part}"
     with one_at_a_time(PART_PHOTO_PICK_LOCK, key):
@@ -122,23 +146,37 @@ def _ask(
             owner_message=message_id,
             numbers=[],
             retry_call=retry_call,
+            saved_file=saved.file if saved else None,
+            saved_number=saved.number if saved else None,
         )
+        if saved is not None:
+            picked = _try_group(job, handoff.model_copy(update={"group": "saved"}), [saved])
+            if picked is not None:
+                return picked
         if (picked := _try_group(job, handoff, attached)) is not None or attached:
             return picked
-        return _try_group(job, handoff.model_copy(update={"customer": True}), [])
+        if settings.CUSTOMER_PHOTOS:
+            return _try_group(job, handoff.model_copy(update={"group": "customer"}), [])
+        return None
 
 
-def _try_group(job: Job, handoff: _Selection, attached: list[LibraryEntry]) -> LibraryEntry | None:
+def _try_group(job: Job, handoff: _Selection, offered: list[LibraryEntry]) -> LibraryEntry | None:
     calls = job.model_calls.filter(
         purpose=PURPOSE,
         handoff__picture=handoff.picture,
         handoff__part=handoff.part,
         handoff__owner_message=handoff.owner_message,
     )
-    if handoff.customer:
-        calls = calls.filter(handoff__customer=True)
+    if handoff.group is None:
+        calls = calls.filter(handoff__group__isnull=True)
     else:
-        calls = calls.filter(handoff__customer__isnull=True)
+        calls = calls.filter(handoff__group=handoff.group)
+    if handoff.saved_file is None:
+        calls = calls.filter(handoff__saved_file__isnull=True)
+    else:
+        calls = calls.filter(
+            handoff__saved_file=handoff.saved_file, handoff__saved_number=handoff.saved_number
+        )
     earlier = calls.order_by("-pk").first()
     if earlier is not None:
         retry_failed = (
@@ -149,8 +187,18 @@ def _try_group(job: Job, handoff: _Selection, attached: list[LibraryEntry]) -> L
         if not retry_failed:
             return _saved_pick(job, earlier)
 
-    group = real_pictures.customer_photos if handoff.customer else real_pictures.real_pictures
-    photos = {photo.number: photo for photo in attached or _eligible(job, group(job))}
+    if not offered:
+        group = (
+            real_pictures.customer_photos
+            if handoff.group == "customer"
+            else real_pictures.real_pictures
+        )
+        offered = [
+            photo.model_copy(update={"file": as_the_product.sent_as(job, photo).file})
+            for photo in _colour_matches(job, group(job))
+            if photo.number != handoff.saved_number
+        ]
+    photos = {photo.number: photo for photo in offered}
     if not photos:
         return None
     number = call_model(
@@ -184,7 +232,7 @@ def _saved_pick(job: Job, earlier: ModelCall) -> LibraryEntry | None:
     if shown is None or row is None:
         raise ValueError("the earlier pick did not identify an available candidate")
     item = entry(row)
-    if earlier.handoff.get("customer") and (
+    if earlier.handoff.get("group") == "customer" and (
         not isinstance(item.source, CustomerPhoto) or item.file != shown
     ):
         raise ValueError("the earlier customer's photo is no longer available")

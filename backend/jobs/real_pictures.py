@@ -108,6 +108,8 @@ def real_pictures(
 
 def customer_photos(job: Job, *, option: str | None = None) -> list[LibraryEntry]:
     """The customer's real photos usable for this option, apart from the shop's group."""
+    if not settings.CUSTOMER_PHOTOS:
+        return []
     return [
         item
         for item in library_items.drawing_photos(job, option=option)

@@ -57,7 +57,7 @@ def _photo(number: int, width: int, side: Side = "front", *, customer: bool = Fa
         file,
         PictureLabel(kind="side", side=side, alone="yes", colour="green", label="A mug."),
         CustomerPhoto(photo=number) if customer else PagePhoto(photo=number),
-        words=FrameWords(),
+        words=None if customer else FrameWords(),
     )
     return file
 
@@ -255,7 +255,8 @@ def test_a_clearer_photo_that_would_overfill_the_request_keeps_the_named_source(
     fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bigger = _photo(3, 1000)
-    _allow_whole(fake_model, bigger)
+    customer = _photo(4, 1200, customer=True)
+    _allow_whole(fake_model, bigger, customer)
     Job.objects.update(product_colour="green")
     LibraryItem.objects.filter(number=3).update(colour="blue")
     monkeypatch.setattr(page_views, "MOST_PICTURES", 1)
@@ -267,6 +268,7 @@ def test_a_clearer_photo_that_would_overfill_the_request_keeps_the_named_source(
 
     [draw] = handoffs(product_shots.SHOT_PURPOSE)
     assert len(draw["pictures"]) == 1
+    assert [look["photos"] for look in handoffs(shot_photo.LOOK_PURPOSE)] == [[3]]
     result = form(starting_pictures()[1])["source_preparation"]
     assert result["cut"] and not result["swapped"]
     assert Scene.objects.get(number=1).photo_this_way == "1"
@@ -368,5 +370,8 @@ def test_the_bigger_photo_checks_shop_photos_before_customer_photos(
     assert form(made)["start_from"] == wanted
     assert form(made)["source_preparation"]["cut"] is (wanted == 1)
     if wanted == 4:
-        assert any("a customer's photo" in line for line in sent_record(made)["code_changes"])
+        assert (
+            shot_photo.CUSTOMER_SWAP_LINE.format(scene=1, first=1, pixels=100, photo=4, more=150)
+            in sent_record(made)["code_changes"]
+        )
         assert recorded(api, session_id, kind="customer_photo_bigger_source")

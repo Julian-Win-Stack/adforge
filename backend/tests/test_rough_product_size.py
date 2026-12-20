@@ -9,6 +9,7 @@ from adforge.retry import OutsideServiceDown
 from agents import page_customer_photos
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
+from gateway.types import ModelRequestFailed
 from jobs import body_measure, drawn_size, notices, product_look, rough_product_size, tiny_product
 from jobs.library import CustomerPhoto, PictureLabel, add_to_library
 from jobs.models import Job, PageCustomerPhotoRun
@@ -326,9 +327,12 @@ def test_the_size_steps_try_shop_photos_before_customer_photos(
     assert [
         call.images[0]["key"] for call in ModelCall.objects.filter(purpose=use).order_by("pk")
     ] == ([shop] if shop_succeeds else [shop, customer])
-    assert (
-        "a customer's photo" in tiny_product.size_line(listing_job.product)
-    ) is not shop_succeeds
+    wording = (
+        tiny_product.FROM_CUSTOMER_PHOTOS_WORDS
+        if worn_first
+        else tiny_product.FROM_CUSTOMER_BESIDE_WORDS
+    )
+    assert (wording in tiny_product.size_line(listing_job.product)) is not shop_succeeds
     assert (
         bool(recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_SIZE_SOURCE.name))
         is not shop_succeeds
@@ -336,8 +340,9 @@ def test_the_size_steps_try_shop_photos_before_customer_photos(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("failed_call", [False, True])
 def test_size_can_resume_when_customer_photos_arrive_after_the_look_line(
-    listing_job: Job, fake_model: FakeModel
+    listing_job: Job, fake_model: FakeModel, failed_call: bool
 ) -> None:
     product = listing_job.product
     run = PageCustomerPhotoRun.objects.create(
@@ -347,7 +352,11 @@ def test_size_can_resume_when_customer_photos_arrive_after_the_look_line(
         product_name=product.product_name,
         urls=["https://example.test/review.jpg"],
     )
-    fake_model.respond(body_measure.PURPOSE, worn(12, longest_side_readable=False), worn(12))
+    fake_model.respond(
+        body_measure.PURPOSE,
+        ModelRequestFailed("no answer") if failed_call else worn(12, longest_side_readable=False),
+        worn(12),
+    )
 
     product_look.ensure(listing_job)
 

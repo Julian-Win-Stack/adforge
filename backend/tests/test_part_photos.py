@@ -1,6 +1,7 @@
 """Pick one real reference for a wrong product part."""
 
 import pytest
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -217,7 +218,11 @@ def _shop_photo(
 @pytest.mark.django_db
 @pytest.mark.parametrize("shop_answer", [1, None])
 def test_the_part_picker_asks_customers_only_after_a_shop_no_match(
-    session_id: str, api: APIClient, fake_model: FakeModel, shop_answer: int | None
+    session_id: str,
+    api: APIClient,
+    fake_model: FakeModel,
+    settings: Settings,
+    shop_answer: int | None,
 ) -> None:
     job = Job.objects.create(
         session=Session.objects.get(pk=session_id),
@@ -250,3 +255,8 @@ def test_the_part_picker_asks_customers_only_after_a_shop_no_match(
     assert bool(recorded(api, session_id, kind="customer_photo_part_source")) is (
         shop_answer is None
     )
+
+    if shop_answer is None:
+        settings.CUSTOMER_PHOTOS = False
+        assert part_photos.pick(job, shot, "handle") is None
+        assert job.model_calls.filter(purpose=part_photos.PURPOSE).count() == 2
