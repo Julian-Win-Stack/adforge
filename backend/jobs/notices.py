@@ -139,6 +139,12 @@ PAGE_VIEWS_EVERY_ALONE = _developer("page_views_every_alone")
 UNPLANNED_REAL_PHOTOS = _developer("unplanned_real_photos")
 PLAN_PHOTO_THIS_WAY_UNAVAILABLE = _developer("plan_photo_this_way_unavailable", failure=False)
 CUSTOMER_PHOTO_DRAWN_FROM = _developer("customer_photo_drawn_from", failure=False)
+CUSTOMER_PHOTO_BIGGER_SOURCE = _developer("customer_photo_bigger_source", failure=False)
+CUSTOMER_PHOTO_SIDE_SOURCE = _developer("customer_photo_side_source", failure=False)
+CUSTOMER_PHOTO_PART_SOURCE = _developer("customer_photo_part_source", failure=False)
+CUSTOMER_PHOTO_SIZE_SOURCE = _developer(
+    "customer_photo_size_source", failure=False, product_wide=True
+)
 CUSTOMER_PHOTO_FACE_FALLBACK = _developer("customer_photo_face_fallback")
 CUSTOMER_PHOTO_KEEP_REFUSED = _developer("customer_photo_keep_refused", failure=False)
 CUSTOMER_PHOTO_LEFT_OFF_PAGE = _developer("customer_photo_left_off_page", failure=False)

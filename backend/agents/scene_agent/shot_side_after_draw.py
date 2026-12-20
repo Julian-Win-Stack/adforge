@@ -9,17 +9,17 @@ from typing import Any, cast, get_args
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from chat.models import Message
 from gateway.gateway import call_model, edit_picture
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 from jobs import library_items, notices, product_card, product_edges, real_pictures
-from jobs.library import Side
+from jobs.library import CUSTOMER_PHOTO_SOURCE, Side
 from jobs.models import Scene, SceneStep
 
-from .photos import COLOUR_PHOTO_LINE, SelectedPhoto
+from .photos import COLOUR_PHOTO_LINE, SelectedPhoto, record_customer_source
 
 logger = logging.getLogger(__name__)
 PURPOSE = "shot_side_after_draw"
@@ -41,10 +41,21 @@ REDRAW_LINE = (
     "shows the {label}. It was drawn again from library photo {photo}, which shows the {side}; "
     "that is now this shot's photo."
 )
+CUSTOMER_REDRAW_LINE = (
+    "Scene {scene}: the first drawing came out seen from the {side}, and library photo {first} "
+    "shows the {label}. It was drawn again from library photo {photo}, a customer's photo "
+    "that shows the {side}; that is now this shot's photo."
+)
 GUESSED_LINE = (
     "What only library photo {first} shows is guessed in this picture, not copied. Ways on: to "
     "show it as it really is, keep library photo {first} itself as the shot; or keep this picture "
     "and do not make that part the point of the shot."
+)
+GUESSED_CUSTOMER_LINE = (
+    "What only library photo {first}, a customer's photo, shows is guessed in this picture, "
+    "not copied. To show it as it really is, use "
+    "draw_product_shots with photo_this_way set to {first}. You can also keep this "
+    "picture and make a different part the point of the shot."
 )
 NO_MATCH_LINE = (
     "Scene {scene}: this drawing came out seen from the {side}, and no shop photo shows the "
@@ -66,9 +77,11 @@ class _Answer(BaseModel):
 class Record(BaseModel):
     first_photo: int | None
     first_label: Side
+    first_customer: bool = Field(default=False, exclude_if=lambda value: not value)
     side: Side | None = None
     second_side: Side | None = None
     redraw_photo: int | None = None
+    redraw_customer: bool = Field(default=False, exclude_if=lambda value: not value)
     ran: bool = False
     kept: bool = False
     lookup_failed: bool = False
@@ -76,14 +89,15 @@ class Record(BaseModel):
 
     def line(self, scene: int) -> str:
         if self.kept:
-            line = REDRAW_LINE.format(
+            line = (CUSTOMER_REDRAW_LINE if self.redraw_customer else REDRAW_LINE).format(
                 scene=scene,
                 side=self.side,
                 label=self.first_label,
                 first=self.first_photo,
                 photo=self.redraw_photo,
             )
-            return f"{line} {GUESSED_LINE.format(first=self.first_photo)}"
+            guess = GUESSED_CUSTOMER_LINE if self.first_customer else GUESSED_LINE
+            return f"{line} {guess.format(first=self.first_photo)}"
         if self.reason == "no matching photo":
             return NO_MATCH_LINE.format(
                 scene=scene, side=self.side, label=self.first_label, photo=self.first_photo
@@ -107,12 +121,27 @@ def _label(scene: Scene, source: SelectedPhoto) -> Side:
     item = next(
         (
             item
-            for item in library_items.originals(scene.job)
+            for item in library_items.drawing_photos(scene.job)
             if item.number == source.library_number and item.file == original
         ),
         None,
     )
     return item.side if item is not None and item.side in SIDES else "none"
+
+
+def _customer_source(scene: Scene, source: SelectedPhoto) -> bool:
+    if source.customer_photo:
+        return True
+    # Older draw receipts have the original file and number but no explicit source flag.
+    number = source.library_number
+    return (
+        number is not None
+        and scene.job.product.library.filter(
+            number=number,
+            file=source.original_file or source.file,
+            source__came_from=CUSTOMER_PHOTO_SOURCE,
+        ).exists()
+    )
 
 
 def check(
@@ -142,7 +171,11 @@ def check(
         return _result(key, prompt, photos, record, previous)
 
     source = photos[0]
-    record = Record(first_photo=source.library_number, first_label="none")
+    record = Record(
+        first_photo=source.library_number,
+        first_label="none",
+        first_customer=_customer_source(scene, source),
+    )
     try:
         record.first_label = _label(scene, source)
         if receipt is None:
@@ -182,7 +215,11 @@ def check(
                 record.reason = "disabled before redraw"
             if previous is not None:
                 record.ran = True
-                record.redraw_photo = previous.handoff["details"]["start_from"]
+                details = previous.handoff["details"]
+                record.redraw_photo = details["start_from"]
+                record.redraw_customer = _customer_source(
+                    scene, SelectedPhoto.model_validate(details["selected_photos"][0])
+                )
                 record.kept = previous.outcome == ModelCall.Outcome.SUCCEEDED
                 record.reason = "" if record.kept else _why(previous)
     _finish(step, receipt, record)
@@ -218,8 +255,10 @@ def _redraw(
 
     record.ran = True
     record.redraw_photo = replacement.library_number
+    record.redraw_customer = _customer_source(scene, replacement)
     sent_prompt, sent_files, sent_photos = _replace(prompt, files, photos, replacement)
     try:
+        record_customer_source(scene, replacement)
         edit_picture(
             job=scene.job,
             purpose=purpose,
@@ -251,19 +290,20 @@ def _best_photo(
     scene: Scene, side: Side, drawing_source: Callable[[int], SelectedPhoto | None]
 ) -> SelectedPhoto | None:
     job = scene.job
-    candidates = sorted(
-        (
-            photo
-            for photo in real_pictures.real_pictures(job)
-            if photo.side == side
-            and (mark := product_edges.saved_mark(job, photo)) is not None
-            and mark.whole
-        ),
-        key=lambda photo: (-(real_pictures.real_width(job, photo) or 0), photo.number),
-    )
-    for photo in candidates:
-        if source := drawing_source(photo.number):
-            return source.model_copy(update={"side": side})
+    for group in (real_pictures.real_pictures, real_pictures.customer_photos):
+        candidates = sorted(
+            (
+                photo
+                for photo in group(job)
+                if photo.side == side
+                and (mark := product_edges.saved_mark(job, photo)) is not None
+                and mark.whole
+            ),
+            key=lambda photo: (-(real_pictures.real_width(job, photo) or 0), photo.number),
+        )
+        for photo in candidates:
+            if source := drawing_source(photo.number):
+                return source.model_copy(update={"side": side})
     return None
 
 
@@ -271,10 +311,15 @@ def _replace(
     prompt: str, files: Sequence[str], photos: list[SelectedPhoto], source: SelectedPhoto
 ) -> tuple[str, list[str], list[SelectedPhoto]]:
     """Replace the first reference and leave the people, place and shot words in place."""
+    old_line = photos[0].line
     if len(photos) < 2 or not photos[1].line.startswith(
         f"Image 2: {COLOUR_PHOTO_LINE.split('{colour}', 1)[0]}"
     ):
-        return prompt, [source.file, *files[1:]], [source, *photos[1:]]
+        return (
+            prompt.replace(old_line, source.line, 1),
+            [source.file, *files[1:]],
+            [source, *photos[1:]],
+        )
     # The redraw has just one product photo. Keep the colour words in the request, with no
     # second product reference, and fix the numbers of the other input pictures.
     head, divider, shot = prompt.partition("\nDraw one new photo:")
@@ -283,9 +328,9 @@ def _replace(
     def renumber(line: str) -> str:
         return re.sub(r"(?m)^Image (\d+):", lambda found: f"Image {int(found[1]) - 1}:", line)
 
-    head, first, later = head.partition(photos[0].line)
+    head, first, later = head.partition(old_line)
     return (
-        f"{head}{first}{renumber(later)}{divider}{shot}",
+        f"{head}{source.line if first else ''}{renumber(later)}{divider}{shot}",
         [source.file, *files[2:]],
         [
             source,
@@ -331,6 +376,15 @@ def _finish(step: SceneStep, receipt: ModelCall | None, record: Record) -> None:
     elif line:
         kind = notices.SHOT_SIDE_NO_MATCH
     with transaction.atomic():
+        if record.ran and record.redraw_customer:
+            notices.post_notice(
+                scene.job,
+                notices.CUSTOMER_PHOTO_SIDE_SOURCE,
+                f"Scene {scene.number}: library photo {record.redraw_photo}, a customer's photo, "
+                "was used for the matching-side redraw.",
+                Message.Level.INFO,
+                scene=scene.number,
+            )
         if kind is not None:
             notices.post_notice(
                 scene.job,

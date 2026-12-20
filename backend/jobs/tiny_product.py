@@ -40,6 +40,13 @@ FROM_PHOTOS_WORDS = (
 )
 
 
+FROM_CUSTOMER_PHOTOS_WORDS = (
+    "at its longest, read from a customer's photo of it worn (the page gives no size)."
+)
+CUSTOMER_WORN_SIZE_LINE = (
+    f"Size in the picture: this product is about {{mm}} mm {FROM_CUSTOMER_PHOTOS_WORDS}"
+)
+
 BESIDE_SOURCE = (
     "measured roughly against a person or a thing beside the product in the shop's photos "
     "(the page gives no size)"
@@ -48,6 +55,23 @@ FROM_BESIDE_WORDS = f"at its longest, {BESIDE_SOURCE}."
 ROUGH_SIZE_LINE = f"Size in the picture: this product is about {{mm}} mm {FROM_BESIDE_WORDS}"
 ROUGH_SIZE_NOTE = f"The product's size was {BESIDE_SOURCE}."
 OWNER_SIZE_LINE = "Size in the picture: the owner gave {mm} mm as the product's longest side."
+
+
+CUSTOMER_BESIDE_SOURCE = (
+    "measured roughly against a person or a thing beside the product in a customer's photo "
+    "(the page gives no size)"
+)
+FROM_CUSTOMER_BESIDE_WORDS = f"at its longest, {CUSTOMER_BESIDE_SOURCE}."
+CUSTOMER_ROUGH_SIZE_LINE = (
+    f"Size in the picture: this product is about {{mm}} mm {FROM_CUSTOMER_BESIDE_WORDS}"
+)
+CUSTOMER_ROUGH_SIZE_NOTE = f"The product's size was {CUSTOMER_BESIDE_SOURCE}."
+
+
+def _customer_measure(product: Product) -> bool:
+    return any(
+        read.get("customer") and read.get("mm") is not None for read in product.longest_side_photos
+    )
 
 
 def is_tiny(product: Product) -> bool:
@@ -68,10 +92,11 @@ def tiny_line(product: Product) -> str:
         return ""
     line = TINY_LINE.format(mm=f"{product.longest_side_mm:g}")
     if product.longest_side_from == FROM_PHOTOS:
-        line = line.replace(AT_ITS_LONGEST, FROM_PHOTOS_WORDS, 1)
-
+        source = FROM_CUSTOMER_PHOTOS_WORDS if _customer_measure(product) else FROM_PHOTOS_WORDS
+        line = line.replace(AT_ITS_LONGEST, source, 1)
     elif product.longest_side_from == FROM_BESIDE:
-        line = line.replace(AT_ITS_LONGEST, FROM_BESIDE_WORDS, 1)
+        source = FROM_CUSTOMER_BESIDE_WORDS if _customer_measure(product) else FROM_BESIDE_WORDS
+        line = line.replace(AT_ITS_LONGEST, source, 1)
     return line
 
 
@@ -79,14 +104,22 @@ def size_line(product: Product) -> str:
     """The line about a tiny product, a rough measurement or a size the owner gave."""
     if line := tiny_line(product):
         return line
-    if product.longest_side_from == FROM_BESIDE and product.longest_side_mm is not None:
-        return ROUGH_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
-    if product.longest_side_from == FROM_OWNER and product.longest_side_mm is not None:
-        return OWNER_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
+    if product.longest_side_mm is not None:
+        if product.longest_side_from == FROM_OWNER:
+            return OWNER_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
+        if product.longest_side_from == FROM_BESIDE:
+            line = CUSTOMER_ROUGH_SIZE_LINE if _customer_measure(product) else ROUGH_SIZE_LINE
+            return line.format(mm=f"{product.longest_side_mm:g}")
+        if product.longest_side_from == FROM_PHOTOS and _customer_measure(product):
+            return CUSTOMER_WORN_SIZE_LINE.format(mm=f"{product.longest_side_mm:g}")
     return ""
 
 
 def rough_note(job: Job) -> str:
     """The source caveat to append where a picture uses a rough product size."""
-    product = Product.objects.only("longest_side_from").get(pk=job.product_id)
-    return ROUGH_SIZE_NOTE if product.longest_side_from == FROM_BESIDE else ""
+    product = Product.objects.only("longest_side_from", "longest_side_photos").get(
+        pk=job.product_id
+    )
+    if product.longest_side_from != FROM_BESIDE:
+        return ""
+    return CUSTOMER_ROUGH_SIZE_NOTE if _customer_measure(product) else ROUGH_SIZE_NOTE

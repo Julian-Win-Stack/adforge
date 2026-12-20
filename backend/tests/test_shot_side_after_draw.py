@@ -9,13 +9,22 @@ from agents import product_shots
 from agents.models import ToolCall
 from agents.one_agent_pictures import EditScenePicture, edit_picture
 from agents.scene_agent import shot_side_after_draw
+from agents.scene_agent.photos import CUSTOMER_PHOTO_LINE
 from agents.scene_agent.picture_check import check as check_picture
 from gateway.fake import FakeModel
 from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import notices, product_edges, real_pictures
-from jobs.library import FrameWords, LibraryEntry, PagePhoto, PictureLabel, Side, add_to_library
+from jobs.library import (
+    CustomerPhoto,
+    FrameWords,
+    LibraryEntry,
+    PagePhoto,
+    PictureLabel,
+    Side,
+    add_to_library,
+)
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
 from .conftest import WorkerStopped, handoffs, picture, recorded
@@ -243,3 +252,62 @@ def test_failed_setup_keeps_the_first_drawing(
     assert len(handoffs(product_shots.SHOT_PURPOSE)) == 1
     assert form(made)["start_from"] == 1
     assert recorded(api, session_id, kind=notices.SHOT_SIDE_LOOKUP_FAILED.name)
+
+
+@pytest.mark.parametrize("shop_matches", [False, True])
+def test_matching_side_prefers_a_shop_photo_and_draws_from_a_customer_photo_as_needed(
+    shop_matches: bool, fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    answer(fake_model, "side")
+    LibraryItem.objects.filter(number=2).update(words=FrameWords().model_dump(mode="json"))
+    shop = next(photo for photo in real_pictures.real_pictures(job) if photo.number == 2)
+    if shop_matches:
+        mark(fake_model, job, shop)
+    refs = []
+    sides: list[tuple[int, Side]] = [(3, "front"), (4, "side")]
+    for number, side in sides:
+        key = file_store.save(f"customer-{number}.png", picture(1600, 1000, (number, 120, 70)))
+        job.product.photos.create(position=number, file=key, from_customer=True)
+        refs.append(
+            add_to_library(
+                job,
+                key,
+                PictureLabel(
+                    kind="side",
+                    side=side,
+                    alone="yes",
+                    colour="green",
+                    label="The mug in a customer review.",
+                ),
+                CustomerPhoto(photo=number),
+                words=None,
+            )
+        )
+    first, alternate = refs
+    mark(fake_model, job, alternate)
+    args = shots(1)[1]
+    args["shots"][0]["photo_this_way"] = first.number
+    start_shots(args)
+
+    made = run(SceneStep.objects.get())
+
+    _, redraw = handoffs(product_shots.SHOT_PURPOSE)
+    assert redraw["pictures"] == ([shop.file] if shop_matches else [alternate.file])
+    assert (CUSTOMER_PHOTO_LINE in redraw["prompt"]) is not shop_matches
+    assert made.sent is not None
+    line = " ".join(made.sent["code_changes"])
+    assert shot_side_after_draw.GUESSED_CUSTOMER_LINE.format(first=first.number) in line
+    assert shot_side_after_draw.GUESSED_LINE.format(first=first.number) not in line
+    if not shop_matches:
+        assert (
+            shot_side_after_draw.CUSTOMER_REDRAW_LINE.format(
+                scene=1, side="side", first=first.number, label="front", photo=alternate.number
+            )
+            in line
+        )
+        assert recorded(api, session_id, kind="customer_photo_side_source")
+        [named, fallback] = recorded(api, session_id, kind="customer_photo_drawn_from")
+        assert f"customer photo {first.number}" in named[1]
+        assert f"customer photo {alternate.number}" in fallback[1]
+        assert "same side and a usable option exists: yes." in fallback[1]

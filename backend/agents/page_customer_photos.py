@@ -16,7 +16,7 @@ from django.utils import timezone
 from adforge.retry import OutsideServiceDown
 from chat.models import Message, Session
 from gateway.gateway import charged_to
-from jobs import customer_photo_screen, library_items, notices, page, real_pictures
+from jobs import customer_photo_screen, library_items, notices, page, product_look, real_pictures
 from jobs.models import Job, PageCustomerPhotoRun
 from jobs.photo_urls import customer_full_size
 from jobs.threads import closing_its_connection
@@ -231,6 +231,9 @@ def run(run_id: int) -> None:
                     f"Passed: {passed}. Kept: {kept}.",
                     Message.Level.INFO,
                 )
+                transaction.on_commit(
+                    partial(product_look.resume_after_customer_photos, photo_run.job), robust=True
+                )
     except Exception as error:
         logger.exception("Customer photo run %s failed", run_id)
         _failed(photo_run, owned, str(error))
@@ -246,6 +249,9 @@ def _failed(
                 notices.CUSTOMER_PHOTOS_FAILED,
                 f"The customer photos could not be read ({reason}).",
                 Message.Level.PROBLEM,
+            )
+            transaction.on_commit(
+                partial(product_look.resume_after_customer_photos, photo_run.job), robust=True
             )
 
 

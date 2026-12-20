@@ -17,8 +17,9 @@ from agents.scene_agent import part_fix, product_flags
 from agents.scene_agent.photos import ONE_PHOTO_LINE, one_photo
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from gateway.types import UnusableReply
+from gateway.types import ModelRequestFailed, UnusableReply
 from jobs import notices, part_photos, picture_rules, product_look
+from jobs.library import CustomerPhoto
 from jobs.models import Scene
 
 from .conftest import handoffs, picture, recorded
@@ -357,3 +358,36 @@ def test_named_photo_is_revalidated_inside_the_repair_lease(
     assert not scene.job.model_calls.exists()
     [(_, notice)] = recorded(api, session_id, kind=notices.PART_FIX_PHOTO_UNAVAILABLE.name)
     assert "changed before the part fix" in notice
+
+
+@pytest.mark.parametrize("first_answer", [{"number": None}, ModelRequestFailed("unanswered")])
+def test_the_part_repair_looks_beyond_a_saved_source_only_when_it_cannot_show_the_part(
+    scene: Scene,
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    first_answer: dict[str, int | None] | ModelRequestFailed,
+) -> None:
+    old, saved, shop = _one_photo_start(scene)
+    add_picture(scene, number=3, source=CustomerPhoto(photo=3).model_dump())
+    customer = scene.job.product.library.get(number=3).file
+    fake_model.respond(part_photos.PURPOSE, first_answer, {"number": None}, {"number": 3})
+    measurements(fake_model, 0.6, 0.6)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+
+    answer = _fix(scene)
+
+    pictures = [
+        [image["key"] for image in receipt.images]
+        for receipt in scene.job.model_calls.filter(purpose=part_photos.PURPOSE).order_by("pk")
+    ]
+    if isinstance(first_answer, ModelRequestFailed):
+        assert pictures == [[old, saved]]
+        assert look_check.PART_PICK_UNAVAILABLE in answer.text
+        assert not handoffs(part_fix.WHOLE_PURPOSE)
+        return
+    assert pictures == [[old, saved], [old, shop], [old, customer]]
+    assert answer.kind == "made" and look_check.PART_PHOTO_CUSTOMER in answer.text
+    [request] = handoffs(part_fix.WHOLE_PURPOSE)
+    assert request["pictures"] == [old, customer]
+    assert recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_PART_SOURCE.name)

@@ -22,11 +22,12 @@ from pydantic import BaseModel
 
 from adforge import file_store
 from gateway.gateway import call_model
+from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
 from . import notices, product_card
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
-from .library import LibraryEntry
+from .library import CustomerPhoto, LibraryEntry
 from .models import Job, Product
 
 logger = logging.getLogger(__name__)
@@ -232,16 +233,31 @@ def scale_of(measured: Measured, width: int, height: int) -> BodyScale | str:
     return BodyScale(float(median(parts.values())), parts, "median", measured.person)
 
 
-def measure(job: Job, picture_key: str) -> Measured:
+def measure(job: Job, picture_key: str, *, resume_size: bool = False) -> Measured:
     """One vision call on the picture at `picture_key`, paid once for the same picture."""
+    handoff = _Handoff(product_name=product_card.card_of(job).name)
+    image = Image("The picture", picture_key)
+    if resume_size:
+        # A deferred product-size read must not re-send an interrupted or failed attempt.
+        attempt = ModelCall.objects.filter(
+            job__product_id=job.product_id,
+            purpose=PURPOSE,
+            handoff=handoff.model_dump(mode="json"),
+            images=[{"key": image.key, "label": image.label}],
+        ).last()
+        if attempt is not None:
+            if attempt.outcome == ModelCall.Outcome.SUCCEEDED:
+                return Measured.model_validate(attempt.output)
+            raise RuntimeError(attempt.error or "the previous size measure was interrupted")
     return call_model(
         job=job,
         purpose=PURPOSE,
         instructions=INSTRUCTIONS,
-        handoff=_Handoff(product_name=product_card.card_of(job).name),
+        handoff=handoff,
         output=Measured,
-        images=[Image("The picture", picture_key)],
+        images=[image],
         pay_once=True,
+        save_intent=resume_size,
     )
 
 
@@ -286,7 +302,7 @@ def photos_for_size(photos: Sequence[LibraryEntry]) -> list[LibraryEntry]:
 
 
 def size_from_photos(
-    job: Job, photos: Sequence[LibraryEntry]
+    job: Job, photos: Sequence[LibraryEntry], *, resume_size: bool = False
 ) -> tuple[float, list[dict[str, object]]] | None:
     """The product's main part's longest side in millimetres, read from the shop's own photos
     of it worn or held. Measure photos labelled hands only, then body, then eligible
@@ -300,13 +316,18 @@ def size_from_photos(
         try:
             with PIL.Image.open(io.BytesIO(file_store.read(item.file))) as opened:
                 width, height = opened.size
-            measured = measure(job, item.file)
+            measured = (
+                measure(job, item.file, resume_size=True)
+                if resume_size
+                else measure(job, item.file)
+            )
         except Exception as error:  # A measurement never stops the look line.
             logger.warning("Job %s: photo %s size measure failed: %s", job.pk, item.number, error)
+            origin = "customer's" if isinstance(item.source, CustomerPhoto) else "shop's"
             notices.post_once(
                 Product.objects.get(pk=job.product_id),
                 notices.PERSON_MEASURE_FAILED,
-                f"Measuring the person in the shop's photo {item.number} for the product's size "
+                f"Measuring the person in the {origin} photo {item.number} for the product's size "
                 f"failed ({type(error).__name__}: {error}); the photo is skipped.",
             )
             record.append(

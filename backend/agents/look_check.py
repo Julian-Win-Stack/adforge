@@ -38,6 +38,7 @@ from jobs import (
     tiny_product,
 )
 from jobs.job_locks import OWNER_PART_REPAIR_LOCK, one_at_a_time
+from jobs.library import CustomerPhoto, entry
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PART_STILL_FLAGGED as PART_STILL_FLAGGED
 
@@ -156,17 +157,20 @@ PART_KEPT = (
 )
 PART_PHOTO_OWNER = "attached by the owner"
 PART_PHOTO_PICKED = "picked from the shop's photos"
+PART_PHOTO_CUSTOMER = "a customer's photo picked for the fix"
 PART_PHOTO_NAMED = "named by the Producer"
 PART_PHOTO_SHOT = "saved as the shot's photo"
 OWNER_SOURCE = "owner"
 NAMED_SOURCE = "named"
 SHOT_SOURCE = "shot"
 PICKED_SOURCE = "picked"
+CUSTOMER_SOURCE = "customer"
 PART_PHOTO_SOURCE = {
     OWNER_SOURCE: PART_PHOTO_OWNER,
     NAMED_SOURCE: PART_PHOTO_NAMED,
     SHOT_SOURCE: PART_PHOTO_SHOT,
     PICKED_SOURCE: PART_PHOTO_PICKED,
+    CUSTOMER_SOURCE: PART_PHOTO_CUSTOMER,
 }
 PART_WHOLE = "whole-picture"
 PART_ZOOM = "zoomed-crop"
@@ -804,17 +808,44 @@ def _repair_reference(
         and owner.role == Message.Role.USER
         and owner.attachments.filter(kind=Attachment.Kind.PICTURE).exists()
     )
+    saved_item = None
+    saved_source = None
     if not attached:
         if named is not None:
             return named.photo, NAMED_SOURCE
         if saved := one_photo(old):
-            return saved.source, SHOT_SOURCE
-    item = part_photos.pick_or_raise(job, old.file, part, owner, retry_call=retry_call)
+            saved_source = saved.source
+            number = saved_source.library_number
+            if number is None or not part_photos.has_customer_fallback(job, number):
+                return saved_source, SHOT_SOURCE
+            row = job.product.library.filter(
+                number=number, file=saved_source.original_file or saved_source.file
+            ).first()
+            if row is None:
+                return saved_source, SHOT_SOURCE
+            saved_item = entry(row).model_copy(update={"file": saved_source.file})
+
+    item = part_photos.pick_or_raise(
+        job, old.file, part, owner, retry_call=retry_call, saved=saved_item
+    )
+    source = OWNER_SOURCE if attached else PICKED_SOURCE
+    if item is None:
+        return None, source
+    if (
+        saved_source is not None
+        and item.number == saved_source.library_number
+        and item.file == saved_source.file
+    ):
+        return saved_source, SHOT_SOURCE
+    customer = isinstance(item.source, CustomerPhoto)
     return (
-        SelectedPhoto(file=item.file, line=PART_CHECK_PHOTO, library_number=item.number)
-        if item is not None
-        else None,
-        OWNER_SOURCE if attached else PICKED_SOURCE,
+        SelectedPhoto(
+            file=item.file,
+            line=PART_CHECK_PHOTO,
+            library_number=item.number,
+            customer_photo=customer,
+        ),
+        CUSTOMER_SOURCE if customer else source,
     )
 
 

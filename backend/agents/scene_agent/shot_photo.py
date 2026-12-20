@@ -34,7 +34,7 @@ from jobs import (
     real_pictures,
 )
 from jobs.job_locks import SHOT_PHOTO_QUESTION_LOCK, one_at_a_time
-from jobs.library import LibraryEntry
+from jobs.library import CustomerPhoto, LibraryEntry
 from jobs.models import Scene
 
 from .photos import SelectedPhoto
@@ -66,6 +66,13 @@ SWAP_LINE = (
     "across, too few for its print and small parts to be copied. Library photo {photo} shows it "
     "from the same side at {more} pixels, so the shot was drawn from photo {photo}; that is now "
     "this shot's photo. To draw it from photo {first} after all, name {first} in a redo."
+)
+CUSTOMER_SWAP_LINE = (
+    "Scene {scene}: in library photo {first} what this shot shows is only {pixels} pixels "
+    "across, too few for its print and small parts to be copied. Library photo {photo} is a "
+    "customer's photo showing it from the same side at {more} pixels, so the shot was drawn "
+    "from photo {photo}; that is now this shot's photo. To draw it from photo {first} after "
+    "all, name {first} in a redo."
 )
 CUT_LINE = (
     "Scene {scene}: in library photo {photo} what this shot shows is only {pixels} pixels across "
@@ -125,6 +132,7 @@ class Record(BaseModel):
     picked: int | None = None
     picked_pixels: float | None = None
     swapped: bool = False
+    customer_swap: bool = Field(default=False, exclude_if=lambda value: not value)
     cut: bool = False
     cut_edges: Edges | None = None
     fallback: str = ""
@@ -135,7 +143,7 @@ class Record(BaseModel):
         if self.swapped:
             assert self.picked_pixels is not None
             return (
-                SWAP_LINE.format(
+                (CUSTOMER_SWAP_LINE if self.customer_swap else SWAP_LINE).format(
                     scene=scene,
                     first=self.photo,
                     pixels=round(self.pixels),
@@ -154,6 +162,8 @@ class Record(BaseModel):
         lines = self.lines(scene.number)
         if self.swapped:
             _note(scene, notices.SHOT_SOURCE_SWAPPED, lines[0])
+            if self.customer_swap:
+                _note(scene, notices.CUSTOMER_PHOTO_BIGGER_SOURCE, lines[0])
         if self.cut:
             _note(scene, notices.SHOT_SOURCE_CUT, lines[0].removesuffix(f" {GUESSED_LINE}"))
             if self.pixels is not None and self.pixels < MIN_PRINT_PIXELS:
@@ -194,22 +204,30 @@ def prepare(
         )
         return source, source.file, record
     if look:
-        candidates = _candidates(scene, source.library_number)
-        if candidates:
-            candidate = _look(scene, source, count.found.box, candidates, record)
-            if candidate is not None:
-                other = _count(scene, candidate.file, shot)
-                if other is not None:
-                    record.picked_pixels = other.pixels
-                    if other.pixels >= SWAP_FACTOR * count.pixels:
-                        if better := drawing_source(candidate.number):
-                            record.swapped = True
-                            return better, better.file, record
-                        record.fallback = "candidate unavailable for drawing"
-                    else:
-                        record.fallback = "candidate too small to swap"
-                else:
-                    record.fallback = "candidate count unanswered"
+        job = scene.job
+        side = source.side
+        if not side:
+            side = next(
+                (
+                    item.side
+                    for item in library_items.drawing_photos(job)
+                    if item.number == record.photo
+                ),
+                "none",
+            )
+        shop = _candidates(scene, record.photo, side, real_pictures.real_pictures(job))
+        better, no_shop_fit = _pick_larger(scene, source, count, shot, shop, record, drawing_source)
+        if no_shop_fit:
+            customers = _candidates(scene, record.photo, side, real_pictures.customer_photos(job))
+            if customers:
+                record.picked = record.picked_pixels = None
+                record.fallback = ""
+                better, _ = _pick_larger(
+                    scene, source, count, shot, customers, record, drawing_source
+                )
+        if better is not None:
+            record.swapped = True
+            return better, better.file, record
     try:
         picture = _read_photo(source.file)
         edges = _edges(count.found.box, picture.size, CUT_MARGIN)
@@ -223,12 +241,41 @@ def prepare(
     return source, draw_file, record
 
 
-def _candidates(scene: Scene, named: int) -> list[LibraryEntry]:
+def _pick_larger(
+    scene: Scene,
+    source: SelectedPhoto,
+    count: _Count,
+    shot: _Shot,
+    candidates: list[LibraryEntry],
+    record: Record,
+    drawing_source: Callable[[int], SelectedPhoto | None],
+) -> tuple[SelectedPhoto | None, bool]:
+    """Return a replacement and whether the look established there was no suitable photo."""
+    if not candidates:
+        return None, True
+    candidate, no_match = _look(scene, source, count.found.box, candidates, record)
+    if candidate is None:
+        return None, no_match
+    other = _count(scene, candidate.file, shot)
+    if other is None:
+        record.fallback = "candidate count unanswered"
+        return None, False
+    record.picked_pixels = other.pixels
+    if other.pixels < SWAP_FACTOR * count.pixels:
+        record.fallback = "candidate too small to swap"
+        return None, True
+    better = drawing_source(candidate.number)
+    if better is None:
+        record.fallback = "candidate unavailable for drawing"
+    else:
+        record.customer_swap = isinstance(candidate.source, CustomerPhoto)
+    return better, False
+
+
+def _candidates(
+    scene: Scene, named: int, side: str, photos: Sequence[LibraryEntry]
+) -> list[LibraryEntry]:
     job = scene.job
-    photos = real_pictures.real_pictures(job)
-    side = next(
-        (photo.side for photo in library_items.originals(job) if photo.number == named), "none"
-    )
     eligible = [
         photo
         for photo in photos
@@ -266,7 +313,7 @@ def _look(
     box: product_look.Box,
     candidates: list[LibraryEntry],
     record: Record,
-) -> LibraryEntry | None:
+) -> tuple[LibraryEntry | None, bool]:
     try:
         picture = _read_photo(source.file)
         ImageDraw.Draw(picture).rectangle(_edges(box, picture.size, 0), outline="red", width=5)
@@ -278,22 +325,22 @@ def _look(
     except (OSError, ValueError, SyntaxError, PILImage.DecompressionBombError) as error:
         record.fallback = "look photos unavailable"
         _unanswered(scene, f"look from library photo {record.photo}", type(error).__name__)
-        return None
+        return None, False
     record.look_ran = True
     asked = _PhotoNumbers(photos=[photo.number for photo in candidates])
     ranked = _ask(scene, LOOK_PURPOSE, LOOK_QUESTION, asked, _Ranked, photos)
     if ranked is None:
         record.fallback = "look unanswered"
-        return None
+        return None, False
     record.listed = ranked.numbers
     if not ranked.numbers:
-        return None
+        return None, True
     record.picked = ranked.numbers[0]
     chosen = next((photo for photo in candidates if photo.number == record.picked), None)
     if chosen is None:
         record.fallback = "look named a photo it was not shown"
         _unanswered(scene, f"look from library photo {record.photo}", record.fallback)
-    return chosen
+    return chosen, False
 
 
 def _ask[Answer: BaseModel](

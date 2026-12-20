@@ -1,6 +1,7 @@
 """Pick one real reference for a wrong product part."""
 
 import pytest
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -8,7 +9,7 @@ from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel
 from gateway.types import ModelRequestFailed
 from jobs import part_photos
-from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto, TrueCrop, entry
+from jobs.library import CustomerPhoto, LibraryEntry, OwnerPhoto, PagePhoto, TrueCrop, entry
 from jobs.models import Job, Product
 
 from .conftest import photo, recorded
@@ -212,3 +213,50 @@ def _shop_photo(
             option=option,
         )
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("shop_answer", [1, None])
+def test_the_part_picker_asks_customers_only_after_a_shop_no_match(
+    session_id: str,
+    api: APIClient,
+    fake_model: FakeModel,
+    settings: Settings,
+    shop_answer: int | None,
+) -> None:
+    job = Job.objects.create(
+        session=Session.objects.get(pk=session_id),
+        product=Product.objects.create(product_name="Mug"),
+    )
+    shop = _shop_photo(job, 1)
+    customer = entry(
+        job.product.library.create(
+            number=2,
+            source=CustomerPhoto(photo=2).model_dump(),
+            file=file_store.save("customer.png", photo(2)),
+            kind="side",
+            side="front",
+            colour="green",
+            alone="yes",
+            label="The mug in a customer review.",
+        )
+    )
+    shot = file_store.save("wrong.png", photo(0))
+    fake_model.respond(part_photos.PURPOSE, {"number": shop_answer}, {"number": 2})
+
+    assert part_photos.pick(job, shot, "handle") == (customer if shop_answer is None else shop)
+    assert part_photos.pick(job, shot, "handle") == (customer if shop_answer is None else shop)
+    assert [
+        [image["key"] for image in call.images]
+        for call in job.model_calls.filter(purpose=part_photos.PURPOSE).order_by("pk")
+    ] == (
+        [[shot, shop.file], [shot, customer.file]] if shop_answer is None else [[shot, shop.file]]
+    )
+    assert bool(recorded(api, session_id, kind="customer_photo_part_source")) is (
+        shop_answer is None
+    )
+
+    if shop_answer is None:
+        settings.CUSTOMER_PHOTOS = False
+        assert part_photos.pick(job, shot, "handle") is None
+        assert job.model_calls.filter(purpose=part_photos.PURPOSE).count() == 2

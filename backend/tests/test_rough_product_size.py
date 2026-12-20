@@ -3,15 +3,19 @@
 from typing import Any
 
 import pytest
+from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
+from agents import page_customer_photos
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from jobs import body_measure, drawn_size, product_look, rough_product_size, tiny_product
-from jobs.models import Job
+from gateway.types import ModelRequestFailed
+from jobs import body_measure, drawn_size, notices, product_look, rough_product_size, tiny_product
+from jobs.library import CustomerPhoto, PictureLabel, add_to_library
+from jobs.models import Job, PageCustomerPhotoRun
 
 from . import test_listing_size
-from .conftest import LOOK_WRITTEN, WorkerStopped
+from .conftest import LOOK_WRITTEN, WorkerStopped, recorded
 from .test_size_from_photos import photo, worn
 
 listing_job = test_listing_size.listing_job
@@ -260,3 +264,117 @@ def test_an_interrupted_call_is_not_paid_for_again_when_resumed_from_another_ad(
         notice["kind"] == kind and "the worker stopped" in notice["text"]
         for notice in listing_job.product.warnings
     )
+
+
+def _customer_size_photo(job: Job) -> str:
+    candidate = photo(2, person="hands only")
+    add_to_library(
+        job,
+        candidate.file,
+        PictureLabel.model_validate(candidate.model_dump(include=set(PictureLabel.model_fields))),
+        CustomerPhoto(photo=2),
+        check_on_screen=False,
+    )
+    return candidate.file
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("worn_first", "shop_succeeds"),
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_the_size_steps_try_shop_photos_before_customer_photos(
+    listing_job: Job,
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    worn_first: bool,
+    shop_succeeds: bool,
+) -> None:
+    listing_job.session_id = session_id
+    listing_job.save(update_fields=["session"])
+    product = listing_job.product
+    product.session_id = session_id
+    product.save(update_fields=["session"])
+    if worn_first and shop_succeeds:
+        PageCustomerPhotoRun.objects.create(
+            job=listing_job,
+            product=product,
+            page_key=product.page_html_key,
+            product_name=product.product_name,
+            urls=["https://example.test/review.jpg"],
+        )
+    shop = listing_job.product.library.get().file
+    customer = _customer_size_photo(listing_job)
+    no_measure = worn(12, longest_side_readable=False)
+    if worn_first:
+        fake_model.respond(
+            body_measure.PURPOSE, worn(12) if shop_succeeds else no_measure, worn(12)
+        )
+        use = body_measure.PURPOSE
+    else:
+        fake_model.respond(body_measure.PURPOSE, no_measure, no_measure)
+        fake_model.respond(
+            BESIDE, beside(12) if shop_succeeds else beside(12, ruler="none"), beside(12)
+        )
+        use = BESIDE
+
+    product_look.ensure(listing_job)
+
+    listing_job.product.refresh_from_db()
+    assert listing_job.product.longest_side_mm == 12
+    assert listing_job.product.longest_side_from == ("photos" if worn_first else "beside")
+    assert [
+        call.images[0]["key"] for call in ModelCall.objects.filter(purpose=use).order_by("pk")
+    ] == ([shop] if shop_succeeds else [shop, customer])
+    wording = (
+        tiny_product.FROM_CUSTOMER_PHOTOS_WORDS
+        if worn_first
+        else tiny_product.FROM_CUSTOMER_BESIDE_WORDS
+    )
+    assert (wording in tiny_product.size_line(listing_job.product)) is not shop_succeeds
+    assert (
+        bool(recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_SIZE_SOURCE.name))
+        is not shop_succeeds
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("failed_call", [False, True])
+def test_size_can_resume_when_customer_photos_arrive_after_the_look_line(
+    listing_job: Job, fake_model: FakeModel, failed_call: bool
+) -> None:
+    product = listing_job.product
+    run = PageCustomerPhotoRun.objects.create(
+        product=product,
+        job=listing_job,
+        page_key=product.page_html_key,
+        product_name=product.product_name,
+        urls=["https://example.test/review.jpg"],
+    )
+    fake_model.respond(
+        body_measure.PURPOSE,
+        ModelRequestFailed("no answer") if failed_call else worn(12, longest_side_readable=False),
+        worn(12),
+    )
+
+    product_look.ensure(listing_job)
+
+    product.refresh_from_db()
+    assert product.product_look_status == product_look.READY
+    assert product.longest_side_status == product_look.SIZE_PENDING
+    assert product.longest_side_mm is None
+    assert ModelCall.objects.filter(purpose=body_measure.PURPOSE).count() == 1
+
+    customer = _customer_size_photo(listing_job)
+    # Run the completion callback through the public worker seam. This fixture has no
+    # downloaded shop ProductPhoto rows, so no reviewer files are requested.
+    page_customer_photos.run(run.pk)
+
+    product.refresh_from_db()
+    assert product.longest_side_status == product_look.SIZE_DONE
+    assert product.longest_side_mm == 12
+    assert [
+        call.images[0]["key"]
+        for call in ModelCall.objects.filter(purpose=body_measure.PURPOSE).order_by("pk")
+    ] == [product.library.get(number=1).file, customer]
