@@ -7424,6 +7424,9 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   display: flex;
   flex-direction: column;
   width: min(1180px, 100%);
+  /* In the backdrop's centring grid the panel's smallest width would be its widest
+     table's; 0 keeps it on screen and lets the Links tables scroll inside. */
+  min-width: 0;
   height: min(88vh, 900px);
 }
 
