@@ -541,6 +541,8 @@ def test_the_post_draw_side_check_matches_the_agreed_text() -> None:
         "camera so the {label} that library photo {photo} shows faces the camera, or keep a shop "
         "photo itself as the shot."
     )
+
+
 def test_the_person_measure_reads_worn_bands_and_boxes_only_the_product() -> None:
     from jobs import body_measure
 
