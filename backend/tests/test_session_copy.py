@@ -31,6 +31,7 @@ from jobs.models import (
     HISTORICAL_SCENE_WORK,
     AgentFixTry,
     Job,
+    PageCustomerPhotoRun,
     ProducedItem,
     ReferenceAdBreakdown,
     Scene,
@@ -239,6 +240,47 @@ def _without_ids(found: Any) -> Any:
     if isinstance(found, list):
         return [_without_ids(value) for value in found]
     return found
+
+
+def test_a_copy_keeps_the_customer_photo_snapshot_without_starting_another_read() -> None:
+    original = Session.objects.create(owner=shop_owner())
+    job = Job.start(original, product_url="https://shop.example/products/mug")
+    product = job.product
+    product.page_html_key = "page.html"
+    product.save(update_fields=["page_html_key"])
+    run = PageCustomerPhotoRun.objects.create(
+        product=product,
+        job=job,
+        page_key=product.page_html_key,
+        product_name="Mug",
+        urls=["https://shop.example/customer.png"],
+        status=PageCustomerPhotoRun.Status.RUNNING,
+        taken_at=timezone.now(),
+    )
+    photo = product.photos.create(
+        position=1,
+        source_url=run.urls[0],
+        file="customer.png",
+        from_customer=True,
+    )
+    product.library.create(
+        number=1, file=photo.file, source={"came_from": "customer_photo", "photo": photo.position}
+    )
+
+    copied = session_copy.copy(original)
+
+    copied_run = PageCustomerPhotoRun.objects.get(product__session=copied)
+    assert copied_run.product_id != product.pk
+    assert copied_run.job.session_id == copied.pk
+    assert copied_run.page_key == run.page_key
+    assert copied_run.urls == run.urls
+    assert copied_run.status == PageCustomerPhotoRun.Status.DONE
+    assert copied_run.taken_at is None
+    assert copied_run.product.photos.get().file == photo.file
+    assert copied_run.product.library.get().source == {"came_from": "customer_photo", "photo": 1}
+    run.refresh_from_db()
+    assert run.status == PageCustomerPhotoRun.Status.RUNNING
+    assert_self_contained(copied, original)
 
 
 def test_copied_clip_ranges_name_the_copy_and_an_unmarked_moment_stays_pending() -> None:
