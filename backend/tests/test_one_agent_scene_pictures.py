@@ -7,7 +7,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import tasks
+from agents import show_pictures, tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.one_agent_scenes import (
@@ -170,8 +170,8 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert len(recorded(api, session_id, kind="first_product_flag")) == 1
     assert "starting pictures 1 of 6" in first.text
     [picture] = first.pictures
-    number, chat = picture.label.removeprefix("Starting picture ").split(" (chat picture ")
-    assert number.isdigit() and chat.removesuffix(")").isdigit()
+    # Not in the chat until it is filmed (#1970), so no chat picture number.
+    assert picture.label.removeprefix("Starting picture ").isdigit()
     [drawn] = handoffs("draw_scene_picture")
     originals = {item.number: item.file for item in library_of(Job.objects.get())}
     assert FIRST_DESCRIPTION in drawn["prompt"]
@@ -179,8 +179,8 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert PRODUCT_DESIGN_LINE in drawn["prompt"]
     assert {originals[1], originals[2]} <= set(drawn["pictures"])
 
-    cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
-    assert cards[0]["pictures"][0]["url"].endswith(picture.key)
+    # Not filmed nor posted, so no scene card shows it yet (#1970).
+    assert api.get(f"/api/sessions/{session_id}/scenes/").json() == []
 
     completed_before = len(fake_model.turns_taken)
     fake_model.respond("produce", turn())
@@ -198,6 +198,11 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert len(handoffs("draw_around_real_photo")) == 1
     assert SECOND_DESCRIPTION in handoffs("draw_around_real_photo")[0]["prompt"]
     assert fake_model.left("produce") == 0
+
+
+def unposted_line(result: StepFinished) -> str:
+    """What a new starting picture's answer says while it isn't in the chat (#1970)."""
+    return show_pictures.shows_when_filmed(result.pictures[-1].label)
 
 
 @pytest.mark.parametrize("second_fails", [True, False], ids=["second-fails", "second-passes"])
@@ -279,7 +284,8 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
         )
         [previous] = earlier[-1].pictures
         assert previous.label.startswith("Starting picture ")
-        assert latest.text.endswith(
+        assert unposted_line(latest) in latest.text
+        assert latest.text.replace(f" {unposted_line(latest)}", "").endswith(
             "\nThis scene's starting picture has now failed 2 times."
             " Starting pictures of scenes 2 are already those scenes' own; "
             "filmed again here, two scenes would look the same."
@@ -288,9 +294,14 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
             f"{photo_lines}\nPrevious {previous.label.lower()} {SHOWN_EARLIER}"
             f"\n\n{BEFORE_FILM_FACT}"
         )
+        # Not filmed nor posted: the scene card doesn't show it either (#1970).
         shown = latest.pictures[-1]
         cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
-        assert any(picture["url"].endswith(shown.key) for picture in cards[0]["pictures"])
+        assert not any(
+            picture["url"].endswith(shown.key)
+            for card in cards
+            for picture in card.get("pictures", [])
+        )
 
     if second_fails:
         scene = job.scenes.get(number=1)
@@ -314,7 +325,7 @@ def test_the_second_failure_says_when_every_shop_photo_is_claimed(
     first, finished = [event for event in recent_results(fake_model) if event.pictures]
     [previous] = first.pictures
     assert previous.label.startswith("Starting picture ")
-    assert finished.text.endswith(
+    assert finished.text.replace(f" {unposted_line(finished)}", "").endswith(
         "Every shop photo is already some scene's start."
         f"\nPrevious {previous.label.lower()} {SHOWN_EARLIER}"
         f"\n\n{BEFORE_FILM_FACT}"

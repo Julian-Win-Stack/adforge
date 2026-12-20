@@ -55,9 +55,10 @@ def say_started(step: SceneStep) -> None:
 
 
 def say_made(step: SceneStep) -> None:
-    """Tell the scene's card the step made its clip or end picture, which the chat itself
-    doesn't show. Not for a dropped ad's step, nor while the work is on hold: then the card
-    is told only if the work carries on unchanged (agents/tasks.py:show_held_results)."""
+    """Tell the scene's card the step made its starting picture, clip or end picture, which
+    the chat itself doesn't show when made (a starting picture shows once filmed, #1970).
+    Not for a dropped ad's step, nor while the work is on hold: then the card is told only
+    if the work carries on unchanged (agents/tasks.py:show_held_results)."""
     from chat.models import Session
     from jobs.models import Job
 

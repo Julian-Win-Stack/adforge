@@ -447,14 +447,16 @@ class FilmScene(AdTool):
     def _stopped_before_filming(self, call: ToolCall) -> str:
         """A pictures-only test: nothing is filmed, but the starting picture the call names is
         posted as filming would post it, so the chat shows what would be filmed (#1970)."""
-        with transaction.atomic():
-            scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
-            try:
-                picture = None if self.examples else self.starting_picture(scene)
-            except Refused:
-                picture = None
-            if picture is not None:
-                show_pictures.post_filmed(call.session, scene, picture)
+        # A call with example pictures, or one naming no usable picture, posts nothing and
+        # gets the same answer as before #1970: test boxes only, so no notice is recorded.
+        if self.examples:
+            return STOPPED_BEFORE_FILMING
+        try:
+            with transaction.atomic():
+                scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
+                show_pictures.post_filmed(call.session, scene, self.starting_picture(scene))
+        except Refused:
+            pass
         return STOPPED_BEFORE_FILMING
 
     def _film(self, call: ToolCall) -> str:

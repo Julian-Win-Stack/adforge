@@ -1,14 +1,13 @@
 """The Producer's show_pictures tool (spec #1761): it posts the starting and end pictures it
 names into the chat, so the shop owner sees them. A new starting picture is posted by itself
-only when it is filmed (spec #1970, `one_agent_filming.post_filmed_picture`), and an end
+only when it is filmed (spec #1970, `post_filmed`), and an end
 picture never is: the answer that hands the Producer such a picture says so (`unposted`)."""
 
-from django.db.models import Q
 from pydantic import Field, StrictInt
 
 from chat import messages
 from chat.models import Attachment, Message, Session
-from jobs import product_look, work
+from jobs import product_look, scene_pictures, work
 from jobs.models import ProducedItem, Scene
 
 from .loop import Refused, Tool
@@ -141,31 +140,23 @@ def _attached(item: ProducedItem) -> messages.AttachedFile:
 
 def post_filmed(session: Session, scene: Scene, picture: ProducedItem) -> str:
     """Post `picture`, the starting picture `scene` is filmed from, in the chat labelled with
-    the scene and its version, as the scene card's newest picture (spec #1970); what the
-    Producer is told of it. Nothing is posted, and nothing said, when that file is already
-    in the chat with this scene's label, as when show_pictures posted it or it was filmed
-    before. Called inside the film call's transaction, so a refused call posts nothing."""
-    job = scene.job
-    ad = (Q(ad=job.number) | Q(ad__isnull=True)) if job.number == 1 else Q(ad=job.number)
-    if Attachment.objects.filter(
-        ad,
-        message__session=session,
-        kind=Attachment.Kind.PICTURE,
-        file=picture.file,
-        scene=scene.number,
-    ).exists():
+    the scene and its version, so the scene card shows it as the picture its clip is filmed
+    from (spec #1970); what the Producer is told of it. Nothing is posted, and nothing said,
+    when it already is the newest picture the chat shows for this scene, as when
+    show_pictures posted it or it was filmed last. Called inside the film call's
+    transaction, so a refused call posts nothing. Another scene's picture (a pictures-only
+    test films it without adopting it) carries no version label of this scene's."""
+    if scene_pictures.newest_in_the_chat(scene) == picture.file:
         return ""
+    job = scene.job
+    version = work.version_label(picture) if picture.scene_id == scene.pk else ""
     message = messages.add(
         session,
         role=Message.Role.AGENT,
         ad=job.number,
         carrying=[
             messages.AttachedFile(
-                Attachment.Kind.PICTURE,
-                picture.file,
-                scene.number,
-                work.version_label(picture),
-                ad=job.number,
+                Attachment.Kind.PICTURE, picture.file, scene.number, version, ad=job.number
             )
         ],
     )

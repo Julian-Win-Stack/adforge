@@ -405,7 +405,6 @@ def test_a_new_end_picture_says_it_isnt_in_the_chat(session: Session) -> None:
     work = tasks.StepWork(
         make=lambda _step: made,
         finished=lambda _step, _made: "Scene 1. End picture ready.",
-        shown=tasks.STEP_WORK[SceneStep.Kind.END_SCENE_PICTURE].shown,
     )
     tasks._finish(step, work, made, session, tracing.Traced())
     step.refresh_from_db()

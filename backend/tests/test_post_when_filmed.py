@@ -122,3 +122,35 @@ def test_with_filming_switched_off_the_film_call_posts_the_picture_it_names(
     assert (posted.file, posted.scene) == (picture.file, 1)
     assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).count() == 0
+
+
+def test_filming_an_older_picture_again_posts_it_again_as_the_cards_newest(
+    scene: Scene,
+) -> None:
+    first = _starting_picture(scene)
+    film(scene)
+    SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).update(
+        status=SceneStep.Status.FINISHED
+    )
+    newer = _starting_picture(scene, version=2)
+    film(scene)
+    SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).update(
+        status=SceneStep.Status.FINISHED
+    )
+
+    film(scene, picture=first.pk, same_picture_reason="The first angle was better.")
+
+    # The card takes the scene's last posted picture as the one its clip is filmed from.
+    assert [each.file for each in scene_pictures(scene)] == [first.file, newer.file, first.file]
+
+
+@pytest.mark.parametrize("named", ["no-picture", "a-wrong-number"])
+def test_with_filming_switched_off_a_film_call_with_no_usable_picture_posts_nothing(
+    scene: Scene, settings: Settings, named: str
+) -> None:
+    settings.STOP_BEFORE_FILMING = True
+    if named == "a-wrong-number":
+        _starting_picture(scene)
+    extra = {"picture": 999_999} if named == "a-wrong-number" else {}
+    assert film(scene, **extra) == STOPPED_BEFORE_FILMING
+    assert not scene_pictures(scene)

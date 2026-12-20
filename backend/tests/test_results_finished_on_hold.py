@@ -1,7 +1,8 @@
-"""A picture that finished while the work was on hold (spec #1183, ticket #1189) is shown in
-the chat when the producer resumes the work unchanged, once, before any notice of new work;
-when the scene's plan or the ad's chosen plan changed since the step started, it is never
-shown, and stays saved. Driven through the chat, outside services faked."""
+"""A picture that finished while the work was on hold (spec #1183, ticket #1189) is carried on
+when the producer resumes the work unchanged: a starting picture is not posted then, since
+the chat shows one only when it is filmed (spec #1970), and resume says so; when the scene's
+plan or the ad's chosen plan changed since the step started, it is kept, and stays saved.
+Driven through the chat, outside services faked."""
 
 from collections.abc import Callable
 from typing import Any
@@ -11,10 +12,10 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents import show_pictures
 from agents.models import PLAN_DETAIL
 from agents.resume_tool import KEPT_ON_HOLD, SHOWN_ON_HOLD
-from chat import messages
-from chat.models import Attachment, Session
+from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, SceneStep
@@ -68,7 +69,7 @@ def scene_1_finished_on_hold(
     assert ProducedItem.objects.filter(step=step_of(1), kind="starting_picture").exists()
 
 
-def test_a_picture_finished_on_hold_is_shown_once_when_the_work_carries_on_unchanged(
+def test_a_picture_finished_on_hold_carries_on_unposted_when_the_work_carries_on_unchanged(
     api: APIClient,
     fake_model: FakeModel,
     scene_1_finished_on_hold: None,
@@ -92,29 +93,21 @@ def test_a_picture_finished_on_hold_is_shown_once_when_the_work_carries_on_uncha
     )
     say("continue with your work")
 
-    [shown] = scene_1_pictures_shown(api, session_id)
-    said = [message["text"] for message in agent_messages(api, session_id)]
-    # Before the notice of the new work the same turn started.
-    started = max(i for i, text in enumerate(said) if text == "Making scene 2's starting picture.")
-    assert shown < started
+    # Not posted: the chat shows a starting picture when it is filmed (#1970).
+    assert scene_1_pictures_shown(api, session_id) == []
     [resumed] = results_of("resume")
-    assert SHOWN_ON_HOLD in resumed
-    # Its result was saved before it was posted, so resume says its chat picture number.
-    posted = Attachment.objects.filter(message__role="agent", scene=1).get()
-    number = next(
-        number
-        for number, picture in messages.chat_pictures(posted.message.session).items()
-        if picture.pk == posted.pk
-    )
-    assert f"scene 1's starting picture (chat picture {number})" in resumed
+    picture = ProducedItem.objects.get(step=step_of(1), kind="starting_picture")
+    assert show_pictures.shows_when_filmed(f"Starting picture {picture.pk}") in resumed
+    assert SHOWN_ON_HOLD not in resumed and KEPT_ON_HOLD not in resumed
 
-    # Looked at once: a later Pause and resume never shows it again.
+    # Looked at once: a later Pause and resume says nothing of it again.
     api.post(f"/api/sessions/{session_id}/pause/", {}, format="json")
     fake_model.respond(
         "produce", turn(calls=[resume("go on again")]), turn(says="Carrying on again.")
     )
     say("go on again")
-    assert len(scene_1_pictures_shown(api, session_id)) == 1
+    assert scene_1_pictures_shown(api, session_id) == []
+    assert f"Starting picture {picture.pk}" not in results_of("resume")[-1]
 
 
 @pytest.mark.parametrize(
@@ -177,7 +170,7 @@ def test_a_picture_finished_on_hold_is_never_shown_when_the_plan_changed(
     assert why in kept
 
 
-def test_a_picture_finished_on_hold_is_shown_after_another_scene_got_words(
+def test_a_picture_finished_on_hold_carries_on_after_another_scene_got_words(
     api: APIClient,
     fake_model: FakeModel,
     scene_1_finished_on_hold: None,
@@ -197,8 +190,9 @@ def test_a_picture_finished_on_hold_is_shown_after_another_scene_got_words(
     fake_model.respond("produce", turn(calls=[resume("yes, carry on")]), turn(says="Carrying on."))
     say("yes, carry on")
 
-    assert len(scene_1_pictures_shown(api, session_id)) == 1
-    assert SHOWN_ON_HOLD in results_of("resume")[-1]
+    assert scene_1_pictures_shown(api, session_id) == []
+    assert KEPT_ON_HOLD not in results_of("resume")[-1]
+    assert "shows in the chat when it is filmed" in results_of("resume")[-1]
 
 
 def clips_made_on_the_card(api: APIClient, session_id: str) -> int:

@@ -59,10 +59,13 @@ def test_quiet_scene_work_tells_the_chat_when_the_producer_stops(
     stopped = api.get(path)
     assert stopped.headers["X-Producer-Working"] == "false"
     told = [msg for msg in stopped.json()[initial:] if msg["role"] == "agent"]
-    assert len(told) == 2
-    picture, reply = told
-    assert picture["step"]["state"] == "made" and picture["attachments"]
+    # The picture shows in the chat only when filmed (#1970): its card is told it is made.
+    [reply] = told
     assert reply["text"] == "Yes. You can pause after filming."
+    assert any(
+        (msg["step"] or {}).get("state") == "made" and not msg["attachments"]
+        for msg in stopped.json()[initial:]
+    )
 
     producer.told("Start filming.", film(), turn())
     # The pause is code's to say: the producer isn't woken by it.

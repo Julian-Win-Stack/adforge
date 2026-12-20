@@ -17,7 +17,7 @@ from agents.scene_prompts import (
     PUSH_IN,
     REFERENCE_END,
 )
-from chat.models import Attachment, PictureProgress
+from chat.models import Attachment, Message, PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
@@ -304,6 +304,12 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     assert len(answer.pictures) == 1
     assert answer.result.endswith(BEFORE_FILM_FACT)
     assert not recent_results(fake_model)
+    # Not posted until filmed (#1970): the answer says so, and its card is told it is made.
+    assert "shows in the chat when it is filmed" in answer.result
+    assert not Attachment.objects.filter(scene=1).exists()
+    assert Message.objects.filter(
+        step_scene=1, step_state=Message.StepState.MADE, role=Message.Role.NOTICE
+    ).exists()
 
     call = ToolCall.objects.get(tool="use_shop_photo")
     assert call.arguments == crop

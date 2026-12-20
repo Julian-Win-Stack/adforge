@@ -11,8 +11,8 @@ from pytest_django import Settings
 from agents.models import ToolCall
 from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
-from gateway.types import Said, StepFinished, ToolUse
-from jobs.models import Job
+from gateway.types import Said, ToolUse
+from jobs.models import Job, ProducedItem
 
 from .conftest import HeldSteps, handoffs, photo
 from .test_make_picture import LABEL, PASSES, PROMPT
@@ -68,17 +68,24 @@ def test_a_posted_starting_picture_says_its_chat_picture_number_and_make_picture
     say("Draw the first scene.", ("hand.png", photo(84)))
 
     steps.run_next()
+    # Drawing posts nothing (#1970): the Producer posts it to show it before filming.
+    assert not Attachment.objects.filter(scene=1, message__role="agent").exists()
+    starting = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("show_pictures", {"pictures": [starting.pk]})]),
+        turn(says="Here it is."),
+    )
+    say("Show me the picture.")
     posted = Attachment.objects.filter(scene=1, message__role="agent").get()
     number = 2  # The owner's photo is chat picture 1.
-    [finished] = [
+    [shown] = [
         each
         for each in fake_model.turns_taken[-1].handoff.conversation
-        if isinstance(each, StepFinished) and each.pictures
+        if isinstance(each, ToolUse) and each.tool == "show_pictures"
     ]
-    [picture] = finished.pictures
-    assert picture.key == posted.file
-    assert picture.label.startswith("Starting picture ")
-    assert picture.label.endswith(f"(chat picture {number})")
+    assert posted.file == starting.file
+    assert f"starting picture {starting.pk} (chat picture {number})" in shown.result
 
     fake_model.respond("check_made_picture", PASSES)
     fake_model.respond(

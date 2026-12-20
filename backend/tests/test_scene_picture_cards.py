@@ -68,7 +68,7 @@ def make_start(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]
     return Scene.objects.get(number=2).produced.filter(kind="starting_picture").latest("pk")
 
 
-def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
+def test_picture_is_off_the_card_until_filmed_then_joins_its_clip(
     fake_model: FakeModel,
     steps: HeldSteps,
     say: Callable[..., None],
@@ -76,11 +76,11 @@ def test_picture_is_on_the_card_before_filming_then_joins_its_clip(
     session_id: str,
 ) -> None:
     starting = make_start(fake_model, steps, say)
-    before = scene_card(api, session_id)
-    [start] = before["pictures"]
-    assert start == {"number": 1, "url": before["picture"], "clips": [], "ends": []}
-    assert before["versions"] == []
-    assert before["picture"] in str(api.get(f"/api/sessions/{session_id}/messages/").json())
+    # Neither the card nor the chat shows a picture before it is filmed (#1970).
+    cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
+    assert not any(each["scene"] == 2 for each in cards)
+    url = file_store.url(starting.file)
+    assert url not in str(api.get(f"/api/sessions/{session_id}/messages/").json())
 
     clip = finish_scene(fake_model, steps, say, 2)
     after = scene_card(api, session_id)
