@@ -18,7 +18,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
-from jobs.end_card_example import EXAMPLE_HEADING
+from jobs.end_card_example import CARD_HEADING
 from jobs.library import GraphicCut, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.on_screen_check import PASSES
@@ -375,12 +375,12 @@ def test_the_last_scene_delivers_edit_tips(
     producer.told("Finish the first scene.", finish(1), "One scene is finished.")
     assert not books_in(results_of(finish(1)[0])[-1])
     producer.told("Finish the second scene.", finish(2), "Two scenes are settled.")
-    assert EXAMPLE_HEADING not in results_of(finish(2)[0])[-1]
+    assert CARD_HEADING not in results_of(finish(2)[0])[-1]
     producer.told("Finish the third scene.", finish(3), "All three scenes are settled.")
     answer = results_of(finish(3)[0])[-1]
     assert_ends_with_books(answer, *EDIT)
     expected = (
-        EXAMPLE_HEADING,
+        CARD_HEADING,
         "The on-screen words you planned, each tied to its scene.",
         '- Scene 1: "For early mornings." with data-start="cut:1:start" data-end="cut:1:end-0.2"',
         "- Scene 2: no words.",
@@ -388,7 +388,7 @@ def test_the_last_scene_delivers_edit_tips(
         'data-end="cut:3:end-0.2"',
         WORDS_ADVICE,
     )
-    assert '<div class="card-photo"' in answer and '<img src="picture-' in answer
+    assert "the product photo picture-" in answer and "<section" not in answer
     positions = [answer.index(line) for line in expected]
     assert positions == sorted(positions)
     assert len([result for result in results_of(finish(3)[0]) if expected[1] in result]) == 1
@@ -409,7 +409,7 @@ def test_the_last_scene_delivers_edit_tips(
     assert second.scenes.count() == 1
     second_answer = results_of("write_plan")[-1]
     assert not books_in(second_answer)
-    assert EXAMPLE_HEADING in second_answer
+    assert CARD_HEADING in second_answer
     assert (expected[1] in second_answer) is give_up
     if give_up:
         assert '- Scene 1: "Start here." with data-start="cut:1:start"' in second_answer

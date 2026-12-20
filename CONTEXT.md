@@ -351,10 +351,10 @@ The ad's clips and only-text scenes joined in order with clip sound, captions, a
 _Avoid_: Final video, render, output
 
 **Words page**:
-The Producer's HTML and inline CSS for one ad's readable words, graphics and end card. It follows the cut timeline, can span cuts and draws above the clips and below spoken captions.
+The Producer's HTML and inline CSS for one ad's readable words and graphics over the scenes, with the app's end card after them. It follows the cut timeline, can span cuts and draws above the clips and below spoken captions. A page written before the app placed its card holds the end card the Producer typed.
 
 **End card**:
-The final stretch of a finished ad after its last cut, with music alone for 3 seconds by default. A words page draws its background, words and graphics and sets its duration. The legacy card is made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
+The final stretch of a finished ad after its last cut, with music alone for 3 seconds by default. The app draws it on the words page from the ad's saved facts: shop logo, product photo, product name, fact line, price, rating, Shop now button and website. A part changes only with the owner's words that asked for it, and the change is saved on the ad. The words page sets its duration. The legacy card is made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
 _Avoid_: CTA, outro, closing frame
 
 **Music ending**:

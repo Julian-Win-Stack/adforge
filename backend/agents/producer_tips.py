@@ -9,7 +9,7 @@ from django.db.models import Q, QuerySet
 
 from chat.models import Attachment, Message, Session
 from gateway.types import Happened, StepFinished, ToolUse
-from jobs.end_card_example import EXAMPLE_HEADING, EXAMPLE_NOTE, working_card
+from jobs import ad_words, end_card_example
 from jobs.models import PlanCard, ProducedItem, Scene
 from jobs.picture_rules import BEFORE_IDEAS, OLD_BEFORE_IDEAS_ALL, split_picture_answer
 
@@ -110,13 +110,16 @@ def append_to(call: ToolCall) -> str:
     if (
         "edit" in wanted
         and call.job is not None
+        # An ad whose words page was written before the app placed its card was told then.
+        and ad_words.card_by_app(call.job)
         and not call.job.tool_calls.filter(
-            tool__in=TIP_TOOLS, finished_at__isnull=False, result__contains=EXAMPLE_HEADING
+            tool__in=TIP_TOOLS,
+            finished_at__isnull=False,
+            result__contains=end_card_example.CARD_HEADING,
         ).exists()
     ):
-        call.result += (
-            f"\n\n{EXAMPLE_HEADING}. {EXAMPLE_NOTE}\n\n```html\n{working_card(call.job)}\n```"
-        )
+        card = end_card_example.app_card(call.job)
+        call.result += f"\n\n{end_card_example.told(card, call.job.end_card_changes)}"
         # write_plan may have saved the detail on a different instance of this ad.
         call.job.refresh_from_db(fields=["chosen_plan"])
         if lines := planned_lines(call.job):

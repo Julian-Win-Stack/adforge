@@ -111,7 +111,12 @@ def keeps(*, retry_scene: int | None = None) -> Turn:
 
 
 def finishing() -> Turn:
-    return turn(calls=[("write_words_page", {"html": WORDS_PAGE}), ("assemble_ad", {})])
+    return turn(
+        calls=[
+            ("write_words_page", {"end_card_line": "Made to last.", "html": WORDS_PAGE}),
+            ("assemble_ad", {}),
+        ]
+    )
 
 
 def deliver(question: str = "") -> list[Turn]:

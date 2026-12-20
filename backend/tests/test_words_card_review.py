@@ -1,6 +1,5 @@
 """Review what the browser actually drew on the end card."""
 
-import re
 import subprocess
 from dataclasses import replace
 from io import BytesIO
@@ -14,12 +13,14 @@ from PIL import Image, ImageDraw
 from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
-from jobs import ad_words, assembly, page_text
+from jobs import ad_words, assembly, end_card_example, page_text
 from jobs.ad_words import MEASURED_AT_JOIN
+from jobs.end_card_example import CARD_HEADING
 from jobs.models import Job, ProducedItem, Product
 from jobs.words_page import Cut, inspect_words_page
 
 from .conftest import ScriptedProducer, results_of
+from .test_ad_words import typed_card_ad
 from .test_assembly import clip, music
 from .test_free_scene_plan import free_plan, free_scene
 from .test_mixed_assembly import _finished_clip
@@ -211,14 +212,10 @@ def _case_ad(
         "Prepare the final edit.", ("edit_scene", {"scene": 1, "overlay": "For the daily trip"})
     )
     [answer] = results_of("edit_scene")
-    assert (
-        "Working end card for this ad" in answer and "Put it in the words page as it is" in answer
-    )
-    _, _, block = answer.partition("```html\n")
-    example, _, _ = block.partition("\n```")
+    assert CARD_HEADING in answer and "<section" not in answer
     assert (
         all(
-            text in example
+            text in answer
             for text in (
                 "picture-2.png",
                 "shop-logo.png",
@@ -228,8 +225,9 @@ def _case_ad(
                 "23 reviews",
             )
         )
-        and "picture-1.png" not in example
+        and "picture-1.png" not in answer
     )
+    example = end_card_example.working_card(job)
     assert job.words_page is None
     return job, example
 
@@ -253,12 +251,15 @@ def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
     <p class="scene-text" data-start="cut:1:start+0.34" data-end="cut:1:end">Made to carry</p>
     """
     )
-    producer.told("Save those words and the card.", ("write_words_page", {"html": html}))
+    producer.told(
+        "Save those words and the card.",
+        ("write_words_page", {"end_card_line": "Made to last.", "html": html}),
+    )
     call = ToolCall.objects.get(tool="write_words_page")
     assert call.answer == "made", call.result
     job.refresh_from_db()
     assert job.words_page is not None and job.words_page["review"] is not None
-    assert not ad_words.findings_for(job, job.words_page["review"])
+    assert not ad_words.findings_for(job, job.words_page["review"], card_by_app=False)
 
     previews = {picture["label"]: file_store.read(picture["key"]) for picture in call.pictures}
     for label, path in (
@@ -388,11 +389,13 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
     job, example = _case_ad(producer, fake_model, product_page_url, tmp_path)
+    # The card's own findings are told for a card the Producer typed.
+    typed_card_ad(job)
     off = [{"scene": 1, "answer": "the words are off the product"}]
     join = ("assemble_ad", {"words_and_product": off})
     producer.told(
         "Save those words and the card.",
-        ("write_words_page", {"html": example + OFF_MIDDLE}),
+        ("write_words_page", {"end_card_line": "Made to last.", "html": example + OFF_MIDDLE}),
         join,
     )
     written = results_of("write_words_page")[-1]
@@ -401,8 +404,6 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     assert findings.count("centered at 486 across") == 2
     assert findings.count("54 left of the frame's middle (540)") == 2
     assert MEASURED_AT_JOIN not in results_of("assemble_ad")[-1]
-    # The example card kept whole, as drawn, has every part the example had.
-    assert "Your end card left out" not in written
 
     def written_before_the_measurement(**changes: Any) -> None:
         job.refresh_from_db()
@@ -429,11 +430,3 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     producer.told("Join the ad again.", join)
     redrawn = results_of("assemble_ad")[-1]
     assert redrawn.splitlines()[-1].startswith(MEASURED_AT_JOIN), redrawn
-
-    # A card that drops the example's button and website hears both, to put back.
-    plainer = re.sub(r'<div class="card-row card-(action|url)">.*?</div></div>', "", example)
-    producer.told("Save a plainer card.", ("write_words_page", {"html": plainer}))
-    assert (
-        "Your end card left out the Shop now button and the website"
-        in results_of("write_words_page")[-1]
-    )

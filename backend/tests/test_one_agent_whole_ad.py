@@ -265,7 +265,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         assert not ads_shown(api, producer.session_id)
         return turn(calls=[(REVIEW_FIRST_AD[0], {**REVIEW_FIRST_AD[1], "ad": job.number})])
 
-    html = '<p data-start="end-card:start" style="position:absolute;top:220px">Stoneware Mug</p>'
+    html = '<p data-end="cut:1:end" style="position:absolute;top:420px">Your morning mug</p>'
     producer.told(
         "Keep the good takes and show me the finished ad.",
         [
@@ -283,7 +283,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             for n, take in [(1, 2), (2, 1)]
         ],
         ("create_music", {"ad": job.number}),
-        ("write_words_page", {"ad": job.number, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": job.number, "html": html}),
         ("assemble_ad", {"ad": job.number}),
         review_before_delivery,
         "Here is your ad.",
@@ -291,7 +291,9 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     assert all(reply.startswith("Kept try") for reply in results_of("keep_clip"))
     assert len(handoffs("make_music")) == 1
     job.refresh_from_db()
-    assert job.words_page and job.words_page["html"] == html
+    assert job.words_page is not None and job.words_page["words_html"] == html
+    # The app put its own end card after the words.
+    assert 'id="example-card"' in job.words_page["html"]
     joined = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert joined.cuts[0]["clip"] != first_clip.pk
     review = results_of(REVIEW_FIRST_AD[0])[-1]

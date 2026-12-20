@@ -378,12 +378,12 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
     producer.steps.run_held()
     producer.told("Film the three scenes.", [film(number) for number in (1, 2, 3)], "Filming.")
     producer.steps.run_held()
-    html = '<p data-start="end-card:start" style="position:absolute;top:220px">Stoneware Mug</p>'
+    html = '<p data-end="cut:1:end" style="position:absolute;top:420px">Your morning mug</p>'
     producer.told(
         "Keep these clips and show me the ad.",
         [keep(number) for number in (1, 2, 3)],
         ("set_cut_windows", {}),
-        ("write_words_page", {"html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "html": html}),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,
         "Here's your ad.",
@@ -398,7 +398,9 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
     assert (job.chosen_plan or {})["idea"] == {**approved, "seconds": 15}
     assert job.scenes.get(number=1).shows == approved["opens"]
     assert list(job.scenes.values_list("status", flat=True)) == [Scene.Status.FINISHED] * 3
-    assert job.words_page is not None and job.words_page["html"] == html
+    assert job.words_page is not None and job.words_page["words_html"] == html
+    # The app put its own end card after the words.
+    assert 'id="example-card"' in job.words_page["html"]
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [cut["sounded"] for cut in ad.cuts] == [True, True, False]
     assert len(ad.cuts) == 3 and ad.captions

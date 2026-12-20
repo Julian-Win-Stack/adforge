@@ -23,6 +23,23 @@ from .plan_words import lines_over_scenes, missing_planned
 from .producer_common import AdTool, _a_planned_job, _listed, listed_numbers
 from .producer_versions import assembly_inputs
 
+NO_FACT_LINE = (
+    "end_card_line is empty. Give one short line of fact about the product for the end card, "
+    "in the page's own words."
+)
+TYPED_CARD_LEFT_OUT = (
+    "The page's end-card part was left out: the app puts its own end card on the ad. "
+    f"Change a part of that card with {end_card_example.CHANGE_TOOL}, with the owner's words."
+)
+FACT_LINE_KEPT = (
+    "The end card keeps the fact line saved with the owner's words; end_card_line was saved "
+    "but is not shown."
+)
+OWN_CARD_KEPT = (
+    "This ad's words page was first written before the app put its own end card on ads, so "
+    "it keeps the end card in your HTML. Change that card only when the owner asked; "
+    f"{end_card_example.CHANGE_TOOL} moves the ad to the app's card."
+)
 CUSTOMER_PHOTO_LEFT_OUT = (
     "picture-{photo} is a customer's photo and may not be shown on screen, so it was left "
     "out of the page. Use a picture from the may-be-shown list."
@@ -45,13 +62,15 @@ library pictures by the exact names the app's note of library pictures on screen
 only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final
-stretch of the page. It always shows a photo of the product: choose the best-looking library
-picture of this product in the ad's option from those listed under "may be shown". An idea's
-instructions about people, hands or faces apply to the filmed shots. A worn photo can be cropped
-to the product. If no library photo of the product may be shown, create one with make_picture
-using the shop's photos and show that.
-Its times can be named end-card:start and end-card:end. It defaults to {pace.END_CARD_SECONDS}
-seconds and accepts {pace.MIN_END_CARD_SECONDS} to {pace.MAX_END_CARD_SECONDS}.
+stretch of the ad, and the app puts it there: its logo, product photo, product name, your fact
+line (end_card_line), price, rating, Shop now button and website, whichever this ad has. So
+write only the words over the scenes; anything timed to end-card:start or end-card:end is left
+out. The card always shows the product: when the app has no library photo of it that may be
+shown, make one with make_picture from the shop's photos and set it with
+{end_card_example.CHANGE_TOOL}. A part of the card changes only through
+{end_card_example.CHANGE_TOOL}, with the owner's words that asked for it.
+The end card defaults to {pace.END_CARD_SECONDS} seconds and accepts
+{pace.MIN_END_CARD_SECONDS} to {pace.MAX_END_CARD_SECONDS}.
 When the owner named the ad's length and the edit is short, let shots play longer with
 set_cut_windows.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
@@ -74,13 +93,25 @@ class WriteWordsPage(AdTool):
     name = "write_words_page"
     runs_while_paused = True
 
-    html: str = Field(description="The ad's HTML and inline CSS, including the end card.")
+    html: str = Field(
+        description="The ad's HTML and inline CSS for the words over the scenes. The app puts "
+        "the end card after them."
+    )
+    end_card_line: str = Field(
+        default="",
+        description="One short line of fact about the product for the end card, in the page's "
+        "own words. Leave it empty to keep the line already on the card.",
+    )
     end_card_seconds: float | None = Field(default=None, allow_inf_nan=False)
 
     def run(self, call: ToolCall) -> ToolResult:
         if call.answer == "made" and call.result:
             return ToolResult(call.result, [Image(**picture) for picture in call.pictures])
         job = _a_planned_job(call, ad=self.ad)
+        by_app = ad_words.card_by_app(job)
+        line = " ".join(self.end_card_line.split())
+        if by_app and not line and not job.end_card_line:
+            raise Refused(NO_FACT_LINE)
         clips, music = assembly_inputs(job)
         try:
             timeline = work.ad_timeline(clips, music, job=job)
@@ -103,7 +134,22 @@ class WriteWordsPage(AdTool):
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
             customer = ad_words.customer_assets(job.product)
-            html, omitted = words_page.without_named_pictures(self.html, customer)
+            words_html, card_typed = (
+                end_card_example.without_typed_card(self.html) if by_app else (self.html, False)
+            )
+            if card_typed:
+                code_changed.append(TYPED_CARD_LEFT_OUT)
+            card = None
+            if by_app:
+                if line:
+                    job.end_card_line = line
+                card = end_card_example.app_card(job)
+                if (job.end_card_changes or {}).get(end_card_example.FACT) is not None and line:
+                    code_changed.append(FACT_LINE_KEPT)
+            html, omitted = words_page.without_named_pictures(
+                end_card_example.with_app_card(words_html, card) if card else words_html,
+                customer,
+            )
             left_out = [CUSTOMER_PHOTO_LEFT_OUT.format(photo=customer[name]) for name in omitted]
             code_changed.extend(left_out)
             files = ad_words.loads(assets.pictures)
@@ -148,13 +194,19 @@ class WriteWordsPage(AdTool):
                         or _source_windows(timeline) != _source_windows(newest)
                         or ad_words.layer_of(current.words_page)
                         != ad_words.layer_of(job.words_page)
+                        or current.end_card_changes != job.end_card_changes
                     ):
                         raise Refused(
                             "the ad changed while the words page was drawing. Read its current "
                             "state and try again."
                         )
                     review = draft.review.record() if draft.review is not None else None
-                    findings = ad_words.findings_for(current, review)
+                    findings = ad_words.findings_for(
+                        current,
+                        review,
+                        card_by_app=by_app
+                        and not (current.end_card_changes or {}).get(end_card_example.WHOLE_CARD),
+                    )
                     page: ad_words.Page = {
                         "html": html,
                         "end_card_seconds": seconds,
@@ -164,7 +216,10 @@ class WriteWordsPage(AdTool):
                         "layer": file_store.save_file("words-page.mov", draft.path),
                         "text": list(draft.text),
                         "review": review,
+                        "app_card": by_app,
                     }
+                    if by_app:
+                        page["words_html"] = words_html
                     pictures: list[Image] = []
                     same: list[str] = []
                     for label, frame in [
@@ -197,19 +252,18 @@ class WriteWordsPage(AdTool):
                     reply.extend(_scene_pictures_note(pictured))
                     reply.extend(missing_planned(html, current, rendered=draft.rendered_text))
                     reply.extend(_direct_words_advice(current, assets, draft.review))
-                    card_left_out = (
-                        end_card_example.left_out(
-                            end_card_example.example_parts(current), review, html
-                        )
-                        if review is not None
-                        else []
-                    )
-                    if card_left_out:
-                        reply.append(end_card_example.left_out_line(card_left_out))
+                    if card is not None:
+                        reply.append(end_card_example.told(card, current.end_card_changes))
+                    else:
+                        reply.append(OWN_CARD_KEPT)
                     if findings:
                         reply.extend(["Findings to fix before joining:", *findings])
                     current.words_page = page
-                    current.save(update_fields=["words_page"])
+                    saved = ["words_page"]
+                    if by_app and line:
+                        current.end_card_line = line
+                        saved.append("end_card_line")
+                    current.save(update_fields=saved)
                     if code_changed:
                         notices.post_notice(
                             current,
@@ -222,13 +276,6 @@ class WriteWordsPage(AdTool):
                             current,
                             notices.ON_SCREEN_FAILED_SHOWN,
                             f"write_words_page: {failed_note}",
-                            Message.Level.INFO,
-                        )
-                    if card_left_out:
-                        notices.post_notice(
-                            current,
-                            notices.END_CARD_PARTS_LEFT_OUT,
-                            "write_words_page: " + end_card_example.left_out_line(card_left_out),
                             Message.Level.INFO,
                         )
                     for line in left_out:

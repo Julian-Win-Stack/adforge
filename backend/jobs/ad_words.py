@@ -65,6 +65,12 @@ class Page(RenderedPage):
     # Scene number (as text) to the Producer's words-and-product answer at a join. A new page
     # starts without any.
     words_and_product: NotRequired[dict[str, WordsAnswer]]
+    # True when the app put its own end card after the Producer's words (`words_html`); False
+    # or missing when the Producer typed the whole page, end card included.
+    app_card: NotRequired[bool]
+    words_html: NotRequired[str]
+    # The end card changed after this page was drawn: the join draws the page again.
+    card_changed: NotRequired[bool]
 
 
 class DrawingFailed(Exception):
@@ -295,7 +301,19 @@ def _rendered_for(page: Page, timeline: AdTimeline) -> RenderedPage | None:
     redrawn = page.get("redrawn")
     if redrawn is not None and redrawn["timings"] == timings:
         return redrawn
-    return page if page["timings"] == timings else None
+    return page if page["timings"] == timings and not page.get("card_changed") else None
+
+
+def card_by_app(job: Job) -> bool:
+    """Whether the app puts its end card on this ad. An ad whose words page was written before
+    the app placed its card keeps the card the Producer typed, until a change is saved."""
+    page = job.words_page
+    return page is None or page.get("app_card", False) or job.end_card_changes is not None
+
+
+def card_drawn_by_app(job: Job) -> bool:
+    """Whether the end card is the app's drawing, not the Producer's own whole-card HTML."""
+    return card_by_app(job) and not (job.end_card_changes or {}).get("whole_card")
 
 
 class _RedrawNeeded(Exception):
@@ -385,7 +403,7 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
     except OSError as error:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
     review = _measured(job, timeline, saved)
-    if findings := findings_for(job, review):
+    if findings := findings_for(job, review, card_by_app=card_drawn_by_app(job)):
         notices.post_notice(
             job,
             notices.WORDS_PAGE_FINDINGS,
@@ -600,10 +618,29 @@ def without_prices(text: str) -> str:
     return _BARE_AMOUNT.sub(" ", _PRICE.sub(" ", _standard_currency(text)))
 
 
-def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
-    """Find gaps in the rendered page without judging or changing the ad."""
+_CARD_FINDING = "The end card"
+
+
+def findings_for(
+    job: Job, review: words_page.ReviewRecord | None, *, card_by_app: bool
+) -> list[str]:
+    """Find gaps in the rendered page without judging or changing the ad. The end card's
+    findings are left out when the app drew the card: the Producer did not write it."""
     if review is None:
         return []
+    if card_by_app:
+        return [
+            *(
+                f"“{text[:120]}” has no entrance animation."
+                for text in review["text_without_entrance"]
+                if text not in review["card_text"]
+            ),
+            *(
+                finding
+                for finding in review.get("layout_findings", ())
+                if not finding.startswith(_CARD_FINDING)
+            ),
+        ]
     findings = []
     if not review["product_picture"]:
         findings.append(

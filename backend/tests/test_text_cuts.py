@@ -142,7 +142,7 @@ def test_the_owner_gets_an_ad_with_moving_words_over_a_full_screen_shop_photo(
     producer.told(
         "Make the ad with words moving over the product photo.",
         ("create_music", {}),
-        ("write_words_page", {"html": page}),
+        ("write_words_page", {"end_card_line": "Made to last.", "html": page}),
         ("assemble_ad", {}),
         ("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None}),
         "Here is the ad.",
@@ -161,7 +161,10 @@ def test_the_owner_gets_an_ad_with_moving_words_over_a_full_screen_shop_photo(
         isinstance(pixel, tuple) and min(pixel) > 240
         for pixel in middle.crop((140, 680, 1000, 810)).get_flattened_data()
     )
-    assert max(_rgb(picture_at(data, 3.1), 10, 10)) < 15
+    # The app's end card, not the card the page typed, covers the frame after the text cut.
+    card = picture_at(data, 3.1)
+    assert _rgb(card, 10, 10) == _rgb(card, 1060, 1900) != corner
+    assert max(_rgb(card, 10, 10)) > 15
 
 
 @pytest.mark.real_ffmpeg
@@ -478,13 +481,27 @@ def test_a_real_ad_joins_two_clips_around_the_text_cut_and_rejoins_changed_words
     paid = paid_for()
     producer.told(
         "Show me the first draft, then change the words in its middle.",
-        ("write_words_page", {"html": page("Meet the mug", "lime"), "end_card_seconds": 2}),
+        (
+            "write_words_page",
+            {
+                "end_card_line": "Made to last.",
+                "html": page("Meet the mug", "lime"),
+                "end_card_seconds": 2,
+            },
+        ),
         ("assemble_ad", {}),
         (
             "edit_scene",
             {"scene": 2, "scene_plan": free_scene_from(TEXT_SCENE), "overlay": "Make it yours"},
         ),
-        ("write_words_page", {"html": page("Make it yours", "magenta"), "end_card_seconds": 2}),
+        (
+            "write_words_page",
+            {
+                "end_card_line": "Made to last.",
+                "html": page("Make it yours", "magenta"),
+                "end_card_seconds": 2,
+            },
+        ),
         ("assemble_ad", {}),
         "Here are the two edits.",
     )

@@ -118,6 +118,7 @@ from . import step_signals as step_signals
 from . import voice_changes as voice_changes
 from .current_limits import current_limits
 from .dropped_ads import BringBackAd, DropAd
+from .end_card_tool import ChangeEndCard
 from .hard_limits import hard_limits
 from .look_check import CheckProductLook, FixProductPart
 from .loop import Agent
@@ -315,6 +316,7 @@ PRODUCER = Agent(
         CorrectOwnerPart,
         SetCutWindows,
         WriteWordsPage,
+        ChangeEndCard,
         AssembleAd,
         OneAgentSee,
         ReadAd,

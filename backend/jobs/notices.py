@@ -463,8 +463,8 @@ PART_PHOTO_NOT_FOUND = _developer("part_photo_not_found", failure=False)
 PART_PHOTO_PICK_FAILED = _developer("part_photo_pick_failed")
 ON_SCREEN_FAILED_STARTS_SHOT = _developer("on_screen_failed_starts_shot", failure=False)
 WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
-# The drawn end card lacks parts the example card had; the Producer was told to put them back.
-END_CARD_PARTS_LEFT_OUT = _developer("end_card_parts_left_out", failure=False)
+# The Producer changed a part of the app's end card on an ad, with the owner's words.
+END_CARD_CHANGED = _developer("end_card_changed", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

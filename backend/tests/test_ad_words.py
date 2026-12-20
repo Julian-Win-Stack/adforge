@@ -12,8 +12,9 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.producer_words import TYPED_CARD_LEFT_OUT
 from gateway.fake import FakeModel
-from jobs import assembly, page_text, words_page
+from jobs import assembly, end_card_example, page_text, words_page
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -88,6 +89,22 @@ def _ready_ad(
     return job
 
 
+def typed_card_ad(job: Job) -> None:
+    """Make the ad one whose words page was written before the app placed its end card, so
+    the Producer's page keeps the card it types and the card's findings are told."""
+    page = {
+        "html": "",
+        "end_card_seconds": 3.4,
+        "timings": [],
+        "pictures": {},
+        "brand_colours": [],
+        "layer": "",
+        "text": [],
+    }
+    Job.objects.filter(pk=job.pk).update(words_page=page, end_card_changes=None)
+    job.refresh_from_db()
+
+
 @pytest.mark.parametrize(
     ("planned", "default", "valid", "invalid"),
     [
@@ -120,7 +137,10 @@ def test_the_producer_can_choose_end_card_lengths_for_the_planned_ad(
         return words_page.Drawing(words_page.Draft(output, {}, ("The end card",)))
 
     monkeypatch.setattr(words_page, "draw_words_draft", draw)
-    page = ("write_words_page", {"ad": 1, "html": "<p>The end card</p>"})
+    page = (
+        "write_words_page",
+        {"end_card_line": "Made to last.", "ad": 1, "html": "<p>The end card</p>"},
+    )
     producer.told(
         "Adjust the length of the end card.",
         page,
@@ -160,6 +180,7 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     real_browser: bool,
 ) -> None:
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    typed_card_ad(job)
 
     def ffmpeg(*arguments: str) -> None:
         Path(arguments[-1]).write_bytes(b"the finished ad")
@@ -238,7 +259,7 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
 
     producer.told(
         "Put the words over the video.",
-        ("write_words_page", {"ad": 1, "html": unfinished}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": unfinished}),
         "The first page is ready.",
     )
     answer = results_of("write_words_page")[-1]
@@ -286,7 +307,7 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
 
     producer.told(
         "Use the corrected design.",
-        ("write_words_page", {"ad": 1, "html": fixed}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": fixed}),
         ("assemble_ad", {"ad": 1, "words_and_product": answers}),
         "Here is the revised video.",
     )
@@ -319,7 +340,10 @@ def test_words_page_refuses_a_source_clip_swap_with_unchanged_cut_times(
         return words_page.Drawing(words_page.Draft(output, {}, ()))
 
     monkeypatch.setattr(words_page, "draw_words_draft", draw)
-    producer.told("Save these words.", ("write_words_page", {"html": "<p>New text</p>"}))
+    producer.told(
+        "Save these words.",
+        ("write_words_page", {"end_card_line": "Made to last.", "html": "<p>New text</p>"}),
+    )
     assert "ad changed while the words page was drawing" in results_of("write_words_page")[-1]
     job.refresh_from_db()
     assert job.words_page is None
@@ -345,6 +369,7 @@ def test_shipping_offers_do_not_count_as_the_product_price(
     warn: bool,
 ) -> None:
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    typed_card_ad(job)
     job.product.page_text = "Free shipping on orders over $50."
     job.product.save(update_fields=["page_text"])
     job.end_card_price = plan_price
@@ -358,7 +383,10 @@ def test_shipping_offers_do_not_count_as_the_product_price(
     monkeypatch.setattr(words_page, "draw_words_draft", draft)
     producer.told(
         "Check the price on the end card.",
-        ("write_words_page", {"ad": 1, "html": f"<p>{card_text}</p>"}),
+        (
+            "write_words_page",
+            {"end_card_line": "Made to last.", "ad": 1, "html": f"<p>{card_text}</p>"},
+        ),
         "The page is ready.",
     )
 
@@ -397,11 +425,15 @@ def test_the_words_page_reports_timed_text_and_planned_words_it_leaves_out(
     )
     producer.told(
         "Save the first words page.",
-        ("write_words_page", {"html": page, "end_card_seconds": 2.5}),
+        (
+            "write_words_page",
+            {"end_card_line": "Made to last.", "html": page, "end_card_seconds": 2.5},
+        ),
         "The page is ready.",
     )
     job.refresh_from_db()
-    assert job.words_page is not None and job.words_page["html"] == page
+    assert job.words_page is not None and "Find your mug" not in job.words_page["html"]
+    assert TYPED_CARD_LEFT_OUT in results_of("write_words_page")[-1]
     first_end = job.words_page["timings"][0][2]
     card_start = job.words_page["timings"][-1][2]
     answer = results_of("write_words_page")[-1]
@@ -410,10 +442,7 @@ def test_the_words_page_reports_timed_text_and_planned_words_it_leaves_out(
     assert f"plays from 0 to {first_end:g} seconds, over scene 1." in answer
     assert '"Two lines" plays from' in answer
     assert '"Make the moment yours." plays from' not in answer
-    assert (
-        f'"Find your mug" plays from {card_start:g} to {card_start + 2.5:g} seconds, '
-        "over the end card." in answer
-    )
+    assert "Find your mug" not in answer and card_start > first_end
     missing = 'Scene 3 planned "Make the moment yours."; the page does not show it.'
     assert answer.index(missing) > headed
     assert 'Scene 1 planned "' not in answer
@@ -424,11 +453,14 @@ def test_the_words_page_reports_timed_text_and_planned_words_it_leaves_out(
     )
     producer.told(
         "Add the words to the middle shot.",
-        ("write_words_page", {"html": updated, "end_card_seconds": 2.5}),
+        (
+            "write_words_page",
+            {"end_card_line": "Made to last.", "html": updated, "end_card_seconds": 2.5},
+        ),
         "The revised page is ready.",
     )
     job.refresh_from_db()
-    assert job.words_page is not None and job.words_page["html"] == updated
+    assert job.words_page is not None and "y<strong>ours</strong>" in job.words_page["html"]
     assert "the page does not show it" not in results_of("write_words_page")[-1]
     assert "over scene 2." in results_of("write_words_page")[-1]
 
@@ -464,7 +496,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     html = "<strong>A new line</strong>"
     producer.told(
         "Put the new line on the video and show it to me.",
-        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("assemble_ad", {"ad": 1}),
         "Here's the new video.",
@@ -476,7 +508,10 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert "The ad is 12 seconds long" in answer
     assert ToolCall.objects.get(tool="write_words_page").pictures
     [(given, options)] = drawn
-    assert given == html and options["seconds"] == 12
+    # The app puts its own end card after the words: the Producer typed none.
+    card = end_card_example.working_card(Job.objects.get(pk=job.pk))
+    assert given == f"{html}\n{card}" and options["seconds"] == 12
+    assert "Made to last." in card and "Shop now" in card
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
     assert not any(arg.endswith("end-card.png") for arg in args)
@@ -537,7 +572,10 @@ def test_the_direct_words_page_shows_its_saved_idea_look_and_product_photo_colou
     paid = paid_for()
     producer.told(
         "Write the words for this ad.",
-        ("write_words_page", {"ad": 1, "html": "<p>Make room for the moment</p>"}),
+        (
+            "write_words_page",
+            {"end_card_line": "Made to last.", "ad": 1, "html": "<p>Make room for the moment</p>"},
+        ),
         "The page is ready.",
     )
 
@@ -578,6 +616,7 @@ def test_the_direct_words_page_prefers_the_product_photo_visible_on_its_end_card
 ) -> None:
     ad_plan = _direct_plan(product_photos=[1])
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=ad_plan)
+    typed_card_ad(job)
     for number, colour in ((1, "#bc3471"), (2, "#2256a0")):
         stored = BytesIO()
         PIL.Image.new("RGB", (100, 100), colour).save(stored, format="PNG")
@@ -602,7 +641,7 @@ def test_the_direct_words_page_prefers_the_product_photo_visible_on_its_end_card
     """
     producer.told(
         "Use the other product photo on the end card.",
-        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}),
         "Here is the page.",
     )
 
@@ -654,7 +693,7 @@ def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
     )
     producer.told(
         "Make the ad with just the first line.",
-        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}),
         (
             "assemble_ad",
             {"ad": 1, "words_and_product": [{"scene": 1, "answer": "the product fills the frame"}]},
@@ -684,6 +723,7 @@ def test_a_missing_picture_still_refuses_a_page_with_other_fixable_slips(
         (
             "write_words_page",
             {
+                "end_card_line": "Made to last.",
                 "ad": 1,
                 "html": '<script>alert(1)</script><img src="picture-999.png">'
                 '<div data-start="100">Too late</div>',
@@ -734,11 +774,11 @@ def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
     next_page = '<p data-start="cut:2:start">New line</p>'
     producer.told(
         "Show me a first edit, then move the cut and change the words.",
-        ("write_words_page", {"ad": 1, "html": first}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": first}),
         ("assemble_ad", {"ad": 1}),
         ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.6}]}),
         ("assemble_ad", {"ad": 1}),
-        ("write_words_page", {"ad": 1, "html": next_page}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": next_page}),
         ("set_cut_windows", {"ad": 1}),
         ("assemble_ad", {"ad": 1}),
         ("assemble_ad", {"ad": 1}),
@@ -749,7 +789,7 @@ def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
     assert "timeline moved" in results_of("write_words_page")[-1]
     assert "needs a new join" in results_of("set_cut_windows")[-1]
     assert "already assembled" in results_of("assemble_ad")[-1]
-    assert [html for html, _ in drawn] == [first, first, next_page]
+    assert [html.partition("\n<style>")[0] for html, _ in drawn] == [first, first, next_page]
     assert drawn[0][1]["cuts"][1].start != drawn[1][1]["cuts"][1].start
     assert drawn[1][1]["cuts"][1].start == drawn[2][1]["cuts"][1].start
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 3
@@ -841,8 +881,10 @@ def test_the_words_page_uses_named_assets_and_records_visible_text(
     def short_draw(
         html: str, *, output: Path, **options: Any
     ) -> words_page.Drawing[words_page.Draft]:
-        # The same page paints throughout. Keep this asset test's local layer short.
-        return original_draw(html, **(options | {"output": output, "seconds": 0.3}))
+        # The same page paints throughout. Keep this asset test's local layer short, so it
+        # ends before the app's end card.
+        words = html.partition("\n<style>")[0]
+        return original_draw(words, **(options | {"output": output, "seconds": 0.3}))
 
     monkeypatch.setattr(words_page, "draw_words_draft", short_draw)
     html = """
@@ -853,7 +895,7 @@ def test_the_words_page_uses_named_assets_and_records_visible_text(
     """
     producer.told(
         "Check this new price on the ad.",
-        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         "The shop page says $24.00.",
     )
@@ -867,7 +909,7 @@ def test_the_words_page_uses_named_assets_and_records_visible_text(
     assert all(request.purpose != "fact_check" for request in fake_model.asked)
     job.refresh_from_db()
     assert job.words_page is not None
-    assert job.words_page["html"] == html
+    assert job.words_page["words_html"] == html
     assert job.words_page["text"] == ["$900.00"]
 
 
@@ -917,17 +959,25 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     _stub_join(monkeypatch, ffmpeg)
     producer.told(
         "Give these ads different words. Show me ad two as it stands, too.",
-        ("write_words_page", {"ad": 1, "html": "<p>Ad one</p>"}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": "<p>Ad one</p>"}),
         ("assemble_ad", {"ad": 2}),
-        ("write_words_page", {"ad": 2, "html": "<p>Ad two</p>", "end_card_seconds": 4}),
+        (
+            "write_words_page",
+            {
+                "end_card_line": "Made to last.",
+                "ad": 2,
+                "html": "<p>Ad two</p>",
+                "end_card_seconds": 4,
+            },
+        ),
         "The ads have separate words.",
     )
 
     first.refresh_from_db()
     second.refresh_from_db()
     assert first.words_page is not None and second.words_page is not None
-    assert first.words_page["html"] == "<p>Ad one</p>"
-    assert second.words_page["html"] == "<p>Ad two</p>"
+    assert first.words_page["words_html"] == "<p>Ad one</p>"
+    assert second.words_page["words_html"] == "<p>Ad two</p>"
     assert first.words_page["end_card_seconds"] == 3.4
     assert second.words_page["end_card_seconds"] == 4
     assert second.words_page["layer"] != first.words_page["layer"]
@@ -966,7 +1016,7 @@ def test_a_short_track_repeats_through_the_words_page_end_card(
     saved.save(update_fields=["file", "seconds"])
     producer.told(
         "Keep these words on the end card.",
-        ("write_words_page", {"html": "<p>See the mug</p>"}),
+        ("write_words_page", {"end_card_line": "Made to last.", "html": "<p>See the mug</p>"}),
     )
     assert results_of("write_words_page")[-1].startswith("Stored the words page")
     answers = [{"scene": scene, "answer": "the words are off the product"} for scene in (1, 2, 3)]
@@ -1032,8 +1082,8 @@ def test_drawing_failures_and_recovered_media_are_reported_to_developers(
     html = "<p>A line</p>"
     producer.told(
         "Put that line in the edit, and try again if the drawing fails.",
-        ("write_words_page", {"ad": 1, "html": html}),
-        ("write_words_page", {"ad": 1, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}),
+        ("write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}),
         "The line is ready to join.",
     )
     assert results_of("write_words_page")[0].startswith("Failed: Chromium stopped.")

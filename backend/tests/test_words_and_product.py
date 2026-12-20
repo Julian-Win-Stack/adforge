@@ -70,7 +70,7 @@ def ready(
 
 
 def _page(html: str = "<p>A line</p>") -> tuple[str, dict[str, Any]]:
-    return "write_words_page", {"ad": 1, "html": html}
+    return "write_words_page", {"end_card_line": "Made to last.", "ad": 1, "html": html}
 
 
 def _join(*answers: tuple[int, str], **more: Any) -> tuple[str, dict[str, Any]]:
