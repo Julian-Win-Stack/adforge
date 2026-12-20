@@ -130,11 +130,14 @@ def _label(scene: Scene, source: SelectedPhoto) -> Side:
 
 
 def _customer_source(scene: Scene, source: SelectedPhoto) -> bool:
+    if source.customer_photo:
+        return True
     # Older draw receipts have the original file and number but no explicit source flag.
+    number = source.library_number
     return (
-        source.customer_photo
-        or scene.job.product.library.filter(
-            number=source.library_number,
+        number is not None
+        and scene.job.product.library.filter(
+            number=number,
             file=source.original_file or source.file,
             source__came_from=CUSTOMER_PHOTO_SOURCE,
         ).exists()
