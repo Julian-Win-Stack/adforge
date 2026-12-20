@@ -26,7 +26,13 @@ const STARTING: Status[] = [
 ];
 
 /** A server with two chats, `cuff` (open) and `hoops`, for a staff or owner account. */
-function serve({ staff = true, cuff = [] as number[], hoops = [2] as number[], failPuts = false }) {
+function serve({
+  staff = true,
+  cuff = [] as number[],
+  hoops = [2] as number[],
+  failPuts = false,
+  folder = [] as number[],
+}) {
   const statuses = STARTING.map((one) => ({ ...one }));
   const calls: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -36,7 +42,20 @@ function serve({ staff = true, cuff = [] as number[], hoops = [2] as number[], f
     if (url === "/api/auth/me/") {
       return Response.json({ email: "julian@adforge.test", is_staff: staff, ad_limit: null });
     }
-    if (url === "/api/folders/") return Response.json([]);
+    if (url === "/api/folders/") {
+      return Response.json([
+        {
+          id: "f1",
+          name: "Round 1",
+          created_at: NOW,
+          ...(staff ? { staff_statuses: folder } : {}),
+        },
+      ]);
+    }
+    if (url === "/api/folders/f1/staff-statuses/") {
+      if (failPuts) return new Response("", { status: 502 });
+      return Response.json({ statuses: body.statuses });
+    }
     if (url === "/api/sessions/") {
       const row = (id: string, name: string, picked: number[]) => ({
         id,
@@ -297,4 +316,83 @@ test("a rename the server refuses goes back to the saved name and isn't sent aga
   expect(calls).toEqual([
     { method: "PATCH", url: "/api/staff-statuses/2/", body: { name: "Fixing" } },
   ]);
+});
+
+function folderChips() {
+  const toggle = screen.getByRole("button", { name: /^Round 1,/ });
+  return [...toggle.querySelectorAll<HTMLElement>(".session-fix-status")].map(
+    (one) => one.textContent,
+  );
+}
+
+async function folderStatusMenu() {
+  await screen.findByRole("button", { name: /^Round 1,/ });
+  await userEvent.click(screen.getByRole("button", { name: "Folder options" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Status" }));
+  return screen.getByRole("menu");
+}
+
+test("staff tick several statuses on a folder and its row shows them", async () => {
+  const calls = serve({ folder: [2] });
+  render(<App />);
+
+  await waitFor(() => expect(folderChips()).toEqual(["Fixed"]));
+  const menu = await folderStatusMenu();
+  await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Already sent" }));
+  await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Fixing" }));
+
+  expect(folderChips()).toEqual(["Fixing", "Fixed", "Already sent"]);
+  await waitFor(() =>
+    expect(calls).toEqual([
+      { method: "PUT", url: "/api/folders/f1/staff-statuses/", body: { statuses: [2, 4] } },
+      { method: "PUT", url: "/api/folders/f1/staff-statuses/", body: { statuses: [1, 2, 4] } },
+    ]),
+  );
+});
+
+test("No status clears a folder's statuses", async () => {
+  const calls = serve({ folder: [1, 3] });
+  render(<App />);
+
+  await waitFor(() => expect(folderChips()).toEqual(["Fixing", "Ready to send"]));
+  await userEvent.click(
+    within(await folderStatusMenu()).getByRole("menuitem", { name: "No status" }),
+  );
+
+  expect(folderChips()).toEqual([]);
+  await waitFor(() => expect(calls.map((call) => call.body)).toEqual([{ statuses: [] }]));
+});
+
+test("a folder status that doesn't save goes back and says so", async () => {
+  serve({ folder: [1], failPuts: true });
+  render(<App />);
+
+  await waitFor(() => expect(folderChips()).toEqual(["Fixing"]));
+  await userEvent.click(
+    within(await folderStatusMenu()).getByRole("menuitemcheckbox", { name: "Fixed" }),
+  );
+
+  expect(await screen.findByText("Couldn't save the folder's status. Try again.")).toBeTruthy();
+  expect(folderChips()).toEqual(["Fixing"]);
+});
+
+test("removing a status takes it off the folders that had it", async () => {
+  serve({ folder: [1, 2] });
+  render(<App />);
+
+  await waitFor(() => expect(folderChips()).toEqual(["Fixing", "Fixed"]));
+  const box = await editor();
+  vi.stubGlobal("confirm", () => true);
+  await userEvent.click(within(box).getByRole("button", { name: "Remove Fixed" }));
+
+  await waitFor(() => expect(folderChips()).toEqual(["Fixing"]));
+});
+
+test("a shop owner's folder menu has no Status", async () => {
+  serve({ staff: false });
+  render(<App />);
+
+  await screen.findByRole("button", { name: /^Round 1,/ });
+  await userEvent.click(screen.getByRole("button", { name: "Folder options" }));
+  expect(screen.queryByRole("menuitem", { name: "Status" })).toBeNull();
 });

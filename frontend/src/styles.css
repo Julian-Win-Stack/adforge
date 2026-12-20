@@ -631,6 +631,16 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
+/* Staff's statuses on a folder: the same chips as a chat's row, in the toggle's own gaps. */
+.folder-toggle .session-fix-status {
+  margin-inline-start: 0;
+  white-space: nowrap;
+}
+
+.folder-toggle:has(.session-fix-status) .folder-name {
+  min-width: 56px;
+}
+
 .folder-count {
   color: var(--text-3);
   font-size: var(--font-size-12);

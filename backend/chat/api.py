@@ -692,6 +692,14 @@ class FolderSerializer(serializers.ModelSerializer[Folder]):
             raise serializers.ValidationError(_name_taken(clash.name))
         return name
 
+    def to_representation(self, instance: Folder) -> dict[str, Any]:
+        shown = super().to_representation(instance)
+        # Staff's statuses on the folder, by StaffStatus id in the menu's order: never sent to
+        # an account that is not staff.
+        if signed_in(self.context["request"]).is_staff:
+            shown["staff_statuses"] = [one.pk for one in instance.staff_statuses.all()]
+        return shown
+
 
 def _name_taken(name: str) -> str:
     return f"There's already a folder called {name}."
@@ -718,7 +726,8 @@ def folders(request: Request) -> Response:
         if (refused := _save_folder(making, owner=signed_in(request))) is not None:
             return refused
         return Response(making.data, status=status.HTTP_201_CREATED)
-    return Response(FolderSerializer(folders_of(signed_in(request)), many=True).data)
+    listed = folders_of(signed_in(request)).prefetch_related("staff_statuses")
+    return Response(FolderSerializer(listed, many=True, context={"request": request}).data)
 
 
 @api_view(["PATCH", "DELETE"])
