@@ -263,7 +263,10 @@ def test_same_photo_and_words_reuse_the_count_and_discount_enlargement(
     monkeypatch: pytest.MonkeyPatch, fake_model: FakeModel
 ) -> None:
     scene = Scene.objects.get(number=1)
-    file = LibraryItem.objects.get(number=1).file
+    data = BytesIO()
+    Image.new("RGBA", (400, 300), (130, 70, 180, 0)).save(data, format="PNG")
+    file = file_store.save("transparent-source.png", data.getvalue())
+    LibraryItem.objects.filter(number=1).update(file=file)
     source = SelectedPhoto(library_number=1, file=file, line=ONE_PHOTO_LINE)
     fake_model.respond(shot_photo.COUNT_PURPOSE, _box(right=0.625))
     monkeypatch.setattr(
@@ -285,6 +288,9 @@ def test_same_photo_and_words_reuse_the_count_and_discount_enlargement(
     assert redo.pixels == 200
     assert len(handoffs(shot_photo.COUNT_PURPOSE)) == 1
     assert first == again
+    with Image.open(BytesIO(file_store.read(first))) as cut:
+        assert cut.mode == "RGBA"
+        assert cut.getpixel((0, 0))[-1] == 0
 
 
 def test_switching_off_source_preparation_keeps_the_whole_named_photo(

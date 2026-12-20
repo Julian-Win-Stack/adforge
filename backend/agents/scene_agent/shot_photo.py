@@ -350,7 +350,8 @@ def _ask[Answer: BaseModel](
 
 def _read_photo(file: str) -> PILImage.Image:
     with PILImage.open(io.BytesIO(file_store.read(file))) as opened:
-        return ImageOps.exif_transpose(opened).convert("RGB")
+        upright = ImageOps.exif_transpose(opened)
+        return upright.convert("RGBA" if upright.has_transparency_data else "RGB")
 
 
 def _edges(box: product_look.Box, size: tuple[int, int], margin: float) -> Edges:
