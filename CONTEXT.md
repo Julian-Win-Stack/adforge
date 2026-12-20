@@ -306,7 +306,7 @@ A wider starting picture made by laying the whole real photo on a grey canvas an
 One picture-model edit of a real picture kept as the shot after failing its on-screen check. It keeps the product, people and framing in the request and sends clear product photos as references. The original fitted picture remains on the record.
 
 **Starting picture**:
-The first frame a scene's clip is made from. It can be a new drawing, a fitted shop photo or a picture already made in the chat.
+The first frame a scene's clip is made from. It can be a new drawing, a fitted shop photo or a picture already made in the chat. The owner's chat shows it only once it is filmed, unless the Producer posts it earlier with `show_pictures`.
 _Avoid_: Start frame, keyframe, thumbnail
 
 **Before-picture**:

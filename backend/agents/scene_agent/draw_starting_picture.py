@@ -11,10 +11,8 @@ from agents import hard_list
 from agents.loop import Refused, ToolResult
 from agents.models import ToolCall
 from agents.scene_prompts import PRODUCT_DESIGN_LINE, PictureEdit, edit_prompt
-from chat import picture_progress
 from chat.models import Message
-from gateway.catalog import DRAW_SIZE
-from gateway.gateway import EDIT_SIZE, draw_picture, edit_picture
+from gateway.gateway import draw_picture, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -381,9 +379,6 @@ def draw_starting_picture(
                     # The provider returns the picture synchronously. With no saved receipt,
                     # submitting the same request after a crash could bill it twice.
                     raise DrawRequestInterrupted
-                if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
-                    size = EDIT_SIZE if keys else DRAW_SIZE
-                    picture_progress.start(call, size, step=step)
                 if not keys:
                     key = draw_picture(job=scene.job, purpose=DRAW_PURPOSE, prompt=prompt)
                 else:

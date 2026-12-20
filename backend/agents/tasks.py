@@ -748,7 +748,8 @@ STEP_WORK: dict[str, StepWork] = {
     SceneStep.Kind.DRAW_SCENE_PICTURE: StepWork(
         make=one_agent_pictures.starting_picture_work,
         finished=one_agent_scenes.finished,
-        shown=one_agent_scenes.shown,
+        # Never posted when drawn: filming posts the picture it films (#1970).
+        shown=lambda _step, _picture: [],
         pictures=one_agent_scenes.pictures,
     ),
     SceneStep.Kind.END_SCENE_PICTURE: StepWork(
@@ -1041,11 +1042,10 @@ def _finish(
         # A picture it just posted says its chat picture number (#1424). One held finishes
         # unposted: resume's answer says its number once it is posted.
         step.pictures = messages.with_chat_picture_numbers(session, step.pictures)
-        if not silent and posted is None and (unseen := show_pictures.name_of(made)):
-            # The owner can't see it: the Producer posts it if it wants them to (#1761).
-            step.result = with_picture_answer_detail(
-                step.result, show_pictures.not_in_chat(unseen), separator=" "
-            )
+        if not silent and posted is None and (unseen := show_pictures.unposted(made)):
+            # The owner can't see it yet: the Producer posts it if it wants them to (#1761),
+            # and filming posts a starting picture (#1970).
+            step.result = with_picture_answer_detail(step.result, unseen, separator=" ")
         if held:
             step.result = f"{FINISHED_ON_HOLD} {step.result}"
             # Looked at when the producer resumes the work (show_held_results).
@@ -1081,7 +1081,7 @@ class HeldResults(NamedTuple):
 
     shown: list[str]
     kept: list[str]
-    # A new picture the chat didn't post, each as `show_pictures.not_in_chat` says it (#1761).
+    # A new picture the chat didn't post, each as `show_pictures.unposted` says it (#1761).
     not_in_chat: list[str]
 
 
@@ -1121,8 +1121,8 @@ def show_held_results(session: Session) -> HeldResults:
             # Its result was saved before it was posted, and may have been given already, so
             # its number is said here (#1424).
             numbers = messages.chat_picture_numbers(posted) if posted is not None else {}
-            if posted is None and (unseen := show_pictures.name_of(made)):
-                looked.not_in_chat.append(show_pictures.not_in_chat(unseen))
+            if posted is None and (unseen := show_pictures.unposted(made)):
+                looked.not_in_chat.append(unseen)
             else:
                 looked.shown.append(name + messages.as_chat_pictures(list(numbers.values())))
             if posted is None:

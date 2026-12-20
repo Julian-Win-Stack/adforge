@@ -21,7 +21,7 @@ from agents.one_agent_pictures import UseShopPhoto
 from agents.scene_agent import draw_starting_picture, new_place_photo
 from agents.scene_agent.close_frame import NO_CLOSE_FRAME_PUSH_IN
 from agents.scene_prompts import PUSH_IN
-from chat.models import PictureProgress
+from chat.models import Attachment, PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Shown, ToolUse
@@ -185,9 +185,9 @@ def test_a_plain_frame_starts_the_scene_with_its_real_product_in_the_written_pla
     made = starting_picture()
     assert start.key == made.file
     assert opened(made.file).shape == (FRAME_HEIGHT, FRAME_WIDTH, 3)
-    progress = PictureProgress.objects.get(tool_call__tool="use_shop_photo")
-    assert progress.landing is not None
-    assert progress.landing.attachments.filter(file=made.file).exists()
+    # Shown in the chat only when filmed (#1970): no progress frame while it is drawn.
+    assert not PictureProgress.objects.exists()
+    assert not Attachment.objects.filter(file=made.file).exists()
     assert made.sent is not None
     form = made.sent["form"]
     assert form["real_photo"] == 2

@@ -9,7 +9,6 @@ from django.db.models import Q
 from django.utils import timezone
 from pydantic import Field
 
-from chat import messages
 from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
@@ -520,15 +519,10 @@ class UseShopPhoto(AdTool, PhotoFit):
             step.status = SceneStep.Status.FINISHED
             step.finished_at = timezone.now()
             step.save(update_fields=["status", "finished_at"])
-            shown = one_agent_scenes.shown(step, made)
-            messages.add(
-                call.session,
-                role=Message.Role.AGENT,
-                carrying=shown,
-                step=step_signals.signal(step, Message.StepState.MADE),
-            )
+            # Posted only when filmed (#1970); the scene's card is told it is made.
+            step_signals.say_made(step)
             picture = result(made)
-            unseen = "" if shown else " " + show_pictures.not_in_chat(show_pictures.name_of(made))
+            unseen = " " + show_pictures.unposted(made)
             answer = ToolResult(
                 one_agent_scenes.with_before_film_fact(scene, picture.text + suffix + unseen),
                 picture.pictures,

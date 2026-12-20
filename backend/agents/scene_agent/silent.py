@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 from adforge import file_store
 from agents.loop import Refused
 from agents.models import ToolCall
-from chat import picture_progress
 from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.types import BlockedBySafetyFilter, FaceSwapFailed
@@ -37,7 +36,6 @@ from jobs import (
     step_lines,
     tiny_product,
 )
-from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.tiny_product import VIDEO_FACT
@@ -333,7 +331,6 @@ class PhotoFit(BaseModel):
                     )
             drawn = recover_picture(step, "extend_real_photo")
             try:
-                visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
                 fitted = real_photo.fit(
                     scene.job,
                     photo,
@@ -345,13 +342,6 @@ class PhotoFit(BaseModel):
                     continues_below=below,
                     before_extension=partial(mark_picture_request, step),
                     checkpoint_key=f"real-photo-step-{step.pk}.png",
-                    on_drawing=(
-                        lambda: picture_progress.start(
-                            call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=step
-                        )
-                    )
-                    if visible
-                    else None,
                 )
             except real_photo.PhotoNotFitted as error:
                 reason = f"Library item {number} can't start the scene because {error}."
@@ -651,7 +641,6 @@ class PhotoFit(BaseModel):
         except draw_around.PictureUnavailable as error:
             raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
         box = draw_around.laid_box(size, width, self.photo_middle)
-        visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
         with step_lines.showing(
             job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
         ):
@@ -666,11 +655,6 @@ class PhotoFit(BaseModel):
                     details=details,
                     drawn_before=drawn_before,
                     before_drawing=partial(mark_picture_request, step),
-                    on_drawing=partial(
-                        picture_progress.start, call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=step
-                    )
-                    if visible
-                    else None,
                 )
             except BlockedBySafetyFilter as error:
                 notices.post_refused_by_the_filter(

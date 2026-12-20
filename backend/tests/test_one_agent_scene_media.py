@@ -17,11 +17,11 @@ from agents.scene_prompts import (
     PUSH_IN,
     REFERENCE_END,
 )
-from chat.models import PictureProgress
+from chat.models import Attachment, PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
-from jobs import library, notices, photo_quality
+from jobs import library, notices, photo_quality, work
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 from jobs.picture_rules import BEFORE_FILM_FACT
 
@@ -78,11 +78,10 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     [start] = finished.pictures
     assert finished.text.endswith(BEFORE_FILM_FACT)
     assert len(handoffs("extend_real_photo")) == 1
-    progress = PictureProgress.objects.get(tool_call__tool="use_shop_photo")
     fitted = ProducedItem.objects.get(file=start.key)
-    assert progress.scene_step_id == fitted.step_id
-    assert progress.landing is not None
-    assert progress.landing.attachments.filter(file=start.key).exists()
+    # Shown in the chat only when filmed (#1970): no progress frame while it is drawn.
+    assert not PictureProgress.objects.exists()
+    assert not Attachment.objects.filter(file=start.key).exists()
 
     producer.told(
         "Show how close we could get.",
@@ -96,7 +95,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
         if isinstance(each, ToolUse) and each.tool == "show_close_frame"
     ]
     assert recent_results(fake_model)[-1].pictures == [start]
-    assert f"Whole starting picture {fitted.pk} (chat picture 1) {SHOWN_EARLIER}" in preview.result
+    assert f"Whole starting picture {fitted.pk} {SHOWN_EARLIER}" in preview.result
     [close] = preview.pictures
     assert close.key != start.key
     assert "1200 real pixels" in preview.result and "768 pixels wide" in preview.result
@@ -120,6 +119,10 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     refused, started = results_of("film")[:2]
     assert refused.startswith("Refused:") and "light or background" in refused
     assert started.startswith("Started filming")
+    # Filming posts the picture it films, once, labelled with its scene (#1970).
+    assert f"Starting picture {fitted.pk} is now in the chat (chat picture 1)." in started
+    [posted] = Attachment.objects.filter(file=start.key)
+    assert (posted.scene, posted.version) == (1, work.version_label(fitted))
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)

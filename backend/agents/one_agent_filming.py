@@ -67,6 +67,7 @@ from . import (
     product_shot_request,
     reusable_media,
     scene_agent,
+    show_pictures,
     step_signals,
 )
 from .loop import Refused, ToolResult
@@ -420,7 +421,7 @@ class FilmScene(AdTool):
 
     def run(self, call: ToolCall) -> str:
         if settings.STOP_BEFORE_FILMING:
-            return STOPPED_BEFORE_FILMING
+            return self._stopped_before_filming(call)
         try:
             return self._film(call)
         except TinyFilmBlocked as blocked:
@@ -443,9 +444,23 @@ class FilmScene(AdTool):
             )
             raise
 
+    def _stopped_before_filming(self, call: ToolCall) -> str:
+        """A pictures-only test: nothing is filmed, but the starting picture the call names is
+        posted as filming would post it, so the chat shows what would be filmed (#1970)."""
+        with transaction.atomic():
+            scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
+            try:
+                picture = None if self.examples else self.starting_picture(scene)
+            except Refused:
+                picture = None
+            if picture is not None:
+                show_pictures.post_filmed(call.session, scene, picture)
+        return STOPPED_BEFORE_FILMING
+
     def _film(self, call: ToolCall) -> str:
         quote_left_out = False
         page_video_left_out = False
+        posted = ""
         changes: list[str] = []
         with transaction.atomic():
             step = call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).first()
@@ -536,6 +551,8 @@ class FilmScene(AdTool):
                         reusable_media.check_picture_presenter(scene, source)
                         picture = reusable_media.use_picture(call, scene, source)
                     self._note_a_move_past_a_cut_edge(call, scene, source or picture, end)
+                    # The chat shows a starting picture only once it is filmed (#1970).
+                    posted = show_pictures.post_filmed(call.session, scene, picture)
                 step = one_agent_scenes.start_making_step(
                     call,
                     scene,
@@ -565,6 +582,8 @@ class FilmScene(AdTool):
                 answer += " " + ". ".join(changes) + "."
             if quote_left_out:
                 answer += f" {product_shot_request.LEFT_OUT}"
+            if posted:
+                answer += f" {posted}"
             if step.made_from is not None:
                 answer += (
                     f" Reusing starting picture {step.made_from_id} as starting picture "

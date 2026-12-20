@@ -158,7 +158,7 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     assert kept(look_check.KEPT, scene=2, picture=new.pk) in answer
     assert look_check.OUT_OF_DATE in answer
     # Kept, not posted: the Producer is told the owner can't see it yet (#1761).
-    assert show_pictures.not_in_chat(f"Starting picture {new.pk}") in answer
+    assert show_pictures.shows_when_filmed(f"Starting picture {new.pk}") in answer
     assert answer.endswith(f"\n{NO_WHY}\n\n{PEOPLE_FILM_FACT}")
     shown = [each["key"] for each in answer_call().pictures]
     assert shown == [record["patch"], record["tries"][record["kept_try"]], new.file]
