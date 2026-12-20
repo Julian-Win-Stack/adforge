@@ -13,10 +13,11 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from accounts.auth import signed_in
 from chat.models import Session, SharedVideo
 
-from . import fix_pointer, post_question, recording, timeline
-from .models import FixPointerEnd, PostAnswer
+from . import fix_pointer, post_question, recording, staff_looks, timeline
+from .models import FixPointerEnd, PostAnswer, Row
 
 
 def _user_agent(request: Request) -> str:
@@ -36,9 +37,10 @@ class Seen(APIView):
 
 
 class SharedSeen(APIView):
-    """POST /api/shared/<token>/seen/: plays and downloads on a shared video's page, with
-    no sign-in and no CSRF, as the page's other call (chat/sharing.py:shared). A stopped or
-    unknown link is not found. Nothing is kept when the browser is signed in as staff."""
+    """POST /api/shared/<token>/seen/: plays, downloads, presses of the play button and
+    failed loads on a shared video's page, with no sign-in and no CSRF, as the page's other
+    call (chat/sharing.py:shared). A stopped or unknown link is not found. Nothing is kept
+    when the look is staff's own (activity/staff_looks.py)."""
 
     authentication_classes: list[type] = []
     permission_classes = [permissions.AllowAny]
@@ -52,8 +54,9 @@ class SharedSeen(APIView):
             stopped_at__isnull=True,
             attachment__message__session__deleted_at__isnull=True,
         )
-        if not recording.viewer_is_staff(request._request):
-            recording.shared_report(link, request.data)
+        said = request.data if isinstance(request.data, dict) else {}
+        if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
+            recording.shared_report(link, request.data, _user_agent(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -92,6 +95,21 @@ class Links(APIView):
 
     def get(self, request: Request) -> Response:
         return Response(timeline.links(settings.PUBLIC_APP_URL or request.build_absolute_uri("/")))
+
+
+class Mine(APIView):
+    """POST /api/activity/rows/<id>/mine/ {"mine": true|false}: This was me, or Undo, on one
+    shared link's row (spec #1971, activity/staff_looks.py:hide). Staff only."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, row_id: int) -> Response:
+        row = get_object_or_404(Row, pk=row_id, kind__in=timeline.SHARED_KINDS)
+        mine = request.data.get("mine") if isinstance(request.data, dict) else None
+        if not isinstance(mine, bool):
+            raise ValidationError({"mine": "Give true or false."})
+        staff_looks.hide(row, signed_in(request), mine)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class PostQuestion(APIView):

@@ -35,6 +35,7 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 from werkzeug import Request, Response
 
+from activity import staff_looks
 from adforge import celery_app, file_store
 from agents import producer_page, tasks
 from agents.models import ToolCall
@@ -606,6 +607,9 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.fixture(autouse=True)
 def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.MEDIA_ROOT = tmp_path / "media"
+    # Each test's staff addresses start unwritten (activity/staff_looks.py keeps, per
+    # process, when it last wrote each one).
+    staff_looks._written.clear()
     settings.RETRY_DELAYS_SECONDS = [0, 0]
     # A developer's own Bedrock key would send every Claude test to Bedrock.
     settings.CLAUDE_BEDROCK_API_KEY = ""

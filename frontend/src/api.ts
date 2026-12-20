@@ -990,8 +990,9 @@ export async function stopSharing(
 
 /** Where a shared link's video is, or null when the link was stopped or never was. Asked
  * with no sign-in: the watch page is for anyone holding the link. */
-export async function openSharedLink(code: string): Promise<string | null> {
-  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/`);
+export async function openSharedLink(code: string, viewer?: string): Promise<string | null> {
+  const asked = viewer ? `?viewer=${encodeURIComponent(viewer)}` : "";
+  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/${asked}`);
   if (response.status === 404) return null;
   return (await readJson<{ video: string }>(response)).video;
 }

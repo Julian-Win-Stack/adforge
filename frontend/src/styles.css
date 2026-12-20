@@ -7484,6 +7484,17 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
+/* A shared link's row staff marked This was me: kept, greyed, counted nowhere. */
+.activity-mine {
+  color: var(--text-3);
+  opacity: 0.6;
+}
+
+.activity-mine-button {
+  margin-left: 4px;
+  font-size: var(--font-size-13);
+}
+
 .activity-error {
   margin: 8px 0 0;
   color: var(--warn);

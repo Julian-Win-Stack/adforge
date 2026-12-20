@@ -639,3 +639,45 @@ test("a shop the server says to record is recorded from the app's first load", a
 
   expect(asked).toContain("/api/seen/");
 });
+
+test("a shared video's page sends its viewer id, one press of play per video and a failed load", async () => {
+  window.localStorage.setItem("adforge.watcher", "viewer-1");
+  const sent = serve();
+  render(
+    <main data-area="Shared video page">
+      <div className="play-through-frame">
+        <video aria-label="Shared video" src="/shared/code-1/video.mp4" />
+        <button type="button" aria-label="Play video">
+          Play
+        </button>
+      </div>
+    </main>,
+  );
+  stop = startSharedRecording("code-1");
+
+  const play = screen.getByRole("button", { name: "Play video" });
+  fireEvent.click(play);
+  fireEvent.click(play);
+  const video = screen.getByLabelText("Shared video");
+  fireEvent.error(video);
+  fireEvent.error(video);
+  await flush();
+
+  expect(sent.map((call) => call.body)).toEqual([expect.objectContaining({ viewer: "viewer-1" })]);
+  expect(rows(sent)).toEqual([
+    expect.objectContaining({ kind: "pressed", video: "/shared/code-1/video.mp4" }),
+    expect.objectContaining({ kind: "video_failed", video: "/shared/code-1/video.mp4" }),
+  ]);
+});
+
+test("where the browser refuses storage, the viewer id lasts the page load", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("refused");
+  });
+  const { viewerId } = await import("./pageSeen");
+
+  const first = viewerId();
+  expect(first).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+  expect(viewerId()).toBe(first);
+  vi.restoreAllMocks();
+});

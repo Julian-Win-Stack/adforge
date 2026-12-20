@@ -45,6 +45,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "activity.staff_looks.RememberStaffAddresses",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -325,6 +326,11 @@ CELERY_BEAT_SCHEDULE = {
     # The stuck alerts (spec #1830): the agent stopped, no answer, ads late, and the rest.
     "mail-staff-when-shops-get-stuck": {
         "task": "activity.tasks.mail_staff_when_shops_get_stuck",
+        "schedule": 60.0,
+    },
+    # Watch emails about shared video links (spec #1971).
+    "mail-staff-when-shared-videos-are-watched": {
+        "task": "activity.tasks.mail_staff_when_shared_videos_are_watched",
         "schedule": 60.0,
     },
     # Within about a minute of the picked ads' last finished video (spec #1787).

@@ -56,8 +56,11 @@ const TYPED = new Set([
 /** One recording: the app's (with visits and clicks), or a shared video page's. */
 type Recording = {
   address: string;
-  /** The app's recording pings and sends visits; a shared page sends only plays and downloads. */
+  /** The app's recording pings and sends visits; a shared page sends only plays, downloads,
+   * presses of the round play button and videos that failed to load. */
   app: boolean;
+  /** A shared page's viewer id, sent with every call (spec #1971). */
+  viewer?: string;
   page: string;
   queue: Queued[];
   timer: ReturnType<typeof setTimeout> | null;
@@ -97,6 +100,26 @@ function pageId(): string {
     return crypto.randomUUID();
   } catch {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+/** Where the watch page keeps its viewer id: no privacy-blocker words in the name. */
+const VIEWER_KEY = "adforge.watcher";
+let viewerThisLoad: string | null = null;
+
+/** The random id of this browser on shared video pages (spec #1971): made once, kept in
+ * localStorage and reused on every shared link of this site, so staff can tell one person from
+ * another. Where storage is refused, one id for this page load. */
+export function viewerId(): string {
+  try {
+    const kept = window.localStorage.getItem(VIEWER_KEY);
+    if (kept && /^[A-Za-z0-9-]{1,64}$/.test(kept)) return kept;
+    const made = pageId();
+    window.localStorage.setItem(VIEWER_KEY, made);
+    return made;
+  } catch {
+    viewerThisLoad ??= pageId();
+    return viewerThisLoad;
   }
 }
 
@@ -154,6 +177,7 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
     rows: taken.map(({ row, at }) => ({ ...row, ago_ms: Math.max(0, sentAt - at) })),
   };
   if (replay !== null) body.replay = replay;
+  if (now.viewer) body.viewer = now.viewer;
   const token = csrfToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token !== null) headers["X-CSRFToken"] = token;
@@ -505,16 +529,30 @@ export function startRecording(): () => void {
   }
 }
 
-/** Starts recording plays and downloads on a shared video's page. Returns a way to stop. */
+/** Starts recording on a shared video's page: plays, downloads, presses of the round play
+ * button (once per video per page load) and a video that fails to load, each with the
+ * browser's viewer id. Returns a way to stop. */
 export function startSharedRecording(token: string): () => void {
   try {
     const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, false);
+    now.viewer = viewerId();
+    const pressed = new Set<string>();
+    listen(now, "error", onVideoError);
     listen(
       now,
       "click",
       swallow((event: MouseEvent) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
+        const button = target.closest('button[aria-label="Play video"]');
+        if (button) {
+          const video = button.closest(".play-through-frame")?.querySelector("video");
+          const address = video ? ownVideo(video) : null;
+          if (address === null || pressed.has(address)) return;
+          pressed.add(address);
+          queue({ kind: "pressed", video: address });
+          return;
+        }
         const link = target.closest("a[download]");
         if (!link) return;
         queue({
@@ -605,4 +643,5 @@ export function forgetForTests() {
   offersSeen.clear();
   stopsSeen.clear();
   videosFailed.clear();
+  viewerThisLoad = null;
 }

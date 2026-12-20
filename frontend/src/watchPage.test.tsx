@@ -9,6 +9,7 @@ let asked: string[] = [];
 
 beforeEach(() => {
   asked = [];
+  window.localStorage.clear();
 });
 
 afterEach(() => {
@@ -22,9 +23,9 @@ afterEach(() => {
 function open(code: string, status: number) {
   vi.stubGlobal("fetch", async (url: string) => {
     asked.push(url);
-    if (url === `/api/shared/${code}/` && status === 200)
-      return Response.json({ video: `/shared/${code}/video.mp4` });
-    return new Response(null, { status: url === `/api/shared/${code}/` ? status : 401 });
+    const link = url.split("?")[0] === `/api/shared/${code}/`;
+    if (link && status === 200) return Response.json({ video: `/shared/${code}/video.mp4` });
+    return new Response(null, { status: link ? status : 401 });
   });
   window.history.replaceState(null, "", `/watch/${code}`);
   render(<App />);
@@ -46,7 +47,7 @@ test("a shared link plays the video and offers Download, with no sign-in", async
   expect(document.title).toBe("Shared video");
 
   // Nothing else of the app: no question of who is signed in, no sign-in page, no chats.
-  expect(asked).toEqual(["/api/shared/code-1/"]);
+  expect(asked.map((url) => url.split("?")[0])).toEqual(["/api/shared/code-1/"]);
   expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
   expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
 });
@@ -67,5 +68,18 @@ test("when the server can't be reached the page says to reload", async () => {
   expect(
     await screen.findByText("Couldn't open the video. Reload the page to try again."),
   ).toBeTruthy();
-  expect(asked).toEqual(["/api/shared/code-1/"]);
+  expect(asked.map((url) => url.split("?")[0])).toEqual(["/api/shared/code-1/"]);
+});
+
+test("the page sends one viewer id, kept in the browser, with every shared link it opens", async () => {
+  open("code-1", 200);
+  await screen.findByLabelText("Shared video");
+  cleanup();
+  open("code-2", 200);
+  await screen.findByLabelText("Shared video");
+
+  const viewers = asked.map((url) => new URL(url, "http://x").searchParams.get("viewer"));
+  expect(viewers[0]).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+  expect(viewers).toEqual([viewers[0], viewers[0]]);
+  expect(window.localStorage.getItem("adforge.watcher")).toBe(viewers[0]);
 });

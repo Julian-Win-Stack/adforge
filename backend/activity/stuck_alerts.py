@@ -81,11 +81,7 @@ def told_top(ads: int) -> int:
     return ADS_READY_TOP.get(max(ads, 1), ADS_READY_TOP_MORE)
 
 
-def pacific(when: datetime) -> str:
-    """`when` in Pacific time, like "Dec 18, 12:19 AM PT"."""
-    local = when.astimezone(PACIFIC)
-    hour = local.strftime("%I").lstrip("0")
-    return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
+pacific = timeline.pacific
 
 
 def pacific_day(now: datetime) -> str:

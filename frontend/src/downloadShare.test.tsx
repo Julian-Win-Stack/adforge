@@ -115,7 +115,8 @@ async function chatWithAds(urls: string[], videos: ReturnType<typeof videoServer
 
 async function watchPage(videos: ReturnType<typeof videoServer>) {
   vi.stubGlobal("fetch", async (url: string) => {
-    if (url === "/api/shared/code-1/") return Response.json({ video: "/shared/code-1/v.mp4" });
+    if (url.split("?")[0] === "/api/shared/code-1/")
+      return Response.json({ video: "/shared/code-1/v.mp4" });
     if (url.startsWith("/shared/")) return videos.serve(url);
     return new Response(null, { status: 401 });
   });

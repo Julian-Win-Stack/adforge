@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { openSharedLink } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
-import { startSharedRecording } from "./pageSeen";
+import { startSharedRecording, viewerId } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
 import { useSavedVideo } from "./useSavedVideo";
@@ -26,13 +26,14 @@ export function WatchPage({ code }: { code: string }) {
   const [video, setVideo] = useState<string | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
 
-  // Plays and downloads of a shared link are recorded for the link's owner (spec #1766).
+  // Plays and downloads of a shared link are recorded for the link's owner (spec #1766), with
+  // this browser's viewer id (spec #1971).
   useEffect(() => startSharedRecording(code), [code]);
 
   useEffect(() => {
     document.title = "Shared video";
     let stale = false;
-    openSharedLink(code)
+    openSharedLink(code, viewerId())
       .then((found) => {
         if (!stale) setVideo(found);
       })

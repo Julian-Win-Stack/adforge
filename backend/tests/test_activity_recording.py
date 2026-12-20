@@ -463,3 +463,62 @@ def test_me_gives_screen_replay_only_to_a_shop_with_a_posthog_key(settings: Sett
     assert "replay" not in _account(staff)
     settings.ACTIVITY_RECORDING = False
     assert "replay" not in _account(shop)
+
+
+# --- People and plays that never started on shared links (spec #1971, ticket #1972) -------
+
+VIEWER = "4b0c6f0e-7d1a-4f0e-9a51-2f7c3e1d9a10"
+
+
+def test_one_browser_keeps_its_viewer_id_on_every_shared_link_and_another_its_own() -> None:
+    first, second = shared_video(), shared_video()
+    APIClient().get(f"/api/shared/{first.token}/", {"viewer": VIEWER})
+    APIClient().get(f"/api/shared/{second.token}/", {"viewer": VIEWER})
+    APIClient().get(f"/api/shared/{first.token}/", {"viewer": "lx3k2-9f8a7b"})
+
+    assert [(row.shared_video, row.viewer) for row in Row.objects.order_by("pk")] == [
+        (first, VIEWER),
+        (second, VIEWER),
+        (first, "lx3k2-9f8a7b"),
+    ]
+
+
+def test_a_bad_or_missing_viewer_id_is_kept_blank_and_the_row_still_recorded() -> None:
+    link = shared_video()
+    APIClient().get(f"/api/shared/{link.token}/", {"viewer": "<script>"})
+    APIClient().get(f"/api/shared/{link.token}/")
+    APIClient().post(
+        f"/api/shared/{link.token}/seen/",
+        {"page": PAGE, "viewer": "x" * 65, "rows": [played(4.0)]},
+        format="json",
+    )
+
+    assert sorted((row.kind, row.viewer) for row in Row.objects.all()) == [
+        ("shared_opened", ""),
+        ("shared_opened", ""),
+        ("shared_play", ""),
+    ]
+
+
+def test_every_row_from_the_watch_page_keeps_viewer_device_and_browser() -> None:
+    link = shared_video()
+    rows = [
+        played(4.0),
+        {"kind": "click", "ago_ms": 0, "name": "Download", "download": "/shared/x.mp4"},
+        {"kind": "pressed", "ago_ms": 0, "video": "/shared/x.mp4"},
+        {"kind": "video_failed", "ago_ms": 0, "video": "/shared/x.mp4", "error": 4},
+    ]
+
+    APIClient(HTTP_USER_AGENT=IPHONE).post(
+        f"/api/shared/{link.token}/seen/",
+        {"page": PAGE, "viewer": VIEWER, "rows": rows},
+        format="json",
+    )
+
+    kept = {row.kind: row for row in Row.objects.all()}
+    assert sorted(kept) == ["shared_download", "shared_failed", "shared_play", "shared_pressed"]
+    for row in kept.values():
+        assert (row.viewer, row.page, row.shared_video, row.user) == (VIEWER, PAGE, link, None)
+        assert (row.details["device"], row.details["browser"]) == ("phone", "Safari")
+    assert kept["shared_failed"].details["error"] == 4
+    assert kept["shared_play"].details["furthest"] == 4.0

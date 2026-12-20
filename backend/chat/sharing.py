@@ -16,7 +16,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from accounts.auth import signed_in
-from activity import recording
+from activity import recording, staff_looks
 from activity.models import Row
 from adforge import file_store
 
@@ -80,13 +80,17 @@ def _working(token: str) -> SharedVideo:
 @permission_classes([permissions.AllowAny])
 def shared(request: Request, token: str) -> Response:
     """What the watch page needs, with no sign-in: where the video is, and nothing else.
-    It is the page's one call, so it is also where an open of the link is recorded."""
+    It is the page's one call, so it is also where an open of the link is recorded, with
+    the viewer id the page sends as `?viewer=` (spec #1971). Staff's own looks are not
+    recorded (activity/staff_looks.py)."""
     link = _working(token)
-    if not recording.viewer_is_staff(request._request):
+    viewer = recording.viewer_id(request.query_params.get("viewer"))
+    if not staff_looks.is_staff_look(request._request, viewer):
         recording.record(
             Row.Kind.SHARED_OPENED,
             shared_video=link,
             user_agent=request.headers.get("User-Agent", ""),
+            viewer=viewer,
         )
     return Response({"video": video_address(token)})
 

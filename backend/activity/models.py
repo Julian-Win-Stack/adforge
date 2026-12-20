@@ -75,6 +75,11 @@ class Row(models.Model):
         # and the out-of-ads stop box came on the shop's screen.
         VIDEO_FAILED = "video_failed"
         OUT_OF_ADS_SHOWN = "out_of_ads_shown"
+        # Watch emails (spec #1971): a press of a shared video's round play button (it
+        # "never started" when its page load has no play), and a shared video that failed to
+        # load.
+        SHARED_PRESSED = "shared_pressed"
+        SHARED_FAILED = "shared_failed"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -113,12 +118,52 @@ class Row(models.Model):
     invite = models.ForeignKey(
         "accounts.Invite", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    viewer = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="On a shared link's row: the random id the viewer's browser keeps for every "
+        "shared link of this site, so one person is told apart from another. Blank before "
+        "spec #1971 or when the browser sent none.",
+    )
+    hidden_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When staff pressed This was me on this shared link's row (spec #1971): it "
+        "counts nowhere and is never emailed. Kept, never deleted.",
+    )
+    hidden_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
 
     class Meta:
         indexes = [models.Index(fields=["user", "at"])]
 
     def __str__(self) -> str:
         return f"{self.kind} {self.at:%Y-%m-%d %H:%M:%S}"
+
+
+class StaffAddress(models.Model):
+    """An internet address a signed-in staff account used (spec #1971): an IPv4 address as
+    is, an IPv6 one as its /64 network. A shared link's views from it are not recorded while
+    it was seen within 30 days (activity/staff_looks.py)."""
+
+    network = models.CharField(max_length=64, unique=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return self.network
+
+
+class StaffViewer(models.Model):
+    """A shared link viewer id that is staff's own (spec #1971): seen from a staff address,
+    or named by This was me. Its rows count nowhere, and later ones are not recorded."""
+
+    viewer = models.CharField(max_length=64, unique=True)
+    at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return self.viewer
 
 
 class Mailed(models.Model):
