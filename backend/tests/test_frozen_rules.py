@@ -474,3 +474,20 @@ def test_the_small_product_zoom_matches_the_agreed_text() -> None:
         "loose items or room around it.\n"
         "Everything else in picture 1 stays exactly as it is."
     )
+
+
+def test_the_person_measure_reads_worn_bands_and_boxes_only_the_product() -> None:
+    from jobs import body_measure
+
+    assert (
+        "0-1000 numbers.\n"
+        "Box the product itself, never its packaging or a printed picture of it.\n\n"
+        "Then say whether"
+    ) in body_measure.INSTRUCTIONS
+    assert (
+        "Give a short reason either way.\n"
+        "A ring or bangle worn on a finger or wrist counts as readable when its full width "
+        "across that finger or wrist is in view: that width is its longest side, and the part "
+        "of the band behind the finger does not matter; box only that visible width. If no\n"
+        'person wears or holds the product, say person "none".'
+    ) in body_measure.INSTRUCTIONS

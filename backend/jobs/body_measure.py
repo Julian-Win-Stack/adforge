@@ -33,7 +33,14 @@ logger = logging.getLogger(__name__)
 
 PURPOSE = "measure_person_in_picture"
 
-INSTRUCTIONS = """The picture shows the product named in the handoff, maybe on or with a person.
+BOX_PRODUCT_ITSELF = "Box the product itself, never its packaging or a printed picture of it."
+WORN_BAND_IS_READABLE = (
+    "A ring or bangle worn on a finger or wrist counts as readable when its full width across "
+    "that finger or wrist is in view: that width is its longest side, and the part of the band "
+    "behind the finger does not matter; box only that visible width."
+)
+
+INSTRUCTIONS = f"""The picture shows the product named in the handoff, maybe on or with a person.
 Measure the one person who wears or holds the product, as drawn, so the product's size can be
 compared with theirs. Every point is on that person only, never on anyone else in the picture.
 Give points as whole numbers from 0 to 1000: x across the picture's width (0 left edge, 1000
@@ -61,12 +68,14 @@ hidden, turned well away from the camera, or cut off by the picture's edge.
 Also say whether that person is an adult or a child, where the product is on them, and give a
 tight box around the product's main part (leaving out a chain, cord or strap), in the same
 0-1000 numbers.
+{BOX_PRODUCT_ITSELF}
 
 Then say whether the product's real longest side can be read off this picture: yes only when
 its whole main part is inside the picture with nothing hiding the ends of its longest side
 (a finger resting on it elsewhere is fine), its longest side lies roughly flat to the camera
 (not pointing toward or away from it), and it keeps its own shape (not a soft thing whose shape
-comes from the body or hands wearing or holding it). Give a short reason either way. If no
+comes from the body or hands wearing or holding it). Give a short reason either way.
+{WORN_BAND_IS_READABLE} If no
 person wears or holds the product, say person "none"."""
 
 
@@ -105,6 +114,8 @@ class Measured(BaseModel):
 
 class _Handoff(Handoff):
     product_name: str
+    # Change when the instructions change so an older answer is never replayed.
+    rules_version: int = 2
 
 
 # Ordinary sizes in centimetres, as the vision model marks them. Pupils 6.3 apart (the adult
@@ -141,7 +152,9 @@ MOST_DISAGREE = 1.35
 LEAST_PART_PX = 10.0
 
 # The most of the shop's photos measured for the product's size (`size_from_photos`).
-MOST_SIZE_PHOTOS = 4
+MOST_SIZE_PHOTOS = 8
+ENOUGH_SIZE_PHOTOS = 3
+_PERSON_ORDER = {"hands only": 0, "body": 1, "": 2}
 NO_PRODUCT = "no product found"
 
 NO_PERSON = "no person wears or holds the product"
@@ -260,13 +273,20 @@ def size_from_photos(
     job: Job, photos: Sequence[LibraryEntry]
 ) -> tuple[float, list[dict[str, object]]] | None:
     """The product's main part's longest side in millimetres, read from the shop's own photos
-    of it worn or held (spec #1640 part 11.1): the person measure on each of the first
-    MOST_SIZE_PHOTOS of `photos` that are not the product alone and not a size chart, the
-    product box's longer side over that person's pixels per centimetre, and the median over the
-    photos that give one, rounded to 0.1 mm. With it, a record of each measured photo: what it
-    gave, or why it gave nothing. None when no photo gives a size. Never raises: a failed call
-    skips its photo, with a developer notice."""
-    worn = [item for item in photos if item.alone != "yes" and item.kind != "chart"]
+    of it worn or held. Measure photos labelled hands only, then body, then eligible
+    unlabelled photos, each by library number. Keep the median from the first three successes
+    across up to eight photos, rounded to 0.1 mm, along with each attempt's result or reason.
+    When no photo gives a size, return None. A failed call skips its photo with a developer
+    notice."""
+    worn = sorted(
+        (
+            item
+            for item in photos
+            if item.person in ("hands only", "body")
+            or (item.person == "" and item.alone != "yes" and item.kind != "chart")
+        ),
+        key=lambda item: (_PERSON_ORDER[item.person], item.number),
+    )
     found: list[float] = []
     record: list[dict[str, object]] = []
     for item in worn[:MOST_SIZE_PHOTOS]:
@@ -306,6 +326,8 @@ def size_from_photos(
                 "mm": round(mm, 1),
             }
         )
+        if len(found) == ENOUGH_SIZE_PHOTOS:
+            break
     if not found:
         return None
     return round(float(median(found)), 1), record
