@@ -237,9 +237,11 @@ def _photo_with_a_face(job: Job, item: LibraryEntry) -> str | None:
             row = job.product.library.filter(number=of).first()
             return None if row is None else _photo_with_a_face(job, entry(row))
         case PagePhoto(photo=position):
-            photos, what = job.product.photos.filter(position=position), PAGE_PHOTO
+            photos = job.product.photos.filter(position=position, from_customer=False)
+            what = PAGE_PHOTO
         case OwnerPhoto(original=original) if item.file == original:
-            photos, what = job.product.photos.filter(file=original), OWNER_PHOTO
+            photos = job.product.photos.filter(file=original, from_customer=False)
+            what = OWNER_PHOTO
         case _:
             return None
     return what if photos.filter(has_face=True).exists() else None

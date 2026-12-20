@@ -297,9 +297,11 @@ def faceless_reference(job: Job, original: LibraryEntry, colour: str) -> str | N
         if item.file == original.file or item.alone != "yes" or item.kind in ("chart", "how-to"):
             continue
         if isinstance(item.source, PagePhoto):
-            recorded = job.product.photos.filter(position=item.source.photo, file=item.file)
+            recorded = job.product.photos.filter(
+                position=item.source.photo, file=item.file, from_customer=False
+            )
         elif isinstance(item.source, OwnerPhoto):
-            recorded = job.product.photos.filter(file=item.source.original)
+            recorded = job.product.photos.filter(file=item.source.original, from_customer=False)
         else:
             continue
         if not recorded.filter(has_face=False).exists() or recorded.filter(has_face=True).exists():

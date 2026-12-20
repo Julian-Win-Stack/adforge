@@ -3,6 +3,7 @@
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
+from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
@@ -28,7 +29,7 @@ from jobs.library import library_of
 from jobs.library_sheets import sheets_for_producer
 from jobs.models import Job, ProducedItem, Product, ProductPhoto, Scene
 
-from .conftest import LABELLED, photo
+from .conftest import LABELLED, photo, recorded
 from .library_photos import label, page_photo
 
 pytestmark = pytest.mark.django_db
@@ -149,8 +150,11 @@ def test_replacing_the_page_removes_customer_photos_and_keeps_owner_uploads(
 
 def test_a_photo_that_cannot_be_labelled_is_left_out_and_can_be_retried(
     fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
 ) -> None:
-    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
+    product = Product.objects.create(session_id=session_id, product_url="https://shop.example/p")
+    job = Job.objects.create(product=product, session_id=session_id)
     file = file_store.save("buyer.png", photo(202))
     link = "https://shop.example/buyer.png"
     fake_model.respond("label_photo", BlockedBySafetyFilter("blocked"), LABELLED)
@@ -158,15 +162,76 @@ def test_a_photo_that_cannot_be_labelled_is_left_out_and_can_be_retried(
     assert library_items.add_customer_photo(job, file, link) is None
     assert not job.product.photos.exists()
     assert library_of(job, include_customer_photos=True) == []
-    job.product.refresh_from_db()
-    assert [warning["kind"] for warning in job.product.warnings] == [
-        notices.PHOTO_NOT_LABELLED.name
-    ]
+    ((level, warning),) = recorded(api, session_id, kind=notices.PHOTO_NOT_LABELLED.name)
+    assert level == "problem"
+    assert link in warning
 
     added = library_items.add_customer_photo(job, file, link)
 
     assert added is not None
     assert added.number == 1
+
+
+def test_a_replaced_page_gets_fresh_labels_and_face_notes_for_a_changed_photo(
+    fake_model: FakeModel,
+) -> None:
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
+    link = "https://shop.example/buyer.png"
+    fake_model.respond("label_photo", LABELLED, {**LABELLED, "side": "back"})
+    fake_model.respond("note_face", {"has_face": False}, {"has_face": True})
+    first = library_items.add_customer_photo(job, file_store.save("first.png", photo(201)), link)
+    assert first is not None
+    assert first.side == "front"
+    assert not as_the_product.has_face(job, first)
+
+    with resetting_page(job, replace_gallery=True):
+        job.product.page_html_key = "new-page.html"
+        job.product.save(update_fields=["page_html_key"])
+    second = library_items.add_customer_photo(job, file_store.save("second.png", photo(202)), link)
+
+    assert second is not None
+    assert second.side == "back"
+    assert as_the_product.has_face(job, second)
+
+
+def test_a_customer_photo_prepared_after_page_replacement_is_recorded_and_not_kept(
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    product = Product.objects.create(session_id=session_id, product_url="https://shop.example/p")
+    job = Job.objects.create(product=product, session_id=session_id)
+    link = "https://shop.example/buyer.png"
+    key = file_store.save("buyer.png", photo(201))
+
+    def note_face_after_replacement(job: Job, source: str, file: str) -> bool:
+        Product.objects.filter(pk=job.product_id).update(page_html_key="new-page.html")
+        return False
+
+    monkeypatch.setattr(work, "note_face", note_face_after_replacement)
+    assert library_items.add_customer_photo(job, key, link) is None
+
+    assert not job.product.photos.exists()
+    assert library_of(job, include_customer_photos=True) == []
+    ((_, warning),) = recorded(api, session_id, kind=notices.CUSTOMER_PHOTO_PAGE_REPLACED.name)
+    assert link in warning
+
+
+def test_a_customer_photo_at_a_shop_photos_key_cannot_override_its_verdict(
+    fake_model: FakeModel,
+) -> None:
+    job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
+    key = file_store.save("shop.png", photo(201))
+    work.keep_attached_photo(job, key, has_face=False)
+    (shop,) = library_items.add_kept_photos(job)
+    job.product.library.filter(number=shop.number).update(on_screen=on_screen_check.PASSES)
+    fake_model.respond("note_face", {"has_face": True})
+    added = library_items.add_customer_photo(job, key, "https://shop.example/buyer.png")
+
+    assert added is not None and added.on_screen == on_screen_check.FAILS
+    assert on_screen_check.passing_files(job, [key]) == {key}
+    assert not as_the_product.has_face(job, shop)
 
 
 @pytest.mark.django_db(transaction=True)

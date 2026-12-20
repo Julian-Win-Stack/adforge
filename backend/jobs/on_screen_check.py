@@ -107,8 +107,10 @@ def verdicts_for_files(job: Job, files: Iterable[str]) -> dict[str, Verdict]:
     """The on-screen answer for each library item stored as one of `files`. An item not
     checked yet is checked now; one whose check fails counts as failing, and is not kept, so
     the next use asks again. A file that is no library item has no answer."""
+    from .library import available_library
+
     wanted = set(files)
-    items = job.product.library.filter(file__in=wanted).order_by("number")
+    items = available_library(job.product).filter(file__in=wanted).order_by("number")
     return {item.file: _verdict(job, item) for item in items}
 
 

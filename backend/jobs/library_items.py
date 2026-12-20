@@ -84,6 +84,7 @@ logger = logging.getLogger(__name__)
 # What a product photo is kept to show, as the labelling call is told it.
 THE_PRODUCT = "the product the advert is for"
 CUSTOMER_PHOTO_ORIGIN = "a customer's photo on the shop's page"
+CUSTOMER_PHOTO_RECEIPT = "customer_photo:{file}"
 # The labelling call is given at most this much of the product's own text off its page.
 MOST_PRODUCT_TEXT = 4_000
 
@@ -226,10 +227,14 @@ def add_customer_photo(job: Job, file: str, source_url: str) -> LibraryEntry | N
         photo = job.product.photos.filter(from_customer=True, source_url=source_url).first()
         return in_the_library(job, CustomerPhoto(photo=photo.position)) if photo else None
 
+    page = (job.product.product_url, job.product.page_html_key)
     if (item := existing()) is not None:
         return item
+    # The download's storage key identifies its pixels. A page can replace the bytes at a
+    # link, and the same link can also appear in the shop gallery.
+    receipt = CUSTOMER_PHOTO_RECEIPT.format(file=file)
     label = label_photo(
-        job, file, source_url, THE_PRODUCT, named=f"{CUSTOMER_PHOTO_ORIGIN} at {source_url}"
+        job, file, receipt, THE_PRODUCT, named=f"{CUSTOMER_PHOTO_ORIGIN} at {source_url}"
     )
     if label is None:
         return None
@@ -238,23 +243,26 @@ def add_customer_photo(job: Job, file: str, source_url: str) -> LibraryEntry | N
         file=file,
         source_url=source_url,
         from_customer=True,
-        has_face=note_face(job, source_url, file),
+        has_face=note_face(job, receipt, file),
         pixel_note=photo_quality.pixel_note(job, file),
         **label.model_dump(),
     )
     with transaction.atomic():
         product = lock_picture_positions(job.product_id)
-        if (product.product_url, product.page_html_key) != (
-            job.product.product_url,
-            job.product.page_html_key,
-        ):
-            return None
-        if (item := existing()) is not None:
-            return item
-        save_prepared_photo(photo)
-        return add_to_library(
-            job, file, label, CustomerPhoto(photo=photo.position), pixel_note=photo.pixel_note
-        )
+        if (product.product_url, product.page_html_key) == page:
+            if (item := existing()) is not None:
+                return item
+            save_prepared_photo(photo)
+            return add_to_library(
+                job, file, label, CustomerPhoto(photo=photo.position), pixel_note=photo.pixel_note
+            )
+    post_notice(
+        job,
+        notices.CUSTOMER_PHOTO_PAGE_REPLACED,
+        f"The customer's photo at {source_url} was left out because the product's page changed.",
+        Message.Level.INFO,
+    )
+    return None
 
 
 def label_photo(
