@@ -1,10 +1,10 @@
 """The product's size read from the shop's own photos of it worn or held (spec #1640 part 11.1):
-when the page gives no size, the person measure is read the other way round on up to 4 of the
+when the page gives no size, the person measure is read the other way round on up to 8 of the
 shop's photos, and the median is kept as the product's longest side. The vision calls are
 faked at the gateway."""
 
 import io
-from typing import Any
+from typing import Any, Literal
 
 import PIL.Image
 import pytest
@@ -18,7 +18,15 @@ from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from gateway.types import ModelRequest
 from jobs import body_measure, notices, product_card, product_look, tiny_product
-from jobs.library import Alone, Kind, LibraryEntry, PagePhoto, PictureLabel, add_to_library
+from jobs.library import (
+    Alone,
+    Kind,
+    LibraryEntry,
+    PagePhoto,
+    PersonInPicture,
+    PictureLabel,
+    add_to_library,
+)
 from jobs.models import Job, Product
 
 from .conftest import LOOK_WRITTEN, shop_owner
@@ -55,13 +63,20 @@ def photo_file(name: str) -> str:
     return file_store.save(name, made.getvalue())
 
 
-def photo(number: int, *, alone: Alone = "no", kind: Kind = "in-use") -> LibraryEntry:
+def photo(
+    number: int,
+    *,
+    alone: Alone = "no",
+    kind: Kind = "in-use",
+    person: PersonInPicture | Literal[""] = "",
+) -> LibraryEntry:
     return LibraryEntry(
         number=number,
         file=photo_file(f"photo-{number}.png"),
         kind=kind,
         side="front",
         alone=alone,
+        person=person,
         colour="silver",
         label="The pendant worn on a neck.",
         source=PagePhoto(photo=number),
@@ -122,19 +137,51 @@ def test_two_photos_give_the_middle_of_their_sizes(job: Job, fake_model: FakeMod
     assert read[0] == 8.9
 
 
-def test_the_product_alone_and_a_size_chart_are_not_measured_and_at_most_4_are(
+def test_hands_then_bodies_then_unlabelled_photos_are_measured_in_library_order(
     job: Job, fake_model: FakeModel
 ) -> None:
-    alone = photo(1, alone="yes", kind="side")
-    chart = photo(2, kind="chart")
-    worn_photos = [photo(number) for number in range(3, 9)]
-    measuring(fake_model, *[worn(9.0)] * 4)
+    ordered = [
+        photo(5, person="hands only"),
+        photo(8, person="hands only"),
+        photo(4, person="body"),
+        photo(9, person="body"),
+        photo(1),
+        photo(6),
+    ]
+    skipped = [
+        photo(2, person="none"),
+        photo(3, alone="yes", kind="side"),
+        photo(7, kind="chart"),
+    ]
+    measuring(fake_model, *[worn(9.0, person="none")] * 5, worn(12.0))
 
-    read = body_measure.size_from_photos(job, [alone, chart, *worn_photos])
+    read = body_measure.size_from_photos(job, [*reversed(ordered), *skipped])
 
     assert read is not None
-    assert measured_photos(fake_model) == [item.file for item in worn_photos[:4]]
-    assert [entry["photo"] for entry in read[1]] == [3, 4, 5, 6]
+    assert measured_photos(fake_model) == [item.file for item in ordered]
+    assert [entry["photo"] for entry in read[1]] == [5, 8, 4, 9, 1, 6]
+
+
+def test_at_most_eight_photos_are_measured(job: Job, fake_model: FakeModel) -> None:
+    photos = [photo(number, person="body") for number in range(1, 11)]
+    measuring(fake_model, *[worn(9.0, person="none")] * 7, worn(12.0))
+
+    read = body_measure.size_from_photos(job, photos)
+
+    assert read is not None
+    assert read[0] == 12.0
+    assert measured_photos(fake_model) == [item.file for item in photos[:8]]
+
+
+def test_measurement_stops_when_three_photos_give_a_size(job: Job, fake_model: FakeModel) -> None:
+    photos = [photo(number, person="hands only") for number in range(1, 6)]
+    measuring(fake_model, worn(9.0), worn(12.0), worn(15.0), worn(30.0))
+
+    read = body_measure.size_from_photos(job, photos)
+
+    assert read is not None
+    assert read[0] == 12.0
+    assert measured_photos(fake_model) == [item.file for item in photos[:3]]
 
 
 def test_photos_that_give_no_size_are_recorded_with_their_reason_and_not_counted(
