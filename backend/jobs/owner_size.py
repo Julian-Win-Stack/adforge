@@ -16,8 +16,6 @@ from .models import Product
 
 # `Product.longest_side_from` for a size the owner gave (ticket #1943).
 FROM_OWNER = "owner"
-# Ticket #1942's rough size measured beside a person or an everyday thing (lane D's constant).
-FROM_BESIDE = getattr(tiny_product, "FROM_BESIDE", "beside")
 # The size read's state once finished (jobs.product_look.SIZE_DONE).
 SIZE_DONE = "done"
 
@@ -54,8 +52,12 @@ def asked_size(product: Product) -> float | None:
     if product.longest_side_status != SIZE_DONE or product.longest_side_from == FROM_OWNER:
         return None
     if product.longest_side_mm is not None:
-        return product.longest_side_mm if product.longest_side_from == FROM_BESIDE else None
-    guess = getattr(product, "longest_side_guess_mm", None)
+        return (
+            product.longest_side_mm
+            if product.longest_side_from == tiny_product.FROM_BESIDE
+            else None
+        )
+    guess = product.longest_side_guess_mm
     return guess if guess else None
 
 
