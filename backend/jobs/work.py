@@ -715,6 +715,7 @@ class Picked:
     # The picked links labelled again from their own files: every kept link (#1689).
     seen_small: frozenset[str] = frozenset()
     review_keys: frozenset[str] = frozenset()
+    customer_photo_urls: tuple[str, ...] = ()
 
 
 DECLARED_INSTEAD = (
@@ -853,6 +854,9 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         gallery_first=bool(gallery),
     )
     videos = tuple(_picked_videos(picked, read.marked.marks))
+    customer_photo_urls = photos.picked_customer_links(
+        picked, marked.marks, page_url=read.download.final_url
+    )
     if not links:
         told.append(
             (
@@ -860,7 +864,13 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
                 Message.Level.PROBLEM,
             )
         )
-        return Picked(None, told, videos=videos, review_keys=review_keys)
+        return Picked(
+            None,
+            told,
+            videos=videos,
+            review_keys=review_keys,
+            customer_photo_urls=customer_photo_urls,
+        )
     labels, unlabelled = _picked_labels(picked, links)
     # An official photo the picker gave no fields is labelled from its own file, as every
     # kept photo is: the notice lists only page pictures.
@@ -889,6 +899,7 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         seen_small=frozenset(link.url for link in links),
         copy_groups=_copy_groups(picked, links),
         review_keys=review_keys,
+        customer_photo_urls=customer_photo_urls,
     )
 
 

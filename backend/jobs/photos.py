@@ -34,7 +34,7 @@ from .library import (
     Side,
 )
 from .models import Job
-from .photo_urls import from_reviews
+from .photo_urls import customer_full_size, from_reviews
 from .photo_urls import full_size as full_size
 from .photo_urls import same_key as same_key
 
@@ -74,6 +74,13 @@ OPTION_FIELD = """\
 - option: which of the product's options the picture shows, as the answer lists them; all \
 when it shows no single one: packaging, a size chart, a how-to, or several options together."""
 
+CUSTOMER_PHOTO_PICKING = """\
+Leave out of gallery_images and more_images photos from reviews, customer, buyer, creator, \
+social, "shop the look" and shoppable sections, even when they show the product. That includes \
+photos next to a buyer's name, rating or review. Answer customer_images with the I numbers of \
+the photos in the reviews, customer, buyer, creator, social or shoppable sections of this \
+product's own page. Leave out "shop the look" rows and rows that lead to other products."""
+
 PICK_INSTRUCTIONS = f"""\
 Look at the whole page the way a shopper would. Pick the photos the shop uses to sell what \
 is on this page.
@@ -98,9 +105,7 @@ products, any picture linking to another product's page, ads for something else,
 icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
 whether a photo is a distraction, keep it.
 
-Leave out photos from reviews, customer photos, buyer, creator, social, "shop the look" and \
-shoppable sections, even when they show the product. That includes photos next to a buyer's \
-name, rating or review.
+{CUSTOMER_PHOTO_PICKING}
 
 Answer gallery_images with the I numbers you kept from the product's own gallery and \
 more_images with the I numbers you kept from elsewhere on the page.
@@ -134,7 +139,7 @@ sit inside a scroll box or behind a carousel slide, so you only see their number
 Those are given to you as their own small pictures, labelled "I<n> (hidden)". The hidden-picture \
 list says which box each one sits in and which drawn pictures share that box: a hidden picture \
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
-by the same rules and answer with their I numbers in gallery_images or more_images.
+by the same rules as the drawn pictures.
 
 - Official photos R1, R2, ... are the shop's own gallery list and can include photos the \
 screenshot didn't show. Every one of them is kept, so put every R number in record_images and \
@@ -307,6 +312,7 @@ class PickedPhotos(BaseModel):
     pictures: list[PickedPicture] = []
     # Last, preserving the order of the existing picker fields.
     customer_videos: list[int] = []
+    customer_images: list[int] = []
 
     @field_validator("colours")
     @classmethod
@@ -539,6 +545,7 @@ def picked_links(
     ]
     links = [*record_links, *page_links] if gallery_first else [*page_links, *record_links]
     review_marks = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
+    review_marks.update(f"I{number}" for number in picked.customer_images)
     # Only the page's own gallery or description pictures clear a file of a review: an
     # official photo the page shows only in its reviews is still dropped (#1689).
     shop_marks = {
@@ -570,6 +577,21 @@ def picked_links(
         and not from_reviews(link.as_given)
     ]
     return kept, frozenset(review_keys)
+
+
+def picked_customer_links(
+    picked: PickedPhotos, marks: dict[str, Any], *, page_url: str
+) -> tuple[str, ...]:
+    """The page's numbered customer photos, in page order, one link per full-size file."""
+    selected = set(picked.customer_images)
+    by_full_size: dict[str, str] = {}
+    for picture in numbered(marks):
+        if picture["n"] not in selected or other_page(str(picture.get("href") or ""), page_url):
+            continue
+        url = widest_url(picture)
+        if urlparse(url).scheme in ("http", "https"):
+            by_full_size.setdefault(customer_full_size(url), url)
+    return tuple(by_full_size.values())
 
 
 def record_photo_urls(record: dict[str, Any]) -> list[str]:

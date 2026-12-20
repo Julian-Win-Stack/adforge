@@ -258,6 +258,11 @@ PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept", product_wide=True)
 CUSTOMER_PHOTO_UNREADABLE = _developer("customer_photo_unreadable", failure=False)
 CUSTOMER_PHOTO_LOOK_UNANSWERED = _developer("customer_photo_look_unanswered")
 CUSTOMER_PHOTO_SCREEN_DROPS = _developer("customer_photo_screen_drops", failure=False)
+CUSTOMER_PHOTOS_READ = _developer("customer_photos_read", failure=False)
+CUSTOMER_PHOTOS_OVER_LIMIT = _developer("customer_photos_over_limit", failure=False)
+CUSTOMER_PHOTOS_NOT_QUEUED = _developer("customer_photos_not_queued")
+CUSTOMER_PHOTOS_FAILED = _developer("customer_photos_failed")
+CUSTOMER_PHOTOS_WAIT_EXPIRED = _developer("customer_photos_wait_expired", failure=False)
 # A product photo the producer couldn't be shown once the page was read (#769): it plans
 # without seeing that one.
 PRODUCER_PHOTO_NOT_LOADED = _developer("producer_photo_not_loaded")

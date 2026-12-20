@@ -18,7 +18,7 @@ from gateway.catalog import SLOW_ANSWER_SECONDS
 from jobs import notices, plan_checks, product_look, watcher
 from jobs.job_locks import PAGE_VIDEO_WATCH_LOCK, one_at_a_time, try_one_at_a_time
 from jobs.library import CUSTOMER_PHOTO_SOURCE, library_of, lock_picture_positions
-from jobs.models import Job, PageVideoWatch
+from jobs.models import Job, PageCustomerPhotoRun, PageVideoWatch
 from jobs.notices import post_notice
 
 from . import page_for_producer
@@ -55,6 +55,7 @@ def resetting_page(job: Job, *, replace_gallery: bool) -> Iterator[None]:
         PageVideoWatch.objects.filter(product_id=job.product_id).delete()
         _retire_notes(job)
         product = lock_picture_positions(job.product_id)
+        PageCustomerPhotoRun.objects.filter(product=product).delete()
         product.library.filter(source__came_from=CUSTOMER_PHOTO_SOURCE).delete()
         product.photos.filter(from_customer=True).delete()
         if replace_gallery:

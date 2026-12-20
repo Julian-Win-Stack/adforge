@@ -64,6 +64,7 @@ from . import (
     one_agent_filming,
     one_agent_pictures,
     one_agent_scenes,
+    page_customer_photos,
     page_panel,
     page_video_watch,
     pause,
@@ -1325,6 +1326,11 @@ def run_page_video_watch(watch_id: int) -> None:
 
 
 @shared_task
+def run_page_customer_photos(run_id: int) -> None:
+    page_customer_photos.run(run_id)
+
+
+@shared_task
 def fail_dead_steps() -> None:
     """Fail every scene step whose worker was killed: one taken, whose heartbeat hasn't been
     seen for STEP_FAILED_AFTER_SECONDS. Nothing else ever ends it, and while it runs its
@@ -1360,6 +1366,7 @@ def fail_dead_steps() -> None:
         dead, "Its work stopped partway, and it was never heard from again.", _told_it_ended
     )
     page_video_watch.recover()
+    page_customer_photos.recover()
 
 
 def carry_on_after_the_worker_starts() -> None:
@@ -1369,6 +1376,7 @@ def carry_on_after_the_worker_starts() -> None:
     straight away rather than once its heartbeat has been missed, unless another session
     started while the worker was down."""
     page_video_watch.recover(worker_started=True)
+    page_customer_photos.recover(worker_started=True)
     with transaction.atomic():
         hold_one_at_a_time_lock()
         step_lines.clear_abandoned_chat_lines()

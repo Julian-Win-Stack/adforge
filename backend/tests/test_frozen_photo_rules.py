@@ -5,6 +5,7 @@ import pytest
 from agents.one_agent_pictures import CUT_OFF_PAINT
 from agents.one_agent_scenes import CUT_NOT_LAID
 from agents.scene_agent.small_in_frame import CUT_FILM_FACT, line
+from jobs import photos
 from jobs.models import Job
 from jobs.photos import LABEL_INSTRUCTIONS, PICK_INSTRUCTIONS, PickedPhotos
 from jobs.product_edges import LIST_FACT
@@ -62,6 +63,40 @@ def test_the_picker_reads_customer_videos_and_accepts_an_older_answer_without_th
     assert PickedPhotos.model_validate(older_answer).customer_videos == []
     answer = PickedPhotos.model_validate({**older_answer, "customer_videos": [1, 3]})
     assert (answer.gallery_videos, answer.customer_videos) == ([2], [1, 3])
+
+
+def test_customer_numbers_only_supply_the_customer_photo_run() -> None:
+    shop = "https://shop.example/products/mug"
+    gallery = "https://shop.example/gallery.png"
+    review = "https://cdn.airreviews.io/cdn/image/submitReview/one.webp"
+    shop_review = "https://shop.example/review.png"
+    review_copy = "https://shop.example/review-elsewhere.png"
+    urls = [gallery, review, shop_review, review_copy]
+    marks = {
+        "imgs": [
+            {
+                "n": index,
+                "src": url,
+                "href": "https://shop.example/products/another" if index == 4 else "",
+            }
+            for index, url in enumerate(urls, 1)
+        ]
+    }
+    answer = PickedPhotos.model_validate(
+        {
+            "product": "Mug",
+            "gallery_images": [1, 3],
+            "more_images": [2, 4],
+            "notes": "",
+            "face_images": [],
+            "page_blocked": False,
+            "customer_images": [4, 3, 2, 20, 2],
+        }
+    )
+    gallery_links, excluded = photos.picked_links(answer, marks, [shop_review])
+    assert [link.url for link in gallery_links] == [gallery]
+    assert photos.same_key(shop_review) in excluded
+    assert photos.picked_customer_links(answer, marks, page_url=shop) == (review, shop_review)
 
 
 @pytest.mark.parametrize(
