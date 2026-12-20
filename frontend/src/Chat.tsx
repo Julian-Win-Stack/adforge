@@ -29,8 +29,10 @@ import {
   type AdsWait,
   type ShopOffer,
   type StaffStatus,
+  type DevNoteSpot,
 } from "./api";
-import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
+import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd, type PanelJump } from "./AdsPanel";
+import { useChatDevNotes } from "./DevNotes";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
 import { OtherIdeas, changeIdeaText, ideasLeft, makeIdeaText, type IdeaAsks } from "./PlanCard";
 import { latestVersions, onlyInBox } from "./latestVersions";
@@ -98,6 +100,7 @@ export function Chat({
   staffStatuses = [],
   onFixStatusChanged,
   onStaffStatusesChanged,
+  spot = null,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -116,6 +119,8 @@ export function Chat({
   onFinishedAdShown?: (sessionId: string) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
+  /** Staff only: a dev-note link opened this chat at one spot of an ad (spec #1974). */
+  spot?: DevNoteSpot | null;
   /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
   someoneElses?: boolean;
   /** The shop owner just came back to this chat, or to the new-chat page, from Stripe's
@@ -152,6 +157,9 @@ export function Chat({
   const notesShown = staff && sessionId !== null;
   const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst());
   const note = useStaffNote(notesShown ? sessionId : null);
+  // Staff's dev notes on this chat's ads (spec #1974), and the spot a link opened.
+  const devNotes = useChatDevNotes(notesShown ? sessionId : null);
+  const [panelJump, setPanelJump] = useState<PanelJump | null>(null);
   // Closed by the owner: a later finished ad doesn't open it again.
   const adsClosed = useRef(false);
   const requests = useRef(0);
@@ -231,6 +239,32 @@ export function Chat({
     if (scene !== null) setSceneAsk({ ad, scene, clip, request: ++requests.current });
   }
 
+  /** A dev-note link's spot: the ad's tab, its video of that version playing from the
+   * scene, and the scene's card open. A version or scene gone still opens the ad. */
+  function openSpot(shown: Message[], { ad, version, scene }: DevNoteSpot) {
+    const request = ++requests.current;
+    let current: number | null = version === null ? scene : null;
+    if (version !== null && scene !== null) {
+      const video = shown
+        .flatMap((message) =>
+          message.attachments.filter(
+            (attachment) =>
+              isFinishedAd(message, attachment) &&
+              attachmentAd(message, attachment) === ad &&
+              attachment.ad_version === version,
+          ),
+        )
+        .at(-1);
+      const time = video?.scene_times?.find((one) => one.scene === scene);
+      current = time ? (time.current_scene === undefined ? time.scene : time.current_scene) : null;
+    }
+    setChosenAd(ad);
+    setAdsOpen(true);
+    if (isNarrow()) showNotes(false);
+    setPanelJump({ ad, version, scene, request });
+    if (current !== null) setSceneAsk({ ad, scene: current, clip: null, request });
+  }
+
   /** On a narrow screen only one right panel shows: opening one shuts the other. */
   function showNotes(open: boolean) {
     if (!open) note.saveNow();
@@ -270,6 +304,10 @@ export function Chat({
       document.visibilityState === "hidden"
     )
       onAdsReady?.(sessionId, finished);
+    if (opening && staff && spot !== null) {
+      openSpot(fresh, spot);
+      return;
+    }
     if (opening) {
       if (asked && scene !== undefined) {
         // The ad gets its tab and the "Your ads" button even when the panel stays shut.
@@ -1189,6 +1227,8 @@ export function Chat({
             onMarkFix={openMarkFix}
             postQuestion={postQuestion}
             fixPointer={fixPointer}
+            devNotes={devNotes}
+            jump={panelJump}
           />
         )}
         {notesShown && notesOpen && (

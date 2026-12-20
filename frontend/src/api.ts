@@ -28,7 +28,14 @@ export type Attachment = {
    * on any other file, and on an ad whose length wasn't kept. */
   seconds?: number | null;
   finished_ad?: boolean;
+  /** For a finished ad, its version: the number "Version N" shows (spec #1974). */
+  ad_version?: number;
+  /** For a finished ad, in staff answers only: which machine and code made it (spec #1974). */
+  made_on?: MadeOn;
 };
+
+/** Where a finished video was made: the machine, the branch and commit it ran, and when. */
+export type MadeOn = { machine: string; branch: string; commit: string; at: string };
 
 /** Where one scene plays in the finished ad, in seconds. */
 export type SceneTime = {
@@ -1766,6 +1773,57 @@ export async function saveStaffNote(
       keepalive,
     }),
   );
+}
+
+/** A staff account's private note on one spot of an ad (spec #1974): one scene of one finished
+ * video (`version`), or the whole ad (`scene` null); `version` is null for an ad with no
+ * video yet. Neither the shop owner nor the agent ever sees it. */
+export type DevNote = {
+  id: number;
+  machine: string;
+  chat: { id: string | null; name: string; owner_email: string | null };
+  ad: number;
+  version: number | null;
+  scene: number | null;
+  start: number | null;
+  end: number | null;
+  text: string;
+  created_at: string;
+  updated_at: string;
+  stamp: MadeOn | null;
+  links: { page: string; chat: string; video: string; clip: string; picture: string };
+};
+
+/** Which note: the ad, its finished video's version (null before one) and the scene as that
+ * video numbers it (null for the whole ad). */
+export type DevNoteSpot = { ad: number; version: number | null; scene: number | null };
+
+export async function listChatDevNotes(sessionId: string): Promise<DevNote[]> {
+  return readJson<DevNote[]>(await apiFetch(`/api/sessions/${sessionId}/dev-notes/`));
+}
+
+/** Saves one spot's note, made the first time; blank text leaves the lists. */
+export async function saveDevNote(
+  sessionId: string,
+  spot: DevNoteSpot,
+  text: string,
+  { keepalive = false } = {},
+): Promise<DevNote> {
+  return readJson<DevNote>(
+    await apiFetch(`/api/sessions/${sessionId}/dev-notes/`, {
+      ...jsonRequest("PUT", { ...spot, text }),
+      keepalive,
+    }),
+  );
+}
+
+/** Every dev note with text on this machine, newest first. */
+export async function listDevNotes(): Promise<DevNote[]> {
+  return readJson<DevNote[]>(await apiFetch("/api/dev-notes/"));
+}
+
+export async function getDevNote(id: number): Promise<DevNote> {
+  return readJson<DevNote>(await apiFetch(`/api/dev-notes/${id}/`));
 }
 
 /** Every status staff can put on a chat, in order. */
