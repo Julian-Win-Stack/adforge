@@ -269,7 +269,6 @@ def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
     from django.db import connection
 
     from agents.scene_agent.photos import one_photo
-    from gateway import catalog
 
     job = Job.objects.get()
     photo = LibraryItem.objects.get(number=1).file
