@@ -41,7 +41,7 @@ from jobs.drawn_size import product_mm
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.tiny_product import VIDEO_FACT
 
-from . import new_place_photo, small_in_frame
+from . import new_place_photo, small_in_frame, zoom_after_draw
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
@@ -686,7 +686,8 @@ class PhotoFit(BaseModel):
             )
         if words_note:
             changes.append(words_note)
-        if placement is None or not placement.stayed_in_place:
+        stayed_in_place = placement is not None and placement.stayed_in_place
+        if not stayed_in_place:
             notices.post_notice(
                 job,
                 notices.DRAW_AROUND_NOT_IN_PLACE,
@@ -705,9 +706,15 @@ class PhotoFit(BaseModel):
         shot = photo_polish.for_step(step, picture, original)
         if shot.note:
             changes.append(shot.note)
+        key = shot.file
+        zoom_record = {}
+        if not stayed_in_place:
+            zoomed = zoom_after_draw.redraw(job, key, photos[0].file, scene=scene.number)
+            key = zoomed.file
+            zoom_record = {"small_zoom": zoomed.record}
         ruling = check(
             job,
-            shot.file,
+            key,
             photos,
             scene_step=step,
             colour=colour,
@@ -716,7 +723,7 @@ class PhotoFit(BaseModel):
         )
         return keep_picture(
             call,
-            shot.file,
+            key,
             prompt=prompt,
             ruling=ruling,
             photos=photos,
@@ -726,20 +733,19 @@ class PhotoFit(BaseModel):
                 "how": draw_around.HOW,
                 "photo_width": width,
                 "placed": list(box),
-                "stayed_in_place": placement is not None and placement.stayed_in_place,
+                "stayed_in_place": stayed_in_place,
                 "found_scale": placement.scale if placement else None,
                 "found_shift": list(placement.shift) if placement else None,
                 **({"by_default": True} if default_changes else {}),
                 **details,
                 **(shot.form or {}),
+                **zoom_record,
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
             code_changes=(*default_changes, *changes),
             shop_person_kept=(
-                self._shop_person_kept(call, scene, original)
-                if placement is not None and placement.stayed_in_place
-                else ""
+                self._shop_person_kept(call, scene, original) if stayed_in_place else ""
             ),
         )
