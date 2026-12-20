@@ -31,6 +31,7 @@ from . import (
     page,
     product_card,
     product_options,
+    rough_size,
     tiny_product,
 )
 from .library import LibraryEntry, LookFrame, library_of
@@ -445,6 +446,8 @@ def _finish_size(job: Job, product: Product) -> None:
         try:
             if not listing_size.keep(job, product):
                 _size_from_photos(job)
+                if not rough_size.keep_beside(job, real_photos(job)):
+                    rough_size.keep_guess(job)
         except Exception as error:
             logger.exception("Product %s: the size read stopped", product.pk)
             notices.post_once(
@@ -764,6 +767,7 @@ def clear(product: Product) -> list[str]:
     product.longest_side_mm = None
     product.longest_side_from = ""
     product.longest_side_range_mm = []
+    product.longest_side_guess_mm = None
     product.longest_side_status = ""
     product.longest_side_photos = []
     return [
@@ -773,6 +777,7 @@ def clear(product: Product) -> list[str]:
         "longest_side_mm",
         "longest_side_from",
         "longest_side_range_mm",
+        "longest_side_guess_mm",
         "longest_side_status",
         "longest_side_photos",
     ]

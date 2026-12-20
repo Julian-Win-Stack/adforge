@@ -213,6 +213,12 @@ class Product(models.Model):
         help_text="Smallest and largest dimension in millimetres from buyer-picked sizes in "
         "the listing, or an empty list. This range is not the product's size.",
     )
+    longest_side_guess_mm = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="PROTOTYPE #1942: a guess of the longest side in millimetres from the text only, "
+        "kept apart; never the product's size, only the pick of the owner's size question.",
+    )
     longest_side_status = models.CharField(
         max_length=7,
         blank=True,

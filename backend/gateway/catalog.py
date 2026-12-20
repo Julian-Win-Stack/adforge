@@ -159,6 +159,10 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "find_copy_in_drawing": "gpt-6.2-sol",
     # The person who wears or holds the product measured in a picture (jobs.body_measure).
     "measure_person_in_picture": "gpt-6.2-sol",
+    # PROTOTYPE #1942: a rough size against a ruler beside the product, and a text guess
+    # (jobs.rough_size).
+    "measure_beside_product": "gpt-6.2-sol",
+    "guess_product_size": "gpt-6.2-sol",
     # A drawn picture's product patch redrawn, enlarged, after a product flag (ADR 0032).
     "redraw_product_patch": "gpt-image-2.6-sunburst",
     "fix_part_whole": "gpt-image-2.6-sunburst",
