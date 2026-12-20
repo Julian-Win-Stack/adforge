@@ -14,6 +14,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs import (
     ad_words,
     as_the_product,
+    end_card_example,
     library_items,
     notices,
     on_screen_check,
@@ -33,13 +34,18 @@ pytestmark = pytest.mark.django_db
 
 def test_a_customer_photo_has_its_own_source_and_is_labelled_from_its_file(
     fake_model: FakeModel,
-    background_on_screen_checks: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
     key = file_store.save("customer.png", photo(201))
     link = "https://shop.example/review-photo.png"
     fake_model.respond("label_photo", {**LABELLED, "side": "back", "person": "body"})
     fake_model.respond("note_face", {"has_face": True})
+
+    def unexpected_check(job: Job) -> None:
+        pytest.fail("A customer photo must be marked as failing without an on-screen check")
+
+    monkeypatch.setattr(on_screen_check, "check_soon", unexpected_check)
 
     item = library_items.add_customer_photo(job, key, link)
 
@@ -88,6 +94,7 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
             sheets_for_producer(job, from_library_number=1, most_sheets=4),
             as_the_product.chosen(job, job.product_photos),
             work.end_card_photo(job, say=False),
+            end_card_example.working_card(job),
             ad_words.product_photo_colours(job),
             ad_words.screen_pictures(product),
             ad_words.assets_for(job),
@@ -96,7 +103,9 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
         )
 
     before = reads()
-    fake_model.respond("label_photo", {**LABELLED, "option": "Tall"}, LABELLED)
+    fake_model.respond(
+        "label_photo", {**LABELLED, "option": "Tall"}, {**LABELLED, "option": "Short"}
+    )
     first = library_items.add_customer_photo(
         job, file_store.save("first.png", photo(201)), "https://shop.example/first.png"
     )
@@ -111,6 +120,8 @@ def test_customer_photos_are_invisible_to_existing_picture_readers(fake_model: F
     assert reads() == before
     assert library_items.add_kept_photos(job) == []
     assert not owner_waiting.asks_the_owner(session, session.created_at)
+    product.photos.filter(from_customer=False).delete()
+    assert owner_waiting.asks_the_owner(session, session.created_at)
 
 
 def test_replacing_the_page_removes_customer_photos_and_keeps_owner_uploads(
