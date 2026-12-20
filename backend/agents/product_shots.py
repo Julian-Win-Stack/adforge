@@ -926,7 +926,11 @@ def _starting_photo(
             _caption_failure(scene, number, str(error))
             return None, str(error)
     return SelectedPhoto(
-        file=file, line=ONE_PHOTO_LINE, library_number=number, original_file=photo.file
+        file=file,
+        line=ONE_PHOTO_LINE,
+        library_number=number,
+        original_file=photo.file,
+        side=photo.side,
     ), ""
 
 
@@ -1120,8 +1124,6 @@ def _draw_one_photo(
                 look=tool.photo_preparation == "draw",
                 drawing_source=lambda number: _bigger_source(scene, tool, number),
             )
-        if settings.SIDE_CHECK_AFTER_DRAW:
-            source = shot_side_after_draw.with_label(scene, source)
         if scene.owner_part is not None:
             one_agent_scenes.prepare_owner_part(scene)
         others, cast_picks = _one_photo_rows(scene, tool, source)
@@ -1217,15 +1219,21 @@ def _draw_one_photo(
                 )
                 raise Refused(SHOT_REFUSED) from None
 
-    facing = shot_side_after_draw.check(
-        step,
-        key,
-        prompt,
-        files,
-        sent,
-        purpose=SHOT_PURPOSE,
-        group=group["group"],
-        drawing_source=lambda number: _starting_photo(scene, number, clean=True)[0],
+    facing = (
+        shot_side_after_draw.check(
+            step,
+            key,
+            prompt,
+            files,
+            sent,
+            purpose=SHOT_PURPOSE,
+            group=group["group"],
+            drawing_source=lambda number: _starting_photo(
+                scene, number, clean=True, saved_cleanup_only=True
+            )[0],
+        )
+        if tool.photo_preparation is not None
+        else None
     )
     if facing is not None:
         key, prompt, sent = facing.file, facing.prompt, facing.photos
@@ -1264,7 +1272,11 @@ def _draw_one_photo(
                 redrawn.line,
                 sized.line if sized else "",
                 STARTED_FROM_PHOTO.format(number=source.library_number),
-                *(preparation.lines(scene.number) if preparation is not None else ()),
+                *(
+                    preparation.lines(scene.number)
+                    if preparation is not None and (facing is None or not facing.record.kept)
+                    else ()
+                ),
                 facing.record.line(scene.number) if facing is not None else "",
             ),
         )

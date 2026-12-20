@@ -262,8 +262,9 @@ def test_each_shot_draws_and_checks_from_its_one_photo(fake_model: FakeModel) ->
 
 
 @pytest.mark.usefixtures("six_scenes")
+@pytest.mark.parametrize("cut_source", [False, True])
 def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
-    fake_model: FakeModel, api: APIClient, session_id: str
+    fake_model: FakeModel, api: APIClient, session_id: str, cut_source: bool
 ) -> None:
     from django.db import connection
 
@@ -277,6 +278,11 @@ def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
     fake_model.respond(product_edges.PURPOSE, {"edges_cut": [], "whole_product": True})
     [candidate] = [item for item in real_pictures.real_pictures(job) if item.number == 2]
     assert product_edges.mark(job, candidate).whole
+    if cut_source:
+        fake_model.respond(
+            "count_shot_source_product",
+            {"box": {"left": 0.25, "top": 0.25, "right": 0.5, "bottom": 0.5}, "worn": False},
+        )
     fake_model.respond(
         product_look.BOX_PURPOSE,
         {"box": {"left": 0.1, "top": 0.1, "right": 0.2, "bottom": 0.2}},
@@ -296,12 +302,13 @@ def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
     tasks.run_scene_step(SceneStep.objects.get().pk)
 
     first, redraw = handoffs(product_shots.SHOT_PURPOSE)
-    assert first["pictures"] == [photo]
+    [first_source] = first["pictures"]
+    assert (first_source != photo) is cut_source
     assert redraw["pictures"] == [replacement]
     assert redraw["prompt"] == first["prompt"]
     [question] = ModelCall.objects.filter(purpose="shot_side_after_draw")
     first_draw = ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE).first()
-    assert first_draw is not None
+    assert first_draw is not None and isinstance(first_draw.output, dict)
     assert [image["key"] for image in question.images] == [first_draw.output["file"]]
     made = starting_pictures()[1]
     chosen = one_photo(made)
@@ -309,6 +316,7 @@ def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
     assert form(made)["side_after_draw"]["second_side"] == "front"
     assert form(made)["side_after_draw"]["kept"] is True
     assert len(handoffs("count_shot_source_product")) == 1
+    assert form(made)["source_preparation"]["cut"] is cut_source
     assert handoffs("zoom_small_product")[0]["pictures"][1:] == [replacement]
     checked = ModelCall.objects.get(purpose="check_scene_picture")
     assert [image["key"] for image in checked.images] == [made.file, replacement]
@@ -318,6 +326,7 @@ def test_a_draw_from_the_wrong_side_is_retried_once_with_a_matching_whole_photo(
         "What only library photo 1 shows is guessed" in line and "Ways on:" in line
         for line in sent_record(made)["code_changes"]
     )
+    assert all("cut in close" not in line for line in sent_record(made)["code_changes"])
     assert recorded(api, session_id, kind="shot_side_redrawn")
 
 
