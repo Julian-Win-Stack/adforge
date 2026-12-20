@@ -245,7 +245,7 @@ class OneAgentEditScene(_FreeSceneChanges):
             unknown := unknown_owner_videos(call, {self.scene: self.scene_plan.owner_video})
         ):
             raise Refused(" ".join(unknown))
-        side_review = SideReview()
+        side_review = SideReview(through=call.read_up_to)
 
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
@@ -333,6 +333,8 @@ def _run_form_edit(
                     else ()
                 )
                 result = with_before_pictures(result, job, changed.changed, planned_numbers=planned)
+            if side_review is not None:
+                result += side_review.feedback(job, saved=True)
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -341,9 +343,8 @@ def _run_form_edit(
     try:
         return save() if side_review is None else side_review.run(save)
     except plan_edits.CantEdit as cant:
-        if side_review is not None:
-            side_review.record_refusals(job)
-        raise Refused(str(cant)) from None
+        feedback = side_review.feedback(job, saved=False) if side_review is not None else ""
+        raise Refused(str(cant) + feedback) from None
 
 
 class OneAgentAddScene(_FreeSceneChanges):
@@ -365,7 +366,7 @@ class OneAgentAddScene(_FreeSceneChanges):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
         if unknown := unknown_owner_videos(call, {self.at: self.scene_plan.owner_video}):
             raise Refused(" ".join(unknown))
-        side_review = SideReview()
+        side_review = SideReview(through=call.read_up_to)
         return _run_form_edit(
             call,
             job,

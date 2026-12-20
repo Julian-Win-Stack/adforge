@@ -83,6 +83,8 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     fields = scene.model_dump()
     if fields.get("purpose") is None:
         fields.pop("purpose", None)
+    if "owner_asked_for" in fields:
+        fields["owner_asked_for"] = fields["owner_asked_for"] or ""
     if "distance" in fields:
         fields["distance"] = fields["distance"] or ""
     for box in ("photo_showing_shot", "photo_this_way"):

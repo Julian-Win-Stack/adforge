@@ -1,12 +1,15 @@
-"""Ask whether a shot needs a side its one source photo never shows."""
+"""Check what a drawn shot can copy from its one shop photo."""
 
 import json
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Self
 
-from pydantic import BaseModel, StrictBool, field_validator
+from pydantic import BaseModel, StrictBool, field_validator, model_validator
 
+from chat.models import Message, Session
 from gateway.gateway import call_model, charged_to
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
@@ -29,15 +32,36 @@ Does the shot's camera see a side of the product that this photo does not show a
 example the back when the photo shows the front, the other ear's side of a headset, the other
 face of a two-faced product)?
 Answer: photo_shows (the side or sides this photo shows, a few words), shot_needs (the side
-the shot's camera sees, a few words), unseen_side (true or false), why (one short sentence)."""
+the shot's camera sees, a few words), unseen_side (true or false), why (one short sentence).
+A second question, apart from sides. Does the shot show the product opened up or taken apart in
+a way this photo does not show at all: its inside, what is under a lid or cap, what is inside a
+closed box or pack, or its contents out of it? A product only cropped by the photo's edge, or
+worn, held, standing or lying in a new way, is not a reason.
+Answer: hidden_state (true or false), what_hidden (a few words, empty when false)."""
 UNSEEN = (
     "Scene {scene}: the shot's camera sees {needs}, and library photo {photo} shows {shows} "
     "({why}). The picture model draws only the sides its one photo shows, so it would make "
     "that side up."
 )
+HIDDEN = (
+    "Scene {scene}: the shot shows {what_hidden}, and library photo {photo} does not show "
+    "that at all. The picture model draws only what its one photo shows, so it would make "
+    "that up."
+)
 DIRECTIONS = (
-    "Turn the camera or change the action to a side a photo shows, or name in photo_this_way "
-    "a photo of the side the shot needs. The shop's real photos by side: {sides}."
+    "Turn the camera or change the action to what a photo shows, name in photo_this_way "
+    "a photo that shows it, or tell that moment without the product in frame. If the "
+    "shop owner asked for this shot in their own words, quote them in owner_asked_for "
+    "and it is drawn; then tell the owner in one line that the product in that shot is "
+    "guessed. The shop's real photos by side: {sides}."
+)
+OWNER_LINE = (
+    "Scene {scene} was drawn as the owner asked. Library photo {photo} may not show "
+    "everything that shot shows, so part of the product in it may be guessed. Tell the "
+    "owner so in one line."
+)
+QUOTE_NOT_FOUND = (
+    "Scene {scene}: the words in owner_asked_for were not found in the owner's messages."
 )
 WAYS = f"Nothing was drawn and nothing was charged. {DIRECTIONS}"
 FALLBACK_WAYS = f"The fallback was not drawn. {DIRECTIONS}"
@@ -70,6 +94,20 @@ class SideAnswer(BaseModel):
     shot_needs: str
     unseen_side: StrictBool
     why: str
+    # Receipts written before the second question only have the four side fields.
+    hidden_state: StrictBool = False
+    what_hidden: str = ""
+
+    @field_validator("what_hidden")
+    @classmethod
+    def _hidden_line(cls, value: str) -> str:
+        return " ".join(value.split())
+
+    @model_validator(mode="after")
+    def _explain_hidden_state(self) -> Self:
+        if self.hidden_state and not self.what_hidden:
+            raise ValueError("the side check did not name the hidden state")
+        return self
 
     @field_validator("photo_shows", "shot_needs", "why")
     @classmethod
@@ -141,6 +179,58 @@ def refusal_line(scene: int, photo: int, answer: SideAnswer) -> str:
     )
 
 
+@dataclass(frozen=True)
+class Finding:
+    scene: int
+    kind: notices.Kind
+    line: str
+
+    @property
+    def owner_asked(self) -> bool:
+        return self.kind == notices.SHOT_DRAWN_ON_OWNER_REQUEST
+
+    def record(self, job: Job) -> None:
+        notices.post_notice(job, self.kind, self.line, Message.Level.INFO, scene=self.scene)
+
+
+def owner_request(
+    session: Session | None, quote: str, *, through: int | None, scene: int, photo: int
+) -> Finding | None:
+    from agents.owner_quotes import whole_sentence_sources
+
+    if not quote.strip():
+        return None
+    if (
+        session is not None
+        and next(whole_sentence_sources(session, quote, through=through), None) is not None
+    ):
+        return Finding(
+            scene,
+            notices.SHOT_DRAWN_ON_OWNER_REQUEST,
+            OWNER_LINE.format(scene=scene, photo=photo),
+        )
+    return Finding(scene, notices.SHOT_OWNER_QUOTE_NOT_FOUND, QUOTE_NOT_FOUND.format(scene=scene))
+
+
+def refusals(scene: int, photo: int, answer: SideAnswer | None) -> list[Finding]:
+    if answer is None:
+        return []
+    found = []
+    if answer.unseen_side:
+        found.append(
+            Finding(scene, notices.SHOT_SIDE_NOT_IN_PHOTO, refusal_line(scene, photo, answer))
+        )
+    if answer.hidden_state:
+        found.append(
+            Finding(
+                scene,
+                notices.SHOT_HIDDEN_STATE_NOT_IN_PHOTO,
+                HIDDEN.format(scene=scene, photo=photo, what_hidden=answer.what_hidden),
+            )
+        )
+    return found
+
+
 def sides_line(job: Job, *, inventory: Iterable[LibraryEntry] | None = None) -> str:
     """The ad's usable original real photos, grouped by their library side label."""
     sides: dict[str, list[str]] = {}
@@ -162,5 +252,5 @@ def refusal(job: Job, lines: list[str], *, inventory: Iterable[LibraryEntry] | N
     return "\n".join([*lines, WAYS.format(sides=sides_line(job, inventory=inventory))])
 
 
-def fallback_refusal(job: Job, line: str) -> str:
-    return f"{line}\n{FALLBACK_WAYS.format(sides=sides_line(job))}"
+def fallback_refusal(job: Job, lines: list[str]) -> str:
+    return "\n".join([*lines, FALLBACK_WAYS.format(sides=sides_line(job))])

@@ -168,6 +168,13 @@ def edit_form_scene(
                         "draw_reason": old_plan.draw_reason,
                     }
                 )
+            if (
+                isinstance(replacement, SceneWithPurpose)
+                and not (replacement.owner_asked_for or "").strip()
+            ):
+                replacement = replacement.model_copy(
+                    update={"owner_asked_for": scene.owner_asked_for}
+                )
             keeps_photo_this_way = False
             saved_photo = photo_showing_shot_saved(scene.planned_product_photo)
             if (
@@ -233,6 +240,7 @@ def edit_form_scene(
             "photo_this_way",
             "plan_photo_this_way",
             "draw_reason",
+            "owner_asked_for",
             "owner_shot_quote",
             "owner_shot_permissions",
             "product_motion",
@@ -467,6 +475,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "photo_this_way": photo_showing_shot_saved(scene.planned_product_photo),
                 "draw_reason": scene.draw_reason,
                 "owner_shot_quote": scene.owner_shot_quote,
+                "owner_asked_for": scene.owner_asked_for,
                 "owner_shot_permissions": scene.owner_shot_permissions,
                 "owner_video": scene.owner_video,
             }
