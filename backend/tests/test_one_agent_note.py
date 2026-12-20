@@ -375,6 +375,5 @@ def test_five_planned_scenes_keep_the_note_under_three_hundred_words(ad: Job) ->
     ad.person_looks = "A short-haired presenter"
     ad.save(update_fields=["person_looks"])
 
-    # The ad's own note, without the gift-season note that follows it in season.
-    note = _note(ad).split("Today:")[1].split("Gift season:")[0]
+    note = _note(ad).split("Today:")[1]
     assert len(note.split()) < 300

@@ -26,7 +26,7 @@
           "title": "Feeling"
         },
         "reason_seen": {
-          "description": "How a stranger watching with the sound off will see, read or hear this idea's reason (built_on), whatever it is about: the item, or the person it is for. Say who or what is on screen and what happens, or the line of on-screen words when a camera cannot show it. A reason about a person is shown through that person, with the item in the same moment: the person and the item share the shot. Examples, for invented products: a scarf picked for a dad who cycles: he is wheeling his bike in, still in his helmet, when she hands it over; a tee's printed joke: the joke is readable when he turns around.",
+          "description": "How a stranger watching with the sound off will see, read or hear this idea's reason (built_on), whatever it is about: the item, or the person it is for. Say who or what is on screen and what happens, or the line of on-screen words when a camera cannot show it. A reason about a person is shown through that person, with the item in the same moment: the person and the item share the shot. Examples, for invented products: a scarf for cyclists: he pulls it up over his chin as he wheels his bike out into the cold; a tee's printed joke: the joke is readable when he turns around.",
           "title": "Reason Seen",
           "type": "string"
         },
