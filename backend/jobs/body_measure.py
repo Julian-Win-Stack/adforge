@@ -26,7 +26,7 @@ from gateway.types import Handoff, Image
 
 from . import notices, product_card
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
-from .library import LibraryEntry
+from .library import CustomerPhoto, LibraryEntry
 from .models import Job, Product
 
 logger = logging.getLogger(__name__)
@@ -303,10 +303,11 @@ def size_from_photos(
             measured = measure(job, item.file)
         except Exception as error:  # A measurement never stops the look line.
             logger.warning("Job %s: photo %s size measure failed: %s", job.pk, item.number, error)
+            origin = "customer's" if isinstance(item.source, CustomerPhoto) else "shop's"
             notices.post_once(
                 Product.objects.get(pk=job.product_id),
                 notices.PERSON_MEASURE_FAILED,
-                f"Measuring the person in the shop's photo {item.number} for the product's size "
+                f"Measuring the person in the {origin} photo {item.number} for the product's size "
                 f"failed ({type(error).__name__}: {error}); the photo is skipped.",
             )
             record.append(

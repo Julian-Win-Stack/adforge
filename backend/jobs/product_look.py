@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import PIL.Image
 import PIL.ImageOps
+from django.conf import settings
 from django.db import transaction
 from pydantic import BaseModel, Field
 
@@ -31,6 +32,7 @@ from . import (
     page,
     product_card,
     product_options,
+    real_pictures,
     rough_product_size,
     tiny_product,
 )
@@ -444,8 +446,8 @@ def _finish_size(job: Job, product: Product) -> None:
         if product.longest_side_status != SIZE_PENDING:
             return
         try:
-            if not listing_size.keep(job, product):
-                _size_from_photos(job)
+            if not listing_size.keep(job, product) and not _size_from_photos(job):
+                return
         except Exception as error:
             logger.exception("Product %s: the size read stopped", product.pk)
             notices.post_once(
@@ -470,23 +472,61 @@ def resume_interrupted() -> None:
         start(job)
 
 
-def _size_from_photos(job: Job) -> None:
-    """With no size from the page, keep the size read from the shop's own photos of the
-    product worn or held, then look for a ruler beside it. A guess from text is kept
-    separately if neither gives a size. The calls are not charged to an ad."""
+def resume_after_customer_photos(job: Job) -> None:
+    """Restart a size read deferred for customer photos, after its current attempt leaves."""
+    with job_locks.one_at_a_time(job_locks.PRODUCT_SIZE_LOCK, str(job.product_id)):
+        pending = Product.objects.filter(
+            pk=job.product_id, longest_side_status=SIZE_PENDING
+        ).exists()
+    if pending:
+        start(job)
+
+
+def _size_from_photos(job: Job) -> bool:
+    """Return false if the remaining photo-based size read has to be resumed later."""
+    from agents import page_customer_photos
+
     product = Product.objects.get(pk=job.product_id)
     if product.longest_side_mm is not None:
-        return
-    photos = real_photos(job)
+        return True
+    run = (
+        page_customer_photos.accepted_runs()
+        .filter(product_id=job.product_id)
+        .select_related("job")
+        .first()
+        if settings.CUSTOMER_PHOTOS
+        else None
+    )
+    shop = real_photos(job)
+    # A shared product can be sized before and after the run by different ads. Use its
+    # page-reading job for the worn-photo receipts on both attempts.
+    reader = run.job if run is not None else job
     source = tiny_product.FROM_PHOTOS
+    customers: list[LibraryEntry] = []
+    from_customer = False
     with charged_to(None):
-        read = body_measure.size_from_photos(job, photos)
+        read = body_measure.size_from_photos(reader, shop)
+        if read is None:
+            if (
+                run is not None
+                and page_customer_photos.accepted_runs()
+                .filter(pk=run.pk, status__in=page_customer_photos.ACTIVE)
+                .exists()
+            ):
+                return False
+            customers = real_pictures.customer_photos(job, option="")
+            if customers:
+                read = body_measure.size_from_photos(reader, customers)
+                from_customer = read is not None
         if read is None:
             source = tiny_product.FROM_BESIDE
-            read = rough_product_size.size_from_photos(job, photos)
+            read = rough_product_size.size_from_photos(reader, shop)
+            if read is None and customers:
+                read = rough_product_size.size_from_photos(reader, customers)
+                from_customer = read is not None
         if read is None:
-            rough_product_size.keep_guess(job, product)
-            return
+            rough_product_size.keep_guess(reader, product)
+            return True
     mm, record = read
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=job.product_id)
@@ -495,11 +535,21 @@ def _size_from_photos(job: Job) -> None:
             or kept.longest_side_status != SIZE_PENDING
             or kept.page_html_key != product.page_html_key
         ):
-            return
+            return True
         kept.longest_side_mm = mm
         kept.longest_side_from = source
-        kept.longest_side_photos = record
+        kept.longest_side_photos = (
+            [{**attempt, "customer": True} for attempt in record] if from_customer else record
+        )
         kept.save(update_fields=["longest_side_mm", "longest_side_from", "longest_side_photos"])
+        if from_customer:
+            notices.post_notice(
+                kept,
+                notices.CUSTOMER_PHOTO_SIZE_SOURCE,
+                f"The {source} size read used a customer's photo and measured {mm:g} mm.",
+                Message.Level.INFO,
+            )
+    return True
 
 
 def _after_the_card(product: Product) -> Product:

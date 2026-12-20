@@ -17,7 +17,15 @@ from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import photo_quality, product_edges
-from jobs.library import FrameWords, PagePhoto, PictureLabel, Side, add_to_library, library_of
+from jobs.library import (
+    CustomerPhoto,
+    FrameWords,
+    PagePhoto,
+    PictureLabel,
+    Side,
+    add_to_library,
+    library_of,
+)
 from jobs.models import Job, LibraryItem, Scene, SceneStep
 
 from .conftest import HeldSteps, handoffs, picture, recorded
@@ -40,15 +48,15 @@ def _box(*, right: float, worn: bool = False) -> dict[str, Any]:
     return {"box": {"left": 0, "top": 0, "right": right, "bottom": 0.01}, "worn": worn}
 
 
-def _photo(number: int, width: int, side: Side = "front") -> str:
+def _photo(number: int, width: int, side: Side = "front", *, customer: bool = False) -> str:
     job = Job.objects.get()
     file = file_store.save(f"photo-{number}.png", picture(width, 240, (number, 95, 125)))
-    job.product.photos.create(position=number, file=file)
+    job.product.photos.create(position=number, file=file, from_customer=customer)
     add_to_library(
         job,
         file,
         PictureLabel(kind="side", side=side, alone="yes", colour="green", label="A mug."),
-        PagePhoto(photo=number),
+        CustomerPhoto(photo=number) if customer else PagePhoto(photo=number),
         words=FrameWords(),
     )
     return file
@@ -61,7 +69,7 @@ def _allow_whole(fake: FakeModel, *files: str) -> None:
 
     fake.answer_unscripted(product_edges.PURPOSE, edge_mark)
     job = Job.objects.get()
-    for photo in library_of(job):
+    for photo in library_of(job, include_customer_photos=True):
         if photo.file in files:
             assert product_edges.mark(job, photo).whole
 
@@ -309,3 +317,56 @@ def test_switching_off_source_preparation_keeps_the_whole_named_photo(
     assert draw["pictures"] == [LibraryItem.objects.get(number=1).file]
     assert not handoffs(shot_photo.COUNT_PURPOSE)
     assert "source_preparation" not in form(starting_pictures()[1])
+
+
+@pytest.mark.parametrize(
+    ("picked", "shop_pixels", "customer_pixels", "wanted", "calls", "named_customer", "worn"),
+    [
+        ([3], 150, 500, 3, [[3]], False, False),
+        ([], 0, 150, 4, [[3], [4]], False, False),
+        ([3], 149, 150, 4, [[3], [4]], False, False),
+        ([3], 149, 149, 1, [[3], [4]], False, False),
+        ([3], 150, 500, 3, [[3]], True, False),
+        ([], 0, 500, 5, [], True, True),
+    ],
+)
+def test_the_bigger_photo_checks_shop_photos_before_customer_photos(
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    picked: list[int],
+    shop_pixels: int,
+    customer_pixels: int,
+    wanted: int,
+    calls: list[list[int]],
+    named_customer: bool,
+    worn: bool,
+) -> None:
+    shop = _photo(3, 1000)
+    customer = _photo(4, 1000, customer=True)
+    _allow_whole(fake_model, shop, customer)
+    arguments = shots(1)[1]
+    if named_customer:
+        _photo(5, 400, customer=True)
+        arguments["shots"][0]["photo_this_way"] = 5
+    fake_model.respond(
+        shot_photo.COUNT_PURPOSE,
+        _box(right=0.25, worn=worn),
+        *([_box(right=shop_pixels / 1000)] if picked else []),
+        *([_box(right=customer_pixels / 1000)] if wanted not in (3, 5) else []),
+    )
+    fake_model.respond(
+        shot_photo.LOOK_PURPOSE,
+        {"numbers": picked, "why": ""},
+        *([{"numbers": [4], "why": ""}] if wanted not in (3, 5) else []),
+    )
+    start_shots(arguments)
+    tasks.run_scene_step(SceneStep.objects.get().pk)
+
+    made = starting_pictures()[1]
+    assert [call["photos"] for call in handoffs(shot_photo.LOOK_PURPOSE)] == calls
+    assert form(made)["start_from"] == wanted
+    assert form(made)["source_preparation"]["cut"] is (wanted == 1)
+    if wanted == 4:
+        assert any("a customer's photo" in line for line in sent_record(made)["code_changes"])
+        assert recorded(api, session_id, kind="customer_photo_bigger_source")

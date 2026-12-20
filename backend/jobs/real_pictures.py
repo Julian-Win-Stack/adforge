@@ -106,6 +106,15 @@ def real_pictures(
     return sorted(originals, key=lambda item: (item.alone != "no", item.number))
 
 
+def customer_photos(job: Job, *, option: str | None = None) -> list[LibraryEntry]:
+    """The customer's real photos usable for this option, apart from the shop's group."""
+    return [
+        item
+        for item in library_items.drawing_photos(job, option=option)
+        if isinstance(item.source, CustomerPhoto) and item.kind not in ("chart", "how-to")
+    ]
+
+
 def real_width(job: Job, item: LibraryEntry) -> float | None:
     """The frame's width in real pixels, without enlargement."""
     measurement = photo_quality.measure_file(job, item.file)

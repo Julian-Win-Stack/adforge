@@ -35,7 +35,9 @@ def listing_job() -> Job:
     return job
 
 
-def _put_photo(job: Job, position: int, width: int, *, measured: bool) -> None:
+def _put_photo(
+    job: Job, position: int, width: int, *, measured: bool, customer: bool = False
+) -> None:
     data = io.BytesIO()
     PIL.Image.new("RGB", (width, 100), "white").save(data, format="PNG")
     key = file_store.save(f"tests/listing-{position}.png", data.getvalue())
@@ -49,7 +51,11 @@ def _put_photo(job: Job, position: int, width: int, *, measured: bool) -> None:
         }
     )
     library.add_to_library(
-        job, key, label, library.PagePhoto(photo=position), check_on_screen=False
+        job,
+        key,
+        label,
+        library.CustomerPhoto(photo=position) if customer else library.PagePhoto(photo=position),
+        check_on_screen=False,
     )
 
 
@@ -296,3 +302,19 @@ def test_a_listing_call_interrupted_after_dispatch_is_skipped_without_paying_aga
         and "the worker stopped before the listing reader answered" in notice["text"]
         for notice in listing_job.product.warnings
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_customer_photo_with_a_measurement_label_is_not_listing_evidence(
+    listing_job: Job, fake_model: FakeModel
+) -> None:
+    _put_photo(listing_job, 2, 100, measured=True)
+    _put_photo(listing_job, 3, 600, measured=True, customer=True)
+    fake_model.respond(PURPOSE, {"measurements": [_measurement(20, "cm")]})
+
+    assert listing_size.keep(listing_job, listing_job.product)
+
+    [call] = ModelCall.objects.filter(purpose=PURPOSE)
+    assert [image["key"] for image in call.images] == [
+        listing_job.product.library.get(number=2).file
+    ]
