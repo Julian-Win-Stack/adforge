@@ -28,7 +28,7 @@ from django.utils import timezone
 from chat.models import Session
 from gateway.models import ModelCall
 from gateway.types import Happened, Said, StepFinished, ToolUse
-from jobs import ad_words, library_items, product_card, product_options
+from jobs import ad_words, library_items, owner_size, product_card, product_options
 from jobs.models import Job, Product
 
 from . import dropped_ads, free_ads, gift_season
@@ -270,6 +270,8 @@ def _product_facts(product: Product) -> list[Fact]:
             "There is no look line now.",
             marker=product_card.LOOK_LINE.split("{", 1)[0],
         ),
+        # Ticket #1943 (prototype): ask the owner the size on the Ideas card.
+        Fact("owner_size_ask", owner_size.ask_fact(product), ""),
         Fact(
             "photo_options",
             product_options.in_the_photos(product),
