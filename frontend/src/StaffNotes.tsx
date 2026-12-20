@@ -386,7 +386,7 @@ export function FixStatusPill({
 /** A chat with no statuses, one list for all, so a pill's saved ticks don't reset each render. */
 export const NO_STATUSES: number[] = [];
 
-function sameIds(one: number[], other: number[]): boolean {
+export function sameIds(one: number[], other: number[]): boolean {
   return one.length === other.length && one.every((id, i) => id === other[i]);
 }
 
