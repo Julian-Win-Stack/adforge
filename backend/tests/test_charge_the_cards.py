@@ -36,7 +36,7 @@ from .test_card_on_file import (
     _webhook,
 )
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db(transaction=True)]
 
 CHARGE = "/api/auth/people/charge/"
 
