@@ -69,8 +69,18 @@ def _launch() -> None:
     OfferSettings.objects.filter(pk=founding_offer.current().pk).update(launched_at=timezone.now())
 
 
+# The browser a test's shop uses: it keeps the cookie the pay link sets, as a browser does.
+_BROWSER: list[APIClient] = []
+
+
+@pytest.fixture(autouse=True)
+def browser() -> APIClient:
+    _BROWSER[:] = [APIClient()]
+    return _BROWSER[0]
+
+
 def _tap(email: str, api: APIClient | None = None) -> Any:
-    return (api or APIClient()).post(PAY, {"email": email}, format="json")
+    return (api or _BROWSER[0]).post(PAY, {"email": email}, format="json")
 
 
 def _page_id(answer: Any) -> str:
@@ -94,11 +104,11 @@ def _finish(stripe: FakeStripeWithPay, page_id: str) -> None:
 
 
 def _done(token: str, api: APIClient | None = None) -> Any:
-    return (api or APIClient()).get(f"{PAY}done/{token}/")
+    return (api or _BROWSER[0]).get(f"{PAY}done/{token}/")
 
 
 def _make(token: str, api: APIClient | None = None, password: str = PASSWORD) -> Any:
-    return (api or APIClient()).post(f"{PAY}done/{token}/", {"password": password}, format="json")
+    return (api or _BROWSER[0]).post(f"{PAY}done/{token}/", {"password": password}, format="json")
 
 
 def _add_card_for(stripe: FakeStripeWithPay, email: str) -> str:
@@ -130,7 +140,7 @@ def test_signed_out_the_page_shows_the_new_account_box_and_signed_in_names_the_a
 
 
 def test_with_the_offer_off_paying_is_not_open(stripe: FakeStripeWithPay) -> None:
-    assert APIClient().get(PAY).json() == {"open": False, "detail": pay_link.NOT_OPEN}
+    assert APIClient().get(PAY).status_code == 404
     assert _tap(NEW).status_code == 404
     assert APIClient().get(f"{PAY}done/anything/").status_code == 404
     assert stripe.pages == {}
@@ -232,8 +242,11 @@ def test_the_done_page_makes_the_account_with_the_card_and_signs_in(
     assert _done(token).json()["state"] == "make_account"
     assert _make(token, password="short").json()["password"]
 
-    browser = APIClient()
-    made = _make(token, browser)
+    other_browser = APIClient()
+    assert _done(token, other_browser).json()["state"] == "later"
+    assert _make(token, other_browser).status_code == 400
+
+    made = _make(token)
 
     assert made.status_code == 201, made.content
     assert made.json()["email"] == NEW
@@ -242,7 +255,7 @@ def test_the_done_page_makes_the_account_with_the_card_and_signs_in(
     assert card.user == user
     assert card.joined_at is not None
     assert not PendingSignUp.objects.exists()
-    assert browser.get("/api/auth/me/").status_code == 200
+    assert _BROWSER[0].get("/api/auth/me/").status_code == 200
     # A second try, from any browser, is refused: the account is made.
     assert _make(token).status_code == 400
     assert _done(token).json()["state"] == "account"
@@ -362,9 +375,12 @@ def test_people_shows_waiting_cards_counts_them_and_removes_one(
     assert totals["on_file"] == 1 and totals["taken"] == 1
     assert signed_in_client(_shop()).get("/api/auth/people/waiting/").status_code == 403
 
+    token = _token(stripe, "cs_1")
     removed = api.post("/api/auth/people/waiting/remove/", {"email": NEW}, format="json").json()
 
-    assert removed["waiting"][0]["card"]["state"] == "removed"
+    # A removed card no longer waits: no row, and the done page can't make the account.
+    assert removed == {"waiting": []}
+    assert _make(token).status_code == 400
     assert stripe.removed == ["pm_cs_1"]
     assert api.get("/api/auth/people/cards/").json()["taken"] == 0
     # A removed card is never charged, and the email can add a card again.

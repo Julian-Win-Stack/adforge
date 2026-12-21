@@ -10,13 +10,12 @@ one password.
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
-from urllib.parse import quote
+from typing import Any, Literal
 
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from . import founding_offer
@@ -54,18 +53,27 @@ def new_account_box() -> dict[str, Any] | None:
     return founding_offer._offer([])
 
 
-def open_for(email: str, site: str) -> str | None:
-    """Opens the Stripe page `email` is offered and answers where to send the browser, or
-    None when it is offered nothing (a card on file or paid, staff, or a card waiting)."""
+@dataclass(frozen=True)
+class Opened:
+    """A Stripe page opened from the pay link: where to send the browser, and the token
+    its done page goes by."""
+
+    url: str
+    token: str
+
+
+def open_for(email: str, site: str) -> Opened | None:
+    """Opens the Stripe page `email` is offered, or None when it is offered nothing (a card
+    on file or paid, staff, or a card waiting)."""
     payer, box = box_for(email)
     if box is None:
         return None
     token = new_token()
     base = site.rstrip("/")
-    back = Return(f"{base}/pay?done={token}", f"{base}/pay?email={quote(email)}", token)
-    if box["kind"] == "card":
-        return founding_offer._open_card(payer, None, back)
-    return founding_offer._open_pay(payer, box["kind"], None, back)
+    back = Return(f"{base}/pay?done={token}", founding_offer.pay_link(email, site=base), token)
+    if box["kind"] == "card":  # The kinds: "card", "pay" or "retry".
+        return Opened(founding_offer._open_card(payer, None, back), token)
+    return Opened(founding_offer._open_pay(payer, box["kind"], None, back), token)
 
 
 @dataclass(frozen=True)
@@ -75,7 +83,7 @@ class Done:
     too late to make it here: the emailed link or sign-up) or "not_finished" (back to the
     pay page)."""
 
-    state: str
+    state: Literal["account", "make_account", "later", "not_finished"]
     email: str
     line: str = ""
 
@@ -96,13 +104,16 @@ def _kept_card(page: CardPage) -> Card | None:
     """Keeps what the page saved or paid (once, as the webhook does), and answers the card,
     or None while the page isn't finished."""
     card = founding_offer.record(page.stripe_id)
-    if card is None or card.failed_at is not None:
+    if card is None or card.failed_at is not None or card.removed_at is not None:
+        # Not finished, failed, or removed by staff since: nothing kept to show or to give.
         return None
     return card
 
 
-def done(token: str) -> Done | None:
-    """The done page for a pay link page, or None when the token names none."""
+def done(token: str, browser: str | None) -> Done | None:
+    """The done page for a pay link page, or None when the token names none. Only the
+    browser that opened the page (`browser`: its BROWSER_COOKIE) is offered to make the
+    account here."""
     page = _page(token)
     if page is None:
         return None
@@ -111,7 +122,7 @@ def done(token: str) -> Done | None:
         return Done("not_finished", page.email)
     if founding_offer.account_with(page.email) is not None:
         return Done("account", page.email, _line(card))
-    if timezone.now() - page.opened_at > MAKE_ACCOUNT_WITHIN:
+    if timezone.now() - page.opened_at > MAKE_ACCOUNT_WITHIN or browser != token:
         return Done("later", page.email, _line(card))
     return Done("make_account", page.email, _line(card))
 
@@ -125,12 +136,25 @@ class Refused(Exception):
         self.messages = messages
 
 
-def make_account(token: str, password: str) -> User:
+# The cookie the browser that tapped the pay link's button keeps: only it can make the
+# account on the done page, not a forwarded link.
+BROWSER_COOKIE = "adforge_pay"
+
+
+def make_account(token: str, password: str, browser: str | None) -> User:
     """Makes the account for the done page's email, with this password, and gives it the
-    card waiting for it. Only for a finished page opened within MAKE_ACCOUNT_WITHIN, and
-    only while no account has the email."""
+    card waiting for it. Only for a finished page opened within MAKE_ACCOUNT_WITHIN by this
+    browser (`browser`: its BROWSER_COOKIE), and only while no account has the email."""
     page = _page(token)
-    if page is None or timezone.now() - page.opened_at > MAKE_ACCOUNT_WITHIN:
+    if page is None or browser != token:
+        raise Refused(
+            "detail",
+            [
+                "Open this page in the browser you added your card in, or use the link we"
+                " emailed you."
+            ],
+        )
+    if timezone.now() - page.opened_at > MAKE_ACCOUNT_WITHIN:
         raise Refused("detail", ["This link has run out. Use the link we emailed you."])
     if _kept_card(page) is None:
         raise Refused("detail", ["Your card isn't saved yet. Go back and add it first."])
@@ -141,11 +165,15 @@ def make_account(token: str, password: str) -> User:
     except ValidationError as refused:
         raise Refused("password", list(refused.messages)) from refused
     user.set_password(password)
-    with transaction.atomic():
-        founding_offer.lock_email(email)
-        if User.objects.filter(username__iexact=email).exists():
-            raise Refused("detail", ["That email already has an account. Sign in instead."])
-        user.save()
-        founding_offer.take_waiting_card(user)
-        PendingSignUp.objects.filter(email=email).delete()
+    taken = Refused("detail", ["That email already has an account. Sign in instead."])
+    try:
+        with transaction.atomic():
+            founding_offer.lock_email(email)
+            if User.objects.filter(username__iexact=email).exists():
+                raise taken
+            user.save()
+            founding_offer.take_waiting_card(user)
+            PendingSignUp.objects.filter(email=email).delete()
+    except IntegrityError:  # Made at the same moment, by the emailed invite.
+        raise taken from None
     return user

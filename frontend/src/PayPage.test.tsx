@@ -86,8 +86,7 @@ test("signed in with no email in the link, the page names the account and has no
 
 test("while paying isn't open the page says so", async () => {
   openAt("/pay");
-  answers["GET /api/auth/pay-link/"] = () =>
-    Response.json({ open: false, detail: "Paying isn't open right now." });
+  answers["GET /api/auth/pay-link/"] = () => Response.json({}, { status: 404 });
   render(<PayPage />);
   expect(await screen.findByText("Paying isn't open right now.")).toBeTruthy();
 });
@@ -163,21 +162,7 @@ test("People copies each pay link and lists cards waiting for an account", async
     ]);
   answers["GET /api/auth/people/charge/"] = () =>
     Response.json({ cards: 1, total_usd: 20, running: false, launched_at: null });
-  answers["POST /api/auth/people/waiting/remove/"] = () =>
-    Response.json({
-      waiting: [
-        {
-          email: "new@shop.test",
-          card: {
-            state: "removed",
-            brand: "visa",
-            last4: "4242",
-            at: "2026-12-21T00:00:00Z",
-            reason: "",
-          },
-        },
-      ],
-    });
+  answers["POST /api/auth/people/waiting/remove/"] = () => Response.json({ waiting: [] });
   render(<PeopleDialog onClose={() => {}} />);
 
   const waiting = await screen.findByRole("listitem", { name: "new@shop.test" });
@@ -192,5 +177,5 @@ test("People copies each pay link and lists cards waiting for an account", async
 
   await userEvent.click(within(waiting).getByRole("button", { name: "Remove card" }));
   await userEvent.click(within(waiting).getByRole("button", { name: "Remove" }));
-  expect(await within(waiting).findByText("Card removed")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "new@shop.test" })).toBeNull());
 });

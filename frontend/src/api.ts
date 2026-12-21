@@ -818,7 +818,10 @@ export type PayLinkPage =
 
 export async function readPayLink(email: string | null): Promise<PayLinkPage> {
   const query = email ? `?email=${encodeURIComponent(email)}` : "";
-  return readJson<PayLinkPage>(await apiFetch(`/api/auth/pay-link/${query}`));
+  const response = await apiFetch(`/api/auth/pay-link/${query}`);
+  // The pay link isn't there while the founding offer is off.
+  if (response.status === 404) return { open: false, detail: "Paying isn't open right now." };
+  return readJson<PayLinkPage>(response);
 }
 
 /** Taps the pay link's button for `email` (empty: the signed-in account): the Stripe page to

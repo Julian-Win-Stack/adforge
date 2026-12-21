@@ -761,8 +761,7 @@ class PayLink(ThrottlePostsOnly, APIView):
     throttle_scope = "pay-link"
 
     def get(self, request: Request) -> Response:
-        if not founding_offer.is_on():
-            return Response({"open": False, "detail": pay_link.NOT_OPEN})
+        _offer_is_on()
         account = _limited_account(request)
         if account is not None and not request.query_params.get("email"):
             box = founding_offer.offer_for(account)
@@ -790,13 +789,23 @@ class PayLink(ThrottlePostsOnly, APIView):
             email = account.email.lower()
         site = settings.PUBLIC_APP_URL or _site(request)
         try:
-            url = pay_link.open_for(email, site)
+            opened = pay_link.open_for(email, site)
         except payments.StripeFailed:
             detail = "Couldn't open the card page. Try again in a minute."
             return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-        if url is None:
+        if opened is None:
             return Response({"url": None, "detail": pay_link.NOTHING})
-        return Response({"url": url}, status=status.HTTP_201_CREATED)
+        answer = Response({"url": opened.url}, status=status.HTTP_201_CREATED)
+        # Only this browser can make the account on the done page.
+        answer.set_cookie(
+            pay_link.BROWSER_COOKIE,
+            opened.token,
+            max_age=int(pay_link.MAKE_ACCOUNT_WITHIN.total_seconds()),
+            httponly=True,
+            secure=request.is_secure(),
+            samesite="Lax",
+        )
+        return answer
 
 
 class PayLinkDone(ThrottlePostsOnly, APIView):
@@ -812,7 +821,7 @@ class PayLinkDone(ThrottlePostsOnly, APIView):
     def get(self, request: Request, token: str) -> Response:
         _offer_is_on()
         try:
-            found = pay_link.done(token)
+            found = pay_link.done(token, request.COOKIES.get(pay_link.BROWSER_COOKIE))
         except payments.StripeFailed:
             detail = "Couldn't reach the card service. Reload the page in a minute."
             return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -826,7 +835,8 @@ class PayLinkDone(ThrottlePostsOnly, APIView):
         given = PasswordSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         try:
-            user = pay_link.make_account(token, given.validated_data["password"])
+            browser = request.COOKIES.get(pay_link.BROWSER_COOKIE)
+            user = pay_link.make_account(token, given.validated_data["password"], browser)
         except pay_link.Refused as refused:
             return _refused(refused.field, refused.messages)
         except payments.StripeFailed:

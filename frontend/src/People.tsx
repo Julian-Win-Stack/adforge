@@ -333,6 +333,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
             <CopyPayLink />
           </div>
         )}
+        {waitingNote && <p className="people-numbers">{waitingNote}</p>}
         {waiting.length > 0 && (
           <ul className="people-list" aria-label="Cards waiting for an account">
             {waiting.map((row) => (
@@ -343,9 +344,6 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                   <span className={`people-card people-card-${row.card.state}`}>
                     {cardLine(row.card)}
                   </span>
-                  {confirmingWaiting === null && waitingNote && row === waiting[0] && (
-                    <span className="people-numbers">{waitingNote}</span>
-                  )}
                 </div>
                 <div
                   className={`people-row-actions${confirmingWaiting === row.email ? " people-row-confirm" : ""}`}

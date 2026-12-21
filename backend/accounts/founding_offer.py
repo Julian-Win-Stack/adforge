@@ -1055,9 +1055,9 @@ def mail_failed_charge(card: Card) -> None:
 # adds its card for its email. A card for an email with no account waits for it.
 
 
-def pay_link(email: str = "") -> str:
+def pay_link(email: str = "", *, site: str = "") -> str:
     """The pay link, filled in with `email` when one is given."""
-    site = settings.PUBLIC_APP_URL.rstrip("/")
+    site = (site or settings.PUBLIC_APP_URL).rstrip("/")
     return f"{site}/pay?email={quote(email)}" if email else f"{site}/pay"
 
 
@@ -1116,10 +1116,10 @@ def take_waiting_card(user: User) -> None:
 
 
 def waiting_cards() -> list[dict[str, Any]]:
-    """Cards waiting for an account, one row per email (its newest card), as People shows
-    them, newest first."""
+    """Cards waiting for an account, one row per email, as People shows them, newest first.
+    A removed card no longer waits, so it has no row."""
     rows: dict[str, dict[str, Any]] = {}
-    for card in Card.objects.filter(user=None).order_by("-saved_at", "-pk"):
+    for card in Card.objects.filter(user=None, removed_at=None).order_by("-saved_at", "-pk"):
         if card.email not in rows:
             rows[card.email] = {"email": card.email, "card": _state_of(card)}
     return list(rows.values())
