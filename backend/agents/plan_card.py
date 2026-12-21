@@ -2446,6 +2446,15 @@ class _ChangeNotKept(Exception):
     """A changed idea can't be kept: told after the take's transaction, so the notice stays."""
 
 
+class _MoreThanLeft(Exception):
+    """The owner chose more ideas than the account can start here: none is started."""
+
+    def __init__(self, chosen: int, left: int) -> None:
+        super().__init__(f"{chosen} ideas chosen, {left} left")
+        self.chosen = chosen
+        self.left = left
+
+
 class TakeOwnersIdea(AdTool):
     """Start ads from what the owner approved in their words, typed in the chat, in the card's
     own-idea box, or before the card. Their words may choose ideas from the card, change some
@@ -2536,8 +2545,10 @@ class TakeOwnersIdea(AdTool):
         except ad_limit.LimitReached:
             # Nothing was started: the take's transaction rolled back.
             result = free_ads.stopped(call.session)
-            ToolCall.objects.filter(pk=call.pk).update(result=result)
-            return result
+        except _MoreThanLeft as asked:
+            result = free_ads.which_to_make(call.session, asked.chosen, asked.left)
+        ToolCall.objects.filter(pk=call.pk).update(result=result)
+        return result
 
     def _take_counted(self, call: ToolCall, fixed: list[str]) -> str:
         """The take, with each ad it starts counted under the free ad limit; raises
@@ -2603,10 +2614,9 @@ class TakeOwnersIdea(AdTool):
             option = _option(job, named, in_words=True)
             if named.strip() and not option:
                 raise Refused(f"{named!r} is not one of the page's product options.")
-            # The free ad limit (spec #1535): start as many of the chosen ideas as the owner has
-            # ads left, in the order given. The ad this take gives its first idea to may already
-            # be counted, or picked before the limit was turned on.
-            left_out: list[int] = []
+            # The free ad limit (spec #1535): more chosen ideas than the owner has ads left
+            # start none, and the Producer asks which (ticket #1988). The ad this take gives its
+            # first idea to may already be counted, or picked before the limit was turned on.
             limit = ad_limit.locked_state(session)
             if limit is not None:
                 allowed = limit.left + (
@@ -2615,7 +2625,7 @@ class TakeOwnersIdea(AdTool):
                 if allowed <= 0:
                     raise ad_limit.LimitReached(limit, limit.sentence())
                 if len(idea_numbers) > allowed:
-                    idea_numbers, left_out = idea_numbers[:allowed], idea_numbers[allowed:]
+                    raise _MoreThanLeft(len(idea_numbers), allowed)
             ads = [job]
             # Read before the take saves its own answer over the card's.
             made_before = made_ideas(card) if card is not None else []
@@ -2669,9 +2679,7 @@ class TakeOwnersIdea(AdTool):
                         words_option = ""
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
-                    kept[CHANGED_IDEAS], photo_facts = self._changed_ideas(
-                        card, changed, left_out, job=job
-                    )
+                    kept[CHANGED_IDEAS], photo_facts = self._changed_ideas(card, changed, job=job)
                 if seconds is not None and length is not None and seconds in length["seconds"]:
                     seconds = None
                 if has_option_answer:
@@ -2734,7 +2742,6 @@ class TakeOwnersIdea(AdTool):
                     session,
                     card,
                     ads,
-                    left_out=left_out,
                     acknowledge=card is not None
                     or LENGTH_TARGET in selected
                     and selected.get("idea") is None,
@@ -2754,19 +2761,16 @@ class TakeOwnersIdea(AdTool):
         return result
 
     def _changed_ideas(
-        self, card: PlanCard, notes: list[str], left_out: Collection[int], *, job: Job
+        self, card: PlanCard, notes: list[str], *, job: Job
     ) -> tuple[dict[str, dict[str, Any]], list[str]]:
         """The saved rewrites, by their card indexes, and facts about their chosen pictures.
-        leaving out the ideas in `left_out`, which aren't started. `_with_changes_fixed`
-        already made each one a chosen idea, changed once."""
+        `_with_changes_fixed` already made each one a chosen idea, changed once."""
         if not card.card.get(WHOLE_AD):
             raise Refused("this card's ideas can't be changed here. Show a new card instead.")
         given = card.card.get(LENGTH_TARGET)
         kept: dict[str, dict[str, Any]] = {}
         checked: list[tuple[int, OneAgentIdea]] = []
         for change in self.changed_ideas:
-            if change.replaces in left_out:
-                continue
             idea = _tidied_one_agent_idea(
                 _tidied_base_idea(change.replaces, change, notes), change.replaces, notes
             )
@@ -2917,7 +2921,6 @@ def _taken(
     card: PlanCard | None,
     ads: list[Job],
     *,
-    left_out: Sequence[int],
     acknowledge: bool,
 ) -> str:
     """Acknowledge the ad lengths and give the Producer the saved direction for each ad."""
@@ -2938,8 +2941,6 @@ def _taken(
         if answers := saved.get("answers"):
             line += " " + " ".join(answers)
         lines.append(line)
-    if left_out:
-        lines.append(free_ads.not_started(session, left_out))
     return "\n".join(lines) + "\n\n" + _plan_guidance(ads[0], selected_ideas)
 
 

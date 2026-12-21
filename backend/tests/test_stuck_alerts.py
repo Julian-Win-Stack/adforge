@@ -42,7 +42,7 @@ from gateway.types import (
 from jobs import firecrawl, notices
 from jobs.models import Job, PlanCard, ProducedItem, Product, ProductPhoto
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db]
 
 # 9:00 AM UTC = 1:00 AM Pacific.
 START = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
@@ -643,7 +643,7 @@ def test_the_out_of_ads_box_mails_once_per_allowance(ad_limit_on: None) -> None:
     assert run(3) == []
 
     # Staff add ads: the old box is no news, and nothing goes while ads are left.
-    AdAllowance.objects.create(user=ring, added=2)
+    AdAllowance.objects.create(user=ring, free_ads=5)
     assert run(10) == []
     saw_stop(ring, 20)  # A stale box on another tab, ads still left.
     assert run(21) == []

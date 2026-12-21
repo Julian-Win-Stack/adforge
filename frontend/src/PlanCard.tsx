@@ -169,7 +169,8 @@ function offerFor(
   const title = plans?.choices[index]?.title;
   if (title === undefined || !more.left.includes(index)) return undefined;
   return {
-    makeOff: stopped(limit),
+    makeOff: limit?.paused === true,
+    stop: stopped(limit) && !limit.paused ? limit : undefined,
     onMake: () => more.onMake(index),
     onChange: (words) => more.onChange(index, words),
   };
@@ -232,7 +233,6 @@ export function OtherIdeas({
           </div>
         </div>
       )}
-      {open && stopped(limit) && !limit.paused && <LimitStop limit={limit} />}
     </div>
   );
 }
@@ -360,6 +360,13 @@ export function PlanCardView({
   const [ownTicks, setOwnTicks] = useState(
     typeof card.own_ticks === "boolean" ? card.own_ticks : Array.isArray(card.ticked),
   );
+  // With 1 ad left the ideas and the own-idea box are one choice (ticket #1988): whether the
+  // box's words are the chosen one. Words kept after an idea was tapped are not sent.
+  const [ideaChosen, setIdeaChosen] = useState(
+    () => !(Array.isArray(card.ticked) && card.ticked.length > 0),
+  );
+  // With no ad left, Make shows the stop box instead of sending.
+  const [stopShown, setStopShown] = useState(false);
   // Answers typed under questions after the ideas, by question key, in the owner's words.
   const [typed, setTyped] = useState<Record<string, string>>(() =>
     modern ? { ...(card.typed ?? {}) } : {},
@@ -511,13 +518,18 @@ export function PlanCardView({
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
   // Under the free ad limit each ticked idea uses one ad, and so do the owner's own words.
   const counting = modern && !readOnly && limit !== null ? limit : null;
-  const atStop = stopped(counting);
-  const wanted = selectedIdeas.length + (modern && idea.trim() ? 1 : 0);
-  const full = counting !== null && wanted >= counting.left;
-  const overLimit = counting !== null && wanted > counting.left;
+  // A paused account's card is stopped up front. With no ad left the owner may still tick
+  // ideas, and the stop box drops only when they press Make (ticket #1988).
+  const atStop = counting?.paused === true;
+  const noneLeft = counting !== null && !atStop && counting.left === 0;
+  const oneChoice = counting !== null && !atStop && counting.left === 1;
+  const ideaCounts = modern && idea.trim() !== "" && (!oneChoice || ideaChosen);
+  const wanted = selectedIdeas.length + (ideaCounts ? 1 : 0);
+  const full = counting !== null && counting.left >= 2 && wanted >= counting.left;
+  const overLimit = counting !== null && counting.left >= 1 && wanted > counting.left;
   // On an Ideas card the box's words go with the ticks; the agent reads whether they change
   // the ticked ideas or are a new one.
-  const ownIdea = modern && idea.trim() ? { idea: idea.trim() } : {};
+  const ownIdea = ideaCounts ? { idea: idea.trim() } : {};
 
   // Everything the owner has done on the card so far, as "Update the ideas" sends it.
   const draft: PlanCardDraft = {
@@ -537,6 +549,13 @@ export function PlanCardView({
   }, [draftKey, modern, readOnly]);
 
   function chooseIdea(index: number) {
+    if (oneChoice) {
+      // The tick moves to the tapped idea; any words in the box stay, not chosen.
+      setOwnTicks(true);
+      setIdeaChosen(false);
+      setSelectedIdeas([index]);
+      return;
+    }
     if (full && !selectedIdeas.includes(index)) return;
     if (!modern) setIdea("");
     setOwnTicks(true);
@@ -553,7 +572,9 @@ export function PlanCardView({
       await onAnswer(sent);
     } catch (error) {
       // No ad left: the chat's limit changes and the stop box says so.
-      if (!(error instanceof LimitReachedError && stopped(error.limit))) {
+      if (error instanceof LimitReachedError && stopped(error.limit)) {
+        setStopShown(true);
+      } else {
         setProblem(
           error instanceof ApiError ? error.message : "That didn't go through. Try again.",
         );
@@ -591,6 +612,8 @@ export function PlanCardView({
       void askChanges();
     } else if (!last) {
       forward();
+    } else if (noneLeft) {
+      setStopShown(true);
     } else if (selectedIdeas.length === 0) {
       void send({ choices, idea: idea.trim(), ...(modern ? answers : {}) });
     } else if (modern) {
@@ -799,7 +822,11 @@ export function PlanCardView({
               savedIdea && <p className="plan-card-idea plan-card-saved-idea">{savedIdea}</p>
             ) : (
               <textarea
-                className="plan-card-idea"
+                className={
+                  oneChoice && idea.trim() && !ideaChosen
+                    ? "plan-card-idea plan-card-idea-not-chosen"
+                    : "plan-card-idea"
+                }
                 aria-label="Or describe your own idea"
                 placeholder="Or describe your own idea…"
                 rows={1}
@@ -809,6 +836,15 @@ export function PlanCardView({
                 onChange={(event) => {
                   const text = event.target.value;
                   setIdea(text);
+                  if (oneChoice) {
+                    // Typing makes the owner's own idea the one ad.
+                    if (text.trim()) {
+                      setSelectedIdeas([]);
+                      setIdeaChosen(true);
+                      setOwnTicks(true);
+                    }
+                    return;
+                  }
                   if (text && (!modern || !ownTicks)) setSelectedIdeas([]);
                   if (text) setOwnTicks(true);
                 }}
@@ -870,7 +906,12 @@ export function PlanCardView({
               {noted ? (
                 <span className="plan-card-hint">Nothing is made yet.</span>
               ) : (
-                onIdeas && modern && <span className="plan-card-hint">Pick one or more.</span>
+                onIdeas &&
+                modern && (
+                  <span className="plan-card-hint">
+                    {oneChoice ? "Pick one." : "Pick one or more."}
+                  </span>
+                )
               )}
               <button
                 type="submit"
@@ -883,16 +924,17 @@ export function PlanCardView({
           </>
         )}
       </form>
-      {stopped(counting) && !folded && <LimitStop limit={counting} />}
-      {offering && expanded && stopped(limit) && !limit.paused && <LimitStop limit={limit} />}
+      {counting && (atStop || (noneLeft && stopShown)) && !folded && <LimitStop limit={counting} />}
     </div>
   );
 }
 
 /** What the buttons on an idea with no ad yet do. */
 type IdeaOffer = {
-  /** No ad can start: "Make this idea too" is off. */
+  /** The account is paused: "Make this idea too" is off. */
   makeOff: boolean;
+  /** No ad left: "Make this idea too" drops this stop box under the idea and sends nothing. */
+  stop?: FreeAdsLimit;
   onMake: () => Promise<void>;
   onChange: (words: string) => Promise<void>;
 };
@@ -946,6 +988,7 @@ function IdeaRow({
   const [change, setChange] = useState<string | undefined>(undefined);
   const [offerBusy, setOfferBusy] = useState(false);
   const [offerProblem, setOfferProblem] = useState<string | null>(null);
+  const [stopShown, setStopShown] = useState(false);
   async function act(run: () => Promise<void>, after?: () => void) {
     if (offerBusy) return;
     setOfferBusy(true);
@@ -954,8 +997,10 @@ function IdeaRow({
       await run();
       after?.();
     } catch (error) {
-      // No ad left: the chat's limit changes and the stop box says so.
-      if (!(error instanceof LimitReachedError && stopped(error.limit))) {
+      // No ad left: the chat's limit changes and the stop box drops under the idea.
+      if (error instanceof LimitReachedError && stopped(error.limit)) {
+        setStopShown(true);
+      } else {
         setOfferProblem(
           error instanceof ApiError ? error.message : "That didn't go through. Try again.",
         );
@@ -1105,7 +1150,7 @@ function IdeaRow({
                 type="button"
                 className="plan-card-shots-toggle plan-card-make-too"
                 disabled={offerBusy || offer.makeOff}
-                onClick={() => void act(offer.onMake)}
+                onClick={() => (offer.stop ? setStopShown(true) : void act(offer.onMake))}
               >
                 Make this idea too
               </button>
@@ -1191,6 +1236,15 @@ function IdeaRow({
         <span role="alert" className="plan-card-problem plan-card-offer-problem">
           {offerProblem}
         </span>
+      )}
+      {offer?.stop && stopShown && (
+        <div
+          className="plan-card-make-stop"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <LimitStop limit={offer.stop} />
+        </div>
       )}
       {giftBox && <GiftBoxAsk {...giftBox} />}
       {toggle}

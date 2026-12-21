@@ -17,7 +17,7 @@ urlpatterns = [
     path("password-reset/<str:uid>/<str:token>/", api.PasswordResetByLink.as_view()),
     path("more-ads/", api.MoreAds.as_view()),
     path("people/", api.People.as_view()),
-    path("people/<int:pk>/add-ads/", api.AddAds.as_view()),
+    path("people/<int:pk>/free-ads/", api.ChangeFreeAds.as_view()),
     path("people/<int:pk>/remove-card/", api.RemoveCard.as_view()),
     path("people/cards/", api.CardTotals.as_view()),
     path("people/charge/", api.ChargeTheCards.as_view()),

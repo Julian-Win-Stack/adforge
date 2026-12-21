@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { FreeAdsLimit, ShopOffer } from "./api";
-import { FREE_ADS } from "./FreeAdsStop";
 import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
 
@@ -19,9 +18,16 @@ function adsLeft(left: number): string {
   return `${left} ad${left === 1 ? "" : "s"} left`;
 }
 
-/** Whether the account still counts only its free ads: no month of the offer, none added. */
+/** Whether the account still counts only its free ads: no month of the offer. */
 function onlyFree(limit: FreeAdsLimit): boolean {
-  return !limit.month && !limit.added;
+  return !limit.month;
+}
+
+/** The meter's count of free ads, for an account with 1 or with more. */
+function freeCount(limit: FreeAdsLimit): string {
+  if (limit.free_ads === 0) return "No free ads left";
+  if (limit.free_ads === 1) return limit.free_left === 0 ? "Free ad used" : "1 free ad left";
+  return `${limit.free_left} of ${limit.free_ads} free ads left`;
 }
 
 export function meterOf(limit: FreeAdsLimit): Meter {
@@ -29,8 +35,8 @@ export function meterOf(limit: FreeAdsLimit): Meter {
   let text: string;
   let bar: number | null;
   if (onlyFree(limit)) {
-    text = `${limit.free_left} of ${FREE_ADS} free ads left`;
-    bar = limit.free_left / FREE_ADS;
+    text = freeCount(limit);
+    bar = limit.free_ads > 0 ? Math.min(1, limit.free_left / limit.free_ads) : 0;
   } else {
     text = adsLeft(limit.left);
     bar = month && month.of > 0 ? Math.min(1, month.left / month.of) : null;
@@ -45,10 +51,14 @@ export function meterOf(limit: FreeAdsLimit): Meter {
 
 /** The Pricing window's first line: what the account has left. */
 export function pricingCountLine(limit: FreeAdsLimit): string {
+  if (onlyFree(limit) && limit.free_ads === 0) return "You have no ads left.";
+  if (onlyFree(limit) && limit.free_ads === 1) {
+    return limit.free_left === 0 ? "You have used your free ad." : "You have 1 free ad left.";
+  }
   if (onlyFree(limit)) {
     return limit.free_left === 0
-      ? `You have used your ${FREE_ADS} free ads.`
-      : `You have ${limit.free_left} of ${FREE_ADS} free ads left.`;
+      ? `You have used your ${limit.free_ads} free ads.`
+      : `You have ${limit.free_left} of ${limit.free_ads} free ads left.`;
   }
   return limit.left === 0 ? "You have no ads left." : `You have ${adsLeft(limit.left)}.`;
 }

@@ -15,14 +15,13 @@ export const OpenOfferPage = createContext<((kind: ShopOffer["kind"]) => Promise
   null,
 );
 
-/** How many free ads a limited account gets in total, in any chat (spec #1535). */
-export const FREE_ADS = 3;
-
-/** The stop box's sentence: why no ad can start in this chat. */
+/** The stop box's sentence: why no ad can start in this chat. The server's
+ * `ChatLimit.sentence` says the same. */
 export function stopSentence(limit: FreeAdsLimit): string {
   if (limit.paused) return "You've reached the limit for your free ads. Want to keep going?";
-  if (limit.added || limit.month) return "You've used all your ads. Want to make more?";
-  return `You've used your ${FREE_ADS} free ads. Want to make more?`;
+  if (limit.month) return "You've used all your ads. Want to make more?";
+  if (limit.free_ads === 1) return "You've used your free ad. Want to make more?";
+  return `You've used your ${limit.free_ads} free ads. Want to make more?`;
 }
 
 /** Whether no new ad can start in this chat. */

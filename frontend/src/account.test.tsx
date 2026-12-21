@@ -168,16 +168,17 @@ function fakeBackend() {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       return Response.json(people);
     }
-    const addAds = path.match(/^\/api\/auth\/people\/(\d+)\/add-ads\/$/);
-    if (addAds && method === "POST") {
+    const freeAds = path.match(/^\/api\/auth\/people\/(\d+)\/free-ads\/$/);
+    if (freeAds && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
-      const row = people.find((one) => one.id === Number(addAds[1]))!;
+      const row = people.find((one) => one.id === Number(freeAds[1]))!;
+      const by = (json(init) as { by: 1 | -1 }).by;
       Object.assign(row, {
-        added: row.added + 3,
-        ads_left: row.ads_left + 3,
-        ceiling_usd: (Number(row.ceiling_usd) + 60).toFixed(2),
+        free_ads: row.free_ads + by,
+        ads_left: row.ads_left + by,
+        ceiling_usd: (Number(row.ceiling_usd) + 20 * by).toFixed(2),
         paused: false,
-        asked_at: null,
+        asked_at: by > 0 ? null : row.asked_at,
       });
       return Response.json(row);
     }
@@ -969,7 +970,8 @@ const ARYI: Person = {
   joined_at: "2026-09-18T10:00:00Z",
   ads_started: 3,
   ads_left: 0,
-  added: 0,
+  free_ads: 3,
+  free_used: 3,
   spent_usd: "21.40",
   ceiling_usd: "60.00",
   paused: false,
@@ -986,7 +988,7 @@ const HILLA: Person = {
   asked_at: null,
 };
 
-test("staff open People, see who asked, and add 3 ads to an account", async () => {
+test("staff open People, see who asked, and add 1 free ad to an account", async () => {
   const backend = fakeBackend();
   backend.account("julian@adforge.example", "staff-password", true);
   backend.person({ ...ARYI });
@@ -1010,14 +1012,24 @@ test("staff open People, see who asked, and add 3 ads to an account", async () =
     "hilla@shop.example",
   ]);
 
-  await user.click(aryi.getByRole("button", { name: "Add 3 ads" }));
+  expect(aryi.getByText("3 free ads · 3 used")).toBeTruthy();
+  // Lower than the free ads it started would change nothing.
+  expect(aryi.getByRole("button", { name: "One fewer free ad" })).toHaveProperty("disabled", true);
 
-  expect(await aryi.findByText("3 started · 3 left · 3 added")).toBeTruthy();
+  await user.click(aryi.getByRole("button", { name: "One more free ad" }));
+
+  expect(await aryi.findByText("3 started · 1 left")).toBeTruthy();
+  expect(aryi.getByText("4 free ads · 3 used")).toBeTruthy();
   expect(aryi.queryByText(/Asked/)).toBeNull();
-  expect(aryi.getByText("$21.40 of $120.00")).toBeTruthy();
+  expect(aryi.getByText("$21.40 of $80.00")).toBeTruthy();
   expect(
-    backend.requests.some((r) => r.method === "POST" && r.url === "/api/auth/people/4/add-ads/"),
+    backend.requests.some((r) => r.method === "POST" && r.url === "/api/auth/people/4/free-ads/"),
   ).toBe(true);
+
+  await user.click(aryi.getByRole("button", { name: "One fewer free ad" }));
+
+  expect(await aryi.findByText("3 free ads · 3 used")).toBeTruthy();
+  expect(aryi.getByText("$21.40 of $60.00")).toBeTruthy();
 });
 
 test("the People link in an ask email opens People for staff", async () => {
@@ -1083,19 +1095,19 @@ test("a shop owner has no People in the menu", async () => {
   expect(screen.queryByRole("dialog", { name: "People" })).toBeNull();
 });
 
-test("an Add 3 ads that fails says so and leaves the row as it was", async () => {
+test("a plus that fails says so and leaves the row as it was", async () => {
   const backend = fakeBackend();
   backend.account("julian@adforge.example", "staff-password", true);
   backend.person({ ...ARYI });
   backend.signIn("julian@adforge.example");
-  backend.answerOnce("POST /api/auth/people/4/add-ads/", 400, { detail: "No such account." });
+  backend.answerOnce("POST /api/auth/people/4/free-ads/", 400, { detail: "No such account." });
   window.history.replaceState(null, "", "/people");
   const user = setup();
   render(<App />);
   const dialog = within(await screen.findByRole("dialog", { name: "People" }));
   const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
 
-  await user.click(aryi.getByRole("button", { name: "Add 3 ads" }));
+  await user.click(aryi.getByRole("button", { name: "One more free ad" }));
 
   expect(await dialog.findByRole("alert")).toHaveProperty("textContent", "No such account.");
   expect(aryi.getByText("Asked 2 h ago")).toBeTruthy();

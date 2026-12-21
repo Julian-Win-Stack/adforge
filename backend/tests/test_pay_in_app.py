@@ -29,7 +29,7 @@ from .test_card_on_file import (
 )
 from .test_charge_the_cards import CHARGE, ChargingStripe
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db(transaction=True)]
 
 MONTH = timedelta(days=30)
 

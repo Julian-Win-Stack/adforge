@@ -60,6 +60,7 @@ const LIMIT: FreeAdsLimit = {
   free_left: 3,
   asked: false,
   paused: false,
+  free_ads: 3,
 };
 
 /** Opens a chat whose server holds an Ideas card and says `limit` on each poll; an answer is
@@ -116,6 +117,11 @@ async function chatWith(
 const card = () => screen.getByRole("form", { name: "Ideas card" });
 const row = (name: string) => within(card()).getByRole("button", { name });
 
+/** With no ad left, the stop box drops only when the owner presses Make (ticket #1988). */
+async function pressMake() {
+  await userEvent.click(await within(card()).findByRole("button", { name: /^Make / }));
+}
+
 test("a chat that isn't limited shows no count", async () => {
   await chatWith(null);
 
@@ -149,20 +155,78 @@ test("with added ads there is still no count", async () => {
   expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
 });
 
-test("at 0 left the card is greyed and the stop box says why", async () => {
-  await chatWith({ ...LIMIT, left: 0, free_left: 0 });
+test("at 0 left the owner can tick ideas, and Make drops the stop box and sends nothing", async () => {
+  const posted = await chatWith({ ...LIMIT, left: 0, free_left: 0 });
 
-  expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
+  await userEvent.click(row("Fits the cup holder"));
+  expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
-  expect(row("Fits the cup holder")).toHaveProperty("disabled", true);
-  expect(within(card()).getByRole("button", { name: "Make this ad" })).toHaveProperty(
-    "disabled",
-    true,
-  );
+  expect(row("Fits the cup holder")).toHaveProperty("disabled", false);
   expect(within(card()).getByRole("textbox", { name: "Or describe your own idea" })).toHaveProperty(
     "disabled",
-    true,
+    false,
   );
+
+  await userEvent.click(within(card()).getByRole("button", { name: "Make 2 ads" }));
+
+  expect(await screen.findByRole("status")).toHaveProperty(
+    "textContent",
+    "You've used your 3 free ads. Want to make more?",
+  );
+  expect(posted).toEqual([]);
+});
+
+test("with 1 ad left a tap moves the tick, and the hint says pick one", async () => {
+  const posted = await chatWith({ ...LIMIT, left: 1, free_left: 1 });
+
+  expect(within(card()).getByText("Pick one.")).toBeTruthy();
+  expect(row("Hot all morning").getAttribute("aria-pressed")).toBe("true");
+  expect(row("Fits the cup holder")).toHaveProperty("disabled", false);
+
+  await userEvent.click(row("Fits the cup holder"));
+
+  expect(row("Fits the cup holder").getAttribute("aria-pressed")).toBe("true");
+  expect(row("Hot all morning").getAttribute("aria-pressed")).toBe("false");
+  await userEvent.click(within(card()).getByRole("button", { name: "Make this ad" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0]).toEqual({ choices: {}, ideas: [1] });
+});
+
+test("with 1 ad left the owner's own idea can be the one ad, and a tap takes it back", async () => {
+  const posted = await chatWith({ ...LIMIT, left: 1, free_left: 1 });
+  const box = within(card()).getByRole("textbox", { name: "Or describe your own idea" });
+
+  await userEvent.type(box, "A mug at a picnic");
+
+  expect(row("Hot all morning").getAttribute("aria-pressed")).toBe("false");
+  expect(box.className).not.toContain("plan-card-idea-not-chosen");
+
+  await userEvent.click(row("Fits the cup holder"));
+
+  expect(row("Fits the cup holder").getAttribute("aria-pressed")).toBe("true");
+  expect(box).toHaveProperty("value", "A mug at a picnic");
+  expect(box.className).toContain("plan-card-idea-not-chosen");
+
+  await userEvent.type(box, "!");
+
+  expect(row("Fits the cup holder").getAttribute("aria-pressed")).toBe("false");
+  await userEvent.click(within(card()).getByRole("button", { name: "Make this ad" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0]).toEqual({ choices: {}, idea: "A mug at a picnic!" });
+});
+
+test("with 1 ad left a tapped idea is sent without the words left in the box", async () => {
+  const posted = await chatWith({ ...LIMIT, left: 1, free_left: 1 });
+
+  await userEvent.type(
+    within(card()).getByRole("textbox", { name: "Or describe your own idea" }),
+    "A mug at a picnic",
+  );
+  await userEvent.click(row("Fits the cup holder"));
+  await userEvent.click(within(card()).getByRole("button", { name: "Make this ad" }));
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0]).toEqual({ choices: {}, ideas: [1] });
 });
 
 test("a pick the server refuses at the limit shows the stop box, not an error line", async () => {
@@ -183,11 +247,11 @@ test("a pick the server refuses at the limit shows the stop box, not an error li
     "You've used your 3 free ads. Want to make more?",
   );
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(card().className).toContain("plan-card-stopped");
 });
 
 test("the stop box asks for more ads once, then says it asked", async () => {
   const posted = await chatWith({ ...LIMIT, left: 0, free_left: 0 });
+  await pressMake();
 
   await userEvent.click(await screen.findByRole("button", { name: "Ask for more ads" }));
 
@@ -198,19 +262,22 @@ test("the stop box asks for more ads once, then says it asked", async () => {
 
 test("an account that already asked sees that it asked, not the button", async () => {
   await chatWith({ ...LIMIT, left: 0, free_left: 0, asked: true });
+  await pressMake();
 
   expect(await screen.findByText("Asked. We'll email you.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();
 });
 
-test("once added ads are used up the stop box says all ads are used", async () => {
-  await chatWith({ ...LIMIT, left: 0, free_left: 0, added: 3 });
+test("an account with 1 free ad is told it used its free ad", async () => {
+  await chatWith({ ...LIMIT, left: 0, free_left: 0, free_ads: 1 });
+  await pressMake();
 
-  expect(await screen.findByText("You've used all your ads. Want to make more?")).toBeTruthy();
+  expect(await screen.findByText("You've used your free ad. Want to make more?")).toBeTruthy();
 });
 
 test("an ask that fails says so and keeps the button", async () => {
   await chatWith({ ...LIMIT, left: 0, free_left: 0 }, undefined, { askFails: true });
+  await pressMake();
 
   await userEvent.click(await screen.findByRole("button", { name: "Ask for more ads" }));
 
@@ -220,6 +287,7 @@ test("an ask that fails says so and keeps the button", async () => {
 
 test("staff reading a shop's stopped chat see why, with no Ask button", async () => {
   await chatWith({ ...LIMIT, left: 0, free_left: 0 }, undefined, { someoneElses: true });
+  await pressMake();
 
   expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();

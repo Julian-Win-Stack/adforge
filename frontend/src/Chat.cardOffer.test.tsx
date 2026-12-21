@@ -83,7 +83,7 @@ const USED: FreeAdsLimit = {
   free_left: 0,
   asked: false,
   paused: false,
-  added: 0,
+  free_ads: 3,
   month: null,
   offer: OFFER,
 };
@@ -193,10 +193,12 @@ test("Add your card opens Stripe's card page for this chat", async () => {
   expect(goTo).toHaveBeenCalledWith("https://checkout.stripe.test/c/pay/cs_1");
 });
 
-test("the offer shows in an Ideas card's stop box too", async () => {
+test("the offer shows in an Ideas card's stop box too, once Make is pressed", async () => {
   await chatWith(USED, { card: true });
 
-  expect(screen.getByRole("form", { name: "Ideas card" })).toBeTruthy();
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  expect(screen.queryByRole("button", { name: "Add your card" })).toBeNull();
+  await userEvent.click(await card.findByRole("button", { name: /^Make / }));
   expect(await screen.findAllByRole("button", { name: "Add your card" })).toHaveLength(1);
 });
 

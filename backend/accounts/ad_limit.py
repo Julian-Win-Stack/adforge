@@ -1,7 +1,8 @@
 """The free ad limit (spec #1535): the one place that knows its numbers and arithmetic.
 
-Every account that is not staff gets FREE_ADS free ads in total, in any of its chats. Staff
-add more by hand (AdAllowance), and those work in any chat too. An ad is counted once, by stamping
+Every account that is not staff has its own number of free ads in total, in any of its chats
+(AdAllowance, ticket #1988): a new account starts with NEW_ACCOUNT_FREE_ADS, and staff change
+the number 1 at a time on People. An ad is counted once, by stamping
 `Job.counted_at`, and stays counted when dropped. The limit is off unless AD_LIMIT_FROM is set;
 then only ads counted and model calls made at or after it count.
 """
@@ -31,14 +32,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-FREE_ADS = 3
-# How many ads staff add with one tap on People.
-ADDED_AT_ONCE = 3
+# How many free ads an account made after ticket #1988 starts with (Julian, Dec 21 2026).
+# Accounts present when it shipped were given 3 plus any staff had added (migration 0012).
+NEW_ACCOUNT_FREE_ADS = 1
 # What an account may cost in paid model calls per ad it is allowed before it is paused.
 DOLLARS_PER_AD = Decimal(20)
 # How many of a limited account's chats may work at the same time (ticket #1561), so one shop
 # can't take most of the box.
 CHATS_AT_ONCE = 2
+
+# Before any limit: what People counts from while the limit is off (nothing is counted then).
+_EVER = datetime(2000, 1, 1, tzinfo=UTC)
 
 
 def _ads(count: int, *, free: bool = False) -> str:
@@ -81,8 +85,8 @@ class ChatLimit:
     asked: bool
     # Whether the account has cost its ceiling (spent >= ceiling).
     paused: bool
-    # The ads staff added to the account, in any chat.
-    added: int = 0
+    # How many free ads the account has in total, in any chat.
+    free_ads: int = NEW_ACCOUNT_FREE_ADS
     # What is left of the account's month of the founding offer (spec #1544).
     month_left: int = 0
     # The month and the offer as the page reads them; sent only while the offer is on.
@@ -102,14 +106,18 @@ class ChatLimit:
         """What the shop owner is told when no ad can start here."""
         if self.paused:
             return "You've reached the limit for your free ads. Want to keep going?"
-        if self.added > 0 or self.month is not None:
+        if self.month is not None:
             return "You've used all your ads. Want to make more?"
-        return f"You've used your {FREE_ADS} free ads. Want to make more?"
+        if self.free_ads == 1:
+            return "You've used your free ad. Want to make more?"
+        return f"You've used your {self.free_ads} free ads. Want to make more?"
 
     def too_many(self, wanted: int) -> str:
         """What the shop owner is told when they asked for `wanted` ads and fewer are left."""
         if self.left == 0:
             return self.sentence()
+        if self.left == 1:
+            return f"You have {_ads(1, free=self.free_left == 1)} left, so pick one, not {wanted}."
         return (
             f"You have {_ads(self.left, free=self.left == self.free_left)} left, "
             f"so pick up to {self.left}, not {wanted}."
@@ -148,7 +156,7 @@ class _Account:
     since: datetime
     # How many counted ads used free or added ads.
     counted: int
-    added: int
+    free_ads: int
     # When the account's open ask for more ads was made, or None when it has none.
     asked_at: datetime | None
     # The account's month of the founding offer now, and its ads left.
@@ -158,8 +166,10 @@ class _Account:
     month_ads: int = 0
 
 
-def _added(user: User) -> int:
-    return AdAllowance.objects.filter(user=user).values_list("added", flat=True).first() or 0
+def free_ads(user: User) -> int:
+    """How many free ads the account has in total: NEW_ACCOUNT_FREE_ADS until staff change it."""
+    found = AdAllowance.objects.filter(user=user).values_list("free_ads", flat=True).first()
+    return NEW_ACCOUNT_FREE_ADS if found is None else found
 
 
 def _account(user: User, since: datetime) -> _Account:
@@ -183,7 +193,7 @@ def _account(user: User, since: datetime) -> _Account:
     return _Account(
         since=since,
         counted=counted.filter(month_ad=False).count(),
-        added=_added(user),
+        free_ads=free_ads(user),
         asked_at=asked_at,
         month=month,
         month_left=month_left,
@@ -191,12 +201,9 @@ def _account(user: User, since: datetime) -> _Account:
     )
 
 
-def _left(account: _Account) -> tuple[int, int]:
-    """(left, free_left) for the account: free ads are used before added ones."""
-    free_used = min(FREE_ADS, account.counted)
-    added_left = max(0, account.added - (account.counted - free_used))
-    free_left = FREE_ADS - free_used
-    return free_left + added_left, free_left
+def _left(account: _Account) -> int:
+    """The account's free ads left: a lowered number never goes below none."""
+    return max(0, account.free_ads - account.counted)
 
 
 def spent(user: User) -> Decimal:
@@ -217,11 +224,11 @@ def spent(user: User) -> Decimal:
 
 
 def allowed(user: User) -> int:
-    """How many ads the account is allowed for the money stop: its free ads, those staff
-    added, and the ads of every month of the founding offer it has begun."""
+    """How many ads the account is allowed for the money stop: its free ads and the ads of
+    every month of the founding offer it has begun."""
     from . import founding_offer
 
-    return FREE_ADS + _added(user) + founding_offer.ads_begun(user)
+    return free_ads(user) + founding_offer.ads_begun(user)
 
 
 def ceiling(user: User) -> Decimal:
@@ -245,14 +252,14 @@ def _state(user: User, since: datetime, memo: dict[Any, Any] | None) -> ChatLimi
         offer = founding_offer.offer_for(user)
         if memo is not None:
             memo[key] = (account, is_paused, offer)
-    left, free_left = _left(account)
+    free_left = _left(account)
     month = account.month
     return ChatLimit(
-        left=account.month_left + left,
+        left=account.month_left + free_left,
         free_left=free_left,
         asked=account.asked_at is not None,
         paused=is_paused,
-        added=account.added,
+        free_ads=account.free_ads,
         month_left=account.month_left,
         month=None
         if month is None
@@ -368,9 +375,9 @@ def refuse_if_too_many_chats(session: Session, actor: User) -> None:
 def after_model_call(sender: Any, instance: Any, **_: Any) -> None:
     """Hooked to every saved ModelCall: the first time the chat owner's spending reaches the
     ceiling, every active staff account with an email gets one email, sent by the worker. The
-    ceiling it was sent for is kept (MoneyStopMail), so no second email goes until staff add
-    ads and the new ceiling is reached too. The model call is already paid for, so a failure
-    here is logged and never fails its save."""
+    ceiling it was sent for is kept (MoneyStopMail), so no second email goes until staff raise
+    the account's free ads above it and the new ceiling is reached too. The model call is
+    already paid for, so a failure here is logged and never fails its save."""
     try:
         _claim_money_stop_mail(instance)
     except Exception:
@@ -387,16 +394,17 @@ def _claim_money_stop_mail(call: Any) -> None:
     owner = None if chat is None else chat.owner
     if owner is None or not limited(owner) or not paused(owner):
         return
-    added = _added(owner)
+    number = free_ads(owner)
     with transaction.atomic():
         mail, made = MoneyStopMail.objects.select_for_update().get_or_create(
-            user=owner, defaults={"for_added": added}
+            user=owner, defaults={"for_free_ads": number}
         )
-        # Again only once the ceiling was raised, or the limit turned on again later.
-        claimed = made or added > mail.for_added or mail.sent_at < since
+        # Again only once the ceiling was raised above the one it was sent for, or the limit
+        # turned on again later.
+        claimed = made or number > mail.for_free_ads or mail.sent_at < since
         if not made and claimed:
-            mail.for_added = added
-            mail.save(update_fields=["for_added", "sent_at"])
+            mail.for_free_ads = number
+            mail.save(update_fields=["for_free_ads", "sent_at"])
     if claimed:
         from .tasks import mail_money_stop
 
@@ -425,7 +433,7 @@ def mail_staff(owner: User) -> None:
             f"Spent: ${spent(owner):.2f}",
             f"Limit: ${ceiling(owner):.2f}",
             f"Ads started: {ads_started(owner)}",
-            f"Add ads on the People page: {people}",
+            f"Change its free ads on the People page: {people}",
         ],
     )
 
@@ -442,14 +450,31 @@ def ask(user: User, session: Session) -> tuple[MoreAdsAsk, bool]:
         return MoreAdsAsk.objects.create(user=user, session=session), True
 
 
-def add_ads(user: User) -> None:
-    """Staff give the account ADDED_AT_ONCE more ads, for any chat, and answer its open ask."""
+class CantLower(Exception):
+    """The account's free ads can't go below the free ads it has already started."""
+
+    detail = "This account has already started that many free ads."
+
+
+def change_free_ads(user: User, by: int) -> None:
+    """Staff change the account's free ads by `by` (+1 or -1), for any chat. A rise answers its
+    open ask. The number never goes below the free ads it has started (CantLower): lower would
+    change nothing. Each of its chats tells the Producer the new count on its next turn."""
+    from chat.models import Session
+
     with transaction.atomic():
         _lock(user)
-        allowance, _ = AdAllowance.objects.get_or_create(user=user)
-        allowance.added = F("added") + ADDED_AT_ONCE
-        allowance.save(update_fields=["added"])
-        MoreAdsAsk.objects.filter(user=user, answered_at=None).update(answered_at=timezone.now())
+        number = free_ads(user)
+        if by < 0:
+            started = _account(user, limit_from() or _EVER).counted
+            if number + by < started:
+                raise CantLower
+        AdAllowance.objects.update_or_create(user=user, defaults={"free_ads": number + by})
+        if by > 0:
+            MoreAdsAsk.objects.filter(user=user, answered_at=None).update(
+                answered_at=timezone.now()
+            )
+        Session.objects.filter(owner=user).update(ads_count_changed=True)
 
 
 @dataclass(frozen=True)
@@ -460,7 +485,9 @@ class Person:
     ads_started: int
     # What the account can still start, in any chat: its free ads and added ones left.
     ads_left: int
-    added: int
+    # Its free ads in total, and how many of them it has started.
+    free_ads: int
+    free_used: int
     spent: Decimal
     ceiling: Decimal
     paused: bool
@@ -469,21 +496,17 @@ class Person:
     card: dict[str, Any] | None = None
 
 
-# Before any limit: what People counts from while the limit is off (nothing is counted then).
-_EVER = datetime(2000, 1, 1, tzinfo=UTC)
-
-
 def person(user: User) -> Person:
     account = _account(user, limit_from() or _EVER)
-    left, _ = _left(account)
     cost, ceiling_usd = spent(user), ceiling(user)
     from . import founding_offer
 
     return Person(
         user=user,
         ads_started=account.counted + account.month_ads,
-        ads_left=account.month_left + left,
-        added=account.added,
+        ads_left=account.month_left + _left(account),
+        free_ads=account.free_ads,
+        free_used=account.counted,
         spent=cost,
         ceiling=ceiling_usd,
         paused=limited(user) and cost >= ceiling_usd,

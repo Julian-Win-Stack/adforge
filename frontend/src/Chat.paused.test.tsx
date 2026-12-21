@@ -61,6 +61,7 @@ const OPEN: FreeAdsLimit = {
   free_left: 2,
   asked: false,
   paused: false,
+  free_ads: 3,
 };
 const PAUSED: FreeAdsLimit = { ...OPEN, paused: true };
 

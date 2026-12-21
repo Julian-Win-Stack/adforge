@@ -26,6 +26,7 @@ from .conftest import ScriptedProducer, shop_owner, signed_in_client
 from .test_plan_card import _answer, _card_shown, _the_card
 
 pytestmark = [
+    pytest.mark.usefixtures("three_free_ads"),
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
@@ -66,7 +67,7 @@ LIMIT_3 = {
     "free_left": 3,
     "asked": False,
     "paused": False,
-    "added": 0,
+    "free_ads": 3,
 }
 
 
@@ -99,7 +100,7 @@ def test_picks_use_free_ads_and_the_rest_start_later_in_the_same_chat(
     assert answered.status_code == 201, answered.json()
     assert answered.json()["session"]["ad_limit"] == {**LIMIT_3, "left": 1, "free_left": 1}
     assert _polled_limit(api, session_id) == (
-        '{"left": 1, "free_left": 1, "asked": false, "paused": false, "added": 0}'
+        '{"left": 1, "free_left": 1, "asked": false, "paused": false, "free_ads": 3}'
     )
     session = Session.objects.get(pk=session_id)
     later = _another_card(session, _shown_card(session_id))
@@ -109,7 +110,7 @@ def test_picks_use_free_ads_and_the_rest_start_later_in_the_same_chat(
 
     assert too_many.status_code == 409
     assert too_many.json() == {
-        "detail": "You have 1 free ad left, so pick up to 1, not 2.",
+        "detail": "You have 1 free ad left, so pick one, not 2.",
         "code": "ad_limit",
         "ad_limit": {**LIMIT_3, "left": 1, "free_left": 1},
     }
@@ -152,11 +153,11 @@ def test_the_3_free_ads_are_for_the_whole_account_in_any_chat(
     assert refused.json()["detail"] == "You've used your 3 free ads. Want to make more?"
     assert not Job.objects.filter(session=third).exists()
 
-    AdAllowance.objects.create(user=shop_owner(), added=3)
+    AdAllowance.objects.create(user=shop_owner(), free_ads=6)
 
-    # Added ads work in any chat too.
+    # Raised free ads work in any chat too.
     for chat in (session_id, str(second.pk), str(third.pk)):
-        assert _limit(api, chat) == {**LIMIT_3, "left": 3, "free_left": 0, "added": 3}
+        assert _limit(api, chat) == {**LIMIT_3, "left": 3, "free_left": 3, "free_ads": 6}
 
 
 @pytest.mark.usefixtures("limit_on")
@@ -258,7 +259,7 @@ def test_ads_counted_before_the_limit_was_turned_on_do_not_count(
     settings.AD_LIMIT_FROM = timezone.now().isoformat()
 
     assert ad_limit.state(chat) == ad_limit.ChatLimit(
-        left=3, free_left=3, asked=False, paused=False
+        left=3, free_left=3, asked=False, paused=False, free_ads=3
     )
 
 
@@ -298,7 +299,7 @@ def test_spent_counts_only_calls_since_the_limit_and_not_a_copys_old_calls(
 
     assert ad_limit.paused(owner) is True
     assert ad_limit.state(chat).paused is True  # type: ignore[union-attr]
-    AdAllowance.objects.create(user=owner, added=3)
+    AdAllowance.objects.create(user=owner, free_ads=6)
     assert ad_limit.ceiling(owner) == Decimal(120)
     assert ad_limit.paused(owner) is False
 
