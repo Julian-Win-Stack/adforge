@@ -8308,7 +8308,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-18);
   background: var(--box-ground);
-  box-shadow: var(--shadow-box);
 }
 
 .pay-done-title {
