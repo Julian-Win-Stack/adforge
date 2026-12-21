@@ -809,6 +809,77 @@ export async function checkCard(
   };
 }
 
+/** What the public pay link, `/pay`, shows (ticket #1989): whether paying is open, the
+ * account it is for (a limited account signed in, with no email in the link), the box, and
+ * a sentence when the account is offered nothing. */
+export type PayLinkPage =
+  | { open: false; detail: string }
+  | { open: true; account: string | null; box: ShopOffer | null; detail?: string | null };
+
+export async function readPayLink(email: string | null): Promise<PayLinkPage> {
+  const query = email ? `?email=${encodeURIComponent(email)}` : "";
+  return readJson<PayLinkPage>(await apiFetch(`/api/auth/pay-link/${query}`));
+}
+
+/** Taps the pay link's button for `email` (empty: the signed-in account): the Stripe page to
+ * send the browser to, or the sentence saying the email is offered nothing. */
+export async function startPayLink(
+  email: string,
+): Promise<{ url: string; detail?: undefined } | { url: null; detail: string }> {
+  if (csrfToken() === null) await fetch("/api/auth/me/");
+  const response = await apiFetch("/api/auth/pay-link/", jsonRequest("POST", { email }));
+  return readJson(response);
+}
+
+/** The pay link's done page, back from Stripe: "account" (Open AdForge), "make_account"
+ * (choose a password), "later" (make it from the emailed link) or "not_finished". */
+export type PayDone = {
+  state: "account" | "make_account" | "later" | "not_finished";
+  email: string;
+  line: string;
+};
+
+export async function readPayDone(token: string): Promise<PayDone | null> {
+  const response = await apiFetch(`/api/auth/pay-link/done/${encodeURIComponent(token)}/`);
+  if (response.status === 404) return null;
+  return readJson<PayDone>(response);
+}
+
+/** Makes the account for the done page's email with this password, and signs in. */
+export async function makePaidAccount(token: string, password: string): Promise<void> {
+  if (csrfToken() === null) await fetch("/api/auth/me/");
+  const response = await apiFetch(
+    `/api/auth/pay-link/done/${encodeURIComponent(token)}/`,
+    jsonRequest("POST", { password }),
+  );
+  await readJson<unknown>(response);
+}
+
+/** A card kept from the pay link for an email with no account yet, as People shows it. */
+export type WaitingCard = { email: string; card: PaymentCard };
+
+/** Staff only: cards waiting for an account, one per email. */
+export async function listWaitingCards(): Promise<WaitingCard[]> {
+  return readJson<WaitingCard[]>(await apiFetch("/api/auth/people/waiting/"));
+}
+
+/** Staff only: removes the card waiting for `email`; it is never charged. */
+export async function removeWaitingCard(
+  email: string,
+): Promise<{ waiting: WaitingCard[]; detail?: string }> {
+  const response = await apiFetch(
+    "/api/auth/people/waiting/remove/",
+    jsonRequest("POST", { email }),
+  );
+  return readJson(response);
+}
+
+/** The pay link staff copy for a shop: filled with its email, or plain. */
+export function payLinkFor(email?: string): string {
+  const base = `${window.location.origin}/pay`;
+  return email ? `${base}?email=${encodeURIComponent(email)}` : base;
+}
+
 /** An account's card for the founding offer, as staff see it on People. */
 export type PaymentCard = {
   state: "on_file" | "paid" | "failed" | "removed";

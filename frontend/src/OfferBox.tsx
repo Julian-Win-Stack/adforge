@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { CheckIcon } from "./icons";
 import { offerRow } from "./offerText";
 import { offerSeen } from "./pageSeen";
@@ -18,6 +18,7 @@ export function OfferBox({
   onPress,
   busy = false,
   seenAs,
+  beforeButton,
 }: {
   lines: string[];
   note?: string;
@@ -31,6 +32,8 @@ export function OfferBox({
   /** Where a shop sees this box, reported once it is half on screen (spec #1766); the Offer
    * page's preview leaves it out. */
   seenAs?: "stop" | "meter";
+  /** Drawn just above the button: the pay link's email box (ticket #1989). */
+  beforeButton?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -71,6 +74,7 @@ export function OfferBox({
         </ul>
       )}
       {note.trim() && <p className="offer-box-note">{note}</p>}
+      {beforeButton}
       <div className="offer-box-action">
         <button
           type="button"

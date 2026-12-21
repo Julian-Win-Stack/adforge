@@ -13,16 +13,17 @@ from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.db import models, transaction
+from django.db import connection, models, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
 
 from . import ad_limit, payments
-from .models import Card, CardPage, OfferSettings, TermsVersion
+from .models import INVITE_LIFETIME, Card, CardPage, OfferSettings, TermsVersion
 
 if TYPE_CHECKING:
     from chat.models import Session
@@ -225,6 +226,18 @@ def _live_card(user: User) -> Card | None:
     return Card.objects.filter(user=user, removed_at=None).first()
 
 
+def _starts(at: datetime, card: Card) -> datetime:
+    """When something the card began counts for its account: a card that waited for its
+    account counts from the moment it joined it (ticket #1989), so nobody loses days."""
+    return max(at, card.joined_at) if card.joined_at is not None else at
+
+
+def _paid_while_waiting(card: Card) -> bool:
+    """Paid, or failed, before it had an account: it never had a month before launch."""
+    ended = card.paid_at or card.failed_at
+    return card.joined_at is not None and ended is not None and ended <= card.joined_at
+
+
 def month(user: User, now: datetime | None = None) -> Month | None:
     """The account's month now, or None when it has none: no card on file, a removed card, a
     failed charge, or a paid month that has ended."""
@@ -233,11 +246,13 @@ def month(user: User, now: datetime | None = None) -> Month | None:
     if card is None:
         return None
     if card.paid_at is not None:
-        ends = card.paid_at + MONTH
-        return Month("paid", card.paid_at, ends, card.ads_a_month) if now < ends else None
-    if card.failed_at is not None or now < card.saved_at:
+        paid = _starts(card.paid_at, card)
+        ends = paid + MONTH
+        return Month("paid", paid, ends, card.ads_a_month) if now < ends else None
+    saved = _starts(card.saved_at, card)
+    if card.failed_at is not None or now < saved:
         return None
-    starts = card.saved_at + MONTH * ((now - card.saved_at) // MONTH)
+    starts = saved + MONTH * ((now - saved) // MONTH)
     return Month("free_until_launch", starts, starts + MONTH, card.ads_a_month)
 
 
@@ -249,10 +264,12 @@ def ads_begun(user: User, now: datetime | None = None) -> int:
     for card in Card.objects.filter(user=user).select_related("page"):
         ends = [at for at in (card.removed_at, card.failed_at, card.paid_at, now) if at]
         end = min(ends)
-        # A card first kept by paying on a pay page never had a month before launch.
+        saved = _starts(card.saved_at, card)
+        # A card first kept by paying on a pay page never had a month before launch, nor did
+        # one paid before it had an account.
         paid_on_page = card.page is not None and card.page.takes_payment
-        if end >= card.saved_at and not paid_on_page:
-            total += card.ads_a_month * ((end - card.saved_at) // MONTH + 1)
+        if end >= saved and not paid_on_page and not _paid_while_waiting(card):
+            total += card.ads_a_month * ((end - saved) // MONTH + 1)
         if card.paid_at is not None:
             total += card.ads_a_month
     return total
@@ -263,9 +280,12 @@ def _taken() -> Q:
 
 
 def spots_taken() -> int:
-    """Accounts with a card on file or that have paid, for staff to read; a removed card
-    isn't counted. Nothing is gated on it."""
-    return Card.objects.filter(_taken()).values("user").distinct().count()
+    """Accounts with a card on file or that have paid, and emails with such a card waiting
+    for their account, for staff to read; a removed card isn't counted. Nothing is gated on
+    it."""
+    taken = Card.objects.filter(_taken())
+    accounts = taken.filter(user__isnull=False).values("user").distinct().count()
+    return accounts + taken.filter(user=None).values("email").distinct().count()
 
 
 def _box(
@@ -304,7 +324,11 @@ def offer_for(user: User) -> dict[str, Any] | None:
     it (Julian, Dec 14 2026)."""
     if not is_on() or not ad_limit.limited(user):
         return None
-    cards = list(Card.objects.filter(user=user))
+    return _offer(list(Card.objects.filter(user=user)))
+
+
+def _offer(cards: list[Card]) -> dict[str, Any] | None:
+    """The box offered to whoever has these cards, an account or an email waiting for one."""
     if any(card.paid_at is not None for card in cards):
         return None
     live = next((card for card in cards if card.removed_at is None), None)
@@ -347,37 +371,63 @@ class NotOffered(Exception):
     """The account can't open a card page now; says why in a plain sentence."""
 
 
-def _known_customer(user: User) -> str | None:
-    """The account's Stripe Customer from its newest Stripe page or card, so one shop stays
-    one Customer at Stripe."""
+def _known_customer(user: User | None, email: str = "") -> str | None:
+    """The shop's Stripe Customer from its newest Stripe page or card, so one shop stays
+    one Customer at Stripe: the account's, or an email's with no account yet."""
+    mine = Q(user=user) if user is not None else Q(user=None, email=email)
     known = (
-        CardPage.objects.filter(user=user).order_by("-opened_at").first()
-        or Card.objects.filter(user=user).order_by("-saved_at").first()
+        CardPage.objects.filter(mine).order_by("-opened_at").first()
+        or Card.objects.filter(mine).order_by("-saved_at").first()
     )
     return None if known is None else known.stripe_customer_id
 
 
-def open_card_page(user: User, chat: Session | None, site: str) -> str:
-    """Opens a Stripe card page for the account, keeping what it agrees to now, and answers
-    the address to send its browser to. It comes back to `chat`, or to the start page when
-    the shop opened it with no chat open."""
-    offer = offer_for(user)
-    if offer is None or offer["kind"] != "card":
-        raise NotOffered("This offer isn't open to this account now.")
+@dataclass(frozen=True)
+class Payer:
+    """Who a Stripe page is opened for: an account, or (from the pay link) an email with no
+    account yet (ticket #1989)."""
+
+    user: User | None
+    email: str
+
+    @classmethod
+    def of(cls, user: User) -> Payer:
+        return cls(user, (user.email or user.username).lower())
+
+    def cards(self) -> models.QuerySet[Card]:
+        if self.user is not None:
+            return Card.objects.filter(user=self.user)
+        return Card.objects.filter(user=None, email=self.email)
+
+
+@dataclass(frozen=True)
+class Return:
+    """Where Stripe sends the browser back to: when the page finished, and when it was left."""
+
+    success_url: str
+    cancel_url: str
+    # The pay link's: the done page on /pay finds the page by it.
+    done_token: str | None = None
+
+
+def _open_card(payer: Payer, chat: Session | None, back: Return) -> str:
+    """Opens a Stripe card page for the payer, keeping what it agrees to now, and answers
+    the address to send its browser to."""
     # What the shop agrees to is what it was shown when it tapped.
     tapped, settings_now, terms = timezone.now(), current(), current_terms()
-    back = _back(site, chat)
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_card_page(
-        email=user.email,
-        customer_id=_known_customer(user),
-        success_url=f"{back}?card=saved",
-        cancel_url=back,
+        email=payer.email,
+        customer_id=_known_customer(payer.user, payer.email),
+        success_url=back.success_url,
+        cancel_url=back.cancel_url,
     )
     with transaction.atomic():
         CardPage.objects.create(
             stripe_id=page.id,
-            user=user,
+            user=payer.user,
+            email=payer.email,
+            done_token=back.done_token,
             session=chat,
             stripe_customer_id=page.customer_id,
             terms_version=terms,
@@ -388,18 +438,67 @@ def open_card_page(user: User, chat: Session | None, site: str) -> str:
     return page.url
 
 
+def open_card_page(user: User, chat: Session | None, site: str) -> str:
+    """Opens a Stripe card page for the account, keeping what it agrees to now, and answers
+    the address to send its browser to. It comes back to `chat`, or to the start page when
+    the shop opened it with no chat open."""
+    offer = offer_for(user)
+    if offer is None or offer["kind"] != "card":
+        raise NotOffered("This offer isn't open to this account now.")
+    back = _back(site, chat)
+    return _open_card(Payer.of(user), chat, Return(f"{back}?card=saved", back))
+
+
+def account_with(email: str) -> User | None:
+    """The account named by `email` (accounts are named by their lower-cased email)."""
+    return User.objects.filter(username=email.strip().lower()).first() if email else None
+
+
+def lock_email(email: str) -> None:
+    """Holds every keeping of a card for `email`, and every account made with it, until the
+    caller's transaction ends, so a card kept while its account is being made still joins
+    it. Call inside a transaction."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [f"pay:{email}"])
+
+
+def _payer_of(page: CardPage) -> Payer:
+    """Whose card the page keeps, now: its account, or the account made since with its
+    email, else the email. A page whose account was made since is given it."""
+    if page.user_id is not None:
+        return Payer(page.user, page.email)
+    account = account_with(page.email)
+    if account is not None:
+        page.user = account
+        page.save(update_fields=["user"])
+    return Payer(account, page.email)
+
+
+def _lock_payer(page: CardPage) -> Payer:
+    """_payer_of, with the email and any account locked until the transaction ends."""
+    lock_email(page.email)
+    payer = _payer_of(page)
+    if payer.user is not None:
+        User.objects.select_for_update().filter(pk=payer.user.pk).first()
+    return payer
+
+
+def _kept(page: CardPage) -> Card | None:
+    """The card a recorded page kept, or the payer's newest card for a pay page."""
+    if not page.takes_payment:
+        return Card.objects.filter(page=page).first()
+    return _payer_of(page).cards().order_by("-saved_at", "-pk").first()
+
+
 def record(page_id: str) -> Card | None:
-    """Keeps the card a finished Stripe page saved, once: the webhook and the check on
-    return both call it, in either order. Answers the card, or None while the page isn't
-    finished or isn't ours."""
+    """Keeps the card a finished Stripe page saved, once: the webhook, the check on return
+    and the pay link's done page all call it, in any order. Answers the card, or None while
+    the page isn't finished or isn't ours. A page for an email with no account keeps a card
+    that waits for it (ticket #1989)."""
     open_page = CardPage.objects.filter(stripe_id=page_id, recorded_at=None).first()
     if open_page is None:
         found = CardPage.objects.filter(stripe_id=page_id).first()
-        if found is None:
-            return None
-        if found.takes_payment:
-            return Card.objects.filter(user=found.user).order_by("-saved_at", "-pk").first()
-        return Card.objects.filter(page=found).first()
+        return None if found is None else _kept(found)
     if open_page.takes_payment:
         return _record_payment(page_id)
     saved = payments.saved_card(page_id)
@@ -410,11 +509,12 @@ def record(page_id: str) -> Card | None:
         page = CardPage.objects.select_for_update().get(stripe_id=page_id)
         if page.recorded_at is not None:
             return Card.objects.filter(page=page).first()
-        User.objects.select_for_update().filter(pk=page.user_id).first()
+        payer = _lock_payer(page)
         page.recorded_at = timezone.now()
         page.save(update_fields=["recorded_at"])
-        removed_since = Card.objects.filter(user=page.user, removed_at__gte=page.opened_at).exists()
-        if _live_card(page.user) is not None or removed_since:
+        cards = payer.cards()
+        removed_since = cards.filter(removed_at__gte=page.opened_at).exists()
+        if cards.filter(removed_at=None).exists() or removed_since:
             # Two pages finished, or staff removed the card after this page opened (Stripe
             # may resend a page's call for days): no card comes back, and this one is taken
             # off Stripe.
@@ -422,7 +522,8 @@ def record(page_id: str) -> Card | None:
             card = None
         else:
             card = Card.objects.create(
-                user=page.user,
+                user=payer.user,
+                email=payer.email,
                 page=page,
                 stripe_customer_id=saved.customer_id,
                 payment_method_id=saved.payment_method_id,
@@ -439,6 +540,10 @@ def record(page_id: str) -> Card | None:
                 # Its page opened before launch and finished after: charged at once.
                 charge_now = partial(tasks.charge_the_cards.delay, card_ids=[card.pk])
                 transaction.on_commit(charge_now, robust=True)
+            elif payer.user is None:
+                # No account yet: the shop is emailed a link to make it.
+                mail = partial(tasks.mail_make_your_account.delay, card.pk)
+                transaction.on_commit(mail, robust=True)
     if extra is not None:
         try:
             payments.remove_card(extra)
@@ -447,15 +552,11 @@ def record(page_id: str) -> Card | None:
     return card
 
 
-def open_pay_page(user: User, chat: Session | None, site: str) -> str:
-    """Opens a Stripe pay page for the account (spec #1544 "Paying in the app"): after launch
-    for the price it is shown now, after a failed charge for the price it agreed to. Answers
-    the address to send its browser to; it comes back to `chat`, or to the start page when
-    none is given."""
-    offer = offer_for(user)
-    if offer is None or offer["kind"] not in ("pay", "retry"):
-        raise NotOffered("Paying isn't open to this account now.")
-    failed = _live_card(user) if offer["kind"] == "retry" else None
+def _open_pay(payer: Payer, kind: str, chat: Session | None, back: Return) -> str:
+    """Opens a Stripe pay page for the payer: after launch (`kind` "pay") for the price it
+    is shown now, after a failed charge ("retry") for the price it agreed to. Answers the
+    address to send its browser to."""
+    failed = payer.cards().filter(removed_at=None).first() if kind == "retry" else None
     if failed is not None:
         terms, price, ads = failed.terms_version, failed.price, failed.ads_a_month
         customer_id: str | None = failed.stripe_customer_id
@@ -463,21 +564,22 @@ def open_pay_page(user: User, chat: Session | None, site: str) -> str:
         # What the shop agrees to is what it was shown when it tapped.
         settings_now = current()
         terms, price, ads = current_terms(), settings_now.price, settings_now.ads_a_month
-        customer_id = _known_customer(user)
+        customer_id = _known_customer(payer.user, payer.email)
     tapped = timezone.now()
-    back = _back(site, chat)
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_pay_page(
-        email=user.email,
+        email=payer.email,
         customer_id=customer_id,
         amount_dollars=price,
-        success_url=f"{back}?card=paid",
-        cancel_url=back,
+        success_url=back.success_url,
+        cancel_url=back.cancel_url,
     )
     CardPage.objects.create(
         stripe_id=page.id,
         kind=CardPage.PAY,
-        user=user,
+        user=payer.user,
+        email=payer.email,
+        done_token=back.done_token,
         session=chat,
         stripe_customer_id=page.customer_id,
         terms_version=terms,
@@ -488,35 +590,52 @@ def open_pay_page(user: User, chat: Session | None, site: str) -> str:
     return page.url
 
 
+def open_pay_page(user: User, chat: Session | None, site: str) -> str:
+    """Opens a Stripe pay page for the account (spec #1544 "Paying in the app"): after launch
+    for the price it is shown now, after a failed charge for the price it agreed to. Answers
+    the address to send its browser to; it comes back to `chat`, or to the start page when
+    none is given."""
+    offer = offer_for(user)
+    if offer is None or offer["kind"] not in ("pay", "retry"):
+        raise NotOffered("Paying isn't open to this account now.")
+    back = _back(site, chat)
+    return _open_pay(Payer.of(user), offer["kind"], chat, Return(f"{back}?card=paid", back))
+
+
 def _record_payment(page_id: str) -> Card | None:
     """Keeps the payment a finished pay page took, once: a failed charge's card is paid; a
-    new shop gets a card that is paid. A second payment keeps the
-    first and tells staff. Answers the card, or None while the page isn't paid."""
+    new shop (or an email with no account yet) gets a card that is paid. A second payment
+    keeps the first and tells staff. Answers the card, or None while the page isn't paid."""
     paid = payments.payment(page_id)
     if paid is None:
         return None
     paid_twice = None
     with transaction.atomic():
         page = CardPage.objects.select_for_update().get(stripe_id=page_id)
-        User.objects.select_for_update().filter(pk=page.user_id).first()
+        payer = _lock_payer(page)
         if page.recorded_at is not None:
-            return Card.objects.filter(user=page.user).order_by("-saved_at", "-pk").first()
+            return payer.cards().order_by("-saved_at", "-pk").first()
         page.recorded_at = timezone.now()
         page.save(update_fields=["recorded_at"])
-        card = _live_card(page.user)
+        card = payer.cards().filter(removed_at=None).first()
         if card is not None and card.paid_at is not None:
             # Paid twice (another pay page, or the launch-day charge, went through first):
             # the first payment stands, and staff refund this one in Stripe's dashboard.
             paid_twice = card
         elif card is None:
             card = Card.objects.create(
-                user=page.user,
+                user=payer.user,
+                email=payer.email,
                 page=page,
                 stripe_customer_id=paid.customer_id,
                 terms_version=page.terms_version,
                 price=page.price,
                 ads_a_month=page.ads_a_month,
             )
+            if payer.user is None:
+                from . import tasks
+
+                transaction.on_commit(partial(tasks.mail_card_added.delay, card.pk), robust=True)
         elif card.failed_at is None:
             # A card page finished after this pay page opened: the shop agreed to what this
             # page showed, and paid it.
@@ -525,7 +644,7 @@ def _record_payment(page_id: str) -> Card | None:
             card.ads_a_month = page.ads_a_month
             card.save(update_fields=["terms_version", "price", "ads_a_month"])
         if paid_twice is None:
-            # It closes the account's other open pay pages too.
+            # It closes the payer's other open pay pages too.
             has_paid(card, payment_id=paid.payment_id)
     if paid_twice is not None:
         _mail_staff_paid_twice(paid_twice, paid.payment_id)
@@ -533,14 +652,22 @@ def _record_payment(page_id: str) -> Card | None:
     return Card.objects.get(pk=card.pk)
 
 
+def email_of(card: Card) -> str:
+    """Whom the card belongs to: its account's email, or the email it waits for."""
+    if card.user_id is not None and card.user is not None:
+        return card.user.email or card.user.username
+    return card.email
+
+
 def _mail_staff_paid_twice(card: Card, second: str) -> None:
     from .emails import send_to_staff
 
-    logger.error("%s paid twice: %s, then %s", card.user.email, card.payment_id, second)
+    email = email_of(card)
+    logger.error("%s paid twice: %s, then %s", email, card.payment_id, second)
     send_to_staff(
-        subject=f"{card.user.email} paid twice",
+        subject=f"{email} paid twice",
         lines=[
-            f"{card.user.email} paid ${card.price} again after already paying.",
+            f"{email} paid ${card.price} again after already paying.",
             f"First payment: {card.payment_id}. Second payment: {second}.",
             "Refund the second payment in Stripe's dashboard.",
         ],
@@ -567,11 +694,13 @@ def mail_staff_card_added(card: Card) -> None:
     from .emails import send_to_staff
 
     people = f"{settings.PUBLIC_APP_URL.rstrip('/')}/people"
+    email = email_of(card)
+    waiting = " (no account yet)" if card.user_id is None else ""
+    what = f"({card.brand} ending {card.last4})" if card.last4 else f"(paid ${card.price})"
     send_to_staff(
-        subject=f"{card.user.email} added a card",
+        subject=f"{email} added a card{waiting}",
         lines=[
-            f"{card.user.email} added a card for the founding offer "
-            f"({card.brand} ending {card.last4}).",
+            f"{email}{waiting} added a card for the founding offer {what}.",
             f"Cards on file: {spots_taken()} of {current().spots} spots.",
             f"See them on People: {people}",
         ],
@@ -594,13 +723,16 @@ def has_paid(card: Card, *, payment_id: str) -> None:
 
         transaction.on_commit(partial(mail_receipt.delay, card.pk), robust=True)
         # However it paid, the account can't pay again on a pay page still open.
-        transaction.on_commit(partial(close_open_pay_pages, card.user_id), robust=True)
+        email = card.email
+        transaction.on_commit(partial(close_open_pay_pages, card.user_id, email), robust=True)
 
 
-def close_open_pay_pages(user_id: int) -> None:
-    """Expires the account's pay pages that haven't been recorded, at Stripe. A page Stripe
-    won't expire has already been paid: recording it tells staff of the second payment."""
-    open_pages = CardPage.objects.filter(user_id=user_id, kind=CardPage.PAY, recorded_at=None)
+def close_open_pay_pages(user_id: int | None, email: str = "") -> None:
+    """Expires the account's pay pages that haven't been recorded, at Stripe, or an email's
+    with no account yet. A page Stripe won't expire has already been paid: recording it
+    tells staff of the second payment."""
+    mine = Q(user_id=user_id) if user_id is not None else Q(user=None, email=email)
+    open_pages = CardPage.objects.filter(mine, kind=CardPage.PAY, recorded_at=None)
     for page_id in open_pages.values_list("stripe_id", flat=True):
         try:
             payments.close_page(page_id)
@@ -615,13 +747,17 @@ def mail_receipt(card: Card) -> None:
     if card.paid_at is None:
         return
     offer = current()
-    month_end = f"{card.paid_at + MONTH:%B} {(card.paid_at + MONTH).day}, {card.paid_at + MONTH:%Y}"
+    if card.user_id is None:
+        # Its paid month starts when the account is made, so no date can be promised yet.
+        month_end = "30 days after you make your account"
+    else:
+        ends = _starts(card.paid_at, card) + MONTH
+        month_end = f"{ends:%B} {ends.day}, {ends:%Y}"
     numbers = {**_agreed(card), "month_end": month_end}
-    send_to_shop(
-        card.user.email,
-        subject=fill(offer.receipt_subject, offer, **numbers),
-        body=fill(offer.receipt_body, offer, **numbers),
-    )
+    body = fill(offer.receipt_body, offer, **numbers)
+    if card.user_id is None:
+        body += "\n\n" + _make_your_account_line(card.email)
+    send_to_shop(email_of(card), subject=fill(offer.receipt_subject, offer, **numbers), body=body)
 
 
 def remove_card(user: User, by: User) -> bool | None:
@@ -629,8 +765,17 @@ def remove_card(user: User, by: User) -> bool | None:
     card is taken off Stripe after it is removed here, so Stripe can never hold the removal
     up. Answers None when it has no card on file (or it was already charged), else whether
     Stripe took it off too."""
+    return _remove(Payer.of(user), by)
+
+
+def remove_waiting_card(email: str, by: User) -> bool | None:
+    """remove_card, for a card waiting for an account made with `email` (ticket #1989)."""
+    return _remove(Payer(None, email.strip().lower()), by)
+
+
+def _remove(payer: Payer, by: User) -> bool | None:
     with transaction.atomic():
-        card = Card.objects.select_for_update().filter(user=user, removed_at=None).first()
+        card = payer.cards().select_for_update().filter(removed_at=None).first()
         if card is None or card.paid_at is not None:
             # A charged card stays as it is, also one charged while this waited on its lock.
             return None
@@ -642,14 +787,17 @@ def remove_card(user: User, by: User) -> bool | None:
     try:
         payments.remove_card(card.payment_method_id)
     except payments.StripeFailed:
-        logger.exception("Removed %s's card here, but Stripe didn't take it off", user.email)
+        logger.exception("Removed %s's card here, but Stripe didn't take it off", payer.email)
         return False
     return True
 
 
 def card_state(user: User) -> dict[str, Any] | None:
     """The account's newest card as People shows it, or None when it never had one."""
-    card = Card.objects.filter(user=user).order_by("-saved_at", "-pk").first()
+    return _state_of(Card.objects.filter(user=user).order_by("-saved_at", "-pk").first())
+
+
+def _state_of(card: Card | None) -> dict[str, Any] | None:
     if card is None:
         return None
     if card.removed_at is not None:
@@ -782,7 +930,7 @@ def charge(card_id: int) -> Charged | None:
         )
         if card is None:
             return None
-        email = card.user.email
+        email = email_of(card)
         try:
             earlier = payments.paid_charge(
                 customer_id=card.stripe_customer_id, card_ref=_card_ref(card)
@@ -824,7 +972,7 @@ def _charge_one(card_id: int) -> Charged | None:
         card = Card.objects.select_related("user").filter(pk=card_id).first()
         if card is None or card.paid_at is not None or card.failed_at is not None:
             return None
-        return Charged(card.user.email, "unreachable", card.price, str(failed))
+        return Charged(email_of(card), "unreachable", card.price, str(failed))
 
 
 def charge_the_cards(run: str | None = None, card_ids: list[int] | None = None) -> list[Charged]:
@@ -889,11 +1037,89 @@ def mail_failed_charge(card: Card) -> None:
         return
     site = settings.PUBLIC_APP_URL.rstrip("/")
     chat = card.page.session_id if card.page is not None else None
-    link = f"{site}/chats/{chat}" if chat else f"{site}/"
+    if card.user_id is None:
+        # No account to sign in to: it pays on the pay link, for the price it agreed to.
+        link = pay_link(card.email)
+    else:
+        link = f"{site}/chats/{chat}" if chat else f"{site}/"
     offer = current()
     numbers = {**_agreed(card), "link": link}
     send_to_shop(
-        card.user.email,
+        email_of(card),
         subject=fill(offer.failed_subject, offer, **numbers),
         body=fill(offer.failed_body, offer, **numbers),
     )
+
+
+# The pay link (ticket #1989): one public page, /pay, where a shop with or without an account
+# adds its card for its email. A card for an email with no account waits for it.
+
+
+def pay_link(email: str = "") -> str:
+    """The pay link, filled in with `email` when one is given."""
+    site = settings.PUBLIC_APP_URL.rstrip("/")
+    return f"{site}/pay?email={quote(email)}" if email else f"{site}/pay"
+
+
+def make_your_account_link(email: str) -> str:
+    """A link that makes the account for `email`: an emailed invite (14 days), reusing one
+    the app made for it that is still open."""
+    from .api import invite_link
+    from .models import Invite
+
+    open_since = timezone.now() - INVITE_LIFETIME + timedelta(days=1)
+    invite = (
+        Invite.objects.filter(email=email, made_by=None, used_at=None, made_at__gt=open_since)
+        .order_by("-made_at")
+        .first()
+    ) or Invite.objects.create(email=email)
+    return invite_link(settings.PUBLIC_APP_URL, invite)
+
+
+def _make_your_account_line(email: str) -> str:
+    return (
+        "Make your account with this email to start making video ads: "
+        f"{make_your_account_link(email)} The link works for 14 days. After that, sign up with"
+        " this same email and your account starts with your card on it."
+    )
+
+
+def mail_make_your_account(card: Card) -> None:
+    """Tells a shop whose card waits for an account that it is saved, with a link to make
+    the account. Not sent once the account is made."""
+    from .emails import send_to_shop
+
+    if card.user_id is not None or card.removed_at is not None:
+        return
+    send_to_shop(
+        card.email,
+        subject="Your card is saved: make your AdForge account",
+        body="Your card is saved for AdForge. "
+        + _make_your_account_line(card.email)
+        + "\n\nQuestions? Email hello@adforge.media.",
+    )
+
+
+def take_waiting_card(user: User) -> None:
+    """A new account made with an email takes the card waiting for it, and the email's open
+    pages: the card's months, or its paid month, start now. Called by every way an account
+    is made, inside its transaction."""
+    email = (user.username or user.email).lower()
+    lock_email(email)
+    waiting = Card.objects.filter(user=None, email=email)
+    if Card.objects.filter(user=user, removed_at=None).exists():
+        # It has a card already (made at the same moment another way): a live waiting card
+        # stays for staff to sort out.
+        waiting = waiting.exclude(removed_at=None)
+    waiting.update(user=user, joined_at=timezone.now())
+    CardPage.objects.filter(user=None, email=email).update(user=user)
+
+
+def waiting_cards() -> list[dict[str, Any]]:
+    """Cards waiting for an account, one row per email (its newest card), as People shows
+    them, newest first."""
+    rows: dict[str, dict[str, Any]] = {}
+    for card in Card.objects.filter(user=None).order_by("-saved_at", "-pk"):
+        if card.email not in rows:
+            rows[card.email] = {"email": card.email, "card": _state_of(card)}
+    return list(rows.values())

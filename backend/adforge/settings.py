@@ -102,6 +102,8 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_THROTTLE_RATES": {
         "sign-in": "10/min",
+        # The public pay link (accounts/api.py:PayLink): each try can make a Stripe Customer.
+        "pay-link": "10/min",
         # The page's activity reports (activity/api.py): per account, and per IP address on a
         # shared video's page.
         "seen": "120/min",

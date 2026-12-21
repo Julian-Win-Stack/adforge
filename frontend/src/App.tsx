@@ -9,6 +9,7 @@ import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { TermsPage, termsInPath } from "./TermsPage";
+import { PayPage, payInPath } from "./PayPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
 import { WatchPage, watchCode } from "./WatchPage";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
@@ -94,11 +95,20 @@ function offerInPath(): boolean {
 }
 
 /** A shared video's page for anyone holding its link (spec #1330), the public Terms (spec
- * #1544), or the app. */
+ * #1544), the public pay link (ticket #1989), or the app. */
 export function App() {
   const [watch] = useState(watchCode);
   const [terms] = useState(termsInPath);
-  const page = terms ? <TermsPage /> : watch === null ? <AccountApp /> : <WatchPage code={watch} />;
+  const [pay] = useState(payInPath);
+  const page = terms ? (
+    <TermsPage />
+  ) : pay ? (
+    <PayPage />
+  ) : watch === null ? (
+    <AccountApp />
+  ) : (
+    <WatchPage code={watch} />
+  );
   // The dev server rebuilds as it goes: only a deployed build checks for a newer one.
   return (
     <>

@@ -6,13 +6,43 @@ import {
   chargePreview,
   chargeTheCards,
   listPeople,
+  listWaitingCards,
+  payLinkFor,
   removeCard,
+  removeWaitingCard,
   type CardTotals,
   type ChargePreview,
   type PaymentCard,
   type Person,
+  type WaitingCard,
 } from "./api";
+import { SHOWN_MS } from "./CopyAdLinks";
 import { CloseIcon } from "./icons";
+
+/** Staff's Copy pay link (ticket #1989): copies the pay link, filled with the email when
+ * one is given, and says "Copied" for a moment. */
+export function CopyPayLink({ email }: { email?: string }) {
+  const [shown, setShown] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (shown === null) return;
+    const back = window.setTimeout(() => setShown(null), SHOWN_MS);
+    return () => window.clearTimeout(back);
+  }, [shown]);
+  return (
+    <button
+      type="button"
+      className="text-button"
+      onClick={() => {
+        navigator.clipboard
+          .writeText(payLinkFor(email))
+          .then(() => setShown("copied"))
+          .catch(() => setShown("failed"));
+      }}
+    >
+      {shown === "copied" ? "Copied" : shown === "failed" ? "Couldn't copy" : "Copy pay link"}
+    </button>
+  );
+}
 
 /** How long ago an ask was made, as the row says it: "Asked 2 h ago". */
 export function askedAgo(askedAt: string, now: number = Date.now()): string {
@@ -75,6 +105,10 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
   const [adding, setAdding] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [totals, setTotals] = useState<CardTotals | null>(null);
+  // Cards kept from the pay link for emails with no account yet (ticket #1989).
+  const [waiting, setWaiting] = useState<WaitingCard[]>([]);
+  const [confirmingWaiting, setConfirmingWaiting] = useState<string | null>(null);
+  const [waitingNote, setWaitingNote] = useState<string | null>(null);
   // The row whose Remove card waits for its confirm.
   const [confirming, setConfirming] = useState<number | null>(null);
   const [notes, setNotes] = useState<Record<number, string>>({});
@@ -97,6 +131,13 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       })
       .catch((e: unknown) => {
         if (!stale) setError(e instanceof ApiError ? e.message : "Couldn't load People.");
+      });
+    listWaitingCards()
+      .then((found) => {
+        if (!stale) setWaiting(found);
+      })
+      .catch(() => {
+        // The accounts still show.
       });
     cardTotals()
       .then((found) => {
@@ -125,9 +166,14 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       chargePreview()
         .then(async (found) => {
           if (stale || found === null || found.running) return;
-          const [rows, sums] = await Promise.all([listPeople(), cardTotals()]);
+          const [rows, sums, cards] = await Promise.all([
+            listPeople(),
+            cardTotals(),
+            listWaitingCards().catch(() => null),
+          ]);
           if (stale) return;
           setPeople(rows);
+          if (cards) setWaiting(cards);
           setTotals(sums);
           setPreview(found);
         })
@@ -156,8 +202,13 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       const started = await chargeTheCards();
       setConfirmingCharge(false);
       if (!started.running) {
-        const [rows, sums] = await Promise.all([listPeople(), cardTotals()]);
+        const [rows, sums, cards] = await Promise.all([
+          listPeople(),
+          cardTotals(),
+          listWaitingCards().catch(() => null),
+        ]);
         setPeople(rows);
+        if (cards) setWaiting(cards);
         setTotals(sums);
       }
       setPreview(started);
@@ -177,6 +228,23 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       setPeople((all) => all?.map((one) => (one.id === row.id ? row : one)) ?? all);
       setConfirming(null);
       if (row.detail) setNotes((all) => ({ ...all, [row.id]: row.detail as string }));
+      setTotals(await cardTotals().catch(() => null));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
+    } finally {
+      setAdding(null);
+    }
+  }
+
+  async function takeWaitingCardOff(email: string) {
+    if (adding !== null) return;
+    setAdding(-1);
+    setError(null);
+    try {
+      const answer = await removeWaitingCard(email);
+      setWaiting(answer.waiting);
+      setConfirmingWaiting(null);
+      setWaitingNote(answer.detail ?? null);
       setTotals(await cardTotals().catch(() => null));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
@@ -259,6 +327,68 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {totals && <p className="people-totals">{totalsLine(totals)}</p>}
+        {preview && (
+          <div className="people-pay-link">
+            <span className="people-numbers">Anyone can add their card at the pay link.</span>
+            <CopyPayLink />
+          </div>
+        )}
+        {waiting.length > 0 && (
+          <ul className="people-list" aria-label="Cards waiting for an account">
+            {waiting.map((row) => (
+              <li key={row.email} className="people-row" aria-label={row.email}>
+                <div className="people-row-text">
+                  <span className="people-email">{row.email}</span>
+                  <span className="people-numbers">No account yet</span>
+                  <span className={`people-card people-card-${row.card.state}`}>
+                    {cardLine(row.card)}
+                  </span>
+                  {confirmingWaiting === null && waitingNote && row === waiting[0] && (
+                    <span className="people-numbers">{waitingNote}</span>
+                  )}
+                </div>
+                <div
+                  className={`people-row-actions${confirmingWaiting === row.email ? " people-row-confirm" : ""}`}
+                >
+                  {confirmingWaiting === row.email ? (
+                    <>
+                      <span className="people-confirm">Remove this card? It won't be charged.</span>
+                      <button
+                        type="button"
+                        className="text-button primary"
+                        disabled={adding !== null}
+                        onClick={() => void takeWaitingCardOff(row.email)}
+                      >
+                        Remove
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setConfirmingWaiting(null)}
+                      >
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {(row.card.state === "on_file" || row.card.state === "failed") && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={adding !== null}
+                          onClick={() => setConfirmingWaiting(row.email)}
+                        >
+                          Remove card
+                        </button>
+                      )}
+                      <CopyPayLink email={row.email} />
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
         {people === null && !error && (
           <p className="invite-dialog-text" role="status">
             Getting the accounts...
@@ -322,6 +452,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                           Remove card
                         </button>
                       )}
+                      <CopyPayLink email={person.email} />
                       <button
                         type="button"
                         className="text-button"

@@ -52,3 +52,14 @@ def mail_failed_charge(card_id: int) -> None:
     card = Card.objects.select_related("user", "page").filter(pk=card_id).first()
     if card is not None:
         founding_offer.mail_failed_charge(card)
+
+
+@shared_task
+def mail_make_your_account(card_id: int) -> None:
+    """Tells a shop whose card waits for an account to make it (accounts/founding_offer.py)."""
+    from . import founding_offer
+    from .models import Card
+
+    card = Card.objects.filter(pk=card_id).first()
+    if card is not None:
+        founding_offer.mail_make_your_account(card)
