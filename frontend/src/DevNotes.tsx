@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
+  deleteDevNote,
   getDevNote,
   listChatDevNotes,
   listDevNotes,
@@ -426,6 +427,10 @@ export function DevNotesList({
   const [notes, setNotes] = useState<DevNote[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  /** The note whose Delete was pressed, waiting for the second press. */
+  const [removing, setRemoving] = useState<number | null>(null);
+  const [sendingRemoval, setSendingRemoval] = useState(false);
+  const [removalProblem, setRemovalProblem] = useState(false);
   useEffect(() => {
     let live = true;
     listDevNotes().then(
@@ -440,6 +445,20 @@ export function DevNotesList({
       live = false;
     };
   }, []);
+
+  async function remove(id: number) {
+    setSendingRemoval(true);
+    setRemovalProblem(false);
+    try {
+      await deleteDevNote(id);
+      setNotes((all) => (all ?? []).filter((note) => note.id !== id));
+      setRemoving(null);
+    } catch {
+      setRemovalProblem(true);
+    } finally {
+      setSendingRemoval(false);
+    }
+  }
 
   const shown = (notes ?? []).filter((note) =>
     filter === "all" ? true : filter === "whole" ? note.scene === null : note.scene !== null,
@@ -492,6 +511,49 @@ export function DevNotesList({
               </span>
             </button>
             <CopyLinkButton link={note.links.page} />
+            <button
+              type="button"
+              className="dev-note-copy dev-note-delete tap-area"
+              aria-label={`Delete the note on ${note.chat.name || "Untitled chat"}, ${spotLine(note, { short: true })}`}
+              disabled={removing === note.id}
+              onClick={() => {
+                setRemoving(note.id);
+                setRemovalProblem(false);
+              }}
+            >
+              Delete
+            </button>
+            {removing === note.id && (
+              <div
+                className="sidebar-confirmation dev-notes-confirm"
+                role="group"
+                aria-label="Delete dev note"
+              >
+                <p>Delete this note? Its link stops working.</p>
+                {removalProblem && <p role="alert">Couldn't delete it. Try again.</p>}
+                <div className="sidebar-confirmation-actions">
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={sendingRemoval}
+                    onClick={() => {
+                      setRemoving(null);
+                      setRemovalProblem(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="text-button danger"
+                    disabled={sendingRemoval}
+                    onClick={() => void remove(note.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            )}
           </li>
         ))}
       </ul>

@@ -52,9 +52,10 @@ const NOTES = [
 
 function serve({ staff = true } = {}) {
   const asked: string[] = [];
-  vi.stubGlobal("fetch", async (url: string) => {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://test").pathname;
-    asked.push(path);
+    asked.push(init?.method === "DELETE" ? `DELETE ${path}` : path);
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
     if (path === "/api/auth/me/") {
       return Response.json({ email: "julian@adforge.test", is_staff: staff, ad_limit: null });
     }
@@ -126,6 +127,37 @@ test("the list shows every note newest first, filters by kind, and opens a note"
   expect(await page.findByText(/Whole ad: testing real photos\./)).toBeTruthy();
   fireEvent.click(page.getByRole("button", { name: "← All dev notes" }));
   expect(await screen.findByRole("dialog", { name: "Dev notes" }, SLOW)).toBeTruthy();
+});
+
+test("Delete asks once, then removes the note from the list", async () => {
+  const asked = serve();
+  window.history.replaceState(null, "", "/dev-notes");
+  render(<App />);
+  const list = within(await screen.findByRole("dialog", { name: "Dev notes" }, SLOW));
+  await list.findAllByRole("button", { name: /^Open the note/ });
+
+  fireEvent.click(
+    list.getByRole("button", { name: "Delete the note on Copper cuff, Ad 2 · v3 · Scene 2" }),
+  );
+  const confirm = within(list.getByRole("group", { name: "Delete dev note" }));
+  fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+  expect(list.queryByRole("group", { name: "Delete dev note" })).toBeNull();
+  expect(asked.some((path) => path.startsWith("DELETE"))).toBe(false);
+
+  fireEvent.click(
+    list.getByRole("button", { name: "Delete the note on Copper cuff, Ad 2 · v3 · Scene 2" }),
+  );
+  fireEvent.click(
+    within(list.getByRole("group", { name: "Delete dev note" })).getByRole("button", {
+      name: "Delete",
+    }),
+  );
+
+  await waitFor(() =>
+    expect(list.getAllByRole("button", { name: /^Open the note/ })).toHaveLength(1),
+  );
+  expect(asked).toContain("DELETE /api/dev-notes/7/");
+  expect(list.getByText("Whole ad: testing real photos.")).toBeTruthy();
 });
 
 test("the staff menu opens Dev notes", async () => {
