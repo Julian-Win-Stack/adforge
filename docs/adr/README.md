@@ -50,6 +50,7 @@ so you can follow how the design changed.
 | [0045](0045-tell-where-real-pictures-cut-off-the-product.md) | Dec 19 | Tell where real pictures cut off the product before filming | |
 | [0046](0046-advise-a-fixed-last-frame-for-the-real-product.md) | Dec 19 | Advise a fixed last frame when the shot can use one | Supersedes 0034 |
 | [0050](0050-repair-a-drawn-product-part-from-one-photo.md) | Dec 19 | Repair a drawn product part from one photo | |
+| [0051](0051-the-app-places-the-end-card.md) | Dec 20 | The app places the end card; a part changes only with the owner's words | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

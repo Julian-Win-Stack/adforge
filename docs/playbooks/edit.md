@@ -46,10 +46,9 @@ This playbook gives advice. A line that code checks says so.
 
 ### End card
 
-- Choose the words and end card with the ad's saved look in view.
-- Show the shop logo when available, a product photo (the product alone when there is such a photo), the product name and price, one or two trust points from the page, a call to action and the shop website. Trust points can include the rating and count, a guarantee, returns or shipping.
-- Use the planned option's price. If options have different prices and the ad shows no single option, use “From” with the lowest price.
-- Cover the entire frame with the background for the entire card. Cut straight to it on a strong beat, without a crossfade.
+- The app puts the end card on the ad after the last scene: the shop logo, a product photo, the product name, your fact line, the price, the rating, a Shop now button and the shop website, whichever the ad has. Write only the words over the scenes.
+- Give the card one short line of fact from the page, with the ad's saved look in view (`end_card_line`).
+- Change a part of the card only when the owner asked for it with change_end_card, quoting their words. A line about how the film ends ("end on the product and the shop name") is about the last shot, and the card already shows the product and the shop.
 - When the ad has no bigger moment, ask for the music to lift on the end card and put the cut on that beat.
 
 ## Cutting

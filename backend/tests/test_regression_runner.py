@@ -61,7 +61,7 @@ def fake_words_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     def draw(
         html: str, *, output: Path, seconds: float, **_: Any
     ) -> words_page.Drawing[words_page.Draft]:
-        assert html == WORDS_PAGE
+        assert html.startswith(WORDS_PAGE)
         picture = output.with_suffix(".png")
         with Image.new("RGBA", (128, 128)) as image:
             paint = ImageDraw.Draw(image)

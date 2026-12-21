@@ -98,7 +98,11 @@ def _drawn(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _card(name: str) -> tuple[str, dict[str, Any]]:
-    return "write_words_page", {"ad": 1, "html": f'<p>Shop now</p><img src="{name}">'}
+    return "write_words_page", {
+        "end_card_line": "Made to last.",
+        "ad": 1,
+        "html": f'<p>Shop now</p><img src="{name}">',
+    }
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -138,7 +142,7 @@ def test_the_words_tool_omits_customer_assets_in_html_and_css(
         f'<style>@import "{name}"; p {{ background-image: url("/{name}"); }}</style>'
         f'<p>Shop now</p><img src="{name}" srcset="{name} 1x, {other} 2x">'
     )
-    tool = WriteWordsPage(html=html)
+    tool = WriteWordsPage(html=html, end_card_line="Made to last.")
     call = ToolCall.objects.create(
         session_id=session_id,
         job=job,
@@ -406,6 +410,7 @@ def test_words_page_reports_a_script_font_and_failed_picture_in_the_same_answer(
         (
             "write_words_page",
             {
+                "end_card_line": "Made to last.",
                 "ad": 1,
                 "html": "<script>document.body.replaceChildren()</script>"
                 f'<p style="font-family: Missing">Shop now</p><img src="{failing}">',
@@ -448,7 +453,14 @@ def test_the_page_reports_every_failing_picture_without_a_quote(
     first, second = _name(job, 1), _name(job, buyer.number)
     producer.told(
         "Use both photos on the end card.",
-        ("write_words_page", {"ad": 1, "html": f'<img src="{first}"><img src="{second}">'}),
+        (
+            "write_words_page",
+            {
+                "end_card_line": "Made to last.",
+                "ad": 1,
+                "html": f'<img src="{first}"><img src="{second}">',
+            },
+        ),
         "The end card is drawn.",
     )
     answer = results_of("write_words_page")[-1]
@@ -520,7 +532,7 @@ def test_neither_end_card_picks_a_failing_photo_and_the_producer_reads_why(
     assert f"{_name(job, 2)}: " not in described
 
     job.product.library.update(on_screen="no", on_screen_note=BUYER_REASON)
-    assert "make_picture" in end_card_example.working_card(job)
+    assert any("make_picture" in line for line in end_card_example.app_card(job).shows)
 
 
 def test_a_page_photo_that_never_entered_the_library_is_not_the_end_card_photo(

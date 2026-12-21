@@ -55,7 +55,7 @@ def _drawing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def draw(html: str, *, output: Path, **_: Any) -> words_page.Drawing[words_page.Draft]:
         output.write_bytes(b"the words layer")
-        colours = SCENE_WORDS[html]
+        colours = SCENE_WORDS[html.partition("\n<style>")[0]]
         return words_page.Drawing(
             words_page.Draft(
                 output,
@@ -81,7 +81,7 @@ def _drawing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _write(html: str, ad: int = 1) -> tuple[str, dict[str, Any]]:
-    return "write_words_page", {"ad": ad, "html": html}
+    return "write_words_page", {"end_card_line": "Made to last.", "ad": ad, "html": html}
 
 
 def _answers(fake_model: FakeModel) -> list[ToolUse]:
@@ -186,7 +186,9 @@ def test_a_rerun_call_returns_the_same_keys_and_labels(
 ) -> None:
     producer.told("Put the words on.", _write("<p>One</p><p>Two</p>"), "Done.")
     call = ToolCall.objects.get(tool="write_words_page")
-    again = WriteWordsPage(ad=1, html="<p>One</p><p>Two</p>").run(call)
+    again = WriteWordsPage(ad=1, html="<p>One</p><p>Two</p>", end_card_line="Made to last.").run(
+        call
+    )
     assert [{"label": picture.label, "key": picture.key} for picture in again.pictures] == (
         call.pictures
     )

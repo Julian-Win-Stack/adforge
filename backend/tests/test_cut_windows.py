@@ -420,7 +420,7 @@ def test_a_saved_words_page_validates_a_window_on_its_frame_grid(
     monkeypatch.setattr(words_page, "draw_words_draft", draw)
     producer.told(
         "Keep these words on the ad.",
-        ("write_words_page", {"html": "<p>A line</p>"}),
+        ("write_words_page", {"end_card_line": "Made to last.", "html": "<p>A line</p>"}),
         "The words are saved.",
     )
     assert results_of("write_words_page")[0].startswith("Stored the words page")

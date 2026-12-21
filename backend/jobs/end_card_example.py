@@ -1,14 +1,15 @@
-"""Fill an editable end-card example from one ad's saved facts and pictures."""
+"""The app's end card for one ad, drawn from its saved facts and pictures and the changes the
+owner asked for."""
 
 import re
 from colorsys import hls_to_rgb, rgb_to_hls
 from dataclasses import dataclass
-from decimal import Decimal
 from html import escape
 from io import BytesIO
 from math import dist
 from typing import cast
 
+from bs4 import BeautifulSoup
 from django.db import transaction
 from PIL import Image
 
@@ -31,11 +32,45 @@ from .card_parts import rgb_of
 from .models import Job
 from .work import END_CARD_SMALLEST_CROP
 
-EXAMPLE_HEADING = "Working end card for this ad"
-EXAMPLE_NOTE = (
-    "This is the ad's end card. Put it in the words page as it is. Change a part of it only "
-    "when the owner asked for that change, and change only that part."
+CARD_HEADING = "The end card the app puts on this ad"
+CHANGE_TOOL = "change_end_card"
+
+# The parts the change tool can set, hide or put back, by the name the Producer passes.
+PHOTO, NAME, FACT, PRICE, RATING, BUTTON, WEBSITE, LOGO = (
+    "photo",
+    "name",
+    "fact",
+    "price",
+    "rating",
+    "button",
+    "website",
+    "logo",
 )
+GROUND_COLOUR, WORDS_COLOUR, BUTTON_COLOUR, WHOLE_CARD = (
+    "ground_colour",
+    "words_colour",
+    "button_colour",
+    "whole_card",
+)
+PARTS = (
+    PHOTO,
+    NAME,
+    FACT,
+    PRICE,
+    RATING,
+    BUTTON,
+    WEBSITE,
+    LOGO,
+    GROUND_COLOUR,
+    WORDS_COLOUR,
+    BUTTON_COLOUR,
+    WHOLE_CARD,
+)
+# Parts that can be hidden; the rest can only be set or put back.
+HIDEABLE = frozenset((PRICE, RATING, BUTTON, WEBSITE, LOGO))
+# Parts whose only change is to hide them.
+HIDE_ONLY = frozenset((RATING, WEBSITE, LOGO))
+COLOURS = frozenset((GROUND_COLOUR, WORDS_COLOUR, BUTTON_COLOUR))
 
 _BOTTOM_STRIP = assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM
 # The stack fills the frame between the covered top and bottom strips, clear of the right
@@ -235,20 +270,47 @@ def _logo(job: Job, assets: ad_words.Assets, *, light_ink: bool) -> str:
     return f'<img class="card-logo" src="{escape(name)}" alt=""{style}>'
 
 
-def working_card(job: Job) -> str:
-    """Build an editable example with the best eligible photo of the product option.
+@dataclass(frozen=True)
+class AppCard:
+    """The card's HTML and, in plain words, each part it shows on this ad."""
+
+    html: str
+    shows: tuple[str, ...]
+    has_photo: bool
+
+
+def _chosen_photo(job: Job, assets: ad_words.Assets, changes: dict[str, str]) -> _Picture | None:
+    named = changes.get(PHOTO)
+    if named and (key := assets.pictures.get(named)):
+        if picked := _screen_asset(job, named, key):
+            return picked
+    elif named:
+        _warn(job, f"The end card's saved photo {named} is not in the ad's library any more.")
+    return _photo(job, assets)
+
+
+def _wrapped(html: str) -> str:
+    return (
+        '<section id="example-card" data-start="end-card:start" data-end="end-card:end">\n'
+        f"{html}\n</section>"
+    )
+
+
+def app_card(job: Job) -> AppCard:
+    """Draw this ad's end card: the best eligible photo of the product option, its name, fact
+    line, price, rating, Shop now button, website and logo, with the saved changes applied.
 
     The end card shows the product even when the filmed shots exclude people, hands or faces.
-    A worn photo can be cropped to the product. If no library photo can be shown, the example
-    tells the Producer to make one from the shop's photos.
+    A worn photo can be cropped to the product.
     """
+    changes: dict[str, str] = job.end_card_changes or {}
+    if whole := changes.get(WHOLE_CARD):
+        return AppCard(
+            _wrapped(whole), ("your own whole card, saved with the owner's words",), True
+        )
     assets = ad_words.assets_for(job)
-    chosen = _photo(job, assets)
-    photo_html = (
-        "<!-- No library photo of the product can be shown. The end card always shows the "
-        "product. Make a product picture with make_picture from the shop's photos and show "
-        "it here. -->"
-    )
+    chosen = _chosen_photo(job, assets, changes)
+    photo_html = ""
     colour = main = (70, 70, 70)
     if chosen is not None:
         w, h = chosen.size
@@ -264,19 +326,31 @@ def working_card(job: Job) -> str:
         width, height = round(w * scale), round(h * scale)
         photo_html = (
             f'<div class="card-photo" style="height:{height}px;aspect-ratio:{width}/{height}">'
-            f'<img src="{escape(chosen.name)}" alt="">'
-            '<!-- The light sweep is optional. --><div class="card-sweep"></div></div>'
+            f'<img src="{escape(chosen.name)}" alt=""><div class="card-sweep"></div></div>'
         )
     ground, ink, accent = _colours(colour, main)
-    logo_html = _logo(job, assets, light_ink=ink == "#ffffff")
+    ground = changes.get(GROUND_COLOUR) or ground
+    ink = changes.get(WORDS_COLOUR) or ink
+    accent = changes.get(BUTTON_COLOUR) or accent
+    logo_html = "" if LOGO in changes else _logo(job, assets, light_ink=_light(ink))
     rating = job.product.selling_facts.get("rating")
+    texts = {
+        NAME: changes.get(NAME) or job.product.product_name,
+        FACT: changes.get(FACT, job.end_card_line),
+        PRICE: changes.get(PRICE, ad_words.display_card_price(job)),
+        RATING: ""
+        if RATING in changes or not isinstance(rating, str)
+        else rating.replace("; ", " · "),
+        BUTTON: changes.get(BUTTON, "Shop now"),
+        WEBSITE: "" if WEBSITE in changes else assembly.website_of(job.product.product_url),
+    }
     rows = (
-        ("name", job.product.product_name, 0.15),
-        ("fact", job.end_card_line, 0.21),
-        ("price", ad_words.display_card_price(job), 0.27),
-        ("trust", rating.replace("; ", " · ") if isinstance(rating, str) else "", 0.33),
-        ("action", "Shop now", 0.39),
-        ("url", assembly.website_of(job.product.product_url), 0.45),
+        ("name", texts[NAME], 0.15),
+        ("fact", texts[FACT], 0.21),
+        ("price", texts[PRICE], 0.27),
+        ("trust", texts[RATING], 0.33),
+        ("action", texts[BUTTON], 0.39),
+        ("url", texts[WEBSITE], 0.45),
     )
     parts = "\n".join(
         f'<div class="card-row card-{part}"><div style="animation-delay:{delay:g}s;'
@@ -284,106 +358,97 @@ def working_card(job: Job) -> str:
         for part, text, delay in rows
         if text
     )
-    return (
+    html = (
         f"<style>{_STYLE}</style>\n"
         '<section id="example-card" data-start="end-card:start" data-end="end-card:end" '
         f'style="background:{ground};color:{ink}">\n<div class="card-stack">\n{logo_html}\n'
         f'{photo_html}\n<div class="card-copy">\n{parts}\n</div>\n</div></section>'
     )
+    shows = [
+        f"the shop logo ({_logo_name(logo_html)})" if logo_html else "",
+        f"the product photo {chosen.name}"
+        if chosen is not None
+        else (
+            "no product photo yet: no library photo of the product may be shown. Make a "
+            f"product picture with make_picture from the shop's photos and set it with "
+            f"{CHANGE_TOOL} as the photo; this one change needs no owner's words"
+        ),
+        *(
+            f"the {label} “{texts[part]}”"
+            for part, label in (
+                (NAME, "product name"),
+                (FACT, "fact line"),
+                (PRICE, "price"),
+                (RATING, "rating"),
+                (BUTTON, "button"),
+                (WEBSITE, "website"),
+            )
+            if texts[part]
+        ),
+    ]
+    if not texts[FACT]:
+        shows.append("no fact line yet: write_words_page sets it")
+    return AppCard(html, tuple(line for line in shows if line), chosen is not None)
 
 
-@dataclass(frozen=True)
-class ExampleParts:
-    """What the example end card shows for one ad: each part, or blank when it has none."""
-
-    name: str
-    price: str
-    prices: tuple[frozenset[Decimal], frozenset[Decimal]]
-    fact: bool
-    rating: bool
-    website: str
-    logo: str
+def is_colour(text: str) -> bool:
+    return bool(_HEX.fullmatch(text))
 
 
-def example_parts(job: Job) -> ExampleParts:
-    """The parts `working_card` puts on this ad's example, read without drawing it."""
-    logo = next(
-        (name for name in ad_words.assets_for(job).pictures if name.startswith("shop-logo.")), ""
+def _light(ink: str) -> bool:
+    return is_colour(ink) and sum(rgb_of(ink)) > 3 * 200
+
+
+def _logo_name(logo_html: str) -> str:
+    found = re.search(r'src="([^"]+)"', logo_html)
+    return found.group(1) if found else "shop logo"
+
+
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def working_card(job: Job) -> str:
+    """The HTML of this ad's end card, as the app puts it on the ad."""
+    return app_card(job).html
+
+
+def without_typed_card(html: str) -> tuple[str, bool]:
+    """Leave out every part of the page that starts on the end card, and end anything that
+    lasts to the card's end as the card starts, keeping its words over the scenes: the app
+    draws the card."""
+    soup = BeautifulSoup(html, "html.parser")
+    changed = False
+    for tag in soup.find_all(True):
+        if tag.decomposed:
+            continue
+        if str(tag.get("data-start", "")).strip().startswith("end-card:"):
+            tag.decompose()
+            changed = True
+        elif str(tag.get("data-end", "")).strip().startswith("end-card:end"):
+            tag["data-end"] = "end-card:start"
+            changed = True
+    return (str(soup), True) if changed else (html, False)
+
+
+def with_app_card(words_html: str, card: AppCard) -> str:
+    """The page the app draws: the Producer's words over the scenes, then the app's card."""
+    return f"{words_html}\n{card.html}"
+
+
+def told(card: AppCard, changes: dict[str, str] | None) -> str:
+    """What the Producer is told about the card on every words page answer and at editing."""
+    saved = (
+        " Changes saved with the owner's words: "
+        + "; ".join(
+            f"{part.replace('_', ' ')} {'hidden' if value == '' else 'set'}"
+            for part, value in changes.items()
+        )
+        + "."
+        if changes
+        else ""
     )
-    rating = job.product.selling_facts.get("rating")
-    return ExampleParts(
-        name=job.product.product_name,
-        price=ad_words.display_card_price(job),
-        prices=ad_words.card_prices(job),
-        fact=bool(job.end_card_line),
-        rating=bool(rating) and isinstance(rating, str),
-        website=assembly.website_of(job.product.product_url),
-        logo=logo,
-    )
-
-
-_ACTION = "shop now"
-_WORD = re.compile(r"[^\W\d_]{2,}")
-# Words that ride along with the website or price and are not a line of their own.
-_PART_WORDS = re.compile(r"\b(?:www|from|off)\b")
-
-
-def _plain(text: str) -> str:
-    return " ".join(text.split()).casefold()
-
-
-def _shows(texts: list[str], part: str) -> bool:
-    return any(_plain(part) in text for text in texts)
-
-
-def _other_line(texts: list[str], parts: ExampleParts) -> bool:
-    """Whether the card shows any words besides the name, price, button and website."""
-    known = [_plain(part) for part in (parts.name, parts.price, _ACTION, parts.website) if part]
-    for text in texts:
-        for part in known:
-            text = text.replace(part, " ")
-        if _WORD.search(_PART_WORDS.sub(" ", ad_words.without_prices(text))):
-            return True
-    return False
-
-
-def left_out(parts: ExampleParts, review: words_page.ReviewRecord, html: str) -> list[str]:
-    """Name each part the example card had that the drawn end card does not show.
-
-    The fact line and rating may be reworded: any other line on the card counts for both.
-    The logo is read from the page's HTML, since the drawing review sees only product pictures.
-    """
-    texts = [_plain(text) for text in review["card_text"]]
-    missing = []
-    if parts.logo and parts.logo not in html:
-        missing.append("the shop logo")
-    if not review["product_picture"]:
-        missing.append("the product photo")
-    if parts.name and not _shows(texts, parts.name):
-        missing.append("the product name")
-    other = _other_line(texts, parts)
-    if parts.fact and not other:
-        missing.append("the fact line")
-    if (
-        parts.price
-        and parts.prices[0]
-        and not ad_words.shows_price(review["card_text"], parts.prices)
-    ):
-        missing.append("the price")
-    if parts.rating and not other:
-        missing.append("the rating")
-    if not _shows(texts, _ACTION):
-        missing.append("the Shop now button")
-    if parts.website and not _shows(texts, parts.website):
-        missing.append("the website")
-    return missing
-
-
-def left_out_line(missing: list[str]) -> str:
-    """Tell the Producer which example parts its card left out, to put back."""
-    named = missing[0] if len(missing) == 1 else f"{', '.join(missing[:-1])} and {missing[-1]}"
-    them = "it" if len(missing) == 1 else "them"
     return (
-        f"Your end card left out {named}, which the example card has. "
-        f"Put {them} back unless the owner asked to remove {them}."
+        f"{CARD_HEADING}: {'; '.join(card.shows)}.{saved} The app puts this card on the ad "
+        "after the last scene, so leave the end card out of your words page. A part of it "
+        f"changes only through {CHANGE_TOOL}, with the owner's words that asked for it."
     )

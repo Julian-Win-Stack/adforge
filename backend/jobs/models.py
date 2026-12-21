@@ -413,6 +413,13 @@ class Job(models.Model):
     words_page = models.JSONField(
         null=True, blank=True, help_text="The ad's saved words page and drawing (jobs.ad_words)."
     )
+    end_card_changes = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The changes to the app's end card on this ad, by part "
+        "(jobs.end_card_example.PARTS); a blank value hides the part. Null until a change is "
+        "saved (agents.end_card_tool.ChangeEndCard).",
+    )
     length_choice = models.CharField(
         max_length=20,
         choices=LengthChoice.choices,

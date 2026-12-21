@@ -178,7 +178,14 @@ def test_a_saved_words_page_follows_the_longer_cuts(
     _keep_music(job, fake_model.compose(model="fake", prompt="Gentle percussion", seconds=16))
     producer.told(
         "Put a line over the second shot.",
-        ("write_words_page", {"ad": 1, "html": '<p data-start="cut:2:start">A line</p>'}),
+        (
+            "write_words_page",
+            {
+                "end_card_line": "Made to last.",
+                "ad": 1,
+                "html": '<p data-start="cut:2:start">A line</p>',
+            },
+        ),
     )
     # A page saved while the join still played each clip for its planned 3 seconds.
     job.refresh_from_db()
