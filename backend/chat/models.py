@@ -169,6 +169,12 @@ class Session(models.Model):
         help_text="Why a GPT Producer uses OpenAI's own API instead of Azure. An outage "
         "move clears when work is done. A shop's picture refusal keeps the route for the chat.",
     )
+    ads_count_changed = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Staff changed the owner's free ads since the Producer was last told how many "
+        "ads this chat can start: the next turn tells it the count (ticket #1988).",
+    )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,
         db_default=0,

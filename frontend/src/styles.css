@@ -1815,6 +1815,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   grid-column: 2 / -1;
 }
 
+/* With no ad left, "Make this idea too" drops the stop box under its idea (ticket #1988). */
+.plan-card-make-stop {
+  grid-column: 2 / -1;
+  cursor: default;
+}
+
 .plan-card-change {
   display: grid;
   grid-column: 2 / -1;
@@ -7384,6 +7390,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   opacity: 0.5;
 }
 
+/* With 1 ad left, words kept in the own-idea box after an idea was tapped: not chosen. */
+.plan-card-idea-not-chosen {
+  color: var(--text-3);
+}
+
 .limit-stop {
   display: flex;
   flex-wrap: wrap;
@@ -8301,6 +8312,24 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   gap: 8px;
   align-items: center;
   justify-content: flex-end;
+}
+
+/* An account's free ads with a minus and a plus (ticket #1988). */
+.people-free {
+  --tap-room-x: 4px;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.people-free-step {
+  min-width: 32px;
+}
+
+.people-free-number {
+  font-size: var(--font-size-13);
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
 .people-confirm {

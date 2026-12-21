@@ -27,7 +27,7 @@ const month = (kind: OfferMonth["kind"], left: number, of = 30): OfferMonth => (
 });
 
 function limit(more: Partial<FreeAdsLimit>): FreeAdsLimit {
-  return { left: 3, free_left: 3, asked: false, paused: false, added: 0, ...more };
+  return { left: 3, free_left: 3, asked: false, paused: false, free_ads: 3, ...more };
 }
 
 test("no card, 2 free left: a count of 3 with a bar, and See pricing", () => {
@@ -58,9 +58,23 @@ test("card saved before launch: ads left with a bar of the month, the saved line
   expect(pricingCountLine(saved)).toBe("You have 30 ads left.");
 });
 
-test("staff added 3 and no card: ads left with no bar", () => {
-  const added = limit({ left: 3, free_left: 0, added: 3, month: null, offer: offer("card") });
-  expect(meterOf(added)).toEqual({ text: "3 ads left", bar: null, saved: false, pricing: true });
+test("staff raised the free ads to 6 and no card: a count of 6 with a bar", () => {
+  const raised = limit({ left: 3, free_left: 3, free_ads: 6, month: null, offer: offer("card") });
+  expect(meterOf(raised)).toEqual({
+    text: "3 of 6 free ads left",
+    bar: 0.5,
+    saved: false,
+    pricing: true,
+  });
+});
+
+test("an account with 1 free ad: 1 free ad left, then Free ad used", () => {
+  const one = limit({ left: 1, free_left: 1, free_ads: 1, month: null, offer: offer("card") });
+  expect(meterOf(one)).toEqual({ text: "1 free ad left", bar: 1, saved: false, pricing: true });
+  expect(pricingCountLine(one)).toBe("You have 1 free ad left.");
+  const used = limit({ left: 0, free_left: 0, free_ads: 1, month: null, offer: offer("card") });
+  expect(meterOf(used)).toEqual({ text: "Free ad used", bar: 0, saved: false, pricing: true });
+  expect(pricingCountLine(used)).toBe("You have used your free ad.");
 });
 
 test("paid after launch: ads left, a bar of the month, no link", () => {
@@ -73,25 +87,28 @@ test("paid after launch: ads left, a bar of the month, no link", () => {
   });
 });
 
-test("a failed charge shows the free count with the retry link, or ads left with added ads", () => {
+test("a failed charge shows the free count with the retry link", () => {
   expect(meterOf(limit({ left: 0, free_left: 0, month: null, offer: offer("retry") }))).toEqual({
     text: "0 of 3 free ads left",
     bar: 0,
     saved: false,
     pricing: true,
   });
-  expect(
-    meterOf(limit({ left: 2, free_left: 0, added: 3, month: null, offer: offer("retry") })).text,
-  ).toBe("2 ads left");
 });
 
-test("with every spot taken there is a count only, and one ad says ad", () => {
-  const one = limit({ left: 1, free_left: 0, added: 3, offer: null });
+test("with every spot taken a month's count has no bar, and one ad says ad", () => {
+  const one = limit({ left: 1, free_left: 0, month: month("paid", 1, 0), offer: null });
   expect(meterOf(one)).toEqual({ text: "1 ad left", bar: null, saved: false, pricing: false });
   expect(pricingCountLine(one)).toBe("You have 1 ad left.");
-  expect(pricingCountLine(limit({ left: 0, free_left: 0, added: 3 }))).toBe(
+  expect(pricingCountLine(limit({ left: 0, free_left: 0, month: month("paid", 0) }))).toBe(
     "You have no ads left.",
   );
+});
+
+test("an account staff lowered to no free ads has no count of 0 of 0", () => {
+  const none = limit({ left: 0, free_left: 0, free_ads: 0, month: null, offer: offer("card") });
+  expect(meterOf(none).text).toBe("No free ads left");
+  expect(pricingCountLine(none)).toBe("You have no ads left.");
 });
 
 test("the bar never runs past full", () => {

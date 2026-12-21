@@ -96,7 +96,7 @@ def fill(text: str, offer: OfferSettings, **more: str) -> str:
         "ads": str(offer.ads_a_month),
         "price": f"${offer.price}",
         "spots": str(offer.spots),
-        "free_ads": str(ad_limit.FREE_ADS),
+        "free_ads": str(ad_limit.NEW_ACCOUNT_FREE_ADS),
         **more,
     }
     return _PLACEHOLDER.sub(lambda found: values.get(found[1], found[0]), text)
@@ -113,7 +113,7 @@ def as_json(offer: OfferSettings) -> dict[str, Any]:
         "terms_version": terms.number,
         "terms_saved_at": terms.saved_at,
         "launched_at": offer.launched_at,
-        "free_ads": ad_limit.FREE_ADS,
+        "free_ads": ad_limit.NEW_ACCOUNT_FREE_ADS,
     }
 
 

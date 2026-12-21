@@ -29,7 +29,7 @@ from jobs.models import Job
 
 from .conftest import signed_in_client
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db]
 
 PASSWORD = "a long enough password"
 
@@ -1083,7 +1083,12 @@ def test_people_is_for_staff_and_lists_open_asks_first_with_the_limit_numbers() 
     assert ask_more(signed_in_client(asker), chat).status_code == 201
 
     assert people(signed_in_client(asker)).status_code == 403
-    assert signed_in_client(asker).post(f"/api/auth/people/{asker.pk}/add-ads/").status_code == 403
+    assert (
+        signed_in_client(asker)
+        .post(f"/api/auth/people/{asker.pk}/free-ads/", {"by": 1}, format="json")
+        .status_code
+        == 403
+    )
     listed = people(staff)
 
     assert listed.status_code == 200
@@ -1096,7 +1101,8 @@ def test_people_is_for_staff_and_lists_open_asks_first_with_the_limit_numbers() 
         "email": "aryi@shop.test",
         "ads_started": 2,
         "ads_left": 1,
-        "added": 0,
+        "free_ads": 3,
+        "free_used": 2,
         "spent_usd": "12.40",
         "ceiling_usd": "60.00",
         "paused": False,
@@ -1106,7 +1112,7 @@ def test_people_is_for_staff_and_lists_open_asks_first_with_the_limit_numbers() 
 
 
 @pytest.mark.usefixtures("limit_on")
-def test_adding_3_ads_closes_the_ask_and_lets_a_second_chat_start_an_ad() -> None:
+def test_a_plus_on_people_adds_1_ad_closes_the_ask_and_lets_a_second_chat_start_it() -> None:
     from accounts import ad_limit
 
     staff = signed_in_client(account("julian@adforge.test", staff=True))
@@ -1117,45 +1123,46 @@ def test_adding_3_ads_closes_the_ask_and_lets_a_second_chat_start_an_ad() -> Non
     assert client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]["left"] == 0
     assert ask_more(client, second).status_code == 201
 
-    added = staff.post(f"/api/auth/people/{shop.pk}/add-ads/")
+    added = staff.post(f"/api/auth/people/{shop.pk}/free-ads/", {"by": 1}, format="json")
 
     assert added.status_code == 200, added.json()
-    assert added.json()["added"] == 3
-    assert added.json()["ads_left"] == 3
+    assert (added.json()["free_ads"], added.json()["free_used"]) == (4, 3)
+    assert added.json()["ads_left"] == 1
     assert added.json()["asked_at"] is None
-    assert added.json()["ceiling_usd"] == "120.00"
+    assert added.json()["ceiling_usd"] == "80.00"
     limit = client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]
-    assert limit["left"] == 3
+    assert (limit["left"], limit["free_ads"]) == (1, 4)
     assert limit["asked"] is False
     with transaction.atomic():
         ad_limit.count(Job.start(second))
-    assert client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]["left"] == 2
+    assert client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]["left"] == 0
     # Asking again after an answer is a new ask, and emails again.
     before = len(mail.outbox)
     assert ask_more(client, second).status_code == 201
     assert len(mail.outbox) == before + 1
-    assert staff.post("/api/auth/people/999999/add-ads/").status_code == 404
+    assert (
+        staff.post("/api/auth/people/999999/free-ads/", {"by": 1}, format="json").status_code == 404
+    )
 
 
 @pytest.mark.usefixtures("limit_on")
-def test_once_added_ads_are_used_up_the_stop_says_so() -> None:
+def test_once_raised_free_ads_are_used_up_the_stop_says_how_many() -> None:
     from accounts.models import AdAllowance
 
     shop = account("aryi@shop.test")
     used_up_chat(shop)
-    AdAllowance.objects.create(user=shop, added=3)
+    AdAllowance.objects.create(user=shop, free_ads=6)
     second = used_up_chat(shop, name="Cross necklace")
     client = signed_in_client(shop)
 
     limit = client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]
 
-    assert limit["left"] == 0
-    assert limit["added"] == 3
+    assert (limit["left"], limit["free_ads"]) == (0, 6)
     from accounts import ad_limit
 
     state = ad_limit.state(second)
     assert state is not None
-    assert state.sentence() == "You've used all your ads. Want to make more?"
+    assert state.sentence() == "You've used your 6 free ads. Want to make more?"
 
 
 def test_me_answers_the_accounts_ad_limit_only_for_a_limited_account(settings: Settings) -> None:
@@ -1170,7 +1177,7 @@ def test_me_answers_the_accounts_ad_limit_only_for_a_limited_account(settings: S
         ad_limit.count(job)
 
     limit = shop.get("/api/auth/me/").json()["ad_limit"]
-    assert (limit["left"], limit["free_left"], limit["added"]) == (2, 2, 0)
+    assert (limit["left"], limit["free_left"], limit["free_ads"]) == (2, 2, 3)
     assert limit == shop.get(f"/api/sessions/{chat.pk}/").json()["ad_limit"]
     assert julian.get("/api/auth/me/").json()["ad_limit"] is None
     settings.ADFORGE_MACHINE_KEY = "the-right-key"

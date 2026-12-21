@@ -24,7 +24,7 @@ In these Terms: "Account" means the account you create to use the Service. "Ad" 
 
 ## 4. Free Ads and usage limits
 
-4.1 Each Account may receive {free_ads} Ads at no charge in total, for any of its products.
+4.1 Each new Account may receive {free_ads} Ad at no charge in total, for any of its products. We may change the number of free Ads of an Account at any time; Ads already started are not affected.
 
 4.2 An Ad counts against your Account once it has been started, whether or not you later finish, change or remove it.
 

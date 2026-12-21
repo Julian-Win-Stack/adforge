@@ -375,15 +375,15 @@ export type StaffStatus = { id: number; name: string; tone: StatusTone };
 
 /** What a limited account may still start, in any of its chats (spec #1535). */
 export type FreeAdsLimit = {
-  /** Ads that can still start: free ones and any staff added. */
+  /** Ads that can still start: free ones and any of a month of the founding offer. */
   left: number;
   free_left: number;
+  /** How many free ads the account has in total (ticket #1988). */
+  free_ads: number;
   /** Whether the account has asked for more ads and not been answered yet. */
   asked: boolean;
   /** Whether the account has reached the limit for what its ads may cost. */
   paused: boolean;
-  /** The ads staff added to the account, for any chat; older servers send none. */
-  added?: number;
   /** The account's month of the founding offer (spec #1544), or null when it has none.
    * Absent while the offer is off. */
   month?: OfferMonth | null;
@@ -837,7 +837,9 @@ export type Person = {
   joined_at: string;
   ads_started: number;
   ads_left: number;
-  added: number;
+  /** Its free ads in total, and how many of them it has started. */
+  free_ads: number;
+  free_used: number;
   /** Dollars, as "12.40". */
   spent_usd: string;
   ceiling_usd: string;
@@ -890,9 +892,9 @@ export async function removeCard(id: number): Promise<Person> {
   return readJson<Person>(response);
 }
 
-/** Staff only: adds 3 ads to an account and closes its ask; answers its new row. */
-export async function addThreeAds(id: number): Promise<Person> {
-  const response = await apiFetch(`/api/auth/people/${id}/add-ads/`, jsonRequest("POST", {}));
+/** Staff change an account's free ads by 1, up or down (ticket #1988). */
+export async function changeFreeAds(id: number, by: 1 | -1): Promise<Person> {
+  const response = await apiFetch(`/api/auth/people/${id}/free-ads/`, jsonRequest("POST", { by }));
   return readJson<Person>(response);
 }
 
@@ -1324,7 +1326,8 @@ export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
     free_left: limit.free_left as number,
     asked: limit.asked,
     paused: limit.paused,
-    added: Number.isSafeInteger(limit.added) ? (limit.added as number) : 0,
+    // Older servers had 3 for every account and sent no number.
+    free_ads: Number.isSafeInteger(limit.free_ads) ? (limit.free_ads as number) : 3,
   };
   // Sent only while the founding offer is on: then both keys come, each maybe null.
   if ("month" in limit || "offer" in limit) {

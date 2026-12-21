@@ -26,6 +26,7 @@ from .test_producer_broll import SHOWS, checked  # noqa: F401
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
+    pytest.mark.usefixtures("three_free_ads"),
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
@@ -90,9 +91,7 @@ def test_a_paused_accounts_message_is_refused_until_staff_add_ads(
     assert ModelCall.objects.count() == calls_before
     assert api.get(f"/api/sessions/{session_id}/").json()["ad_limit"]["paused"] is True
 
-    allowance, _ = AdAllowance.objects.get_or_create(user=shop_owner())
-    allowance.added += 3
-    allowance.save()
+    AdAllowance.objects.update_or_create(user=shop_owner(), defaults={"free_ads": 6})
     producer.told("Make the music louder.", turn(says="Louder it is."))
 
     assert "Louder it is." in producer.said()
@@ -227,7 +226,7 @@ def test_staff_get_one_email_per_ceiling_crossed(session_id: str, staff: User) -
     _cost(session_id, "5")
     assert len(_paused_mails()) == 1
 
-    AdAllowance.objects.create(user=shop_owner(), added=3)
+    AdAllowance.objects.create(user=shop_owner(), free_ads=6)
     _cost(session_id, "50")
     assert len(_paused_mails()) == 1
 

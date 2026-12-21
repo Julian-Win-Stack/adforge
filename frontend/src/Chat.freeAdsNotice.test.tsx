@@ -32,6 +32,7 @@ const USED: FreeAdsLimit = {
   free_left: 0,
   asked: false,
   paused: false,
+  free_ads: 3,
 };
 
 async function chatWith(limit: FreeAdsLimit | null, asked = 1) {

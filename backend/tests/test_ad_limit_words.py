@@ -11,7 +11,6 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts import ad_limit
 from agents import free_ads, plan_card
 from chat.models import Session
 from gateway.fake import turn
@@ -34,6 +33,7 @@ from .test_plan_card import (
 )
 
 pytestmark = [
+    pytest.mark.usefixtures("three_free_ads"),
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
@@ -123,26 +123,22 @@ def test_at_no_ads_left_words_start_nothing_and_the_owner_is_shown_the_stop(
 
 
 @pytest.mark.usefixtures("limit_on")
-def test_typed_words_choosing_more_ideas_than_are_left_start_what_is_left_in_order(
+def test_typed_words_choosing_more_ideas_than_are_left_start_none_and_the_agent_asks_which(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
     producer.fake_model.respond("produce", turn(says="On it."))
     _picked(api, session_id, [0])
 
-    producer.told("Make all three ideas too.", _take(idea_numbers=[1, 2, 3]), "On it.")
+    producer.told("Make all three ideas too.", _take(idea_numbers=[1, 2, 3]), "Which two?")
 
-    [taken] = results_of("take_owners_idea")
-    assert taken.count(": I kept") == 2
-    direction, _, guidance = taken.partition("\n\n" + plan_card.BEFORE_PLAN)
-    last = direction.splitlines()[-1]
-    assert last.startswith("Idea 3 ")
-    assert free_ads.NONE_LEFT in last
-    assert guidance.endswith(plan_card.CLOSEST_PHOTO_SHOT)
-    assert PEOPLE_BEFORE_PLAN not in guidance
-    assert Job.with_dropped.filter(session_id=session_id).count() == 3
-    assert _counted() == 3
-    assert len(_stop_notices(api, session_id)) == 1
+    assert results_of("take_owners_idea") == [
+        "No ad was started: the owner chose 3 ideas, and this account can start 2 more ads in "
+        "this chat. Ask the owner which 2 to make."
+    ]
+    assert Job.with_dropped.filter(session_id=session_id).count() == 1
+    assert _counted() == 1
+    assert _stop_notices(api, session_id) == []
 
 
 @pytest.mark.usefixtures("limit_on")
@@ -222,7 +218,7 @@ def test_an_option_no_photo_shows_uses_no_ad_until_the_ad_is_taken_with_one_that
 def _another_product_used_the_free_ads() -> None:
     """The owner's free ads went to an earlier chat, so none are left in this one."""
     first = Session.objects.create(owner=shop_owner())
-    for _ in range(ad_limit.FREE_ADS):
+    for _ in range(3):
         Job.start(first)
     Job.with_dropped.filter(session=first).update(counted_at=timezone.now())
 
@@ -271,7 +267,7 @@ def test_a_replan_of_a_counted_ad_works_at_no_ads_left(
     _picked(api, session_id, [0])
     session = Session.objects.get(pk=session_id)
     # The other free ads went to other ads in this chat.
-    for _ in range(ad_limit.FREE_ADS - 1):
+    for _ in range(2):
         Job.with_dropped.filter(pk=Job.start(session).pk).update(counted_at=timezone.now())
     assert _limit(api, session_id)["left"] == 0
 

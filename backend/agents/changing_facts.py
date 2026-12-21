@@ -95,9 +95,9 @@ ADS_LEFT = "ads_left"
 
 
 def _tell_more_ads(session: Session, shown: Sequence[Happened]) -> bool:
-    """Add a note when the account can now start more ads in this chat than the conversation
-    last told: staff added ads, a card was saved or paid, or the free number changed. A count
-    that went down, or was never told, gets no note. Says whether one was added."""
+    """Add a note when staff changed the account's free ads since the conversation last told
+    the count, up or down, or it can now start more ads in this chat than last told (a card was
+    saved or paid). A count never told gets no note. Says whether one was added."""
     told = (_text(item) for item in shown if not isinstance(item, Said))
     if not (now := free_ads.now_line(session, told)):
         return False

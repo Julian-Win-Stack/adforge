@@ -80,7 +80,7 @@ def test_a_fresh_database_has_the_starting_offer_and_terms_version_1() -> None:
     assert settings["terms"] == STARTING_TERMS
     assert body["terms_version"] == 1
     assert body["launched_at"] is None
-    assert body["free_ads"] == 3
+    assert body["free_ads"] == 1
     assert TermsVersion.objects.get().text == STARTING_TERMS
 
 
@@ -203,7 +203,7 @@ def test_the_terms_open_signed_out_with_their_last_updated_time() -> None:
 
     assert body["text"].startswith("# AdForge Terms of Service")
     assert "first 20 Accounts" in body["text"]
-    assert "receive 3 Ads at no charge" in body["text"]
+    assert "receive 1 Ad at no charge" in body["text"]
     assert body["updated_at"] == TermsVersion.objects.get().saved_at.isoformat().replace(
         "+00:00", "Z"
     )
@@ -223,7 +223,7 @@ def test_fill_puts_in_each_number_and_leaves_other_braces_alone() -> None:
 
     text = "{ads} ads, {price}, {spots} spots, {free_ads} free, {month_end}, {terms}, {x"
     assert founding_offer.fill(text, offer, month_end="Jan 9") == (
-        "30 ads, $20, 20 spots, 3 free, Jan 9, {terms}, {x"
+        "30 ads, $20, 20 spots, 1 free, Jan 9, {terms}, {x"
     )
 
 
