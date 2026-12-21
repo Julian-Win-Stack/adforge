@@ -192,12 +192,17 @@ def current(session: Session) -> StepLineText | None:
 
 
 def _in_first_turn(session: Session) -> bool:
-    """From the first reply until the Producer's next answer or Ideas card.
+    """From the first reply until the Producer's next answer, Ideas card or picked ad.
 
     A chat started from the owner's own idea never gets an Ideas card, so the Producer's
-    next answer has to end the first turn too, or every later turn would claim it."""
+    next answer, or an ad picked without one, has to end the first turn too, or every
+    later turn would claim it."""
     first = session.messages.filter(first_reply=True).values_list("seq", flat=True).first()
-    if first is None or session.messages.filter(plan_card__isnull=False).exists():
+    if (
+        first is None
+        or session.messages.filter(plan_card__isnull=False).exists()
+        or session.jobs.filter(picked_at__isnull=False).exists()
+    ):
         return False
     return not session.messages.filter(
         role=Message.Role.AGENT, first_reply=False, seq__gt=first
