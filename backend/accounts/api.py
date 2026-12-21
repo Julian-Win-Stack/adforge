@@ -29,7 +29,7 @@ from activity import recording
 from activity.models import Row
 from chat.models import Session
 
-from . import ad_limit, emails, founding_offer, payments
+from . import ad_limit, emails, founding_offer, pay_link, payments
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
@@ -290,6 +290,8 @@ class InviteByToken(ThrottlePostsOnly, APIView):
                 return _refused("password", list(refused.messages))
             user.set_password(password)
             user.save()
+            # A card kept from the pay link for this email joins the account (ticket #1989).
+            founding_offer.take_waiting_card(user)
             invite.used_at = timezone.now()
             invite.save(update_fields=["used_at"])
         auth.login(request._request, user)
@@ -351,6 +353,7 @@ class ConfirmEmail(APIView):
                     link.turned_off_at = timezone.now()
                     link.save(update_fields=["turned_off_at"])
                 user.save()
+                founding_offer.take_waiting_card(user)
                 SignUp.objects.create(user=user, link=link)
                 PendingSignUp.objects.filter(email=pending.email).delete()
         except IntegrityError:  # Made a moment ago, by another link or staff.
@@ -685,6 +688,37 @@ class RemoveCard(APIView):
         return Response(row)
 
 
+class WaitingCards(APIView):
+    """Staff see the cards kept from the pay link for emails with no account yet (ticket
+    #1989), one row per email."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(founding_offer.waiting_cards())
+
+
+class RemoveWaitingCard(APIView):
+    """Staff remove a card waiting for an account: it is never charged. Answers the rows."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        given = EmailSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        email = given.validated_data["email"].lower()
+        stripe_took_it_off = founding_offer.remove_waiting_card(email, signed_in(request))
+        body: dict[str, object] = {"waiting": founding_offer.waiting_cards()}
+        if stripe_took_it_off is None:
+            body["detail"] = "This card was already charged or removed, so it wasn't removed."
+        if stripe_took_it_off is False:
+            body["detail"] = (
+                "Removed here, so it will never be charged. Stripe didn't answer: remove the "
+                "card in Stripe's dashboard too."
+            )
+        return Response(body)
+
+
 class CardTotals(APIView):
     """The top of People while the offer is on: cards on file, spots, paid and failed."""
 
@@ -713,3 +747,111 @@ class ChargeTheCards(APIView):
             founding_offer.launch()
             charge_the_cards.delay(run=run)
         return Response(founding_offer.charge_preview(), status=status.HTTP_202_ACCEPTED)
+
+
+class PayLinkSerializer(serializers.Serializer[None]):
+    # The email becomes the account's username, which holds at most 150 characters.
+    email = serializers.EmailField(max_length=150, required=False, allow_blank=True)
+
+
+def _limited_account(request: Request) -> User | None:
+    user = request.user
+    return user if isinstance(user, User) and ad_limit.limited(user) else None
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class PayLink(ThrottlePostsOnly, APIView):
+    """The public pay link, /pay (ticket #1989): no sign-in needed. GET answers what the
+    page shows: the box a new account gets, or with no email in the link and a limited
+    account signed in, that account's own box and email. POST opens the Stripe page for the
+    email typed (or the signed-in account), or says in one sentence that it is offered
+    nothing, without telling whether the email has an account."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "pay-link"
+
+    def get(self, request: Request) -> Response:
+        _offer_is_on()
+        account = _limited_account(request)
+        if account is not None and not request.query_params.get("email"):
+            box = founding_offer.offer_for(account)
+            return Response(
+                {
+                    "open": True,
+                    "account": account.email,
+                    "box": box,
+                    "detail": None if box else pay_link.NOTHING,
+                }
+            )
+        return Response({"open": True, "account": None, "box": pay_link.new_account_box()})
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        _check_csrf(request)
+        given = PayLinkSerializer(data=request.data)
+        if not given.is_valid():
+            return _refused("email", ["Type your email, like you@shop.com."])
+        email = (given.validated_data.get("email") or "").strip().lower()
+        if not email:
+            account = _limited_account(request)
+            if account is None:
+                return _refused("email", ["Type your email, like you@shop.com."])
+            email = account.email.lower()
+        site = settings.PUBLIC_APP_URL or _site(request)
+        try:
+            opened = pay_link.open_for(email, site)
+        except payments.StripeFailed:
+            detail = "Couldn't open the card page. Try again in a minute."
+            return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if opened is None:
+            return Response({"url": None, "detail": pay_link.NOTHING})
+        answer = Response({"url": opened.url}, status=status.HTTP_201_CREATED)
+        # Only this browser can make the account on the done page.
+        answer.set_cookie(
+            pay_link.BROWSER_COOKIE,
+            opened.token,
+            max_age=int(pay_link.MAKE_ACCOUNT_WITHIN.total_seconds()),
+            httponly=True,
+            secure=request.is_secure(),
+            samesite="Lax",
+        )
+        return answer
+
+
+class PayLinkDone(ThrottlePostsOnly, APIView):
+    """Back from Stripe on the pay link: GET keeps what the page saved or paid and answers
+    what the done page shows; POST, while no account has the email, makes it with the
+    password typed and signs the person in. Only the browser holding the page's token can."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    # Tries at a password, as signing in.
+    throttle_scope = "sign-in"
+
+    def get(self, request: Request, token: str) -> Response:
+        _offer_is_on()
+        try:
+            found = pay_link.done(token, request.COOKIES.get(pay_link.BROWSER_COOKIE))
+        except payments.StripeFailed:
+            detail = "Couldn't reach the card service. Reload the page in a minute."
+            return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if found is None:
+            raise Http404
+        return Response({"state": found.state, "email": found.email, "line": found.line})
+
+    def post(self, request: Request, token: str) -> Response:
+        _offer_is_on()
+        _check_csrf(request)
+        given = PasswordSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        try:
+            browser = request.COOKIES.get(pay_link.BROWSER_COOKIE)
+            user = pay_link.make_account(token, given.validated_data["password"], browser)
+        except pay_link.Refused as refused:
+            return _refused(refused.field, refused.messages)
+        except payments.StripeFailed:
+            detail = "Couldn't reach the card service. Try again in a minute."
+            return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        auth.login(request._request, user)
+        return Response(_account(user), status=status.HTTP_201_CREATED)

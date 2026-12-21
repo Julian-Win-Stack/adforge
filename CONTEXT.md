@@ -54,8 +54,12 @@ The offer a limited account is shown when it runs out of ads (spec #1544): add a
 _Avoid_: Plan, subscription, pricing tier
 
 **Card on file**:
-A card a shop saved through Stripe for the founding offer, not charged yet. Staff can remove it; a removed card is never charged. After launch a shop with no card pays on a Stripe pay page instead; that keeps a Card that is already paid, with no saved card behind it (blank brand and last 4).
+A card a shop saved through Stripe for the founding offer, not charged yet. Staff can remove it; a removed card is never charged. After launch a shop with no card pays on a Stripe pay page instead; that keeps a Card that is already paid, with no saved card behind it (blank brand and last 4). A card kept from the **Pay link** for an email with no account **waits** for it: one per email, charged like any other, and it joins the account made later with that email, by invite, sign-up link or the pay link's done page (`accounts/founding_offer.py:take_waiting_card`). Its months, or its paid month, start when it joins.
 _Avoid_: Subscription, payment
+
+**Pay link**:
+The public page `/pay` (ticket #1989) where anyone adds their card for the founding offer with only their email, no sign-in: the same box a new account sees, plus one email box (`/pay?email=` fills it; a signed-in shop gets none). An email with an account gets that account's own card, pay or retry page; an email with no account gets a waiting card. Back from Stripe, the done page makes the account with one password while none has the email. Staff copy it from People.
+_Avoid_: Payment link (Stripe's own product), checkout link
 
 **Month**:
 30 days of founding-offer ads: back to back from the card being saved until launch, then one paid month from the payment (the launch-day charge, or paying in the app). A shop that pays in the app after launch gets only the paid month.

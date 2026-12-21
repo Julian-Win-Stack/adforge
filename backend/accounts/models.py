@@ -313,7 +313,8 @@ class TermsVersion(models.Model):
 
 
 class CardPage(models.Model):
-    """A Stripe card page opened for an account (spec #1544): what the shop agreed to when it
+    """A Stripe card page opened for an account, or for an email from the pay link (spec
+    #1544, ticket #1989): what the shop agreed to when it
     tapped the button, kept until Stripe says the page finished and it becomes a Card."""
 
     CARD = "card"
@@ -328,7 +329,22 @@ class CardPage(models.Model):
         "charge) takes the payment at once.",
     )
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="card_pages"
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="card_pages",
+        help_text="Empty while the page is for an email with no account yet (the pay link).",
+    )
+    email = models.EmailField(
+        max_length=150, blank=True, help_text="Lower-cased: whose page it is, account or not."
+    )
+    done_token = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        help_text="Opened from the pay link: Stripe sends the browser back to /pay with it.",
     )
     session = models.ForeignKey(
         "chat.Session",
@@ -347,8 +363,11 @@ class CardPage(models.Model):
         null=True, blank=True, help_text="When the finished page was kept as a card."
     )
 
+    class Meta:
+        indexes = [models.Index(fields=["email"])]
+
     def __str__(self) -> str:
-        return f"Card page {self.stripe_id} for {self.user}"
+        return f"Card page {self.stripe_id} for {self.user or self.email}"
 
     @property
     def takes_payment(self) -> bool:
@@ -358,11 +377,26 @@ class CardPage(models.Model):
 
 class Card(models.Model):
     """A shop's card on file for the founding offer (spec #1544), and what became of it:
-    paid, failed or removed. An account has at most one card that is not removed. No card
+    paid, failed or removed. An account has at most one card that is not removed. A card
+    kept from the pay link for an email with no account waits for it (ticket #1989): one
+    such card per email, and it joins the account made with that email. No card
     number reaches the app: Stripe keeps the card, this keeps its ids, brand and last 4."""
 
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="cards"
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="cards",
+        help_text="Empty while the card waits for an account made with its email.",
+    )
+    email = models.EmailField(
+        max_length=150, blank=True, help_text="Lower-cased: whose card it is, account or not."
+    )
+    joined_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When a card that waited for an account joined it: its months start then.",
     )
     page = models.OneToOneField(
         CardPage,
@@ -401,8 +435,14 @@ class Card(models.Model):
                 fields=["user"],
                 condition=models.Q(removed_at__isnull=True),
                 name="one_card_on_file",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["email"],
+                condition=models.Q(removed_at__isnull=True, user__isnull=True),
+                name="one_waiting_card",
+            ),
         ]
+        indexes = [models.Index(fields=["email"])]
 
     def __str__(self) -> str:
-        return f"{self.user}: {self.brand} {self.last4}"
+        return f"{self.user or self.email}: {self.brand} {self.last4}"

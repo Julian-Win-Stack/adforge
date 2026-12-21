@@ -7440,6 +7440,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   list-style: none;
 }
 
+/* The pay link on People (ticket #1989): one line with its Copy pay link. */
+.people-pay-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
 .people-row {
   display: flex;
   gap: 12px;
@@ -8265,6 +8273,79 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 @media (max-width: 720px) {
   .terms-page {
+    padding: 32px 16px 56px;
+  }
+}
+
+/* The public pay link, /pay (ticket #1989): the offer box alone on the chat's ground, its
+   email box above the button. */
+.pay-page {
+  min-height: 100%;
+  padding: 56px 20px 80px;
+  background: var(--bg);
+}
+
+.pay-page-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(520px, 100%);
+  margin: 0 auto;
+}
+
+.pay-page-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pay-page-email {
+  align-self: stretch;
+}
+
+.pay-page-for,
+.pay-page-said {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-15);
+  overflow-wrap: anywhere;
+}
+
+.pay-done {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px 24px 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-18);
+  background: var(--box-ground);
+}
+
+.pay-done-title {
+  margin: 0;
+  font-size: var(--font-size-20);
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.pay-done-line {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-15);
+  overflow-wrap: anywhere;
+}
+
+.pay-done-open {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 0 22px;
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  .pay-page {
     padding: 32px 16px 56px;
   }
 }
