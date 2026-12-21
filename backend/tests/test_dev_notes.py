@@ -198,6 +198,7 @@ def test_an_account_that_is_not_staff_is_refused_everywhere() -> None:
     assert client.put(f"/api/sessions/{chat.pk}/dev-notes/", spot, format="json").status_code == 403
     assert client.get("/api/dev-notes/").status_code == 403
     assert client.get(f"/api/dev-notes/{note['id']}/").status_code == 403
+    assert client.delete(f"/api/dev-notes/{note['id']}/").status_code == 403
     assert DevNote.objects.get().text == "Mine"
 
 
@@ -312,13 +313,3 @@ def test_staff_delete_a_note_and_it_is_gone_everywhere() -> None:
     assert [note["id"] for note in client.get("/api/dev-notes/").json()] == [kept["id"]]
     assert client.get(f"/api/dev-notes/{gone['id']}/").status_code == 404
     assert client.delete(f"/api/dev-notes/{gone['id']}/").status_code == 404
-
-
-def test_a_shop_owner_cannot_delete_a_note() -> None:
-    owner = shop_owner()
-    chat = Session.objects.create(name="Cuff", owner=owner)
-    finished(ad(chat), 1)
-    note = put(signed_in_client(staff()), chat, ad=1, version=1, scene=1, text="Mine")
-
-    assert signed_in_client(owner).delete(f"/api/dev-notes/{note['id']}/").status_code == 403
-    assert DevNote.objects.filter(pk=note["id"]).exists()

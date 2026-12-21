@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import {
   ApiError,
+  DEV_NOTE_DELETED,
   deleteDevNote,
   getDevNote,
   listChatDevNotes,
@@ -108,6 +109,19 @@ export function useChatDevNotes(sessionId: string | null): ChatDevNotes | null {
       live = false;
     };
   }, [sessionId]);
+
+  // A note deleted from the Dev notes list leaves this chat too, so its box can't show it.
+  useEffect(() => {
+    const onDeleted = (event: Event) => {
+      const id = (event as CustomEvent<number>).detail;
+      setNotes((all) => {
+        const kept = new Map([...all].filter(([, note]) => note.id !== id));
+        return kept.size === all.size ? all : kept;
+      });
+    };
+    window.addEventListener(DEV_NOTE_DELETED, onDeleted);
+    return () => window.removeEventListener(DEV_NOTE_DELETED, onDeleted);
+  }, []);
 
   if (sessionId === null) return null;
   const written = (note: DevNote | undefined) => note !== undefined && note.text.trim() !== "";
@@ -515,7 +529,7 @@ export function DevNotesList({
               type="button"
               className="dev-note-copy dev-note-delete tap-area"
               aria-label={`Delete the note on ${note.chat.name || "Untitled chat"}, ${spotLine(note, { short: true })}`}
-              disabled={removing === note.id}
+              disabled={removing === note.id || sendingRemoval}
               onClick={() => {
                 setRemoving(note.id);
                 setRemovalProblem(false);
