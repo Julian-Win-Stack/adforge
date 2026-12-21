@@ -29,7 +29,7 @@ function free(left: number): FreeAdsLimit {
     free_left: left,
     asked: false,
     paused: false,
-    added: 0,
+    free_ads: 3,
     month: null,
     offer: OFFER,
   };
@@ -40,7 +40,7 @@ const SAVED: FreeAdsLimit = {
   free_left: 2,
   asked: false,
   paused: false,
-  added: 0,
+  free_ads: 3,
   month: { kind: "free_until_launch", left: 30, of: 30, ends_at: "2027-01-10T00:00:00Z" },
   offer: null,
 };

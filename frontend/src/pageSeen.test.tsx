@@ -274,7 +274,7 @@ test("one of our videos failing to load sends video_failed once; another site's 
 
 test("the out-of-ads stop box sends out_of_ads_shown once per chat", async () => {
   const sent = serve();
-  const limit = { left: 0, free_left: 0, asked: false, paused: false };
+  const limit = { left: 0, free_left: 0, asked: false, paused: false, free_ads: 3 };
   showChat("chat-1");
   stop = startRecording();
 

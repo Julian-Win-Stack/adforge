@@ -5,7 +5,7 @@ and at 0 left start nothing paid. The Ideas card tells the Producer the count fi
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 
 from accounts import ad_limit
 from chat.models import Message, Session
@@ -34,22 +34,34 @@ def stop(session: Session) -> None:
 def stopped(session: Session) -> str:
     """Tell the owner, and give the Producer the fact: no ad was started."""
     stop(session)
+    told(session)
     return STOPPED
 
 
-def not_started(session: Session, numbers: Sequence[int]) -> str:
-    """Tell the owner, and give the Producer the ideas left out because no ad was left."""
-    stop(session)
-    if len(numbers) == 1:
-        which = f"Idea {numbers[0]} was"
-    else:
-        which = f"Ideas {', '.join(map(str, numbers[:-1]))} and {numbers[-1]} were"
-    return f"{which} not started: {NONE_LEFT}. {ASK_BUTTON}"
+def told(session: Session) -> bool:
+    """The Producer is being told the chat's count now: a change staff made before needs no
+    note of its own. Says whether staff had changed it. Call before reading the count."""
+    cleared = Session.objects.filter(pk=session.pk, ads_count_changed=True).update(
+        ads_count_changed=False
+    )
+    return cleared > 0
+
+
+def which_to_make(session: Session, chosen: int, left: int) -> str:
+    """The Producer's answer when the owner chose more ideas than the account can start: none
+    was started, and it asks the owner which to make."""
+    told(session)
+    return (
+        f"No ad was started: the owner chose {chosen} ideas, and this account can start "
+        f"{_more(left)} in this chat. Ask the owner which {'one' if left == 1 else left} "
+        f"to make."
+    )
 
 
 def left_line(session: Session) -> str:
     """How many ads this account can still start in this chat, for the Ideas card tool's
     answer; empty while the chat isn't limited."""
+    told(session)
     limit = ad_limit.state(session)
     if limit is None:
         return ""
@@ -65,17 +77,25 @@ def _more(left: int) -> str:
     return f"{left} more {'ad' if left == 1 else 'ads'}"
 
 
-def now_line(session: Session, told: Iterable[str]) -> str:
-    """The count told again when it went up (#1607): empty unless `told`, the conversation's
-    texts in order, last told a count and this account can now start more than that here. The
-    count is told only when it rises: at 0 the tools that start ads refuse and say so."""
+def now_line(session: Session, texts: Iterable[str]) -> str:
+    """The count told again (#1607, ticket #1988): empty unless `texts`, the conversation's
+    texts in order, told a count before. Then told when staff changed the account's free ads
+    since the count was last told, up or down, 0 included; or when it rose above the last count
+    told, as when a month of the founding offer began. Ads the owner started themselves get no
+    note: the tools that start them tell it."""
     last = None
-    for text in told:
+    for text in texts:
         for found in _TOLD.finditer(text):
             number = found.group("number")
             last = 0 if found.group("none") or number == "no" else int(number)
-    if last is None or (limit := ad_limit.state(session)) is None or limit.left <= last:
+    if last is None:
         return ""
+    # Taken before the count is read, so a change staff make meanwhile is told next turn.
+    changed = told(session)
+    if (limit := ad_limit.state(session)) is None or (not changed and limit.left <= last):
+        return ""
+    if limit.left <= 0:
+        return "This account can start no more ads in this chat."
     return f"This account can now start {_more(limit.left)} in this chat."
 
 

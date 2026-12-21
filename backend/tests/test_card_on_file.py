@@ -27,7 +27,7 @@ from jobs.models import Job
 from .conftest import ScriptedProducer, shop_owner, signed_in_client
 from .test_plan_card import _answer, _card_shown, _the_card
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db(transaction=True)]
 
 LINES = [
     "First 20 shops:",
@@ -218,7 +218,7 @@ def test_with_no_stripe_key_the_limit_and_endpoints_are_as_before(
         "free_left": 0,
         "asked": False,
         "paused": False,
-        "added": 0,
+        "free_ads": 3,
     }
     assert api.post("/api/auth/card/", {"session": str(chat.pk)}).status_code == 404
     assert api.post("/api/auth/card/check/").status_code == 404
@@ -493,7 +493,7 @@ def test_a_month_runs_out_is_not_carried_over_and_a_new_one_starts_30_days_on(
 
 
 @pytest.mark.usefixtures("offer_on")
-def test_month_ads_never_use_the_free_or_added_ads(stripe: FakeStripe) -> None:
+def test_month_ads_never_use_the_free_ads(stripe: FakeStripe) -> None:
     owner = shop_owner()
     api, chat = signed_in_client(), _chat()
     _use(chat, 1)

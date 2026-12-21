@@ -336,7 +336,7 @@ def test_after_launch_a_waiting_payment_starts_its_paid_month_when_the_account_i
     assert month.starts_at == Card.objects.get().joined_at
     # Paid before it had an account: only the paid month counts, no month before launch.
     assert founding_offer.ads_begun(user) == card.ads_a_month
-    assert ad_limit.allowed(user) == ad_limit.FREE_ADS + card.ads_a_month
+    assert ad_limit.allowed(user) == ad_limit.free_ads(user) + card.ads_a_month
 
 
 @pytest.mark.usefixtures("offer_on")

@@ -85,7 +85,7 @@ const VIDEO = said("agent", "", {
   ],
 });
 
-const LIMIT: FreeAdsLimit = { left: 2, free_left: 2, asked: false, paused: false };
+const LIMIT: FreeAdsLimit = { left: 2, free_left: 2, asked: false, paused: false, free_ads: 3 };
 
 /** Opens a chat whose server holds `messages`, and records the text of each chat message
  * sent. */
@@ -265,18 +265,34 @@ test("an older card without whole-ad ideas offers nothing", async () => {
   expect(summary().textContent).toBe("You chose Real mantas become silver");
 });
 
-test("with no free ads left Make this idea too is off and the stop box shows; Change stays", async () => {
-  await chatWith([...answered(), VIDEO], { ...LIMIT, left: 0, free_left: 0 });
+test("with no free ads left the other ideas open with no box; Make this idea too drops it under that idea and sends nothing", async () => {
+  const sent = await chatWith([...answered(), VIDEO], { ...LIMIT, left: 0, free_left: 0 });
+
+  await userEvent.click(await screen.findByRole("button", { name: "See them" }));
+  const others = within(screen.getByRole("group", { name: "Your other ideas" }));
+  expect(screen.queryByText("You've used your 3 free ads. Want to make more?")).toBeNull();
+  for (const button of others.getAllByRole("button", { name: "Change this idea" })) {
+    expect(button).toHaveProperty("disabled", false);
+  }
+  const [first] = others.getAllByRole("button", { name: "Make this idea too" });
+  expect(first).toHaveProperty("disabled", false);
+
+  await userEvent.click(first);
+
+  const row = first.closest(".plan-card-row") as HTMLElement;
+  expect(within(row).getByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
+  expect(screen.getAllByText("You've used your 3 free ads. Want to make more?")).toHaveLength(1);
+  expect(sent).toEqual([]);
+});
+
+test("a paused account's Make this idea too stays off", async () => {
+  await chatWith([...answered(), VIDEO], { ...LIMIT, left: 2, free_left: 2, paused: true });
 
   await userEvent.click(await screen.findByRole("button", { name: "See them" }));
   const others = within(screen.getByRole("group", { name: "Your other ideas" }));
   for (const button of others.getAllByRole("button", { name: "Make this idea too" })) {
     expect(button).toHaveProperty("disabled", true);
   }
-  for (const button of others.getAllByRole("button", { name: "Change this idea" })) {
-    expect(button).toHaveProperty("disabled", false);
-  }
-  expect(screen.getByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
 });
 
 test("an idea already asked for is not offered again while the agent takes it", async () => {
@@ -301,14 +317,16 @@ test("Enter in the change box sends it", async () => {
   await waitFor(() => expect(sent).toEqual(["Change idea 2 (He gives it to his diver): At night"]));
 });
 
-test("with no free ads left the opened card shows the stop box and its make buttons are off", async () => {
-  await chatWith(answered(), { ...LIMIT, left: 0, free_left: 0 });
+test("with no free ads left the opened card shows no box until Make this idea too is pressed", async () => {
+  const sent = await chatWith(answered(), { ...LIMIT, left: 0, free_left: 0 });
   await userEvent.click(summary());
 
-  for (const button of ideasCard().getAllByRole("button", { name: "Make this idea too" })) {
-    expect(button).toHaveProperty("disabled", true);
-  }
+  expect(screen.queryByText("You've used your 3 free ads. Want to make more?")).toBeNull();
+  const [first] = ideasCard().getAllByRole("button", { name: "Make this idea too" });
+  await userEvent.click(first);
+
   expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
+  expect(sent).toEqual([]);
 });
 
 test("on a touch screen Return in the change box starts a line, and Send sends both lines", async () => {

@@ -44,10 +44,7 @@ A named group of sessions in the sidebar. Removing a folder keeps its sessions o
 A session the owner deleted from the app. Its conversation, ads, files and costs are kept. Clearing its deletion time in the admin restores it.
 
 **Free ads**:
-The 3 ads an account that is not staff may start without asking, in total across all its chats and products, while the free ad limit is on (`AD_LIMIT_FROM`). An ad uses one when it gets its story (an idea accepted for it), and keeps using it when dropped. Fixes and new versions of an ad that already started are free.
-
-**Added ads**:
-Ads staff add to an account by hand beyond its free ads. They work in any chat, and are used only after the free ads.
+The ads an account that is not staff may start without asking, in total across all its chats and products, while the free ad limit is on (`AD_LIMIT_FROM`). Each account has its own number: a new account starts with 1, accounts made before Dec 21 2026 kept 3 plus any added, and staff change it 1 at a time on People. An ad uses one when it gets its story (an idea accepted for it), and keeps using it when dropped. Fixes and new versions of an ad that already started are free.
 
 **Ask for more ads**:
 A shop's one tap, at 0 ads left, that emails staff. It stays open until staff add ads to the account on People; an account has at most one open.

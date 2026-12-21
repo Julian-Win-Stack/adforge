@@ -121,16 +121,16 @@ class PendingSignUp(models.Model):
 
 
 class AdAllowance(models.Model):
-    """The ads staff added to an account beyond its free ones (spec #1535): they work in any
-    chat. An account with no row has none added."""
+    """How many free ads an account has in total, in any chat (ticket #1988): staff change it
+    1 at a time on People. An account with no row has ad_limit.NEW_ACCOUNT_FREE_ADS."""
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ad_allowance"
     )
-    added = models.PositiveIntegerField(default=0)
+    free_ads = models.PositiveIntegerField()
 
     def __str__(self) -> str:
-        return f"{self.user}: {self.added} added"
+        return f"{self.user}: {self.free_ads} free ads"
 
 
 class MoneyStopMail(models.Model):
@@ -140,12 +140,12 @@ class MoneyStopMail(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="money_stop_mail"
     )
-    # The account's added ads (AdAllowance.added) when the email went: its ceiling then.
-    for_added = models.PositiveIntegerField()
+    # The account's free ads (AdAllowance.free_ads) when the email went: its ceiling then.
+    for_free_ads = models.PositiveIntegerField()
     sent_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:
-        return f"{self.user}: emailed at {self.for_added} added"
+        return f"{self.user}: emailed at {self.for_free_ads} free ads"
 
 
 class MoreAdsAsk(models.Model):

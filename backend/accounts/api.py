@@ -488,7 +488,8 @@ def _person_row(row: ad_limit.Person) -> dict[str, object]:
         "joined_at": row.user.date_joined,
         "ads_started": row.ads_started,
         "ads_left": row.ads_left,
-        "added": row.added,
+        "free_ads": row.free_ads,
+        "free_used": row.free_used,
         "spent_usd": f"{row.spent:.2f}",
         "ceiling_usd": f"{row.ceiling:.2f}",
         "paused": row.paused,
@@ -506,14 +507,24 @@ class People(APIView):
         return Response([_person_row(row) for row in ad_limit.people()])
 
 
-class AddAds(APIView):
-    """Staff add ADDED_AT_ONCE ads to an account, closing its open ask; answers its row."""
+class FreeAdsChangeSerializer(serializers.Serializer[None]):
+    by = serializers.ChoiceField(choices=[1, -1])
+
+
+class ChangeFreeAds(APIView):
+    """Staff change an account's free ads by 1, up or down (ticket #1988); a rise closes its
+    open ask. Answers its row, or 409 when it would go below the free ads it has started."""
 
     permission_classes = [permissions.IsAdminUser]
 
     def post(self, request: Request, pk: int) -> Response:
         user = get_object_or_404(User, pk=pk, is_staff=False)
-        ad_limit.add_ads(user)
+        given = FreeAdsChangeSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        try:
+            ad_limit.change_free_ads(user, given.validated_data["by"])
+        except ad_limit.CantLower as refused:
+            return Response({"detail": refused.detail}, status=status.HTTP_409_CONFLICT)
         return Response(_person_row(ad_limit.person(user)))
 
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import {
-  addThreeAds,
   ApiError,
   cardTotals,
+  changeFreeAds,
   chargePreview,
   chargeTheCards,
   listPeople,
@@ -55,9 +55,13 @@ export function askedAgo(askedAt: string, now: number = Date.now()): string {
 }
 
 function counts(person: Person): string {
-  const parts = [`${person.ads_started} started`, `${person.ads_left} left`];
-  if (person.added > 0) parts.push(`${person.added} added`);
-  return parts.join(" · ");
+  return [`${person.ads_started} started`, `${person.ads_left} left`].join(" · ");
+}
+
+/** A row's free ads: how many it has and how many it used. */
+export function freeAdsLine(person: Person): string {
+  const ads = `${person.free_ads} free ad${person.free_ads === 1 ? "" : "s"}`;
+  return `${ads} · ${person.free_used} used`;
 }
 
 function day(at: string): string {
@@ -99,7 +103,7 @@ export function chargeQuestion(preview: ChargePreview): string {
 }
 
 /** Staff only (spec #1535): every account that is not staff, those that asked for more ads
- * first, with what each has made and cost, and a button that adds 3 ads. */
+ * first, with what each has made and cost, and its free ads with a minus and a plus. */
 export function PeopleDialog({ onClose }: { onClose: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [adding, setAdding] = useState<number | null>(null);
@@ -253,12 +257,12 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function add(person: Person) {
+  async function changeBy(person: Person, by: 1 | -1) {
     if (adding !== null) return;
     setAdding(person.id);
     setError(null);
     try {
-      const row = await addThreeAds(person.id);
+      const row = await changeFreeAds(person.id, by);
       setPeople((all) => all?.map((one) => (one.id === row.id ? row : one)) ?? all);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
@@ -451,14 +455,27 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                         </button>
                       )}
                       <CopyPayLink email={person.email} />
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={adding !== null}
-                        onClick={() => void add(person)}
-                      >
-                        Add 3 ads
-                      </button>
+                      <span className="people-free" role="group" aria-label="Free ads">
+                        <button
+                          type="button"
+                          className="text-button tap-area people-free-step"
+                          aria-label="One fewer free ad"
+                          disabled={adding !== null || person.free_ads <= person.free_used}
+                          onClick={() => void changeBy(person, -1)}
+                        >
+                          −
+                        </button>
+                        <span className="people-free-number">{freeAdsLine(person)}</span>
+                        <button
+                          type="button"
+                          className="text-button tap-area people-free-step"
+                          aria-label="One more free ad"
+                          disabled={adding !== null}
+                          onClick={() => void changeBy(person, 1)}
+                        >
+                          +
+                        </button>
+                      </span>
                     </>
                   )}
                 </div>

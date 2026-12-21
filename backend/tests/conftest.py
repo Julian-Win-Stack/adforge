@@ -597,6 +597,15 @@ def _no_background_on_screen_checks(
         monkeypatch.setattr(on_screen_check, "check_soon", lambda job: None)
 
 
+@pytest.fixture
+def three_free_ads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """New accounts start with 3 free ads, as every account did before ticket #1988: for tests
+    of what happens around the limit, written when that was the number."""
+    from accounts import ad_limit
+
+    monkeypatch.setattr(ad_limit, "NEW_ACCOUNT_FREE_ADS", 3)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     # Parallel test workers would each compile librosa's beat tracking at once and can write
     # a broken cache; compile it once first, in the process that starts them.

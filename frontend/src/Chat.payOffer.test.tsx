@@ -61,7 +61,7 @@ const USED: FreeAdsLimit = {
   free_left: 0,
   asked: false,
   paused: false,
-  added: 0,
+  free_ads: 3,
   month: null,
   offer: PAY,
 };

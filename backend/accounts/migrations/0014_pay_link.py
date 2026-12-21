@@ -18,7 +18,7 @@ def emails_from_accounts(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("accounts", "0011_offer_box_rows"),
+        ("accounts", "0013_free_ads_only"),
         ("chat", "0064_folder_parent"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
