@@ -11,6 +11,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from accounts import ad_limit, founding_offer
 from accounts.models import AdAllowance, MoreAdsAsk
@@ -105,6 +106,33 @@ def test_minus_removes_1_and_stops_at_the_free_ads_started() -> None:
     with pytest.raises(ad_limit.CantLower):
         ad_limit.change_free_ads(shop, -1)
     assert ad_limit.free_ads(shop) == 2
+
+
+def test_staff_change_free_ads_over_http_and_are_refused_below_ads_started() -> None:
+    shop = _shop()
+    _use(_chat(shop), 1)
+    staff = APIClient()
+    staff.force_authenticate(User.objects.create_user("julian@adforge.test", is_staff=True))
+    url = f"/api/auth/people/{shop.pk}/free-ads/"
+
+    lowered = staff.post(url, {"by": -1}, format="json")
+    odd = staff.post(url, {"by": 3}, format="json")
+
+    assert lowered.status_code == 409
+    assert lowered.json()["detail"] == ad_limit.CantLower.detail
+    assert odd.status_code == 400
+    assert ad_limit.free_ads(shop) == 1
+
+
+def test_an_unused_account_lowered_to_none_is_out_of_ads_not_paused() -> None:
+    shop = _shop()
+    chat = _chat(shop)
+
+    ad_limit.change_free_ads(shop, -1)
+
+    assert (_state(chat).left, _state(chat).paused) == (0, False)
+    assert ad_limit.paused(shop) is False
+    assert _state(chat).sentence() == "You've used all your ads. Want to make more?"
 
 
 def test_the_wording_for_1_left() -> None:

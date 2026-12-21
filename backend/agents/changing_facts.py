@@ -101,7 +101,6 @@ def _tell_more_ads(session: Session, shown: Sequence[Happened]) -> bool:
     told = (_text(item) for item in shown if not isinstance(item, Said))
     if not (now := free_ads.now_line(session, told)):
         return False
-    free_ads.told(session)
     SystemNote.objects.create(
         session=session,
         kind=SystemNote.Kind.CHANGING_FACT,

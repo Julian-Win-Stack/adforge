@@ -329,7 +329,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                       <span className="people-free" role="group" aria-label="Free ads">
                         <button
                           type="button"
-                          className="text-button people-free-step"
+                          className="text-button tap-area people-free-step"
                           aria-label="One fewer free ad"
                           disabled={adding !== null || person.free_ads <= person.free_used}
                           onClick={() => void changeBy(person, -1)}
@@ -339,7 +339,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                         <span className="people-free-number">{freeAdsLine(person)}</span>
                         <button
                           type="button"
-                          className="text-button people-free-step"
+                          className="text-button tap-area people-free-step"
                           aria-label="One more free ad"
                           disabled={adding !== null}
                           onClick={() => void changeBy(person, 1)}

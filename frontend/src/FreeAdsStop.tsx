@@ -19,7 +19,7 @@ export const OpenOfferPage = createContext<((kind: ShopOffer["kind"]) => Promise
  * `ChatLimit.sentence` says the same. */
 export function stopSentence(limit: FreeAdsLimit): string {
   if (limit.paused) return "You've reached the limit for your free ads. Want to keep going?";
-  if (limit.month) return "You've used all your ads. Want to make more?";
+  if (limit.month || limit.free_ads === 0) return "You've used all your ads. Want to make more?";
   if (limit.free_ads === 1) return "You've used your free ad. Want to make more?";
   return `You've used your ${limit.free_ads} free ads. Want to make more?`;
 }

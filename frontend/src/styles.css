@@ -8316,6 +8316,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 /* An account's free ads with a minus and a plus (ticket #1988). */
 .people-free {
+  --tap-room-x: 4px;
   display: inline-flex;
   gap: 4px;
   align-items: center;

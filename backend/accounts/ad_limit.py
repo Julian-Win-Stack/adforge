@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -106,7 +106,7 @@ class ChatLimit:
         """What the shop owner is told when no ad can start here."""
         if self.paused:
             return "You've reached the limit for your free ads. Want to keep going?"
-        if self.month is not None:
+        if self.month is not None or self.free_ads == 0:
             return "You've used all your ads. Want to make more?"
         if self.free_ads == 1:
             return "You've used your free ad. Want to make more?"
@@ -154,7 +154,7 @@ class LimitReached(Exception):
 @dataclass(frozen=True)
 class _Account:
     since: datetime
-    # How many counted ads used free or added ads.
+    # How many counted ads used free ads (not a month's).
     counted: int
     free_ads: int
     # When the account's open ask for more ads was made, or None when it has none.
@@ -237,8 +237,13 @@ def ceiling(user: User) -> Decimal:
 
 
 def paused(user: User) -> bool:
-    """Whether a limited account has cost its ceiling."""
-    return limited(user) and spent(user) >= ceiling(user)
+    """Whether a limited account has cost its ceiling. An account staff lowered to no ads
+    has no ceiling to reach: it is out of ads, not paused."""
+    return limited(user) and _past(spent(user), user)
+
+
+def _past(cost: Decimal, user: User) -> bool:
+    return allowed(user) > 0 and cost >= ceiling(user)
 
 
 def _state(user: User, since: datetime, memo: dict[Any, Any] | None) -> ChatLimit:
@@ -248,7 +253,7 @@ def _state(user: User, since: datetime, memo: dict[Any, Any] | None) -> ChatLimi
     if memo is not None and key in memo:
         account, is_paused, offer = memo[key]
     else:
-        account, is_paused = _account(user, since), spent(user) >= ceiling(user)
+        account, is_paused = _account(user, since), _past(spent(user), user)
         offer = founding_offer.offer_for(user)
         if memo is not None:
             memo[key] = (account, is_paused, offer)
@@ -456,7 +461,7 @@ class CantLower(Exception):
     detail = "This account has already started that many free ads."
 
 
-def change_free_ads(user: User, by: int) -> None:
+def change_free_ads(user: User, by: Literal[1, -1]) -> None:
     """Staff change the account's free ads by `by` (+1 or -1), for any chat. A rise answers its
     open ask. The number never goes below the free ads it has started (CantLower): lower would
     change nothing. Each of its chats tells the Producer the new count on its next turn."""
@@ -483,7 +488,7 @@ class Person:
 
     user: User
     ads_started: int
-    # What the account can still start, in any chat: its free ads and added ones left.
+    # What the account can still start, in any chat: its free ads and month ads left.
     ads_left: int
     # Its free ads in total, and how many of them it has started.
     free_ads: int
@@ -509,7 +514,7 @@ def person(user: User) -> Person:
         free_used=account.counted,
         spent=cost,
         ceiling=ceiling_usd,
-        paused=limited(user) and cost >= ceiling_usd,
+        paused=limited(user) and _past(cost, user),
         asked_at=account.asked_at,
         card=founding_offer.card_state(user),
     )

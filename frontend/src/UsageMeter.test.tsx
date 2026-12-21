@@ -105,6 +105,12 @@ test("with every spot taken a month's count has no bar, and one ad says ad", () 
   );
 });
 
+test("an account staff lowered to no free ads has no count of 0 of 0", () => {
+  const none = limit({ left: 0, free_left: 0, free_ads: 0, month: null, offer: offer("card") });
+  expect(meterOf(none).text).toBe("No free ads left");
+  expect(pricingCountLine(none)).toBe("You have no ads left.");
+});
+
 test("the bar never runs past full", () => {
   expect(meterOf(limit({ left: 40, free_left: 0, month: month("paid", 40) })).bar).toBe(1);
 });

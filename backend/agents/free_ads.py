@@ -38,10 +38,13 @@ def stopped(session: Session) -> str:
     return STOPPED
 
 
-def told(session: Session) -> None:
+def told(session: Session) -> bool:
     """The Producer is being told the chat's count now: a change staff made before needs no
-    note of its own."""
-    Session.objects.filter(pk=session.pk, ads_count_changed=True).update(ads_count_changed=False)
+    note of its own. Says whether staff had changed it. Call before reading the count."""
+    cleared = Session.objects.filter(pk=session.pk, ads_count_changed=True).update(
+        ads_count_changed=False
+    )
+    return cleared > 0
 
 
 def which_to_make(session: Session, chosen: int, left: int) -> str:
@@ -58,10 +61,10 @@ def which_to_make(session: Session, chosen: int, left: int) -> str:
 def left_line(session: Session) -> str:
     """How many ads this account can still start in this chat, for the Ideas card tool's
     answer; empty while the chat isn't limited."""
+    told(session)
     limit = ad_limit.state(session)
     if limit is None:
         return ""
-    told(session)
     if limit.left <= 0:
         return (
             "This account can start no more ads in this chat. The shop owner sees an Ask for "
@@ -85,10 +88,11 @@ def now_line(session: Session, texts: Iterable[str]) -> str:
         for found in _TOLD.finditer(text):
             number = found.group("number")
             last = 0 if found.group("none") or number == "no" else int(number)
-    if last is None or (limit := ad_limit.state(session)) is None:
+    if last is None:
         return ""
-    changed = Session.objects.filter(pk=session.pk, ads_count_changed=True).exists()
-    if not changed and limit.left <= last:
+    # Taken before the count is read, so a change staff make meanwhile is told next turn.
+    changed = told(session)
+    if (limit := ad_limit.state(session)) is None or (not changed and limit.left <= last):
         return ""
     if limit.left <= 0:
         return "This account can start no more ads in this chat."

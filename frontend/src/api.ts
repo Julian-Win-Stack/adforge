@@ -892,7 +892,6 @@ export async function removeCard(id: number): Promise<Person> {
   return readJson<Person>(response);
 }
 
-/** Staff only: adds 3 ads to an account and closes its ask; answers its new row. */
 /** Staff change an account's free ads by 1, up or down (ticket #1988). */
 export async function changeFreeAds(id: number, by: 1 | -1): Promise<Person> {
   const response = await apiFetch(`/api/auth/people/${id}/free-ads/`, jsonRequest("POST", { by }));
