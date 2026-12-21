@@ -179,11 +179,15 @@ def dev_notes(request: Request) -> Response:
     return Response([shown(note, request) for note in _written(_visible(request))])
 
 
-@api_view(["GET"])
+@api_view(["GET", "DELETE"])
 @permission_classes([permissions.IsAdminUser])
 def dev_note(request: Request, note_id: int) -> Response:
-    """One dev note, for its page and for a thread given its link."""
+    """GET: one dev note, for its page and for a thread given its link. DELETE: removes it for
+    good, link and all."""
     note = get_object_or_404(
         _visible(request).select_related("job__session__owner", "finished"), pk=note_id
     )
+    if request.method == "DELETE":
+        note.delete()
+        return Response(status=204)
     return Response(shown(note, request))

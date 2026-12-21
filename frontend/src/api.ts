@@ -1933,6 +1933,16 @@ export async function getDevNote(id: number): Promise<DevNote> {
   return readJson<DevNote>(await apiFetch(`/api/dev-notes/${id}/`));
 }
 
+/** Removes a dev note for good, its link with it. A note already gone counts as deleted. */
+export async function deleteDevNote(id: number): Promise<void> {
+  const response = await apiFetch(`/api/dev-notes/${id}/`, { method: "DELETE" });
+  if (!response.ok && response.status !== 404) await refused(response);
+  window.dispatchEvent(new CustomEvent(DEV_NOTE_DELETED, { detail: id }));
+}
+
+/** Told on `window` with the note's id once a dev note is deleted, so an open chat drops it. */
+export const DEV_NOTE_DELETED = "adforge:dev-note-deleted";
+
 /** Every status staff can put on a chat, in order. */
 export async function listStaffStatuses(): Promise<StaffStatus[]> {
   return readJson<StaffStatus[]>(await apiFetch("/api/staff-statuses/"));

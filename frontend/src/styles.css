@@ -8705,6 +8705,19 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   color: var(--text);
 }
 
+.dev-note-delete:hover {
+  background: var(--danger-soft);
+}
+
+.dev-notes-rows li:has(.dev-notes-confirm) {
+  flex-wrap: wrap;
+}
+
+.dev-notes-confirm {
+  flex: 1 0 100%;
+  margin: 0 0 6px;
+}
+
 .dev-note-box {
   width: 100%;
   min-height: 64px;

@@ -198,6 +198,7 @@ def test_an_account_that_is_not_staff_is_refused_everywhere() -> None:
     assert client.put(f"/api/sessions/{chat.pk}/dev-notes/", spot, format="json").status_code == 403
     assert client.get("/api/dev-notes/").status_code == 403
     assert client.get(f"/api/dev-notes/{note['id']}/").status_code == 403
+    assert client.delete(f"/api/dev-notes/{note['id']}/").status_code == 403
     assert DevNote.objects.get().text == "Mine"
 
 
@@ -298,3 +299,17 @@ def test_an_ad_gone_back_to_an_earlier_cut_shows_each_message_its_own_version() 
     assert [one["ad_version"] for one in shown] == [1, 2, 3]
     assert shown[2]["made_on"]["at"] == "then"
     assert "made_on" not in shown[1]
+
+
+def test_staff_delete_a_note_and_it_is_gone_everywhere() -> None:
+    chat = Session.objects.create(name="Cuff")
+    finished(ad(chat), 1)
+    client = signed_in_client(staff())
+    gone = put(client, chat, ad=1, version=1, scene=1, text="Done testing")
+    kept = put(client, chat, ad=1, version=1, scene=None, text="Still testing")
+
+    assert client.delete(f"/api/dev-notes/{gone['id']}/").status_code == 204
+
+    assert [note["id"] for note in client.get("/api/dev-notes/").json()] == [kept["id"]]
+    assert client.get(f"/api/dev-notes/{gone['id']}/").status_code == 404
+    assert client.delete(f"/api/dev-notes/{gone['id']}/").status_code == 404

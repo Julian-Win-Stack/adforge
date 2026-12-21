@@ -808,7 +808,8 @@ class DevNote(models.Model):
     """A staff account's private note on one spot of an ad (spec #1974): one scene, or the
     whole ad, of one finished video, or of the ad before it has one. Only staff answers carry
     it: it is never a message, so the shop owner and the Producer never see it. A blank text
-    means no note; the row stays, so a link copied earlier still opens it."""
+    means no note; the row stays, so a link copied earlier still opens it. Staff can delete a
+    note from the Dev notes list; then its link stops working."""
 
     job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="dev_notes")
     finished = models.ForeignKey(
