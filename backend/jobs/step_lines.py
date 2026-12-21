@@ -128,8 +128,7 @@ def current(session: Session) -> StepLineText | None:
         and session.paused_at is None
         and session.producer_beat_at is not None
         and session.producer_beat_at >= alive_since
-        and session.messages.filter(first_reply=True).exists()
-        and not session.messages.filter(plan_card__isnull=False).exists()
+        and _in_first_turn(session)
     ):
         return StepLineText(place="", action=WRITING_IDEAS, legacy=WRITING_IDEAS)
     latest = (
@@ -190,6 +189,19 @@ def current(session: Session) -> StepLineText | None:
         place = f"Scene {scene_number}"
         legacy = f"{place}: {action}"
     return StepLineText(place=place, action=_shorten(display_action), legacy=_shorten(legacy))
+
+
+def _in_first_turn(session: Session) -> bool:
+    """From the first reply until the Producer's next answer or Ideas card.
+
+    A chat started from the owner's own idea never gets an Ideas card, so the Producer's
+    next answer has to end the first turn too, or every later turn would claim it."""
+    first = session.messages.filter(first_reply=True).values_list("seq", flat=True).first()
+    if first is None or session.messages.filter(plan_card__isnull=False).exists():
+        return False
+    return not session.messages.filter(
+        role=Message.Role.AGENT, first_reply=False, seq__gt=first
+    ).exists()
 
 
 def _shorten(text: str) -> str:
