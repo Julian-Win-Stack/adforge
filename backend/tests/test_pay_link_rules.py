@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
+from django.core.cache import cache
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -21,6 +22,13 @@ from accounts.models import Card, CardPage
 from .conftest import signed_in_client
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def no_tries_counted() -> None:
+    # The sign-in limit counts tries in the cache, which outlives a test.
+    cache.clear()
+
 
 EMAIL = "new@shop.test"
 

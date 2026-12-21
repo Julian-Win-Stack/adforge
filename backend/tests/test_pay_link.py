@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.cache import cache
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -75,6 +76,8 @@ _BROWSER: list[APIClient] = []
 
 @pytest.fixture(autouse=True)
 def browser() -> APIClient:
+    # The pay link's and sign-in's limits count tries in the cache, which outlives a test.
+    cache.clear()
     _BROWSER[:] = [APIClient()]
     return _BROWSER[0]
 
