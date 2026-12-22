@@ -427,8 +427,13 @@ def test_picture_fix_facts_match_the_agreed_text() -> None:
 
 
 def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
-    from agents.plan_card import IDEA_PHOTOS
-    from jobs.picture_rules import BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS, ROUND_4_BEFORE_IDEAS
+    from agents.plan_card import (
+        IDEA_PHOTOS,
+        PICK_PICTURES_NOTE,
+        SHOOTING_NOTE,
+        SHOOTING_NOTE_SHORT,
+    )
+    from jobs.picture_rules import BEFORE_IDEAS, ROUND_4_BEFORE_IDEAS
 
     assert ROUND_4_BEFORE_IDEAS == (
         "Before you write the ideas. The picture model and the video model know this product "
@@ -456,7 +461,71 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         "picture's own people and place, so plan each of those scenes as its picture's own "
         "moment."
     )
-    assert BEFORE_IDEAS == f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+    assert BEFORE_IDEAS == (
+        "Before you write the ideas. Use both the page and the pictures. Something you see in "
+        "a picture can be the start of a story.\n"
+        "Write each story idea in the story playbook's order: the buyer in one moment, the one "
+        "belief the ad changes, the change that shows it, the one sentence, then the shots. "
+        "Something changes between the first shot and the last, and the product causes it. A "
+        "walk through the pictures is not a story.\n"
+        "A stranger watches the ad once, with the sound off. Within the first three seconds "
+        "they know who this is, what they want and what is in the way, and the first shot of a "
+        "story is that person in a clear action. The story playbook's Easy to follow list has "
+        "the rest.\n"
+        "What goes on the card depends on the product and on what the owner asked.\n"
+        "- When how the product looks is what sells it: one product-shot idea and two "
+        "stories.\n"
+        "- When what the product does is what sells it: three stories.\n"
+        "- When the owner asked for product shots: three product-shot ideas.\n"
+        "A product-shot idea has no story: close shots of the product, the camera moving in on "
+        "what makes it worth buying, each shot with its own look. The story playbook's lines "
+        "about the first shot and the change are for stories, not for it.\n"
+        "The stories on one card sell different reasons to buy. Recommend a story, unless the "
+        "owner asked for product shots.\n"
+        "Do not choose pictures for the shots yet. You give each shot its picture when you "
+        "plan the idea the owner picks. The picture model and the video model know this "
+        "product only from the pictures they are given. A part or state of the product that "
+        "none of those pictures shows is invented by the model, and describing it in words "
+        "does not make it right. Two invented examples: a jar shown with its lid off when no "
+        "photo shows the jar open, and a watch turned over when no photo shows its back. The "
+        "product as the photos show it can go into any new situation, such as in a hand, on a "
+        "table or worn. So a story that needs a side, a part or a state of the product that no "
+        "picture shows cannot be filmed right. People in the ideas. The picture and video "
+        "models make a person who has nothing to do face the camera, hold the product up and "
+        "smile, and viewers read that as AI at once. A person busy with something of their "
+        "own, for a reason, looks at what they are doing. So when an idea has people, build it "
+        "around what they are in the middle of doing (packing for a trip, laying a table, "
+        "coming in from a run), with the product as part of it. An idea whose shots need "
+        "someone to show the product or react to it leaves the models nothing to film but a "
+        "pose. When the shop owner asks for a person talking to the camera or showing the "
+        "product to it, their words decide."
+    )
+    assert PICK_PICTURES_NOTE == (
+        "Now give each shot of the picked idea its picture, without rewriting the story around "
+        "the pictures. For each shot ask: must the viewer trust what they see of the product "
+        "here (its pattern, a detail, the logo, the inside, the close look at the product)? "
+        "Then the shot starts from a real picture, which shows the shop's exact product. Every "
+        "other shot (the person, the room, the moment) is drawn, with the product smaller in "
+        "the frame or on screen briefly. As a rule of thumb, real pictures carry one or two "
+        "shots of a story ad. In a product-shot idea every shot starts from a real picture."
+    )
+    assert SHOOTING_NOTE == (
+        "Keeping the story readable when it is filmed. Each shot carries a short must-be-seen "
+        "list. Put it in that shot's picture request, with those things large and in the "
+        "foreground: the video model drops small things at the back first. A crowd or a place "
+        "the story needs goes into the starting picture, never only into the filming request, "
+        "and when it comes back in a later shot, start that shot from the same picture so it "
+        "does not change. Words on a phone, a card, a note or a sign are not drawn: they go on "
+        "as on-screen words, each beside the person whose words they are. Look at every "
+        "starting picture and every clip for its list, and make it again when something on the "
+        "list is missing."
+    )
+    assert SHOOTING_NOTE_SHORT == (
+        "Keep the story readable when it is filmed: each shot's must-be-seen list goes into "
+        "its picture request, large and in the foreground; words on a phone, card, note or "
+        "sign go on as on-screen words beside their owner, never drawn; look for the list in "
+        "every starting picture and clip, and make it again when something is missing."
+    )
 
 
 def test_paste_pose_check_matches_the_agreed_words() -> None:

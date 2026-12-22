@@ -59,6 +59,7 @@ from .test_free_scene_plan import free_from_checked
 from .test_one_agent_film import film as film_scene
 from .test_one_agent_film import keep
 from .test_one_agent_scene_pictures import draw
+from .test_plan_card import STORY_BOXES
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
 from .test_write_plan import with_plan_detail
@@ -256,6 +257,7 @@ def make_the_ad(
                 "kind": kind,
                 "shots": shots_for(15 if seconds < 23 else 30),
                 "title": title,
+                **STORY_BOXES,
                 "story": f"{opening} The presenter shows what the product does.",
                 "built_on": shop.page_text,
                 "reason_seen": "The presenter uses the product during a familiar task.",

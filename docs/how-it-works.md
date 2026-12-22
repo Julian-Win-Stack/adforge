@@ -19,7 +19,14 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    watched video moments, offers the Ideas card, and waits for the owner's go. Product facts
    come from the page and the owner. An attached reference ad can supply the hook, scene order
    and pace when the owner asks to follow it. The first page tool that brings the page into the
-   conversation carries the planning, people and talking-scene tips. The first Ideas card's tool
+   conversation carries the planning, people, talking-scene and story tips, and ends with the
+   note before the ideas (`jobs/picture_rules.py:BEFORE_IDEAS`). The Producer sees the page and
+   the pictures and writes the three ideas itself. A story idea follows the story playbook: the
+   buyer in one moment, the one belief the ad changes, the change that shows it, the one
+   sentence, then the shots. The note says what goes on the card: one product-shot idea and two
+   stories when how the product looks is what sells it, three stories when what it does sells
+   it, and three product-shot ideas when the owner asked for product shots. These are tips; code
+   does not count or check them. The first Ideas card's tool
    reply carries the sound tips, which the Producer reads with the owner's go. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
 2. **Save the plan.** The Producer writes the idea sentence and the purpose of each scene.
    The Producer chooses one look for the ad’s light, place, colours and movement from its
@@ -45,12 +52,16 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
-   The Producer starts the Ideas card's private stories from the real pictures and their
-   people, places and actions. Each shot's private boxes name its starting picture or give
-   a reason for leaving it out. The owner sees the short summary and shot descriptions.
-   The Ideas card answer and `take_owners_idea` repeat the chosen idea's picture numbers
-   shot by shot before listing the shop's real pictures usable for the product option,
-   with in-use pictures first. An owner-written idea or older card goes straight to the list.
+   Each Ideas card idea has private boxes for its story, and each of its shots has two optional
+   ones: the line on screen and whose it is, and what a viewer must see to follow the story. The
+   shots name no picture. The owner sees the short summary and shot descriptions. The go gives
+   the Producer the chosen idea's sentence, its change, and each shot's line and must-be-seen
+   list, with a short reminder about filming when there is a list. The Ideas card answer and
+   `take_owners_idea` list the shop's real pictures usable for the product option, with in-use
+   pictures first, then ask the Producer to give each shot its picture
+   (`plan_card.py:PICK_PICTURES_NOTE`) and to keep the story readable when it is filmed
+   (`SHOOTING_NOTE`). A card saved while its shots still named pictures repeats those numbers
+   shot by shot before the list ([Story first](adr/0053-write-the-story-first-and-pick-pictures-at-the-plan.md)).
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. The saved plan's reply returns its story.
    A yes/no `product_container` box says whether a gift box, bag, wrapping or other container

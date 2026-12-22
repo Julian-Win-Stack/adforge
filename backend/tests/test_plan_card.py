@@ -60,6 +60,21 @@ pytestmark = [
 SHOWN_SHOTS = [{"shows": "A hand picks up the mug."}, {"shows": "Steam rises from the coffee."}]
 
 
+PICK_TAIL = (
+    f"{plan_card.CLOSEST_PHOTO_SHOT}\n{plan_card.PICK_PICTURES_NOTE}\n{plan_card.SHOOTING_NOTE}"
+)
+
+# The story boxes every idea writes.
+STORY_BOXES = {
+    "buyer_moment": "A commuter at the kitchen counter, keys in hand.",
+    "belief": "From: any mug will do. To: this one keeps up with the morning.",
+    "change": "First shot a cold mug; last shot it is still steaming.",
+    "sentence": "When the commute runs long, the coffee is still hot, because of the mug.",
+    "first_frame": "A hand grabs the mug off the counter.",
+    "swap": "A plain mug would leave the coffee cold.",
+}
+
+
 def an_idea(title: str, *, seconds: int = 15, kind: str = "Product in use") -> dict[str, Any]:
     return {
         "kind": kind,
@@ -80,6 +95,7 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
     seconds = idea["seconds"]
     return {
         **{key: value for key, value in idea.items() if key != "seconds"},
+        **STORY_BOXES,
         "story": f"{idea['title']} begins with the mug in use and ends on its finish.",
         "shots": shots_for(seconds),
         "reason_seen": f"A held mug makes the reason for {idea['title']} visible.",
@@ -189,7 +205,7 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     assert card["opening"] == POINTS_OPENING
     assert PlanCard.objects.get(pk=card["id"]).card["opening"] == POINTS_OPENING
     idea_schema = offered_schema["$defs"]["OneAgentIdea"]
-    assert next(iter(idea_schema["properties"])) == "story"
+    assert next(iter(idea_schema["properties"])) == "buyer_moment"
     assert "story" in idea_schema["required"]
     saved_choices = PlanCard.objects.get(pk=card["id"]).card["questions"][0]["choices"]
     assert [choice["story"] for choice in saved_choices] == [
@@ -254,6 +270,8 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_mom
     checkpoint = ToolCall.objects.get(tool="show_plan_card")
     assert not checkpoint.finished and not PlanCard.objects.filter(tool_call=checkpoint).exists()
     for idea in checkpoint.arguments["ideas"]:
+        for box in STORY_BOXES:
+            del idea[box]
         del idea["story"]
         del idea["key_moment"]
         del idea["who_in_it"]
@@ -273,7 +291,7 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_mom
     saved = PlanCard.objects.get(tool_call=checkpoint)
     assert _the_card(api, session_id)["id"] == saved.pk
     assert all(
-        not {"story", "key_moment", "who_in_it", "sells"} & idea.keys()
+        not {*STORY_BOXES, "story", "key_moment", "who_in_it", "sells"} & idea.keys()
         for idea in saved.card["questions"][0]["choices"]
     )
     assert all(
@@ -505,7 +523,7 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     for number, idea in enumerate(ideas, start=1):
         assert f"Ad {number}: “{idea['title']}”" in given
     told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
-    assert told.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
+    assert told.endswith(f"{PICK_TAIL}\n{PEOPLE_BEFORE_PLAN}")
     # A card takes one answer: a second one changes nothing.
     assert _answer(api, session_id, card_id, ideas=[0, 1, 2]).status_code == 409
     assert _answer(api, session_id, card_id, choices={"plan": 1}).status_code == 409
@@ -692,7 +710,13 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
             {
                 **idea,
                 "shots": [
-                    {**idea["shots"][0], "starts_from_photo": "1", "no_photo_because": ""},
+                    {
+                        **idea["shots"][0],
+                        "starts_from_photo": "1",
+                        "no_photo_because": "",
+                        "line_on_screen": "“Still hot?” on a note",
+                        "must_be_seen": "the mug, the clock",
+                    },
                     *idea["shots"][1:],
                 ],
             }
@@ -731,10 +755,13 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
         shots="shot 1: picture 1. shot 2: none (No picture shows rising steam)."
     )
     assert told.index(plan_card.BEFORE_PLAN) < told.index(pictures) < told.index(LIST_HEADING)
-    assert told.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert told.endswith(PICK_TAIL)
     assert f"built on: What makes {title} different." in told
     for idea in card["ideas"]:
         assert (idea["story"] in told) == (idea["title"] == title)
+    assert STORY_BOXES["sentence"] in told and STORY_BOXES["change"] in told
+    assert "“Still hot?” on a note" in told and "the mug, the clock" in told
+    assert told.count(plan_card.SHOOTING_NOTE_SHORT) == 1
     assert f"{card_seconds} seconds" in told
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 3 scenes")
@@ -789,7 +816,7 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     idea = IDEAS[idea_number - 1]
     [go] = results_of("take_owners_idea")
     assert plan_card.BEFORE_PLAN in go
-    assert go.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert go.endswith(PICK_TAIL)
     assert CARD["special"] in go
     assert f"{idea['special_shot']} Keep that shot in the plan." in go
     for shot in idea["shots"]:
@@ -821,6 +848,8 @@ def test_plan_guidance_covers_people_when_a_chosen_idea_may_show_them(
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
         plan_card.CLOSEST_PHOTO_SHOT,
+        plan_card.PICK_PICTURES_NOTE,
+        plan_card.SHOOTING_NOTE,
     ]
     if people:
         parts.append(PEOPLE_BEFORE_PLAN)
@@ -887,6 +916,8 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
         plan_card.CLOSEST_PHOTO_SHOT,
+        plan_card.PICK_PICTURES_NOTE,
+        plan_card.SHOOTING_NOTE,
         PEOPLE_BEFORE_PLAN,
     ]
     assert plan_card.answer_shown(card) == {"plan": 0}
@@ -913,7 +944,7 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
     result = tool.run(call)
 
     assert new_sides in result
-    assert result.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
+    assert result.endswith(f"{PICK_TAIL}\n{PEOPLE_BEFORE_PLAN}")
     card.refresh_from_db()
     assert plan_card.for_producer(card) == first
 

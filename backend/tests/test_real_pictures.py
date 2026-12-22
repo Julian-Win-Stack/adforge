@@ -318,6 +318,8 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
         plan_card.CLOSEST_PHOTO_SHOT,
+        plan_card.PICK_PICTURES_NOTE,
+        plan_card.SHOOTING_NOTE,
     ]
     if face == "face_in_view":
         expected.append(PEOPLE_BEFORE_PLAN)

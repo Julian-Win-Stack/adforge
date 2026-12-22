@@ -13,6 +13,7 @@ Playbook = Literal[
     "edit",
     "starting-guide",
     "ad-types",
+    "story",
     "choosing-the-person",
     "setting-the-scene",
     "sound",

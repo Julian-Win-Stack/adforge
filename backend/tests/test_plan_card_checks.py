@@ -403,18 +403,54 @@ def test_a_card_names_each_blank_private_box(
     assert _no_card_shown(ad)
 
 
-@pytest.mark.parametrize(
-    ("start", "because", "blank"),
-    [(" ", "Even with a reason.", "starts_from_photo"), ("none", " ", "no_photo_because")],
-)
-def test_a_card_refuses_only_blank_photo_boxes(
-    ad: Job, start: str, because: str, blank: str
-) -> None:
+def test_a_card_shows_with_blank_photo_boxes(ad: Job) -> None:
     card = deepcopy(CARD)
-    card["ideas"][0]["shots"][0].update(starts_from_photo=start, no_photo_because=because)
+    card["ideas"][0]["shots"][0].update(starts_from_photo=" ", no_photo_because=" ")
 
-    assert f"shot 1 has a blank {blank} box" in _shown(ad, card)
-    assert _no_card_shown(ad)
+    assert "The Ideas card is shown." in _shown(ad, card)
+
+
+# What the owner's page is given of each idea.
+OWNER_SEES = {
+    "built_on",
+    "different_from_video",
+    "facts",
+    "kind",
+    "length_reason",
+    "opens",
+    "seconds",
+    "sells",
+    "shots",
+    "title",
+    "why",
+}
+
+
+def test_a_card_shows_product_shot_ideas_and_keeps_the_new_boxes_from_the_owner(ad: Job) -> None:
+    card = deepcopy(CARD)
+    card["pick_weighing"] = "PRIVATE weighing"
+    no_story = ("buyer_moment", "belief", "change", "sentence", "story")
+    for idea in card["ideas"]:
+        idea.update(dict.fromkeys(no_story, "product shots, no story"))
+        for shot in idea["shots"]:
+            del shot["starts_from_photo"]
+            del shot["no_photo_because"]
+            shot.update(line_on_screen="PRIVATE line", must_be_seen="PRIVATE list")
+
+    assert "The Ideas card is shown." in _shown(ad, card)
+
+    view = _owner_view(ad)
+    assert "PRIVATE" not in str(view) and "no story" not in str(view)
+    for idea in view["questions"][0]["choices"]:
+        assert idea.keys() == OWNER_SEES
+        assert idea["shots"] == [
+            {"shows": "A hand picks up the mug."},
+            {"shows": "Steam rises from the coffee."},
+        ]
+    [first, *_] = _saved(ad)["questions"][0]["choices"]
+    assert first["buyer_moment"] == "product shots, no story"
+    assert first["shots"][0]["must_be_seen"] == "PRIVATE list"
+    assert "starts_from_photo" not in first["shots"][0]
 
 
 def test_a_card_names_an_ineligible_picture_and_shows_the_idea(ad: Job) -> None:

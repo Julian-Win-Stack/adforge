@@ -10,7 +10,7 @@ from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
 from .conftest import ScriptedProducer, given_to_the_producer, handoffs, shots_for
-from .test_plan_card import CARD, _answer, _card_shown, _the_card
+from .test_plan_card import CARD, STORY_BOXES, _answer, _card_shown, _the_card
 from .test_plan_idea_and_purpose import a_plan
 
 pytestmark = [
@@ -29,6 +29,7 @@ def _directions() -> list[dict[str, Any]]:
             "shots": shots_for(15),
             "title": title,
             "built_on": reason,
+            **STORY_BOXES,
             "story": f"{opens} The product stays in view until the end.",
             "reason_seen": f"The action makes the reason for {title} easy to see.",
             "special_shot": f"The recipient turns the mug to show its finish in {title}.",
@@ -99,6 +100,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                 for key, value in idea.items()
                 if key
                 not in {
+                    *STORY_BOXES,
                     "story",
                     "who_is_on_screen",
                     "face_on_screen",

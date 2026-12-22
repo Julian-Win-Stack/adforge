@@ -64,10 +64,32 @@ WHOLE_AD = "whole_ad"
 # message that carried it reads the same on every later turn (ADR 0026).
 FIRST_ANSWER = "first_answer"
 _PLAN_GUIDANCE = "producer_plan_guidance"
-_SHOT_PHOTO_FORM_VERSION = 1
-_SHOT_PHOTO_BOXES = ("starts_from_photo", "no_photo_because")
-_NO_PHOTO = "none"
 BEFORE_PLAN = f"Before you write the plan. {UNSEEN_STATE_FACT}"
+PICK_PICTURES_NOTE = (
+    "Now give each shot of the picked idea its picture, without rewriting the story around "
+    "the pictures. For each shot ask: must the viewer trust what they see of the product here "
+    "(its pattern, a detail, the logo, the inside, the close look at the product)? Then the "
+    "shot starts from a real picture, which shows the shop's exact product. Every other shot "
+    "(the person, the room, the moment) is drawn, with the product smaller in the frame or on "
+    "screen briefly. As a rule of thumb, real pictures carry one or two shots of a story ad. "
+    "In a product-shot idea every shot starts from a real picture."
+)
+SHOOTING_NOTE = (
+    "Keeping the story readable when it is filmed. Each shot carries a short must-be-seen "
+    "list. Put it in that shot's picture request, with those things large and in the "
+    "foreground: the video model drops small things at the back first. A crowd or a place the "
+    "story needs goes into the starting picture, never only into the filming request, and "
+    "when it comes back in a later shot, start that shot from the same picture so it does not "
+    "change. Words on a phone, a card, a note or a sign are not drawn: they go on as on-screen "
+    "words, each beside the person whose words they are. Look at every starting picture and "
+    "every clip for its list, and make it again when something on the list is missing."
+)
+SHOOTING_NOTE_SHORT = (
+    "Keep the story readable when it is filmed: each shot's must-be-seen list goes into its "
+    "picture request, large and in the foreground; words on a phone, card, note or sign go on "
+    "as on-screen words beside their owner, never drawn; look for the list in every starting "
+    "picture and clip, and make it again when something is missing."
+)
 IDEA_PHOTOS = (
     "The idea you are planning starts its shots from these real pictures: {shots} Give each "
     "shot its picture in the plan's photo boxes. A shot kept from a real picture shows that "
@@ -109,7 +131,11 @@ def saved_card_answer(call: ToolCall) -> str:
 class Idea(BaseModel):
     """One idea the shop owner can make into an ad."""
 
-    kind: str = Field(description="The ad type chosen with the ad types playbook.")
+    kind: str = Field(
+        description="After the idea is written: the ad type from the ad types playbook it is "
+        "closest to, or 'Original' when it follows none. The types are starting points, not a "
+        "menu."
+    )
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
@@ -151,15 +177,20 @@ class Shot(BaseModel):
         "for the first one. Two shots of the same thing from the same view read as one shot "
         "filmed twice."
     )
-    starts_from_photo: str = Field(
-        coerce_numbers_to_str=True,
-        description="The library number of the real picture this shot starts from: the "
-        "picture kept as the shot, or kept with the scene drawn around it. Write none when the "
-        "shot starts from no real picture.",
+    # Off the form: a shot gets its picture when the picked idea is planned. Kept so older
+    # saved calls and cards that carry them still load.
+    starts_from_photo: SkipJsonSchema[str] = Field(default="", coerce_numbers_to_str=True)
+    no_photo_because: SkipJsonSchema[str] = ""
+    line_on_screen: str = Field(
+        default="",
+        description="Hidden from the owner. The words on screen in this shot and whose they "
+        "are (a text on her phone, a note, a caption), or none.",
     )
-    no_photo_because: str = Field(
-        description="Only when starts_from_photo is none: why no real picture starts this "
-        "shot. For a shot that does not show the product, write no product.",
+    must_be_seen: str = Field(
+        default="",
+        description="Hidden from the owner. The few things a viewer must see in this shot to "
+        "follow the story, comma separated (the clock, her phone, the product's pattern), or "
+        "none. They go into the shot's picture request, large and in the foreground.",
     )
     spoken_words: int = Field(
         description="How many words are said over this shot. 0 when no one speaks."
@@ -179,23 +210,6 @@ class Shot(BaseModel):
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",
     )
-
-    @model_validator(mode="wrap")
-    @classmethod
-    def _resume_older_shot(
-        cls, value: Any, validate: ModelWrapValidatorHandler[Self], info: ValidationInfo
-    ) -> Self:
-        if (
-            isinstance(value, dict)
-            and info.context
-            and info.context.get("restarted")
-            and info.context.get("form_version", 0) < _SHOT_PHOTO_FORM_VERSION
-        ):
-            missing = {box: "" for box in _SHOT_PHOTO_BOXES if box not in value}
-            shot = validate(value | missing)
-            shot.model_fields_set.difference_update(missing)
-            return shot
-        return validate(value)
 
 
 OWNER_LENGTH = pace.OWNER_LENGTH
@@ -230,25 +244,80 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     return "no_one" if who.strip().casefold().startswith("no one") else "face_in_view"
 
 
-_IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment", "who_in_it", "sells")
+_IDEA_RESTART_FALLBACK_BOXES = (
+    "buyer_moment",
+    "belief",
+    "change",
+    "sentence",
+    "story",
+    "first_frame",
+    "swap",
+    "key_moment",
+    "who_in_it",
+    "sells",
+)
 
 
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
-    story: str = Field(
-        description="Write this first: the whole ad in your own words, as long as it needs. "
-        "Describe who is in it, where it takes place, what happens moment by moment, what "
-        "each person does, what the viewer understands and feels, and why this product "
-        "belongs in it. The boxes after this one sum up what you write here, and the plan "
-        "starts from it. The shop owner does not see this box."
+    buyer_moment: str = Field(
+        description="Write this first: the buyer in one specific moment a camera could film. "
+        "Who they are, where they are and what they are in the middle of. A situation, not an "
+        "audience such as 'women 25 to 40', which gives the ad nobody to film. Example for an "
+        "invented scarf: 'She is at the hallway mirror, late, in the same plain coat as "
+        "yesterday.' A product-shot idea has no buyer's moment and no change: write 'product "
+        "shots, no story' in this box and in belief, change, sentence and story. The shop owner "
+        "does not see this box."
     )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    belief: str = Field(
+        description="That reason as the one belief this ad changes: what this buyer thinks "
+        "before the ad, and what they think after it. One per idea. Example for an invented "
+        "scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The "
+        "shop owner does not see this box."
+    )
+    change: str = Field(
+        description="The change that shows it: a before and an after, a surprise, or a "
+        "question the viewer wants answered. Say what the viewer sees in the first shot, what "
+        "they see in the last, and what the product does to get from one to the other. When "
+        "the only difference between the first shot and the last is the camera angle, the ad "
+        "is a tour of the product and nothing has changed yet. The shop owner does not see "
+        "this box."
+    )
+    sentence: str = Field(
+        description="The idea in one sentence of this shape: 'When ___, ___ happens, because "
+        "of the product.' Example for an invented scarf: 'When she ties it on over yesterday's "
+        "coat, the outfit looks chosen, because of the scarf.' When the sentence will not "
+        "come, there is no story yet: go back to the change box. The shop owner does not see "
+        "this box."
+    )
+    story: str = Field(
+        description="The whole ad in your own words, as long as it needs, written from the "
+        "boxes above: the hook in the first second, the turn, and the payoff, where the "
+        "product makes the ending happen. Describe who is in it, where it takes place, what "
+        "happens moment by moment, what each person does, what the viewer understands and "
+        "feels, and why the story could not end this way without this product. The boxes "
+        "after this one sum up what you write here, and the plan starts from it. The shop "
+        "owner does not see this box."
+    )
+    first_frame: str = Field(
+        description="The first frame check. Describe shot 1 the way a stranger scrolling past "
+        "would see it, in one or two plain sentences: what is in the frame, and what is "
+        "already moving or already a question. A concrete picture makes a stranger stop; a "
+        "product standing still, or a claim such as 'the best', does not. The shop owner does "
+        "not see this box."
+    )
+    swap: str = Field(
+        description="The swap check. Put an ordinary product of the same kind in this ad, "
+        "such as a plain scarf for a patterned one, and say what the ad could no longer do. "
+        "Name no brand. When the ad would work just as well, it is generic: rebuild it on what "
+        "only this product has (the special box). The shop owner does not see this box."
+    )
     feeling: str | None = Field(
         default=None,
-        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
-        "full sentence. A mood word gives later steps little to follow. "
-        "Leave out what doesn't serve it.",
+        description="The viewer's one feeling at the payoff. Write it in a full sentence. A "
+        "mood word gives later steps little to follow. Leave out what doesn't serve it.",
     )
     reason_seen: str = Field(
         description="How a stranger watching with the sound off will see, read or hear this "
@@ -380,13 +449,23 @@ OPENING_GUIDANCE = (
 )
 
 
-IDEAS_GUIDANCE = (
-    "Three ideas, each built from what is special about this item (the special box). They may "
+_IDEA_GUIDANCE = (
     "share one true reason to buy, told with different people or moments; never invent a reason. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "
     "the owner says no people at all. An idea for that ask that shows a hand or a neck says "
     "so in its opens line, so the owner can say no."
+)
+IDEAS_GUIDANCE = (
+    "Three ideas you write yourself, mixed as the note before the ideas says: when how the "
+    "product looks is what sells it, one product-shot idea and two stories; when what it does "
+    "sells it, three stories; when the owner asked for product shots, three product-shot "
+    "ideas. The ideas may "
+    f"{_IDEA_GUIDANCE}"
+)
+_REWRITTEN_IDEA_GUIDANCE = (
+    "Each idea is built from what is special about this item (the special box). They may "
+    f"{_IDEA_GUIDANCE}"
 )
 
 
@@ -410,9 +489,9 @@ class ShowPlanCard(Tool):
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
     special: str = Field(
-        description="Before any idea: what is special about this item, what makes it this "
-        "product and not another like it (what it means, does, hides, says, is made of, or is "
-        "personalised with), in the page's own terms."
+        description="What is special about this item, what makes it this product and not "
+        "another like it (what it means, does, hides, says, is made of, or is personalised "
+        "with), in the page's own terms. Each idea's swap check uses it."
     )
     buyers: str = Field(description="Who buys it, and for whom, from the page.")
     buy_reasons: str = Field(
@@ -420,6 +499,15 @@ class ShowPlanCard(Tool):
         "reviews."
     )
     ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
+    pick_weighing: str = Field(
+        default="",
+        description="Before your pick: one line for each idea on whether a stranger follows "
+        "it on one watch, the hook (once the viewer knows who wants what, does the first "
+        "second make a stranger look), the product as the cause (without it, would the story "
+        "still happen), proof (does every claim come from the page), accuracy (can the shots "
+        "that show the product closely start from real pictures, or must the product be drawn "
+        "doing something) and the swap check. The shop owner does not see this box.",
+    )
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
     reference_video: int | None = Field(
@@ -733,10 +821,12 @@ class OneAgentShowPlanCard(ShowPlanCard):
     boxes, use change_ideas instead: the owner has already read the others. Show a whole new
     card when they ask for new ideas."""
 
-    form_version = _SHOT_PHOTO_FORM_VERSION
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why this idea shows what is special about this item best. The shop owner's "
+        description="Why you recommend this idea: pick the one a stranger follows most easily "
+        "on one watch, then the strongest first "
+        "second and the product as the clear cause of its payoff, then make sure its close "
+        "product shots can start from real pictures. The shop owner's "
         "ask wins. The owner reads it as one line under your pick, so write one short line, "
         "about 12 words, with only the reason, in plain words. Name another idea by its name, "
         "never by a number: the card shows no numbers. Example for an invented scarf: "
@@ -790,10 +880,6 @@ def _saved_idea(made: OneAgentIdea, given: int | None) -> dict[str, Any]:
     for box in _IDEA_RESTART_FALLBACK_BOXES:
         if box not in made.model_fields_set:
             idea.pop(box, None)
-    for saved, shot in zip(idea["shots"], made.shots, strict=True):
-        for box in _SHOT_PHOTO_BOXES:
-            if box not in shot.model_fields_set:
-                saved.pop(box, None)
     idea["seconds"] = given if given is not None else idea_seconds(made)
     return idea
 
@@ -813,16 +899,6 @@ def _ideas_problem(ideas: list[tuple[int, OneAgentIdea]], given: int | None) -> 
                     return (
                         f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {box} box."
                     )
-            if "starts_from_photo" not in shot.model_fields_set:
-                continue
-            start = shot.starts_from_photo.strip()
-            if not start:
-                blank = "starts_from_photo"
-            elif start.casefold() == _NO_PHOTO and not shot.no_photo_because.strip():
-                blank = "no_photo_because"
-            else:
-                continue
-            return f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {blank} box."
     for number, idea in ideas:
         if problem := _shots_problem(idea, given):
             return f"idea {number}, {idea.title!r}, {problem}"
@@ -925,13 +1001,12 @@ class ChangeIdeas(Tool):
     direction for the whole card."""
 
     name = "change_ideas"
-    form_version = _SHOT_PHOTO_FORM_VERSION
     ends_the_turn = True
     runs_while_paused = True
 
     ideas: list[ChangedIdea] = Field(
         description="Only the ideas the owner asked to change, each naming the idea it replaces. "
-        + IDEAS_GUIDANCE.replace("Three ideas, each built", "Each idea is built", 1)
+        + _REWRITTEN_IDEA_GUIDANCE
     )
     ideas_pick: int | None = Field(
         description="When your pick changes, the number of the idea you now recommend, from 1, "
@@ -1457,6 +1532,12 @@ def shown(card: PlanCard) -> dict[str, object]:
 
 
 _NOT_SHOWN = {
+    "buyer_moment",
+    "belief",
+    "change",
+    "sentence",
+    "first_frame",
+    "swap",
     "story",
     "feeling",
     "who_in_it",
@@ -2231,14 +2312,21 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         f"built on: {idea['built_on']} {line}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if sentence := idea.get("sentence"):
+        detail += f" The idea in one sentence: {sentence}"
+    if change := idea.get("change"):
+        detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
             + (f" (product: {shot['product_where']})" if shot.get("product_where") else "")
+            + _shot_story_lines(shot)
             for number, shot in enumerate(shots, start=1)
         )
+        if any(_written(shot.get("must_be_seen")) for shot in shots):
+            detail += f" {SHOOTING_NOTE_SHORT}"
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if moment := idea.get("key_moment"):
@@ -2252,6 +2340,22 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
     if special_shot := idea.get("special_shot"):
         detail += f" The shot that shows it: {special_shot} Keep that shot in the plan."
     return detail
+
+
+def _written(box: Any) -> str:
+    """What the box holds, or nothing when it is blank or says none."""
+    words = " ".join(str(box or "").split()).rstrip(".")
+    return "" if words.casefold() in {"", "none", "nothing"} else words
+
+
+def _shot_story_lines(shot: dict[str, Any]) -> str:
+    """The shot's line on screen and must-be-seen list, as written on the idea."""
+    said = ""
+    if line := _written(shot.get("line_on_screen")):
+        said += f" (line on screen: {line})"
+    if seen := _written(shot.get("must_be_seen")):
+        said += f" (must be seen: {seen})"
+    return said
 
 
 def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
@@ -2327,7 +2431,7 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
 def _idea_photos(idea: dict[str, Any], *, titled: bool) -> str:
     said: list[str] = []
     for number, shot in enumerate(idea.get("shots") or (), start=1):
-        if "starts_from_photo" not in shot:
+        if not str(shot.get("starts_from_photo") or "").strip():
             continue
         photo = _photo_number(str(shot["starts_from_photo"]))
         if photo is not None:
@@ -2361,6 +2465,8 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
         if shows_person:
             guidance.append(real_pictures.SHOP_PERSON_PLAN_FACT)
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
+    # The idea's shots carry no picture: each gets its own here, once the idea is picked.
+    guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
         guidance.append(PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)
@@ -2465,7 +2571,6 @@ class TakeOwnersIdea(AdTool):
     card pick its draft if the owner hasn't named one."""
 
     name = "take_owners_idea"
-    form_version = _SHOT_PHOTO_FORM_VERSION
 
     idea: Idea | None = Field(
         description="Their own new idea worked into ad direction, else null. Words that only "

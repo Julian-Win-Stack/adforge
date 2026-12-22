@@ -38,6 +38,7 @@ from jobs.pace import h3_clip_seconds
 from jobs.work import why_the_checks_havent_passed
 
 from .conftest import READABLE, FakeFirecrawl, photo, shampoo_picked, shots_for
+from .test_plan_card import STORY_BOXES
 from .test_write_plan import PEOPLE_SHOT, with_plan_detail
 
 pytestmark = [
@@ -510,6 +511,7 @@ IDEAS = [
         "kind": kind,
         "shots": shots_for(seconds),
         "title": title,
+        **STORY_BOXES,
         "story": f"The presenter shows {title.lower()} during their routine.",
         "built_on": f"{title} is what sets it apart.",
         "reason_seen": "The presenter shows how the product fits their routine.",
