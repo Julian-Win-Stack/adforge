@@ -1,32 +1,48 @@
 from django.contrib import admin
 from django.http import HttpRequest
 
-from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopLink, WritingRules
+from .models import (
+    Draft,
+    Mailbox,
+    OutreachMessage,
+    OutreachSettings,
+    OutreachThread,
+    ShopLink,
+    WritingRules,
+)
 
 
 @admin.register(Mailbox)
 class MailboxAdmin(admin.ModelAdmin[Mailbox]):
-    """The inboxes outreach goes out from. Connected on the Connections page; looked at here,
+    """The mailboxes outreach goes out from. Connected on the Connections page; looked at here,
     where the app password is never shown."""
 
-    list_display = ["__str__", "kind", "has_app_password"]
-    fields = ["kind", "address", "has_app_password"]
-    readonly_fields = ["kind", "address", "has_app_password"]
+    list_display = ["__str__", "kind", "has_app_password", "last_checked_at"]
+    fields = ["kind", "address", "has_app_password", "last_checked_at"]
+    readonly_fields = ["kind", "address", "has_app_password", "last_checked_at"]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
 
     @admin.display(boolean=True, description="App password saved")
     def has_app_password(self, mailbox: Mailbox) -> bool:
-        return bool(mailbox.app_password_encrypted)
+        return bool(mailbox.app_password())
 
 
 @admin.register(OutreachThread)
 class OutreachThreadAdmin(admin.ModelAdmin[OutreachThread]):
+    """Never deleted: it holds that a shop must not be written to again, and that the automatic
+    reply already went."""
+
     list_display = ["__str__", "shop_email", "mailbox", "pile", "never_write", "auto_replied_at"]
     list_filter = ["pile", "never_write", "mailbox"]
     search_fields = ["shop_name", "shop_email", "website"]
     raw_id_fields = ["session"]
+
+    def has_delete_permission(
+        self, request: HttpRequest, obj: OutreachThread | None = None
+    ) -> bool:
+        return False
 
 
 @admin.register(OutreachMessage)
@@ -40,6 +56,8 @@ class OutreachMessageAdmin(admin.ModelAdmin[OutreachMessage]):
 
 @admin.register(ShopLink)
 class ShopLinkAdmin(admin.ModelAdmin[ShopLink]):
+    """The account can't be set by hand: a link only ever opens the account it made."""
+
     list_display = [
         "shop_name",
         "email",
@@ -50,8 +68,8 @@ class ShopLinkAdmin(admin.ModelAdmin[ShopLink]):
         "switched_off_at",
     ]
     search_fields = ["shop_name", "email", "other_email"]
-    readonly_fields = ["token"]
-    raw_id_fields = ["thread", "account"]
+    readonly_fields = ["token", "account"]
+    raw_id_fields = ["thread"]
 
 
 @admin.register(Draft)
@@ -75,4 +93,20 @@ class WritingRulesAdmin(admin.ModelAdmin[WritingRules]):
         return False
 
     def has_delete_permission(self, request: HttpRequest, obj: WritingRules | None = None) -> bool:
+        return False
+
+
+@admin.register(OutreachSettings)
+class OutreachSettingsAdmin(admin.ModelAdmin[OutreachSettings]):
+    """Looked at here; the switch itself is on "How I write to shops"."""
+
+    list_display = ["__str__", "automatic_reply_on_since"]
+    readonly_fields = ["automatic_reply_on_since"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_delete_permission(
+        self, request: HttpRequest, obj: OutreachSettings | None = None
+    ) -> bool:
         return False
