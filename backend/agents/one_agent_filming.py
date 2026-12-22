@@ -58,6 +58,7 @@ from jobs.plan_form import ShotPermission, owner_shot_quote_help, restoring_arch
 from jobs.recolour import recolour
 
 from . import (
+    cut_or_refilm,
     execution_boundary,
     hard_list,
     one_agent_changes,
@@ -144,6 +145,7 @@ SAME_PICTURE_REASON_BLANK = (
 )
 SAME_PICTURE_REASON_FORM_VERSION = 1
 CHECK_WRONG_PROOF_FORM_VERSION = 2
+CUT_CANT_FIX_FORM_VERSION = 3
 FILM_SECONDS_HELP = (
     "The video model stretches the action to fill its time. Ask a little more than the "
     "action takes at real speed so you can trim the spare time. Null asks a little more than "
@@ -160,7 +162,10 @@ FILM_ACTIONS_HELP = (
     "and 'her eyes fill' comes out as crying. So write what the person does and what their eyes "
     "go to (their hands, the thing they work on, another person, something off frame), and "
     "leave face and feeling words out: the feeling shows through what they do. When the shop "
-    "owner asks for a bigger reaction or a specific gesture, their words decide."
+    "owner asks for a bigger reaction or a specific gesture, their words decide. A glint, "
+    "sparkle or flash written on a gemstone comes out as a white star burst that covers the "
+    "stone, while light passing softly over it keeps the stone in view, so write the light that "
+    "way unless the shop owner asks for a sparkle."
 )
 WordsShot = Literal["words must be read", "action shot"]
 WORDS_SHOT: WordsShot = "words must be read"
@@ -334,7 +339,7 @@ class FilmScene(AdTool):
     )
 
     name = "film"
-    form_version = CHECK_WRONG_PROOF_FORM_VERSION
+    form_version = CUT_CANT_FIX_FORM_VERSION
     scene: int
     description: str = Field(
         description="Describe the opening frame. Start with 'Live-action' and the shot size, "
@@ -393,11 +398,13 @@ class FilmScene(AdTool):
         description="Close frame number from show_close_frame when moving to or from a crop.",
     )
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
+    cut_cant_fix: str = Field(default="", description=cut_or_refilm.REASON_HELP)
     product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
     _saved_before_same_picture_reason: bool = PrivateAttr(default=False)
     _saved_before_check_wrong_proof: bool = PrivateAttr(default=False)
+    _saved_before_cut_cant_fix: bool = PrivateAttr(default=False)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -416,6 +423,10 @@ class FilmScene(AdTool):
             tool._saved_before_check_wrong_proof = (
                 context.get("form_version", 0) < CHECK_WRONG_PROOF_FORM_VERSION
                 and "check_wrong_proof" not in data
+            )
+            tool._saved_before_cut_cant_fix = (
+                context.get("form_version", 0) < CUT_CANT_FIX_FORM_VERSION
+                and "cut_cant_fix" not in data
             )
         return tool
 
@@ -476,6 +487,8 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
+                if not self._saved_before_cut_cant_fix:
+                    cut_or_refilm.require_reason(scene, run, filing, self.cut_cant_fix)
                 _, seconds_note = self.seconds_and_note(scene)
                 if seconds_note:
                     changes.append(seconds_note)

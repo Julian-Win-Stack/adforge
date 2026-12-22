@@ -35,6 +35,7 @@ workarounds.
 - **Hard limit:** H3 writes no words by itself: words that are not already in the starting picture come out garbled. Words added on screen go on the words page (`write_words_page`).
 - **Hard limit:** H3 redraws the picture in every frame. Words printed on the product hold when they are right in the starting picture, the product stays still and the last frame is pinned with the same words. They drift when the product moves, and small letters drift when the camera zooms far.
 - **Hard limit:** The product is never changed to suit the video model: draw it as the shop's photos show it, printed words included, and change the shot instead (closer, product still, last frame pinned). When no shot can hold a detail that matters, tell the shop owner before filming.
+- **Hard limit:** Labels added to a shop graphic (callouts, captions, arrows with words around the product) don't survive filming: a camera move carries labels near the edges out of the frame, and H3 redraws their small letters in every frame. Before filming from such a graphic, erase the labels from the starting picture and write those words on the words page (`write_words_page`), which draws them sharp over the moving clip. Words printed on the real product are not labels: the rule above keeps them.
 - **Hard limit:** H3 cannot film a clasp being fastened: the fingers hooking it shut come out wrong. What works is starting the shot just after it is fastened: the piece is already on, the hands are letting go and the piece settles, so the viewer reads that it was just put on and the putting-on moment stays in the story. If the shop owner asks to see the fastening, tell them this and offer the just-fastened shot; their answer decides.
 
 The producer reads these limits through `agents/hard_limits.py:hard_limits`. Words printed on
@@ -174,6 +175,8 @@ limits.
   | End picture, but a hand swung the card during the clip | Letters slipped mid-clip ("MOVENTS") |
   | Twelve cards in one frame with a camera zoom of 1.5 to 2.5 times | Letters garbled in 3 of 3 clips |
   | A real shop photo fitted as the starting picture, then a pinned push-in | Words exact |
+  - Labels added to a shop graphic (callouts, captions, arrows with words) are not printed product words, and filming can't hold them (Julian, Dec 21 2026, #2001). A live ad filmed a square graphic with 4 small callouts in a pinned push-in: the outer labels left the frame, and the Producer then hid the whole clip under the original graphic on the words page, so the scene played as a still for 3.5 seconds. What worked: the labels erased from the starting picture, then a pinned push-in with a light sweep. The Producer is told this in the hard limits above, and a fitted starting picture that keeps a shop photo's added words says so in the fit answer (`backend/jobs/frame_words.py:FILMED_WORDS`).
+  - Backstop: when the words page covers a filmed scene's whole frame for its whole time with something that does not move, `write_words_page`'s answer and the join's findings say the scene will play as a still from X to Y seconds and name the ways out (`backend/jobs/still_cover.py`, measured on the drawn frames: at least 95% of a frame opaque in at least 90% of the cut's measured frames, and no more than 5% of the cover's detail away from words changing; flat bars around a picture are left out, so a slow zoom counts as moving). Nothing is refused; the owner's own ask for a still is the Producer's call.
 - **Status:** Hard limits corrected (#1436). The `product_words` and `product_words_shot` boxes come with #1437 and #1438. The picture check still asks whether a photo shows the product open.
 
 ## 10. Clip length is fixed, it fills spare time, and it stretches her speech over it
@@ -342,6 +345,13 @@ limits.
 The check's verdict and its own words reach the Producer for a pasted starting picture,
 edit or end picture. A product flag on a pasted starting picture also brings the usual
 guidance for drawing the product next (#1879).
+
+## 28. It draws a glint on a gemstone as a star burst
+
+- **What H3 does:** A glint, sparkle or flash asked for on a gemstone comes out as a white star burst that covers the stone. Light that passes softly over the stone keeps it in view. Moving light on smooth gold, glass, copper or pearl, and on the background, looks fine.
+- **How we get around it:** The `actions` box of the `film` form tells the Producer this fact with its reason, and that the shop owner's words decide when they ask for a sparkle (`agents/one_agent_filming.py:FILM_ACTIONS_HELP`). The product-shot playbook keeps its moving-light tips word for word. No check, no refusal, no code that edits a film request.
+- **Proof:** Julian, Dec 21 2026, on a live ring ad: "at 9 seconds of this ad, there was a very shiny light. it is not good and so artifical". The request said the sun "glints on the gold branches then the marquise facets"; a second clip of the same ring ("a natural glint crosses the marquise") had the same star burst. Refilmed with only the light words changed ("a soft band of morning sun drifts slowly across the resting hand, passes over the ring and moves on"), Julian: "the new clip looks right." 12 of 231 film requests in 31 live chats since Dec 18 used a flash word.
+- **Status:** Told in the film form; no check, no refusal; filming-off proof on 2 jewelry chats pending.
 
 ## How to fix a failed clip (Julian, R11)
 

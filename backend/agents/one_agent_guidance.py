@@ -1,7 +1,7 @@
 """The Producer's guidance for the tools it can call."""
 
 from .first_reply import QUESTION_RULES
-from .plan_words import WHERE_WORDS_SIT
+from .plan_words import ON_SCREEN_WORDS, WHERE_WORDS_SIT
 from .producer_words import WORDS_PAGE_RULES
 
 # The card's boxes already ask for only what's missing, a pick and exact option names: the
@@ -72,7 +72,8 @@ TOOLS = {
         "owner asks for. It never stands in for words printed on the product, which are "
         "drawn into the starting picture. "
         + WHERE_WORDS_SIT
-        + "Keep the words for editing if the clips are still being made."
+        + "Keep the words for editing if the clips are still being made.\n\n"
+        + ON_SCREEN_WORDS
     ),
     "write_plan": (
         "Imagine each shot from the approved idea. Check the existing library for the shot "
@@ -85,7 +86,7 @@ TOOLS = {
         "opening shot. Reuse saved pictures or scenes when they serve the idea.\n\n"
         "For a shorter or longer ad, give the new target and whole plan. When the owner asked "
         "for it, tell them the new plan in a few lines and carry on: make only what is still "
-        "needed, then join."
+        "needed, then join.\n\n" + ON_SCREEN_WORDS
     ),
     "edit_scene": AFTER_EDIT,
     "add_scene": AFTER_EDIT,

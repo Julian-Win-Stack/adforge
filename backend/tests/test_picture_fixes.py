@@ -233,5 +233,6 @@ def test_filing_only_tells_picture_facts_for_a_typed_ask_with_a_picture(
             assert "The front of the mug." in answer.text
         else:
             assert answer.text.endswith(
-                "This message gives one run. Keep the earlier clip if the new takes fall short."
+                "This message gives one run if the scene is drawn or filmed again. Keep the "
+                "earlier clip if the new takes fall short."
             )
