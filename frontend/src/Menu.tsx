@@ -45,11 +45,14 @@ export function Menu({
   anchor,
   label,
   choices,
+  align = "right",
   onClose,
 }: {
   anchor: HTMLElement;
   label: string;
   choices: MenuChoice[];
+  /** Which of the button's edges the menu lines up with. */
+  align?: "left" | "right";
   onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -70,9 +73,10 @@ export function Menu({
     const width = menu.current?.offsetWidth ?? 0;
     const below = at.bottom + 4;
     const top = below + height > window.innerHeight - 8 ? Math.max(8, at.top - height - 4) : below;
-    const left = Math.max(8, Math.min(at.right - width, window.innerWidth - width - 8));
+    const start = align === "left" ? at.left : at.right - width;
+    const left = Math.max(8, Math.min(start, window.innerWidth - width - 8));
     setPlace({ top, left });
-  }, [anchor, inside, entries]);
+  }, [anchor, align, inside, entries]);
 
   // Once it shows, since a hidden menu can't take focus. In a submenu, its first choice
   // after Back; back in the main list, the submenu's own entry.
@@ -118,6 +122,8 @@ export function Menu({
   function keys(event: React.KeyboardEvent) {
     if (event.key === "Escape") {
       event.preventDefault();
+      // The dialog the menu was opened in stays open.
+      event.stopPropagation();
       onClose();
       anchor.focus();
       return;

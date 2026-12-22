@@ -9,4 +9,7 @@ urlpatterns = [
     path("shop-links/<str:token>/open/", api.OpenShopLink.as_view()),
     path("shop-links/<str:token>/product/", api.ShopLinkProduct.as_view()),
     path("shop-links/<str:token>/start/", api.StartFromShopLink.as_view()),
+    path("outreach/writing/", api.Writing.as_view()),
+    path("outreach/automatic-reply/", api.AutomaticReply.as_view()),
+    path("outreach/messages/<int:message_id>/pile/", api.MessagePile.as_view()),
 ]

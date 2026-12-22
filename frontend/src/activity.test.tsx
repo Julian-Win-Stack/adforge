@@ -402,6 +402,8 @@ test("a shop with its own link shows by name with Open thread, also before it ha
     url: "https://mail.example/thread-1",
     wrote_to: "hello@copperline.example",
     from: "Instantly",
+    reply: { id: 31, pile: "other" as const },
+    never_write: false,
   };
   const people = [
     { ...SHOP, shop: { name: "Copperline", switched_off: false, thread } },

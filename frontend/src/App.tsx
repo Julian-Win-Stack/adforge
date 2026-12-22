@@ -14,6 +14,7 @@ import { PricingWindow, UsageMeter } from "./UsageMeter";
 import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
+import { ShopWritingDialog, writingInPath } from "./ShopWriting";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
   listFolders,
@@ -139,6 +140,7 @@ function AccountApp() {
   const [offerLink] = useState(offerInPath);
   const [activityLink] = useState(activityInPath);
   const [connectionsLink] = useState(connectionsInPath);
+  const [writingLink] = useState(writingInPath);
   const [devNotesLink] = useState(devNotesInPath);
   // A dev note's Go to chat link: `/chats/<id>?ad=N&version=V&scene=S` (spec #1974).
   const [spotLink] = useState(() => {
@@ -189,6 +191,7 @@ function AccountApp() {
         offerInPath() ||
         activityInPath() !== null ||
         connectionsInPath() ||
+        writingInPath() ||
         devNotesInPath() !== null ||
         backFromCardPage() !== null)
     ) {
@@ -267,6 +270,7 @@ function AccountApp() {
             offerLink={offerLink}
             activityLink={activityLink}
             connectionsLink={connectionsLink}
+            writingLink={writingLink}
             devNotesLink={devNotesLink}
             spotLink={spotLink}
             backFromCard={backFromCard}
@@ -289,6 +293,7 @@ function Workspace({
   offerLink = false,
   activityLink = null,
   connectionsLink = false,
+  writingLink = false,
   devNotesLink = null,
   spotLink = null,
   backFromCard = null,
@@ -308,6 +313,8 @@ function Workspace({
   activityLink?: ActivityLink | null;
   /** The page was opened at `/connections`: staff see Connections at once. */
   connectionsLink?: boolean;
+  /** The page was opened at `/writing`: staff see "How I write to shops" at once. */
+  writingLink?: boolean;
   /** The page was opened at `/dev-notes` or `/dev-notes/<id>`: staff see it at once. */
   devNotesLink?: { note: number | null } | null;
   /** The page was opened at a chat's spot from a dev note: staff see that spot. */
@@ -327,6 +334,7 @@ function Workspace({
   const [seeingPeople, setSeeingPeople] = useState(() => peopleLink && account.is_staff);
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
   const [seeingConnections, setSeeingConnections] = useState(account.is_staff && connectionsLink);
+  const [seeingWriting, setSeeingWriting] = useState(account.is_staff && writingLink);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
   );
@@ -549,6 +557,7 @@ function Workspace({
         />
       )}
       {seeingConnections && <ConnectionsDialog onClose={() => setSeeingConnections(false)} />}
+      {seeingWriting && <ShopWritingDialog onClose={() => setSeeingWriting(false)} />}
       {seeingDevNotes &&
         (seeingDevNotes.note === null ? (
           <DevNotesList
@@ -581,6 +590,7 @@ function Workspace({
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
         onActivity={account.is_staff ? () => setSeeingActivity({ person: null }) : undefined}
         onConnections={account.is_staff ? () => setSeeingConnections(true) : undefined}
+        onWriting={account.is_staff ? () => setSeeingWriting(true) : undefined}
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
         onDevNotes={
           account.is_staff ? () => setSeeingDevNotes({ note: null, fromList: false }) : undefined

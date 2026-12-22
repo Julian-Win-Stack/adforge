@@ -19,7 +19,7 @@ from werkzeug import Request, Response
 
 from jobs.job_locks import try_one_at_a_time
 from outreach import instantly, mailboxes, tasks
-from outreach.errors import NotSent
+from outreach.errors import MailboxDown, NotSent
 from outreach.models import EmailToRetry, OutreachMessage, OutreachThread
 from outreach.shop_names import shop_domain, shop_name
 from tests.conftest import signed_in_client
@@ -132,6 +132,12 @@ def fake(settings: SettingsWrapper, httpserver: HTTPServer) -> FakeInstantly:
     settings.INSTANTLY_URL = httpserver.url_for("").rstrip("/")
     settings.INSTANTLY_API_KEY = KEY
     return fake
+
+
+@pytest.fixture(autouse=True)
+def not_sorted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sorting what comes in is another test's (test_automatic_reply.py)."""
+    monkeypatch.setattr(tasks.sort_and_answer, "apply_async", lambda *args, **options: None)
 
 
 def told(secret: str, email_id: str = REPLY_ID) -> int:
@@ -293,6 +299,21 @@ def test_julians_own_email_opens_no_thread_and_is_kept_once_the_shop_answers(
 
 
 @pytest.mark.django_db
+def test_a_thread_read_again_has_all_its_emails_or_says_so(fake: FakeInstantly) -> None:
+    tasks.check_mailboxes()
+    thread = OutreachThread.objects.get()
+    fake.emails[1]["ai_interest_value"] = -1
+    fake.emails += [an_email("by-hand", 3, 7), an_email("later", 4, 8)]
+    mailboxes.refresh(thread)
+    kept = list(thread.messages.values_list("external_id", "interest"))
+    assert kept == [("first", None), (REPLY_ID, -1), ("by-hand", None)]
+
+    fake.emails.append(an_email("second", 2, 9))
+    fake.broken = {"second"}
+    with pytest.raises(MailboxDown):
+        mailboxes.refresh(thread)
+
+
 def test_a_scheduled_email_is_kept_once_it_is_sent(fake: FakeInstantly) -> None:
     fake.emails.append(an_email("planned", 4, 6))
     fake.emails.append(an_email("later", 2, 30))

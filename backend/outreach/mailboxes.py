@@ -1,5 +1,6 @@
 """The one way in to a mailbox, whichever kind it is: read what is new, and send a reply in a
-thread. Each kind has a module with `check(mailbox)` and `reply(thread, text)`."""
+thread. Each kind has a module with `check(mailbox)`,
+`refresh(thread)` and `reply(thread, text)`."""
 
 from typing import Protocol
 
@@ -9,6 +10,8 @@ from .models import Mailbox, OutreachMessage, OutreachThread
 
 class _Mail(Protocol):
     def check(self, mailbox: Mailbox) -> None: ...
+
+    def refresh(self, thread: OutreachThread) -> None: ...
 
     def reply(self, thread: OutreachThread, text: str) -> OutreachMessage: ...
 
@@ -24,6 +27,11 @@ def instantly_mailbox() -> Mailbox:
 def check(mailbox: Mailbox) -> None:
     """Take in the outreach emails that are new since the last check."""
     _MAIL[mailbox.kind].check(mailbox)
+
+
+def refresh(thread: OutreachThread) -> None:
+    """Take in what this one thread holds that we don't have yet. Raises errors.MailboxDown."""
+    _MAIL[thread.mailbox.kind].refresh(thread)
 
 
 def reply(thread: OutreachThread, text: str) -> OutreachMessage:
