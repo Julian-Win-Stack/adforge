@@ -912,15 +912,16 @@ def test_only_the_purposes_named_slow_get_their_own_time_to_answer(
     assert ModelCall.objects.get().outcome == "succeeded"
 
 
-def test_a_stalled_quick_purpose_is_asked_again_and_its_last_try_gets_the_usual_time(
+def test_a_stalled_quick_purpose_is_asked_again_once_then_given_the_usual_time(
     httpserver: HTTPServer,
     openai_server: Callable[..., None],
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Such as a photo label: a stalled ask is given up on early and asked again, and a truly
-    # slow answer still lands on the last try.
-    settings.RETRY_DELAYS_SECONDS = [0]
+    # Such as a photo label: a stalled first ask is given up on early and asked again, and a
+    # service slow every time costs that one try only.
+    assert catalog.ASKED_AGAIN_AFTER_SECONDS["label_photo"] == 20
+    settings.RETRY_DELAYS_SECONDS = [0, 0, 0]
     monkeypatch.setattr(catalog, "ASKED_AGAIN_AFTER_SECONDS", {"check_page": SLOW_ANSWER_SECONDS})
     _answers_after(httpserver, STALLED_SECONDS)
     _answers_after(httpserver, STALLED_SECONDS)

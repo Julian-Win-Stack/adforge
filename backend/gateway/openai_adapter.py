@@ -28,7 +28,7 @@ from openai.types.responses import (
 )
 from pydantic import BaseModel
 
-from adforge.retry import OutsideServiceDown, more_tries_left, retry_after
+from adforge.retry import OutsideServiceDown, first_of_several_tries, retry_after
 
 from . import catalog
 from .types import (
@@ -87,10 +87,11 @@ def _decode_tool_float(number: str) -> float | str:
 
 def _seconds_to_answer(purpose: str) -> float:
     """How long `purpose` may take to answer this try: a slow purpose's own time, a quick
-    one's when it is tried again after (catalog.ASKED_AGAIN_AFTER_SECONDS), or the usual."""
+    one's on a first try that is tried again after (catalog.ASKED_AGAIN_AFTER_SECONDS), or
+    the usual."""
     if purpose in catalog.SLOW_ANSWER_SECONDS:
         return catalog.SLOW_ANSWER_SECONDS[purpose]
-    if purpose in catalog.ASKED_AGAIN_AFTER_SECONDS and more_tries_left():
+    if purpose in catalog.ASKED_AGAIN_AFTER_SECONDS and first_of_several_tries():
         return catalog.ASKED_AGAIN_AFTER_SECONDS[purpose]
     return catalog.ANSWER_SECONDS
 

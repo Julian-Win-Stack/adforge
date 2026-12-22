@@ -23,15 +23,16 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
-# Whether the attempt running now is followed by another should the service be down: true
-# within with_retries for every try but its last.
-_more_tries_left: ContextVar[bool] = ContextVar("more_tries_left", default=False)
+# Whether the attempt running now is with_retries' first, with another after it should the
+# service be down.
+_first_of_several: ContextVar[bool] = ContextVar("first_of_several", default=False)
 
 
-def more_tries_left() -> bool:
-    """Whether a try that fails as OutsideServiceDown now is tried again: a caller can then
-    give up sooner on a stalled service, knowing it is asked again."""
-    return _more_tries_left.get()
+def first_of_several_tries() -> bool:
+    """Whether the try running now is the first, and is tried again if it fails as
+    OutsideServiceDown: a caller can give up sooner on one stalled ask, knowing it is asked
+    again, while a service that is slow every time still gets its full time after."""
+    return _first_of_several.get()
 
 
 def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None = None) -> T:
@@ -43,8 +44,8 @@ def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None 
     straight up."""
     if delays is None:
         delays = settings.RETRY_DELAYS_SECONDS
-    for delay in delays:
-        more = _more_tries_left.set(True)
+    for tried, delay in enumerate(delays):
+        first = _first_of_several.set(tried == 0)
         try:
             return attempt()
         except OutsideServiceDown as down:
@@ -53,8 +54,12 @@ def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None 
             else:
                 _sleep(delay * (1 + random.uniform(0, settings.RETRY_JITTER_SHARE)))
         finally:
-            _more_tries_left.reset(more)
-    return attempt()
+            _first_of_several.reset(first)
+    last = _first_of_several.set(False)
+    try:
+        return attempt()
+    finally:
+        _first_of_several.reset(last)
 
 
 def retry_after(headers: Mapping[str, str]) -> float | None:

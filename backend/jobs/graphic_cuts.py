@@ -142,10 +142,17 @@ def cut_graphics(job: Job, *, product_text: str | None) -> list[LibraryEntry]:
         if not graphics or room <= 0:
             return []
 
-        # Every graphic is asked about at once; its failures are told after, in graphic order.
-        with page_photo_answers(partial(_cuts_of, job), graphics) as answers:
+        # Every graphic is asked about at once, then cut a few at a time, as decoding a large
+        # picture holds it whole in memory; its failures are told after, in graphic order.
+        with page_photo_answers(partial(_asked, job), graphics) as answers:
+            asked = list(answers)
+        with page_photo_answers(
+            lambda each: _cuts_of(*each),
+            list(zip(graphics, asked, strict=True)),
+            at_once=PICTURE_WORK_CONCURRENCY,
+        ) as cut_up:
             results = {
-                graphic.number: result for graphic, result in zip(graphics, answers, strict=True)
+                graphic.number: result for graphic, result in zip(graphics, cut_up, strict=True)
             }
         for graphic in graphics:
             for why in results[graphic.number].failures:
@@ -207,9 +214,10 @@ def _a_copy(cut: Cut, looks: list[photos.PhotoLook]) -> bool:
 
 
 def _kept_if_all_labelled(cuts: list[Cut], looks: list[photos.PhotoLook], room: int) -> list[Cut]:
-    """The cuts the deciding loop in cut_graphics keeps when every label succeeds. A label
-    that fails there only frees room and drops no copy, so every cut kept here that labels
-    is kept there too."""
+    """The cuts the deciding loop in cut_graphics should keep when every label succeeds, by
+    the loop's own rules. A label that fails there frees room and drops no copy, so a cut
+    kept here and labelled is nearly always kept there; at worst one label asked ahead goes
+    unused."""
     seen = list(looks)
     kept: list[Cut] = []
     for cut in cuts:
@@ -225,22 +233,45 @@ def _ready(job: Job, cuts: list[Cut], product_text: str | None) -> dict[str, _Re
     """Save, label and measure `cuts` at once, ahead of the deciding loop, by their files'
     names. Nothing is told here: a failure is asked again, and told, by the loop."""
 
-    def ready(cut: Cut) -> _Ready:
+    def labelled(cut: Cut) -> PictureLabel | None:
         file = _saved(job, cut)
         try:
-            label = _labelling_call(job, file, _name(job, cut), THE_PRODUCT, product_text)
+            return _labelling_call(job, file, _name(job, cut), THE_PRODUCT, product_text)
         except tuple(WHY_IT_FAILED):
-            return _Ready(None, None)
-        return _Ready(label, photo_quality.quiet_pixel_note(cut.content))
+            return None
 
-    with page_photo_answers(ready, cuts) as answers:
-        return {_name(job, cut): answer for cut, answer in zip(cuts, answers, strict=True)}
+    with page_photo_answers(labelled, cuts) as answers:
+        labels = list(answers)
+    # Measured a few at a time, as each holds its picture whole in memory.
+    with page_photo_answers(
+        photo_quality.quiet_pixel_note,
+        [cut.content for cut in cuts],
+        at_once=PICTURE_WORK_CONCURRENCY,
+    ) as measured:
+        notes = list(measured)
+    return {
+        _name(job, cut): _Ready(label, None if label is None else note)
+        for cut, label, note in zip(cuts, labels, notes, strict=True)
+    }
 
 
-def _cuts_of(job: Job, graphic: LibraryEntry) -> GraphicResult:
+_FAILURES = tuple(WHY_IT_FAILED) + (OSError, Image.DecompressionBombError)
+
+
+def _asked(job: Job, graphic: LibraryEntry) -> Answer | None | Exception:
+    """The graphic's vision answer, or the error that stopped it, for _cuts_of to tell."""
+    try:
+        return _answer(job, graphic)
+    except _FAILURES as error:
+        return error
+
+
+def _cuts_of(graphic: LibraryEntry, asked: Answer | None | Exception) -> GraphicResult:
     result = GraphicResult()
     try:
-        answer = _answer(job, graphic)
+        if isinstance(asked, Exception):
+            raise asked
+        answer = asked
         if answer is None:
             result.note = "The vision call failed"
             return result
@@ -249,7 +280,7 @@ def _cuts_of(job: Job, graphic: LibraryEntry) -> GraphicResult:
             return result
         with Image.open(io.BytesIO(file_store.read(graphic.file))) as opened:
             picture = ImageOps.exif_transpose(opened)
-    except tuple(WHY_IT_FAILED) + (OSError, Image.DecompressionBombError) as error:
+    except _FAILURES as error:
         why = next(
             (text for kind, text in WHY_IT_FAILED.items() if isinstance(error, kind)),
             "the photo couldn't be read",

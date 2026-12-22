@@ -1,7 +1,6 @@
 """Collect the real photos inside a shop's page graphics."""
 
 import io
-from collections import Counter
 from typing import Any
 
 import pytest
@@ -13,9 +12,10 @@ from adforge.retry import OutsideServiceDown
 from agents.one_agent_pictures import UseShopPhoto
 from gateway.fake import FakeModel
 from gateway.types import ModelRequest
+from jobs import graphic_cuts
 from jobs.as_the_product import has_face
 from jobs.library import library_of
-from jobs.library_items import add_kept_photos, came_from, is_original_shop_photo
+from jobs.library_items import add_kept_photos, came_from, is_original_shop_photo, label_photo
 from jobs.models import Job, Product, ProductPhoto, Scene
 from jobs.notices import warnings_for_ad
 
@@ -207,7 +207,7 @@ def test_a_partial_add_reuses_the_answer_and_retries_only_the_missing_cut(
 
 
 def test_labels_asked_ahead_keep_the_library_the_one_at_a_time_loop_made(
-    job: Job, fake_model: FakeModel
+    job: Job, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The largest cut's label fails, so it neither uses up room nor drops its smaller copy
     # from another graphic. A label asked ahead of the loop is used as it is; the failed one
@@ -223,6 +223,13 @@ def test_labels_asked_ahead_keep_the_library_the_one_at_a_time_loop_made(
         return LABELLED
 
     fake_model.answer_unscripted("label_photo", label)
+    asked_in_the_loop: list[str] = []
+
+    def label_in_the_loop(job: Job, key: str, *args: Any, **kwargs: Any) -> Any:
+        asked_in_the_loop.append(key)
+        return label_photo(job, key, *args, **kwargs)
+
+    monkeypatch.setattr(graphic_cuts, "label_photo", label_in_the_loop)
 
     added = add_kept_photos(job)
 
@@ -241,9 +248,9 @@ def test_labels_asked_ahead_keep_the_library_the_one_at_a_time_loop_made(
         "Page picture 3 gave 1 kept as library pictures 4 and 0 dropped.",
     ]
     assert sum(notice["kind"] == "photo_not_labelled" for notice in warnings_for_ad(job)) == 1
-    cut_labels = Counter(
-        h["photo"] for h in handoffs("label_photo") if "graphic-cuts" in h["photo"]
-    )
-    # Each label asked ahead is used as it is, never asked again.
-    assert cut_labels[f"jobs/{job.pk}/graphic-cuts/2-0-0-600-750.png"] == 1
-    assert cut_labels[f"jobs/{job.pk}/graphic-cuts/3-0-0-700-700.png"] == 1
+    # The loop asks again only the label that failed ahead, and the copy that failure let in;
+    # picture 3's cut uses its label asked ahead.
+    assert asked_in_the_loop == [
+        f"jobs/{job.pk}/graphic-cuts/1-0-0-800-1000.png",
+        f"jobs/{job.pk}/graphic-cuts/2-0-0-600-750.png",
+    ]

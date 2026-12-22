@@ -227,8 +227,8 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
 
 # Purposes asked again sooner than ANSWER_SECONDS when no answer has come, in seconds: an
 # ordinary photo label answers in 3 to 12 s (340 calls), while a stalled one held the page read
-# for the whole 120 s before its retry answered in 4. Only a try with another after it is cut
-# short (adforge.retry.more_tries_left), so a label that is truly slow still lands on the last.
+# for the whole 120 s before its retry answered in 4. Only the first of several tries is cut
+# short (adforge.retry.first_of_several_tries), so a service slow every time costs one try.
 ASKED_AGAIN_AFTER_SECONDS: dict[str, float] = {
     "label_photo": 20,
 }
