@@ -469,7 +469,7 @@ def _redraw(needed: _RedrawNeeded) -> None:
     }
     updated = page.copy()
     updated["redrawn"] = redrawn
-    _note_first_layout(page, updated)
+    _note_untold_measures(page, updated)
     _save_render(job, page, updated)
 
 
@@ -494,15 +494,30 @@ def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
             Message.Level.PROBLEM,
         )
     updated = page.copy()
-    _note_first_layout(page, updated)
+    _note_untold_measures(page, updated)
+    record = review.record() if review is not None else _kept_review(saved.get("review"))
     if saved is page:
-        updated["review"] = review.record() if review is not None else None
+        updated["review"] = record
     else:
-        updated["redrawn"] = {**saved, "review": review.record() if review is not None else None}
+        updated["redrawn"] = {**saved, "review": record}
     _save_render(job, page, updated)
 
 
-def _note_first_layout(page: Page, updated: Page) -> None:
+def _kept_review(
+    earlier: words_page.ReviewRecord | None,
+) -> words_page.ReviewRecord | None:
+    """When a saved page cannot be inspected again, its earlier findings stand, with the
+    measures it predates left empty so the join goes on."""
+    if earlier is None:
+        return None
+    kept = earlier.copy()
+    kept.setdefault("card_findings", ())
+    for findings in _LATER_MEASURES.values():
+        kept.setdefault(findings, ())
+    return kept
+
+
+def _note_untold_measures(page: Page, updated: Page) -> None:
     """A page whose words-step answer had no layout or still findings gets them at its next
     join."""
     written = page.get("review")

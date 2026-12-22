@@ -2,13 +2,15 @@
 
 from collections.abc import Sequence
 from io import BytesIO
+from typing import cast
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from jobs import ad_words, assembly
-from jobs.still_cover import SAMPLE_EVERY, CoverWatch
-from jobs.words_page import inspect_words_page
+from jobs.ad_words import Page
+from jobs.still_cover import SAMPLE_EVERY, STILL_SCENE, CoverWatch
+from jobs.words_page import ReviewRecord, inspect_words_page
 
 SCENE_1 = (1, 0.0, 2.0)
 SCENE_2 = (2, 2.0, 3.6)
@@ -41,19 +43,38 @@ def _watched(frames: list[bytes], *, words: Sequence[Sequence[float]] = ()) -> t
 
 
 def test_a_scene_covered_by_a_picture_that_does_not_move_is_a_still_with_its_seconds() -> None:
-    still = _frame()
-    (finding,) = _watched([still] * 10)
-    assert finding.startswith("Scene 1 will play as a still picture from 0 to 2 seconds")
-    assert "Make it move before joining" in finding
-    assert "film it again, or keep only its clean seconds" in finding
-    assert "fix its starting picture" in finding
-    assert "owner's own words asked for a still" in finding
+    assert _watched([_frame()] * 10) == (STILL_SCENE.format(scene=1, start=0.0, end=2.0),)
 
 
 def test_words_arriving_over_a_still_cover_do_not_make_it_move() -> None:
     frames = [_frame()] * 3 + [_frame(words=True)] * 7
-    (finding,) = _watched(frames, words=[[100, 1500, 980, 1640]])
-    assert finding.startswith("Scene 1 ")
+    assert _watched(frames, words=[[100, 1500, 980, 1640]]) == (
+        STILL_SCENE.format(scene=1, start=0.0, end=2.0),
+    )
+
+
+def _soft_photo_zoomed(scale: float) -> bytes:
+    """A soft product photo, square on black, zoomed `scale` times about its middle."""
+    photo = Image.new("RGB", (1080, 1080), (226, 226, 228))
+    draw = ImageDraw.Draw(photo)
+    draw.rounded_rectangle((300, 200, 780, 900), 60, fill=(40, 42, 48))
+    draw.rectangle((420, 300, 660, 360), fill=(200, 60, 40))
+    for top in range(400, 860, 30):
+        draw.line((330, top, 750, top), fill=(55, 57, 63), width=2)
+    photo = photo.filter(ImageFilter.GaussianBlur(1.5))
+    size = round(1080 * scale)
+    offset = (size - 1080) // 2
+    zoomed = photo.resize((size, size), Image.Resampling.BICUBIC)
+    frame = Image.new("RGBA", (1080, 1920), (0, 0, 0, 255))
+    frame.paste(zoomed.crop((offset, offset, offset + 1080, offset + 1080)), (0, 420))
+    with BytesIO() as stream:
+        frame.save(stream, format="PNG")
+        return stream.getvalue()
+
+
+def test_a_slow_zoom_on_a_soft_photo_over_black_bars_is_moving() -> None:
+    # Over 2 seconds to 1.01 times: the bars never change, the photo's detail does.
+    assert _watched([_soft_photo_zoomed(1 + 0.001 * index) for index in range(10)]) == ()
 
 
 @pytest.mark.parametrize(
@@ -76,6 +97,22 @@ def test_only_filmed_cuts_are_watched() -> None:
     watch = CoverWatch([SCENE_1])
     assert not watch.wants(SAMPLE_EVERY * 11, SAMPLE_EVERY * 11 / 25)
     assert not watch.wants(1, 1 / 25)
+
+
+def test_a_page_measured_for_layout_but_not_for_stills_is_told_only_its_still_findings() -> None:
+    review = {"card_findings": [], "layout_findings": ["Scene 1 is off middle."]}
+    page = cast(Page, {"review": review, "layout_told": True})
+    updated = page.copy()
+    ad_words._note_untold_measures(page, updated)
+    assert updated == {**page, "still_told": False}
+
+
+def test_a_page_that_cannot_be_inspected_again_keeps_its_earlier_findings() -> None:
+    earlier = cast(ReviewRecord, {"card_findings": ["The ground is pure white."]})
+    kept = ad_words._kept_review(earlier)
+    assert kept is not None
+    assert kept["card_findings"] == ["The ground is pure white."]
+    assert kept["layout_findings"] == kept["still_findings"] == ()
 
 
 def test_still_findings_are_told_with_the_other_words_page_findings() -> None:
@@ -117,29 +154,30 @@ def _photo() -> bytes:
         return stream.getvalue()
 
 
+CARD_COVER = (
+    '<div data-start="end-card:start" data-end="end-card:end" '
+    'style="position:absolute;inset:0;background:#fff"><img src="picture-1.png" '
+    'style="position:absolute;left:240px;top:660px;width:600px;height:600px"></div>'
+)
+
+
 @pytest.mark.real_words_page
 @pytest.mark.parametrize(
-    ("inside", "clip", "still"),
+    ("html", "clip", "still"),
     [
-        (PICTURE.format(animation=""), 1, True),
-        (PICTURE.format(animation=";animation:zoom 1s linear both"), 1, False),
-        (PICTURE.format(animation=""), None, False),
-        ("", None, False),
+        (COVER.format(inside=PICTURE.format(animation="")), 1, True),
+        (COVER.format(inside=PICTURE.format(animation=";animation:zoom 1s linear both")), 1, False),
+        (COVER.format(inside=PICTURE.format(animation="")), None, False),
+        (CARD_COVER, 1, False),
     ],
-    ids=["still graphic on black", "graphic zooming", "text-only cut", "words alone"],
+    ids=["still graphic on black", "graphic zooming", "text-only cut", "still end card"],
 )
 def test_the_drawn_page_is_measured_for_a_still_scene(
-    inside: str, clip: int | None, still: bool
+    html: str, clip: int | None, still: bool
 ) -> None:
-    html = (
-        COVER.format(inside=inside)
-        if inside
-        else COVER.format(inside="").replace("background:#000", "background:transparent")
-    )
     cuts = assembly.planned_cuts([(1, clip, 1.0, "")], last_words=[None])
     drawn = inspect_words_page(html, seconds=1.4, cuts=cuts, files={"picture-1.png": _photo()})
     assert drawn.value is not None, drawn.problems
-    findings = drawn.value.record()["still_findings"]
-    assert [finding[:46] for finding in findings] == (
-        ["Scene 1 will play as a still picture from 0 to"] if still else []
+    assert drawn.value.record()["still_findings"] == (
+        (STILL_SCENE.format(scene=1, start=0.0, end=1.0),) if still else ()
     )

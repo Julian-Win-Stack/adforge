@@ -71,8 +71,7 @@ def test_photo_keeps_the_words_the_erase_service_cannot_remove(fake_model: FakeM
 
     expected = frame_words.WORDS_IN_PICTURE.format(number=1, where="bottom")
     assert frame_words.ready(job, item, None) == (file, expected)
-    # Words left in a starting picture: filming can't hold them, and the way out is named.
-    assert "don't survive filming" in expected and "write those words on the words page" in expected
+    assert frame_words.FILMED_WORDS in expected
     assert frame_words.ready(job, item, None) == (file, expected)
     assert frame_words.ready(job, item, (0, 0, 100, 70)) == (file, "")
     saved = library.library_of(job)[0]

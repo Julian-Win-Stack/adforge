@@ -9,21 +9,29 @@ import io
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-# Frames between two measured frames of a filmed cut (5 a second at 25 frames a second).
-SAMPLE_EVERY = 5
+from .assembly import FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH
+
+# Frames between two measured frames of a filmed cut: 5 a second.
+SAMPLE_EVERY = FRAME_RATE // 5
 # A measured frame covers the clip when at least this share of it is opaque.
 COVERED_SHARE = 0.95
 # A scene is covered when at least this share of its measured frames cover it.
 COVERED_FRAMES = 0.9
-# The cover moves when more than this share of it changes from its first covered frame. Where
-# words were drawn is left out, so words animating over a still picture do not count as moving.
+# The cover moves when more than this share of its detail changes from its first covered frame.
+# Where words were drawn is left out, so words animating over a still picture do not count as
+# moving. A soft photo zoomed only 1.005 times over 3.5 seconds changes over half its detail.
 MOVED_SHARE = 0.05
 # The frames are compared this small: words and a moving picture both still show.
-_SMALL = (108, 192)
-# Grey levels a small pixel must change by to count as changed (drawing noise is below it).
-_CHANGED_LEVELS = 12
+_SMALL = (FRAME_WIDTH // 10, FRAME_HEIGHT // 10)
+# Grey levels a small pixel must change by to count as changed. The page draws the same frame
+# the same way every time, so a cover that does not move changes no pixel at all.
+_CHANGED_LEVELS = 4
+# A small pixel is detail when its 3 x 3 neighbourhood spans at least this many grey levels.
+_DETAIL_LEVELS = 16
+# A cover with less detail than this share of the frame is a flat fill: nothing shows it move.
+_LEAST_DETAIL = 0.01
 # Alpha at or above this is opaque (small pixels average the frame's alpha).
 _OPAQUE_ALPHA = 250
 # Small pixels left out around each word box, for its antialiasing, outline and glow.
@@ -78,7 +86,7 @@ def _without_words(boxes: Sequence[Box]) -> Image.Image:
     """The small frame's pixels away from every word box (255) and near one (0)."""
     mask = Image.new("L", _SMALL, 255)
     draw = ImageDraw.Draw(mask)
-    across, down = _SMALL[0] / 1080, _SMALL[1] / 1920
+    across, down = _SMALL[0] / FRAME_WIDTH, _SMALL[1] / FRAME_HEIGHT
     for left, top, right, bottom in boxes:
         draw.rectangle(
             (
@@ -93,14 +101,22 @@ def _without_words(boxes: Sequence[Box]) -> Image.Image:
 
 
 def _changed_share(first: Image.Image, other: Image.Image, mask: Image.Image) -> float:
-    """The share of the pixels the mask keeps that changed between two small frames."""
-    kept = mask.histogram()[255]
-    if not kept:
+    """The share of the first frame's detail (its edges and texture, away from words) that
+    changed in the other frame. Flat ground, such as bars around a picture, never shows a
+    move, so it is left out; a flat fill with no detail counts as not moving."""
+    spread = ImageChops.subtract(
+        first.filter(ImageFilter.MaxFilter(3)), first.filter(ImageFilter.MinFilter(3))
+    )
+    detail = ImageChops.multiply(
+        spread.point(lambda level: 255 if level >= _DETAIL_LEVELS else 0), mask
+    )
+    kept = detail.histogram()[255]
+    if kept < _LEAST_DETAIL * _SMALL[0] * _SMALL[1]:
         return 0.0
     changed = ImageChops.difference(first, other).point(
         lambda level: 255 if level >= _CHANGED_LEVELS else 0
     )
-    return ImageChops.multiply(changed, mask).histogram()[255] / kept
+    return ImageChops.multiply(changed, detail).histogram()[255] / kept
 
 
 @dataclass
