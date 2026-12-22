@@ -9,6 +9,7 @@ import {
   type ActivityList,
   type ActivityPerson,
   type ActivityRow,
+  type ActivityShop,
   type ActivityStep,
   type SharedLinkRow,
 } from "./activityApi";
@@ -161,7 +162,68 @@ function addGaps(
   };
 }
 
-/** The twelve main steps as small chips: a reached one filled with the time it took, an
+/** The way to the email thread with a shop, in Instantly or Gmail. */
+function OpenThread({ shop }: { shop: ActivityShop }) {
+  if (!shop.thread?.url) return null;
+  return (
+    <a
+      className="activity-thread tap-area"
+      href={shop.thread.url}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`Open thread with ${shop.name}`}
+    >
+      Open thread ↗
+    </a>
+  );
+}
+
+/** Where Julian wrote to a shop: "You wrote to hello@shop.com · Instantly". */
+function WroteTo({ shop }: { shop: ActivityShop }) {
+  return (
+    <>
+      {shop.thread && (
+        <span>
+          You wrote to {shop.thread.wrote_to} · {shop.thread.from}
+        </span>
+      )}
+      {shop.switched_off && <span>link switched off</span>}
+    </>
+  );
+}
+
+/** One row of People: the person, or the shop by name when it has its own link. */
+function PersonFacts({ person }: { person: ActivityPerson }) {
+  const shop = person.shop;
+  return (
+    <>
+      <span className="activity-person-line" data-shop={shop ? true : undefined}>
+        {shop && <strong className="activity-shop-name">{shop.name}</strong>}
+        {person.id === null ? (
+          <span className="activity-not-started">not started yet</span>
+        ) : (
+          <span className="activity-email">{person.email}</span>
+        )}
+        {person.on_now && (
+          <span className="activity-on-now">
+            <span className="activity-on-now-dot" aria-hidden="true" />
+            on now
+          </span>
+        )}
+      </span>
+      <span className="activity-person-facts">
+        {shop && <WroteTo shop={shop} />}
+        {person.last_seen_at && (
+          <When at={person.last_seen_at} words={seenAgo(person.last_seen_at)} />
+        )}
+        {person.device && <span>{person.device}</span>}
+      </span>
+      <StepsStrip person={person} />
+    </>
+  );
+}
+
+/** The main steps as small chips: a reached one filled with the time it took, an
  * unreached one grey, one that may have happened before recording began "?". */
 function StepsStrip({ person }: { person: ActivityPerson }) {
   return (
@@ -354,32 +416,12 @@ function PeopleList({
       ) : (
         <ul className="activity-people-list">
           {list.people.map((person) => (
-            <li key={person.id}>
-              <button
-                type="button"
-                className="activity-person"
-                aria-label={person.email}
-                aria-current={person.id === picked || undefined}
-                onClick={() => onPick(person.id)}
-              >
-                <span className="activity-person-line">
-                  <span className="activity-email">{person.email}</span>
-                  {person.on_now && (
-                    <span className="activity-on-now">
-                      <span className="activity-on-now-dot" aria-hidden="true" />
-                      on now
-                    </span>
-                  )}
-                </span>
-                <span className="activity-person-facts">
-                  {person.last_seen_at && (
-                    <When at={person.last_seen_at} words={seenAgo(person.last_seen_at)} />
-                  )}
-                  {person.device && <span>{person.device}</span>}
-                </span>
-                <StepsStrip person={person} />
-              </button>
-            </li>
+            <PersonRow
+              key={person.id ?? `link-${person.link}`}
+              person={person}
+              picked={picked}
+              onPick={onPick}
+            />
           ))}
         </ul>
       )}
@@ -396,6 +438,39 @@ function PeopleList({
         </section>
       )}
     </div>
+  );
+}
+
+/** A press opens the person's timeline; a shop with no account yet has none to open. */
+function PersonRow({
+  person,
+  picked,
+  onPick,
+}: {
+  person: ActivityPerson;
+  picked: number | null;
+  onPick: (id: number) => void;
+}) {
+  const { id, shop } = person;
+  return (
+    <li className="activity-person-item">
+      {id === null ? (
+        <div className="activity-person">
+          <PersonFacts person={person} />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="activity-person"
+          aria-label={shop ? `${shop.name}, ${person.email}` : person.email}
+          aria-current={id === picked || undefined}
+          onClick={() => onPick(id)}
+        >
+          <PersonFacts person={person} />
+        </button>
+      )}
+      {shop && <OpenThread shop={shop} />}
+    </li>
   );
 }
 
@@ -492,11 +567,23 @@ function PersonTimeline({
         </button>
         {person && (
           <>
-            <h3 className="activity-timeline-email">{person.email}</h3>
+            <h3 className="activity-timeline-email">
+              {person.shop ? `${person.shop.name}, ${person.email}` : person.email}
+            </h3>
             <p className="activity-person-facts">
-              Joined <When at={person.joined_at} />
+              {person.joined_at && (
+                <span>
+                  Joined <When at={person.joined_at} />
+                </span>
+              )}
               {person.joined_by && <span> by {person.joined_by}</span>}
             </p>
+            {person.shop && (
+              <p className="activity-person-facts">
+                <WroteTo shop={person.shop} />
+                <OpenThread shop={person.shop} />
+              </p>
+            )}
             <StepsStrip person={person} />
           </>
         )}

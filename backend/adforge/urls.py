@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/", include("jobs.urls")),
     path("api/", include("bench.urls")),
     path("api/", include("activity.urls")),
+    path("api/", include("outreach.urls")),
     # A shared video, open to anyone holding its link (spec #1330).
     path("shared/<str:token>/video.mp4", shared_file),
     *static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT),

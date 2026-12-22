@@ -13,7 +13,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts.api import _account
+from accounts.api import account_body
 from accounts.auth import machine_user
 from accounts.models import Invite, SignUpLink
 from activity import recording
@@ -451,18 +451,18 @@ def test_me_gives_screen_replay_only_to_a_shop_with_a_posthog_key(settings: Sett
     settings.REPLAY_SITE = "https://replays.test"
 
     settings.POSTHOG_KEY = ""
-    assert "replay" not in _account(shop)
+    assert "replay" not in account_body(shop)
 
     settings.POSTHOG_KEY = "phc_test"
-    assert _account(shop)["replay"] == {
+    assert account_body(shop)["replay"] == {
         "key": "phc_test",
         "host": "/relay",
         "ui": "https://replays.test",
         "id": str(shop.pk),
     }
-    assert "replay" not in _account(staff)
+    assert "replay" not in account_body(staff)
     settings.ACTIVITY_RECORDING = False
-    assert "replay" not in _account(shop)
+    assert "replay" not in account_body(shop)
 
 
 # --- People and plays that never started on shared links (spec #1971, ticket #1972) -------

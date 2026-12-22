@@ -119,6 +119,8 @@ const brandMarks = new Set([
   ".prose a:hover",
   ".gate-link", // "Forgot your password?" and the other links on the sign-in card
   ".gate-link:hover",
+  ".activity-thread", // Open thread, the link to a shop's emails on Activity
+  ".activity-thread:hover",
   ".hero-accent",
   ".plan-card-summary-check", // the tick on a folded Ideas card
   '.scene-bar-part[aria-pressed="true"]', // the open scene

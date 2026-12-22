@@ -216,7 +216,9 @@ function DonePage({ token }: { token: string }) {
     );
   return (
     <div className="pay-done" data-area="Pay done">
-      <h1 className="pay-done-title">{done.state === "make_account" ? "Almost there" : "Done"}</h1>
+      <h1 className="pay-done-title">
+        {done.state === "make_account" || done.state === "set_password" ? "Almost there" : "Done"}
+      </h1>
       {done.line && <p className="pay-done-line">{done.line}</p>}
       {done.state === "account" && (
         <a className="gate-button pay-done-open" href="/">
@@ -227,6 +229,12 @@ function DonePage({ token }: { token: string }) {
         <p className="pay-done-line">
           Make your account from the link we emailed to {done.email}, or sign up with this same
           email. Your card is on it.
+        </p>
+      )}
+      {done.state === "set_password" && (
+        <p className="pay-done-line">
+          One more step: open the email we sent to {done.email}, tap the link and choose a password.
+          Your card is then on your account, with the ads you already made.
         </p>
       )}
       {done.state === "make_account" && (

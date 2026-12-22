@@ -37,6 +37,7 @@ from accounts.models import (
 from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
+from outreach.models import Mailbox, ShopLink
 
 from . import staff_looks
 from .models import PostAnswer, Row, SharedAnswer, Visit
@@ -65,6 +66,14 @@ STEPS: Sequence[tuple[str, str]] = (
     ("card_tapped", "Tapped the card button"),
     ("card_saved", "Card saved"),
     ("paid", "Paid"),
+)
+# A shop with its own link (ticket #2016) starts with these instead of signing up: Make my ad
+# makes its account.
+SHOP_LINK_STEPS: Sequence[tuple[str, str]] = (
+    ("link_sent", "Link sent"),
+    ("link_opened", "Link opened"),
+    ("started", "Started"),
+    *(step for step in STEPS if step[0] != "signed_up"),
 )
 # Steps only the new records can show, and the step each could not have been recorded
 # before: with no time and that step earlier than recording, the answer is not known.
@@ -134,12 +143,12 @@ class Person:
     chats: int
     ads_finished: int
     steps: list[Step]
+    shop_link: ShopLink | None = None
 
     @property
     def stopped_at(self) -> str | None:
         """The last step in the list that has a time."""
-        reached = [step.key for step in self.steps if step.at is not None]
-        return reached[-1] if reached else None
+        return _stopped_at(self.steps)
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -156,7 +165,75 @@ class Person:
             "ads_finished": self.ads_finished,
             "steps": [step.as_json() for step in self.steps],
             "stopped_at": self.stopped_at,
+            "shop": _shop_json(self.shop_link) if self.shop_link else None,
         }
+
+
+def _stopped_at(steps: list[Step]) -> str | None:
+    reached = [step.key for step in steps if step.at is not None]
+    return reached[-1] if reached else None
+
+
+def _shop_json(link: ShopLink) -> dict[str, Any]:
+    """The shop a link was made for, and the email thread Julian wrote to it in."""
+    thread = link.thread
+    return {
+        "name": link.shop_name,
+        "switched_off": link.switched_off_at is not None,
+        "thread": (
+            {
+                "url": thread.open_url,
+                "wrote_to": thread.shop_email,
+                "from": (
+                    "Instantly"
+                    if thread.mailbox.kind == Mailbox.Kind.INSTANTLY
+                    else f"Gmail, {thread.mailbox.address}"
+                ),
+            }
+            if thread
+            else None
+        ),
+    }
+
+
+def _shop_links() -> QuerySet[ShopLink]:
+    return ShopLink.objects.select_related("thread__mailbox")
+
+
+def _saw_link(facts: _Facts, link: ShopLink) -> None:
+    facts.saw("link_sent", link.made_at)
+    facts.saw("link_opened", link.opened_at)
+    facts.saw("started", link.started_at)
+
+
+def not_started(began: datetime) -> list[dict[str, Any]]:
+    """The shops with a link and no account yet, as `Person.as_json` gives a person: they have
+    no account id, and were last seen when the link was first opened."""
+    rows = []
+    for link in _shop_links().filter(account=None):
+        facts = _Facts()
+        _saw_link(facts, link)
+        steps = _steps(facts.first, began, SHOP_LINK_STEPS)
+        rows.append(
+            {
+                "id": None,
+                "email": link.email,
+                "joined_at": None,
+                "joined_by": None,
+                "last_seen_at": link.opened_at,
+                "on_now": False,
+                "device": None,
+                "visits": 0,
+                "days": 0,
+                "chats": 0,
+                "ads_finished": 0,
+                "steps": [step.as_json() for step in steps],
+                "stopped_at": _stopped_at(steps),
+                "shop": _shop_json(link),
+                "link": link.pk,
+            }
+        )
+    return rows
 
 
 def shops() -> QuerySet[User]:
@@ -257,12 +334,16 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
             "pk", "sign_up__link__one_use"
         )
     )
+    links = {link.account_id: link for link in _shop_links().filter(account__in=ids)}
 
     began = recorded_from()
     found = []
     for account in listed:
         mine = facts[account.pk]
         mine.saw("signed_up", account.date_joined)
+        own_link = links.get(account.pk)
+        if own_link:
+            _saw_link(mine, own_link)
         mine.saw("came_back", _came_back(mine.first.get("ad_finished"), mine.acts))
         newest = mine.newest_visit
         how = joined_by.get(account.pk)
@@ -270,7 +351,9 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
             Person(
                 user=account,
                 joined_by=(
-                    ("one-person link" if how else "shared link")
+                    "their own link"
+                    if own_link
+                    else ("one-person link" if how else "shared link")
                     if account.pk in joined_by
                     else "invite"
                     if account.username in invited
@@ -283,7 +366,8 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
                 days=len({start.date() for start, _ in mine.seen}),
                 chats=mine.chats,
                 ads_finished=len(mine.finished_ads),
-                steps=_steps(mine.first, began),
+                steps=_steps(mine.first, began, SHOP_LINK_STEPS if own_link else STEPS),
+                shop_link=own_link,
             )
         )
     return found
@@ -306,10 +390,12 @@ def _came_back(finished: datetime | None, acts: list[tuple[datetime, datetime]])
     return None
 
 
-def _steps(first: dict[str, datetime], began: datetime) -> list[Step]:
+def _steps(
+    first: dict[str, datetime], began: datetime, listed: Sequence[tuple[str, str]]
+) -> list[Step]:
     steps = []
     before: datetime | None = None
-    for key, label in STEPS:
+    for key, label in listed:
         when = first.get(key)
         took = None
         if when is not None and before is not None and when >= before:
@@ -371,13 +457,20 @@ def first_ads_shown(owners: Iterable[int]) -> dict[int, tuple[uuid.UUID, datetim
 
 def everyone(*, now: datetime | None = None) -> dict[str, Any]:
     """GET /api/activity/: every shop with its steps, live ones first, then newest seen;
-    and the sign-ups whose email is not confirmed yet."""
-    found = people(now=now)
+    shops that have their own link and no account yet among them, by when they last did
+    something or were sent it; and the sign-ups whose email is not confirmed yet."""
+    began = recorded_from()
+    rows = [person.as_json() for person in people(now=now)] + not_started(began)
     oldest = datetime.min.replace(tzinfo=UTC)
-    found.sort(key=lambda person: (person.on_now, person.last_seen_at or oldest), reverse=True)
+
+    def newest(row: dict[str, Any]) -> tuple[bool, datetime]:
+        sent = next((step["at"] for step in row["steps"] if step["key"] == "link_sent"), None)
+        return row["on_now"], row["last_seen_at"] or sent or oldest
+
+    rows.sort(key=newest, reverse=True)
     return {
-        "recorded_from": recorded_from(),
-        "people": [person.as_json() for person in found],
+        "recorded_from": began,
+        "people": rows,
         "not_confirmed": [
             {"email": email, "at": made}
             for email, made in PendingSignUp.objects.order_by("-made_at").values_list(
@@ -485,8 +578,13 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         "invite": " through an invite",
         "shared link": " through the shared sign-up link",
         "one-person link": " through a one-person sign-up link",
+        "their own link": " by pressing Make my ad on their own link",
     }.get(person.joined_by or "", "")
     lines = [_Line(user.date_joined, "signed_up", "owner", f"Made their account{how}")]
+    if person.shop_link:
+        lines.append(
+            _Line(person.shop_link.made_at, "shop_link_made", "staff", "Their own link was made")
+        )
     for chat in chats.values():
         lines.append(
             _Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk)
@@ -772,7 +870,9 @@ def _recorded_lines(user: User, visits: list[Visit]) -> list[_Line]:
             )
     recorded = list(
         Row.objects.filter(
-            Q(user=user) | Q(kind__in=SHARED_KINDS, session__owner=user)
+            Q(user=user)
+            | Q(kind__in=SHARED_KINDS, session__owner=user)
+            | Q(kind=Row.Kind.LINK_OPENED, shop_link__account=user)
         ).select_related("shared_video__attachment")
     )
     viewers = staff_looks.staff_viewers()
@@ -811,6 +911,9 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             return "Signed in", None
         case Row.Kind.SIGNED_OUT:
             return "Signed out", None
+        case Row.Kind.LINK_OPENED if row.shop_link_id:
+            on = f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
+            return f"Opened their own link{on}", None
         case Row.Kind.CHAT_SHOWN:
             return "Opened the chat", None
         case Row.Kind.CLICK if said.get("control") is False:

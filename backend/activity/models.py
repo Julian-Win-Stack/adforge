@@ -118,6 +118,14 @@ class Row(models.Model):
     invite = models.ForeignKey(
         "accounts.Invite", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    shop_link = models.ForeignKey(
+        "outreach.ShopLink",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The shop's own link that was opened.",
+    )
     viewer = models.CharField(
         max_length=64,
         blank=True,
