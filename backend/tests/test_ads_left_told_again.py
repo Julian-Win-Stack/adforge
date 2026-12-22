@@ -29,7 +29,7 @@ from .test_ad_limit_words import (
     limit_on,  # noqa: F401 (a fixture)
 )
 from .test_card_on_file import _card_on_file, offer_on, stripe  # noqa: F401 (fixtures)
-from .test_plan_card import CARD, OWNER_IDEA, _card_shown
+from .test_plan_card import CARD, OWNER_IDEA, PICK_TAIL, _card_shown
 
 pytestmark = [
     pytest.mark.usefixtures("three_free_ads"),
@@ -107,7 +107,7 @@ def test_after_the_note_an_ad_asked_in_words_starts(
     [taken] = results_of("take_owners_idea")
     direction, _, guidance = taken.partition(plan_card.BEFORE_PLAN)
     assert direction.endswith("from it now.\n\n")
-    assert guidance.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
+    assert guidance.endswith(f"{PICK_TAIL}\n{PEOPLE_BEFORE_PLAN}")
     assert _stop_notices(api, session_id) == []
 
 
