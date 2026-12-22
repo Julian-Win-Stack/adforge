@@ -205,6 +205,11 @@ class ShopLink(models.Model):
     other_email = models.EmailField(
         blank=True, help_text="The other spelling, kept when the shop fixed a mistyped email."
     )
+    email_typed = models.BooleanField(
+        default=False,
+        help_text="The shop typed another email than the one the link was sent to, so nobody has "
+        "shown it is theirs.",
+    )
     product_page = models.URLField(max_length=2000, blank=True)
     product_name = models.CharField(max_length=300, blank=True)
     product_photo = models.URLField(max_length=2000, blank=True)
@@ -230,6 +235,12 @@ class ShopLink(models.Model):
 
     def __str__(self) -> str:
         return self.shop_name
+
+    @property
+    def taken_over(self) -> bool:
+        """The account is a typed email's, and that email's owner has since set a password: only
+        an invite or a reset link mailed there can. It is theirs now, not the link's."""
+        return self.email_typed and self.account is not None and self.account.has_usable_password()
 
 
 class Draft(models.Model):

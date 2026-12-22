@@ -7198,7 +7198,7 @@ button.watch-question-choice:hover:not(:disabled) {
   place-items: center;
   width: 64px;
   height: 64px;
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-6);
   background: var(--surface-2);
   object-fit: cover;
 }

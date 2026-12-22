@@ -13,7 +13,7 @@ opened the link and left.
 Each shop that replies gets one link, `/start/<token>`. The page has its product and email filled
 in and one button. Pressing it makes an account with no password, starts the first session from
 the product's link, and signs the browser in. From then on the link signs any browser that opens
-it into that account. It never expires. Staff can switch it off and back on.
+it into that account. It never expires, but for the one case below. Staff can switch it off and back on.
 
 **The guard: a link only ever opens the account it made.** The email on the page can be changed,
 so without the guard anyone could type a shop's email and get into its account. An email that has
@@ -26,8 +26,12 @@ The account is saved on the link when it is made and can't be set by hand.
 - Reading the page's address signs nobody in. Only the page itself does, with a second call
   carrying the CSRF token, so an email scanner that fetches the link has no effect.
 - A browser signed in as staff stays staff.
-- A typed email is not proven. A card already waiting for an email joins the account only when the
-  email is the one the link was sent to.
+- A typed email is not proven: it may be a stranger's. When that email's owner sets a password (by
+  an invite or a reset link mailed to them), the account is theirs, and the link stops opening it
+  and offers the sign-in page. A link used with the email it was sent to is not affected.
+- Until then a card for a typed email waits: one already waiting stays so, and one added on the pay
+  page joins the account when the password is set, from the email the page asks them to open.
+- The page's address is a secret, so screen replay and recording start only after it is gone.
 - "Forgot your password?" gives the owner of the email a password for the account, should they
   want one.
 

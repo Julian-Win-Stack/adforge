@@ -1,23 +1,26 @@
 """The shop's own link (ticket #2016): one press makes the shop's account and first session, any
 later open lands in the same account, and it never opens an account it did not make."""
 
+import threading
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.test import Client
 from django.utils import timezone
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
-from accounts.models import Card, TermsVersion
+from accounts import founding_offer
+from accounts.models import Card, Invite, PendingSignUp, SignUpLink, TermsVersion
 from activity import timeline
 from activity.models import Row
 from agents import tasks
 from chat.models import Message, Session
-from jobs.product_page_finder import FoundProduct, product_at
+from jobs.product_page_finder import FoundProduct, NotOpened, product_at
 from outreach import shop_links
 from outreach.api import PastedLinkSerializer
 from outreach.models import Mailbox, OutreachThread, ShopLink
@@ -68,6 +71,8 @@ def a_link(**given: Any) -> ShopLink:
 
 
 def post(client: APIClient, link: ShopLink, what: str, **body: Any) -> Any:
+    if what == "start":
+        body = {"product_page": PAGE} | body
     return client.post(f"/api/shop-links/{link.token}/{what}/", body, format="json")
 
 
@@ -182,12 +187,13 @@ def test_staff_are_not_counted_or_signed_out_and_cannot_start_for_the_shop() -> 
     assert not Row.objects.filter(kind=Row.Kind.LINK_OPENED).exists()
 
 
-def test_a_mistyped_email_keeps_both_spellings() -> None:
+@pytest.mark.parametrize("other", ["sara@gmial.com", "sara@gmailcom"])
+def test_a_mistyped_email_keeps_both_spellings(other: str) -> None:
     link = a_link()
-    typed = {"email": "Sara@gmail.com", "other_email": "sara@gmial.com"}
+    typed = {"email": "Sara@gmail.com", "other_email": other}
     assert post(APIClient(), link, "start", **typed).status_code == 200
     link.refresh_from_db()
-    assert (link.email, link.other_email) == ("sara@gmail.com", "sara@gmial.com")
+    assert (link.email, link.other_email) == ("sara@gmail.com", other)
 
 
 @pytest.mark.parametrize(("typed", "joins"), [(EMAIL, True), ("sara@else.example", False)])
@@ -202,6 +208,108 @@ def test_a_waiting_card_joins_only_the_email_the_link_was_sent_to(typed: str, jo
     assert post(APIClient(), a_link(), "start", email=typed).status_code == 200
     card.refresh_from_db()
     assert (card.user is not None) is joins
+
+
+def test_a_link_stops_opening_a_typed_emails_account_once_its_owner_sets_a_password() -> None:
+    link = a_link()
+    shop = APIClient()
+    assert post(shop, link, "start", email="owner@else.example").status_code == 200
+    # Nobody has shown the email is theirs yet, so a card added for it on /pay waits.
+    assert founding_offer.account_with("owner@else.example") is None
+
+    invite = Invite.objects.create(email="owner@else.example")
+    owner = APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": "their-own-91"})
+    assert owner.status_code == 200, owner.content
+
+    visitor = APIClient()
+    assert post(visitor, link, "open").json()["state"] == "sign_in"
+    assert post(visitor, link, "start", email=EMAIL).json()["code"] == "sign_in"
+    assert nobody_signed_in(visitor)
+    assert shop.get("/api/auth/me/").status_code == 401  # Its earlier sign-in ended too.
+    assert founding_offer.account_with("owner@else.example") is not None
+
+
+def test_a_link_used_with_the_email_it_was_sent_to_works_after_a_password() -> None:
+    link = a_link()
+    post(APIClient(), link, "start", email=EMAIL)
+    account = User.objects.get(username=EMAIL)
+    account.set_password("their-own-91")
+    account.save()
+    assert post(APIClient(), link, "open").json()["state"] == "in"
+
+
+@pytest.mark.parametrize(("typed", "ends"), [(EMAIL, True), ("sara@else.example", False)])
+def test_starting_ends_a_sign_up_left_unconfirmed(typed: str, ends: bool) -> None:
+    # A typed email's stays: only its owner can confirm it.
+    PendingSignUp.objects.create(email=typed, password="x", link=SignUpLink.objects.create())
+    assert post(APIClient(), a_link(), "start", email=typed).status_code == 200
+    assert PendingSignUp.objects.exists() is not ends
+
+
+def test_a_product_changed_under_the_page_starts_nothing() -> None:
+    link = a_link()
+    shown = "https://copperline.example/products/copper-cuff"
+    refused = post(APIClient(), link, "start", email=EMAIL, product_page=shown)
+    assert refused.json()["code"] == "product_changed"
+    assert not User.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("second", ["start", "paste"])
+def test_a_press_that_waited_for_another_finds_what_it_made(second: str) -> None:
+    link = a_link()
+    locked, results = threading.Event(), []
+
+    def first() -> None:
+        try:
+            with transaction.atomic():
+                shop_links.start(link.token, email=EMAIL, product_page=PAGE)
+                locked.set()
+                threading.Event().wait(0.5)  # Hold the link until the second waits for it.
+        finally:
+            connection.close()
+
+    def then() -> None:
+        locked.wait(5)
+        try:
+            if second == "start":
+                started = shop_links.start(link.token, email="b@x.example", product_page=PAGE)
+                results.append(started.account.username)
+            else:
+                shop_links.set_product(
+                    link.token, FoundProduct(link=f"{PAGE}-2", name="", photo="")
+                )
+        except shop_links.AlreadyStarted:
+            results.append("already started")
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=first), threading.Thread(target=then)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+
+    assert results == [EMAIL if second == "start" else "already started"]
+    assert (User.objects.count(), Session.objects.count()) == (1, 1)
+    link.refresh_from_db()
+    assert link.product_page == PAGE
+
+
+def test_a_page_with_an_address_too_long_to_keep_is_refused_and_a_nul_is_dropped() -> None:
+    link = a_link()
+    with pytest.raises(NotOpened):
+        shop_links.set_product(link.token, FoundProduct(f"{PAGE}?{'a' * 2000}", "", ""))
+    assert shop_links.set_product(link.token, FoundProduct(PAGE, "Cu\x00ff", "")).product_name == (
+        "Cuff"
+    )
+
+
+@pytest.mark.parametrize("what", ["open", "product", "start"])
+def test_a_call_from_another_site_is_refused(what: str) -> None:
+    visitor = APIClient(enforce_csrf_checks=True)
+    assert post(visitor, a_link(), what, email=EMAIL, page=PAGE).status_code == 403
+    assert nobody_signed_in(visitor)
 
 
 def test_a_refused_first_message_makes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,8 +10,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts import founding_offer
+from accounts.models import PendingSignUp
 from chat.models import Session
-from jobs.product_page_finder import FoundProduct
+from jobs.product_page_finder import FoundProduct, NotOpened
 
 from .models import OutreachThread, ShopLink
 
@@ -29,6 +30,14 @@ class NotOpen(Exception):
 
 class EmailTaken(Exception):
     """The email has an account this link did not make."""
+
+
+class TakenOver(Exception):
+    """The account's email was typed on the page, and its owner has set a password since."""
+
+
+class ProductChanged(Exception):
+    """The link's product is no longer the one the page showed when Make my ad was pressed."""
 
 
 class NoProduct(Exception):
@@ -61,8 +70,12 @@ def address(base: str, link: ShopLink) -> str:
 def opened(token: str, *, lock: bool = False) -> ShopLink:
     """The link with this token, or NotOpen. An account since switched off or made staff is
     not opened by it."""
-    links = ShopLink.objects.select_for_update(of=("self",)) if lock else ShopLink.objects.all()
-    link = links.select_related("account").filter(token=token, switched_off_at=None).first()
+    # The lock takes the link alone. Joined, the account would be the one from before the wait
+    # for the lock, so a second press at the same moment would find none and make another.
+    links = (
+        ShopLink.objects.select_for_update() if lock else ShopLink.objects.select_related("account")
+    )
+    link = links.filter(token=token, switched_off_at=None).first()
     if link is None:
         raise NotOpen
     if link.account is not None and (link.account.is_staff or not link.account.is_active):
@@ -81,15 +94,19 @@ def search_state(link: ShopLink) -> ShopLink.Search:
 
 
 def set_product(token: str, product: FoundProduct) -> ShopLink:
-    """The link with the product the shop pasted, in place of the one it had. Raises NotOpen
-    and AlreadyStarted."""
+    """The link with the product the shop pasted, in place of the one it had. Raises NotOpen,
+    AlreadyStarted, and NotOpened for a page whose address is too long to keep."""
+    if len(product.link) > LINK_LENGTH:
+        raise NotOpened
+    # The database takes no NUL.
+    name, photo = (words.replace("\x00", "") for words in (product.name, product.photo))
     with transaction.atomic():
         link = opened(token, lock=True)
         if link.account is not None:
             raise AlreadyStarted
         link.product_page = product.link
-        link.product_name = product.name[:NAME_LENGTH]
-        link.product_photo = product.photo if len(product.photo) <= LINK_LENGTH else ""
+        link.product_name = name[:NAME_LENGTH]
+        link.product_photo = photo if len(photo) <= LINK_LENGTH else ""
         link.product_search = ShopLink.Search.FOUND
         link.save(update_fields=["product_page", "product_name", "product_photo", "product_search"])
     return link
@@ -101,23 +118,29 @@ class Started:
     session: Session | None
 
 
-def start(token: str, *, email: str, other_email: str = "") -> Started:
+def start(token: str, *, email: str, product_page: str, other_email: str = "") -> Started:
     """Make my ad: the account for `email`, with no password, and its first session, whose
     first message is the product's link. Pressed again, it gives back the account the link
-    made. `other_email` is the other spelling of a mistyped email.
+    made. `product_page` is the product the page showed, and `other_email` the other spelling
+    of a mistyped email.
 
     The link only ever opens the account it made: an email that has any other account is
-    EmailTaken, whoever typed it (ADR 0055). Also raises NotOpen, NoProduct, and
-    chat.api.NotSent when the message was refused, with nothing made."""
+    EmailTaken, whoever typed it, and an account its email's owner took over is TakenOver
+    (ADR 0055). Also raises NotOpen, NoProduct, ProductChanged, and chat.api.NotSent when the
+    message was refused, with nothing made."""
     from chat.api import start_session  # chat.api loads activity, which loads this app.
 
     email = email.lower()
     with transaction.atomic():
         link = opened(token, lock=True)
+        if link.taken_over:
+            raise TakenOver
         if link.account is not None:
             return Started(link.account, newest_session(link.account))
         if not link.product_page:
             raise NoProduct
+        if link.product_page != product_page:
+            raise ProductChanged
         if User.objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).exists():
             raise EmailTaken
         account = User(username=email, email=email)
@@ -127,15 +150,17 @@ def start(token: str, *, email: str, other_email: str = "") -> Started:
                 account.save()
         except IntegrityError:  # Made a moment ago another way.
             raise EmailTaken from None
-        # A card waiting for this email joins the account only when the email is the one the
-        # link was sent to: a typed one is anybody's until its owner proves it.
-        if email == link.email.lower():
+        # What waits for this email joins the account only when the email is the one the link
+        # was sent to: a typed one is anybody's until its owner sets a password.
+        link.email_typed = email != link.email.lower()
+        if not link.email_typed:
             founding_offer.take_waiting_card(account)
+            PendingSignUp.objects.filter(email=email).delete()
         link.account = account
         link.email = email
         link.other_email = other_email
         link.started_at = timezone.now()
-        link.save(update_fields=["account", "email", "other_email", "started_at"])
+        link.save(update_fields=["account", "email", "email_typed", "other_email", "started_at"])
         return Started(account, start_session(account, link.product_page))
 
 

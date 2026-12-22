@@ -29,6 +29,8 @@ from .models import ShopLink
 CANNOT_OPEN = "We couldn't open that page. Check the link and try again."
 ALREADY_STARTED = "Your ad has already started. Reload the page to see it."
 EMAIL_TAKEN = "That email already has an AdForge account."
+TAKEN_OVER = "This account has its own password now. Sign in to open it."
+PRODUCT_CHANGED = "The product changed. Check it's the right one, then press Make my ad again."
 NO_PRODUCT = "Paste the link to your product's page first."
 STAFF = (
     "You're signed in as staff, so this link doesn't sign you in as the shop. "
@@ -91,8 +93,8 @@ class ShopPage(_ShopLinkView):
 
 class OpenShopLink(_ShopLinkView):
     """POST /api/shop-links/<token>/open/: the page was opened in a browser. Recorded, except
-    for staff's own looks; once the shop has started it signs the browser in. A browser signed
-    in as staff stays staff."""
+    for staff's own looks; once the shop has started it signs the browser in, unless the
+    account is its email's owner's by now. A browser signed in as staff stays staff."""
 
     def post(self, request: Request, token: str) -> Response:
         check_csrf(request)
@@ -108,6 +110,8 @@ class OpenShopLink(_ShopLinkView):
             return Response(_page(link))
         if recording.viewer_is_staff(request._request):
             return Response({"state": "staff", "detail": STAFF})
+        if link.taken_over:
+            return Response({"state": "sign_in", "detail": TAKEN_OVER})
         return _signed_in(request, link.account, shop_links.newest_session(link.account))
 
 
@@ -140,7 +144,11 @@ class ShopLinkProduct(_ShopLinkView):
 class StartSerializer(serializers.Serializer[None]):
     # The email becomes the username, which holds at most 150 characters.
     email = serializers.EmailField(max_length=150)
-    other_email = serializers.EmailField(required=False, allow_blank=True, default="")
+    # As it was typed, so often not an email at all ("sara@gmailcom").
+    other_email = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=254
+    )
+    product_page = serializers.CharField(max_length=shop_links.LINK_LENGTH)
 
 
 class StartFromShopLink(_ShopLinkView):
@@ -156,6 +164,10 @@ class StartFromShopLink(_ShopLinkView):
             started = shop_links.start(token, **given.validated_data)
         except shop_links.EmailTaken:
             return _refused("email_taken", EMAIL_TAKEN)
+        except shop_links.TakenOver:
+            return _refused("sign_in", TAKEN_OVER)
+        except shop_links.ProductChanged:
+            return _refused("product_changed", PRODUCT_CHANGED)
         except shop_links.NoProduct:
             return _refused("no_product", NO_PRODUCT)
         except NotSent as refused:

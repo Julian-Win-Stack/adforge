@@ -445,6 +445,8 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
                 return _refused("password", list(refused.messages))
             user.set_password(password)
             user.save()
+            # One kept while a shop's own link had only typed this email (ADR 0055).
+            founding_offer.take_waiting_card(user)
         auth.login(request._request, user)
         return Response(account_body(user))
 

@@ -167,8 +167,9 @@ function AccountApp() {
     };
   }, []);
 
-  // The page records what a shop does (spec #1766), never what staff do.
-  const records = account?.records_activity === true && !account.is_staff;
+  // The page records what a shop does (spec #1766), never what staff do, and not on a link's
+  // page: its address holds the link's secret, and screen replay sends addresses.
+  const records = opened === null && account?.records_activity === true && !account.is_staff;
   useEffect(() => {
     showChat(openId);
   }, [openId]);

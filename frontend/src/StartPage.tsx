@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState, type FormEvent } from "re
 import {
   ApiError,
   EmailTakenError,
+  ProductChangedError,
   openShopLink,
   pasteShopProduct,
   readShopLink,
@@ -99,12 +100,12 @@ export function StartPage({
       </Gate>
     );
   }
-  if (answer.state === "staff") {
+  if (answer.state === "staff" || answer.state === "sign_in") {
     return (
       <Gate>
         <p className="gate-lead">{answer.detail}</p>
-        <a className="gate-link" href="/">
-          Open AdForge
+        <a className="gate-link tap-area" href="/">
+          {answer.state === "staff" ? "Open AdForge" : "Sign in"}
         </a>
       </Gate>
     );
@@ -122,6 +123,8 @@ function StartForm({
   onSignedIn: (account: Account, sessionId: string | null) => void;
 }) {
   const [product, setProduct] = useState(opened.product);
+  // Counts the times the link's product had changed under the page: each shows the row afresh.
+  const [productChanges, setProductChanges] = useState(0);
   const [productReady, setProductReady] = useState(product.search === "found");
   const [email, setEmail] = useState(opened.email);
   const [changingEmail, setChangingEmail] = useState(false);
@@ -130,6 +133,13 @@ function StartForm({
   const [taken, setTaken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+
+  async function showProductNow() {
+    const now = await readShopLink(token).catch(() => null);
+    if (now === null) return;
+    setProduct(now);
+    setProductChanges((times) => times + 1);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -140,11 +150,17 @@ function StartForm({
     const typed = email.trim();
     const other = mistyped?.now === typed ? mistyped.was : (suggestedEmail(typed) ?? "");
     try {
-      const { account, session } = await startShopLink(token, typed, changingEmail ? other : "");
+      const { account, session } = await startShopLink(
+        token,
+        product.page,
+        typed,
+        changingEmail ? other : "",
+      );
       onSignedIn(account, session);
     } catch (e) {
       if (e instanceof EmailTakenError) setTaken(typed);
       else setError(said(e));
+      if (e instanceof ProductChangedError) await showProductNow();
       setStarting(false);
     }
   }
@@ -155,6 +171,7 @@ function StartForm({
       <p className="gate-lead start-lead">It makes the ad for you from your product page.</p>
       <form className="gate-form" onSubmit={(event) => void submit(event)}>
         <ProductPart
+          key={productChanges}
           token={token}
           product={product}
           onProduct={setProduct}
@@ -177,7 +194,7 @@ function StartForm({
         {taken !== null && (
           <p role="alert" className="gate-error">
             {taken} already has an AdForge account.{" "}
-            <a className="gate-link" href="/">
+            <a className="gate-link tap-area" href="/">
               Sign in
             </a>{" "}
             or use another email.

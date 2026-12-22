@@ -80,10 +80,11 @@ def open_for(email: str, site: str) -> Opened | None:
 class Done:
     """What the done page shows. `state`: "account" (the email has an account: Open
     AdForge), "make_account" (no account yet: choose a password), "later" (no account,
-    too late to make it here: the emailed link or sign-up) or "not_finished" (back to the
-    pay page)."""
+    too late to make it here: the emailed link or sign-up), "set_password" (an account with
+    no password yet: the emailed link gives it one, and the card) or "not_finished" (back to
+    the pay page)."""
 
-    state: Literal["account", "make_account", "later", "not_finished"]
+    state: Literal["account", "make_account", "later", "set_password", "not_finished"]
     email: str
     line: str = ""
 
@@ -122,6 +123,9 @@ def done(token: str, browser: str | None) -> Done | None:
         return Done("not_finished", page.email)
     if founding_offer.account_with(page.email) is not None:
         return Done("account", page.email, _line(card))
+    if User.objects.filter(username=page.email).exists():
+        # Made by a shop's own link with a typed email (ADR 0055): the emailed link proves it.
+        return Done("set_password", page.email, _line(card))
     if timezone.now() - page.opened_at > MAKE_ACCOUNT_WITHIN or browser != token:
         return Done("later", page.email, _line(card))
     return Done("make_account", page.email, _line(card))

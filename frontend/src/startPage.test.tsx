@@ -5,6 +5,15 @@ import { App } from "./App";
 import { suggestedEmail } from "./emailTypo";
 import { PRODUCT_POLL_MS } from "./StartPage";
 
+/** The addresses screen replay was started at. */
+const replayStartedAt: string[] = [];
+vi.mock("./screenReplay", () => ({
+  startReplay: () => {
+    replayStartedAt.push(window.location.pathname);
+    return () => undefined;
+  },
+}));
+
 const BRACELET = {
   search: "found",
   page: "https://copperline.example/products/copper-chain-bracelet",
@@ -22,9 +31,9 @@ const ACCOUNT = { email: "hello@copperline.example", is_staff: false };
 
 type Answer = { status?: number; body: unknown };
 
-/** The server behind `/start/token-1`: nobody is signed in, and each call to the shop's link
+/** The server behind `/start/token-1`: nobody is signed in unless `signedIn` is, and each call to the shop's link
  * gets the answer named for it. */
-function fakeBackend(answers: Record<string, Answer>) {
+function fakeBackend(answers: Record<string, Answer>, signedIn: unknown = null) {
   const calls: { what: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
     const path = String(input).split("?")[0];
@@ -35,7 +44,8 @@ function fakeBackend(answers: Record<string, Answer>) {
       const { status, body } = answers[what];
       return Response.json(body, { status: status ?? 200 });
     }
-    if (path === "/api/auth/me/") return Response.json({}, { status: 401 });
+    if (path === "/api/auth/me/")
+      return signedIn ? Response.json(signedIn) : Response.json({}, { status: 401 });
     if (path === "/api/sessions/") {
       return Response.json([{ id: "chat-1", name: "Copper Chain Bracelet", created_at: "" }]);
     }
@@ -88,6 +98,7 @@ test("one press on Make my ad lands in the chat it started", async () => {
   await waitFor(() => expect(backend.sent("chat read").length).toBeGreaterThan(0));
   expect(window.location.pathname).toBe("/");
   expect(backend.sent("start")[0].body).toEqual({
+    product_page: BRACELET.page,
     email: "hello@copperline.example",
     other_email: "",
   });
@@ -172,6 +183,7 @@ test("a mistyped email gets a hint, and both spellings are sent", async () => {
   await user.click(button());
   await waitFor(() =>
     expect(backend.sent("start")[0]?.body).toEqual({
+      product_page: BRACELET.page,
       email: "sara@gmail.com",
       other_email: "sara@gmial.com",
     }),
@@ -194,11 +206,47 @@ test("an email with another account offers the sign-in page", async () => {
   expect(button().disabled).toBe(false);
 });
 
+test("a product changed under the page is shown before the ad can start", async () => {
+  const backend = fakeBackend({
+    open: page(BRACELET),
+    start: { status: 409, body: { code: "product_changed", detail: "The product changed." } },
+    read: page(CUFF),
+  });
+  const user = setup();
+  render(<App />);
+  await screen.findByText("Copper Chain Bracelet");
+  await user.click(button());
+  expect((await screen.findByRole("alert")).textContent).toBe("The product changed.");
+  expect(await screen.findByText("Copper Cuff")).toBeTruthy();
+  await user.click(button());
+  await waitFor(() => expect(backend.sent("start")).toHaveLength(2));
+  expect(backend.sent("start")[1].body).toMatchObject({ product_page: CUFF.page });
+});
+
+test("an account its email's owner took over offers the sign-in page", async () => {
+  fakeBackend({ open: { body: { state: "sign_in", detail: "It has a password now." } } });
+  render(<App />);
+  expect(await screen.findByText("It has a password now.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/");
+});
+
 test("a switched-off link shows a plain page", async () => {
   fakeBackend({ open: { status: 404, body: {} } });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "This link is off" })).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("screen replay starts only once the link's secret has left the address", async () => {
+  const shop = {
+    ...ACCOUNT,
+    records_activity: true,
+    replay: { key: "k", host: "/relay", ui: "https://replay.example", id: "1" },
+  };
+  fakeBackend({ open: { body: { state: "in", account: shop, session: "chat-1" } } }, shop);
+  render(<App />);
+  await waitFor(() => expect(replayStartedAt.length).toBeGreaterThan(0));
+  expect(replayStartedAt).toEqual(["/"]);
 });
 
 test.each([

@@ -835,9 +835,10 @@ export async function startPayLink(
 }
 
 /** The pay link's done page, back from Stripe: "account" (Open AdForge), "make_account"
- * (choose a password), "later" (make it from the emailed link) or "not_finished". */
+ * (choose a password), "later" (make it from the emailed link),
+ * "set_password" (the emailed link gives its account a password, and the card with it) or "not_finished". */
 export type PayDone = {
-  state: "account" | "make_account" | "later" | "not_finished";
+  state: "account" | "make_account" | "later" | "set_password" | "not_finished";
   email: string;
   line: string;
 };
@@ -1135,15 +1136,25 @@ export type ShopLinkPage = {
 };
 
 /** What opening a shop's own link gives: its page, the account it signed this browser into,
- * a word to staff, who stay staff, or a link that is off. */
+ * a word to staff, who stay staff, the way to sign in once the account is its email's owner's,
+ * or a link that is off. */
 export type ShopLinkAnswer =
   | ShopLinkPage
   | { state: "in"; account: Account; session: string | null }
   | { state: "staff"; detail: string }
+  | { state: "sign_in"; detail: string }
   | { state: "off" };
 
 /** The email typed on a shop's own page has an account that page can't open. */
 export class EmailTakenError extends ApiError {}
+
+/** The link's product is no longer the one the page showed. */
+export class ProductChangedError extends ApiError {}
+
+const SHOP_LINK_ERRORS: Record<string, typeof ApiError | undefined> = {
+  email_taken: EmailTakenError,
+  product_changed: ProductChangedError,
+};
 
 function shopLinkUrl(token: string, what = ""): string {
   return `/api/shop-links/${encodeURIComponent(token)}/${what}`;
@@ -1155,7 +1166,7 @@ async function shopLinkJson<T>(response: Response): Promise<T | null> {
   if (response.status === 429) throw new ApiError(TOO_MANY_TRIES);
   if (response.status === 409) {
     const { code, detail } = (await response.json()) as { code: string; detail: string };
-    throw code === "email_taken" ? new EmailTakenError(detail) : new ApiError(detail);
+    throw new (SHOP_LINK_ERRORS[code] ?? ApiError)(detail);
   }
   return readJson<T>(response);
 }
@@ -1188,16 +1199,18 @@ export async function pasteShopProduct(
   return now.product;
 }
 
-/** Make my ad: makes the shop's account and starts its first session. `otherEmail` is the
+/** Make my ad: makes the shop's account and starts its first session about `productPage`, the
+ * product the page shows. `otherEmail` is the
  * other spelling of an email that looks mistyped, or blank. */
 export async function startShopLink(
   token: string,
+  productPage: string,
   email: string,
   otherEmail: string,
 ): Promise<{ account: Account; session: string | null }> {
   const response = await apiFetch(
     shopLinkUrl(token, "start/"),
-    jsonRequest("POST", { email, other_email: otherEmail }),
+    jsonRequest("POST", { product_page: productPage, email, other_email: otherEmail }),
   );
   const started = await shopLinkJson<{ account: Account; session: string | null }>(response);
   if (started === null) throw new ApiError(LINK_OFF);
