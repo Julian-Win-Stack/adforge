@@ -2081,7 +2081,7 @@ def most_tries() -> int:
 
 
 class AgentFix(models.Model):
-    """The fixing agent's work on one B-roll scene (CONTEXT.md: door 1, door 2, try,
+    """The fixing agent's work on one B-roll scene (door 1, door 2, try,
     give-up): the scene's clip step it fixes, what failed, and how it ended. Every try it
     films is one of its `tries`, each a version the shop owner can see and pick."""
 
