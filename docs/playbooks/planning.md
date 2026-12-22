@@ -54,8 +54,8 @@ This playbook gives advice. A line that code checks says so.
 - Give the ad a shape. A build, a turn or a release gives the shots a reason to follow each other.
 - The viewer has to be able to see what the product is. A close view somewhere in the ad does that, and the product can be inside the moment.
 - Choose how long each shot plays, how fast it moves and the tempo of the music together. Give a tender moment room to breathe and a joke a quicker pace.
-- Pick the ending first, where the product makes the payoff happen. Then pick the hook for the first one to three seconds. The middle leads from the hook to the payoff.
+- Pick the ending first, where the product makes the payoff happen. Then pick the hook for the first second. The middle leads from the hook to the payoff.
 - Borrow a familiar structure when it fits the idea. Adapt it to the real photos, the time the words take to read and the music.
 - Give each scene one line to carry. Fit the scene lengths to the action, the real photos you have and the time each text card needs to be read.
 - Add the end card. Lay out the script with columns for time, what is shown, what is said and what appears on screen.
-- Set up a joke or small story fast. Put the question or problem in the first two to three seconds, ideally in the opening line or text. Let the product cause the ending and make it large and readable at that moment. Explaining the joke twice takes the surprise out of it.
+- Set up a joke or small story fast. Put the question or problem at the very start, ideally in the opening line or text. Let the product cause the ending and make it large and readable at that moment. Explaining the joke twice takes the surprise out of it.

@@ -204,7 +204,11 @@ One stretch of making a scene, from its first making step to a kept clip or a gi
 _Avoid_: Session, fix, try
 
 **Idea**:
-The ad's idea in one sentence, kept word for word when the Producer saves the plan. The Ideas card offers proposals with titles so the owner can choose. Each proposal starts with a private story that the Producer uses to write the plan for the chosen idea.
+The ad's idea in one sentence, kept word for word when the Producer saves the plan. The Ideas card offers proposals with titles so the owner can choose. Each proposal starts with the buyer in one specific moment, then a private story that the Producer uses to write the plan for the chosen idea.
+
+**Product-shot idea**:
+An Ideas card proposal with no story: close shots of the product, the camera moving in on what makes it worth buying, each shot with its own look. The Producer puts one on the card when how the product looks is what sells it, and makes all three product-shot ideas when the shop owner asks for product shots.
+_Avoid_: Product hero (one ad type), product-only story
 
 **Purpose**
 The one thing a scene needs to show for the ad's idea to work. A different scene can serve the same purpose.

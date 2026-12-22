@@ -22,12 +22,7 @@ from jobs.end_card_example import CARD_HEADING
 from jobs.library import GraphicCut, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.on_screen_check import PASSES
-from jobs.picture_rules import (
-    BEFORE_IDEAS,
-    PEOPLE_BEFORE_IDEAS,
-    ROUND_4_BEFORE_IDEAS,
-    split_picture_answer,
-)
+from jobs.picture_rules import BEFORE_IDEAS, split_picture_answer
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import LABELLED, ScriptedProducer, results_of, shop_owner
@@ -53,6 +48,7 @@ PAGE: tuple[playbooks.Playbook, ...] = (
     "setting-the-scene",
     "people",
     "talking-scene",
+    "story",
 )
 PRODUCT: tuple[playbooks.Playbook, ...] = ("checking",)
 EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
@@ -80,7 +76,7 @@ def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
 def assert_page_advice(answer: str) -> None:
     advice, before_ideas = answer.rsplit("\n\n", 1)
     assert_ends_with_books(advice, *PAGE)
-    assert before_ideas.splitlines() == [ROUND_4_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
+    assert before_ideas == BEFORE_IDEAS
 
 
 @pytest.mark.usefixtures("background_on_screen_checks")

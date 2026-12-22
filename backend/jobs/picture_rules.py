@@ -26,7 +26,6 @@ PEOPLE_BEFORE_IDEAS = (
     "or showing the product to it, their words decide."
 )
 MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
-OLD_BEFORE_IDEAS_ALL = (MAIN_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
 PEOPLE_BEFORE_PLAN = (
     "People in the plan. For each shot that shows a person who is not talking to the camera, "
     "write what they are in the middle of doing and why, and what their eyes are on (their "
@@ -120,11 +119,17 @@ PART_STILL_FLAGGED = (
     "so far when proof is required, give check_wrong_proof on film naming the library photo "
     "that proves the check wrong, and why."
 )
-ONE_SHOOT_FACT = (
+_ONE_SHOOT_FACT_DEC19 = (
     "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
     "picture to a viewer, so two shots that start from them read as the same picture shown "
     "twice. So give each product shot its own look: a real picture that shows another view, "
     "or a wider scene drawn around the same picture (draw_around)."
+)
+# Julian, Dec 21 2026: a repeat on purpose is fine. The closing saved in older chats keeps the
+# Dec 19 words, so it still replays.
+ONE_SHOOT_FACT = (
+    f"{_ONE_SHOOT_FACT_DEC19} A repeat on purpose is fine: the same framing twice with one "
+    "visible change, such as the before and the after."
 )
 ROUND_4_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
@@ -135,9 +140,39 @@ ROUND_4_BEFORE_IDEAS = (
     "look at who is in them, where they are and what the product is doing there, make those "
     "the idea's product shots, and write the story that joins them, with its people and places "
     "taken from those pictures. On each shot, starts_from_photo names the real picture the "
-    f"shot starts from. {ONE_SHOOT_FACT}"
+    f"shot starts from. {_ONE_SHOOT_FACT_DEC19}"
 )
-BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+# What live told before the ideas from Dec 19 to 22 2026. Kept for saved chats.
+PHOTOS_FIRST_BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+BEFORE_IDEAS = (
+    "Before you write the ideas. Use both the page and the pictures. Something you see in a "
+    "picture can be the start of a story.\n"
+    "Write each story idea in the story playbook's order: the buyer in one moment, the one "
+    "belief the ad changes, the change that shows it, the one sentence, then the shots. "
+    "Something changes between the first shot and the last, and the product causes it. A walk "
+    "through the pictures is not a story.\n"
+    "A stranger watches the ad once, with the sound off. Within the first three seconds they "
+    "know who this is, what they want and what is in the way, and the first shot of a story is "
+    "that person in a clear action. The story playbook's Easy to follow list has the rest.\n"
+    "What goes on the card depends on the product and on what the owner asked.\n"
+    "- When how the product looks is what sells it: one product-shot idea and two stories.\n"
+    "- When what the product does is what sells it: three stories.\n"
+    "- When the owner asked for product shots: three product-shot ideas.\n"
+    "A product-shot idea has no story: close shots of the product, the camera moving in on "
+    "what makes it worth buying, each shot with its own look. The story playbook's lines about "
+    "the first shot and the change are for stories, not for it.\n"
+    "The stories on one card sell different reasons to buy. Recommend a story, unless the "
+    "owner asked for product shots.\n"
+    "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
+    f"the idea the owner picks. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
+    "state of the product that no picture shows cannot be filmed right. "
+    f"{PEOPLE_BEFORE_IDEAS}"
+)
+OLD_BEFORE_IDEAS_ALL = (
+    PHOTOS_FIRST_BEFORE_IDEAS,
+    MAIN_BEFORE_IDEAS,
+    OLD_BEFORE_IDEAS,
+)
 
 REAL_PICTURE_FACTS = (
     "A real picture kept as the shot keeps its own background and light, and draw_around "
