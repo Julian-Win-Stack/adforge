@@ -594,9 +594,10 @@ from adforge import monitoring  # noqa: E402
 monitoring.start(SENTRY_DSN, LANGFUSE_ENVIRONMENT)
 
 # Shared outside-service admission (all workers and ads use the same Postgres state).
-# OpenAI's own limit is 150 pictures a minute (Launch tier, Dec 15 2026); keep
-# 30 spare for the test box, which shares the account.
-OPENAI_PICTURES_PER_MINUTE = 120
+# OpenAI's own limit is 250 pictures a minute (Dec 22 2026, docs/rate-limits.md).
+# Each machine paces only itself, so the live one takes 220 and the test box, which shares
+# the account, is set to the other 30 in its deploy/.env.
+OPENAI_PICTURES_PER_MINUTE = int(os.environ.get("OPENAI_PICTURES_PER_MINUTE", "") or 220)
 FIRECRAWL_REQUESTS_PER_MINUTE = 10
 FIRECRAWL_CONCURRENCY = 2
 ELEVENLABS_TRANSCRIPTION_CONCURRENCY = 8
