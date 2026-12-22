@@ -66,12 +66,18 @@ SOUNDS = "Quiet room ambience and a soft tap on the table"
 MOVEMENT = "Light moves along its near edge."
 
 
+WHOLE_SHOT = "The mug moves through the whole shot, so a cut can't fix it."
+
+
 def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
     return "film", {
         "scene": scene,
         "description": ACTION,
         "sounds": SOUNDS,
         "product_movement": MOVEMENT,
+        # Read only on a new take for an owner's change to a filmed shot (#1995). Pass
+        # cut_cant_fix="" to film with the box blank.
+        "cut_cant_fix": WHOLE_SHOT,
         **details,
     }
 
@@ -164,9 +170,6 @@ def test_the_producer_sends_the_ad_look_to_the_picture_service_only(
     assert handoffs("draw_scene_picture")[0]["prompt"].endswith(look)
     assert look not in handoffs("make_broll_clip")[0]["prompt"]
     assert handoffs("make_music")[0]["prompt"] == brief
-
-
-WHOLE_SHOT = "The mug moves through the whole shot, so a cut can't fix it."
 
 
 @pytest.mark.real_ffmpeg

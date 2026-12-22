@@ -111,7 +111,7 @@ def test_changes_are_filed_before_filming_and_the_one_agent_makes_the_revision(
     producer.steps.run_held()
     producer.told(
         "Is it closer yet?",
-        film(2, owner_asked=True),
+        film(2, owner_asked=True, cut_cant_fix=""),
         film(2, owner_asked=True, cut_cant_fix=MID_SHOT),
         "The clip is underway.",
     )
