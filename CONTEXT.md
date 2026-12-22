@@ -155,6 +155,30 @@ A Producer turn whose reply and unstarted tool calls are thrown away because the
 The shop owner's action that makes the Producer read a waiting message at once: a "Send now" on the waiting message, or Cmd/Ctrl+Enter in the message box while the Producer works. With a turn in flight it becomes a **Cut turn**, and the Producer starts a new turn that reads every waiting message in the order typed, with one line from the app before the message sent now naming the calls not run and the steps still being made. Nothing else stops: steps keep running, nothing is cancelled, the chat is not paused. With no turn in flight it is an ordinary send; during a Pause it lets the Producer run and read it.
 _Avoid_: Force send, interrupt
 
+### The outreach
+
+**Outreach thread**:
+One email conversation with one shop that Julian started, in Instantly or Gmail (spec #2012): the shop, its emails, its pile, and whether it must never be written to again. It can be matched to the session its video is made in.
+_Avoid_: Conversation, lead
+
+**Mailbox**:
+Where outreach emails go out from and come back to: Instantly as a whole, or one Gmail account. A Gmail app password is kept encrypted and never shown.
+_Avoid_: Connection, inbox (one of the addresses Instantly sends from)
+
+**Pile**:
+What a shop's reply was sorted into: clear yes, no, machine reply, or anything else. Not sorted until then.
+_Avoid_: Category, label (Instantly's own interest label is a separate thing)
+
+**Shop's own link**:
+The one link made for a shop that replied (`/start/<token>`): it opens a page with the shop's product filled in, makes its account in one tap, and signs whoever holds it into that account from then on. It never expires; staff can switch it off.
+_Avoid_: Start link, invite, sign-up link
+
+**Draft**:
+An email to a shop that waits on To send until Julian presses Send: video ready, answer to an unclear reply, or follow-up. The kind video owed has no text and reminds him to make the shop's video.
+
+**Writing rules**:
+Julian's words and rules for emails to shops, one box per kind of email, on the staff page How I write to shops. The automatic reply's box is sent word for word; the others guide the model that writes drafts.
+
 ### The agents
 
 **Agent**:

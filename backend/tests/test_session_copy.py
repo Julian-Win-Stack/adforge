@@ -40,6 +40,7 @@ from jobs.models import (
 )
 from jobs.notices import warnings_for_ad
 from jobs.work import end_card_parts
+from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 
 from .archived_cards import (  # noqa: F401
     checked_cards,  # noqa: F401 (a fixture)
@@ -417,7 +418,8 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
     # read has found so far only tells the original's ideas wait. A staff note stays with
     # the chat it was written on, with its statuses, and so does a dev note on its ads. What
     # a person did stays with the chat it was done in, and so does what they answered under
-    # its ads, and where its pointer at Mark a fix ended.
+    # its ads, and where its pointer at Mark a fix ended. A shop's email
+    # thread stays matched to the original, with its emails, drafts and link.
     assert set(session_copy.MODELS) == belongs - {
         StepLine,
         ReadProgress,
@@ -432,6 +434,10 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         ActivityRow,
         PostAnswer,
         FixPointerEnd,
+        OutreachThread,
+        OutreachMessage,
+        ShopLink,
+        Draft,
     }
 
 

@@ -1,0 +1,316 @@
+"""What the outreach work (spec #2012) keeps: the mailboxes Julian writes to shops from, each
+email conversation with a shop, the shop's own link, the emails waiting for him to press
+Send, his rules for writing them, and the automatic reply's switch."""
+
+import logging
+from base64 import urlsafe_b64encode
+
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Q
+from django.db.models.functions import Lower
+from django.utils import timezone
+from django.utils.crypto import salted_hmac
+
+from accounts.models import new_token
+
+logger = logging.getLogger(__name__)
+
+
+def _password_lock() -> Fernet:
+    """What app passwords are encrypted with: a key made from the server's secret."""
+    key = salted_hmac("outreach.Mailbox", "app password", algorithm="sha256").digest()
+    return Fernet(urlsafe_b64encode(key))
+
+
+class Mailbox(models.Model):
+    """Where outreach emails go out from and come back to: Instantly (one row, whatever
+    number of inboxes it sends from) or one Gmail account."""
+
+    class Kind(models.TextChoices):
+        INSTANTLY = "instantly", "Instantly"
+        GMAIL = "gmail", "Gmail"
+
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    address = models.EmailField(blank=True, help_text="The Gmail address. Blank for Instantly.")
+    # Written with set_app_password and read with app_password() only, so that a serializer,
+    # a log line or repr that takes every field still never holds the password itself.
+    app_password_encrypted = models.TextField(blank=True, editable=False)
+    last_checked_at = models.DateTimeField(
+        null=True, blank=True, help_text="When it was last looked at for new replies."
+    )
+
+    class Meta:
+        verbose_name_plural = "mailboxes"
+        constraints = [
+            # Also keeps Instantly to one row: its address is always blank.
+            models.UniqueConstraint("kind", Lower("address"), name="one_mailbox_per_address"),
+            models.CheckConstraint(
+                condition=Q(kind="instantly", address="") | (Q(kind="gmail") & ~Q(address="")),
+                name="only_gmail_mailbox_has_address",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.address or self.get_kind_display()
+
+    def set_app_password(self, password: str) -> None:
+        """Keep the Gmail app password, encrypted; blank forgets it. The caller saves."""
+        self.app_password_encrypted = (
+            _password_lock().encrypt(password.encode()).decode() if password else ""
+        )
+
+    def app_password(self) -> str:
+        """The Gmail app password, for signing in to Gmail and nothing else. Blank when there
+        is none, or when the server's secret changed since it was saved: connect again."""
+        if not self.app_password_encrypted:
+            return ""
+        try:
+            return _password_lock().decrypt(self.app_password_encrypted.encode()).decode()
+        except InvalidToken:
+            logger.warning(
+                "The app password of mailbox %s can't be read: connect it again", self.pk
+            )
+            return ""
+
+
+class OutreachThread(models.Model):
+    """One email conversation with one shop, in Instantly or Gmail."""
+
+    class Pile(models.TextChoices):
+        NOT_SORTED = "not_sorted", "Not sorted"
+        YES = "yes", "Clear yes"
+        NO = "no", "No"
+        MACHINE = "machine", "Machine reply"
+        OTHER = "other", "Anything else"
+
+    # Kept while it has threads: they hold which shops must never be written to again.
+    mailbox = models.ForeignKey(Mailbox, on_delete=models.PROTECT, related_name="threads")
+    external_id = models.CharField(
+        max_length=255, help_text="The thread's own id in Instantly or Gmail."
+    )
+    inbox = models.EmailField(
+        blank=True,
+        help_text="The address Julian's emails in it go out from: one of Instantly's inboxes, "
+        "or the Gmail address.",
+    )
+    shop_email = models.EmailField(db_index=True)
+    shop_name = models.CharField(max_length=200, blank=True)
+    website = models.CharField(
+        max_length=255, blank=True, help_text="The shop's domain. Blank when not known."
+    )
+    product_name = models.CharField(
+        max_length=300, blank=True, help_text="The rough product name in Julian's first email."
+    )
+    open_url = models.URLField(
+        max_length=1000, blank=True, help_text="Where Open thread goes: Instantly or Gmail."
+    )
+    subject = models.CharField(
+        max_length=998, blank=True, help_text="A reply goes out under the same subject."
+    )
+    pile = models.CharField(max_length=10, choices=Pile.choices, default=Pile.NOT_SORTED)
+    never_write = models.BooleanField(
+        default=False, help_text="The shop said no: nothing is sent to it or drafted for it."
+    )
+    auto_replied_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the automatic reply went. Blank: it never did."
+    )
+    session = models.ForeignKey(
+        "chat.Session",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="outreach_threads",
+        help_text="The session the shop's video is made in.",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["mailbox", "external_id"], name="one_outreach_thread_per_external_id"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.shop_name or self.shop_email
+
+
+class OutreachMessage(models.Model):
+    """One email of an outreach thread."""
+
+    class Sender(models.TextChoices):
+        SHOP = "shop", "The shop"
+        JULIAN = "julian", "Julian"
+
+    thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="messages")
+    external_id = models.CharField(
+        max_length=998, help_text="The email's own id in Instantly, or its Message-ID."
+    )
+    sender = models.CharField(max_length=10, choices=Sender.choices)
+    text = models.TextField(blank=True)
+    at = models.DateTimeField()
+    pile = models.CharField(
+        max_length=10,
+        choices=OutreachThread.Pile.choices,
+        blank=True,
+        help_text="What the shop's email was sorted into. Blank on Julian's own.",
+    )
+    interest = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="Instantly's own interest label (ai_interest_value): -1 is not interested.",
+    )
+    letter = models.CharField(
+        max_length=1, blank=True, help_text="The letter the shop answered a follow-up with."
+    )
+
+    class Meta:
+        ordering = ["at", "id"]
+        constraints = [
+            # The same email read twice (pushed to us, then found by a check) is kept once.
+            models.UniqueConstraint(
+                fields=["thread", "external_id"], name="one_outreach_message_per_external_id"
+            ),
+            # So looking for emails still to sort never finds one of Julian's.
+            models.CheckConstraint(
+                condition=Q(sender="julian", pile="") | (Q(sender="shop") & ~Q(pile="")),
+                name="only_shop_message_has_pile",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_sender_display()}, {self.at:%Y-%m-%d %H:%M}"
+
+
+class ShopLink(models.Model):
+    """The shop's own link (`/start/<token>`): it opens a page with the shop's product filled
+    in, and signs whoever holds it into the one account it made. It never expires; staff can
+    switch it off."""
+
+    class Search(models.TextChoices):
+        LOOKING = "looking", "Looking"
+        FOUND = "found", "Found"
+        NOT_FOUND = "not_found", "Not found"
+
+    token = models.CharField(max_length=64, unique=True, default=new_token, editable=False)
+    # One link per thread: a switched-off link is switched back on, never replaced, so a shop
+    # doesn't end up with two accounts.
+    thread = models.OneToOneField(
+        OutreachThread, on_delete=models.SET_NULL, null=True, blank=True, related_name="shop_link"
+    )
+    shop_name = models.CharField(max_length=200)
+    email = models.EmailField(help_text="Where the shop's ads are saved under.")
+    other_email = models.EmailField(
+        blank=True, help_text="The other spelling, kept when the shop fixed a mistyped email."
+    )
+    product_page = models.URLField(max_length=2000, blank=True)
+    product_name = models.CharField(max_length=300, blank=True)
+    product_photo = models.URLField(max_length=2000, blank=True)
+    product_search = models.CharField(max_length=10, choices=Search.choices, default=Search.LOOKING)
+    made_at = models.DateTimeField(default=timezone.now)
+    opened_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the shop first opened it."
+    )
+    started_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the shop first pressed Make my ad."
+    )
+    account = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shop_link",
+        help_text="The account this link made, the only one it signs anyone into.",
+    )
+    switched_off_at = models.DateTimeField(
+        null=True, blank=True, help_text="When staff switched it off. Blank while it works."
+    )
+
+    def __str__(self) -> str:
+        return self.shop_name
+
+
+class Draft(models.Model):
+    """An email to a shop that waits on To send until Julian presses Send. A video owed has
+    no text: it reminds him to make the shop's video."""
+
+    class Kind(models.TextChoices):
+        VIDEO_READY = "video_ready", "Video ready"
+        UNCLEAR_REPLY = "unclear_reply", "Answer to an unclear reply"
+        FOLLOW_UP = "follow_up", "Follow-up"
+        VIDEO_OWED = "video_owed", "Video owed"
+
+    class State(models.TextChoices):
+        WAITING = "waiting", "Waiting"
+        SENT = "sent", "Sent"
+        SKIPPED = "skipped", "Skipped"
+
+    thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="drafts")
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    text = models.TextField(blank=True)
+    state = models.CharField(max_length=10, choices=State.choices, default=State.WAITING)
+    made_at = models.DateTimeField(default=timezone.now)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["thread", "kind"],
+                condition=Q(state="waiting"),
+                name="one_waiting_draft_per_thread_and_kind",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()}, {self.get_state_display().lower()}"
+
+
+class WritingRules(models.Model):
+    """One box of "How I write to shops". The automatic reply's box is sent word for word;
+    the others hold rules and examples for the model that writes the drafts. Read it through
+    outreach.writing.writing_rules()."""
+
+    class Kind(models.TextChoices):
+        AUTOMATIC_REPLY = "automatic_reply", 'Automatic reply to a "yes"'
+        VIDEO_READY = "video_ready", "Email with the video link"
+        FOLLOW_UP = "follow_up", "Follow-up after 3 days of silence"
+        UNCLEAR_REPLY = "unclear_reply", "Answer to an unclear reply"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, unique=True)
+    text = models.TextField(blank=True)
+    saved_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "writing rules"
+
+    def __str__(self) -> str:
+        return self.get_kind_display()
+
+    def clean(self) -> None:
+        """The automatic reply goes out word for word, so it must carry the shop's link."""
+        if self.kind == self.Kind.AUTOMATIC_REPLY and "[their link]" not in self.text:
+            raise ValidationError({"text": "The link is missing: put [their link] in the text."})
+
+
+class OutreachSettings(models.Model):
+    """The switch of the automatic reply, one row, read through current(). It is off until
+    Julian turns it on, and no deploy changes it."""
+
+    automatic_reply_on_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the automatic reply was turned on. Blank: it is off. A reply that came "
+        "before this time is never answered by itself.",
+    )
+
+    class Meta:
+        verbose_name_plural = "outreach settings"
+
+    def __str__(self) -> str:
+        return "Outreach settings"
+
+    @classmethod
+    def current(cls) -> OutreachSettings:
+        return cls.objects.get_or_create(pk=1)[0]
