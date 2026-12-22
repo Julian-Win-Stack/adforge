@@ -131,13 +131,19 @@ def _save(thread: OutreachThread) -> None:
     thread.save(update_fields=["pile", "never_write"])
 
 
-def shown_replies(threads: Iterable[OutreachThread]) -> dict[int, OutreachMessage]:
+def shown_replies(
+    threads: Iterable[OutreachThread], *, no_first: bool = False
+) -> dict[int, OutreachMessage]:
     """The reply that counts of each thread, by the thread's id: the shop's newest email that
-    is no machine reply, else its newest."""
+    is no machine reply, else its newest. With `no_first`, a never-write thread gives the no
+    that marked it: moving that one is what lifts the mark."""
+    order = [When(pile=Pile.MACHINE, then=Value(2))]
+    if no_first:
+        order.append(When(pile=Pile.NO, thread__never_write=True, then=Value(0)))
     replies = (
         OutreachMessage.objects.filter(thread__in=threads, sender=OutreachMessage.Sender.SHOP)
-        .annotate(machine=Case(When(pile=Pile.MACHINE, then=Value(1)), default=Value(0)))
-        .order_by("thread_id", "machine", "-at", "-id")
+        .annotate(order=Case(*order, default=Value(1)))
+        .order_by("thread_id", "order", "-at", "-id")
         .distinct("thread_id")
     )
     return {reply.thread_id: reply for reply in replies}

@@ -1,19 +1,24 @@
 """Sorting shops' replies and the automatic reply (ticket #2019): what a clear yes gets, every
 rule that stops it, and moving a reply to another pile. The mailbox and the model are fakes."""
 
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.conf import settings as django_settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.db import connection
 from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 from rest_framework.test import APIClient
 
 from activity import timeline
 from gateway.fake import FakeModel
+from jobs.job_locks import try_one_at_a_time
 from jobs.product_page_finder import FoundProduct
 from outreach import automatic_reply, mailboxes, shop_links, sorting, tasks
 from outreach.errors import MailboxDown, NotSent
@@ -41,6 +46,7 @@ class FakeMail:
 
     def __init__(self) -> None:
         self.sent: list[tuple[OutreachThread, str]] = []
+        self.answered: OutreachMessage | None = None
         self.fails: Exception | None = None
         self.on_refresh: Callable[[], object] = lambda: None
 
@@ -49,10 +55,13 @@ class FakeMail:
     def refresh(self, thread: OutreachThread) -> None:
         self.on_refresh()
 
-    def reply(self, thread: OutreachThread, text: str) -> OutreachMessage:
+    def reply(
+        self, thread: OutreachThread, text: str, to: OutreachMessage | None = None
+    ) -> OutreachMessage:
         if self.fails:
             raise self.fails
         self.sent.append((thread, text))
+        self.answered = to
         return thread.messages.create(external_id="sent", sender="julian", text=text, at=NOW)
 
 
@@ -96,6 +105,25 @@ def a_reply(thread: OutreachThread, id: str = "reply", **more: Any) -> OutreachM
 
 def a_yes_due(thread: OutreachThread, **more: Any) -> OutreachMessage:
     return a_reply(thread, **{"pile": Pile.YES, "answer_due_since": NOW, **more})
+
+
+@contextmanager
+def held_elsewhere(lock: int, key: str) -> Iterator[None]:
+    """Another worker holds this lock."""
+    held, done = threading.Event(), threading.Event()
+
+    def another_worker() -> None:
+        with try_one_at_a_time(lock, key):
+            held.set()
+            done.wait(10)
+        connection.close()
+
+    worker = threading.Thread(target=another_worker)
+    worker.start()
+    held.wait(10)
+    yield
+    done.set()
+    worker.join()
 
 
 def staff() -> APIClient:
@@ -192,6 +220,14 @@ def _julian_wrote_again(message: OutreachMessage) -> None:
     message.thread.messages.create(external_id="mine", sender="julian", at=NOW)
 
 
+def _julians_first_email_is_missing(message: OutreachMessage) -> None:
+    message.thread.messages.filter(sender="julian").update(at=NOW)
+
+
+def _no_public_address(message: OutreachMessage) -> None:
+    django_settings.PUBLIC_APP_URL = ""
+
+
 def _shop_wrote_a_question_since(message: OutreachMessage) -> None:
     a_reply(message.thread, "newer", pile=Pile.OTHER, at=NOW)
 
@@ -220,6 +256,8 @@ def _link_switched_off(message: OutreachMessage) -> None:
         (_replied_before, "other"),
         (_replied_in_another_thread, "other"),
         (_julian_wrote_again, "other"),
+        (_julians_first_email_is_missing, "other"),
+        (_no_public_address, "other"),
         (_shop_wrote_a_question_since, "other"),
         (_product_not_known, "other"),
         (_link_switched_off, "other"),
@@ -265,21 +303,63 @@ def test_a_no_marks_the_thread_and_a_later_yes_is_not_answered(
     assert (thread.never_write, mail.sent) == (True, [])
 
 
-def test_a_newer_email_not_sorted_yet_is_waited_for(mail: FakeMail) -> None:
+@pytest.mark.parametrize("in_another_thread", [False, True])
+@pytest.mark.parametrize("hours", [-1, 1])
+def test_an_email_of_the_shops_not_sorted_yet_is_waited_for(
+    mail: FakeMail, in_another_thread: bool, hours: int
+) -> None:
     message = a_yes_due(a_thread())
-    newer = a_reply(message.thread, "newer", at=NOW)
+    where = a_thread("T2", shop_email=SHOP.upper()) if in_another_thread else message.thread
+    unsorted = a_reply(where, "unsorted", at=message.at + timedelta(hours=hours))
     assert automatic_reply.answer(message.pk) is None
-    sorting.move(newer, Pile.MACHINE)
+    sorting.move(unsorted, Pile.MACHINE)
     assert automatic_reply.answer(message.pk) is not None
-    assert len(mail.sent) == 1
+    # Never to the machine that wrote after it.
+    assert (len(mail.sent), mail.answered) == (1, message)
 
 
-@pytest.mark.parametrize("reading", [True, False])
+def test_one_reply_answers_every_yes_of_the_shop(mail: FakeMail) -> None:
+    first = a_yes_due(a_thread())
+    second = a_yes_due(first.thread, id="again", at=NOW)
+    assert automatic_reply.answer(second.pk) is not None
+    # The other is no longer due, so it isn't taken for a reply that was cut off.
+    assert automatic_reply.answer(first.pk) is None
+    assert (len(mail.sent), automatic_reply.due().count()) == (1, 0)
+
+
+def test_one_worker_at_a_time_and_a_marked_thread_is_never_sent_to(mail: FakeMail) -> None:
+    message = a_yes_due(a_thread())
+    with held_elsewhere(automatic_reply._LOCK, SHOP):
+        assert automatic_reply.answer(message.pk) is None
+    assert automatic_reply.due().exists()
+    # Marked in the moment after the rules were read.
+    OutreachThread.objects.update(auto_replied_at=NOW)
+    assert automatic_reply._send(message) is None
+    assert mail.sent == []
+
+
+def test_a_no_moved_away_frees_the_shop_in_every_thread(mail: FakeMail) -> None:
+    wrong = a_reply(a_thread(never_write=True), pile=Pile.NO)
+    a_reply(wrong.thread, "newer", pile=Pile.OTHER, at=NOW)
+    yes = a_yes_due(a_thread("T2"), id="yes")
+    assert automatic_reply.answer(yes.pk) is None
+
+    # The row offers the no, not the newer email: moving that one would lift nothing.
+    second = a_reply(wrong.thread, "second-no", pile=Pile.NO, at=NOW - timedelta(hours=1))
+    link = shop_links.for_thread(wrong.thread)
+    for no in (wrong, second):
+        assert timeline._replies([link])[link.pk] == no
+        assert OutreachThread.objects.filter(never_write=True).get() == wrong.thread
+        sorting.move(no, Pile.MACHINE)
+    assert not OutreachThread.objects.filter(never_write=True).exists()
+
+
+@pytest.mark.parametrize(("reading", "known"), [(True, True), (True, False), (False, True)])
 def test_a_reply_that_cannot_go_now_is_tried_again_for_an_hour(
-    mail: FakeMail, reading: bool
+    mail: FakeMail, reading: bool, known: bool
 ) -> None:
     def down() -> None:
-        raise MailboxDown("no answer")
+        raise MailboxDown("no answer") if known else ValueError("a NUL in it")
 
     message = a_yes_due(a_thread())
     if reading:
@@ -323,6 +403,39 @@ def test_a_check_queues_what_still_waits(monkeypatch: pytest.MonkeyPatch) -> Non
     a_reply(thread, "done", pile=Pile.YES)
     tasks.check_mailboxes()
     assert queued == [waiting[1].pk, waiting[0].pk, waiting[2].pk]
+
+
+def test_a_crash_in_the_check_doesnt_stop_the_sorting(
+    monkeypatch: pytest.MonkeyPatch, settings: SettingsWrapper
+) -> None:
+    settings.INSTANTLY_API_KEY = "key"
+    queued: list[int] = []
+    monkeypatch.setattr(
+        tasks.sort_and_answer, "apply_async", lambda args, **options: queued.append(*args)
+    )
+
+    def crash() -> None:
+        raise ValueError
+
+    monkeypatch.setattr(tasks, "_check_instantly", crash)
+    reply = a_reply(a_thread())
+    with pytest.raises(ValueError):
+        tasks.check_mailboxes()
+    assert queued == [reply.pk]
+
+
+def test_a_pile_staff_gave_meanwhile_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = a_reply(a_thread())
+
+    def asked(message: OutreachMessage) -> OutreachThread.Pile:
+        sorting.move(reply, Pile.MACHINE)
+        return Pile.YES
+
+    monkeypatch.setattr(sorting, "_asked", asked)
+    sorting.sort(reply)
+    sorting.leave_to_julian(reply)
+    reply.refresh_from_db()
+    assert (reply.pile, reply.answer_due_since) == ("machine", None)
 
 
 def test_an_email_cut_short_is_sorted_once_whole_or_after_an_hour() -> None:
@@ -390,5 +503,6 @@ def test_the_switch_keeps_its_value_when_migrations_run_again() -> None:
 
     # Pressed again, it doesn't start over, which would leave out the replies since.
     client.post("/api/outreach/automatic-reply/", {"on": True}, format="json")
+    call_command("migrate", "outreach", "0003", verbosity=0)
     call_command("migrate", verbosity=0)
     assert OutreachSettings.current().automatic_reply_on_since == since is not None

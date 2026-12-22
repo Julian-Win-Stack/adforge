@@ -1,6 +1,6 @@
 """The one way in to a mailbox, whichever kind it is: read what is new, and send a reply in a
-thread. Each kind has a module with `check(mailbox)`,
-`refresh(thread)` and `reply(thread, text)`."""
+thread. Each kind has a module with `check(mailbox)`, `refresh(thread)` and
+`reply(thread, text, to)`."""
 
 from typing import Protocol
 
@@ -13,7 +13,9 @@ class _Mail(Protocol):
 
     def refresh(self, thread: OutreachThread) -> None: ...
 
-    def reply(self, thread: OutreachThread, text: str) -> OutreachMessage: ...
+    def reply(
+        self, thread: OutreachThread, text: str, to: OutreachMessage | None = None
+    ) -> OutreachMessage: ...
 
 
 _MAIL: dict[str, _Mail] = {Mailbox.Kind.INSTANTLY: instantly}
@@ -34,7 +36,8 @@ def refresh(thread: OutreachThread) -> None:
     _MAIL[thread.mailbox.kind].refresh(thread)
 
 
-def reply(thread: OutreachThread, text: str) -> OutreachMessage:
+def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) -> OutreachMessage:
     """Send this text as Julian's reply in this thread, from the inbox the thread is in, and
-    keep it. Raises errors.NotSent when it didn't go, or may not have."""
-    return _MAIL[thread.mailbox.kind].reply(thread, text)
+    keep it. It answers the shop's email `to`, or its newest without one. Raises
+    errors.NotSent when it didn't go, or may not have."""
+    return _MAIL[thread.mailbox.kind].reply(thread, text, to)

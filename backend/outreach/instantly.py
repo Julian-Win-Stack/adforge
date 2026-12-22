@@ -299,7 +299,10 @@ def _keep(thread: OutreachThread, email: dict[str, Any]) -> bool:
     )
     if not is_new and whole and message.text != text:
         message.text = text
-        message.save(update_fields=["text"])
+        if message.pile == OutreachThread.Pile.OTHER:
+            # Sorted on a part of its words. A no found there stays one.
+            message.pile = OutreachThread.Pile.NOT_SORTED
+        message.save(update_fields=["text", "pile"])
     return whole
 
 
@@ -387,11 +390,12 @@ _BLOCKS = ["p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4"]
 # --- Answering ---
 
 
-def reply(thread: OutreachThread, text: str) -> OutreachMessage:
-    """Send this text as Julian's reply in this thread, from the inbox the thread is in.
+def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) -> OutreachMessage:
+    """Send this text as Julian's reply to the email `to`, the shop's newest without one, from
+    the inbox the thread is in.
     Never tried twice by itself: a second try could be a second email."""
     # Never one of Julian's: the answer goes to whoever wrote the email it answers.
-    answered = thread.messages.filter(sender=OutreachMessage.Sender.SHOP).last()
+    answered = to or thread.messages.filter(sender=OutreachMessage.Sender.SHOP).last()
     if answered is None:
         raise NotSent("This thread has no email of the shop's to answer.", may_have_gone=False)
     subject = thread.subject

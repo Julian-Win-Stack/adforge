@@ -135,9 +135,13 @@ def fake(settings: SettingsWrapper, httpserver: HTTPServer) -> FakeInstantly:
 
 
 @pytest.fixture(autouse=True)
-def not_sorted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Sorting what comes in is another test's (test_automatic_reply.py)."""
-    monkeypatch.setattr(tasks.sort_and_answer, "apply_async", lambda *args, **options: None)
+def sortings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The emails queued to be sorted, held here: sorting is test_automatic_reply.py's."""
+    queued: list[int] = []
+    monkeypatch.setattr(
+        tasks.sort_and_answer, "apply_async", lambda args, **options: queued.append(*args)
+    )
+    return queued
 
 
 def told(secret: str, email_id: str = REPLY_ID) -> int:
@@ -188,8 +192,9 @@ def test_a_reply_becomes_a_message_on_its_thread_once_by_check_and_by_push(
 
 
 @pytest.mark.django_db
-def test_a_push_alone_takes_the_reply_in(fake: FakeInstantly) -> None:
+def test_a_push_alone_takes_the_reply_in(fake: FakeInstantly, sortings: list[int]) -> None:
     assert told(instantly._webhook_secret()) == 204
+    assert sortings == [OutreachMessage.objects.get(external_id=REPLY_ID).pk]
     assert [sender for sender, _, _ in words()] == ["julian", "shop"]
 
 
@@ -277,9 +282,12 @@ def test_an_email_cut_short_is_read_whole(fake: FakeInstantly) -> None:
     tasks.check_mailboxes()
     assert [text for _, text, _ in words()] == ["all the words", ""]
 
+    OutreachMessage.objects.filter(external_id=REPLY_ID).update(pile="other")
     fake.whole[REPLY_ID] = {"body": {"text": "Yes please"}, "body_fallback_reason": None}
     tasks.retry_emails()
     assert [text for _, text, _ in words()] == ["all the words", "Yes please"]
+    # Sorted on a part of it, it is sorted again.
+    assert OutreachMessage.objects.get(external_id=REPLY_ID).pile == "not_sorted"
     assert not EmailToRetry.objects.exists()
 
 
@@ -314,6 +322,7 @@ def test_a_thread_read_again_has_all_its_emails_or_says_so(fake: FakeInstantly) 
         mailboxes.refresh(thread)
 
 
+@pytest.mark.django_db
 def test_a_scheduled_email_is_kept_once_it_is_sent(fake: FakeInstantly) -> None:
     fake.emails.append(an_email("planned", 4, 6))
     fake.emails.append(an_email("later", 2, 30))
@@ -418,6 +427,10 @@ def test_a_reply_goes_out_in_the_same_thread_from_the_same_inbox(fake: FakeInsta
         )
     ]
     assert (sent.sender, sent.external_id, sent.pile) == ("julian", "sent", "")
+
+    # Or the one it is told to answer.
+    mailboxes.reply(thread, "Hi", to=thread.messages.get(external_id="old"))
+    assert fake.calls[-1][3]["reply_to_uuid"] == "old"
 
 
 @pytest.mark.django_db

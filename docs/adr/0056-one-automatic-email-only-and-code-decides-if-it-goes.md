@@ -23,13 +23,16 @@ and every rule has to hold:
 - The sorter said clear yes. A failed or refused sorting counts as anything else.
 - Instantly's own label is not "not interested".
 - The shop never said no, and never got the automatic reply, in this thread or another.
-- Julian sent only his first email in the thread. It is read again just before sending.
+- Julian sent only his first email in the thread, before the yes. The thread is read again just
+  before sending; when it can't be read whole, the reply waits.
+- No email of the shop's, in any thread, is still to be sorted.
 - All of the reply's words are here: Instantly can give only a part of an email.
 - Nothing newer from the shop is a no or anything else.
 - The product's name is known, when the words name it, and the shop's link is not switched off.
 
 A clear yes that a rule stops becomes anything else, so it waits for Julian and the shop is not
-dropped. A shop that said no gets nothing, and a yes from before the switch stays a clear yes.
+dropped. A shop that said no gets nothing, and a yes from before the switch stays a clear yes. The
+reply answers the yes itself, never a ticket robot's email that came after it.
 
 **At most once beats at least once.** The thread is marked as answered before the email is sent. If
 the mailbox can't say whether it went, it is not sent again and the developer is told. Only when it

@@ -6,6 +6,7 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
@@ -63,25 +64,33 @@ def _answer(message: OutreachMessage) -> ShopLink | None:
     try:
         # Julian may have written a moment ago, or the shop again: read the thread as it is now.
         mailboxes.refresh(thread)
-    except MailboxDown as error:
-        _try_later(message, str(error))
+    except Exception as error:
+        # Also one nobody foresaw: what couldn't be read may be a no, and the reply must not be
+        # left due for good. Only the mailbox's own words are sure to hold none of the shop's.
+        _try_later(message, str(error) if isinstance(error, MailboxDown) else type(error).__name__)
         return None
     message.refresh_from_db()
     thread.refresh_from_db()
     if not _allowed(message):
         return None
-    if _newer(message).filter(pile=Pile.NOT_SORTED).exists():
-        return None  # What it says decides; its sorting is on the way.
+    if OutreachMessage.objects.filter(thread__in=_same_shop(thread), pile=Pile.NOT_SORTED).exists():
+        return None  # Older or newer, it may be a no; its sorting is on the way.
     return _send(message)
 
 
 def _send(message: OutreachMessage) -> ShopLink | None:
     thread = message.thread
     # Marked before it is sent, so that nothing that goes wrong can send it twice.
-    if not OutreachThread.objects.filter(
-        pk=thread.pk, auto_replied_at=None, never_write=False
-    ).update(auto_replied_at=timezone.now()):
-        return None
+    with transaction.atomic():
+        if not OutreachThread.objects.filter(
+            pk=thread.pk, auto_replied_at=None, never_write=False
+        ).update(auto_replied_at=timezone.now()):
+            return None
+        # This one answers the shop's other yeses too. So a message still due in a thread
+        # marked after it became due is the one a stopped worker was answering (_answer).
+        due().filter(thread__in=_same_shop(thread)).exclude(pk=message.pk).update(
+            answer_due_since=None
+        )
     had_link = ShopLink.objects.filter(thread=thread).exists()
     link = shop_links.for_thread(thread)
     text = writing.filled(
@@ -90,7 +99,7 @@ def _send(message: OutreachMessage) -> ShopLink | None:
         product=thread.product_name,
     )
     try:
-        mailboxes.reply(thread, text)
+        mailboxes.reply(thread, text, to=message)
     except NotSent as error:
         if not error.may_have_gone:
             OutreachThread.objects.filter(pk=thread.pk).update(auto_replied_at=None)
@@ -127,8 +136,6 @@ def _nothing_to_do(message: OutreachMessage) -> str:
     if message.pile != Pile.YES:
         return "it is not a clear yes"
     if _same_shop(message.thread).filter(never_write=True).exists():
-        # Marked here too, when the no was in another thread.
-        OutreachThread.objects.filter(pk=message.thread_id).update(never_write=True)
         return "the shop said no before"
     return ""
 
@@ -143,7 +150,8 @@ def _waits_for_julian(message: OutreachMessage) -> str:
         return "only a part of its words is here"
     if _same_shop(thread).filter(auto_replied_at__isnull=False).exists():
         return "the shop already got it"
-    if thread.messages.filter(sender=Sender.JULIAN).count() != 1:
+    julians = [email.at for email in thread.messages.filter(sender=Sender.JULIAN)]
+    if len(julians) != 1 or julians[0] >= message.at:
         return "Julian wrote again after his first email, or that email is not known"
     if _newer(message).filter(pile__in=[Pile.NO, Pile.OTHER]).exists():
         return "the shop wrote something else since"

@@ -206,9 +206,11 @@ def _shop_links() -> QuerySet[ShopLink]:
 
 
 def _replies(links: Iterable[ShopLink]) -> dict[int, OutreachMessage]:
-    """The reply that counts in each link's thread, by the link's id."""
+    """The reply each link's row shows and can move, by the link's id."""
     listed = list(links)
-    by_thread = sorting.shown_replies([link.thread for link in listed if link.thread])
+    by_thread = sorting.shown_replies(
+        [link.thread for link in listed if link.thread], no_first=True
+    )
     return {link.pk: by_thread[link.thread_id] for link in listed if link.thread_id in by_thread}
 
 

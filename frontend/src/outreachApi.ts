@@ -1,5 +1,5 @@
 // Staff's outreach pages (spec #2012).
-import { ApiError, apiFetch } from "./api";
+import { ApiError, apiFetch, detailOf, jsonRequest } from "./api";
 
 export type InstantlyConnection = {
   connected: boolean;
@@ -25,7 +25,7 @@ export type Pile = "not_sorted" | "yes" | "no" | "machine" | "other";
 
 /** Put a shop's reply in another pile. Nothing is sent to the shop. */
 export async function movePile(messageId: number, pile: Pile): Promise<void> {
-  await post(`/api/outreach/messages/${messageId}/pile/`, { pile });
+  await send("POST", `/api/outreach/messages/${messageId}/pile/`, { pile });
 }
 
 /** One box of "How I write to shops" per kind of email. */
@@ -42,22 +42,15 @@ export async function getWriting(): Promise<Writing> {
 /** Saves the boxes given; they are live at once. Refused, with why in plain words, when the
  * automatic reply lost the shop's link. */
 export async function saveWriting(boxes: Partial<Boxes>): Promise<Writing> {
-  return (await (await post("/api/outreach/writing/", { boxes }, "PUT")).json()) as Writing;
+  return (await (await send("PUT", "/api/outreach/writing/", { boxes })).json()) as Writing;
 }
 
 export async function switchAutomaticReply(on: boolean): Promise<void> {
-  await post("/api/outreach/automatic-reply/", { on });
+  await send("POST", "/api/outreach/automatic-reply/", { on });
 }
 
-async function post(path: string, body: unknown, method = "POST"): Promise<Response> {
-  const response = await apiFetch(path, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (response.ok) return response;
-  const said = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-  throw new ApiError(
-    typeof said?.detail === "string" ? said.detail : `The server answered ${response.status}.`,
-  );
+async function send(method: "POST" | "PUT", path: string, body: unknown): Promise<Response> {
+  const response = await apiFetch(path, jsonRequest(method, body));
+  if (!response.ok) throw new ApiError(await detailOf(response));
+  return response;
 }

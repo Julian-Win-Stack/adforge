@@ -8471,7 +8471,7 @@ button.activity-person:hover,
   flex: 1;
   min-height: 190px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-12);
   background: var(--bg);
 }
 
@@ -8524,6 +8524,7 @@ button.activity-person:hover,
 }
 
 button.shop-words-chip {
+  border-radius: var(--radius-pill);
   margin-right: 6px;
   padding: 1px 7px;
   font-size: var(--font-size-13);
@@ -9194,6 +9195,12 @@ button.shop-words-chip {
 
   .activity-row-links {
     --tap-room-x: 6px;
+  }
+
+  /* Its row's own button is right above. */
+  .reply-pile {
+    --tap-room-y: 10px;
+    padding-top: 10px;
   }
 
   /* The fix status, the notes icon and Your ads sit 8px apart. */

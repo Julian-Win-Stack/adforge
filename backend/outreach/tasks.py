@@ -24,9 +24,11 @@ def check_mailboxes() -> None:
     """Every 30 seconds (adforge/settings.py:CELERY_BEAT_SCHEDULE): take in new emails. A
     failed check says so in the log and the next one makes up for it. Then sort and answer
     whatever still waits for it."""
-    if instantly.has_key():
-        _check_instantly()
-    _sort_and_answer()
+    try:
+        if instantly.has_key():
+            _check_instantly()
+    finally:
+        _sort_and_answer()
 
 
 def _check_instantly() -> None:
