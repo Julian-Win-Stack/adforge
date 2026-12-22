@@ -97,6 +97,7 @@ fi
 export DATABASE_URL="postgres://$DB:$DB@localhost:$PORT/$DB"
 export MEDIA_ROOT="$MEDIA"
 export BENCH_ALLOWED=1
+export OPENAI_PICTURES_PER_MINUTE=30  # the live machine shares the account: docs/rate-limits.md
 unset AD_LIMIT_FROM
 mkdir -p "$MEDIA"
 
@@ -125,6 +126,7 @@ The bench is ready. Paste these lines into each shell that runs it:
   export DATABASE_URL=$DATABASE_URL
   export MEDIA_ROOT=$MEDIA
   export BENCH_ALLOWED=1
+  export OPENAI_PICTURES_PER_MINUTE=30
   unset AD_LIMIT_FROM
 
 Then, for example: uv run python manage.py bench_load <set folder>
