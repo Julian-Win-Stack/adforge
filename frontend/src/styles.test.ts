@@ -58,6 +58,7 @@ const circles = new Set([
   ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".offer-box-tick", // a row of the founding offer
   ".activity-on-now-dot", // someone on the app now, on staff's Activity page
+  ".connections-dot", // whether a mailbox works, on staff's Connections page
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes

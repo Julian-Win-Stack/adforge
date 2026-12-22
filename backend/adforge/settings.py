@@ -338,6 +338,23 @@ CELERY_BEAT_SCHEDULE = {
         "task": "activity.tasks.mail_staff_when_shared_videos_are_watched",
         "schedule": 60.0,
     },
+    # New emails from shops (spec #2012): the backup for Instantly telling us at once. A check
+    # nobody took within its half minute is dropped, so a busy worker never faces a pile.
+    "check-mailboxes": {
+        "task": "outreach.tasks.check_mailboxes",
+        "schedule": 30.0,
+        "options": {"expires": 30},
+    },
+    "retry-outreach-emails": {
+        "task": "outreach.tasks.retry_emails",
+        "schedule": 600.0,
+        "options": {"expires": 600},
+    },
+    "keep-instantly-telling-us": {
+        "task": "outreach.tasks.keep_instantly_telling_us",
+        "schedule": 600.0,
+        "options": {"expires": 600},
+    },
     # Within about a minute of the picked ads' last finished video (spec #1787).
     "mail-owners-ads-ready": {
         "task": "activity.tasks.mail_owners_ads_ready",
@@ -481,6 +498,12 @@ FIRECRAWL_URL = os.environ.get("FIRECRAWL_URL", "https://api.firecrawl.dev")
 APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
 
 # Tests point it at a local stand-in.
+
+# Instantly (spec #2012): where outreach emails to shops go out from and their replies come
+# back. Unset, AdForge reads and sends nothing there.
+INSTANTLY_API_KEY = os.environ.get("INSTANTLY_API_KEY", "").strip()
+# Tests point it at a local stand-in.
+INSTANTLY_URL = os.environ.get("INSTANTLY_URL", "https://api.instantly.ai")
 
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
 # Tests point it at a local stand-in.

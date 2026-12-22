@@ -41,6 +41,13 @@ class Mailbox(models.Model):
     last_checked_at = models.DateTimeField(
         null=True, blank=True, help_text="When it was last looked at for new replies."
     )
+    read_up_to = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="The newest email taken in, by when Instantly got it. A check goes on from "
+        "here. Blank: none yet.",
+    )
 
     class Meta:
         verbose_name_plural = "mailboxes"
@@ -182,6 +189,24 @@ class OutreachMessage(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_sender_display()}, {self.at:%Y-%m-%d %H:%M}"
+
+
+class EmailToRetry(models.Model):
+    """An email a check couldn't take in, or only in part, put aside so that it holds up none
+    behind it. It is tried again every 10 minutes and leaves once it is kept."""
+
+    mailbox = models.ForeignKey(Mailbox, on_delete=models.CASCADE, related_name="to_retry")
+    external_id = models.CharField(max_length=998, help_text="The email's own id there.")
+    since = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name_plural = "emails to retry"
+        constraints = [
+            models.UniqueConstraint(fields=["mailbox", "external_id"], name="one_retry_per_email")
+        ]
+
+    def __str__(self) -> str:
+        return self.external_id
 
 
 class ShopLink(models.Model):

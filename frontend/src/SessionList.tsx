@@ -61,6 +61,7 @@ export function SessionList({
   onInvite,
   onPeople,
   onActivity,
+  onConnections,
   onOffer,
   onDevNotes,
   sessions,
@@ -87,6 +88,8 @@ export function SessionList({
   onPeople?: () => void;
   /** Staff only: opens Activity, what each account did and when. */
   onActivity?: () => void;
+  /** Staff only: opens Connections, the mailboxes AdForge reads and answers shops in. */
+  onConnections?: () => void;
   /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
   onOffer?: () => void;
   /** Staff only: opens Dev notes, every note on an ad or scene on this machine. */
@@ -719,6 +722,9 @@ export function SessionList({
         ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
         ...(onActivity ? [{ kind: "item" as const, label: "Activity", onPick: onActivity }] : []),
         ...(onOffer ? [{ kind: "item" as const, label: "Offer", onPick: onOffer }] : []),
+        ...(onConnections
+          ? [{ kind: "item" as const, label: "Connections", onPick: onConnections }]
+          : []),
         ...(onDevNotes ? [{ kind: "item" as const, label: "Dev notes", onPick: onDevNotes }] : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
