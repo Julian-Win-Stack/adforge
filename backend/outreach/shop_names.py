@@ -1,0 +1,43 @@
+"""A shop's name and website, worked out from its email when nothing better says them."""
+
+import re
+
+# Addresses here say nothing about the shop's own website.
+PUBLIC_MAIL_DOMAINS = frozenset(
+    "gmail.com googlemail.com yahoo.com yahoo.co.uk ymail.com hotmail.com hotmail.co.uk "
+    "outlook.com live.com msn.com aol.com icloud.com me.com mac.com proton.me protonmail.com "
+    "gmx.com gmx.de mail.com zoho.com naver.com qq.com 163.com 126.com yandex.com".split()
+)
+
+
+def shop_domain(address: str) -> str:
+    """The domain of a shop's email address (or a domain as it is); blank for a public mail
+    service's."""
+    domain = address.rpartition("@")[2].lower()
+    return "" if domain in PUBLIC_MAIL_DOMAINS else domain
+
+
+def shop_name(sender_name: str, email: str, website: str) -> str:
+    """What to call the shop. People sign as "Shop Support", "Anne from Shop" or only
+    themselves, so the words of the sender's name that spell the website's name are taken:
+    "Lois from Two red kites" at tworedkites.example is "Two red kites". With none,
+    the website's own name; with no website, the sender's name as it is."""
+    if not website:
+        return sender_name.strip() or email.partition("@")[0]
+    site = website.lower().removeprefix("www.").partition(".")[0]
+    letters = _letters(site)
+    words = sender_name.split()
+    best = ""
+    for start in range(len(words)):
+        for end in range(start + 1, len(words) + 1):
+            run = " ".join(words[start:end])
+            # Half of the website's name at least, so "Shop" alone never stands for shoporbello.
+            if _letters(run) in letters and len(_letters(run)) * 2 >= max(
+                len(letters), 2 * len(_letters(best)) + 1
+            ):
+                best = run
+    return best.strip(" -–—|,.~@") or site.replace("-", " ").title()
+
+
+def _letters(words: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", words.lower().replace("&", "and"))
