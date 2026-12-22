@@ -7166,6 +7166,102 @@ button.watch-question-choice:hover:not(:disabled) {
   margin: 0;
 }
 
+/* A shop's own page (ticket #2016): its product and email as two quiet rows, each with
+   Change, on the sign-in card. */
+.start-title {
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.start-lead {
+  text-wrap: balance;
+}
+
+.start-said {
+  margin-bottom: 8px;
+}
+
+.start-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+}
+
+.start-photo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  object-fit: cover;
+}
+
+.start-row-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.start-row-label,
+.start-row-address {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.start-row-address {
+  color: var(--text-3);
+}
+
+.start-row-value {
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+/* A page's name or address can run long: the row keeps to a few lines of each. */
+.start-row-value,
+.start-row-address {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* The email is read to check it, so it always shows whole. */
+.start-row-email {
+  display: block;
+}
+
+.start-change {
+  flex: none;
+  font-size: var(--font-size-13);
+}
+
+.start-under-box:empty {
+  display: none;
+}
+
+.start-hint {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  overflow-wrap: anywhere;
+}
+
+.start-fine {
+  margin-top: 16px;
+}
+
 /* Staff's invite dialog: it floats over the app, centred. */
 .dialog-backdrop {
   position: fixed;
@@ -7745,7 +7841,48 @@ button.watch-question-choice:hover:not(:disabled) {
   text-align: left;
 }
 
-.activity-person:hover,
+/* Open thread sits over the row's top right corner, beside the button it can't be inside. */
+.activity-person-item {
+  position: relative;
+}
+
+.activity-thread {
+  color: var(--accent-text);
+  font-size: var(--font-size-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.activity-thread:hover {
+  color: var(--accent);
+}
+
+.activity-person-item .activity-thread {
+  position: absolute;
+  top: 10px;
+  right: 8px;
+}
+
+.activity-person-line[data-shop] {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding-right: 110px;
+}
+
+.activity-shop-name {
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.activity-not-started {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+button.activity-person:hover,
 .activity-person[aria-current="true"] {
   background: var(--surface-2);
 }

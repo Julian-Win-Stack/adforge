@@ -11,10 +11,18 @@ export type ActivityStep = {
   known: boolean;
 };
 
+/** The shop a link was made for, and the email thread Julian wrote to it in. */
+export type ActivityShop = {
+  name: string;
+  switched_off: boolean;
+  thread: { url: string; wrote_to: string; from: string } | null;
+};
+
 export type ActivityPerson = {
-  id: number;
+  /** Null for a shop with its own link and no account yet. */
+  id: number | null;
   email: string;
-  joined_at: string;
+  joined_at: string | null;
   joined_by: string | null;
   last_seen_at: string | null;
   on_now: boolean;
@@ -25,6 +33,10 @@ export type ActivityPerson = {
   ads_finished: number;
   steps: ActivityStep[];
   stopped_at: string | null;
+  /** Only for a shop with its own link (ticket #2016). */
+  shop?: ActivityShop | null;
+  /** The link's own id, on a shop with no account yet. */
+  link?: number;
 };
 
 export type ActivityList = {

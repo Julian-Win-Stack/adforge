@@ -222,11 +222,17 @@ const LINKS: ActivityLinks = {
 };
 
 /** Stands in for the server: who is signed in, their chats, and the three Activity reads. */
-function fakeBackend({ staff }: { staff: boolean }) {
+function fakeBackend({
+  staff,
+  people = [OTHER, SHOP],
+}: {
+  staff: boolean;
+  people?: ActivityPerson[];
+}) {
   const requests: string[] = [];
   const list: ActivityList = {
     recorded_from: "2026-12-16T00:00:00Z",
-    people: [OTHER, SHOP],
+    people,
     not_confirmed: [{ email: "waiting@example.com", at: "2026-12-16T10:30:05Z" }],
   };
   let rows = [...NEWEST];
@@ -389,6 +395,44 @@ test("the steps strip shows the time a reached step took, grey unreached ones an
   expect(other.getByText("on now")).toBeTruthy();
   expect(shop.getByText("3 h ago").getAttribute("title")).toBe("Wed, Dec 16, 2026, 9:00:00 AM UTC");
   expect(dialog.getByText("waiting@example.com")).toBeTruthy();
+});
+
+test("a shop with its own link shows by name with Open thread, also before it has an account", async () => {
+  const thread = {
+    url: "https://mail.example/thread-1",
+    wrote_to: "hello@copperline.example",
+    from: "Instantly",
+  };
+  const people = [
+    { ...SHOP, shop: { name: "Copperline", switched_off: false, thread } },
+    {
+      ...SHOP,
+      id: null,
+      link: 7,
+      email: "info@birchbloom.example",
+      joined_at: null,
+      last_seen_at: null,
+      device: null,
+      stopped_at: null,
+      shop: { name: "Birch & Bloom", switched_off: true, thread: null },
+    },
+  ];
+  fakeBackend({ staff: true, people });
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+
+  const started = await dialog.findByRole("button", { name: "Copperline, shop@example.com" });
+  expect(
+    within(started).getByText("You wrote to hello@copperline.example · Instantly"),
+  ).toBeTruthy();
+  const open = dialog.getAllByRole("link", { name: /Open thread/ });
+  expect(open.map((one) => one.getAttribute("href"))).toEqual([thread.url]);
+  // No account yet: a row, with no timeline to open.
+  expect(dialog.queryByRole("button", { name: /Birch & Bloom/ })).toBeNull();
+  const waiting = within(dialog.getByText("Birch & Bloom").closest("li")!);
+  expect(waiting.getByText("not started yet")).toBeTruthy();
+  expect(waiting.getByText("link switched off")).toBeTruthy();
 });
 
 test("a person's timeline shows seconds, day headings, the gap lines and the replay link", async () => {

@@ -1121,6 +1121,89 @@ export async function answerSharedVideo(
   return readJson<SharedQuestion>(response);
 }
 
+/** What a shop's own link shows before the shop has started (ticket #2016). */
+export type ShopLinkPage = {
+  state: "ready";
+  shop: string;
+  email: string;
+  product: {
+    search: "looking" | "found" | "not_found";
+    page: string;
+    name: string;
+    photo: string;
+  };
+};
+
+/** What opening a shop's own link gives: its page, the account it signed this browser into,
+ * a word to staff, who stay staff, or a link that is off. */
+export type ShopLinkAnswer =
+  | ShopLinkPage
+  | { state: "in"; account: Account; session: string | null }
+  | { state: "staff"; detail: string }
+  | { state: "off" };
+
+/** The email typed on a shop's own page has an account that page can't open. */
+export class EmailTakenError extends ApiError {}
+
+function shopLinkUrl(token: string, what = ""): string {
+  return `/api/shop-links/${encodeURIComponent(token)}/${what}`;
+}
+
+/** The answer to a call on a shop's own link, or null when the link is off. */
+async function shopLinkJson<T>(response: Response): Promise<T | null> {
+  if (response.status === 404) return null;
+  if (response.status === 429) throw new ApiError(TOO_MANY_TRIES);
+  if (response.status === 409) {
+    const { code, detail } = (await response.json()) as { code: string; detail: string };
+    throw code === "email_taken" ? new EmailTakenError(detail) : new ApiError(detail);
+  }
+  return readJson<T>(response);
+}
+
+/** Says this browser opened a shop's own link; once the shop has started, that signs it in. */
+export async function openShopLink(token: string): Promise<ShopLinkAnswer> {
+  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", {}));
+  return (await shopLinkJson<ShopLinkAnswer>(response)) ?? { state: "off" };
+}
+
+/** The product as a shop's own link has it now, or null when its page is over (started, or
+ * switched off). */
+export async function readShopLink(token: string): Promise<ShopLinkPage["product"] | null> {
+  const page = await shopLinkJson<ShopLinkPage | { state: "started" }>(
+    await fetch(shopLinkUrl(token)),
+  );
+  return page?.state === "ready" ? page.product : null;
+}
+
+const LINK_OFF = "This link is off. Reply to the email it came in and ask for a new one.";
+
+/** Puts the product on the pasted page in place of the link's. */
+export async function pasteShopProduct(
+  token: string,
+  page: string,
+): Promise<ShopLinkPage["product"]> {
+  const response = await apiFetch(shopLinkUrl(token, "product/"), jsonRequest("POST", { page }));
+  const now = await shopLinkJson<ShopLinkPage>(response);
+  if (now === null) throw new ApiError(LINK_OFF);
+  return now.product;
+}
+
+/** Make my ad: makes the shop's account and starts its first session. `otherEmail` is the
+ * other spelling of an email that looks mistyped, or blank. */
+export async function startShopLink(
+  token: string,
+  email: string,
+  otherEmail: string,
+): Promise<{ account: Account; session: string | null }> {
+  const response = await apiFetch(
+    shopLinkUrl(token, "start/"),
+    jsonRequest("POST", { email, other_email: otherEmail }),
+  );
+  const started = await shopLinkJson<{ account: Account; session: string | null }>(response);
+  if (started === null) throw new ApiError(LINK_OFF);
+  return started;
+}
+
 async function readJson<T>(response: Response): Promise<T> {
   if (response.ok) return (await response.json()) as T;
   return refused(response);

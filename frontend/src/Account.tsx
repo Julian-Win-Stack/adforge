@@ -32,7 +32,7 @@ function said(error: unknown): string {
 
 /** The page around the sign-in and invite forms: the logo and a card on the chat's warm
  * light, nothing else of the app. */
-function Gate({ children, area }: { children: ReactNode; area?: string }) {
+export function Gate({ children, area }: { children: ReactNode; area?: string }) {
   return (
     <main className="gate" data-area={area}>
       <div className="gate-card">

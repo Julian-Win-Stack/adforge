@@ -1,6 +1,10 @@
+from django.conf import settings
 from django.contrib import admin
+from django.db.models import QuerySet
 from django.http import HttpRequest
+from django.utils import timezone
 
+from . import shop_links
 from .models import (
     Draft,
     Mailbox,
@@ -38,6 +42,13 @@ class OutreachThreadAdmin(admin.ModelAdmin[OutreachThread]):
     list_filter = ["pile", "never_write", "mailbox"]
     search_fields = ["shop_name", "shop_email", "website"]
     raw_id_fields = ["session"]
+    actions = ["make_shop_link"]
+
+    @admin.action(description="Make the shop's own link")
+    def make_shop_link(self, request: HttpRequest, threads: QuerySet[OutreachThread]) -> None:
+        for thread in threads:
+            link = shop_links.for_thread(thread)
+            self.message_user(request, f"{link.shop_name}: {_address(request, link)}")
 
     def has_delete_permission(
         self, request: HttpRequest, obj: OutreachThread | None = None
@@ -52,6 +63,11 @@ class OutreachMessageAdmin(admin.ModelAdmin[OutreachMessage]):
     list_select_related = ["thread"]
     search_fields = ["thread__shop_name", "thread__shop_email"]
     raw_id_fields = ["thread"]
+
+
+def _address(request: HttpRequest, link: ShopLink) -> str:
+    base = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
+    return shop_links.address(base, link)
 
 
 @admin.register(ShopLink)
@@ -70,6 +86,20 @@ class ShopLinkAdmin(admin.ModelAdmin[ShopLink]):
     search_fields = ["shop_name", "email", "other_email"]
     readonly_fields = ["token", "account"]
     raw_id_fields = ["thread"]
+    actions = ["show_links", "switch_off", "switch_on"]
+
+    @admin.action(description="Show the links")
+    def show_links(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
+        for link in links:
+            self.message_user(request, f"{link.shop_name}: {_address(request, link)}")
+
+    @admin.action(description="Switch off")
+    def switch_off(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
+        links.filter(switched_off_at=None).update(switched_off_at=timezone.now())
+
+    @admin.action(description="Switch back on")
+    def switch_on(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
+        links.update(switched_off_at=None)
 
 
 @admin.register(Draft)

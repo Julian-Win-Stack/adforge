@@ -131,31 +131,60 @@ def _opened(link: str, shop: str) -> FoundProduct | None:
         if not _same_site(page.product_link(link), shop):
             logger.info("%s is not on %s", link, shop)
             return None
-        got = page.download(
-            _without_tracking(link),
-            max_bytes=page.MAX_PAGE_BYTES,
-            what="product page",
-            retry_delays=_RETRY_DELAYS,
-            longest_wait=_LONGEST_WAIT,
-        )
+        got = _downloaded(link, _RETRY_DELAYS)
         if not _same_site(got.final_url, shop):
             logger.info("%s leads to %s, not on %s", link, got.final_url, shop)
             return None
-        read = page.parse(got, only_page_product=True, ignoring_query=True)
-        soup = BeautifulSoup(got.content, "html.parser", from_encoding=got.charset)
+        product, is_products = _read(got)
     except _UNREADABLE as error:
         logger.info("%s could not be read: %s", link, error)
         return None
-    declared = bool(read.declared or read.product_groups)
-    if not _is_products(got.final_url, soup, declared=declared):
+    if not is_products:
         logger.info("%s is not a product's page", got.final_url)
         return None
-    name = read.name if declared else _meta(soup, "og:title") or read.name
-    return FoundProduct(
+    return product
+
+
+class NotOpened(Exception):
+    """A pasted link that isn't a web page, or whose page isn't there."""
+
+
+def product_at(link: str) -> FoundProduct:
+    """The product on the page a shop owner pasted, on any site. They say it is their
+    product, so the page needn't declare one. A page that turned us away or is down just now
+    comes back with no name or photo: the chat reads pages in a real browser and may still
+    get it. Asked once, since the owner is waiting. Raises NotOpened."""
+    try:
+        link = _without_tracking(page.product_link(link))
+        return _read(_downloaded(link, ()))[0]
+    except (page.PageRefused, OutsideServiceDown) as error:
+        logger.info("%s could not be read: %s", link, error)
+        return FoundProduct(link=link, name="", photo="")
+    except _UNREADABLE as error:
+        raise NotOpened(str(error)) from error
+
+
+def _downloaded(link: str, retry_delays: tuple[float, ...]) -> page.Download:
+    return page.download(
+        _without_tracking(link),
+        max_bytes=page.MAX_PAGE_BYTES,
+        what="product page",
+        retry_delays=retry_delays,
+        longest_wait=_LONGEST_WAIT,
+    )
+
+
+def _read(got: page.Download) -> tuple[FoundProduct, bool]:
+    """The product a downloaded page shows, and whether the page is that product's own."""
+    read = page.parse(got, only_page_product=True, ignoring_query=True)
+    soup = BeautifulSoup(got.content, "html.parser", from_encoding=got.charset)
+    declared = bool(read.declared or read.product_groups)
+    product = FoundProduct(
         link=_without_tracking(got.final_url),
-        name=name,
+        name=read.name if declared else _meta(soup, "og:title") or read.name,
         photo=read.photo_urls[0] if read.photo_urls else "",
     )
+    return product, _is_products(got.final_url, soup, declared=declared)
 
 
 def _is_products(link: str, soup: BeautifulSoup, *, declared: bool) -> bool:

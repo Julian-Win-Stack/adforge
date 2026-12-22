@@ -1,0 +1,163 @@
+"""The shop's own page behind its link (`/start/<token>`, ticket #2016): public, no sign-in.
+Reading it changes nothing; opening it signs the browser into the account the link made, once
+there is one."""
+
+from typing import Any
+
+from django.contrib import auth
+from django.contrib.auth.models import User
+from django.http import Http404
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework import permissions, serializers, status
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+
+from accounts.api import ThrottlePostsOnly, account_body, check_csrf
+from activity import recording, staff_looks
+from activity.models import Row
+from chat.api import NotSent
+from chat.models import Session
+from jobs.product_page_finder import NotOpened, product_at
+
+from . import shop_links
+from .models import ShopLink
+
+CANNOT_OPEN = "We couldn't open that page. Check the link and try again."
+ALREADY_STARTED = "Your ad has already started. Reload the page to see it."
+EMAIL_TAKEN = "That email already has an AdForge account."
+NO_PRODUCT = "Paste the link to your product's page first."
+STAFF = (
+    "You're signed in as staff, so this link doesn't sign you in as the shop. "
+    "Open it in a private window to use it."
+)
+
+
+def _page(link: ShopLink) -> dict[str, Any]:
+    """What the page shows before the shop has started."""
+    return {
+        "state": "ready",
+        "shop": link.shop_name,
+        "email": link.email,
+        "product": {
+            "search": shop_links.search_state(link),
+            "page": link.product_page,
+            "name": link.product_name,
+            "photo": link.product_photo,
+        },
+    }
+
+
+def _signed_in(request: Request, account: User, session: Session | None) -> Response:
+    """Signs the browser into the account the link made, and says which session to show."""
+    if auth.get_user(request._request) != account:
+        auth.login(request._request, account)
+    return Response(
+        {
+            "state": "in",
+            "account": account_body(account),
+            "session": str(session.pk) if session else None,
+        }
+    )
+
+
+def _refused(code: str, detail: str) -> Response:
+    return Response({"code": code, "detail": detail}, status=status.HTTP_409_CONFLICT)
+
+
+class _ShopLinkView(ThrottlePostsOnly, APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "shop-link"
+
+    def handle_exception(self, exc: Exception) -> Response:
+        return super().handle_exception(Http404() if isinstance(exc, shop_links.NotOpen) else exc)
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class ShopPage(_ShopLinkView):
+    """GET /api/shop-links/<token>/: what the page shows, asked again while the product is
+    being found. It records nothing and signs nobody in."""
+
+    def get(self, request: Request, token: str) -> Response:
+        link = shop_links.opened(token)
+        if link.account is not None:
+            return Response({"state": "started"})
+        return Response(_page(link))
+
+
+class OpenShopLink(_ShopLinkView):
+    """POST /api/shop-links/<token>/open/: the page was opened in a browser. Recorded, except
+    for staff's own looks; once the shop has started it signs the browser in. A browser signed
+    in as staff stays staff."""
+
+    def post(self, request: Request, token: str) -> Response:
+        check_csrf(request)
+        link = shop_links.opened(token)
+        if not staff_looks.is_staff_look(request._request, ""):
+            ShopLink.objects.filter(pk=link.pk, opened_at=None).update(opened_at=timezone.now())
+            recording.record(
+                Row.Kind.LINK_OPENED,
+                shop_link=link,
+                user_agent=request.headers.get("User-Agent", ""),
+            )
+        if link.account is None:
+            return Response(_page(link))
+        if recording.viewer_is_staff(request._request):
+            return Response({"state": "staff", "detail": STAFF})
+        return _signed_in(request, link.account, shop_links.newest_session(link.account))
+
+
+class PastedLinkSerializer(serializers.Serializer[None]):
+    page = serializers.CharField(max_length=shop_links.LINK_LENGTH)
+
+    def validate_page(self, page: str) -> str:
+        return page if "://" in page else f"https://{page}"
+
+
+class ShopLinkProduct(_ShopLinkView):
+    """POST /api/shop-links/<token>/product/: the shop pasted another product's page. Answers
+    the page as it now is, with that product's name and photo."""
+
+    def post(self, request: Request, token: str) -> Response:
+        check_csrf(request)
+        shop_links.opened(token)  # Nothing is fetched for a link that is off.
+        given = PastedLinkSerializer(data=request.data)
+        if not given.is_valid():
+            return _refused("no_page", CANNOT_OPEN)
+        try:
+            product = product_at(given.validated_data["page"])
+            return Response(_page(shop_links.set_product(token, product)))
+        except NotOpened:
+            return _refused("no_page", CANNOT_OPEN)
+        except shop_links.AlreadyStarted:
+            return _refused("started", ALREADY_STARTED)
+
+
+class StartSerializer(serializers.Serializer[None]):
+    # The email becomes the username, which holds at most 150 characters.
+    email = serializers.EmailField(max_length=150)
+    other_email = serializers.EmailField(required=False, allow_blank=True, default="")
+
+
+class StartFromShopLink(_ShopLinkView):
+    """POST /api/shop-links/<token>/start/: Make my ad."""
+
+    def post(self, request: Request, token: str) -> Response:
+        check_csrf(request)
+        if recording.viewer_is_staff(request._request):
+            return _refused("staff", STAFF)
+        given = StartSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        try:
+            started = shop_links.start(token, **given.validated_data)
+        except shop_links.EmailTaken:
+            return _refused("email_taken", EMAIL_TAKEN)
+        except shop_links.NoProduct:
+            return _refused("no_product", NO_PRODUCT)
+        except NotSent as refused:
+            return _refused("not_sent", str(refused))
+        return _signed_in(request, started.account, started.session)

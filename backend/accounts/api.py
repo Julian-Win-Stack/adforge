@@ -39,7 +39,7 @@ WRONG_SIGN_IN = "That email and password don't match."
 EMAIL_TAKEN = "That email already has an account. Sign in instead."
 
 
-def _account(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
+def account_body(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
     """Who is signed in, and the account's free ad limit (null when it has none)."""
     limit = ad_limit.for_account(user) if isinstance(user, User) else None
     records = recording.records(user)
@@ -63,7 +63,7 @@ def _account(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
     return account
 
 
-def _check_csrf(request: Request) -> None:
+def check_csrf(request: Request) -> None:
     """DRF checks CSRF only for a signed-in person, and these are for people not signed in
     yet, so check it here (behaviour 9)."""
     SessionAuthentication().enforce_csrf(request)
@@ -120,7 +120,7 @@ class SignIn(APIView):
     throttle_scope = "sign-in"
 
     def post(self, request: Request) -> Response:
-        _check_csrf(request)
+        check_csrf(request)
         given = SignInSerializer(data=request.data)
         if not given.is_valid():
             return Response({"detail": WRONG_SIGN_IN}, status=status.HTTP_400_BAD_REQUEST)
@@ -134,7 +134,7 @@ class SignIn(APIView):
                     return _confirm_first(request, pending)
             return Response({"detail": WRONG_SIGN_IN}, status=status.HTTP_400_BAD_REQUEST)
         auth.login(request._request, user)
-        return Response(_account(user))
+        return Response(account_body(user))
 
 
 class SignOut(APIView):
@@ -152,7 +152,7 @@ class Me(APIView):
     def get(self, request: Request) -> Response:
         if not request.user.is_authenticated:
             return Response({"detail": "Not signed in."}, status=status.HTTP_401_UNAUTHORIZED)
-        return Response(_account(request.user))
+        return Response(account_body(request.user))
 
 
 class Check(APIView):
@@ -271,7 +271,7 @@ class InviteByToken(ThrottlePostsOnly, APIView):
         return Response({"email": invite.email if isinstance(invite, Invite) else None})
 
     def post(self, request: Request, token: str) -> Response:
-        _check_csrf(request)
+        check_csrf(request)
         if isinstance(_open_invite(token), SignUpLink):
             return self._sign_up(request, token)
         given = PasswordSerializer(data=request.data)
@@ -295,7 +295,7 @@ class InviteByToken(ThrottlePostsOnly, APIView):
             invite.used_at = timezone.now()
             invite.save(update_fields=["used_at"])
         auth.login(request._request, user)
-        return Response(_account(user))
+        return Response(account_body(user))
 
     def _sign_up(self, request: Request, token: str) -> Response:
         given = SignUpSerializer(data=request.data)
@@ -334,7 +334,7 @@ class ConfirmEmail(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request: Request, token: str) -> Response:
-        _check_csrf(request)
+        check_csrf(request)
         pending = emails.pending_of_confirm_token(token)
         if pending is None or not _open_pending(pending.email).filter(pk=pending.pk).exists():
             raise Http404
@@ -360,7 +360,7 @@ class ConfirmEmail(APIView):
             PendingSignUp.objects.filter(email=pending.email).delete()
             raise Http404 from None
         auth.login(request._request, user)
-        return Response(_account(user))
+        return Response(account_body(user))
 
 
 class EmailSerializer(serializers.Serializer[None]):
@@ -384,7 +384,7 @@ class ResendConfirm(APIView):
     throttle_scope = "sign-in"
 
     def post(self, request: Request) -> Response:
-        _check_csrf(request)
+        check_csrf(request)
         given = EmailSerializer(data=request.data)
         email = given.validated_data["email"].lower() if given.is_valid() else ""
         pending = _open_pending(email).first()
@@ -404,7 +404,7 @@ class PasswordReset(APIView):
     throttle_scope = "sign-in"
 
     def post(self, request: Request) -> Response:
-        _check_csrf(request)
+        check_csrf(request)
         user = _account_for(request.data)
         if user is not None:
             with suppress(CouldNotSend):  # Logged; 204 either way, as above.
@@ -427,7 +427,7 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
         return Response({"email": user.email})
 
     def post(self, request: Request, uid: str, token: str) -> Response:
-        _check_csrf(request)
+        check_csrf(request)
         given = PasswordSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         password = given.validated_data["password"]
@@ -446,7 +446,7 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
             user.set_password(password)
             user.save()
         auth.login(request._request, user)
-        return Response(_account(user))
+        return Response(account_body(user))
 
 
 class MoreAdsSerializer(serializers.Serializer[None]):
@@ -788,7 +788,7 @@ class PayLink(ThrottlePostsOnly, APIView):
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
-        _check_csrf(request)
+        check_csrf(request)
         given = PayLinkSerializer(data=request.data)
         if not given.is_valid():
             return _refused("email", ["Type your email, like you@shop.com."])
@@ -842,7 +842,7 @@ class PayLinkDone(ThrottlePostsOnly, APIView):
 
     def post(self, request: Request, token: str) -> Response:
         _offer_is_on()
-        _check_csrf(request)
+        check_csrf(request)
         given = PasswordSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         try:
@@ -854,4 +854,4 @@ class PayLinkDone(ThrottlePostsOnly, APIView):
             detail = "Couldn't reach the card service. Try again in a minute."
             return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         auth.login(request._request, user)
-        return Response(_account(user), status=status.HTTP_201_CREATED)
+        return Response(account_body(user), status=status.HTTP_201_CREATED)
