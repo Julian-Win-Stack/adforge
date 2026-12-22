@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
-from jobs import ad_words, assembly, end_card_example, page_text
+from jobs import ad_words, assembly, end_card_example, page_text, still_cover
 from jobs.ad_words import MEASURED_AT_JOIN
 from jobs.end_card_example import CARD_HEADING
 from jobs.models import Job, ProducedItem, Product
@@ -378,6 +378,8 @@ OFF_MIDDLE = """
 .scene-text {position:absolute;left:80px;right:188px;top:400px;text-align:center;margin:0;
 color:#fff;font:700 60px Inter;animation:show .12s both}
 </style>
+<div data-start="cut:1:start" data-end="cut:1:end"
+     style="position:absolute;inset:0;background:#1d2733"></div>
 <p class="scene-text" data-start="cut:1:start" data-end="cut:1:end">Made to carry</p>
 """
 
@@ -399,10 +401,15 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
         join,
     )
     written = results_of("write_words_page")[-1]
+    job.refresh_from_db()
+    assert job.words_page is not None
+    [[_, _, cut_end]] = job.words_page["timings"]
     _, _, findings = written.partition("Findings to fix before joining:")
     assert "The end card's lines" in findings and "Scene 1's line “Made to carry”" in findings
     assert findings.count("centered at 486 across") == 2
     assert findings.count("54 left of the frame's middle (540)") == 2
+    # A fill that hides the whole filmed clip for its whole time is told as a still.
+    assert still_cover.STILL_SCENE.format(scene=1, start=0.0, end=cut_end) in findings
     assert MEASURED_AT_JOIN not in results_of("assemble_ad")[-1]
 
     def written_before_the_measurement(**changes: Any) -> None:
@@ -410,7 +417,9 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
         assert job.words_page is not None and job.words_page["review"] is not None
         old_review = dict(job.words_page["review"])
         old_review.pop("layout_findings")
+        old_review.pop("still_findings")
         job.words_page.pop("layout_told", None)
+        job.words_page.pop("still_told", None)
         job.words_page.update(cast(Any, {"review": old_review, **changes}))
         job.save(update_fields=["words_page"])
 
@@ -422,6 +431,7 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     assert "nothing was made again" in first
     assert first.splitlines()[-1].startswith(MEASURED_AT_JOIN), first
     assert "centered at 486 across" in first.splitlines()[-1]
+    assert still_cover.STILL_SCENE.format(scene=1, start=0.0, end=cut_end) in first
     assert MEASURED_AT_JOIN not in second
 
     # An old page drawn again for a moved timeline is measured on the new drawing.

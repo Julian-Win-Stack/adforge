@@ -334,6 +334,14 @@ NOT_CHECKED_NOTE = (
     "not checked for burned-in words (the vision model's filter refused it): "
     "it can start a drawing, it can't be kept as the shot"
 )
+# Told when a fitted starting picture keeps a shop photo's burned-in words: those were added by
+# whoever made the photo (callouts, captions, badges), so filming cannot hold them.
+FILMED_WORDS = (
+    "Added words like these don't survive filming: a camera move carries words near the "
+    "edges out of the frame, and the video model redraws small letters in every frame. "
+    "Before you film from this picture, erase them from it and write those words on the "
+    "words page, which draws them sharp over the moving clip."
+)
 PHOTO_ON_PRODUCT_NOTE = (
     "Burned-in words on the product ({where}): code can't remove them, so a shot kept "
     "from this picture shows them unless the part you use leaves them out."
@@ -348,10 +356,11 @@ PHOTO_NOT_CHECKED_NOTE = (
 )
 WORDS_IN_PICTURE = (
     "Library item {number}'s burned-in words ({where}) are in this picture: "
-    "code could not remove them."
+    "code could not remove them. " + FILMED_WORDS
 )
 SOURCE_PHOTO_WORDS = (
-    "The source used from library item {number} still shows burned-in words ({where})."
+    "The source used from library item {number} still shows burned-in words ({where}). "
+    + FILMED_WORDS
 )
 
 ALL_OF_FRAME: Box = (0, 0, 100, 100)

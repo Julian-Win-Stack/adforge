@@ -71,6 +71,7 @@ def test_photo_keeps_the_words_the_erase_service_cannot_remove(fake_model: FakeM
 
     expected = frame_words.WORDS_IN_PICTURE.format(number=1, where="bottom")
     assert frame_words.ready(job, item, None) == (file, expected)
+    assert frame_words.FILMED_WORDS in expected
     assert frame_words.ready(job, item, None) == (file, expected)
     assert frame_words.ready(job, item, (0, 0, 100, 70)) == (file, "")
     saved = library.library_of(job)[0]
@@ -110,6 +111,7 @@ def test_photo_erase_preserves_the_product_words_and_changes_only_the_caption(
 
     assert fitted != file
     assert note == frame_words.WORDS_IN_PICTURE.format(number=1, where="bottom")
+    assert frame_words.FILMED_WORDS in note
     assert frame_words.ready(job, item, None) == (fitted, note)
     with Image.open(io.BytesIO(file_store.read(fitted))) as image:
         assert image.getpixel((100, 148)) == (10, 100, 150)
@@ -186,6 +188,7 @@ def test_worn_product_uses_the_cleaned_native_photo_inside_the_saved_crop(
     prepared, note = tool._new_place_source(step, detached_crop)
 
     assert note == frame_words.SOURCE_PHOTO_WORDS.format(number=1, where="middle")
+    assert frame_words.FILMED_WORDS in note
     with Image.open(io.BytesIO(file_store.read(prepared.file))) as image:
         assert image.size == (140, 70)
         assert image.getpixel((70, 13)) == (10, 100, 150)
@@ -217,5 +220,6 @@ def test_shifted_words_in_the_paste_margin_do_not_count_as_erased(fake_model: Fa
 
     assert prepared == file
     assert note == frame_words.WORDS_IN_PICTURE.format(number=1, where="bottom")
+    assert frame_words.FILMED_WORDS in note
     (retained,) = real_pictures.real_pictures(job)
     assert retained.words and retained.words.remain and not retained.words.erased
