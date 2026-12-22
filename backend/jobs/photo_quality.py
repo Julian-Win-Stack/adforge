@@ -17,6 +17,7 @@ MAX_SIDE = 4000
 FACTORS = (1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8)
 SURVIVAL = 0.85
 SHARP_FACTOR = 1.35
+MEASURE_FAILURES = (OSError, ValueError, SyntaxError, Image.DecompressionBombError)
 
 
 @dataclass(frozen=True)
@@ -122,10 +123,19 @@ def pixel_note(job: Job, file: str, content: bytes | None = None) -> str:
     return "" if measurement is None else measurement.note
 
 
+def quiet_pixel_note(content: bytes) -> str | None:
+    """The photo's pixel note, or None when it can't be measured, with nothing told: then
+    pixel_note says why."""
+    try:
+        return measure(content).note
+    except MEASURE_FAILURES:
+        return None
+
+
 def measure_file(job: Job, file: str, content: bytes | None = None) -> PhotoMeasure | None:
     try:
         return measure(file_store.read(file) if content is None else content)
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
+    except MEASURE_FAILURES as error:
         notices.post_notice(
             job,
             notices.PHOTO_NOT_MEASURED,

@@ -179,8 +179,8 @@ from .scenes import (
     BeforePicturePlan,
     BrollSceneToDraw,
 )
+from .threads import PICTURE_WORK_CONCURRENCY, page_photo_answers
 from .threads import closing_its_connection as _closing_its_connection
-from .threads import page_photo_answers
 
 if TYPE_CHECKING:
     from agents.models import ToolCall
@@ -1287,24 +1287,30 @@ def save_photos(
                 staged.append(candidate)
             else:
                 _keep_larger_page_photo(kept, candidate, downloaded.content)
-        prepared = [
-            (
-                _prepare_photo(
-                    job,
-                    None,
-                    photo.file.read_bytes(),
-                    photo.content_type,
-                    source_url=photo.source_url,
-                    has_face=bool(photo.face),
-                    picked_as=photo.label,
-                    copy_links=photo.copy_links,
-                    seen_small=photo.seen_small,
-                ),
-                photo.face is None,
-                photo.size,
-            )
-            for photo in staged
-        ]
+        contents = [photo.file.read_bytes() for photo in staged]
+        # Measured all at once; one that can't be is measured again below, which tells why.
+        with page_photo_answers(
+            photo_quality.quiet_pixel_note, contents, at_once=PICTURE_WORK_CONCURRENCY
+        ) as pixel_notes:
+            prepared = [
+                (
+                    _prepare_photo(
+                        job,
+                        None,
+                        content,
+                        photo.content_type,
+                        source_url=photo.source_url,
+                        has_face=bool(photo.face),
+                        pixel_note=pixel_note,
+                        picked_as=photo.label,
+                        copy_links=photo.copy_links,
+                        seen_small=photo.seen_small,
+                    ),
+                    photo.face is None,
+                    photo.size,
+                )
+                for photo, content, pixel_note in zip(staged, contents, pixel_notes, strict=True)
+            ]
 
     def face_in(photo: ProductPhoto) -> bool:
         return note_face(job, photo.source_url, photo.file, remember_failure=True)
