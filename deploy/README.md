@@ -33,7 +33,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
 SITE_ADDRESS=<the machine's name>.<region>.cloudapp.azure.com
 # With a domain: SITE_ADDRESS="app.<domain>, <the machine's name>.<region>.cloudapp.azure.com"
 # WEBSITE_ADDRESS=<domain>        the website; leave it out of SITE_ADDRESS, or Caddy refuses both
-DJANGO_SECRET_KEY=<long random>
+DJANGO_SECRET_KEY=<long random>   changing it signs everyone out and makes the saved Gmail app passwords unreadable: connect each Gmail account again
 DJANGO_DEBUG=0
 DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS names>,localhost,127.0.0.1,backend   commas only, no spaces; the first makes manage.py invite links and share links
 # PUBLIC_APP_URL=https://app.<domain>   share links name it; default https:// + DJANGO_ALLOWED_HOSTS' first entry
