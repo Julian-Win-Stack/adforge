@@ -328,7 +328,7 @@ A few of a line's written words drawn along the bottom while they are said, time
 _Avoid_: Subtitle, lower third
 
 **Overlay**:
-The on-screen text for one scene, such as the price, written by the producer when it plans; drawn in a band along the top. A scene may have none.
+The on-screen text for one scene, such as the price, written by the producer when it plans; drawn in a band along the top. The producer decides which scenes get one by the on-screen words advice (a line only where a viewer with the sound off would not understand the shot), so a scene may have none.
 _Avoid_: Caption, graphic, text layer, on-screen text
 
 **Script format**:

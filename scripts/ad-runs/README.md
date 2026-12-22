@@ -25,6 +25,9 @@ Run a batch of real ads on the Azure VM, from the VM (they call `http://127.0.0.
 Use `message` for the full first message, including the product link. The command sends
 it as written, so the same text can be used in the comparison tool. With `message`
 omitted, the first message is the `url`, with the style appended if `--style` is set.
+A first message for our own batch runs gives the link and the idea and does not spell out
+on-screen lines unless the shop gave them, because the Producer keeps given lines word for word
+(the Dec 20 2026 batch's thin words came from first messages that did).
 
 ```json
 [
