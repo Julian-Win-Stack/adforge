@@ -28,7 +28,7 @@ def check_mailboxes() -> None:
         if instantly.has_key():
             _check_instantly()
     finally:
-        _sort_and_answer()
+        sort_and_answer_waiting()
 
 
 def _check_instantly() -> None:
@@ -53,10 +53,10 @@ def take_in_instantly_email(email_id: str) -> None:
     except instantly.InstantlyError as error:
         logger.warning("Taking in an email Instantly told us about stopped: %s", error)
         return
-    _sort_and_answer()
+    sort_and_answer_waiting()
 
 
-def _sort_and_answer() -> None:
+def sort_and_answer_waiting() -> None:
     """Queue every shop's email that is not sorted yet, and every clear yes still due for its
     automatic reply."""
     unsorted = sorting.waiting()

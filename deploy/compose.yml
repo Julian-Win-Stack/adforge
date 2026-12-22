@@ -88,6 +88,12 @@ services:
     <<: *backend
     command: celery -A adforge beat --loglevel=info --schedule /tmp/celerybeat-schedule
 
+  # Keeps a connection open to each Gmail account connected on staff's Connections page, to
+  # take in a shop's reply as it arrives (outreach/gmail_follower.py). A restart loses nothing.
+  mail:
+    <<: *backend
+    command: python manage.py follow_gmail
+
   web:
     build:
       context: ..

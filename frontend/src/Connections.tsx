@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { fullTime } from "./Activity";
 import { ApiError } from "./api";
 import { CloseIcon } from "./icons";
-import { listConnections, type Connections, type InstantlyConnection } from "./outreachApi";
+import {
+  connectGmail,
+  listConnections,
+  removeGmail,
+  type Connections,
+  type GmailConnection,
+  type InstantlyConnection,
+} from "./outreachApi";
 
 export function connectionsInPath(): boolean {
   return /^\/connections\/?$/.test(window.location.pathname);
@@ -53,28 +60,33 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
     return () => before?.focus();
   }, []);
 
+  // Only the newest question's answer is shown: an older one may come later, and know nothing
+  // of an account just connected or removed.
+  const newest = useRef(0);
+  const load = useCallback(() => {
+    const mine = ++newest.current;
+    return listConnections()
+      .then((answer) => {
+        if (mine !== newest.current) return;
+        setFound(answer);
+        setError(null);
+        setNow(Date.now());
+      })
+      .catch((e: unknown) => {
+        if (mine === newest.current) setError(saidWhy(e, "Couldn't load Connections."));
+      });
+  }, []);
+
   useEffect(() => {
-    let stale = false;
-    const load = () =>
-      listConnections()
-        .then((answer) => {
-          if (stale) return;
-          setFound(answer);
-          setError(null);
-          setNow(Date.now());
-        })
-        .catch((e: unknown) => {
-          if (!stale) setError(e instanceof ApiError ? e.message : "Couldn't load Connections.");
-        });
     void load();
     const asking = window.setInterval(() => void load(), CONNECTIONS_REFRESH_MS);
     const counting = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => {
-      stale = true;
+      newest.current += 1;
       window.clearInterval(asking);
       window.clearInterval(counting);
     };
-  }, []);
+  }, [load]);
 
   const instantly = found?.instantly;
   return (
@@ -113,49 +125,232 @@ export function ConnectionsDialog({ onClose }: { onClose: () => void }) {
             {error}
           </p>
         )}
-        {instantly ? (
+        {instantly && (
           <section className="connections-kind" aria-labelledby="connections-instantly">
             <h3 id="connections-instantly">Instantly</h3>
             <ul>
               <MailboxRow name="Instantly" connected={instantly.connected}>
                 <p>{instantly.connected ? whatItSees(instantly) : instantly.problem}</p>
                 {(instantly.last_checked_at || instantly.threads > 0) && (
-                  <p>
-                    {instantly.last_checked_at && (
-                      <time
-                        dateTime={instantly.last_checked_at}
-                        title={fullTime(instantly.last_checked_at)}
-                      >
-                        {lastChecked(instantly.last_checked_at, now)}
-                      </time>
-                    )}
-                    {instantly.last_checked_at && " · "}
-                    {counted(instantly.threads, "outreach thread")}
-                  </p>
+                  <CheckedLine mailbox={instantly} now={now} />
                 )}
               </MailboxRow>
             </ul>
           </section>
-        ) : (
-          !error && (
-            <p className="connections-wait" role="status">
-              Checking the connections...
-            </p>
-          )
+        )}
+        {found && (
+          <section className="connections-kind" aria-labelledby="connections-gmail">
+            <h3 id="connections-gmail">Gmail</h3>
+            {found.gmail.length > 0 && (
+              <ul>
+                {found.gmail.map((account) => (
+                  <GmailRow
+                    key={account.id}
+                    account={account}
+                    now={now}
+                    onRemoved={async () => {
+                      await load();
+                      // Its button is gone with it: Escape and Tab go on from the dialog.
+                      dialog.current?.focus();
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+            <GmailForm onConnected={load} />
+          </section>
+        )}
+        {!found && !error && (
+          <p className="connections-wait" role="status">
+            Checking the connections...
+          </p>
         )}
       </div>
     </div>
   );
 }
 
-/** One mailbox: its name, what is known of it in small lines, and whether it works. */
+const saidWhy = (e: unknown, otherwise: string) => (e instanceof ApiError ? e.message : otherwise);
+
+/** "Last checked 4 seconds ago · 14 outreach threads". */
+function CheckedLine({
+  mailbox: { last_checked_at: at, threads },
+  now,
+}: {
+  mailbox: Pick<GmailConnection, "last_checked_at" | "threads">;
+  now: number;
+}) {
+  return (
+    <p>
+      {at && (
+        <time dateTime={at} title={fullTime(at)}>
+          {lastChecked(at, now)}
+        </time>
+      )}
+      {at && " · "}
+      {counted(threads, "outreach thread")}
+    </p>
+  );
+}
+
+/** One Gmail account. Remove asks once more in place: connecting the account again takes a
+ * new app password from Google. */
+function GmailRow({
+  account,
+  now,
+  onRemoved,
+}: {
+  account: GmailConnection;
+  now: number;
+  onRemoved: () => Promise<void>;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async () => {
+    setRemoving(true);
+    setError(null);
+    try {
+      await removeGmail(account.id);
+      await onRemoved();
+    } catch (e) {
+      setError(saidWhy(e, "Couldn't remove it. Try again."));
+    }
+    setRemoving(false);
+  };
+
+  return (
+    <MailboxRow
+      name={account.address}
+      connected={account.connected}
+      action={
+        asking ? (
+          <>
+            <button
+              type="button"
+              className="text-button tap-area"
+              disabled={removing}
+              onClick={() => setAsking(false)}
+            >
+              Keep
+            </button>
+            <button
+              type="button"
+              className="text-button danger tap-area"
+              autoFocus
+              disabled={removing}
+              onClick={() => void remove()}
+            >
+              {removing ? "Removing..." : "Remove it"}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="text-button connections-remove tap-area"
+            aria-label={`Remove ${account.address}`}
+            onClick={() => setAsking(true)}
+          >
+            Remove
+          </button>
+        )
+      }
+    >
+      {account.problem && <p>{account.problem}</p>}
+      {account.connected && !account.last_checked_at ? (
+        <p>
+          Reading its outreach threads for the first time
+          {account.threads > 0 && ` · ${account.threads} so far`}
+        </p>
+      ) : (
+        <CheckedLine mailbox={account} now={now} />
+      )}
+      {error && (
+        <p role="alert" className="connections-error">
+          {error}
+        </p>
+      )}
+    </MailboxRow>
+  );
+}
+
+/** The box that connects a Gmail account. A refused one keeps what was typed. */
+function GmailForm({ onConnected }: { onConnected: () => Promise<void> }) {
+  const [address, setAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const connect = async (event: FormEvent) => {
+    event.preventDefault();
+    if (connecting) return;
+    setConnecting(true);
+    setError(null);
+    try {
+      await connectGmail(address, password);
+      setAddress("");
+      setPassword("");
+      await onConnected();
+    } catch (e) {
+      setError(saidWhy(e, "Couldn't connect it. Try again."));
+    }
+    setConnecting(false);
+  };
+
+  return (
+    <form className="connections-new" onSubmit={(event) => void connect(event)}>
+      <label className="gate-field">
+        Gmail address
+        <input
+          type="email"
+          autoComplete="off"
+          required
+          value={address}
+          onChange={(event) => setAddress(event.target.value)}
+        />
+      </label>
+      <label className="gate-field">
+        App password (16 letters)
+        {/* "new-password": the browser must not fill in the account's normal one. */}
+        <input
+          type="password"
+          autoComplete="new-password"
+          required
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </label>
+      <button type="submit" className="text-button primary tap-area" disabled={connecting}>
+        {connecting ? "Connecting..." : "Connect"}
+      </button>
+      {error && (
+        <p role="alert" className="connections-error">
+          {error}
+        </p>
+      )}
+      <p className="connections-hint">
+        Make an app password at{" "}
+        <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">
+          myaccount.google.com/apppasswords
+        </a>
+        . AdForge only opens threads you started with a &ldquo;video ad&rdquo; email.
+      </p>
+    </form>
+  );
+}
+
+/** One mailbox: its name, what is known of it in small lines, whether it works, and what can
+ * be done with it. */
 function MailboxRow({
   name,
   connected,
+  action,
   children,
 }: {
   name: string;
   connected: boolean;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -168,6 +363,7 @@ function MailboxRow({
         <span className="connections-dot" aria-hidden="true" />
         {connected ? "Connected" : "Not connected"}
       </span>
+      {action && <div className="connections-actions">{action}</div>}
     </li>
   );
 }

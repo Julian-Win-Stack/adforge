@@ -11,7 +11,18 @@ export type InstantlyConnection = {
   threads: number;
 };
 
-export type Connections = { instantly: InstantlyConnection };
+export type GmailConnection = {
+  id: number;
+  address: string;
+  connected: boolean;
+  /** Why it is not connected; blank when it is. */
+  problem: string;
+  /** Null until its threads were read once. */
+  last_checked_at: string | null;
+  threads: number;
+};
+
+export type Connections = { instantly: InstantlyConnection; gmail: GmailConnection[] };
 
 /** The mailboxes AdForge reads and answers shops in, and whether each works now. */
 export async function listConnections(): Promise<Connections> {
@@ -53,4 +64,18 @@ async function send(method: "POST" | "PUT", path: string, body: unknown): Promis
   const response = await apiFetch(path, jsonRequest(method, body));
   if (!response.ok) throw new ApiError(await detailOf(response));
   return response;
+}
+
+/** Connects a Gmail account by its app password, once Gmail let AdForge in; or says why not. */
+export async function connectGmail(address: string, password: string): Promise<void> {
+  await send("POST", "/api/outreach/gmail/", { address, password });
+}
+
+/** Removes a Gmail account; its app password is deleted. */
+export async function removeGmail(id: number): Promise<void> {
+  const response = await apiFetch(`/api/outreach/gmail/${id}/`, { method: "DELETE" });
+  // 404: it was removed already, in another tab.
+  if (!response.ok && response.status !== 404) {
+    throw new ApiError(`The server answered ${response.status}.`);
+  }
 }

@@ -507,6 +507,10 @@ APIFY_TOKEN = os.environ.get("APIFY_TOKEN", "")
 INSTANTLY_API_KEY = os.environ.get("INSTANTLY_API_KEY", "").strip()
 # Tests point it at a local stand-in.
 INSTANTLY_URL = os.environ.get("INSTANTLY_URL", "https://api.instantly.ai")
+# Gmail accounts that send outreach emails are connected on staff's Connections page, each with
+# an app password. Tests point these at a local stand-in (imap:// and smtp://, unencrypted).
+GMAIL_IMAP_URL = os.environ.get("GMAIL_IMAP_URL", "imaps://imap.gmail.com:993")
+GMAIL_SMTP_URL = os.environ.get("GMAIL_SMTP_URL", "smtps://smtp.gmail.com:465")
 
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
 # Tests point it at a local stand-in.

@@ -1,7 +1,7 @@
 # The cloud machine
 
 The whole app runs on one Azure machine with Docker Compose, the same services as on a Mac:
-Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in front.
+Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (reads the connected Gmail accounts), and Caddy in front.
 
 - Caddy is the only thing reachable from outside (ports 80 and 443). It gets the https
   certificate by itself, asks for the password (the lock), passes `/api` to Django, and

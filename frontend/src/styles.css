@@ -8234,6 +8234,7 @@ button.activity-person:hover,
 }
 
 .connections-facts {
+  flex: 1;
   min-width: 0;
 }
 
@@ -8262,6 +8263,62 @@ button.activity-person:hover,
 
 .connections-state[data-connected="true"] {
   color: var(--ok);
+}
+
+.connections-actions {
+  --tap-room-x: 3px;
+
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  justify-content: flex-end;
+  /* As wide as its two buttons, so that the states of all rows stand in one line. */
+  min-width: 144px;
+}
+
+.connections-remove {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* The box that connects a Gmail account. */
+.connections-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+}
+
+.connections-new .gate-field input {
+  background: var(--surface);
+}
+
+.connections-new > button {
+  min-width: 104px;
+  min-height: 42px;
+  padding-inline: 18px;
+  font-size: var(--font-size-14);
+}
+
+.connections-new > p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.connections-hint {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  overflow-wrap: anywhere;
+}
+
+.connections-hint a {
+  color: var(--text-2);
 }
 
 .connections-dot {
@@ -8298,6 +8355,16 @@ button.activity-person:hover,
   .connections-state {
     grid-row: 1;
     grid-column: 2;
+  }
+
+  .connections-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    margin-top: 10px;
+  }
+
+  .connections-new {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

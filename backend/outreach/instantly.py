@@ -23,6 +23,7 @@ from django.utils.dateparse import parse_datetime
 
 from .errors import MailboxDown, NotSent
 from .models import EmailToRetry, Mailbox, OutreachMessage, OutreachThread
+from .sent import keep_sent
 from .shop_names import shop_domain, shop_name
 
 logger = logging.getLogger(__name__)
@@ -422,16 +423,8 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
         raise NotSent(f"Instantly answered {response.status_code}.", may_have_gone=unknown)
     if not sent.get("id"):
         raise NotSent("Instantly didn't say if the email went.", may_have_gone=True)
-    # The next check finds the same email by the same id, so it stays one.
-    return OutreachMessage.objects.get_or_create(
-        thread=thread,
-        external_id=sent["id"],
-        defaults={
-            "sender": OutreachMessage.Sender.JULIAN,
-            "text": text,
-            "at": _time(sent.get("timestamp_email")) or timezone.now(),
-        },
-    )[0]
+    at = _time(sent.get("timestamp_email")) or timezone.now()
+    return keep_sent(thread, sent["id"], text, at)
 
 
 # --- Being told at once ---

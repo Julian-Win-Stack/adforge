@@ -48,6 +48,16 @@ class Mailbox(models.Model):
         help_text="The newest email taken in, by when Instantly got it. A check goes on from "
         "here. Blank: none yet.",
     )
+    # Gmail only: every email has a number, counted up. A check goes on from next_uid, which
+    # holds for as long as Gmail keeps the same numbering (uid_validity).
+    uid_validity = models.BigIntegerField(null=True, blank=True, editable=False)
+    next_uid = models.BigIntegerField(null=True, blank=True, editable=False)
+    sender_name = models.CharField(
+        max_length=200, blank=True, help_text="The name his emails from this Gmail account carry."
+    )
+    problem = models.CharField(
+        max_length=300, blank=True, help_text="Why a Gmail account isn't read. Blank: it is."
+    )
 
     class Meta:
         verbose_name_plural = "mailboxes"
@@ -176,6 +186,11 @@ class OutreachMessage(models.Model):
         editable=False,
         help_text="When the sorter found this clear yes. Blank once the automatic reply to it "
         "went or was turned down (automatic_reply.py).",
+    )
+    answer_to = models.EmailField(
+        blank=True,
+        help_text="Gmail only: where an answer to the shop's email goes. Blank when nobody "
+        "reads one there.",
     )
     letter = models.CharField(
         max_length=1, blank=True, help_text="The letter the shop answered a follow-up with."

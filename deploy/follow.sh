@@ -40,12 +40,12 @@ health_problem() {
   done
   sleep "$settle_seconds"
   running=$("${compose[@]}" ps --status running --services)
-  for service in backend worker beat web; do
+  for service in backend worker beat mail web; do
     grep -qx "$service" <<< "$running" || { echo "$service isn't running"; return; }
   done
   # shellcheck disable=SC2046 # container ids, no spaces
   restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}}' \
-    $("${compose[@]}" ps -q backend worker beat web) | awk '$2 > 0 { print $1 }' | xargs)
+    $("${compose[@]}" ps -q backend worker beat mail web) | awk '$2 > 0 { print $1 }' | xargs)
   [[ -z "$restarted" ]] || echo "restarted since the deploy: $restarted"
 }
 
