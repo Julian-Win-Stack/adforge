@@ -343,6 +343,13 @@ The check's verdict and its own words reach the Producer for a pasted starting p
 edit or end picture. A product flag on a pasted starting picture also brings the usual
 guidance for drawing the product next (#1879).
 
+## 28. It draws a glint on a gemstone as a star burst
+
+- **What H3 does:** A glint, sparkle or flash asked for on a gemstone comes out as a white star burst that covers the stone. Light that passes softly over the stone keeps it in view. Moving light on smooth gold, glass, copper or pearl, and on the background, looks fine.
+- **How we get around it:** The `actions` box of the `film` form tells the Producer this fact with its reason, and that the shop owner's words decide when they ask for a sparkle (`agents/one_agent_filming.py:FILM_ACTIONS_HELP`). The product-shot playbook keeps its moving-light tips word for word. No check, no refusal, no code that edits a film request.
+- **Proof:** Julian, Dec 21 2026, on a live ring ad: "at 9 seconds of this ad, there was a very shiny light. it is not good and so artifical". The request said the sun "glints on the gold branches then the marquise facets"; a second clip of the same ring ("a natural glint crosses the marquise") had the same star burst. Refilmed with only the light words changed ("a soft band of morning sun drifts slowly across the resting hand, passes over the ring and moves on"), Julian: "the new clip looks right." 12 of 231 film requests in 31 live chats since Dec 18 used a flash word.
+- **Status:** Told in the film form; no check, no refusal; filming-off proof on 2 jewelry chats pending.
+
 ## How to fix a failed clip (Julian, R11)
 
 - The Producer reads the check's findings and can try a simpler action or a different picture. A changed scene still serves the same purpose (`agents/one_agent_filming.py:finished`).

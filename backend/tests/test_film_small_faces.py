@@ -49,7 +49,10 @@ def test_the_film_form_tells_the_producer_to_write_actions_and_eye_targets(
         "and 'her eyes fill' comes out as crying. So write what the person does and what their "
         "eyes go to (their hands, the thing they work on, another person, something off frame), "
         "and leave face and feeling words out: the feeling shows through what they do. When the "
-        "shop owner asks for a bigger reaction or a specific gesture, their words decide."
+        "shop owner asks for a bigger reaction or a specific gesture, their words decide. A "
+        "glint, sparkle or flash written on a gemstone comes out as a white star burst that "
+        "covers the stone, while light passing softly over it keeps the stone in view, so write "
+        "the light that way unless the shop owner asks for a sparkle."
     )
 
 
