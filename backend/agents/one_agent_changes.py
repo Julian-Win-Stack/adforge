@@ -12,7 +12,7 @@ from jobs import card_versions, product_look, real_pictures
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import PICTURE_FIX_FACTS
 
-from . import asked_changes, owner_quotes, picture_fixes
+from . import asked_changes, cut_or_refilm, owner_quotes, picture_fixes
 from .loop import Refused, ToolResult
 from .models import AskedChangeFiling, ToolCall
 from .producer_common import AdTool, _a_planned_scene
@@ -130,6 +130,11 @@ class FileSceneChange(AdTool):
                 filing.save(update_fields=["product_looks_wrong"])
                 told, pictures = hand_over(scene, shown)
                 answer += "\n\n" + told
+            # PROTOTYPE: the filmed shot's frames and what a cut depends on.
+            shot, frames = cut_or_refilm.hand_over(scene)
+            if shot:
+                answer += "\n\n" + shot
+                pictures = [*pictures, *frames]
             if not picture_fixes.is_box_message(filing.owner_message) and (
                 line := picture_fixes.scene_line(scene)
             ):

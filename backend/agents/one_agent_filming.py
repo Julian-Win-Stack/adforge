@@ -70,8 +70,9 @@ from . import (
     show_pictures,
     step_signals,
 )
+from .cut_or_refilm import kept_shot as _kept_shot
 from .loop import Refused, ToolResult
-from .models import PLAN_DETAIL, ToolCall
+from .models import PLAN_DETAIL, AskedChangeFiling, ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
 from .scene_agent import lifecycle, product_flags, small_in_frame
@@ -314,6 +315,20 @@ SHINY_DARK_FACT = (
 )
 
 
+CUT_CANT_FIX_HELP = (
+    "When filming again for an owner's change to a shot that is already filmed: the seconds "
+    "of the current clip where the thing the owner flagged shows, and why a cut can't fix "
+    "it, as 'the flaw shows from second X to Y; a cut can't fix it because ...'. Leave empty "
+    "for any other filming."
+)
+CUT_CANT_FIX_BLANK = (
+    "cut_cant_fix is empty. Scene {scene} already has a filmed clip and this film is for the "
+    "owner's change. Say from which second to which second of the current clip the flagged "
+    "thing shows and why a cut can't fix it. When a cut can fix it, use set_cut_windows and "
+    "assemble_ad instead of filming."
+)
+
+
 class TinyFilmBlocked(Refused):
     """A film call refused for a tiny product small in its starting picture, with no pinned
     last frame (#1630, ADR 0033). `record` is the developer notice's text."""
@@ -393,11 +408,14 @@ class FilmScene(AdTool):
         description="Close frame number from show_close_frame when moving to or from a crop.",
     )
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
+    # PROTOTYPE (proto/cut-not-refilm): asked on an owner-asked re-film of a filmed shot.
+    cut_cant_fix: str = Field(default="", description=CUT_CANT_FIX_HELP)
     product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
     _saved_before_same_picture_reason: bool = PrivateAttr(default=False)
     _saved_before_check_wrong_proof: bool = PrivateAttr(default=False)
+    _saved_before_cut_cant_fix: bool = PrivateAttr(default=False)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -417,6 +435,7 @@ class FilmScene(AdTool):
                 context.get("form_version", 0) < CHECK_WRONG_PROOF_FORM_VERSION
                 and "check_wrong_proof" not in data
             )
+            tool._saved_before_cut_cant_fix = "cut_cant_fix" not in data
         return tool
 
     def run(self, call: ToolCall) -> str:
@@ -443,6 +462,22 @@ class FilmScene(AdTool):
                 scene=self.scene,
             )
             raise
+
+    def _require_cut_cant_fix(
+        self,
+        call: ToolCall,
+        scene: Scene,
+        run: SceneAgentRun | None,
+        filing: AskedChangeFiling | None,
+    ) -> None:
+        """PROTOTYPE: an owner-asked re-film of a filmed shot says where the flaw shows and
+        why a cut can't fix it. A blank is refused; what is written is never judged."""
+        if self.cut_cant_fix.strip() or self._saved_before_cut_cant_fix:
+            return
+        asked = filing or (run.asked_filing if run is not None else None)
+        if asked is None or _kept_shot(scene) is None:
+            return
+        raise Refused(CUT_CANT_FIX_BLANK.format(scene=scene.number))
 
     def _stopped_before_filming(self, call: ToolCall) -> str:
         """A pictures-only test: nothing is filmed, but the starting picture the call names is
@@ -476,6 +511,7 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
+                self._require_cut_cant_fix(call, scene, run, filing)
                 _, seconds_note = self.seconds_and_note(scene)
                 if seconds_note:
                     changes.append(seconds_note)
