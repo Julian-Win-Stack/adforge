@@ -13,6 +13,7 @@ import { PayPage, payInPath } from "./PayPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
 import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
+import { ConnectionsDialog, connectionsInPath } from "./Connections";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
   listFolders,
@@ -137,6 +138,7 @@ function AccountApp() {
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [activityLink] = useState(activityInPath);
+  const [connectionsLink] = useState(connectionsInPath);
   const [devNotesLink] = useState(devNotesInPath);
   // A dev note's Go to chat link: `/chats/<id>?ad=N&version=V&scene=S` (spec #1974).
   const [spotLink] = useState(() => {
@@ -186,6 +188,7 @@ function AccountApp() {
         peopleInPath() ||
         offerInPath() ||
         activityInPath() !== null ||
+        connectionsInPath() ||
         devNotesInPath() !== null ||
         backFromCardPage() !== null)
     ) {
@@ -263,6 +266,7 @@ function AccountApp() {
             peopleLink={peopleLink}
             offerLink={offerLink}
             activityLink={activityLink}
+            connectionsLink={connectionsLink}
             devNotesLink={devNotesLink}
             spotLink={spotLink}
             backFromCard={backFromCard}
@@ -284,6 +288,7 @@ function Workspace({
   peopleLink = false,
   offerLink = false,
   activityLink = null,
+  connectionsLink = false,
   devNotesLink = null,
   spotLink = null,
   backFromCard = null,
@@ -301,6 +306,8 @@ function Workspace({
   offerLink?: boolean;
   /** The page was opened at `/activity` or `/activity/<user id>`: staff see Activity at once. */
   activityLink?: ActivityLink | null;
+  /** The page was opened at `/connections`: staff see Connections at once. */
+  connectionsLink?: boolean;
   /** The page was opened at `/dev-notes` or `/dev-notes/<id>`: staff see it at once. */
   devNotesLink?: { note: number | null } | null;
   /** The page was opened at a chat's spot from a dev note: staff see that spot. */
@@ -319,6 +326,7 @@ function Workspace({
   const [inviting, setInviting] = useState(false);
   const [seeingPeople, setSeeingPeople] = useState(() => peopleLink && account.is_staff);
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
+  const [seeingConnections, setSeeingConnections] = useState(account.is_staff && connectionsLink);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
   );
@@ -540,6 +548,7 @@ function Workspace({
           onOpenChat={go}
         />
       )}
+      {seeingConnections && <ConnectionsDialog onClose={() => setSeeingConnections(false)} />}
       {seeingDevNotes &&
         (seeingDevNotes.note === null ? (
           <DevNotesList
@@ -571,6 +580,7 @@ function Workspace({
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
         onActivity={account.is_staff ? () => setSeeingActivity({ person: null }) : undefined}
+        onConnections={account.is_staff ? () => setSeeingConnections(true) : undefined}
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
         onDevNotes={
           account.is_staff ? () => setSeeingDevNotes({ note: null, fromList: false }) : undefined

@@ -7,6 +7,7 @@ from django.utils import timezone
 from . import shop_links
 from .models import (
     Draft,
+    EmailToRetry,
     Mailbox,
     OutreachMessage,
     OutreachSettings,
@@ -63,6 +64,16 @@ class OutreachMessageAdmin(admin.ModelAdmin[OutreachMessage]):
     list_select_related = ["thread"]
     search_fields = ["thread__shop_name", "thread__shop_email"]
     raw_id_fields = ["thread"]
+
+
+@admin.register(EmailToRetry)
+class EmailToRetryAdmin(admin.ModelAdmin[EmailToRetry]):
+    """Emails that couldn't be taken in yet. Deleting one gives up on it."""
+
+    list_display = ["external_id", "mailbox", "since"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
 
 
 def _address(request: HttpRequest, link: ShopLink) -> str:

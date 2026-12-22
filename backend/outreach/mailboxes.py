@@ -1,0 +1,32 @@
+"""The one way in to a mailbox, whichever kind it is: read what is new, and send a reply in a
+thread. Each kind has a module with `check(mailbox)` and `reply(thread, text)`."""
+
+from typing import Protocol
+
+from . import instantly
+from .models import Mailbox, OutreachMessage, OutreachThread
+
+
+class _Mail(Protocol):
+    def check(self, mailbox: Mailbox) -> None: ...
+
+    def reply(self, thread: OutreachThread, text: str) -> OutreachMessage: ...
+
+
+_MAIL: dict[str, _Mail] = {Mailbox.Kind.INSTANTLY: instantly}
+
+
+def instantly_mailbox() -> Mailbox:
+    """The one row Instantly has, connected or not."""
+    return Mailbox.objects.get_or_create(kind=Mailbox.Kind.INSTANTLY, address="")[0]
+
+
+def check(mailbox: Mailbox) -> None:
+    """Take in the outreach emails that are new since the last check."""
+    _MAIL[mailbox.kind].check(mailbox)
+
+
+def reply(thread: OutreachThread, text: str) -> OutreachMessage:
+    """Send this text as Julian's reply in this thread, from the inbox the thread is in, and
+    keep it. Raises errors.NotSent when it didn't go, or may not have."""
+    return _MAIL[thread.mailbox.kind].reply(thread, text)
