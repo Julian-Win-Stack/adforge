@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "agents",
     "bench",
     "activity",
+    "outreach",
 ]
 
 MIDDLEWARE = [
