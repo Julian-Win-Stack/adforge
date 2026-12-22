@@ -77,6 +77,7 @@ LIMIT_WORDS = [
     ("writes no words", ["word", "text", "spell", "writ", "letter"]),
     ("redraws the picture", ["print", "label", "letter"]),
     ("never changed to suit", ["print", "label", "word"]),
+    ("Labels added to a shop graphic", ["callout", "label", "graphic"]),
     ("film a clasp", ["clasp", "fasten"]),
     ("Captions", ["caption style", "caption font", "caption timing"]),
     ("Logos", ["remote logo", "external logo", "speak spanish", "speak french"]),

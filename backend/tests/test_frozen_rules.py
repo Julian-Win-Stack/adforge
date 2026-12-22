@@ -175,8 +175,12 @@ def test_real_photo_caption_notes_state_what_the_used_picture_can_show() -> None
     )
     assert frame_words.WORDS_IN_PICTURE == (
         "Library item {number}'s burned-in words ({where}) are in this picture: "
-        "code could not remove them."
+        "code could not remove them. Added words like these don't survive filming: a camera "
+        "move carries words near the edges out of the frame, and the video model redraws small "
+        "letters in every frame. Before you film from this picture, erase them from it and "
+        "write those words on the words page, which draws them sharp over the moving clip."
     )
+    assert frame_words.SOURCE_PHOTO_WORDS.endswith(frame_words.FILMED_WORDS)
 
 
 @pytest.mark.parametrize(

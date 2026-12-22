@@ -61,7 +61,7 @@ from tinycss2 import (  # type: ignore[import-untyped]
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, frames_before
 from jobs.assembly import Cut as AssemblyCut
 
-from . import page_browser, words_card, words_layout
+from . import page_browser, still_cover, words_card, words_layout
 
 logger = logging.getLogger(__name__)
 
@@ -861,6 +861,7 @@ class Review:
     product_photo_names: tuple[str, ...] = ()
     card_findings: tuple[str, ...] = ()
     layout_findings: tuple[str, ...] = ()
+    still_findings: tuple[str, ...] = ()
 
     def record(self) -> ReviewRecord:
         return {
@@ -870,6 +871,7 @@ class Review:
             "text_without_entrance": self.text_without_entrance,
             "card_findings": self.card_findings,
             "layout_findings": self.layout_findings,
+            "still_findings": self.still_findings,
         }
 
 
@@ -880,6 +882,7 @@ class ReviewRecord(TypedDict):
     text_without_entrance: Sequence[str]
     card_findings: NotRequired[Sequence[str]]
     layout_findings: NotRequired[Sequence[str]]
+    still_findings: NotRequired[Sequence[str]]
 
 
 class _Content(TypedDict):
@@ -997,6 +1000,7 @@ class _Inspection:
     without_entrance: dict[str, None] = field(default_factory=dict)
     product_pictures: dict[str, None] = field(default_factory=dict)
     card: words_card.CardReview = field(init=False)
+    covers: still_cover.CoverWatch = field(init=False)
     strip: list[bytes] = field(default_factory=list)
     held: bytes | None = None
     scene_words: dict[int, _SceneWords] = field(default_factory=dict)
@@ -1012,6 +1016,7 @@ class _Inspection:
 
     def __post_init__(self) -> None:
         self.card = words_card.CardReview(self.card_start)
+        self.covers = still_cover.CoverWatch(self.filmed_cuts)
 
     def note(self, second: float, content: _Content) -> None:
         self.without_entrance.update(dict.fromkeys(content["withoutEntrance"]))
@@ -1149,6 +1154,7 @@ class _Inspection:
             tuple(self.product_pictures),
             self.card.findings(),
             self.layout_findings(),
+            self.covers.findings(),
         )
 
     def rendered_text(self, intervals: tuple[tuple[float, float], ...]) -> RenderedText:
@@ -1808,7 +1814,7 @@ async def _draw(
                         return None
                     recovered_words[active.scene].update(recovery_content["words"])
                 last_recovery = active
-                ground, strip = False, False
+                ground, strip, cover = False, False, False
                 if inspection is not None:
                     on_card = second >= inspection.card_start
                     if content is None or changed or on_card != inspected_card:
@@ -1825,10 +1831,15 @@ async def _draw(
                         inspected_card = on_card
                     inspection.note(second, content)
                     ground, strip = inspection.sample(number, second, content)
-                    if write_frame is None and not ground:
+                    cover = inspection.covers.wants(number, second)
+                    if write_frame is None and not ground and not cover:
                         continue
-                if frame is None or changed or (write_frame is None and ground):
+                if frame is None or changed or (write_frame is None and (ground or cover)):
                     frame = await screenshot()
+                if inspection is not None and cover:
+                    inspection.covers.note(
+                        second, frame, await page.evaluate(still_cover.WORD_BOXES)
+                    )
                 if inspection is not None and (ground or strip):
                     inspection.capture(number, second, frame, ground=ground, strip=strip)
                     if number == inspection.last_frame and content is not None:

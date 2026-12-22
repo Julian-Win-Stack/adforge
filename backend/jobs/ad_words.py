@@ -11,7 +11,7 @@ from io import BytesIO
 from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from django.db.models import Q
 from PIL import Image
@@ -62,6 +62,8 @@ class Page(RenderedPage):
     # False once a page written before layout findings existed is first measured at a join,
     # until that join's answer tells the Producer; True from then on.
     layout_told: NotRequired[bool]
+    # The same for a page written before still findings existed.
+    still_told: NotRequired[bool]
     # Scene number (as text) to the Producer's words-and-product answer at a join. A new page
     # starts without any.
     words_and_product: NotRequired[dict[str, WordsAnswer]]
@@ -351,25 +353,40 @@ def with_current_drawing[Result](operation: Callable[[], Result]) -> Result:
 
 
 MEASURED_AT_JOIN = "Measured on the saved words page at this join:"
+# Findings added after pages were already saved: the page's flag that says whether they were
+# told, and the review's findings. A page saved before one existed is told it once at its next join.
+_LATER_MEASURES: dict[
+    Literal["layout_told", "still_told"], Literal["layout_findings", "still_findings"]
+] = {
+    "layout_told": "layout_findings",
+    "still_told": "still_findings",
+}
 
 
 def _measured(
     job: Job, timeline: AdTimeline, saved: RenderedPage
 ) -> words_page.ReviewRecord | None:
-    """The saved drawing's review, inspected first if it predates a check, and its layout
-    findings told once for a page written before they were measured."""
+    """The saved drawing's review, inspected first if it predates a check, and its layout and
+    still findings told once for a page written before they were measured."""
     review = saved.get("review")
     if "review" not in saved or (
-        review is not None and ("card_findings" not in review or "layout_findings" not in review)
+        review is not None
+        and any(name not in review for name in ("card_findings", *_LATER_MEASURES.values()))
     ):
         raise _RedrawNeeded(job, timeline, inspect_only=True)
     page = job.words_page
     assert page is not None
-    if page.get("layout_told") is False:
-        if review is not None and (layout := review.get("layout_findings")):
-            timeline.closing.append(f"{MEASURED_AT_JOIN} {' '.join(layout)}")
+    untold = [flag for flag in _LATER_MEASURES if page.get(flag) is False]
+    if untold:
+        if review is not None and (
+            found := [
+                finding for flag in untold for finding in review.get(_LATER_MEASURES[flag], ())
+            ]
+        ):
+            timeline.closing.append(f"{MEASURED_AT_JOIN} {' '.join(found)}")
         told = page.copy()
-        told["layout_told"] = True
+        for flag in untold:
+            told[flag] = True
         _save_render(job, page, told)
     return review
 
@@ -486,12 +503,14 @@ def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
 
 
 def _note_first_layout(page: Page, updated: Page) -> None:
-    """A page whose words-step answer had no layout findings gets them at its next join."""
+    """A page whose words-step answer had no layout or still findings gets them at its next
+    join."""
     written = page.get("review")
-    if "layout_told" not in page and (
-        "review" not in page or (written is not None and "layout_findings" not in written)
-    ):
-        updated["layout_told"] = False
+    for flag, findings in _LATER_MEASURES.items():
+        if flag not in page and (
+            "review" not in page or (written is not None and findings not in written)
+        ):
+            updated[flag] = False
 
 
 def _save_render(job: Job, page: Page, updated: Page) -> None:
@@ -640,6 +659,7 @@ def findings_for(
                 for finding in review.get("layout_findings", ())
                 if not finding.startswith(_CARD_FINDING)
             ),
+            *review.get("still_findings", ()),
         ]
     findings = []
     if not review["product_picture"]:
@@ -656,4 +676,5 @@ def findings_for(
     )
     findings.extend(review.get("card_findings", ()))
     findings.extend(review.get("layout_findings", ()))
+    findings.extend(review.get("still_findings", ()))
     return findings
