@@ -24,10 +24,6 @@ from .loop import Refused
 ANOTHER_PRODUCT = "start a new ad for that"
 NEW_AD_BUTTON = "New session"
 
-# Query parameters that say where a visitor came from, not which product a page is for.
-_TRACKING_PREFIXES = ("utm_",)
-_TRACKING = frozenset({"fbclid", "gclid", "msclkid", "srsltid", "ref", "_pos", "_sid", "_ss"})
-
 
 def refuse_part_picture_elsewhere(scene: Scene, numbers: list[int]) -> None:
     """Refuse naming any of the library items `numbers` for `scene` when it is an owner part's
@@ -109,6 +105,6 @@ def _product_address(link: str) -> tuple[str, str, str]:
     query = sorted(
         (key, value)
         for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if key.lower() not in _TRACKING and not key.lower().startswith(_TRACKING_PREFIXES)
+        if not page.is_tracking(key)
     )
     return host, parts.path.rstrip("/") or "/", urlencode(query)

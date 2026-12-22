@@ -80,6 +80,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "label_reference_ad": CLIP_JUDGE_MODEL,
     "probe_video": CLIP_JUDGE_MODEL,
     "fact_check": "gpt-5.6-terra",
+    # A shop's own page for one product, found by searching the web (ADR 0054).
+    "find_product_page": "gpt-5.6-terra",
     # Whether a scene agent's new action still matches the ad's other scenes (Julian, Nov 8
     # 2026): text only, on the planner's model.
     "check_scene_cohesion": "gpt-6.2-sol",
@@ -194,6 +196,9 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "relight_pasted_product": "fal-ai/nano-banana-pro/edit",
     "swap_customer_face": "ideogram-ai/ideogram-character",
 }
+
+# Purposes whose model may search the web before it answers. It is offered no other tool.
+WEB_SEARCH_PURPOSES = frozenset({"find_product_page"})
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
 # has taken that long it isn't asked again (gateway.types.AnswerTookTooLong): the clip judge
@@ -341,6 +346,17 @@ def cost_usd(
         cost += cached_tokens * (read_price - input_price)
         cost += cache_write_tokens * (write_price - input_price)
     return cost / 1_000_000
+
+
+# US dollars per web search a model makes, whatever the model, from OpenAI's pricing page
+# (developers.openai.com/api/docs/pricing, 2026-12-22: $10 per 1,000). Azure's page gives no
+# price of its own there, so its searches are priced the same. What the searches read is
+# billed as input tokens, which the answer's token count already holds.
+PRICE_PER_WEB_SEARCH = Decimal("0.01")
+
+
+def web_search_cost_usd(searches: int) -> Decimal:
+    return searches * PRICE_PER_WEB_SEARCH
 
 
 def picture_cost_usd(
