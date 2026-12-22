@@ -146,7 +146,11 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
         turn(
             calls=[
                 draw(picks=[{"library_item": 2, "take": "Use its angle."}]),
-                draw(2, description=SECOND_DESCRIPTION),
+                draw(
+                    2,
+                    description=SECOND_DESCRIPTION,
+                    product_words=[{"item": "the mug", "words": "STONEWARE"}],
+                ),
             ]
         ),
         turn(),
@@ -202,6 +206,8 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     [_, redrawn] = handoffs("draw_scene_picture")
     assert SECOND_DESCRIPTION in redrawn["prompt"]
     assert REAL_SIZE in redrawn["prompt"]
+    assert "STONEWARE" in redrawn["prompt"]
+    assert product_look.DRAWING_LINE.split("{look}", 1)[0] in redrawn["prompt"]
     assert "Image 1: Start from this picture of the product" in redrawn["prompt"]
     assert redrawn["pictures"][0] == detail
     assert fake_model.left("produce") == 0

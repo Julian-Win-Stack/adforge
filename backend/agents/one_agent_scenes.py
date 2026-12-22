@@ -494,9 +494,6 @@ FREE_DRAWING_HINT = (
     "To draw this shot new instead, change the scene's photo_this_way in the plan first "
     "(edit_scene), then draw it."
 )
-PLAN_KEPT = (
-    "Scene {scene}: the plan names real picture {photo} for this shot, so code kept {photo}."
-)
 NOT_LAID = (
     "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code drew "
     "the scene as before, starting from it."
@@ -765,10 +762,19 @@ class DrawScenePicture(AdTool):
                     raise Refused(ONE_STEP_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 number = planned_photo(locked) if call.form_version >= self.form_version else None
-                product_flags.refuse_another_drawing(
-                    call, locked, product_flags.drawing_limit(locked)
+                flags = product_flags.drawing_limit(locked)
+                named = [pick.person for pick in self.picks if isinstance(pick, CastPick)]
+                keepable, _ = around_picture(
+                    locked,
+                    number,
+                    around_person(locked, named),
+                    saved_only=flags >= product_flags.SECOND_FLAG,
                 )
-                refuse_unexplained_draw(locked, self.drawn_because)
+                if keepable is None:
+                    # A drawing from the plan's keepable photo was never held to these two
+                    # refusals (it used to be drawn around); it still isn't.
+                    product_flags.refuse_another_drawing(call, locked, flags)
+                    refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)

@@ -115,6 +115,9 @@ def six_scenes(session_id: str, fake_model: FakeModel) -> None:
     )
 
 
+MUG_WORDS = [{"item": "the mug", "words": "STONEWARE"}]
+
+
 def shot(scene: int, **details: Any) -> dict[str, Any]:
     return {
         "scene": scene,
@@ -732,14 +735,14 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1, on_product=HAND), shot(2)]),
+        shots(shots=[shot(1, on_product=HAND, product_words=MUG_WORDS), shot(2)]),
     )
     first = starting_pictures()[1]
     # The plan's keepable photo 2 starts a new drawing with every box the shot gave.
     assert not handoffs("draw_around_real_photo")
     assert form(first)["start_from"] == 2
     [drawn_first, second] = handoffs(product_shots.SHOT_PURPOSE)
-    for words in (shot(1)["description"], PEOPLE, SIZE, HAND):
+    for words in (shot(1)["description"], PEOPLE, SIZE, HAND, "STONEWARE"):
         assert words in drawn_first["prompt"]
     side_questions = handoffs("shot_side_check")
     assert [each["shot"] for each in side_questions] == [
@@ -755,7 +758,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     [check] = checks
     assert [image["key"] for image in check.images][1:] == [customer.file]
     assert Scene.objects.get(number=1).photo_this_way == "2"
-    fake_model.respond("produce", turn(calls=[film(1)]))
+    fake_model.respond("produce", turn(calls=[film(1, product_words_shot="action shot")]))
     say("Film the first shot.")
 
     seen = [
@@ -780,7 +783,6 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert answer.startswith("Started"), answer
     [call] = results_of("draw_product_shots")
     assert "Started scenes 1, 2" in call
-    assert one_agent_scenes.PLAN_KEPT.format(scene=1, photo=2) not in call
 
     Scene.objects.filter(number=2).update(photo_this_way="2", plan_photo_this_way=None)
     fake_model.respond("produce", turn(calls=[redo((2, "Leave more space above the mug."))]))
@@ -1598,6 +1600,22 @@ def side_check_call(call_id: str, arguments: dict[str, Any]) -> ToolCall:
         arguments=arguments,
         form_version=product_shots.DrawProductShots.form_version,
     )
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_drawing_from_the_plans_keepable_photo_needs_no_drawn_because(
+    fake_model: FakeModel, settings: Any
+) -> None:
+    settings.SIDE_CHECK_BEFORE_DRAW = False
+    Scene.objects.filter(number=1).update(
+        photo_this_way="2", photo_showing_shot="2", draw_reason=""
+    )
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+
+    assert start_shots(shots(1)[1]).startswith("Started scenes 1")
+    assert ToolCall.objects.get(tool=product_shots.SHOT_TOOL).arguments["photo_this_way"] == 2
 
 
 @pytest.mark.usefixtures("six_scenes")

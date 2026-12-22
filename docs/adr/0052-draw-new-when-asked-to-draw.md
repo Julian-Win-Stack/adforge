@@ -32,7 +32,9 @@ for it with `use_shop_photo`, method `draw_around`. The tool texts and the line 
 say so and name how to ask. Julian: "we only add code guardrail when we have no option".
 
 A planned photo that shows the shop's own person beside the ad's cast is still drawn from, with
-that reason, so no draw is refused for it. Shots and steps saved before the change still finish
+that reason, so no draw is refused for it. A drawing from the plan's own keepable photo keeps the exemption the draw-around had from
+the drawing limit after a second product flag and from the blank `drawn_because` refusal, so
+the change adds no refusal. Shots and steps saved before the change still finish
 the way they started.
 
 ## What we turned down

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 
 from adforge import file_store
 from chat.models import Message
-from gateway.gateway import edit_picture
+from gateway.gateway import charged_to, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
@@ -325,6 +325,8 @@ class _DrawPreparation:
     originals: dict[int, LibraryEntry]
     groups: list[tuple[dict[str, Any], dict[int, str]]]
     start_photos: dict[int, int]
+    # Shots drawn from the plan's keepable photo: no drawing limit, as when they were drawn around.
+    keepable: set[int]
     side_questions: list[tuple[int, int, str, str]]
     owner_quotes: dict[int, str]
     replacements: dict[int, SelectedPhoto]
@@ -459,6 +461,7 @@ class DrawProductShots(AdTool):
             one_agent_scenes.require_idle_scene(scene)
         originals = _originals(job)
         start_photos: dict[int, int] = {}
+        keepable_scenes: set[int] = set()
         questions: list[tuple[int, int, str, str]] = []
         owner_quotes: dict[int, str] = {}
         replacements = self._replacements(scenes)
@@ -473,7 +476,7 @@ class DrawProductShots(AdTool):
         for each in named:
             scene = scenes[each.scene]
             owner_quotes[each.scene] = (each.owner_asked_for or "").strip() or scene.owner_asked_for
-            _, entry, change = grouped[each.scene]
+            group, entry, change = grouped[each.scene]
             override = each.photo_this_way
             drawn_because = each.drawn_because
             words = _side_words(entry["description"].strip(), change)
@@ -495,11 +498,20 @@ class DrawProductShots(AdTool):
             if saved_redo and override is None and scene.photo_this_way.isdecimal():
                 override = int(scene.photo_this_way)
             planned = one_agent_scenes.planned_photo(scene) if use_plan_photo else None
-            if not saved_redo and (why := _plan_shop_person(scene, planned, originals)):
+            flags = product_flags.drawing_limit(scene)
+            keepable, why = self._keepable_plan_photo(
+                scene, planned, override, originals, group, flags, saved_redo=saved_redo
+            )
+            if why == real_pictures.SHOP_PERSON_WHY:
                 # Drawing is the way to show the ad's person in place of the shop's own.
                 drawn_because = drawn_because.strip() or why
-            product_flags.refuse_another_drawing(call, scene, product_flags.drawing_limit(scene))
-            one_agent_scenes.refuse_unexplained_draw(scene, drawn_because)
+            if keepable:
+                keepable_scenes.add(each.scene)
+            else:
+                # A drawing from the plan's keepable photo was never held to these two refusals
+                # (it used to be drawn around); it still isn't.
+                product_flags.refuse_another_drawing(call, scene, flags)
+                one_agent_scenes.refuse_unexplained_draw(scene, drawn_because)
             number = _resolve_one_photo(scene, override, planned, originals, ignored)
             if real_pictures.shows_the_product(scene):
                 questions.append((each.scene, number, originals[number].file, words))
@@ -510,12 +522,45 @@ class DrawProductShots(AdTool):
             originals,
             groups,
             start_photos,
+            keepable_scenes,
             questions,
             owner_quotes,
             replacements,
             ignored,
             changes,
         )
+
+    @staticmethod
+    def _keepable_plan_photo(
+        scene: Scene,
+        planned: int | None,
+        override: int | None,
+        originals: dict[int, LibraryEntry],
+        group: dict[str, Any],
+        flags: int,
+        *,
+        saved_redo: bool,
+    ) -> tuple[bool, str]:
+        """Whether this shot draws from the plan's own photo and that photo could be kept as it
+        is, and why not when the photo was looked at."""
+        if (
+            planned is None
+            or saved_redo
+            or override not in (None, planned)
+            or _start_photo_problem(scene, planned, originals.get(planned))
+            or _customer_photo(originals.get(planned))
+        ):
+            return False, ""
+        person = one_agent_scenes.around_person(scene, [pick["person"] for pick in group["cast"]])
+        with charged_to(None):
+            keep, why = one_agent_scenes.around_picture(
+                scene,
+                planned,
+                person,
+                saved_only=flags >= product_flags.SECOND_FLAG,
+                match_cast=True,
+            )
+        return keep is not None, why
 
     def _side_check_enabled(self) -> bool:
         return (
@@ -590,6 +635,7 @@ class DrawProductShots(AdTool):
                         side_source_file=checked_sources.get(number, ""),
                         replacement=prepared.replacements.get(number),
                         photo_preparation="redo" if self.redo else "draw",
+                        no_drawing_limit=number in prepared.keepable,
                         owner_quote_note=quote_notes[number].line if number in quote_notes else "",
                         owner_quote_verified=number in quote_notes
                         and quote_notes[number].owner_asked,
@@ -693,6 +739,8 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     # Set only on shots started before Dec 22 2026, when code kept a keepable plan photo and
     # drew the scene around it on its own; those saved shots still finish that way.
     around_photo: int | None = None
+    # Drawn from the plan's keepable photo: free of the drawing limit, as its draw-around was.
+    no_drawing_limit: bool = False
     # Owner redos preserve the exact file the drawing model saw, including caption cleanup.
     source_file: str = ""
     # Admission checks the original library file before the worker prepares the drawing input.
@@ -734,7 +782,8 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
                 match_cast=True,
             )
             if keep is None:
-                product_flags.refuse_another_drawing(call, scene, flags)
+                if not self.no_drawing_limit:
+                    product_flags.refuse_another_drawing(call, scene, flags)
                 start = self.replacement_photo
                 if start is None:
                     start, _ = _starting_photo(
@@ -767,6 +816,7 @@ def _start_shot(
     owner_quote_verified: bool = False,
     replacement: SelectedPhoto | None = None,
     photo_preparation: Literal["draw", "redo"] | None = None,
+    no_drawing_limit: bool = False,
 ) -> None:
     each = group["shots"][index]
     arguments: dict[str, Any] = {
@@ -786,6 +836,7 @@ def _start_shot(
         **({"owner_quote_verified": True} if owner_quote_verified else {}),
         **({REPLACEMENT_PHOTO: replacement.model_dump(exclude_none=True)} if replacement else {}),
         **({"photo_preparation": photo_preparation} if photo_preparation is not None else {}),
+        **({"no_drawing_limit": True} if no_drawing_limit else {}),
         **({"change": change} if change else {}),
     }
     tool = ShotPicture.model_validate(arguments)
@@ -831,20 +882,6 @@ def _record_left_out(scene: Scene, number: int, why: str) -> str:
 
 def _customer_photo(photo: LibraryEntry | None) -> bool:
     return photo is not None and isinstance(photo.source, CustomerPhoto)
-
-
-def _plan_shop_person(scene: Scene, planned: int | None, originals: dict[int, LibraryEntry]) -> str:
-    """Why the plan's photo is drawn rather than kept: it shows the shop's own person beside
-    this ad's cast. Blank when not."""
-    photo = originals.get(planned) if planned is not None else None
-    if (
-        planned is None
-        or photo is None
-        or _customer_photo(photo)
-        or _start_photo_problem(scene, planned, photo)
-    ):
-        return ""
-    return real_pictures.shop_person_why(scene.job, photo)
 
 
 def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None, str]:
@@ -1455,7 +1492,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         if isinstance(made, ProducedItem):
             return made
         not_laid = made
-    if not call.model_calls.filter(purpose=SHOT_PURPOSE).exists():
+    if not tool.no_drawing_limit and not call.model_calls.filter(purpose=SHOT_PURPOSE).exists():
         product_flags.refuse_another_drawing(call, scene, product_flags.drawing_limit(scene))
     colour = cut_and_send.planned_colour(scene)
     previous = (
