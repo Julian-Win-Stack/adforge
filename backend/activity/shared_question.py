@@ -47,8 +47,8 @@ def state(link: SharedVideo, viewer: str) -> dict[str, Any]:
 def save(
     link: SharedVideo, viewer: str, answer: SharedAnswer.Answer, text: str | None = None
 ) -> tuple[SharedAnswer, bool]:
-    """Keeps the viewer's tap, and with `text` what they sent under it. A
-    different answer replaces the earlier one and its text, and takes text again; under one answer the first
+    """Keeps the viewer's tap, and with `text` what they sent under it. A different answer
+    replaces the earlier one and its text, and takes text again; under one answer the first
     text stands. Gives the answer kept and whether anything new was."""
     # The database takes neither a NUL nor half an emoji.
     words = (text or "").replace("\x00", "").encode(errors="ignore").decode()
