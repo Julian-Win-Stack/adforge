@@ -6,6 +6,7 @@ Nothing is kept in memory between turns. Each turn is rebuilt from the database,
 was said and the checkpoint of every tool called, so a worker that stops halfway is
 replaced by one that runs the loop again and carries on where the checkpoints say."""
 
+import os
 import inspect
 import logging
 from collections.abc import Callable, Mapping, Sequence
@@ -1087,6 +1088,16 @@ def settle(
             )
         elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
+        elif (
+            os.environ.get("PLAN_ONLY_TEST") == "1"
+            and agent.name == "producer"
+            and call.tool in _PLAN_ONLY_STOPPED
+        ):
+            answer = ToolAnswer.cant(
+                f"{REFUSED} This is a plan-only test run: pictures, clips, music and the "
+                "words page are off. Write the plan of any ad still without one, then end "
+                "your turn. Nothing was done."
+            )
         elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
             answer = ToolAnswer.cant(
                 f"{REFUSED} {PAUSED} Nothing was done."
@@ -1771,6 +1782,13 @@ PAUSED = (
 def paused(session: Session) -> bool:
     """Whether the shop owner's pause holds in `session`, as the database has it now."""
     return Session.objects.filter(pk=session.pk, paused_at__isnull=False).exists()
+
+
+_PLAN_ONLY_STOPPED = {
+    "film", "reuse_clip", "use_shop_photo", "edit_scene_picture", "make_end_picture",
+    "make_picture", "draw_product_shots", "draw_scene_picture", "create_music", "assemble_ad",
+    "write_words_page", "use_owner_footage", "set_cut_windows", "keep_try", "use_version",
+}
 
 
 def _held_by_the_pause(
