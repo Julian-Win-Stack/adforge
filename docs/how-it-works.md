@@ -584,6 +584,21 @@ count, even if it moves to a different position in the ad.
   keeps the previous clip. A technical breakdown with no clip leaves the try available in the
   same message. Filming another try after a counted run needs another owner request.
   [Counting and opening an asked-change run](../backend/agents/one_agent_changes.py)
+- **Cut or film again (#1995).** When the filed scene already has a filmed clip, the filing's
+  answer ends with that clip's frames, 5 a second, each labelled with its time (fitted into the
+  `see` picture budget, neighbours joined side by side for a long clip), its length, which clip
+  seconds play in the latest joined ad and at which ad seconds, that ad's length, and the
+  shortest a filmed shot may play. Advice with its reason follows: find in the frames where the
+  flagged thing starts and ends (the owner's marked second only says which shot); a flaw that
+  touches only the start or end, where the ad stays around 14 seconds, is cut with
+  `set_cut_windows` and `assemble_ad`; film again when it is mid-shot, covers the shot, or the
+  owner asked for something new. Code never judges the choice. A new take for that filing (or
+  a run it opened) on a filmed scene needs `film`'s `cut_cant_fix` box, "the flaw shows from
+  second X to Y; a cut can't fix it because ..."; a blank is refused, what is written is never
+  judged, and a call saved before the box is not refused after a restart. A filing that ends in
+  a cut opens no run and counts no try: the owner's next message for that scene still gets its
+  run, and the asked-change record shows the ask as filed and not tried.
+  [Hand-over and box](../backend/agents/cut_or_refilm.py)
 - **Starting pictures without a filing.** Once the owner has been shown the ad, a starting
   picture requested for a scene without a filed change records `picture_redraw_without_filing`
   on the ad with the scene number and tool. The request proceeds and the notice is only kept

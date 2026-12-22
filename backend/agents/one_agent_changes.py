@@ -12,7 +12,7 @@ from jobs import card_versions, product_look, real_pictures
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import PICTURE_FIX_FACTS
 
-from . import asked_changes, owner_quotes, picture_fixes
+from . import asked_changes, cut_or_refilm, owner_quotes, picture_fixes
 from .loop import Refused, ToolResult
 from .models import AskedChangeFiling, ToolCall
 from .producer_common import AdTool, _a_planned_scene
@@ -38,9 +38,9 @@ WAITS_FOR_LOOK_CHECK = (
 
 
 class FileSceneChange(AdTool):
-    """File the change before drawing or filming it. One requested result is one asked
-    change, even when it covers several scenes or the owner rephrases it. For another
-    scene that wants the same result, reuse the number from the first filing."""
+    """File the change before cutting, drawing or filming for it. One requested result is
+    one asked change, even when it covers several scenes or the owner rephrases it. For
+    another scene that wants the same result, reuse the number from the first filing."""
 
     name = "file_scene_change"
     runs_on_hold = True
@@ -93,6 +93,8 @@ class FileSceneChange(AdTool):
             if self.product_looks_wrong
             else None
         )
+        # Out of the ad's lock too: a clip with no kept frames is cut again with ffmpeg.
+        filmed = cut_or_refilm.shot(_a_planned_scene(call, self.scene, ad=self.ad))
         with transaction.atomic():
             scene = locked_scene(call, self.scene, ad=self.ad)
             filing = asked_changes.file_note(
@@ -118,7 +120,8 @@ class FileSceneChange(AdTool):
                     "Start the change only if it is still needed."
                 )
             answer += (
-                " This message gives one run. Keep the earlier clip if the new takes fall short."
+                " This message gives one run if the scene is drawn or filmed again. Keep the "
+                "earlier clip if the new takes fall short."
             )
             if linked := asked_changes.linked_record(filing.coverage.change):
                 answer += "\n" + linked
@@ -136,6 +139,13 @@ class FileSceneChange(AdTool):
                 answer += f"\n\n{line}\n\n{PICTURE_FIX_FACTS}"
                 if listed := real_pictures.list_for(scene.job):
                     answer += f"\n\n{listed}"
+            # The filmed shot, so a flaw at its start or end can be cut instead (#1995).
+            shot, frames = cut_or_refilm.hand_over(
+                scene, filmed, room=cut_or_refilm.room_left(call) - len(pictures)
+            )
+            if shot:
+                answer += "\n\n" + shot
+                pictures = [*pictures, *frames]
             return _checkpoint(call, answer, pictures)
 
 

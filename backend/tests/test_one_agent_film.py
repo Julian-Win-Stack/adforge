@@ -66,12 +66,18 @@ SOUNDS = "Quiet room ambience and a soft tap on the table"
 MOVEMENT = "Light moves along its near edge."
 
 
+WHOLE_SHOT = "The mug moves through the whole shot, so a cut can't fix it."
+
+
 def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
     return "film", {
         "scene": scene,
         "description": ACTION,
         "sounds": SOUNDS,
         "product_movement": MOVEMENT,
+        # Read only on a new take for an owner's change to a filmed shot (#1995). Pass
+        # cut_cant_fix="" to film with the box blank.
+        "cut_cant_fix": WHOLE_SHOT,
         **details,
     }
 
@@ -246,7 +252,7 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
                     "product_looks_wrong": False,
                 },
             ),
-            turn(calls=[film(2)]),
+            turn(calls=[film(2, cut_cant_fix=WHOLE_SHOT)]),
         )
     saved = ToolCall.objects.filter(tool=FilmScene.name).latest("pk")
     assert saved.started_at is None and "same_picture_reason" not in saved.arguments
@@ -264,6 +270,7 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
             description="Live-action close-up of the mug on the table.",
             actions="The mug and camera stay still as light moves across the handle.",
             same_picture_reason="The frame is right. Keeping the mug still resolves the motion.",
+            cut_cant_fix=WHOLE_SHOT,
         ),
         "I'm filming the still version.",
     )
