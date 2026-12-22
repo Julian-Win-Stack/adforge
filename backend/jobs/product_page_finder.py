@@ -1,0 +1,308 @@
+"""Finding a shop's own page for one product, from the shop's website, its name and the rough
+name we know the product by (ADR 0054). A model searches the web for the page and code opens
+what it answers; when that gives nothing, the shop's own product list is searched by name."""
+
+import json
+import logging
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
+
+import httpx
+from bs4 import BeautifulSoup
+from bs4.exceptions import ParserRejectedMarkup
+from pydantic import BaseModel, Field
+
+from adforge import monitoring
+from adforge.retry import OutsideServiceDown
+from gateway.gateway import call_model
+from gateway.types import (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    Handoff,
+    ModelRequestFailed,
+    NotSetUp,
+    RefusedForMoney,
+    UnusableReply,
+)
+
+from . import page
+
+logger = logging.getLogger(__name__)
+
+PURPOSE = "find_product_page"
+NONE = "NONE"
+INSTRUCTIONS = (
+    "Find one product's own page on one shop's website by searching the web. You are given the "
+    "website, the shop's name and the name we know the product by, which may be shortened. "
+    "Answer with only the full link to that product's page on that website, or the single word "
+    f"{NONE} if you cannot find it."
+)
+
+MAX_LIST_BYTES = 15_000_000
+# A shop that doesn't answer is tried once more soon, not for minutes: the shop owner may be
+# waiting on this search.
+_RETRY_DELAYS = (2.0,)
+_LIST_PAGES = 4
+_LIST_PAGE_SIZE = 250
+# The most best sellers looked up one by one, when the shop's whole list doesn't name them.
+_MOST_LOOKED_UP = 30
+# A few best sellers may be gone; a shop that gives none of the first ones is not asked on.
+_MOST_NOT_GIVEN = 3
+
+_SEARCH_FAILED = (
+    AnswerTookTooLong,
+    BlockedBySafetyFilter,
+    ModelRequestFailed,
+    NotSetUp,
+    OutsideServiceDown,
+    RefusedForMoney,
+    UnusableReply,
+)
+# Every way a link from a model or a shop can turn out not to be readable.
+_UNREADABLE = (
+    page.PageUnreadable,
+    OutsideServiceDown,
+    httpx.HTTPError,
+    httpx.InvalidURL,
+    ParserRejectedMarkup,
+    ValueError,
+)
+
+
+@dataclass(frozen=True)
+class FoundProduct:
+    link: str
+    name: str
+    photo: str  # Its main photo's link, or "" when the page declares none.
+
+
+class ProductPageHandoff(Handoff):
+    website: str
+    shop_name: str
+    product: str
+
+
+class ProductPageAnswer(BaseModel):
+    link: str = Field(description=f"The full link to the product's page, or {NONE}.")
+
+
+def find_product_page(*, website: str, shop_name: str, product: str) -> FoundProduct | None:
+    """The page of `product`, a rough name, on the shop's `website`, or None when neither the
+    web search nor the shop's own list finds it. A failed search is None too, never raised."""
+    try:
+        shop = _shop_address(website)
+    except ValueError as error:
+        logger.info("%r is not a shop's website: %s", website, error)
+        return None
+    if not product.strip():
+        return None
+    answered = _searched(shop, shop_name, product)
+    found = _opened(answered, shop) if answered else None
+    if found is None and (listed := _listed(shop, product)):
+        found = _opened(listed, shop)
+    return found
+
+
+def _shop_address(website: str) -> str:
+    """The shop's scheme and host, from its website written with or without the scheme."""
+    website = website.strip()
+    link = urlsplit(website if "://" in website else f"https://{website}")
+    return page.product_link(f"{link.scheme}://{link.netloc}")
+
+
+def _searched(shop: str, shop_name: str, product: str) -> str | None:
+    """The link a model answers after searching the web, unchecked, or None."""
+    try:
+        answer = call_model(
+            job=None,
+            purpose=PURPOSE,
+            instructions=INSTRUCTIONS,
+            handoff=ProductPageHandoff(website=shop, shop_name=shop_name, product=product),
+            output=ProductPageAnswer,
+        )
+    except _SEARCH_FAILED as error:
+        monitoring.failed(
+            "product_page_search_failed",
+            f"The web search failed, so only the shop's own list was searched: "
+            f"{type(error).__name__}: {error}",
+        )
+        return None
+    link = answer.link.strip()
+    return None if link.upper() == NONE else link
+
+
+def _opened(link: str, shop: str) -> FoundProduct | None:
+    """The product at `link`, when it loads, is on the shop's own domain and is a product's
+    page."""
+    try:
+        if not _same_site(page.product_link(link), shop):
+            logger.info("%s is not on %s", link, shop)
+            return None
+        got = page.download(
+            link,
+            max_bytes=page.MAX_PAGE_BYTES,
+            what="product page",
+            retry_delays=_RETRY_DELAYS,
+        )
+        if not _same_site(got.final_url, shop):
+            logger.info("%s leads to %s, not on %s", link, got.final_url, shop)
+            return None
+        read = page.parse(got, only_page_product=True)
+        soup = BeautifulSoup(got.content, "html.parser", from_encoding=got.charset)
+    except _UNREADABLE as error:
+        logger.info("%s could not be read: %s", link, error)
+        return None
+    declared = bool(read.declared or read.product_groups)
+    if not declared and _meta(soup, "og:type").lower() not in ("product", "og:product"):
+        logger.info("%s is not a product's page", got.final_url)
+        return None
+    name = read.name if declared else _meta(soup, "og:title") or read.name
+    return FoundProduct(
+        link=_without_tracking(got.final_url),
+        name=name,
+        photo=read.photo_urls[0] if read.photo_urls else "",
+    )
+
+
+def _same_site(link: str, shop: str) -> bool:
+    return page.site_of(urlsplit(link)) == page.site_of(urlsplit(shop))
+
+
+def _meta(soup: BeautifulSoup, name: str) -> str:
+    tag = soup.find("meta", property=name)
+    content = tag.get("content") if tag else None
+    return " ".join(content.split()) if isinstance(content, str) else ""
+
+
+def _without_tracking(link: str) -> str:
+    """`link` without the utm_ marks a search adds to the links it answers with."""
+    parts = urlsplit(link)
+    if "utm_" not in parts.query:
+        return link
+    kept = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not key.startswith("utm_")
+    ]
+    return parts._replace(query=urlencode(kept)).geturl()
+
+
+# --- The shop's own list ----------------------------------------------------------------------
+
+
+def _listed(shop: str, product: str) -> str | None:
+    """The page of `product` by the shop's own product list (Shopify's): the first in
+    best-seller order with that name once cleaned, else the only one whose title holds every
+    word of it."""
+    wanted, words = _folded(product), _words(product)
+    looser = []
+    seen = set()
+    for handle, title in _by_best_selling(shop):
+        if handle in seen:
+            continue
+        seen.add(handle)
+        if _folded(cleaned(title)) == wanted:
+            return _product_link(shop, handle)
+        if words and words <= _words(title):
+            looser.append(handle)
+    return _product_link(shop, looser[0]) if len(looser) == 1 else None
+
+
+def _product_link(shop: str, handle: str) -> str:
+    return f"{shop}/products/{quote(handle)}"
+
+
+def _by_best_selling(shop: str) -> Iterator[tuple[str, str]]:
+    """Each product's handle and title, best sellers first, then the whole list, which names
+    those again."""
+    titles = _all_titles(shop)
+    looked_up = not_given = 0
+    for handle in _best_selling(shop):
+        if handle in titles:
+            yield handle, titles[handle]
+        elif looked_up < _MOST_LOOKED_UP and not_given < _MOST_NOT_GIVEN:
+            looked_up += 1
+            record = _json(f"{_product_link(shop, handle)}.js")
+            if isinstance(record, dict) and isinstance(record.get("title"), str):
+                yield handle, record["title"]
+            else:
+                not_given += 1
+    yield from titles.items()
+
+
+def _best_selling(shop: str) -> list[str]:
+    content = _content(f"{shop}/collections/all?sort_by=best-selling") or b""
+    # A name with a dot after it is a picture's file, not a product.
+    linked = re.findall(r"/products/([^/?#\"'\\\s<>.&]++)(?!\.)", content.decode("utf-8", "ignore"))
+    return list(dict.fromkeys(unquote(handle) for handle in linked))
+
+
+def _all_titles(shop: str) -> dict[str, str]:
+    titles: dict[str, str] = {}
+    for number in range(1, _LIST_PAGES + 1):
+        listed = _json(f"{shop}/products.json?limit={_LIST_PAGE_SIZE}&page={number}")
+        products = listed.get("products") if isinstance(listed, dict) else None
+        if not isinstance(products, list):
+            break
+        for each in products:
+            if (
+                isinstance(each, dict)
+                and isinstance(each.get("handle"), str)
+                and isinstance(each.get("title"), str)
+            ):
+                titles.setdefault(each["handle"], each["title"])
+        if len(products) < _LIST_PAGE_SIZE:
+            break
+    return titles
+
+
+def _json(url: str) -> Any:
+    try:
+        return json.loads(_content(url) or b"null")
+    except ValueError:
+        return None
+
+
+def _content(url: str) -> bytes | None:
+    try:
+        return page.download(
+            url,
+            max_bytes=MAX_LIST_BYTES,
+            what="shop's product list",
+            retry_delays=_RETRY_DELAYS,
+        ).content
+    except _UNREADABLE as error:
+        logger.info("%s could not be read: %s", url, error)
+        return None
+
+
+# What the outreach finder cuts from a shop's title to get the rough name our first email
+# uses. Kept as it was there, so the same title gives the same name.
+_TITLE_ENDS = re.compile("\\s[-\u2013\u2014|]\\s|\\(|,|\\||\\sfor\\s|\\sFit\\s")
+_SIZE = re.compile(
+    r"\b\d+(\.\d+)?\s?(oz|ml|g|lb|lbs|pc|pcs|pack|ct|inch|in|mm|cm|kt|k)\b", re.IGNORECASE
+)
+_METAL = re.compile(
+    r"\b(14k|18k|10k|14kt|925|sterling silver|gold[- ]plated|gold filled|solid gold|platinum)\b",
+    re.IGNORECASE,
+)
+_YEAR = re.compile(r"\b(19|20)\d\d(-up)?\b")
+
+
+def cleaned(title: str) -> str:
+    """The rough name of a product, from the title its shop gives it."""
+    name = _TITLE_ENDS.split(title.replace('"', "").strip())[0].strip()
+    for cut in (_SIZE, _METAL, _YEAR):
+        name = cut.sub("", name)
+    return " ".join(name.split()).strip(" -*:")
+
+
+def _folded(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _words(name: str) -> set[str]:
+    return set(re.findall(r"\w+", name.casefold()))

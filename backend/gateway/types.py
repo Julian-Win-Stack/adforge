@@ -80,6 +80,7 @@ class ModelReply[Out: BaseModel]:
     output_tokens: int
     cached_tokens: int = 0
     cache_write_tokens: int = 0
+    web_searches: int = 0
 
 
 class UnusableReply(Exception):
@@ -96,6 +97,7 @@ class UnusableReply(Exception):
         cache_write_tokens: int = 0,
         thinking_mismatches: int | None = None,
         cache_end: str = "",
+        web_searches: int = 0,
     ) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
@@ -104,6 +106,7 @@ class UnusableReply(Exception):
         self.cache_write_tokens = cache_write_tokens
         self.thinking_mismatches = thinking_mismatches
         self.cache_end = cache_end
+        self.web_searches = web_searches
 
 
 class AnswerBrokeItsRules(UnusableReply):
@@ -158,6 +161,7 @@ class BlockedBySafetyFilter(Exception):
         cached_tokens: int = 0,
         cache_write_tokens: int = 0,
         cache_end: str = "",
+        web_searches: int = 0,
     ) -> None:
         super().__init__(message)
         self.of_what_was_made = of_what_was_made
@@ -166,6 +170,7 @@ class BlockedBySafetyFilter(Exception):
         self.cached_tokens = cached_tokens
         self.cache_write_tokens = cache_write_tokens
         self.cache_end = cache_end
+        self.web_searches = web_searches
 
 
 class RefusedForMoney(Exception):

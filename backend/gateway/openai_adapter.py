@@ -168,6 +168,11 @@ class OpenAIProvider:
                     instructions=request.instructions,
                     input=_input(request),
                     text_format=request.output,
+                    tools=(
+                        [{"type": "web_search"}]
+                        if request.purpose in catalog.WEB_SEARCH_PURPOSES
+                        else openai.omit
+                    ),
                 )
             )
         except openai.APITimeoutError as error:
@@ -190,7 +195,15 @@ class OpenAIProvider:
         details = usage.get("input_tokens_details") or {}
         cached = int(details.get("cached_tokens") or 0)
         written = int(details.get("cache_write_tokens") or 0)
-        _raise_if_filtered(answer, request.model, request.purpose, input_tokens, output_tokens)
+        searches = _web_searches(answer) if request.purpose in catalog.WEB_SEARCH_PURPOSES else 0
+        _raise_if_filtered(
+            answer,
+            request.model,
+            request.purpose,
+            input_tokens,
+            output_tokens,
+            web_searches=searches,
+        )
         try:
             output = raw.parse().output_parsed
         except ValueError as error:  # Includes pydantic's ValidationError for cut-off JSON.
@@ -203,6 +216,7 @@ class OpenAIProvider:
                 output_tokens=output_tokens,
                 cached_tokens=cached,
                 cache_write_tokens=written,
+                web_searches=searches,
             ) from error
         if output is None:
             raise UnusableReply(
@@ -211,6 +225,7 @@ class OpenAIProvider:
                 output_tokens=output_tokens,
                 cached_tokens=cached,
                 cache_write_tokens=written,
+                web_searches=searches,
             )
         return ModelReply(
             output=output,
@@ -218,6 +233,7 @@ class OpenAIProvider:
             output_tokens=output_tokens,
             cached_tokens=cached,
             cache_write_tokens=written,
+            web_searches=searches,
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
@@ -906,6 +922,18 @@ def _blocked_or(error: openai.BadRequestError, *, message: str | None = None) ->
     return BlockedBySafetyFilter(message or str(error), of_what_was_made=stage == "output")
 
 
+def _web_searches(answer: dict[str, Any]) -> int:
+    """How many web searches the answer was billed for. One search step in its output can
+    hold several, so the API's own count is used; the steps are counted only without one."""
+    counted = ((answer.get("tool_usage") or {}).get("web_search") or {}).get("num_requests")
+    if counted is not None:
+        return int(counted)
+    return sum(
+        item.get("type") == "web_search_call" and (item.get("action") or {}).get("type") == "search"
+        for item in answer.get("output") or []
+    )
+
+
 def _raise_if_filtered(
     answer: dict[str, Any],
     model: str,
@@ -914,6 +942,7 @@ def _raise_if_filtered(
     output_tokens: int,
     *,
     cache_end: str = "",
+    web_searches: int = 0,
 ) -> None:
     """Raise the safety filter's refusal of what the model wrote, billed as it was, when the
     filter stopped the `answer` before the end."""
@@ -929,4 +958,5 @@ def _raise_if_filtered(
             cached_tokens=int(tokens.get("cached_tokens") or 0),
             cache_write_tokens=int(tokens.get("cache_write_tokens") or 0),
             cache_end=cache_end,
+            web_searches=web_searches,
         )

@@ -53,6 +53,7 @@ so you can follow how the design changed.
 | [0051](0051-the-app-places-the-end-card.md) | Dec 20 | The app places the end card; a part changes only with the owner's words | |
 | [0052](0052-draw-new-when-asked-to-draw.md) | Dec 22 | Draw a new picture when the Producer asks for one; draw around a real picture only when it asks | Amends 0047 |
 | [0053](0053-write-the-story-first-and-pick-pictures-at-the-plan.md) | Dec 22 | The Producer writes the ideas story first and gives shots their pictures at the plan | |
+| [0054](0054-find-a-shops-product-page-by-web-search.md) | Dec 22 | A shop's product page is found by AI web search, checked by code, with the shop's own list as backup | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

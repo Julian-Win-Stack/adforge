@@ -1163,7 +1163,8 @@ def call_model[Out: BaseModel](
                 bill=_Bill(
                     cost_usd=catalog.cost_usd(
                         request.model, reply.input_tokens, reply.output_tokens
-                    ),
+                    )
+                    + catalog.web_search_cost_usd(reply.web_searches),
                     input_tokens=reply.input_tokens,
                     output_tokens=reply.output_tokens,
                 ),
@@ -2455,6 +2456,8 @@ def _recorded[Result](
                     )
                 else:
                     cost = catalog.cost_usd(model, *billed) if billed else None
+                if isinstance(error, UnusableReply | BlockedBySafetyFilter) and cost is not None:
+                    cost += catalog.web_search_cost_usd(error.web_searches)
                 if (
                     provider == AZURE_TEXT
                     and _gpt_producer_call(purpose, model)

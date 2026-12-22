@@ -6,7 +6,7 @@ import ipaddress
 import json
 import socket
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -93,10 +93,13 @@ class ProductPage:
     shop_logo_urls: tuple[str, ...] = ()
 
 
-def download(url: str, *, max_bytes: int, what: str) -> Download:
-    """GET `url`, retrying while the site is down. `what` names the thing fetched, such as
-    "product page", for the reasons given. Raises PageUnreadable for answers that won't
-    change, like 404, and OutsideServiceDown if the site stays down."""
+def download(
+    url: str, *, max_bytes: int, what: str, retry_delays: Sequence[float] | None = None
+) -> Download:
+    """GET `url`, retrying while the site is down, after `retry_delays` seconds or the usual
+    ones. `what` names the thing fetched, such as "product page", for the reasons given.
+    Raises PageUnreadable for answers that won't change, like 404, and OutsideServiceDown if
+    the site stays down."""
 
     if source := current_source():
         return source.download(url, max_bytes=max_bytes, what=what)
@@ -116,7 +119,7 @@ def download(url: str, *, max_bytes: int, what: str) -> Download:
             charset=response.charset_encoding,
         )
 
-    return _fetched(url, take)
+    return _fetched(url, take, retry_delays)
 
 
 class TooLongToFetch(PageUnreadable):
@@ -165,7 +168,11 @@ def _content_type(response: httpx.Response) -> str:
     return str(response.headers.get("content-type", "")).split(";")[0].strip()
 
 
-def _fetched[T](url: str, take: Callable[[httpx.Response, str], T]) -> T:
+def _fetched[T](
+    url: str,
+    take: Callable[[httpx.Response, str], T],
+    retry_delays: Sequence[float] | None = None,
+) -> T:
     """GET `url`, following redirects by hand and retrying while the site is down, and give
     back what `take` makes of the answer, given where the redirects ended up."""
 
@@ -199,7 +206,7 @@ def _fetched[T](url: str, take: Callable[[httpx.Response, str], T]) -> T:
                 raise OutsideServiceDown(f"{current} could not be reached: {error}") from error
         raise PageUnreadable(f"{url} redirected more than {MAX_REDIRECTS} times.")
 
-    return with_retries(attempt)
+    return with_retries(attempt, delays=retry_delays)
 
 
 def check_where_it_points(url: str) -> None:
