@@ -25,7 +25,7 @@ from jobs.on_screen_check import PASSES
 from jobs.picture_rules import (
     BEFORE_IDEAS,
     PEOPLE_BEFORE_IDEAS,
-    ROUND_4_BEFORE_IDEAS,
+    STORY_BEFORE_IDEAS,
     split_picture_answer,
 )
 from jobs.plan_form import EARLIER_PRESENTER
@@ -53,6 +53,7 @@ PAGE: tuple[playbooks.Playbook, ...] = (
     "setting-the-scene",
     "people",
     "talking-scene",
+    "story",
 )
 PRODUCT: tuple[playbooks.Playbook, ...] = ("checking",)
 EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
@@ -80,7 +81,7 @@ def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
 def assert_page_advice(answer: str) -> None:
     advice, before_ideas = answer.rsplit("\n\n", 1)
     assert_ends_with_books(advice, *PAGE)
-    assert before_ideas.splitlines() == [ROUND_4_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
+    assert before_ideas.splitlines() == [STORY_BEFORE_IDEAS, PEOPLE_BEFORE_IDEAS]
 
 
 @pytest.mark.usefixtures("background_on_screen_checks")

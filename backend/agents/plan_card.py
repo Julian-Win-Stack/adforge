@@ -109,7 +109,11 @@ def saved_card_answer(call: ToolCall) -> str:
 class Idea(BaseModel):
     """One idea the shop owner can make into an ad."""
 
-    kind: str = Field(description="The ad type chosen with the ad types playbook.")
+    kind: str = Field(
+        description="After the idea is written: the ad type from the ad types playbook it is "
+        "closest to, or 'Original' when it follows none. The types are starting points, not a "
+        "menu."
+    )
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
@@ -230,25 +234,78 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     return "no_one" if who.strip().casefold().startswith("no one") else "face_in_view"
 
 
-_IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment", "who_in_it", "sells")
+_IDEA_RESTART_FALLBACK_BOXES = (
+    "buyer_moment",
+    "belief",
+    "change",
+    "sentence",
+    "story",
+    "first_frame",
+    "swap",
+    "key_moment",
+    "who_in_it",
+    "sells",
+)
 
 
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
-    story: str = Field(
-        description="Write this first: the whole ad in your own words, as long as it needs. "
-        "Describe who is in it, where it takes place, what happens moment by moment, what "
-        "each person does, what the viewer understands and feels, and why this product "
-        "belongs in it. The boxes after this one sum up what you write here, and the plan "
-        "starts from it. The shop owner does not see this box."
+    buyer_moment: str = Field(
+        description="Write this first: the buyer in one specific moment a camera could film. "
+        "Who they are, where they are and what they are in the middle of. A situation, not an "
+        "audience such as 'women 25 to 40', which gives the ad nobody to film. Example for an "
+        "invented scarf: 'She is at the hallway mirror, late, in the same plain coat as "
+        "yesterday.' The shop owner does not see this box."
     )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    belief: str = Field(
+        description="That reason as the one belief this ad changes: what this buyer thinks "
+        "before the ad, and what they think after it. One per idea. Example for an invented "
+        "scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The "
+        "shop owner does not see this box."
+    )
+    change: str = Field(
+        description="The change that shows it: a before and an after, a surprise, or a "
+        "question the viewer wants answered. Say what the viewer sees in the first shot, what "
+        "they see in the last, and what the product does to get from one to the other. When "
+        "the only difference between the first shot and the last is the camera angle, the ad "
+        "is a tour of the product and nothing has changed yet. The shop owner does not see "
+        "this box."
+    )
+    sentence: str = Field(
+        description="The idea in one sentence of this shape: 'When ___, ___ happens, because "
+        "of the product.' Example for an invented scarf: 'When she ties it on over yesterday's "
+        "coat, the outfit looks chosen, because of the scarf.' When the sentence will not "
+        "come, there is no story yet: go back to the change box. The shop owner does not see "
+        "this box."
+    )
+    story: str = Field(
+        description="The whole ad in your own words, as long as it needs, written from the "
+        "boxes above: the hook in the first second, the turn, and the payoff, where the "
+        "product makes the ending happen. Describe who is in it, where it takes place, what "
+        "happens moment by moment, what each person does, what the viewer understands and "
+        "feels, and why the story could not end this way without this product. The boxes "
+        "after this one sum up what you write here, and the plan starts from it. The shop "
+        "owner does not see this box."
+    )
+    first_frame: str = Field(
+        description="The first frame check. Describe shot 1 the way a stranger scrolling past "
+        "would see it, in one or two plain sentences: what is in the frame, and what is "
+        "already moving or already a question. A concrete picture makes a stranger stop; a "
+        "product standing still, or a claim such as 'the best', does not. The shop owner does "
+        "not see this box."
+    )
+    swap: str = Field(
+        description="The swap check. Put an ordinary product of the same kind in this ad, "
+        "such as a plain scarf for a patterned one, and say what the ad could no longer do. "
+        "Name no brand. When the ad would work just as well, it is generic: rebuild it on what "
+        "only this product has (the special box). The shop owner does not see this box."
+    )
     feeling: str | None = Field(
         default=None,
-        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
-        "full sentence. A mood word gives later steps little to follow. "
-        "Leave out what doesn't serve it.",
+        description="The viewer's one feeling at the payoff. Write it in a full sentence. A "
+        "mood word gives later steps little to follow. Leave out what doesn't serve it.",
     )
     reason_seen: str = Field(
         description="How a stranger watching with the sound off will see, read or hear this "
@@ -381,7 +438,8 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas, each built from what is special about this item (the special box). They may "
+    "Three ideas, each built in the story playbook's order: the buyer in one moment, the one "
+    "belief the ad changes, the change, the one sentence, the beats, and the photos last. They may "
     "share one true reason to buy, told with different people or moments; never invent a reason. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "
@@ -408,11 +466,18 @@ class ShowPlanCard(Tool):
     streams_input = True
 
     opening: str = Field(description=OPENING_GUIDANCE)
+    page_facts: str = Field(
+        description="Before any idea: the facts the ad may use, in the page's own words "
+        "(materials, features, price, offer), and anything the shop owner said. Every claim in "
+        "the ideas comes from this list. Then what the page does not say, such as no reviews "
+        "or nothing about how long it lasts, so the ideas do not say it either. The shop owner "
+        "does not see this box."
+    )
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
     special: str = Field(
-        description="Before any idea: what is special about this item, what makes it this "
-        "product and not another like it (what it means, does, hides, says, is made of, or is "
-        "personalised with), in the page's own terms."
+        description="What is special about this item, what makes it this product and not "
+        "another like it (what it means, does, hides, says, is made of, or is personalised "
+        "with), in the page's own terms. Each idea's swap check uses it."
     )
     buyers: str = Field(description="Who buys it, and for whom, from the page.")
     buy_reasons: str = Field(
@@ -420,6 +485,14 @@ class ShowPlanCard(Tool):
         "reviews."
     )
     ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
+    pick_weighing: str = Field(
+        default="",
+        description="Before your pick: one line for each idea on the hook (does the first "
+        "second make a stranger look), the product as the cause (without it, would the story "
+        "still happen), proof (does every claim come from the page), accuracy (can the shots "
+        "that show the product closely start from real pictures, or must the product be drawn "
+        "doing something) and the swap check. The shop owner does not see this box.",
+    )
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
     reference_video: int | None = Field(
@@ -736,7 +809,9 @@ class OneAgentShowPlanCard(ShowPlanCard):
     form_version = _SHOT_PHOTO_FORM_VERSION
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why this idea shows what is special about this item best. The shop owner's "
+        description="Why you recommend this idea: pick the one with the strongest first "
+        "second and the product as the clear cause of its payoff, then make sure its close "
+        "product shots can start from real pictures. The shop owner's "
         "ask wins. The owner reads it as one line under your pick, so write one short line, "
         "about 12 words, with only the reason, in plain words. Name another idea by its name, "
         "never by a number: the card shows no numbers. Example for an invented scarf: "
@@ -1457,6 +1532,12 @@ def shown(card: PlanCard) -> dict[str, object]:
 
 
 _NOT_SHOWN = {
+    "buyer_moment",
+    "belief",
+    "change",
+    "sentence",
+    "first_frame",
+    "swap",
     "story",
     "feeling",
     "who_in_it",
@@ -2231,6 +2312,10 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         f"built on: {idea['built_on']} {line}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if sentence := idea.get("sentence"):
+        detail += f" The idea in one sentence: {sentence}"
+    if change := idea.get("change"):
+        detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
     if shots:

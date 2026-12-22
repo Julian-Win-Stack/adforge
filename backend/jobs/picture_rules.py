@@ -26,7 +26,7 @@ PEOPLE_BEFORE_IDEAS = (
     "or showing the product to it, their words decide."
 )
 MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
-OLD_BEFORE_IDEAS_ALL = (MAIN_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
+_FIRST_BEFORE_IDEAS_ALL = (MAIN_BEFORE_IDEAS, OLD_BEFORE_IDEAS)
 PEOPLE_BEFORE_PLAN = (
     "People in the plan. For each shot that shows a person who is not talking to the camera, "
     "write what they are in the middle of doing and why, and what their eyes are on (their "
@@ -137,7 +137,25 @@ ROUND_4_BEFORE_IDEAS = (
     "taken from those pictures. On each shot, starts_from_photo names the real picture the "
     f"shot starts from. {ONE_SHOOT_FACT}"
 )
-BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+# Live Dec 19 to Dec 21 2026: the ideas were written from the real pictures. Kept for saved chats.
+ROUND_4_BEFORE_IDEAS_ALL = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+# Julian, Dec 21 2026: the story comes first and the photos serve it (the story playbook).
+STORY_BEFORE_IDEAS = (
+    "Before you write the ideas. Work in the story playbook's order: the buyer in one moment, "
+    "the one belief the ad changes, the change that shows it, the one sentence, the beats, and "
+    "only then the photos. The story decides what the ad is, and the photos decide how it is "
+    f"made. {UNSEEN_STATE_FACT} The pictures are the photos in the library above and any the "
+    "owner sends. A shot kept from a real picture, or drawn around one, shows the shop's exact "
+    "product, along with that picture's own people and place. A shot the picture model draws "
+    "new often changes the product's details, even when it starts from a photo, and the change "
+    "shows most when the product is large in the frame. So once the beats are written, give "
+    "the shots that show the product closely a real picture to start from, and let drawn "
+    "shots carry the moments no photo shows, with the product smaller in the frame or on "
+    "screen briefly. On each shot, starts_from_photo names the real picture the shot starts "
+    f"from, or none. {ONE_SHOOT_FACT}"
+)
+BEFORE_IDEAS = f"{STORY_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+OLD_BEFORE_IDEAS_ALL = (ROUND_4_BEFORE_IDEAS_ALL, *_FIRST_BEFORE_IDEAS_ALL)
 
 REAL_PICTURE_FACTS = (
     "A real picture kept as the shot keeps its own background and light, and draw_around "

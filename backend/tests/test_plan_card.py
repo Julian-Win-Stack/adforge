@@ -60,6 +60,17 @@ pytestmark = [
 SHOWN_SHOTS = [{"shows": "A hand picks up the mug."}, {"shows": "Steam rises from the coffee."}]
 
 
+# The story-first boxes every idea writes (Dec 21 2026 prototype).
+STORY_BOXES = {
+    "buyer_moment": "A commuter at the kitchen counter, keys in hand.",
+    "belief": "From: any mug will do. To: this one keeps up with the morning.",
+    "change": "First shot a cold mug; last shot it is still steaming.",
+    "sentence": "When the commute runs long, the coffee is still hot, because of the mug.",
+    "first_frame": "A hand grabs the mug off the counter.",
+    "swap": "A plain mug would leave the coffee cold.",
+}
+
+
 def an_idea(title: str, *, seconds: int = 15, kind: str = "Product in use") -> dict[str, Any]:
     return {
         "kind": kind,
@@ -80,6 +91,7 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
     seconds = idea["seconds"]
     return {
         **{key: value for key, value in idea.items() if key != "seconds"},
+        **STORY_BOXES,
         "story": f"{idea['title']} begins with the mug in use and ends on its finish.",
         "shots": shots_for(seconds),
         "reason_seen": f"A held mug makes the reason for {idea['title']} visible.",
@@ -103,6 +115,7 @@ IDEAS = [
 
 CARD: dict[str, Any] = {
     "opening": "I read the page and looked at its photos. Here are three ideas.",
+    "page_facts": "Hand-thrown stoneware, holds 12 oz.",
     "buy": "A considered buy for someone with a long commute.",
     "special": "A hand-thrown stoneware finish.",
     "buyers": "Coffee drinkers with long commutes.",
@@ -189,7 +202,7 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     assert card["opening"] == POINTS_OPENING
     assert PlanCard.objects.get(pk=card["id"]).card["opening"] == POINTS_OPENING
     idea_schema = offered_schema["$defs"]["OneAgentIdea"]
-    assert next(iter(idea_schema["properties"])) == "story"
+    assert next(iter(idea_schema["properties"])) == "buyer_moment"
     assert "story" in idea_schema["required"]
     saved_choices = PlanCard.objects.get(pk=card["id"]).card["questions"][0]["choices"]
     assert [choice["story"] for choice in saved_choices] == [

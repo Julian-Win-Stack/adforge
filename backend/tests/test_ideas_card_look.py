@@ -12,7 +12,7 @@ from gateway.fake import turn
 from jobs.models import PlanCard
 
 from .conftest import ScriptedProducer, chat, given_to_the_producer
-from .test_plan_card import CARD, OWNER_IDEA, _answer, _card_shown, _the_card
+from .test_plan_card import CARD, OWNER_IDEA, STORY_BOXES, _answer, _card_shown, _the_card
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -26,6 +26,7 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
         "sells": "a gift that keeps her warm",
         "kind": "Gift moment",
         "title": title,
+        **STORY_BOXES,
         "story": " ".join(shots),
         "built_on": "It keeps someone warm on a cold trip.",
         "opens": sentence,

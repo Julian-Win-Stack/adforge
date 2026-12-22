@@ -29,7 +29,7 @@ TOOLS = {
         "before reading one for the ad."
     ),
     "show_plan_card": (
-        "Use the planning tips to choose three ideas the page can support. Keep their product, "
+        "Use the story playbook to write three ideas the page can support. Keep their product, "
         "offer and end card consistent. Recommend an idea and why. Use current offers and say "
         "if the product is out of stock.\n"
         + _PRICE_AND_DEADLINE_RULES
