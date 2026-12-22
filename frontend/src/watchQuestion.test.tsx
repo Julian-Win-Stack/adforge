@@ -1,0 +1,223 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { SharedQuestion } from "./api";
+import { WatchPage } from "./WatchPage";
+
+// Ticket #2015: on a link staff made for a shop, the shared video's page asks one question once
+// the video is paused or over, and keeps the answer at the tap.
+
+const UNANSWERED: SharedQuestion = {
+  answer: null,
+  text_sent: false,
+  shop_link: null,
+  seen_before: false,
+};
+let posts: Record<string, unknown>[] = [];
+let refuse = false;
+
+beforeEach(() => {
+  posts = [];
+  refuse = false;
+  window.localStorage.clear();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** The page opened, its video loaded whole, with the server keeping the answers. */
+async function open(question?: SharedQuestion) {
+  let kept = question;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/shared/code/?"))
+      return Response.json({ video: "/shared/code/video.mp4", question: kept });
+    if (url === "/api/shared/code/answer/") {
+      if (refuse) return new Response(null, { status: 500 });
+      const said = JSON.parse(String(init?.body)) as Record<string, string>;
+      posts.push(said);
+      kept = { ...kept!, answer: said.answer as "yes", text_sent: "text" in said };
+      return Response.json(kept);
+    }
+    return new Response(null, { status: 204 });
+  });
+  render(<WatchPage code="code" />);
+  const video = (await screen.findByLabelText("Shared video")) as HTMLVideoElement;
+  await waitFor(() => expect(video.getAttribute("src")).toBeTruthy());
+  let paused = true;
+  Object.defineProperties(video, {
+    duration: { get: () => 10 },
+    buffered: { get: () => ({ length: 1, start: () => 0, end: () => 10 }) },
+    paused: { get: () => paused },
+    currentTime: { value: 0, writable: true },
+  });
+  video.play = () => {
+    paused = false;
+    video.dispatchEvent(new Event("play"));
+    return Promise.resolve();
+  };
+  const fire = (name: string) => act(() => void video.dispatchEvent(new Event(name)));
+  const wait = (ms = 500) => act(() => vi.advanceTimersByTime(ms));
+  return {
+    video,
+    fire,
+    wait,
+    play: () => act(() => void video.play()),
+    pause() {
+      paused = true;
+      fire("pause");
+    },
+    end() {
+      video.currentTime = 10;
+      paused = true;
+      fire("pause");
+      fire("ended");
+      wait();
+    },
+  };
+}
+
+const heading = () => screen.queryByRole("heading")?.textContent ?? null;
+const ASKED = "Julian here. I made this for you. Is it good enough to post?";
+
+test("the question shows when the video ends, and Watch again plays it from the start", async () => {
+  const page = await open(UNANSWERED);
+  expect(heading()).toBeNull();
+  page.play();
+  expect(heading()).toBeNull();
+
+  page.end();
+  expect(heading()).toBe(ASKED);
+  expect(page.video.controls).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: "Watch again" }));
+  expect(page.video.currentTime).toBe(0);
+  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
+  expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
+});
+
+test("a pause shows the question, and a press on the picture carries on from there", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.video.currentTime = 4;
+  page.pause();
+  page.wait();
+  expect(heading()).toBe(ASKED);
+
+  fireEvent.click(page.video);
+  expect(page.video.currentTime).toBe(4);
+  expect(heading()).toBeNull();
+});
+
+test("dragging the video's time bar never brings the question up", async () => {
+  // As Chrome tells it: the bar takes the pointer, and no press is reported.
+  const page = await open(UNANSWERED);
+  page.play();
+  fireEvent.gotPointerCapture(page.video);
+  page.pause();
+  page.wait(2000);
+  expect(heading()).toBeNull();
+  fireEvent.lostPointerCapture(page.video);
+  page.play();
+  page.wait(2000);
+  expect(heading()).toBeNull();
+});
+
+test("one tap keeps a Not yet, and the words go on Send", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.end();
+
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, the product looks wrong" }));
+  const box = (await screen.findByLabelText("What should change? (optional)")) as HTMLElement;
+  expect(posts).toMatchObject([{ answer: "product_wrong", viewer: expect.any(String) }]);
+  expect(posts[0]).not.toHaveProperty("text");
+  expect(screen.queryByRole("button", { name: "Yes, I'd post it" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Fix it free in AdForge" })).toBeNull();
+  expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+
+  // Words not sent yet stay while they watch again.
+  fireEvent.change(box, { target: { value: "The clasp is too big." } });
+  fireEvent.click(screen.getByRole("button", { name: "Watch again" }));
+  page.end();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  expect(await screen.findByText("Sent. Thank you!")).toBeTruthy();
+  expect(posts[1]).toMatchObject({ answer: "product_wrong", text: "The clasp is too big." });
+});
+
+test("a tap that couldn't be saved says so and can be tapped again", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.end();
+  refuse = true;
+  fireEvent.click(screen.getByRole("button", { name: "Yes, I'd post it" }));
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Couldn't save that. Please try again.",
+  );
+
+  refuse = false;
+  fireEvent.click(screen.getByRole("button", { name: "Yes, I'd post it" }));
+  expect(await screen.findByText("It's yours. Post it anywhere.")).toBeTruthy();
+});
+
+test.each([
+  ["yes", "It's yours. Post it anywhere.", "Make another ad free"],
+  ["not_my_style", ASKED, "Fix it free in AdForge"],
+  ["no_video_ads", ASKED, null],
+] as const)("after %s, a later visit shows the state after it", async (answer, says, button) => {
+  await open({ answer, text_sent: false, shop_link: "/start/abc", seen_before: true });
+
+  expect(heading()).toBe(says);
+  expect(screen.getByText(/^You said: /)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Yes, I'd post it" })).toBeNull();
+  const links = screen.getAllByRole("link").filter((link) => !link.hasAttribute("download"));
+  expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual(
+    button ? [[button, "/start/abc"]] : [],
+  );
+  expect(screen.queryByLabelText("What do you use for ads today?") !== null).toBe(
+    answer === "no_video_ads",
+  );
+});
+
+test("someone who watched before is asked at once, beside the round play button", async () => {
+  const page = await open({ ...UNANSWERED, seen_before: true });
+
+  expect(heading()).toBe(ASKED);
+  page.wait(1000);
+  expect(screen.getByRole("button", { name: "Play video" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
+  page.play();
+  expect(heading()).toBeNull();
+});
+
+test("Change brings the four answers back: the same one keeps it, another replaces it", async () => {
+  await open({ ...UNANSWERED, answer: "product_wrong", text_sent: true, seen_before: true });
+  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  const same = screen.getByRole("button", { name: "Not yet, the product looks wrong" });
+  expect(same.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(same);
+  expect(screen.getByText("You said: Not yet, the product looks wrong")).toBeTruthy();
+  expect(posts).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, it's not my style" }));
+  expect(await screen.findByText("You said: Not yet, it's not my style")).toBeTruthy();
+  expect(posts).toMatchObject([{ answer: "not_my_style" }]);
+  expect(screen.getByLabelText("What should change? (optional)")).toBeTruthy();
+});
+
+test("a link with no question stays as it was when paused or over", async () => {
+  const page = await open();
+  page.play();
+  page.end();
+
+  expect(heading()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
+  expect(page.video.controls).toBe(true);
+});

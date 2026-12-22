@@ -108,6 +108,8 @@ REST_FRAMEWORK = {
         # shared video's page.
         "seen": "120/min",
         "shared-seen": "60/min",
+        # Answers under a shared video (activity/api.py:SharedQuestion): each mails staff.
+        "shared-answer": "20/min",
     },
 }
 # Recording what shop owners do (spec #1766, activity/recording.py). Off ("0"), nothing new

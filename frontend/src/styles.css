@@ -6943,6 +6943,154 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   cursor: default;
 }
 
+/* While the question shows, the video steps back so both fit on a phone (ticket #2015). */
+.watch-player .watch-video {
+  transition:
+    max-height 260ms ease,
+    transform 600ms ease-out,
+    filter 250ms linear;
+}
+
+.watch-player[data-resting="true"] .watch-video {
+  max-height: max(250px, calc(100dvh - 444px));
+  cursor: pointer;
+}
+
+.watch-again {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: var(--radius-pill);
+  background: var(--video-control-ground);
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(6px);
+}
+
+.watch-again:hover {
+  background: var(--bg);
+}
+
+.watch-question-place:not([hidden]) {
+  width: min(420px, 100%);
+  animation: rise 260ms ease-out both;
+}
+
+.watch-question {
+  gap: 8px;
+  padding: 16px;
+}
+
+.watch-question:focus {
+  outline: none;
+}
+
+.watch-question-title {
+  margin: 0 0 2px;
+  text-wrap: pretty;
+  font-size: var(--font-size-15);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.watch-question-choice {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 9px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 500;
+  text-align: left;
+}
+
+button.watch-question-choice:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+/* The chosen answer's ground and edge (docs/app-style.md, rule 5). */
+.watch-question-chosen,
+.watch-question-choice[aria-pressed="true"] {
+  border-color: var(--accent-tint-edge);
+  background: var(--accent-tint);
+}
+
+.watch-question-chosen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.watch-question-change {
+  flex: none;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.watch-question-change:hover {
+  color: var(--text-2);
+}
+
+.watch-question-quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
+.watch-question .post-question-text {
+  font-size: var(--font-size-14);
+}
+
+.watch-question .post-question-send:disabled {
+  background: var(--surface-3);
+  color: var(--text-3);
+  cursor: default;
+}
+
+.watch-question-next {
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: var(--font-size-14);
+}
+
+.watch-question-fix {
+  padding: 9px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.watch-question-fix:hover {
+  border-color: var(--border-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .watch-player .watch-video {
+    transition: none;
+  }
+
+  .watch-question-place:not([hidden]) {
+    animation: none;
+  }
+}
+
 .watch-said {
   max-width: 400px;
   margin: 0;
@@ -7829,6 +7977,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-top: 1px solid var(--border);
   color: var(--text-2);
   white-space: nowrap;
+}
+
+.activity-table .activity-answer {
+  min-width: 150px;
+  white-space: normal;
 }
 
 .activity-table-row {

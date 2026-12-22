@@ -16,7 +16,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from accounts.auth import signed_in
-from activity import recording, staff_looks
+from activity import recording, shared_question, staff_looks
 from activity.models import Row
 from adforge import file_store
 
@@ -68,7 +68,7 @@ def share(request: Request, session_id: str, seq: int, position: int) -> Respons
 def _working(token: str) -> SharedVideo:
     """The link's record while it works: not stopped, and its chat not hidden."""
     return get_object_or_404(
-        SharedVideo.objects.select_related("attachment__message"),
+        SharedVideo.objects.select_related("attachment__message__session__owner", "made_by"),
         token=token,
         stopped_at__isnull=True,
         attachment__message__session__deleted_at__isnull=True,
@@ -79,12 +79,15 @@ def _working(token: str) -> SharedVideo:
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def shared(request: Request, token: str) -> Response:
-    """What the watch page needs, with no sign-in: where the video is, and nothing else.
+    """What the watch page needs, with no sign-in: where the video is and, on a link from a
+    staff account's session, `question`: what this viewer answered under it so far, if
+    anything (activity/shared_question.py). Staff are never asked.
     It is the page's one call, so it is also where an open of the link is recorded, with
     the viewer id the page sends as `?viewer=` (spec #1971). Staff's own looks are not
     recorded (activity/staff_looks.py)."""
     link = _working(token)
     viewer = recording.viewer_id(request.query_params.get("viewer"))
+    page: dict[str, object] = {"video": video_address(token)}
     if not staff_looks.is_staff_look(request._request, viewer):
         recording.record(
             Row.Kind.SHARED_OPENED,
@@ -92,7 +95,9 @@ def shared(request: Request, token: str) -> Response:
             user_agent=request.headers.get("User-Agent", ""),
             viewer=viewer,
         )
-    return Response({"video": video_address(token)})
+        if shared_question.asks(link):
+            page["question"] = shared_question.state(link, viewer)
+    return Response(page)
 
 
 @require_safe

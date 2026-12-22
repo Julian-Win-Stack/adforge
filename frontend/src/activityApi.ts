@@ -79,7 +79,18 @@ export type SharedVideoActivity = {
   last_opened_at: string | null;
   /** For a link made before recording began: that time, in Pacific words. */
   not_recorded_before: string | null;
+  /** What viewers answered under the video, newest first (ticket #2015). */
+  answers: SharedLinkAnswer[];
   seen: SharedLinkRow[];
+};
+
+/** One viewer's answer to "Is it good enough to post?" and what they sent under it. */
+export type SharedLinkAnswer = {
+  id: number;
+  at: string;
+  person: string | null;
+  answer: string;
+  text: string;
 };
 
 /** One thing that happened on a shared link: "Person 2 · played to 0:22 of 0:22". A `mine`

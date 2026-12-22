@@ -194,6 +194,15 @@ export function ReturnIcon({ size = 18 }: IconProps) {
   );
 }
 
+/** An arrow going round to the start: watch a video again. */
+export function WatchAgainIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" />
+    </svg>
+  );
+}
+
 /** A speech bubble: a reply to the agent's words. */
 export function ChatIcon({ size = 14 }: IconProps) {
   return (

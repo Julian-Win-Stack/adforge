@@ -39,7 +39,7 @@ from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 
 from . import staff_looks
-from .models import PostAnswer, Row, Visit
+from .models import PostAnswer, Row, SharedAnswer, Visit
 
 # A visit with no call for this long is read as ended at its last call.
 LIVE = timedelta(seconds=90)
@@ -828,7 +828,7 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             ending = f": “{told}”" if told else ""
             return f"The app answered {said['status']} to {what}{ending}", told
         case Row.Kind.PLAY:
-            return f"Played {_recorded_video(said)} to {_played(said)}", None
+            return f"Played {_recorded_video(said)} to {played_to(said)}", None
         case Row.Kind.DOWNLOAD:
             return f"Downloaded {_recorded_video(said)}", name or None
         case Row.Kind.VIDEO_FAILED:
@@ -844,7 +844,7 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             on = f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
             return f"{who} opened the shared link to {_shared_video(row)}{on}", None
         case Row.Kind.SHARED_PLAY:
-            return f"{who} played the shared {_shared_video(row)} to {_played(said)}", None
+            return f"{who} played the shared {_shared_video(row)} to {played_to(said)}", None
         case Row.Kind.SHARED_DOWNLOAD:
             return f"{who} downloaded the shared {_shared_video(row)}", None
         case Row.Kind.SHARED_PRESSED:
@@ -946,7 +946,7 @@ def shared_words(row: Row, *, to_the_end: bool = False) -> str:
             return "opened"
         case Row.Kind.SHARED_PLAY:
             ended = ", to the end" if to_the_end and row.details.get("ended") else ""
-            return f"played to {_played(row.details)}{ended}"
+            return f"played to {played_to(row.details)}{ended}"
         case Row.Kind.SHARED_DOWNLOAD:
             return "downloaded"
         case Row.Kind.SHARED_PRESSED:
@@ -957,7 +957,8 @@ def shared_words(row: Row, *, to_the_end: bool = False) -> str:
             return row.kind.replace("_", " ")
 
 
-def _played(said: dict[str, Any]) -> str:
+def played_to(said: dict[str, Any]) -> str:
+    """How far a play's details say it got: "0:12 of 0:22"."""
     furthest = clock(said.get("furthest") or 0.0)
     length = said.get("length")
     return f"{furthest} of {clock(length)}" if length else furthest
@@ -1050,9 +1051,12 @@ def links(base_url: str, *, now: datetime | None = None) -> dict[str, Any]:
         if one.kind == Row.Kind.SHARED_PRESSED and not never_started(one, played):
             continue
         seen[one.shared_video_id].append(one)
+    answers: dict[int, list[SharedAnswer]] = defaultdict(list)
+    for answer in SharedAnswer.objects.exclude(viewer__in=viewers).order_by("-answered_at", "-pk"):
+        answers[answer.shared_video_id].append(answer)
     began = recorded_from()
     videos = [
-        _shared(shared, seen[shared.pk], base_url, numbers, viewers, began)
+        _shared(shared, seen[shared.pk], answers[shared.pk], base_url, numbers, viewers, began)
         for shared in SharedVideo.objects.filter(
             attachment__message__session__deleted_at__isnull=True
         ).select_related("attachment__message__session__owner", "made_by")
@@ -1092,6 +1096,7 @@ def _sign_up_link(
 def _shared(
     link: SharedVideo,
     seen: list[Row],
+    answers: list[SharedAnswer],
     base_url: str,
     numbers: dict[tuple[uuid.UUID | None, str], int],
     viewers: set[str],
@@ -1122,6 +1127,18 @@ def _shared(
         "last_opened_at": opens[0].at if opens else None,
         # Opens before recording began were never kept (spec #1971).
         "not_recorded_before": pacific(began) if link.made_at < began else None,
+        # What viewers answered under the video (activity/shared_question.py), newest first.
+        "answers": [
+            {
+                "id": one.pk,
+                "at": one.answered_at,
+                "person": f"Person {number}" if number else None,
+                "answer": SharedAnswer.Answer(one.answer).label,
+                "text": one.text,
+            }
+            for one in answers[:NESTED]
+            for number in [numbers.get((chat.pk, one.viewer))]
+        ],
         "seen": [
             {
                 "id": one.pk,

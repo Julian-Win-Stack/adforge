@@ -1080,13 +1080,45 @@ export async function stopSharing(
   if (!response.ok) await refused(response);
 }
 
-/** Where a shared link's video is, or null when the link was stopped or never was. Asked
+/** The four answers to the question under a shared video (ticket #2015). */
+export type SharedAnswerPick = "yes" | "product_wrong" | "not_my_style" | "no_video_ads";
+
+/** What this viewer answered under a shared video so far. `shop_link` is the shop's own link,
+ * when it has one. `seen_before`: this viewer played the video, or answered, on an earlier
+ * visit, so the page asks at once. */
+export type SharedQuestion = {
+  answer: SharedAnswerPick | null;
+  text_sent: boolean;
+  shop_link: string | null;
+  seen_before: boolean;
+};
+
+/** `question` is there only when the page asks: a link from a staff account's session, opened
+ * by someone who isn't staff. */
+export type OpenedLink = { video: string; question?: SharedQuestion };
+
+/** A shared link's video and question, or null when the link was stopped or never was. Asked
  * with no sign-in: the watch page is for anyone holding the link. */
-export async function openSharedLink(code: string, viewer?: string): Promise<string | null> {
+export async function openSharedLink(code: string, viewer?: string): Promise<OpenedLink | null> {
   const asked = viewer ? `?viewer=${encodeURIComponent(viewer)}` : "";
   const response = await fetch(`/api/shared/${encodeURIComponent(code)}/${asked}`);
   if (response.status === 404) return null;
-  return (await readJson<{ video: string }>(response)).video;
+  return readJson<OpenedLink>(response);
+}
+
+/** Keeps the viewer's answer under a shared video (a different one replaces it), or with `text`
+ * the words they sent after it. Answers what is kept. */
+export async function answerSharedVideo(
+  code: string,
+  viewer: string,
+  answer: SharedAnswerPick,
+  text?: string,
+): Promise<SharedQuestion> {
+  const response = await fetch(
+    `/api/shared/${encodeURIComponent(code)}/answer/`,
+    jsonRequest("POST", text === undefined ? { viewer, answer } : { viewer, answer, text }),
+  );
+  return readJson<SharedQuestion>(response);
 }
 
 async function readJson<T>(response: Response): Promise<T> {

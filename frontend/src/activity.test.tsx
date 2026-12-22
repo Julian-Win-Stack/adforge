@@ -167,6 +167,15 @@ const LINKS: ActivityLinks = {
       downloads: 1,
       last_opened_at: "2026-12-16T08:00:00Z",
       not_recorded_before: null,
+      answers: [
+        {
+          id: 7,
+          at: "2026-12-16T08:02:00Z",
+          person: "Person 1",
+          answer: "Not yet, the product looks wrong",
+          text: "The clasp is too big.",
+        },
+      ],
       seen: [
         {
           id: 41,
@@ -206,6 +215,7 @@ const LINKS: ActivityLinks = {
       downloads: 0,
       last_opened_at: null,
       not_recorded_before: "Dec 16, 6:05 PM PT",
+      answers: [],
       seen: [],
     },
   ],
@@ -486,6 +496,12 @@ test("the Links tab lists sign-up links and shared videos, and a row unfolds its
   expect(videos.queryByText(/Chrome/)).toBeNull();
   await user.click(videos.getByRole("button", { name: "Double Knot Ring" }));
   expect(videos.getByText(/Person 1 · opened · phone · Chrome/)).toBeTruthy();
+  expect(videos.getByText("Not yet, the product looks wrong")).toBeTruthy();
+  expect(
+    videos.getByText(
+      /Person 1 · answered “Not yet, the product looks wrong”: The clasp is too big\./,
+    ),
+  ).toBeTruthy();
   expect(
     videos.getByText(/Person 2 · pressed play, but it never started · computer · Chrome/),
   ).toBeTruthy();

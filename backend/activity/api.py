@@ -16,8 +16,16 @@ from rest_framework.views import APIView
 from accounts.auth import signed_in
 from chat.models import Session, SharedVideo
 
-from . import fix_pointer, post_question, recording, staff_looks, timeline
-from .models import FixPointerEnd, PostAnswer, Row
+from . import (
+    answer_mail,
+    fix_pointer,
+    post_question,
+    recording,
+    shared_question,
+    staff_looks,
+    timeline,
+)
+from .models import FixPointerEnd, PostAnswer, Row, SharedAnswer
 
 
 def _user_agent(request: Request) -> str:
@@ -36,6 +44,16 @@ class Seen(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _working_link(token: str) -> SharedVideo:
+    """The shared link while it works: not stopped, and its chat not hidden."""
+    return get_object_or_404(
+        SharedVideo.objects.select_related("attachment__message__session__owner", "made_by"),
+        token=token,
+        stopped_at__isnull=True,
+        attachment__message__session__deleted_at__isnull=True,
+    )
+
+
 class SharedSeen(APIView):
     """POST /api/shared/<token>/seen/: plays, downloads, presses of the play button and
     failed loads on a shared video's page, with no sign-in and no CSRF, as the page's other
@@ -48,16 +66,41 @@ class SharedSeen(APIView):
     throttle_scope = "shared-seen"
 
     def post(self, request: Request, token: str) -> Response:
-        link = get_object_or_404(
-            SharedVideo.objects.select_related("attachment__message"),
-            token=token,
-            stopped_at__isnull=True,
-            attachment__message__session__deleted_at__isnull=True,
-        )
+        link = _working_link(token)
         said = request.data if isinstance(request.data, dict) else {}
         if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
             recording.shared_report(link, request.data, _user_agent(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SharedQuestion(APIView):
+    """POST /api/shared/<token>/answer/ {"viewer", "answer", "text"?}: a viewer's answer to
+    "Is it good enough to post?" under a shared video, or the text they sent after it, with no
+    sign-in (activity/shared_question.py). Answers what is kept. A link that asks nothing, and
+    staff's own looks, are not found."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "shared-answer"
+
+    def post(self, request: Request, token: str) -> Response:
+        link = _working_link(token)
+        said = request.data if isinstance(request.data, dict) else {}
+        answer, text = said.get("answer"), said.get("text")
+        viewer = recording.viewer_id(said.get("viewer"))
+        if not viewer:
+            raise ValidationError({"viewer": "Give the viewer's id."})
+        if answer not in SharedAnswer.Answer.values:
+            raise ValidationError({"answer": "Give one of the four answers."})
+        if text is not None and not isinstance(text, str):
+            raise ValidationError({"text": "Give words."})
+        if not shared_question.asks(link) or staff_looks.is_staff_look(request._request, viewer):
+            return Response({"detail": "Nothing is asked here."}, status=404)
+        kept, new = shared_question.save(link, viewer, SharedAnswer.Answer(answer), text)
+        if new:
+            answer_mail.queue(kept)
+        return Response(shared_question.state(link, viewer))
 
 
 class Everyone(APIView):
