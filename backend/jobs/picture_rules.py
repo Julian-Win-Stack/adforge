@@ -120,11 +120,17 @@ PART_STILL_FLAGGED = (
     "so far when proof is required, give check_wrong_proof on film naming the library photo "
     "that proves the check wrong, and why."
 )
-ONE_SHOOT_FACT = (
+_ONE_SHOOT_FACT_DEC19 = (
     "Real pictures from one shoot (the same person, clothes, pose and place) look like one "
     "picture to a viewer, so two shots that start from them read as the same picture shown "
     "twice. So give each product shot its own look: a real picture that shows another view, "
     "or a wider scene drawn around the same picture (draw_around)."
+)
+# Round 4 of the story prototype (Julian, Dec 21 2026): a repeat on purpose is fine. The
+# older closings keep the Dec 19 words, so saved answers still replay.
+ONE_SHOOT_FACT = (
+    f"{_ONE_SHOOT_FACT_DEC19} A repeat on purpose is fine: the same framing twice with one "
+    "visible change, such as the before and the after."
 )
 ROUND_4_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
@@ -135,7 +141,7 @@ ROUND_4_BEFORE_IDEAS = (
     "look at who is in them, where they are and what the product is doing there, make those "
     "the idea's product shots, and write the story that joins them, with its people and places "
     "taken from those pictures. On each shot, starts_from_photo names the real picture the "
-    f"shot starts from. {ONE_SHOOT_FACT}"
+    f"shot starts from. {_ONE_SHOOT_FACT_DEC19}"
 )
 # Live Dec 19 to Dec 21 2026: the ideas were written from the real pictures. Kept for saved chats.
 ROUND_4_BEFORE_IDEAS_ALL = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
@@ -152,7 +158,7 @@ STORY_BEFORE_IDEAS = (
     "the shots that show the product closely a real picture to start from, and let drawn "
     "shots carry the moments no photo shows, with the product smaller in the frame or on "
     "screen briefly. On each shot, starts_from_photo names the real picture the shot starts "
-    f"from, or none. {ONE_SHOOT_FACT}"
+    f"from, or none. {_ONE_SHOOT_FACT_DEC19}"
 )
 # Round 1 of the story prototype (Dec 21 2026). Kept for saved chats.
 STORY_BEFORE_IDEAS_ALL = f"{STORY_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"

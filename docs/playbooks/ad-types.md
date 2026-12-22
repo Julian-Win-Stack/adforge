@@ -18,8 +18,9 @@ use one as it is, adapt or combine them, or write an original idea when the prod
 it. Then name the type the idea is closest to, or call it Original. A people idea stays one of
 the three.
 
-Recommend the idea the story playbook's pick points to: the strongest first second, with the
-product as the clear cause, that can be made accurately.
+Recommend the idea the story playbook's pick points to: the one a stranger follows most easily
+on one watch, then the strongest first second, with the product as the clear cause, that can be
+made accurately.
 
 | Ad type | What it does | It fits when |
 |---|---|---|

@@ -46,7 +46,9 @@ def test_the_real_picture_facts_match_the_agreed_text() -> None:
         "Real pictures from one shoot (the same person, clothes, pose and place) look like "
         "one picture to a viewer, so two shots that start from them read as the same picture "
         "shown twice. So give each product shot its own look: a real picture that shows "
-        "another view, or a wider scene drawn around the same picture (draw_around)."
+        "another view, or a wider scene drawn around the same picture (draw_around). A "
+        "repeat on purpose is fine: the same framing twice with one visible change, such as "
+        "the before and the after."
     )
     assert REAL_PICTURE_FACTS == (
         "A real picture kept as the shot keeps its own background and light, and draw_around "
@@ -56,7 +58,9 @@ def test_the_real_picture_facts_match_the_agreed_text() -> None:
         "person, clothes, pose and place) look like one picture to a viewer, so two shots "
         "that start from them read as the same picture shown twice. So give each product shot "
         "its own look: a real picture that shows another view, or a wider scene drawn around "
-        "the same picture (draw_around). In the shop's own picture the person stays as "
+        "the same picture (draw_around). A repeat on purpose is fine: the same framing twice "
+        "with one visible change, such as the before and the after. In the shop's own picture "
+        "the person stays as "
         "photographed. A recognisable face in a customer's picture is redrawn as the ad's "
         "cast member, and a picture that shows no face gets the cast member's face wherever "
         "the drawn area shows one."

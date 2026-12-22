@@ -411,6 +411,18 @@ class ProductWords(BaseModel):
     )
 
 
+MUST_BE_SEEN_LINE = (
+    "Must be in view for the story, large and in the foreground, never small at the back:"
+)
+
+
+def must_be_seen(box: Any) -> str:
+    """The story's must-be-seen list for a picture, or nothing for a blank box or 'none'."""
+    if not isinstance(box, str) or box.strip().casefold().strip(".") in ("", "none"):
+        return ""
+    return box.strip().rstrip(".")
+
+
 def listed_words(product_words: Any) -> str:
     """The listed words, one item a line, or nothing for "none in view" or an unlisted box."""
     if not isinstance(product_words, list):
@@ -706,6 +718,12 @@ class DrawScenePicture(AdTool):
     )
     drawn_because: str = Field(default="", description=DRAWN_BECAUSE_BOX)
     one_step_because: str = Field(default="", description=ONE_STEP_BOX)
+    # Story prototype round 4 (Julian, Dec 21 2026). A blank box is not refused.
+    must_be_seen: str = Field(
+        default="",
+        description="The things the story needs in view in this picture, from the story's list "
+        "for this shot. 'none' when the shot has none.",
+    )
 
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
 
@@ -1044,6 +1062,8 @@ def draw(step: SceneStep) -> ProducedItem:
         description += "\n" + REAL_SIZE_LINE.format(size=tool.real_size.strip())
     if words := listed_words(tool.model_dump()["product_words"]):
         description += f"\n{PRODUCT_WORDS_LINE}\n{words}"
+    if seen := must_be_seen(tool.must_be_seen):
+        description += f"\n{MUST_BE_SEEN_LINE} {seen}"
     if step.scene.product_setting:
         description += f"\nProduct setting: {step.scene.product_setting}"
     if step.scene.distance:
@@ -1085,6 +1105,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     )
     if words := listed_words(step.tool_call.arguments.get("product_words")):
         reminder += PRODUCT_WORDS_REMINDER.format(words=words)
+    if seen := must_be_seen(step.tool_call.arguments.get("must_be_seen")):
+        reminder += f"Look for each of these before filming: {seen}. "
     reminder += plan_words.room_check(step.scene.job, step.scene.number)
     from .look_check import after_redrawn
 

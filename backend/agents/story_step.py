@@ -48,13 +48,39 @@ WRITER_STARTS = tuple(
     )
 )
 
+# Round 4 (Julian, Dec 21 2026): stories a stranger can follow on one watch.
+EASY_TO_FOLLOW = (
+    "A stranger watches this once in a feed, with the sound off. Write so they follow it.\n"
+    "- Within the first three seconds the viewer knows who this is, what they want and what is "
+    "in the way.\n"
+    "- One main character, and the ad stays with them. The first face is whose story it is. "
+    "The ad never switches to another person's view.\n"
+    "- One question per ad, such as 'will he find her?'.\n"
+    "- The first shot shows the main character in a clear action that shows what they want "
+    "(searching, waiting, trying again), or their face, with the obstacle in the same frame "
+    "when it can be. It is not the product and not a scene with nobody in it. The product "
+    "comes in once the viewer cares about the problem.\n"
+    "- The important thing is shown twice: in the picture and in a line on screen.\n"
+    "- Every line on screen has an owner: a message is on the main character's phone, in "
+    "their hand, beside their face.\n"
+    "- Words on a phone, a card, a note or a sign are never part of the picture, because the "
+    "models that film the ad leave them blank or garbled. Write them as lines on screen.\n"
+    "- When the product changes something, show the before and the after in the same "
+    "framing, with only the product different.\n"
+    "- Carry each important point with a face, a big action or a line on screen. Small "
+    "objects, crowds in the background and handwritten notes do not come out reliably.\n"
+    "- The viewer knows only what the ad shows or says. They know nothing about the buyer's "
+    "world."
+)
+
 WRITER_INSTRUCTIONS = (
     "You write ideas for a short vertical video ad for one product of a small shop: about 15 "
     "seconds, at most 30, usually three to five shots before the end card, which the app adds. "
     "You work only from the facts you are given. You have not seen the shop's pictures and do "
     "not need them: another step chooses pictures after your ideas are judged.\n\n"
     f"Write {IDEAS_WRITTEN} ideas that differ in the buyer's moment, the belief or the change. "
-    "Most will be thrown out by a judge, so do not play safe.\n\n"
+    "Most will be thrown out by a judge. After its setup an idea can surprise the viewer, but "
+    "the setup can't be a puzzle.\n\n"
     "Start every idea from the buyer's moment. What is this person doing ten seconds before "
     "they reach for the product, and what do they want, or what is bothering them? Write it "
     "the way they would tell a friend. The moment starts before the product appears: the "
@@ -66,11 +92,13 @@ WRITER_INSTRUCTIONS = (
     "Questions that find the story: What does this product do that the most ordinary one of "
     "its kind does not? What does a buyer usually have to give up to get that? Where does "
     "this person face that choice? What would the first shot be?\n\n"
+    f"{EASY_TO_FOLLOW}\n\n"
     "For each idea write: the moment; the belief the ad changes (from, to); the change the "
     "viewer sees; the sentence 'When ___, ___ happens, because of the product', where the "
-    "'because' is something the product does that a viewer can see; the beats, one line each, "
-    "who does what, with the beat that shows the product closely marked; the first frame in "
-    "one line.\n\n"
+    "'because' is something the product does that a viewer can see; the beats, each in four "
+    "parts (what the camera sees, what it means, the line on screen and whose it is, and what "
+    "must be seen), with the beat that shows the product closely marked; everything the viewer "
+    "must work out for themselves; the first frame in one line.\n\n"
     "Every claim comes from the facts. What the facts do not say, the ad does not say.\n\n"
     f"Two facts about the models that film the ad. {UNSEEN_STATE_FACT} The facts list which "
     "sides, parts and states the pictures show: a story that needs another one cannot be "
@@ -91,13 +119,19 @@ JUDGE_INSTRUCTIONS = (
     "story still work? Then it fails. Compare the stories, not the products.\n"
     "- Change: describe the first shot and the last shot. What is different? Only the place "
     "or the angle fails.\n"
-    "- First frame: say shot 1 in one line. Why would a stranger stop scrolling? 'It shows "
-    "the product' fails.\n"
+    "- First frame: say shot 1 in one line. It shows the main character's face or a clear "
+    "action that shows what they want, and gives a stranger a reason to stop. The product "
+    "alone, a scene with nobody in it, or something to read fails.\n"
     "- Sentence: in 'When ___, ___ happens, because of the product', the 'because' must name "
     "something the product does that a viewer can see. Something felt but not seen fails.\n"
-    "- Proof: does every claim come from the facts? A claim the facts do not give fails.\n\n"
-    "Then rank the ideas that pass every test: the strongest first second with the product as "
-    "the clear cause comes first. For each failed idea, say in one line what is missing in its "
+    "- Proof: does every claim come from the facts? A claim the facts do not give fails.\n"
+    "- Follow: read only what the camera sees and the lines of shots 1 and 2. Would a "
+    "stranger know who it is about, what they want and what is in the way? If not, fail.\n"
+    "- Works out: list everything the viewer must work out for themselves in shots 1 and 2 "
+    "that is neither shown nor written. More than one fails.\n\n"
+    "Then rank the ideas that pass every test: the easiest to follow on one watch comes first. "
+    "Between two as easy to follow, the stronger first second with the product as the clear "
+    "cause comes first. For each failed idea, say in one line what is missing in its "
     "buyer's moment, since a rewrite starts there and not at the sentence."
 )
 
@@ -123,6 +157,24 @@ CASTING_NOTE = (
     "when the product is large in the frame, so in drawn shots the product can be smaller in "
     "the frame or on screen briefly. On each shot, starts_from_photo names the real picture "
     f"the shot starts from, or none. {ONE_SHOOT_FACT}"
+)
+
+# Round 4 (Julian, Dec 21 2026): told after the casting note and again at the go.
+SHOOTING_NOTE = (
+    "Keeping the story readable when it is filmed. Each shot carries a short must-be-seen "
+    "list. Put it in that shot's picture request, with those things large and in the "
+    "foreground: the video model drops small things at the back first. A crowd or a place the "
+    "story needs goes into the starting picture, never only into the filming request, and "
+    "when it comes back in a later shot, start that shot from the same picture so it does not "
+    "change. Words on a phone, a card, a note or a sign are not drawn: they go on as on-screen "
+    "words, each beside the person whose words they are. Look at every starting picture and "
+    "every clip for its list, and make it again when something on the list is missing."
+)
+SHOOTING_NOTE_SHORT = (
+    "Keep the story readable when it is filmed: each shot's must-be-seen list goes into its "
+    "picture request, large and in the foreground; words on a phone, card, note or sign go on "
+    "as on-screen words beside their owner, never drawn; look for the list in every starting "
+    "picture and clip, and make it again when something is missing."
 )
 
 NO_LOOK = (
@@ -164,7 +216,17 @@ class PhotoNotes(BaseModel):
 
 
 class Beat(BaseModel):
-    line: str = Field(description="One beat: who does what.")
+    camera_sees: str = Field(
+        description="Only what a camera sees in this shot: who, where, doing what. No thoughts "
+        "and no intentions."
+    )
+    means: str = Field(description="What the viewer should understand from this shot.")
+    line: str = Field(description="The line on screen in this shot and whose it is, or none.")
+    must_be_seen: list[str] = Field(
+        description="The few things this shot needs in view for the story to work, such as the "
+        "queue, the black coats, his phone. Large and in the foreground. Empty when the shot "
+        "needs none."
+    )
     close_on_product: bool = Field(description="Whether this beat shows the product closely.")
 
 
@@ -175,7 +237,11 @@ class WrittenIdea(BaseModel):
     belief_to: str = Field(description="What they believe after it.")
     change: str = Field(description="The change the viewer sees, first shot to last.")
     sentence: str = Field(description="'When ___, ___ happens, because of the product.'")
-    beats: list[Beat] = Field(description="The beats in order, one line each.")
+    beats: list[Beat] = Field(description="The beats in order.")
+    works_out: list[str] = Field(
+        description="Everything the viewer must work out for themselves that is neither shown "
+        "nor written, such as 'they are meeting up'. One line each. Empty when there is nothing."
+    )
     first_frame: str = Field(description="The first frame, in one line.")
 
 
@@ -196,6 +262,8 @@ class Verdict(BaseModel):
     first_frame: Test
     sentence: Test
     proof: Test
+    follow: Test
+    works_out: Test
     missing_in_moment: str = Field(
         description="For a failed idea, what is missing in its buyer's moment, in one line. "
         "Empty for an idea that passed every test."
@@ -209,7 +277,16 @@ class Verdicts(BaseModel):
     )
 
 
-_TESTS = ("moment", "swap", "change", "first_frame", "sentence", "proof")
+_TESTS = (
+    "moment",
+    "swap",
+    "change",
+    "first_frame",
+    "sentence",
+    "proof",
+    "follow",
+    "works_out",
+)
 
 
 def _fails(verdict: dict[str, Any] | None) -> int:
@@ -382,6 +459,13 @@ def run_story(run: StoryRun) -> None:
     run.save(update_fields=["result", "error", "finished_at"])
 
 
+def _run_alone(run: StoryRun) -> None:
+    """Run in the background, charged to no tool call: the read_page call that started it
+    finishes meanwhile, and a call saved against it would lock against that finish."""
+    with gateway.charged_to(None):
+        run_story(run)
+
+
 _background = ThreadPoolExecutor(max_workers=8, thread_name_prefix="story-step")
 
 
@@ -393,7 +477,7 @@ def start_in_background(job: Job) -> None:
     try:
         run, created = StoryRun.objects.get_or_create(job=job, owner_asked=owner_words(job))
         if created:
-            _background.submit(copy_context().run, closing_its_connection, run_story, run)
+            _background.submit(copy_context().run, closing_its_connection, _run_alone, run)
     except Exception:
         logger.exception("Job %s: the story step couldn't start in the background", job.pk)
 
@@ -434,17 +518,25 @@ def _judge_line(verdict: dict[str, Any] | None) -> str:
     failed = [test for test in _TESTS if not verdict[test]["passed"]]
     swap = verdict["swap"]["why"]
     if not failed:
-        return f"Passed all six tests. Swap: {swap}"
+        return f"Passed all eight tests. Swap: {swap}"
     lines = "; ".join(f"{test.replace('_', ' ')}: {verdict[test]['why']}" for test in failed)
-    return f"Failed {len(failed)} of six tests ({lines}). Swap: {swap}"
+    return f"Failed {len(failed)} of eight tests ({lines}). Swap: {swap}"
+
+
+def _beat(number: int, beat: dict[str, Any]) -> str:
+    if "camera_sees" not in beat:  # A round 3 run: one line a beat.
+        text = f"{number}. {beat.get('line', '')}"
+    else:
+        seen = ", ".join(beat.get("must_be_seen") or []) or "none"
+        text = (
+            f"{number}. Camera sees: {beat['camera_sees']} Means: {beat['means']} "
+            f"Line on screen: {beat['line']} Must be seen: {seen}."
+        )
+    return text + (" (the close look at the product)" if beat.get("close_on_product") else "")
 
 
 def beats_text(idea: dict[str, Any]) -> str:
-    return "\n".join(
-        f"{n}. {beat['line']}"
-        + (" (the close look at the product)" if beat["close_on_product"] else "")
-        for n, beat in enumerate(idea["beats"], 1)
-    )
+    return "\n".join(_beat(n, beat) for n, beat in enumerate(idea["beats"], 1))
 
 
 def _story(number: int, kept: dict[str, Any]) -> str:
@@ -457,6 +549,7 @@ def _story(number: int, kept: dict[str, Any]) -> str:
         f"Change: {idea['change']}\n"
         f"Sentence: {idea['sentence']}\n"
         f"Beats:\n{beats}\n"
+        f"The viewer must work out: {'; '.join(idea.get('works_out') or []) or 'nothing'}\n"
         f"First frame: {idea['first_frame']}\n"
         f"Judge: {_judge_line(kept['verdict'])}"
     )
@@ -513,5 +606,5 @@ class WriteStories(Tool):
         ]
         if not (run.result or {}).get("look_ready"):
             parts.append(NO_LOOK)
-        parts.append(f"{FOUR_KEPT}\n{CASTING_NOTE}\n{PEOPLE_BEFORE_IDEAS}")
+        parts.append(f"{FOUR_KEPT}\n{CASTING_NOTE}\n{SHOOTING_NOTE}\n{PEOPLE_BEFORE_IDEAS}")
         return "\n\n".join(parts)

@@ -13,9 +13,9 @@ This playbook gives advice. A line that code checks says so.
 1. **List the facts the ad may use.** Only what the page or the shop owner says: materials, features, price, offer. Every claim in the ad comes from this list. Note what the page does not say (no reviews, nothing about how long it lasts), so the ad does not say it either.
 2. **Picture the buyer in one moment.** A specific situation a camera could film, such as "at the hallway mirror, late, in the same plain coat as yesterday". An audience such as "women 25 to 40" gives the ad nobody to film and nothing to happen.
 3. **Choose one reason to buy, as the one belief the ad changes.** What this buyer thinks before the ad and what they think after it: from "a scarf is only for the cold" to "this one finishes the outfit". One per ad.
-4. **Find the change that shows it.** A before and an after, a surprise, or a question the viewer wants answered. This is the story.
+4. **Find the change that shows it.** A before and an after, a surprise, or a question the viewer wants answered once they know who wants what. The setup is never the puzzle. This is the story.
 5. **Say it in one sentence:** "When ___, ___ happens, because of the product." When the sentence will not come, there is no story yet: go back to the change.
-6. **Plan the beats.** A hook in the first second, the turn, the payoff on the product. The app adds the end card.
+6. **Plan the beats.** A clear first second (who this is and what they want), the turn, the payoff on the product. The app adds the end card.
 7. **The photos come later.** Another step chooses pictures after the ideas are judged. Write from the facts.
 
 ## Where the story comes from, in order
@@ -24,8 +24,23 @@ First the buyer and their moment. Then the reason to buy, the one belief to chan
 
 ## Good story or boring story
 
-- **Good:** something changes; the viewer wants to know what happens next; the product causes the payoff; there is one idea; the first second already moves or raises a question.
+- **Good:** something changes; the viewer wants to know what happens next; the product causes the payoff; there is one idea; the first second already shows who wants what, and moves.
 - **Boring:** a list of features or photos; nothing changes; the product just appears; any similar product could take its place.
+
+## Easy to follow
+
+A stranger watches the ad once in a feed, with the sound off.
+
+- Within the first three seconds the viewer knows who this is, what they want and what is in the way.
+- One main character, and the ad stays with them. The first face is whose story it is. The ad never switches to another person's view.
+- One question per ad, such as "will he find her?".
+- The first shot shows the main character in a clear action that shows what they want (searching, waiting, trying again), or their face, with the obstacle in the same frame when it can be. It is not the product and not a scene with nobody in it. The product comes in once the viewer cares about the problem.
+- The important thing is shown twice: in the picture and in a line on screen.
+- Every line on screen has an owner: a message is on the main character's phone, in their hand, beside their face.
+- Words on a phone, a card, a note or a sign are never part of the picture, because the models that film the ad leave them blank or garbled. Write them as lines on screen.
+- When the product changes something, show the before and the after in the same framing, with only the product different.
+- Carry each important point with a face, a big action or a line on screen. Small objects, crowds in the background and handwritten notes do not come out reliably.
+- The viewer knows only what the ad shows or says. They know nothing about the buyer's world.
 
 ## The product is the cause
 
@@ -52,7 +67,7 @@ Weigh each idea on:
 - **Accuracy:** can the shots that show the product closely start from real photos, or does the product have to be drawn doing something?
 - **The swap.**
 
-Recommend the idea with the strongest hook and the product as the clear cause, then make sure it can be made accurately.
+Recommend the idea a stranger follows most easily on one watch. Between two as easy to follow, the stronger first second with the product as the clear cause. Then make sure it can be made accurately.
 
 ## Ad types are starting points
 
@@ -69,7 +84,13 @@ A hand-painted mug with a small fox painted inside, at the bottom.
 3. The belief: from "a mug is a mug" to "this one keeps something for the end of the cup".
 4. The change: an ordinary coffee ends with a find.
 5. The sentence: "When she drinks the last of her coffee, a fox is looking up at her, because of the mug."
-6. The beats: from above, the coffee tilts away and a small painted face shows under it; the fox is clear; she turns the mug in her hands and the whole mug is in view.
+6. The beats:
+
+   | The camera sees | It means |
+   |---|---|
+   | She sits at her desk, rubbing her eyes, and lifts the mug for the last mouthful. Line on screen beside her: "Monday. Last sip." | She is tired and wants a small lift. |
+   | From above, in her hands, the coffee tilts away and a small painted face shows under it. | Something is at the bottom of her mug. |
+   | Her face lights up; she turns the mug so the fox is clear. Line on screen beside her: "Hello, you." | The mug gave her the lift. |
 7. The photos: the shop's photo looking into the mug carries the fox as painted. Her desk and her hands are drawn.
 
-The checks: a plain mug has nothing at the bottom, so the ad would have no ending. Shot 1 is dark coffee sinking in a mug with something pale appearing under it. The first shot is a full cup and the last an empty one with a fox in it.
+The checks: a plain mug has nothing at the bottom, so the ad would have no ending. Shot 1 is a tired woman lifting her mug for the last sip, so the viewer knows who and what she wants at once. The first shot is a full cup and the last an empty one with a fox in it.

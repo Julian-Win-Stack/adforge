@@ -447,7 +447,8 @@ class ShowPlanCard(Tool):
     ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
     pick_weighing: str = Field(
         default="",
-        description="Before your pick: one line for each idea on the hook (does the first "
+        description="Before your pick: one line for each idea on whether a stranger follows "
+        "it on one watch, the hook (once the viewer knows who wants what, does the first "
         "second make a stranger look), the product as the cause (without it, would the story "
         "still happen), proof (does every claim come from the page), accuracy (can the shots "
         "that show the product closely start from real pictures, or must the product be drawn "
@@ -786,7 +787,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
     form_version = _SHOT_PHOTO_FORM_VERSION
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why you recommend this idea: pick the one with the strongest first "
+        description="Why you recommend this idea: pick the one a stranger follows most easily "
+        "on one watch, then the strongest first "
         "second and the product as the clear cause of its payoff, then make sure its close "
         "product shots can start from real pictures. The shop owner's "
         "ask wins. The owner reads it as one line under your pick, so write one short line, "
@@ -2296,6 +2298,10 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
+    if idea.get("story") and "Must be seen:" in idea["story"]:
+        from .story_step import SHOOTING_NOTE_SHORT
+
+        detail += f" {SHOOTING_NOTE_SHORT}"
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
