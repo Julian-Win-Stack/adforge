@@ -3,6 +3,7 @@
 import random
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -22,6 +23,17 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+# Whether the attempt running now is followed by another should the service be down: true
+# within with_retries for every try but its last.
+_more_tries_left: ContextVar[bool] = ContextVar("more_tries_left", default=False)
+
+
+def more_tries_left() -> bool:
+    """Whether a try that fails as OutsideServiceDown now is tried again: a caller can then
+    give up sooner on a stalled service, knowing it is asked again."""
+    return _more_tries_left.get()
+
+
 def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None = None) -> T:
     """Run `attempt`, trying again while it raises OutsideServiceDown, as a polite client
     does: after each of `delays` (default RETRY_DELAYS_SECONDS) in turn, each with up to
@@ -32,6 +44,7 @@ def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None 
     if delays is None:
         delays = settings.RETRY_DELAYS_SECONDS
     for delay in delays:
+        more = _more_tries_left.set(True)
         try:
             return attempt()
         except OutsideServiceDown as down:
@@ -39,6 +52,8 @@ def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None 
                 _sleep(min(max(delay, down.retry_after), settings.LONGEST_RETRY_WAIT_SECONDS))
             else:
                 _sleep(delay * (1 + random.uniform(0, settings.RETRY_JITTER_SHARE)))
+        finally:
+            _more_tries_left.reset(more)
     return attempt()
 
 

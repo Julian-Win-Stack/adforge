@@ -3,6 +3,7 @@
 import io
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 
 from django.conf import settings
 from PIL import Image, ImageOps
@@ -17,9 +18,17 @@ from gateway.types import Image as ModelImage
 
 from . import notices, photo_quality, photos
 from .job_locks import GRAPHIC_CUTS_LOCK, one_at_a_time
-from .library import GraphicCut, LibraryEntry, PagePhoto, add_to_library, library_of
-from .library_items import THE_PRODUCT, WHY_IT_FAILED, label_photo
+from .library import (
+    GraphicCut,
+    LibraryEntry,
+    PagePhoto,
+    PictureLabel,
+    add_to_library,
+    library_of,
+)
+from .library_items import THE_PRODUCT, WHY_IT_FAILED, _labelling_call, label_photo
 from .models import Job
+from .threads import PICTURE_WORK_CONCURRENCY, page_photo_answers
 
 INSTRUCTIONS = """\
 This is one picture from a shop's product page. Such pictures are often graphics: one or more \
@@ -97,6 +106,16 @@ class GraphicResult:
     dropped: Counter[str] = field(default_factory=Counter)
     note: str = ""
     retry: bool = False
+    failures: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Ready:
+    """A cut's label and pixel note, asked ahead of the deciding loop: None for one that
+    failed there, which the loop then asks for again as it always did."""
+
+    label: PictureLabel | None
+    pixel_note: str | None
 
 
 def _is_graphic(item: LibraryEntry) -> bool:
@@ -123,28 +142,32 @@ def cut_graphics(job: Job, *, product_text: str | None) -> list[LibraryEntry]:
         if not graphics or room <= 0:
             return []
 
-        results = {graphic.number: _cuts_of(job, graphic) for graphic in graphics}
-        cuts = [cut for result in results.values() for cut in result.cuts]
-        looks = [
-            look
-            for item in library
-            if cuts
-            and not _is_graphic(item)
-            and (content := file_store.read_if_kept(item.file)) is not None
-            and (look := photos.photo_look(content)) is not None
-        ]
+        # Every graphic is asked about at once; its failures are told after, in graphic order.
+        with page_photo_answers(partial(_cuts_of, job), graphics) as answers:
+            results = {
+                graphic.number: result for graphic, result in zip(graphics, answers, strict=True)
+            }
+        for graphic in graphics:
+            for why in results[graphic.number].failures:
+                _failed(job, graphic, why)
+        cuts = sorted(
+            (cut for result in results.values() for cut in result.cuts),
+            key=lambda candidate: candidate.box.area,
+            reverse=True,
+        )
+        others = [item for item in library if cuts and not _is_graphic(item)]
+        with page_photo_answers(_look_of, others, at_once=PICTURE_WORK_CONCURRENCY) as measured:
+            looks = [look for look in measured if look is not None]
+        ready = _ready(job, _kept_if_all_labelled(cuts, looks, room), product_text)
 
         added: list[LibraryEntry] = []
-        for cut in sorted(cuts, key=lambda candidate: candidate.box.area, reverse=True):
+        for cut in cuts:
             result = results[cut.parent]
             if len(added) == room:
                 result.dropped["over the page limit"] += 1
-            elif any(
-                look.pixels >= cut.look.pixels and photos.same_photo(cut.look, look)
-                for look in looks
-            ):
+            elif _a_copy(cut, looks):
                 result.dropped["a copy already in the library at least as large"] += 1
-            elif (item := _add(job, cut, product_text)) is None:
+            elif (item := _add(job, cut, product_text, ready.get(_name(job, cut)))) is None:
                 result.dropped["labelling failed"] += 1
                 result.retry = True
             else:
@@ -171,6 +194,49 @@ def cut_graphics(job: Job, *, product_text: str | None) -> list[LibraryEntry]:
         return added
 
 
+def _look_of(item: LibraryEntry) -> photos.PhotoLook | None:
+    content = file_store.read_if_kept(item.file)
+    return None if content is None else photos.photo_look(content)
+
+
+def _a_copy(cut: Cut, looks: list[photos.PhotoLook]) -> bool:
+    """Whether `looks` holds the cut's photo at least as large."""
+    return any(
+        look.pixels >= cut.look.pixels and photos.same_photo(cut.look, look) for look in looks
+    )
+
+
+def _kept_if_all_labelled(cuts: list[Cut], looks: list[photos.PhotoLook], room: int) -> list[Cut]:
+    """The cuts the deciding loop in cut_graphics keeps when every label succeeds. A label
+    that fails there only frees room and drops no copy, so every cut kept here that labels
+    is kept there too."""
+    seen = list(looks)
+    kept: list[Cut] = []
+    for cut in cuts:
+        if len(kept) == room:
+            break
+        if not _a_copy(cut, seen):
+            kept.append(cut)
+            seen.append(cut.look)
+    return kept
+
+
+def _ready(job: Job, cuts: list[Cut], product_text: str | None) -> dict[str, _Ready]:
+    """Save, label and measure `cuts` at once, ahead of the deciding loop, by their files'
+    names. Nothing is told here: a failure is asked again, and told, by the loop."""
+
+    def ready(cut: Cut) -> _Ready:
+        file = _saved(job, cut)
+        try:
+            label = _labelling_call(job, file, _name(job, cut), THE_PRODUCT, product_text)
+        except tuple(WHY_IT_FAILED):
+            return _Ready(None, None)
+        return _Ready(label, photo_quality.quiet_pixel_note(cut.content))
+
+    with page_photo_answers(ready, cuts) as answers:
+        return {_name(job, cut): answer for cut, answer in zip(cuts, answers, strict=True)}
+
+
 def _cuts_of(job: Job, graphic: LibraryEntry) -> GraphicResult:
     result = GraphicResult()
     try:
@@ -188,7 +254,7 @@ def _cuts_of(job: Job, graphic: LibraryEntry) -> GraphicResult:
             (text for kind, text in WHY_IT_FAILED.items() if isinstance(error, kind)),
             "the photo couldn't be read",
         )
-        _failed(job, graphic, why)
+        result.failures.append(why)
         result.note = why
         return result
 
@@ -213,7 +279,7 @@ def _cuts_of(job: Job, graphic: LibraryEntry) -> GraphicResult:
                 look = None
             if look is None:
                 result.dropped["crop could not be read"] += 1
-                _failed(job, graphic, f"crop {box.edges} could not be read")
+                result.failures.append(f"crop {box.edges} could not be read")
                 continue
             accepted.append(box)
             result.cuts.append(Cut(graphic.number, box, content, look, has_face))
@@ -277,24 +343,38 @@ def _pixels_of(found: Found, width: int, height: int) -> Box:
     return Box(left, top, right, bottom)
 
 
-def _add(job: Job, cut: Cut, product_text: str | None) -> LibraryEntry | None:
+def _name(job: Job, cut: Cut) -> str:
     position = "-".join(map(str, cut.box.edges))
-    name = f"jobs/{job.pk}/graphic-cuts/{cut.parent}-{position}.png"
-    file = file_store.save_once(name, lambda: cut.content, whole=lambda kept: kept == cut.content)
-    label = label_photo(
-        job,
-        file,
-        name,
-        THE_PRODUCT,
-        named=f"a photo cut out of page picture {cut.parent}",
-        product_text=product_text,
+    return f"jobs/{job.pk}/graphic-cuts/{cut.parent}-{position}.png"
+
+
+def _saved(job: Job, cut: Cut) -> str:
+    return file_store.save_once(
+        _name(job, cut), lambda: cut.content, whole=lambda kept: kept == cut.content
     )
+
+
+def _add(job: Job, cut: Cut, product_text: str | None, ready: _Ready | None) -> LibraryEntry | None:
+    file = _saved(job, cut)
+    label = ready.label if ready is not None else None
+    if label is None:
+        label = label_photo(
+            job,
+            file,
+            _name(job, cut),
+            THE_PRODUCT,
+            named=f"a photo cut out of page picture {cut.parent}",
+            product_text=product_text,
+        )
     if label is None:
         return None
+    pixel_note = ready.pixel_note if ready is not None else None
     return add_to_library(
         job,
         file,
         label,
         GraphicCut(of=cut.parent, has_face=cut.has_face),
-        pixel_note=photo_quality.pixel_note(job, file, cut.content),
+        pixel_note=(
+            photo_quality.pixel_note(job, file, cut.content) if pixel_note is None else pixel_note
+        ),
     )

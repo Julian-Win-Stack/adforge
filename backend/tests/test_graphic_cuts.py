@@ -1,6 +1,7 @@
 """Collect the real photos inside a shop's page graphics."""
 
 import io
+from collections import Counter
 from typing import Any
 
 import pytest
@@ -203,3 +204,46 @@ def test_a_partial_add_reuses_the_answer_and_retries_only_the_missing_cut(
     assert add_kept_photos(job) == []
     assert len(handoffs("cut_graphic")) == 1
     assert sum(warning["kind"] == "graphic_cuts_made" for warning in warnings_for_ad(job)) == 2
+
+
+def test_labels_asked_ahead_keep_the_library_the_one_at_a_time_loop_made(
+    job: Job, fake_model: FakeModel
+) -> None:
+    # The largest cut's label fails, so it neither uses up room nor drops its smaller copy
+    # from another graphic. A label asked ahead of the loop is used as it is; the failed one
+    # is asked again by the loop, which alone tells of it.
+    add_page_picture(job, photo(20, 800, 1000))
+    add_page_picture(job, photo(20, 600, 750))
+    add_page_picture(job, photo(21, 700, 700))
+    fake_model.answer_unscripted("cut_graphic", lambda _: {"photos": [box(0, 0, 100, 100)]})
+
+    def label(request: ModelRequest[Any]) -> dict[str, Any]:
+        if request.handoff.model_dump()["photo"].endswith("/1-0-0-800-1000.png"):
+            raise OutsideServiceDown("Test failure")
+        return LABELLED
+
+    fake_model.answer_unscripted("label_photo", label)
+
+    added = add_kept_photos(job)
+
+    assert [(item.number, item.source.model_dump().get("of")) for item in added] == [
+        (1, None),
+        (2, None),
+        (3, None),
+        (4, 3),
+        (5, 2),
+    ]
+    assert [
+        notice["text"] for notice in warnings_for_ad(job) if notice["kind"] == "graphic_cuts_made"
+    ] == [
+        "Page picture 1 gave 0 kept and 1 dropped (1 labelling failed).",
+        "Page picture 2 gave 1 kept as library pictures 5 and 0 dropped.",
+        "Page picture 3 gave 1 kept as library pictures 4 and 0 dropped.",
+    ]
+    assert sum(notice["kind"] == "photo_not_labelled" for notice in warnings_for_ad(job)) == 1
+    cut_labels = Counter(
+        h["photo"] for h in handoffs("label_photo") if "graphic-cuts" in h["photo"]
+    )
+    # Each label asked ahead is used as it is, never asked again.
+    assert cut_labels[f"jobs/{job.pk}/graphic-cuts/2-0-0-600-750.png"] == 1
+    assert cut_labels[f"jobs/{job.pk}/graphic-cuts/3-0-0-700-700.png"] == 1

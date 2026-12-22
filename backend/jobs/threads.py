@@ -14,6 +14,9 @@ from gateway.gateway import text_step
 # about in one go. Both run on the vision deployment, whose tokens-a-minute limit
 # (docs/rate-limits.md) is far above a page's burst.
 PAGE_PHOTO_CONCURRENCY = 12
+# Work on a page's pictures in memory (decoding and measuring them), this many at once: enough
+# to use a machine's cores without holding a whole page of large decoded pictures at a time.
+PICTURE_WORK_CONCURRENCY = 4
 
 
 def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
@@ -27,9 +30,10 @@ def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
 
 @contextmanager
 def page_photo_answers[Photo, Out](
-    work: Callable[[Photo], Out], photos: Sequence[Photo]
+    work: Callable[[Photo], Out], photos: Sequence[Photo], *, at_once: int = PAGE_PHOTO_CONCURRENCY
 ) -> Iterator[Iterator[Out]]:
-    """Ask independently about a page's photos, then give the answers in photo order."""
+    """Ask independently about a page's photos, `at_once` at a time, then give the answers in
+    photo order."""
 
     def answer(photo: Photo) -> Out:
         # A safety refusal belongs to this photo, even while the other calls share its tool.
@@ -40,7 +44,7 @@ def page_photo_answers[Photo, Out](
         # A caller holding an open transaction needs its own connection to see its writes.
         yield map(answer, photos)
         return
-    with ThreadPoolExecutor(max_workers=PAGE_PHOTO_CONCURRENCY) as pool:
+    with ThreadPoolExecutor(max_workers=at_once) as pool:
         asked = [
             pool.submit(copy_context().run, closing_its_connection, answer, photo)
             for photo in photos
