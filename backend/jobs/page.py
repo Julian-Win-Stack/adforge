@@ -53,6 +53,15 @@ def site_of(link: SplitResult) -> str:
     return (link.hostname or "").lower().removeprefix("www.")
 
 
+# Query parameters that say where a visitor came from, not which product a page is for.
+_TRACKING_PREFIXES = ("utm_",)
+_TRACKING = frozenset({"fbclid", "gclid", "msclkid", "srsltid", "ref", "_pos", "_sid", "_ss"})
+
+
+def is_tracking(parameter: str) -> bool:
+    return parameter.lower() in _TRACKING or parameter.lower().startswith(_TRACKING_PREFIXES)
+
+
 # Some shops turn away requests that don't look like they come from a browser.
 HEADERS = {
     "User-Agent": (
@@ -94,12 +103,17 @@ class ProductPage:
 
 
 def download(
-    url: str, *, max_bytes: int, what: str, retry_delays: Sequence[float] | None = None
+    url: str,
+    *,
+    max_bytes: int,
+    what: str,
+    retry_delays: Sequence[float] | None = None,
+    longest_wait: float | None = None,
 ) -> Download:
-    """GET `url`, retrying while the site is down, after `retry_delays` seconds or the usual
-    ones. `what` names the thing fetched, such as "product page", for the reasons given.
-    Raises PageUnreadable for answers that won't change, like 404, and OutsideServiceDown if
-    the site stays down."""
+    """GET `url`, retrying while the site is down, as `with_retries` does with `retry_delays`
+    and `longest_wait`. `what` names the thing fetched, such as "product page", for the
+    reasons given. Raises PageUnreadable for answers that won't change, like 404, and
+    OutsideServiceDown if the site stays down."""
 
     if source := current_source():
         return source.download(url, max_bytes=max_bytes, what=what)
@@ -119,7 +133,7 @@ def download(
             charset=response.charset_encoding,
         )
 
-    return _fetched(url, take, retry_delays)
+    return _fetched(url, take, retry_delays, longest_wait)
 
 
 class TooLongToFetch(PageUnreadable):
@@ -172,6 +186,7 @@ def _fetched[T](
     url: str,
     take: Callable[[httpx.Response, str], T],
     retry_delays: Sequence[float] | None = None,
+    longest_wait: float | None = None,
 ) -> T:
     """GET `url`, following redirects by hand and retrying while the site is down, and give
     back what `take` makes of the answer, given where the redirects ended up."""
@@ -206,7 +221,7 @@ def _fetched[T](
                 raise OutsideServiceDown(f"{current} could not be reached: {error}") from error
         raise PageUnreadable(f"{url} redirected more than {MAX_REDIRECTS} times.")
 
-    return with_retries(attempt, delays=retry_delays)
+    return with_retries(attempt, delays=retry_delays, longest_wait=longest_wait)
 
 
 def check_where_it_points(url: str) -> None:
@@ -246,17 +261,21 @@ def check_where_it_points(url: str) -> None:
 _NO_SUCH_HOST = {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)}
 
 
-def parse(page: Download, *, only_page_product: bool = False) -> ProductPage:
+def parse(
+    page: Download, *, only_page_product: bool = False, ignoring_query: bool = False
+) -> ProductPage:
     """The page text is the words a visitor sees, then the product data the page declares
     for search engines, where the price, brand and stock are sometimes the only copy.
-    A comparison only uses declarations matched to this product page."""
+    A comparison only uses declarations matched to this product page (`matching_products`)."""
     soup = BeautifulSoup(page.content, "html.parser", from_encoding=page.charset)
-    declared_products = _declared_products(soup)
+    declaring = declared_products(soup)
     canonical = _canonical(soup, page.final_url)
     if only_page_product:
-        declared_products = matching_products(declared_products, page.final_url, canonical)
-    products = [item for item in declared_products if "Product" in schema_types(item)]
-    groups = [item for item in declared_products if "ProductGroup" in schema_types(item)]
+        declaring = matching_products(
+            declaring, page.final_url, canonical, ignoring_query=ignoring_query
+        )
+    products = [item for item in declaring if "Product" in schema_types(item)]
+    groups = [item for item in declaring if "ProductGroup" in schema_types(item)]
     described = products or groups
     logo_urls = page_branding.logo_urls(soup, page.final_url)
     logo_keys = {same_key(url) for url in logo_urls}
@@ -286,11 +305,13 @@ def parse(page: Download, *, only_page_product: bool = False) -> ProductPage:
 
 
 def matching_products(
-    products: list[dict[str, Any]], page_url: str, canonical: str
+    products: list[dict[str, Any]], page_url: str, canonical: str, *, ignoring_query: bool = False
 ) -> list[dict[str, Any]]:
-    """Use explicitly linked declarations, or a sole declaration with no stated URL."""
+    """Use explicitly linked declarations, or a sole declaration with no stated URL. With
+    `ignoring_query`, also a sole one whose URL differs from the page's only by its query."""
     addresses = {page_url.rstrip("/"), canonical.rstrip("/")}
     matched = []
+    nearly = []
     for product in products:
         url = product.get("url")
         if not isinstance(url, str) or not url.strip():
@@ -301,9 +322,17 @@ def matching_products(
             continue
         if address in addresses:
             matched.append(product)
+        elif _without_query(address) in {_without_query(each) for each in addresses if each}:
+            nearly.append(product)
     if matched:
         return matched
+    if ignoring_query and len(nearly) == 1:
+        return nearly
     return products if len(products) == 1 and not products[0].get("url") else []
+
+
+def _without_query(address: str) -> str:
+    return address.partition("#")[0].partition("?")[0].rstrip("/")
 
 
 def _canonical(soup: BeautifulSoup, final_url: str) -> str:
@@ -363,7 +392,7 @@ def _without_deadline(obj: dict[str, Any]) -> dict[str, Any]:
     return obj
 
 
-def _declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
+def declared_products(soup: BeautifulSoup) -> list[dict[str, Any]]:
     """Schema.org Product and ProductGroup objects from the page's JSON-LD blocks."""
     products: list[dict[str, Any]] = []
     decoder = json.JSONDecoder(object_hook=_without_deadline)

@@ -25,10 +25,11 @@ The search goes first, code checks it, and the list is the backup:
 
 1. A model searches the web and answers one link or `NONE`.
 2. Code opens the link. It counts only when it loads, is on the shop's own domain, and declares
-   itself a product's page. Its name and main photo come from the page, never from the model.
+   itself a product's page; the shop's home page never does. Its name and main photo come from the page, never from the model.
 3. Otherwise the shop's list is read in best-seller order. The first product whose cleaned title
    is the rough name wins, else the only product whose title holds every word of it. That page is
    opened and checked the same way.
+   Samples, gift cards and the like are skipped, as the outreach finder skipped them.
 4. Otherwise nothing is found, and the shop is asked for the link.
 
 The model is `gpt-5.6-terra`, because the main Azure account serves it with web search. The
@@ -36,6 +37,8 @@ finished code, run on the same 60 shops the same day, found a page for 57. The 3
 answers that no longer load and names the list couldn't settle. The search cost 5 cents a shop
 on average and took 5 seconds. Each web search is priced at OpenAI's $10 per 1,000, on top of
 the tokens; Azure's page gives no price of its own for it.
+
+The model is asked once: while it is down, the list is quicker than waiting out its retries.
 
 Web search is given to this purpose only (`WEB_SEARCH_PURPOSES`).
 

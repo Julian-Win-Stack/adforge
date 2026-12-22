@@ -11,11 +11,12 @@ from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
 from adforge.retry import OutsideServiceDown
+from gateway import catalog
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from jobs.product_page_finder import FoundProduct, find_product_page
+from jobs.product_page_finder import FoundProduct, _same_site, find_product_page
 
-from .conftest import openai_answer
+from .conftest import openai_answer, openai_reply
 
 pytestmark = pytest.mark.django_db
 
@@ -103,7 +104,7 @@ def test_a_failed_search_still_searches_the_shops_list(
     fake_model: FakeModel, httpserver: HTTPServer, shop: str
 ) -> None:
     _sells(httpserver, {"mug": "Mug"}, ["mug"])
-    fake_model.respond(PURPOSE, *[OutsideServiceDown("busy")] * 3)
+    fake_model.respond(PURPOSE, OutsideServiceDown("busy"))
 
     found = _found(shop)
 
@@ -215,3 +216,123 @@ def test_an_unusable_answers_searches_are_paid_for_too(
 def _asked(httpserver: HTTPServer) -> list[dict[str, Any]]:
     requests: list[Request] = [request for request, _ in httpserver.log]
     return [request.get_json() for request in requests if request.path == "/v1/responses"]
+
+
+@pytest.mark.parametrize("path", ["/", "/journal/mugs"])
+def test_a_page_that_only_features_a_product_is_not_its_page(
+    fake_model: FakeModel, httpserver: HTTPServer, path: str
+) -> None:
+    shop = httpserver.url_for("").rstrip("/")
+    kind = "website" if path == "/" else "article"
+    httpserver.expect_request("/products/gone").respond_with_response(
+        Response(status=302, headers={"Location": path})
+    )
+    httpserver.expect_request(path).respond_with_data(
+        f'<meta property="og:type" content="{kind}">{_product_page("Featured")}',
+        content_type="text/html",
+    )
+    fake_model.respond(PURPOSE, {"link": f"{shop}/products/gone"})
+
+    assert _found(shop) is None
+
+
+@pytest.mark.parametrize(
+    ("answered", "declared"),
+    [
+        pytest.param("/products/mug?srsltid=1", "/products/mug", id="a tracking mark"),
+        pytest.param("/products/mug", "/products/mug?variant=1", id="a declared variant"),
+    ],
+)
+def test_a_declared_address_that_differs_only_by_its_query_is_the_pages_own(
+    fake_model: FakeModel, httpserver: HTTPServer, answered: str, declared: str
+) -> None:
+    shop = httpserver.url_for("").rstrip("/")
+    mug = {"@type": "Product", "name": "Mug", "url": declared}
+    httpserver.expect_request("/products/mug").respond_with_data(
+        f'<script type="application/ld+json">{json.dumps(mug)}</script>', content_type="text/html"
+    )
+    fake_model.respond(PURPOSE, {"link": f"{shop}{answered}"})
+
+    assert _found(shop) == FoundProduct(link=f"{shop}/products/mug", name="Mug", photo="")
+
+
+def test_a_page_that_only_says_its_type_is_a_product_gives_its_own_title(
+    fake_model: FakeModel, httpserver: HTTPServer
+) -> None:
+    shop = httpserver.url_for("").rstrip("/")
+    httpserver.expect_request("/mug").respond_with_data(
+        '<title>Mug | Kiln</title><meta property="og:type" content="product">'
+        '<meta property="og:title" content="Mug"><meta property="og:image" content="/mug.jpg">',
+        content_type="text/html",
+    )
+    fake_model.respond(PURPOSE, {"link": f"{shop}/mug"})
+
+    assert _found(shop) == FoundProduct(link=f"{shop}/mug", name="Mug", photo=f"{shop}/mug.jpg")
+
+
+@pytest.mark.parametrize(
+    ("link", "shop", "same"),
+    [
+        ("https://www.kiln.example/a", "https://kiln.example", True),
+        ("https://kiln.example/a", "https://www.kiln.example", True),
+        ("https://kiln.example.org/a", "https://kiln.example", False),
+        ("https://notkiln.example/a", "https://kiln.example", False),
+    ],
+)
+def test_www_is_the_same_shop(link: str, shop: str, same: bool) -> None:
+    assert _same_site(link, shop) is same
+
+
+def test_a_sample_does_not_win_over_the_product_unless_asked_for(
+    fake_model: FakeModel, httpserver: HTTPServer, shop: str
+) -> None:
+    _sells(httpserver, {"sample": "Mug - Sample", "mug": "Mug"}, ["sample", "mug"])
+    fake_model.respond(PURPOSE, {"link": "NONE"}, {"link": "NONE"})
+
+    found, sample = _found(shop), _found(shop, "Mug Sample")
+
+    assert found is not None and found.link == f"{shop}/products/mug"
+    assert sample is not None and sample.link == f"{shop}/products/sample"
+
+
+def test_a_shop_that_turns_us_away_is_not_waited_on_for_long(
+    fake_model: FakeModel, httpserver: HTTPServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("adforge.retry._sleep", waits.append)
+    httpserver.expect_request("/products.json").respond_with_data(
+        "", status=429, headers={"Retry-After": "300"}
+    )
+    fake_model.respond(PURPOSE, {"link": "NONE"})
+
+    assert _found(httpserver.url_for("").rstrip("/")) is None
+
+    assert waits == [5.0]
+
+
+def test_an_answer_that_is_not_json_falls_through_to_the_list(
+    httpserver: HTTPServer, openai_server: Callable[..., None], shop: str
+) -> None:
+    httpserver.expect_request("/v1/responses").respond_with_data("<html>", status=200)
+    _sells(httpserver, {"mug": "Mug"}, ["mug"])
+
+    found = _found(shop)
+
+    assert found is not None and found.link == f"{shop}/products/mug"
+
+
+def test_a_safety_filtered_answers_searches_are_paid_for_too(
+    openai_server: Callable[..., None], shop: str
+) -> None:
+    reply = openai_reply({"type": "output_text", "text": "", "annotations": []}, "incomplete")
+    reply["incomplete_details"] = {"reason": "content_filter"}
+    reply["tool_usage"] = {"web_search": {"num_requests": 1}}
+    openai_server(reply)
+
+    assert _found(shop) is None
+
+    assert ModelCall.objects.get().cost_usd == Decimal("0.016")
+
+
+def test_only_the_product_page_search_may_search_the_web() -> None:
+    assert frozenset({PURPOSE}) == catalog.WEB_SEARCH_PURPOSES
