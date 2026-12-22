@@ -254,8 +254,8 @@ class _ReasonFirst(BaseModel):
     story_number: int | None = Field(
         default=None,
         description="Which of the story step's stories this idea is, by its number. The app "
-        "copies that story's boxes onto the idea, so you do not write them. Null only for an "
-        "idea that is not one of its stories.",
+        "copies that story's boxes onto the idea, so you do not write them. Null for a "
+        "product-shot idea, which is not one of its stories.",
     )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
     # Story prototype round 3: code copies these from the kept story (story_step.card_boxes).
@@ -402,11 +402,14 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas: three of the story step's four stories. Give each idea its story_number: the "
-    "app copies that story's moment, belief, change, sentence, first frame, the judge's line "
-    "and the beats onto the idea. Write its beats as the shots. Change a story only where a "
-    "shot would show a part or state of the product that no picture shows, and say what you "
-    "changed in pick_weighing. They may "
+    "Three ideas, mixed as write_stories said: when how the product looks is what sells it, "
+    "one product-shot idea and two of the story step's stories; when what it does sells it, "
+    "three stories; when the owner asked for product shots, three product-shot ideas. Give "
+    "each story idea its story_number: the app copies that story's moment, belief, change, "
+    "sentence, first frame, the judge's line and the beats onto the idea. Write its beats as "
+    "the shots. Change a story only where a shot would show a part or state of the product "
+    "that no picture shows, and say what you changed in pick_weighing. A product-shot idea "
+    "has story_number null and is written by you from the real pictures. The ideas may "
     "share one true reason to buy, told with different people or moments; never invent a reason. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "

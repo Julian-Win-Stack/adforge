@@ -2,6 +2,8 @@
 
 This playbook gives advice. A line that code checks says so.
 
+It is for story ideas. A product-shot idea (close shots of the product, no story) is not written with it, and Easy to follow, the Four checks and the pick below are not for it.
+
 ## Reminders
 
 - The story comes from the buyer, not from the photos. The photos come last.

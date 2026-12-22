@@ -38,7 +38,6 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # The story step (round 2 prototype, Dec 21 2026): the Producer's model in the test.
     "write_stories": "gpt-6.3-astra",
     "judge_stories": "gpt-6.3-astra",
-    "note_story_photos": "gpt-6.2-sol",
     "summarize_producer": PRODUCER_MODEL,
     "file_regression_complaint": "gpt-6-luna",
     "check_page": "gpt-5-mini",

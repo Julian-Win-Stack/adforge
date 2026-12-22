@@ -163,13 +163,25 @@ STORY_BEFORE_IDEAS = (
 # Round 1 of the story prototype (Dec 21 2026). Kept for saved chats.
 STORY_BEFORE_IDEAS_ALL = f"{STORY_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
 # Round 2 (Julian, Dec 21 2026): the story step writes the stories without the pictures.
-STORY_STEP_POINTER = (
+ROUND_4_STORY_STEP_POINTER = (
     "Before the ideas. You do not write the stories. The story step writes them from text "
     "alone, without the pictures, and a judge keeps the best three. Call it now with what the "
     "pictures show of the product and one clue."
 )
+# Round 5 (Julian, Dec 22 2026): the step started from the page's words; the agent decides
+# the card's mix.
+STORY_STEP_POINTER = (
+    "Before the ideas. You do not write the stories. The story step has been writing them "
+    "from the page's words alone, without the pictures, and judges keep the best four. Call "
+    "write_stories now: it hands them over with how to mix the card."
+)
 BEFORE_IDEAS = STORY_STEP_POINTER
-OLD_BEFORE_IDEAS_ALL = (STORY_BEFORE_IDEAS_ALL, ROUND_4_BEFORE_IDEAS_ALL, *_FIRST_BEFORE_IDEAS_ALL)
+OLD_BEFORE_IDEAS_ALL = (
+    ROUND_4_STORY_STEP_POINTER,
+    STORY_BEFORE_IDEAS_ALL,
+    ROUND_4_BEFORE_IDEAS_ALL,
+    *_FIRST_BEFORE_IDEAS_ALL,
+)
 
 REAL_PICTURE_FACTS = (
     "A real picture kept as the shot keeps its own background and light, and draw_around "

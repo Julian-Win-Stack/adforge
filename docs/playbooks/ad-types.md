@@ -13,14 +13,16 @@ This playbook gives advice. A line that code checks says so.
 The three ideas may stand on the same true reason to buy from the page, told with different
 people or moments. Never invent a reason to make them differ.
 
-Write each idea with the story playbook first. The types below are proven shapes, not a menu:
-use one as it is, adapt or combine them, or write an original idea when the product calls for
-it. Then name the type the idea is closest to, or call it Original. A people idea stays one of
-the three.
+When what is special is how the item looks, one of the three is product shots only; when it is
+what the item does, the three are stories. When the owner asked for product shots, all three are
+product shots. Write each story idea with the story playbook first; a product-shot idea is not
+written with it. The types below are proven shapes, not a menu: use one as it is, adapt or
+combine them, or write an original idea when the product calls for it. Then name the type the
+idea is closest to, or call it Original.
 
-Recommend the idea the story playbook's pick points to: the one a stranger follows most easily
-on one watch, then the strongest first second, with the product as the clear cause, that can be
-made accurately.
+Recommend the idea the story playbook's pick points to, unless the owner asked for product
+shots: the one a stranger follows most easily on one watch, then the strongest first second,
+with the product as the clear cause, that can be made accurately.
 
 | Ad type | What it does | It fits when |
 |---|---|---|
