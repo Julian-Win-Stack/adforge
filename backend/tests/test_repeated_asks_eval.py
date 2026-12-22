@@ -60,6 +60,7 @@ def filmed_turns(
                     scene,
                     owner_asked=True,
                     same_picture_reason="The opening frame can stay while the action changes.",
+                    cut_cant_fix="The flaw covers the whole shot, so a cut can't fix it.",
                 )
                 for scene in scenes
             ]
