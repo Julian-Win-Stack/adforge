@@ -351,8 +351,9 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert checks["additionalProperties"] is False
     # An idea's length comes from its shots: the Producer sizes shots, never the whole ad.
     card_form = tools["show_plan_card"]["parameters"]
-    assert card_form["required"][:6] == [
+    assert card_form["required"][:7] == [
         "opening",
+        "page_facts",
         "buy",
         "special",
         "buyers",
@@ -363,7 +364,18 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     card_types = card_form["$defs"]
     assert "seconds" not in card_types["OneAgentIdea"]["properties"]
     idea_boxes = card_types["OneAgentIdea"]["required"]
-    assert idea_boxes[:5] == ["story", "built_on", "feeling", "reason_seen", "special_shot"]
+    assert idea_boxes[:10] == [
+        "buyer_moment",
+        "built_on",
+        "belief",
+        "change",
+        "sentence",
+        "story",
+        "first_frame",
+        "swap",
+        "feeling",
+        "reason_seen",
+    ]
     assert idea_boxes.index("kind") < idea_boxes.index("title") < idea_boxes.index("opens")
     assert idea_boxes.index("opens") < idea_boxes.index("shots")
     assert "shows_gift_box" not in card_types["OneAgentIdea"]["properties"]
