@@ -17,7 +17,7 @@ def test_the_exact_person_label_question_and_plan_text() -> None:
     assert real_pictures.SHOWS_SHOP_PERSON == "Shows the shop's own person."
     assert real_pictures.SHOP_PERSON_PLAN_FACT == (
         'A real picture marked "Shows the shop\'s own person" holds whoever the shop photographed. '
-        "Kept as a shot (use_shop_photo, or a plan photo that code keeps) it shows that person, "
+        "Kept as a shot (use_shop_photo) it shows that person, "
         "who will not look like this ad's own cast in the other shots. Drawing the shot from that "
         "same picture (draw_product_shots with its number in photo_this_way) keeps the product as "
         "photographed and shows the ad's own person. In an ad with no cast of its own, keeping it "
@@ -48,4 +48,12 @@ def test_the_caption_refusals_explain_why_the_photo_was_left_out() -> None:
     assert product_shots.PHOTO_CAPTIONS_NOT_ERASED == "Its burned-in words could not be erased."
     assert product_shots.PHOTO_CAPTION_FAILURE.format(scene=1, photo=2, why="Cause.") == (
         "Scene 1: library photo 2 was left out of the shot. Cause."
+    )
+
+
+def test_the_after_plan_line_says_drawing_draws_new_and_how_to_keep_the_picture() -> None:
+    assert real_pictures.KEEP_SHOT.format(number=2) == (
+        "real picture 2 shows the product this way and is good enough to keep. Drawing this "
+        "scene draws a new picture from it. To keep picture 2 itself and have the scene drawn "
+        "around it: use_shop_photo, library_item 2, method draw_around."
     )

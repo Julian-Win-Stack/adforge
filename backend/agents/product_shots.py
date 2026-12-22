@@ -1,4 +1,5 @@
-"""Draw and check each product shot with one real shop photo, or draw around its kept photo.
+"""Draw and check each product shot with one real shop photo (shots saved before Dec 22 2026
+may still draw around their kept photo).
 
 Each shot is code's own call (`SHOT_TOOL`, agent `PRODUCT_SHOT_AGENT`) with a starting-picture
 step of its scene, so it is checked, kept and given to the Producer as any drawn picture is; the
@@ -22,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 
 from adforge import file_store
 from chat.models import Message
-from gateway.gateway import charged_to, edit_picture
+from gateway.gateway import edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
@@ -169,12 +170,18 @@ ONE_PHOTO_MATCH = (
 )
 ONE_PHOTO_DESCRIPTION = "Draw one new photo: {description}"
 PEOPLE_PLACE_LIGHT = "People, place and light: {words}"
-PRODUCT_SHOT_AROUND_FACT = (
+# Sent before Dec 22 2026, while code kept a keepable plan photo and drew the scene around it.
+OLD_PRODUCT_SHOT_AROUND_FACT = (
     "When a scene's plan names in photo_this_way a shop photo that shows the whole product, "
     "code keeps that picture and draws the scene around it. If it shows the shop's own person "
     "and this ad has its own cast, code draws from that photo with the ad's person instead, "
     "unless the photo is the one a cast member was made from. To draw a keepable shot new "
     "instead, change the scene's plan first (edit_scene)."
+)
+PRODUCT_SHOT_AROUND_FACT = (
+    "This tool always draws a new picture from the shot's photo, also when that photo could "
+    "be kept as it is. To keep a real picture itself and have the scene drawn around it, use "
+    "use_shop_photo with that library_item and method draw_around."
 )
 SAME_PICTURE_REASON_HELP = (
     "Only when you draw for an owner's change starting from the same photo this scene's "
@@ -255,8 +262,7 @@ TOLD = (
     "opened only when the shot shows it so), the one that shows the most of what the camera "
     "will see, with the product largest and sharpest. "
     "When no photo shows that side, turning the camera or changing the action to a side a photo "
-    "shows keeps the product right. When the plan's shop photo can be kept as it is, code draws "
-    "the scene around it instead. People, clothes, room and light stay matched from shot to shot "
+    "shows keeps the product right. People, clothes, room and light stay matched from shot to shot "
     "through people_place_light, written once for all the shots, and the cast pictures. Each "
     "full-size picture is checked against its one photo and arrives like a drawn picture, ready to "
     "film. Shots in different places can be listed together, each with its place in its own "
@@ -319,8 +325,6 @@ class _DrawPreparation:
     originals: dict[int, LibraryEntry]
     groups: list[tuple[dict[str, Any], dict[int, str]]]
     start_photos: dict[int, int]
-    around_photos: dict[int, int]
-    kept: set[int]
     side_questions: list[tuple[int, int, str, str]]
     owner_quotes: dict[int, str]
     replacements: dict[int, SelectedPhoto]
@@ -455,13 +459,11 @@ class DrawProductShots(AdTool):
             one_agent_scenes.require_idle_scene(scene)
         originals = _originals(job)
         start_photos: dict[int, int] = {}
-        around_photos: dict[int, int] = {}
-        kept: set[int] = set()
         questions: list[tuple[int, int, str, str]] = []
         owner_quotes: dict[int, str] = {}
         replacements = self._replacements(scenes)
         ignored: list[tuple[Scene, int, str]] = []
-        draw_around_plan = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
+        use_plan_photo = not self._restarted or call.form_version >= DRAW_AROUND_FORM_VERSION
         grouped = {
             entry["scene"]: (group, entry, wanted[entry["scene"]])
             for group, wanted in groups
@@ -471,7 +473,7 @@ class DrawProductShots(AdTool):
         for each in named:
             scene = scenes[each.scene]
             owner_quotes[each.scene] = (each.owner_asked_for or "").strip() or scene.owner_asked_for
-            group, entry, change = grouped[each.scene]
+            _, entry, change = grouped[each.scene]
             override = each.photo_this_way
             drawn_because = each.drawn_because
             words = _side_words(entry["description"].strip(), change)
@@ -492,52 +494,15 @@ class DrawProductShots(AdTool):
             saved_redo = isinstance(each, Redo) and scene.plan_photo_this_way is not None
             if saved_redo and override is None and scene.photo_this_way.isdecimal():
                 override = int(scene.photo_this_way)
-            planned = one_agent_scenes.planned_photo(scene) if draw_around_plan else None
-            override_photo = originals.get(override) if override is not None else None
-            customer_override = (
-                override is not None
-                and _customer_photo(override_photo)
-                and not _start_photo_problem(scene, override, override_photo)
-            )
-            flags = product_flags.drawing_limit(scene)
-            keep = None
-            if (
-                planned is not None
-                and not saved_redo
-                and not _start_photo_problem(scene, planned, originals.get(planned))
-                and not _customer_photo(originals.get(planned))
-                and not customer_override
-            ):
-                around_photos[each.scene] = planned
-                person = one_agent_scenes.around_person(
-                    scene, [pick["person"] for pick in group["cast"]]
-                )
-                with charged_to(None):
-                    keep, why = one_agent_scenes.around_picture(
-                        scene,
-                        planned,
-                        person,
-                        saved_only=flags >= product_flags.SECOND_FLAG,
-                        match_cast=True,
-                    )
-                if why == real_pictures.SHOP_PERSON_WHY:
-                    override = planned
-                    drawn_because = drawn_because.strip() or why
-            if planned is not None and keep is not None:
-                number = planned
-                kept.add(each.scene)
-                if override is not None and override != planned:
-                    changes.append(
-                        one_agent_scenes.PLAN_KEPT.format(scene=each.scene, photo=planned)
-                    )
-            else:
-                product_flags.refuse_another_drawing(call, scene, flags)
-                one_agent_scenes.refuse_unexplained_draw(scene, drawn_because)
-                number = _resolve_one_photo(scene, override, planned, originals, ignored)
-                if number != planned:
-                    around_photos.pop(each.scene, None)
-                if real_pictures.shows_the_product(scene):
-                    questions.append((each.scene, number, originals[number].file, words))
+            planned = one_agent_scenes.planned_photo(scene) if use_plan_photo else None
+            if not saved_redo and (why := _plan_shop_person(scene, planned, originals)):
+                # Drawing is the way to show the ad's person in place of the shop's own.
+                drawn_because = drawn_because.strip() or why
+            product_flags.refuse_another_drawing(call, scene, product_flags.drawing_limit(scene))
+            one_agent_scenes.refuse_unexplained_draw(scene, drawn_because)
+            number = _resolve_one_photo(scene, override, planned, originals, ignored)
+            if real_pictures.shows_the_product(scene):
+                questions.append((each.scene, number, originals[number].file, words))
             start_photos[each.scene] = number
         return _DrawPreparation(
             job,
@@ -545,8 +510,6 @@ class DrawProductShots(AdTool):
             originals,
             groups,
             start_photos,
-            around_photos,
-            kept,
             questions,
             owner_quotes,
             replacements,
@@ -601,7 +564,7 @@ class DrawProductShots(AdTool):
             _record_left_out(scene, number, why) for scene, number, why in prepared.ignored
         ]
         for number, scene in locked.items():
-            if number not in prepared.kept and number not in prepared.replacements:
+            if number not in prepared.replacements:
                 scene.plan_photo_this_way = scene.planned_product_photo
                 scene.photo_this_way = str(prepared.start_photos[number])
                 scene.save(update_fields=["photo_this_way", "plan_photo_this_way"])
@@ -624,16 +587,9 @@ class DrawProductShots(AdTool):
                         index,
                         wanted[number],
                         photo_this_way=source,
-                        around_photo=prepared.around_photos.get(number),
-                        keep_prepared=number in prepared.kept,
                         side_source_file=checked_sources.get(number, ""),
                         replacement=prepared.replacements.get(number),
-                        check_side_on_fallback=self._side_check_enabled()
-                        and number in prepared.kept,
                         photo_preparation="redo" if self.redo else "draw",
-                        fallback_owner_quote=prepared.owner_quotes[number]
-                        if number in prepared.kept
-                        else "",
                         owner_quote_note=quote_notes[number].line if number in quote_notes else "",
                         owner_quote_verified=number in quote_notes
                         and quote_notes[number].owner_asked,
@@ -734,6 +690,8 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     product_photo: int | None = None
     # The effective number at the time the parent call started this shot.
     photo_this_way: int | None = None
+    # Set only on shots started before Dec 22 2026, when code kept a keepable plan photo and
+    # drew the scene around it on its own; those saved shots still finish that way.
     around_photo: int | None = None
     # Owner redos preserve the exact file the drawing model saw, including caption cleanup.
     source_file: str = ""
@@ -751,9 +709,7 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
     index: int
     change: str = ""
 
-    def run(
-        self, call: ToolCall, *, picture_tool: str | None = None, keep_prepared: bool | None = None
-    ) -> str:
+    def run(self, call: ToolCall, *, picture_tool: str | None = None) -> str:
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             call.job = scene.job
@@ -769,16 +725,15 @@ class ShotPicture(one_agent_scenes.DrawScenePicture):
             ]
             person = one_agent_scenes.around_person(scene, named)
             flags = product_flags.drawing_limit(scene)
-            if keep_prepared is None:
-                keep, _ = one_agent_scenes.around_picture(
-                    scene,
-                    self.around_photo,
-                    person,
-                    saved_only=flags >= product_flags.SECOND_FLAG,
-                    match_cast=True,
-                )
-                keep_prepared = keep is not None
-            if not keep_prepared:
+            # Only a saved shot replayed again (bench) still carries a photo to draw around.
+            keep, _ = one_agent_scenes.around_picture(
+                scene,
+                self.around_photo,
+                person,
+                saved_only=flags >= product_flags.SECOND_FLAG,
+                match_cast=True,
+            )
+            if keep is None:
                 product_flags.refuse_another_drawing(call, scene, flags)
                 start = self.replacement_photo
                 if start is None:
@@ -806,12 +761,8 @@ def _start_shot(
     change: str,
     *,
     photo_this_way: int | None = None,
-    around_photo: int | None = None,
-    keep_prepared: bool | None = None,
     source_file: str = "",
     side_source_file: str = "",
-    check_side_on_fallback: bool = False,
-    fallback_owner_quote: str = "",
     owner_quote_note: str = "",
     owner_quote_verified: bool = False,
     replacement: SelectedPhoto | None = None,
@@ -829,11 +780,8 @@ def _start_shot(
         "index": index,
         **({"product_photo": each["product_photo"]} if each.get("product_photo") else {}),
         **({"photo_this_way": photo_this_way} if photo_this_way is not None else {}),
-        **({"around_photo": around_photo} if around_photo is not None else {}),
         **({"source_file": source_file} if source_file else {}),
         **({"side_source_file": side_source_file} if side_source_file else {}),
-        **({"check_side_on_fallback": True} if check_side_on_fallback else {}),
-        **({"fallback_owner_quote": fallback_owner_quote} if fallback_owner_quote else {}),
         **({"owner_quote_note": owner_quote_note} if owner_quote_note else {}),
         **({"owner_quote_verified": True} if owner_quote_verified else {}),
         **({REPLACEMENT_PHOTO: replacement.model_dump(exclude_none=True)} if replacement else {}),
@@ -855,7 +803,6 @@ def _start_shot(
     child.result = tool.run(
         child,
         picture_tool=call.tool if call.tool == DrawProductShots.name else None,
-        keep_prepared=keep_prepared,
     )
     child.answer = "made"
     child.finished_at = timezone.now()
@@ -884,6 +831,20 @@ def _record_left_out(scene: Scene, number: int, why: str) -> str:
 
 def _customer_photo(photo: LibraryEntry | None) -> bool:
     return photo is not None and isinstance(photo.source, CustomerPhoto)
+
+
+def _plan_shop_person(scene: Scene, planned: int | None, originals: dict[int, LibraryEntry]) -> str:
+    """Why the plan's photo is drawn rather than kept: it shows the shop's own person beside
+    this ad's cast. Blank when not."""
+    photo = originals.get(planned) if planned is not None else None
+    if (
+        planned is None
+        or photo is None
+        or _customer_photo(photo)
+        or _start_photo_problem(scene, planned, photo)
+    ):
+        return ""
+    return real_pictures.shop_person_why(scene.job, photo)
 
 
 def _admission_plan(scene: Scene) -> tuple[int, str, str, int | None, str]:

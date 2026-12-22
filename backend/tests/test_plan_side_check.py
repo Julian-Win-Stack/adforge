@@ -494,8 +494,12 @@ def test_a_draw_uses_the_saved_quote_after_a_blank_scene_edit(
 
 
 @pytest.mark.parametrize("owner_asked", [False, True])
-def test_a_draw_around_fallback_checks_hidden_state_unless_the_owner_asked(
-    owner_asked: bool, fake_model: FakeModel, steps: HeldSteps, monkeypatch: pytest.MonkeyPatch
+def test_a_saved_draw_around_fallback_checks_hidden_state_unless_the_owner_asked(
+    owner_asked: bool,
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
 ) -> None:
     job = Job.objects.get()
     assert job.session is not None
@@ -512,7 +516,18 @@ def test_a_draw_around_fallback_checks_hidden_state_unless_the_owner_asked(
     )
     arguments = shots(shots=[shot(1, owner_asked_for=OPEN_SHOT if owner_asked else None)])[1]
 
+    # A shot started before Dec 22 2026, when code chose to draw around the plan's photo.
+    settings.SIDE_CHECK_BEFORE_DRAW = False
     start_shots(arguments)
+    settings.SIDE_CHECK_BEFORE_DRAW = True
+    child = ToolCall.objects.get(tool=product_shots.SHOT_TOOL)
+    child.arguments = {
+        **child.arguments,
+        "around_photo": 2,
+        "check_side_on_fallback": True,
+        **({"fallback_owner_quote": OPEN_SHOT} if owner_asked else {}),
+    }
+    child.save(update_fields=["arguments"])
     assert not ModelCall.objects.filter(purpose=side_check.PURPOSE).exists()
     steps.run_held()
 

@@ -424,8 +424,8 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
         product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
     )
 
-    # Even a different photo in the tool call leaves the planned shop person's photo as the source.
-    start_shots(shots(shots=[shot(1, photo_this_way=1)])[1])
+    # No drawn_because: the shop's own person is the reason the plan's photo is drawn from.
+    start_shots(shots(shots=[shot(1)])[1])
     steps.run_held()
 
     assert not handoffs("draw_around_real_photo")
@@ -444,9 +444,6 @@ def test_a_planned_shop_person_is_drawn_from_the_cleaned_photo_with_the_ads_cast
     sent = sent_record(picture)["photos"][0]
     assert sent["file"] == cleaned
     assert sent["original_file"] == original
-    assert any(
-        real_pictures.SHOP_PERSON_WHY in line for line in sent_record(picture)["code_changes"]
-    )
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -717,11 +714,10 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
 ) -> None:
     keepable = LibraryItem.objects.get(number=2).file
     customer = customer_photo(Job.objects.get())
-    fake_model.respond(
-        "count_shot_source_product",
-        {"box": {"left": 0, "top": 0, "right": 1, "bottom": 1}, "worn": False},
-    )
-    fake_model.respond("shot_side_after_draw", {"side": "side", "second_side": "none"})
+    counted = {"box": {"left": 0, "top": 0, "right": 1, "bottom": 1}, "worn": False}
+    fake_model.respond("count_shot_source_product", counted, counted)
+    side_seen = {"side": "side", "second_side": "none"}
+    fake_model.respond("shot_side_after_draw", side_seen, side_seen)
     fake_model.answer_unscripted(
         product_edges.PURPOSE,
         lambda request: (
@@ -736,25 +732,22 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         fake_model,
         say,
         steps,
-        shots(shots=[shot(1, photo_this_way=1, on_product=HAND), shot(2)]),
+        shots(shots=[shot(1, on_product=HAND), shot(2)]),
     )
     first = starting_pictures()[1]
-    assert form(first)["how"] == "drawn_around"
-    assert form(first)["real_photo"] == 2
-    assert form(first)["by_default"] is True
-    assert form(first)["stayed_in_place"] is False
-    assert form(first)["small_zoom"]["reason"] == "at_or_over_zoom_line"
-    [widened] = handoffs("draw_around_real_photo")
-    assert shot(1)["description"] in widened["prompt"]
-    assert PEOPLE in widened["prompt"]
-    [side_question] = handoffs("shot_side_check")
-    assert side_question["shot"] == shot(2)["description"]
-    [count] = handoffs("count_shot_source_product")
-    assert count["shot"] == side_question["shot"]
+    # The plan's keepable photo 2 starts a new drawing with every box the shot gave.
+    assert not handoffs("draw_around_real_photo")
+    assert form(first)["start_from"] == 2
+    [drawn_first, second] = handoffs(product_shots.SHOT_PURPOSE)
+    for words in (shot(1)["description"], PEOPLE, SIZE, HAND):
+        assert words in drawn_first["prompt"]
+    side_questions = handoffs("shot_side_check")
+    assert [each["shot"] for each in side_questions] == [
+        shot(1)["description"],
+        shot(2)["description"],
+    ]
     assert form(starting_pictures()[2])["source_preparation"]["pixels"] >= 500
     assert form(starting_pictures()[2])["side_after_draw"]["side"] == "side"
-    assert len(handoffs("shot_side_after_draw")) == 1
-    [second] = handoffs(product_shots.SHOT_PURPOSE)
     assert second["pictures"] == [customer.file, first.file]
     checks = ModelCall.objects.filter(
         purpose="check_scene_picture", tool_call__scene_steps__scene__number=2
@@ -771,11 +764,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
         if isinstance(event, StepFinished) and "starting picture is ready" in event.text
     ]
     assert len(seen) == 2
-    assert one_agent_scenes.KEPT_AROUND.format(scene=1, photo=2) in seen[0].text
-    assert (
-        one_agent_scenes.AROUND_IGNORED.format(boxes="on_product, real_size", scene=1)
-        in seen[0].text
-    )
+    assert one_agent_scenes.KEPT_AROUND.format(scene=1, photo=2) not in seen[0].text
     assert all("Starting picture" in event.text and event.pictures for event in seen)
     assert SIZE in seen[1].text
     assert (
@@ -791,7 +780,7 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     assert answer.startswith("Started"), answer
     [call] = results_of("draw_product_shots")
     assert "Started scenes 1, 2" in call
-    assert one_agent_scenes.PLAN_KEPT.format(scene=1, photo=2) in call
+    assert one_agent_scenes.PLAN_KEPT.format(scene=1, photo=2) not in call
 
     Scene.objects.filter(number=2).update(photo_this_way="2", plan_photo_this_way=None)
     fake_model.respond("produce", turn(calls=[redo((2, "Leave more space above the mug."))]))
@@ -800,8 +789,9 @@ def test_the_producer_sees_each_shot_with_its_findings_and_films_it(
     [_, redo_step] = steps.held
     steps.held.remove(redo_step)
     tasks.run_scene_step(redo_step)
-    assert form(starting_pictures()[2])["real_photo"] == 2
-    assert "Leave more space above the mug." in handoffs("draw_around_real_photo")[-1]["prompt"]
+    assert form(starting_pictures()[2])["start_from"] == 2
+    assert not handoffs("draw_around_real_photo")
+    assert "Leave more space above the mug." in handoffs(product_shots.SHOT_PURPOSE)[-1]["prompt"]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -1498,8 +1488,6 @@ def test_an_unseen_side_refuses_the_group_outside_the_ad_lock(
     call = side_check_call("initial-side-check", arguments)
     with charged_to(call), pytest.raises(Refused) as refused:
         product_shots.DrawProductShots.model_validate(arguments).run(call)
-    edge = ModelCall.objects.get(purpose=product_edges.PURPOSE)
-    assert edge.tool_call_id is None
     assert not ModelCall.objects.filter(purpose="shot_side_check", tool_call__isnull=False).exists()
 
     assert "Scene 2:" in str(refused.value) and "Scene 1:" not in str(refused.value)
@@ -1516,7 +1504,7 @@ def test_an_unseen_side_refuses_the_group_outside_the_ad_lock(
 
 
 @pytest.mark.usefixtures("six_scenes")
-@pytest.mark.parametrize("bypass", ["disabled", "restarted", "archived", "drawn around"])
+@pytest.mark.parametrize("bypass", ["disabled", "restarted", "archived"])
 def test_the_side_question_is_only_asked_for_new_draws(
     bypass: str, fake_model: FakeModel, settings: Any, steps: HeldSteps
 ) -> None:
@@ -1527,10 +1515,6 @@ def test_the_side_question_is_only_asked_for_new_draws(
     arguments = shots(1)[1]
     if bypass == "disabled":
         settings.SIDE_CHECK_BEFORE_DRAW = False
-    elif bypass == "drawn around":
-        fake_model.answer_unscripted(
-            product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
-        )
     call = side_check_call("side-check-bypass", arguments)
     tool = product_shots.DrawProductShots.model_validate(
         arguments, context={"restarted": bypass == "restarted", "form_version": call.form_version}
@@ -1617,9 +1601,31 @@ def side_check_call(call_id: str, arguments: dict[str, Any]) -> ToolCall:
 
 
 @pytest.mark.usefixtures("six_scenes")
+def test_a_shot_saved_with_a_photo_to_draw_around_still_draws_around_it(
+    settings: Any, fake_model: FakeModel, steps: HeldSteps
+) -> None:
+    Scene.objects.filter(number=1).update(photo_this_way="2")
+    fake_model.answer_unscripted(
+        product_edges.PURPOSE, lambda _: {"edges_cut": [], "whole_product": True}
+    )
+    settings.SIDE_CHECK_BEFORE_DRAW = False
+    start_shots(shots(1)[1])
+    # A shot started before Dec 22 2026, when code chose to draw around the plan's photo.
+    child = ToolCall.objects.get(tool=product_shots.SHOT_TOOL)
+    child.arguments = {**child.arguments, "around_photo": 2}
+    child.save(update_fields=["arguments"])
+    steps.run_held()
+
+    assert form(starting_pictures()[1])["how"] == "drawn_around"
+    assert len(handoffs("draw_around_real_photo")) == 1
+    assert not handoffs(product_shots.SHOT_PURPOSE)
+
+
+@pytest.mark.usefixtures("six_scenes")
 @pytest.mark.parametrize("resumed", [False, True])
-def test_a_draw_around_fallback_checks_the_side_only_on_a_fresh_step(
+def test_a_saved_draw_around_fallback_checks_the_side_only_on_a_fresh_step(
     resumed: bool,
+    settings: Any,
     fake_model: FakeModel,
     steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
@@ -1648,7 +1654,13 @@ def test_a_draw_around_fallback_checks_the_side_only_on_a_fresh_step(
         return "Could not keep it."
 
     monkeypatch.setattr(one_agent_scenes, "draw_around_by_default", keep_failed)
+    # A shot started before Dec 22 2026, when code chose to draw around the plan's photo.
+    settings.SIDE_CHECK_BEFORE_DRAW = False
     start_shots(shots(shots=[shot(1, description="See only the back.")])[1])
+    settings.SIDE_CHECK_BEFORE_DRAW = True
+    child = ToolCall.objects.get(tool=product_shots.SHOT_TOOL)
+    child.arguments = {**child.arguments, "around_photo": 2, "check_side_on_fallback": True}
+    child.save(update_fields=["arguments"])
     assert not handoffs("shot_side_check")
     step = SceneStep.objects.get()
     if resumed:

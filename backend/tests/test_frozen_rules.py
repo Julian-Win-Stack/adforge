@@ -704,9 +704,9 @@ def test_a_customer_photo_is_a_drawing_reference_only() -> None:
     assert CUSTOMER_PHOTO_LINE == "Image 1: a customer's photo of the product."
     assert CUSTOMER_PHOTO_ON_SCREEN_NOTE == "a customer's photo"
     assert AROUND_TOOL_FACT == (
-        "When a scene's plan names in photo_this_way a shop photo that shows the whole product, "
-        "code keeps that picture and draws the scene around it. To draw the shot new instead, "
-        "change the scene's plan first (edit_scene)."
+        "This tool always draws a new picture; the photo the scene's plan names in "
+        "photo_this_way goes in as a reference. To keep a real picture itself and have the scene "
+        "drawn around it, use use_shop_photo with that library_item and method draw_around."
     )
     assert CUSTOMER_SHOT.format(number=2) == (
         "customer's photo 2 shows the product this way: drawing this scene draws a new "

@@ -11,6 +11,7 @@ from agents import show_pictures, tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.one_agent_scenes import (
+    _PLANNED_PHOTO,
     DRAWN_BECAUSE_BOX,
     KEPT_AROUND,
     MATCH_FACT,
@@ -34,6 +35,7 @@ from jobs import (
     library_items,
     notices,
     on_screen_check,
+    photo_polish,
     plan_form,
     product_look,
     real_pictures,
@@ -194,9 +196,14 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     )
     assert '"status": "passed"' in second.text
     assert product_flags.FIRST_FLAG_FACT not in second.text
-    assert KEPT_AROUND.format(scene=2, photo=2) in second.text
-    assert len(handoffs("draw_around_real_photo")) == 1
-    assert SECOND_DESCRIPTION in handoffs("draw_around_real_photo")[0]["prompt"]
+    # The plan's keepable photo is the first reference of a new drawing, never drawn around.
+    assert KEPT_AROUND.format(scene=2, photo=2) not in second.text
+    assert not handoffs("draw_around_real_photo")
+    [_, redrawn] = handoffs("draw_scene_picture")
+    assert SECOND_DESCRIPTION in redrawn["prompt"]
+    assert REAL_SIZE in redrawn["prompt"]
+    assert "Image 1: Start from this picture of the product" in redrawn["prompt"]
+    assert redrawn["pictures"][0] == detail
     assert fake_model.left("produce") == 0
 
 
@@ -490,8 +497,10 @@ def test_a_saved_around_refusal_falls_back_to_the_plan_photo_with_full_reference
     say("Draw the first scene.")
 
     step = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
+    # A step saved before Dec 22 2026, when code chose to draw around the plan's photo.
+    step.pictures_sent = [{_PLANNED_PHOTO: 2, photo_polish.ENABLED: True}]
     step.prompt = "The exact request recorded before the worker stopped."
-    step.save(update_fields=["prompt"])
+    step.save(update_fields=["prompt", "pictures_sent"])
     step.tool_call.model_calls.create(
         purpose=draw_around.PURPOSE,
         provider="fake",

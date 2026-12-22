@@ -247,7 +247,9 @@ def test_the_limit_also_refuses_edits_and_product_shot_drawings(scene: Scene) ->
 
 
 @pytest.mark.parametrize("use_batch", [False, True], ids=["one scene", "product shots"])
-def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene, use_batch: bool) -> None:
+def test_a_keepable_plan_photo_does_not_reopen_drawing_after_the_second_flag(
+    scene: Scene, use_batch: bool
+) -> None:
     _picture(scene, 1)
     _picture(scene, 2)
     add_picture(scene)
@@ -274,7 +276,10 @@ def test_a_draw_around_stays_open_after_the_second_flag(scene: Scene, use_batch:
         )
     else:
         answer = _run(scene, DrawScenePicture, {**shot, "one_step_because": "Use the real picture"})
-    assert answer.kind == "made", answer.text
+    # Both tools draw new; keeping the picture and drawing around it is use_shop_photo's.
+    assert answer.kind == "cant", answer.text
+    assert product_flags.REFUSAL.format(count=2) in answer.text
+    assert "use_shop_photo with crop, extend or draw_around" in answer.text
 
 
 @pytest.mark.parametrize(
