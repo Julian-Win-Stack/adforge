@@ -1,25 +1,52 @@
-"""The story step (round 2 prototype, Julian Dec 21 2026): a writer that never sees the
-shop's pictures writes 8 ideas from text, a separate judge tests them pass or fail, and the
-best three go back to the Producer, which then casts the pictures."""
+"""The story step (story prototype rounds 2 and 3, Julian Dec 21 2026): four writers that
+never see the shop's pictures write 3 ideas each from text, at the same time; four judges
+test each writer's three pass or fail; the best idea of each writer is kept, and the four go
+back to the Producer, which puts three on the card and then casts the pictures. Round 3 starts
+the step by itself in the background once the page is read."""
 
 import json
+import logging
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from typing import Any
 
+from django.conf import settings
+from django.db import connection
+from django.utils import timezone
 from pydantic import BaseModel, Field
 
+from chat.models import Message
 from gateway import gateway
 from gateway.types import Handoff
-from jobs import page, product_look
+from jobs import library_items, page, product_look
 from jobs.models import Job, Product
 from jobs.picture_rules import ONE_SHOOT_FACT, PEOPLE_BEFORE_IDEAS, UNSEEN_STATE_FACT
+from jobs.threads import closing_its_connection
 
 from . import playbooks
 from .loop import Refused, Tool
-from .models import ToolCall
+from .models import StoryRun, ToolCall
+
+logger = logging.getLogger(__name__)
 
 WRITER_PURPOSE = "write_stories"
 JUDGE_PURPOSE = "judge_stories"
-IDEAS_WRITTEN = 8
-IDEAS_KEPT = 3
+PHOTOS_PURPOSE = "note_story_photos"
+IDEAS_WRITTEN = 3
+WRITERS = 4
+# Round 3 (Julian, Dec 21 2026): one more line for each writer, to spread the four.
+WRITER_STARTS = tuple(
+    "You are one of four writers working apart. " + start + " If that gives nothing true for "
+    "this product, start from another moment."
+    for start in (
+        "Start from the buyer on their own, on an ordinary day.",
+        "Start from the buyer with other people around.",
+        "Start from a moment where something is missing, late or going wrong.",
+        "Start from a moment of getting ready, showing up somewhere or giving something.",
+    )
+)
 
 WRITER_INSTRUCTIONS = (
     "You write ideas for a short vertical video ad for one product of a small shop: about 15 "
@@ -74,9 +101,14 @@ JUDGE_INSTRUCTIONS = (
     "buyer's moment, since a rewrite starts there and not at the sentence."
 )
 
-REWRITE_ASK = (
-    "A judge failed these ideas. Write each one again, starting from the buyer's moment, using "
-    "the judge's lines. Write one new idea for each failed idea, in the same order."
+FOUR_KEPT = (
+    "Four stories are kept, best first. Put three on the card. Leave out the one that is the "
+    "same idea as another. When all four differ, leave out the last."
+)
+
+PHOTO_NOTES_INSTRUCTIONS = (
+    "You see the shop's pictures of one product. Answer the two boxes about the product "
+    "only, for a writer who will never see the pictures."
 )
 
 CASTING_NOTE = (
@@ -95,7 +127,7 @@ CASTING_NOTE = (
 
 NO_LOOK = (
     "The product's written look was not ready, so the writer went without it and had only "
-    "the page and what you said the pictures show."
+    "the page and a note of what the pictures show."
 )
 
 
@@ -105,17 +137,30 @@ def _with_playbook(instructions: str) -> str:
 
 class _StoryFacts(Handoff):
     facts: str
-
-
-class _RewriteFacts(Handoff):
-    facts: str
-    ask: str
-    failed_ideas: str
+    writer: int
 
 
 class _JudgedIdeas(Handoff):
     facts: str
     ideas: str
+
+
+class _PhotoHandoff(Handoff):
+    product_url: str
+    photos: list[str]
+
+
+class PhotoNotes(BaseModel):
+    photos_show: str = Field(
+        description="Which parts and states of the product the pictures show, and which they "
+        "do not: each side, the inside, open or closed, worn or not, in use or not. Only the "
+        "product. Do not describe the pictures' people or places."
+    )
+    clue: str = Field(
+        description="One odd or surprising thing you noticed in a picture that is about the "
+        "product, in one line, such as its pattern matching something beside it. Empty when "
+        "there is none. Not a list of the pictures."
+    )
 
 
 class Beat(BaseModel):
@@ -167,14 +212,14 @@ class Verdicts(BaseModel):
 _TESTS = ("moment", "swap", "change", "first_frame", "sentence", "proof")
 
 
-def _fails(verdict: Verdict | None) -> int:
-    if verdict is None:
+def _fails(verdict: dict[str, Any] | None) -> int:
+    if not verdict:
         return len(_TESTS)
-    return sum(not getattr(verdict, test).passed for test in _TESTS)
+    return sum(not verdict[test]["passed"] for test in _TESTS)
 
 
 def facts_text(product: Product, look: str, photos_show: str, clue: str, owner_asked: str) -> str:
-    """Everything the writer and the judge know about the product: words only, no picture
+    """Everything the writers and the judges know about the product: words only, no picture
     and no description of a picture's people or places."""
     facts = product.selling_facts
     parts = [
@@ -197,114 +242,248 @@ def facts_text(product: Product, look: str, photos_show: str, clue: str, owner_a
     return "\n".join(parts)
 
 
-def _ideas_json(ideas: list[WrittenIdea]) -> str:
+def _ideas_json(ideas: list[dict[str, Any]]) -> str:
     return json.dumps(
-        [{"number": n, **idea.model_dump()} for n, idea in enumerate(ideas, 1)],
-        ensure_ascii=False,
+        [{"number": n, **idea} for n, idea in enumerate(ideas, 1)], ensure_ascii=False
     )
 
 
-def _judge(job: Job, facts: str, ideas: list[WrittenIdea]) -> dict[int, Verdict]:
+def _now() -> str:
+    return timezone.now().isoformat()
+
+
+def _one_writer(job: Job, facts: str, number: int) -> dict[str, Any]:
+    """One writer's three ideas and its judge's verdicts, with their times."""
+    done: dict[str, Any] = {"writer": number, "start": WRITER_STARTS[number - 1]}
+    done["write_started"] = _now()
+    written = gateway.call_model(
+        job=job,
+        purpose=WRITER_PURPOSE,
+        instructions=_with_playbook(f"{WRITER_INSTRUCTIONS}\n\n{WRITER_STARTS[number - 1]}"),
+        handoff=_StoryFacts(facts=facts, writer=number),
+        output=WrittenIdeas,
+        pay_once=True,
+    )
+    done["write_finished"] = _now()
+    ideas = [idea.model_dump() for idea in written.ideas]
+    done["ideas"] = ideas
+    done["judge_started"] = _now()
     judged = gateway.call_model(
         job=job,
         purpose=JUDGE_PURPOSE,
         instructions=_with_playbook(JUDGE_INSTRUCTIONS),
         handoff=_JudgedIdeas(facts=facts, ideas=_ideas_json(ideas)),
         output=Verdicts,
-        pay_once="tool",
+        pay_once=True,
     )
-    by_number = {v.idea: v for v in judged.verdicts if 1 <= v.idea <= len(ideas)}
-    ranks = {number: place for place, number in enumerate(judged.ranking)}
-    # The judge's order for the ideas that passed every test; then the fewest failed tests.
-    return dict(
-        sorted(
-            by_number.items(),
-            key=lambda item: (
-                _fails(item[1]),
-                ranks.get(item[0], len(ranks)),
-                item[0],
-            ),
-        )
+    done["judge_finished"] = _now()
+    done["verdicts"] = [v.model_dump() for v in judged.verdicts]
+    done["ranking"] = judged.ranking
+    return done
+
+
+def _best_of(writer: dict[str, Any]) -> dict[str, Any] | None:
+    """A writer's best idea: one that passed every test, by its judge's rank, else the one
+    that failed the fewest tests."""
+    verdicts = {v["idea"]: v for v in writer["verdicts"]}
+    ranks = {number: place for place, number in enumerate(writer["ranking"])}
+    numbered = list(enumerate(writer["ideas"], 1))
+    if not numbered:
+        return None
+    number, idea = min(
+        numbered,
+        key=lambda item: (_fails(verdicts.get(item[0])), ranks.get(item[0], len(ranks)), item[0]),
     )
+    return {"writer": writer["writer"], "idea": idea, "verdict": verdicts.get(number)}
 
 
-def _judge_line(verdict: Verdict | None) -> str:
-    if verdict is None:
-        return "The judge gave no verdict on this story."
-    failed = [test for test in _TESTS if not getattr(verdict, test).passed]
-    if not failed:
-        return f"Passed all six tests. Swap: {verdict.swap.why}"
-    lines = "; ".join(f"{test.replace('_', ' ')}: {getattr(verdict, test).why}" for test in failed)
-    return f"Failed {len(failed)} of six tests ({lines}). Swap: {verdict.swap.why}"
+def kept_stories(writers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The best of each writer, ideas that passed every test first, then the fewest fails."""
+    best = [kept for writer in writers if (kept := _best_of(writer))]
+    return sorted(best, key=lambda kept: (_fails(kept["verdict"]), kept["writer"]))
 
 
-def _story(number: int, idea: WrittenIdea, verdict: Verdict | None) -> str:
-    beats = "\n".join(
-        f"  {n}. {beat.line}"
-        + (" (the close look at the product)" if beat.close_on_product else "")
-        for n, beat in enumerate(idea.beats, 1)
-    )
-    return (
-        f"Story {number}: “{idea.title}”\n"
-        f"Moment: {idea.moment}\n"
-        f"Belief: from “{idea.belief_from}” to “{idea.belief_to}”\n"
-        f"Change: {idea.change}\n"
-        f"Sentence: {idea.sentence}\n"
-        f"Beats:\n{beats}\n"
-        f"First frame: {idea.first_frame}\n"
-        f"Judge: {_judge_line(verdict)}"
-    )
-
-
-def kept_stories(
-    first: list[WrittenIdea],
-    first_verdicts: dict[int, Verdict],
-    second: list[WrittenIdea],
-    second_verdicts: dict[int, Verdict],
-) -> list[tuple[WrittenIdea, Verdict | None]]:
-    """The best three: passing ideas by the judge's rank (the first round's, then the
-    rewrites'), then the ones that failed the fewest tests."""
-    pool: list[tuple[int, int, WrittenIdea, Verdict | None]] = []
-    for round_number, ideas, verdicts in ((0, first, first_verdicts), (1, second, second_verdicts)):
-        order = list(verdicts)
-        for number, idea in enumerate(ideas, 1):
-            verdict = verdicts.get(number)
-            place = order.index(number) if number in order else len(order)
-            pool.append((round_number, place, idea, verdict))
-    rewritten = bool(second)
-    chosen = sorted(
-        (
-            entry
-            for entry in pool
-            # A failed first-round idea that was rewritten gives way to its rewrite.
-            if not (rewritten and entry[0] == 0 and _fails(entry[3]))
+def _photo_notes(job: Job) -> PhotoNotes:
+    photos = product_look.real_photos(job)[: product_look.MOST_PHOTOS]
+    if not photos:
+        return PhotoNotes(photos_show="", clue="")
+    return gateway.call_model(
+        job=job,
+        purpose=PHOTOS_PURPOSE,
+        instructions=PHOTO_NOTES_INSTRUCTIONS,
+        handoff=_PhotoHandoff(
+            product_url=job.product.product_url,
+            photos=[library_items.library_line(item) for item in photos],
         ),
-        key=lambda entry: (_fails(entry[3]) > 0, _fails(entry[3]), entry[0], entry[1]),
+        output=PhotoNotes,
+        images=product_look._photo_images(photos),
+        pay_once=True,
     )
-    if len(chosen) < IDEAS_KEPT:
-        rest = [e for e in pool if e not in chosen]
-        chosen += sorted(rest, key=lambda e: (_fails(e[3]), e[0], e[1]))
-    return [(idea, verdict) for _, _, idea, verdict in chosen[:IDEAS_KEPT]]
+
+
+LOOK_WAIT_SECONDS = 150
+
+
+def _look(job: Job) -> str:
+    """The written look, waited for while it is being written, up to LOOK_WAIT_SECONDS."""
+    waited_until = time.monotonic() + LOOK_WAIT_SECONDS
+    while True:
+        try:
+            look = product_look.ensure(job)
+        except Exception:
+            logger.exception("Job %s: the story step went on without the look line", job.pk)
+            return ""
+        if look or time.monotonic() > waited_until or not product_look.still_to_write(job):
+            return look
+        time.sleep(3)
+
+
+def owner_words(job: Job) -> str:
+    """The shop owner's first message without its links: what they asked for about the ad."""
+    if job.session_id is None:
+        return ""
+    first = (
+        Message.objects.filter(session_id=job.session_id, role=Message.Role.USER)
+        .order_by("created_at", "id")
+        .values_list("text", flat=True)
+        .first()
+    )
+    return re.sub(r"https?://\S+", "", first or "").strip()
+
+
+def _in_threads(work: list[Any]) -> list[Any]:
+    """Run the calls at the same time, each with its own database connection."""
+    if connection.in_atomic_block:
+        return [call() for call in work]
+    with ThreadPoolExecutor(max_workers=len(work)) as pool:
+        running = [pool.submit(copy_context().run, closing_its_connection, call) for call in work]
+        return [each.result() for each in running]
+
+
+def run_story(run: StoryRun) -> None:
+    """Write and judge the stories for `run`, and save them on it."""
+    job = Job.objects.select_related("product").get(pk=run.job_id)
+    result: dict[str, Any] = {"started": _now()}
+    try:
+        look, notes = _in_threads([lambda: _look(job), lambda: _photo_notes(job)])
+        result["looked"] = _now()
+        product = Product.objects.get(pk=job.product_id)
+        facts = facts_text(product, look, notes.photos_show, notes.clue, run.owner_asked)
+        result |= {"facts": facts, "look_ready": bool(look), **notes.model_dump()}
+        writers = _in_threads(
+            [lambda n=n: _one_writer(job, facts, n) for n in range(1, WRITERS + 1)]
+        )
+        result |= {"writers": writers, "kept": kept_stories(writers), "finished": _now()}
+    except Exception as error:
+        logger.exception("Job %s: the story step stopped", job.pk)
+        run.error = str(error) or type(error).__name__
+    run.result = result
+    run.finished_at = timezone.now()
+    run.save(update_fields=["result", "error", "finished_at"])
+
+
+_background = ThreadPoolExecutor(max_workers=8, thread_name_prefix="story-step")
+
+
+def start_in_background(job: Job) -> None:
+    """Start the story step for `job` once, without waiting for it. Not with faked models,
+    unless a test asks for it: a chat test's page read would leave a thread behind."""
+    if gateway.faked() and not getattr(settings, "STORY_STEP_WHEN_FAKED", False):
+        return
+    try:
+        run, created = StoryRun.objects.get_or_create(job=job, owner_asked=owner_words(job))
+        if created:
+            _background.submit(copy_context().run, closing_its_connection, run_story, run)
+    except Exception:
+        logger.exception("Job %s: the story step couldn't start in the background", job.pk)
+
+
+STALE_SECONDS = 900
+
+
+def _finished(job: Job, owner_asked: str) -> StoryRun:
+    """The run for this ask, finished: waited for when it is running, run here when it never
+    started or its worker stopped."""
+    run, created = StoryRun.objects.get_or_create(job=job, owner_asked=owner_asked)
+    if created:
+        run_story(run)
+        return run
+    while run.finished_at is None:
+        if (timezone.now() - run.started_at).total_seconds() > STALE_SECONDS:
+            run_story(run)
+            break
+        time.sleep(2)
+        run.refresh_from_db()
+    return run
+
+
+def latest_kept(job: Job) -> list[dict[str, Any]]:
+    """The stories of the ad's newest finished run, best first."""
+    run = (
+        StoryRun.objects.filter(job=job, finished_at__isnull=False)
+        .exclude(result=None)
+        .order_by("-finished_at")
+        .first()
+    )
+    return list((run.result or {}).get("kept") or []) if run else []
+
+
+def _judge_line(verdict: dict[str, Any] | None) -> str:
+    if not verdict:
+        return "The judge gave no verdict on this story."
+    failed = [test for test in _TESTS if not verdict[test]["passed"]]
+    swap = verdict["swap"]["why"]
+    if not failed:
+        return f"Passed all six tests. Swap: {swap}"
+    lines = "; ".join(f"{test.replace('_', ' ')}: {verdict[test]['why']}" for test in failed)
+    return f"Failed {len(failed)} of six tests ({lines}). Swap: {swap}"
+
+
+def beats_text(idea: dict[str, Any]) -> str:
+    return "\n".join(
+        f"{n}. {beat['line']}"
+        + (" (the close look at the product)" if beat["close_on_product"] else "")
+        for n, beat in enumerate(idea["beats"], 1)
+    )
+
+
+def _story(number: int, kept: dict[str, Any]) -> str:
+    idea = kept["idea"]
+    beats = "\n".join(f"  {line}" for line in beats_text(idea).splitlines())
+    return (
+        f"Story {number}: “{idea['title']}”\n"
+        f"Moment: {idea['moment']}\n"
+        f"Belief: from “{idea['belief_from']}” to “{idea['belief_to']}”\n"
+        f"Change: {idea['change']}\n"
+        f"Sentence: {idea['sentence']}\n"
+        f"Beats:\n{beats}\n"
+        f"First frame: {idea['first_frame']}\n"
+        f"Judge: {_judge_line(kept['verdict'])}"
+    )
+
+
+def card_boxes(kept: dict[str, Any]) -> dict[str, str]:
+    """An idea's story boxes on the card, copied by code from a kept story."""
+    idea = kept["idea"]
+    return {
+        "buyer_moment": idea["moment"],
+        "belief": f"From: {idea['belief_from']} To: {idea['belief_to']}",
+        "change": idea["change"],
+        "sentence": idea["sentence"],
+        "first_frame": idea["first_frame"],
+        "swap": _judge_line(kept["verdict"]),
+        "story": beats_text(idea),
+    }
 
 
 class WriteStories(Tool):
-    """Have the story step write this ad's stories before the Ideas card. A writer that
-    never sees the pictures writes eight stories from the page's facts and what you tell it
-    here, a judge tests them, and the best three come back. Call it once the page is read,
+    """Hand over this ad's stories before the Ideas card. The story step starts by itself
+    once the page is read: writers that never see the pictures write stories from the page's
+    facts, judges test them, and the best four come back. Call it once the page is read,
     before show_plan_card."""
 
     name = "write_stories"
 
-    photos_show: str = Field(
-        description="Which parts and states of the product the pictures show, and which they "
-        "do not: each side, the inside, open or closed, worn or not, in use or not. Only the "
-        "product. Do not describe the pictures' people or places."
-    )
-    clue: str = Field(
-        description="One odd or surprising thing you noticed in a picture that is about the "
-        "product, in one line, such as its pattern matching something beside it. Empty when "
-        "there is none. Not a list of the pictures."
-    )
     owner_asked: str = Field(
         description="What the shop owner asked for about the ad, in their own words. Empty "
         "when they only sent the link."
@@ -316,64 +495,23 @@ class WriteStories(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the stories start from it.")
-        try:
-            look = product_look.ensure(job)
-        except Exception:
-            look = ""
-        product = Product.objects.get(pk=job.product_id)
-        facts = facts_text(product, look, self.photos_show, self.clue, self.owner_asked)
-        written = gateway.call_model(
-            job=job,
-            purpose=WRITER_PURPOSE,
-            instructions=_with_playbook(WRITER_INSTRUCTIONS),
-            handoff=_StoryFacts(facts=facts),
-            output=WrittenIdeas,
-            pay_once="tool",
-        ).ideas
-        verdicts = _judge(job, facts, written)
-        passed = [n for n, v in verdicts.items() if not _fails(v)]
-        rewrites: list[WrittenIdea] = []
-        rewrite_verdicts: dict[int, Verdict] = {}
-        if len(passed) < IDEAS_KEPT:
-            failed = [
-                {
-                    **idea.model_dump(),
-                    "judge": _judge_line(verdicts.get(n)),
-                    "missing": (verdicts[n].missing_in_moment if n in verdicts else ""),
-                }
-                for n, idea in enumerate(written, 1)
-                if _fails(verdicts.get(n))
-            ]
-            if failed:
-                rewrites = gateway.call_model(
-                    job=job,
-                    purpose=WRITER_PURPOSE,
-                    instructions=_with_playbook(WRITER_INSTRUCTIONS),
-                    handoff=_RewriteFacts(
-                        facts=facts,
-                        ask=REWRITE_ASK,
-                        failed_ideas=json.dumps(failed, ensure_ascii=False),
-                    ),
-                    output=WrittenIdeas,
-                    pay_once="tool",
-                ).ideas
-                if rewrites:
-                    rewrite_verdicts = _judge(job, facts, rewrites)
-        kept = kept_stories(written, verdicts, rewrites, rewrite_verdicts)
+        asked = owner_words(job)
+        if not asked and self.owner_asked.strip():
+            # The owner asked for something the background run did not have.
+            asked = self.owner_asked.strip()
+        run = _finished(job, asked)
+        kept = list((run.result or {}).get("kept") or [])
         if not kept:
-            raise Refused("the story step wrote no stories. Call it again.")
+            return (
+                f"The story step wrote no stories ({run.error or 'no answer'}). Write the three "
+                "ideas yourself from the page."
+            )
         parts = [
-            "The story step's three stories, written from text alone, without the pictures, "
-            "and kept by a judge:",
-            *(_story(n, idea, verdict) for n, idea, verdict in _numbered(kept)),
+            "The story step's stories, written from text alone, without the pictures, and kept "
+            "by judges:",
+            *(_story(n, story) for n, story in enumerate(kept, 1)),
         ]
-        if not look:
+        if not (run.result or {}).get("look_ready"):
             parts.append(NO_LOOK)
-        parts.append(f"{CASTING_NOTE}\n{PEOPLE_BEFORE_IDEAS}")
+        parts.append(f"{FOUR_KEPT}\n{CASTING_NOTE}\n{PEOPLE_BEFORE_IDEAS}")
         return "\n\n".join(parts)
-
-
-def _numbered(
-    kept: list[tuple[WrittenIdea, Verdict | None]],
-) -> list[tuple[int, WrittenIdea, Verdict | None]]:
-    return [(n, idea, verdict) for n, (idea, verdict) in enumerate(kept, 1)]

@@ -495,3 +495,26 @@ class ReadProgress(models.Model):
 
     def __str__(self) -> str:
         return f"Read progress of call {self.call_id}"
+
+
+class StoryRun(models.Model):
+    """The story step's run for an ad (story prototype round 3, Dec 21 2026): started in the
+    background once the page is read, its writers' and judges' answers and times kept, and
+    handed to the Producer by write_stories."""
+
+    job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="story_runs")
+    owner_asked = models.TextField(
+        blank=True, help_text="The shop owner's words about the ad the run was given."
+    )
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    result = models.JSONField(null=True, blank=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["job", "owner_asked"], name="one_story_run_per_ask")
+        ]
+
+    def __str__(self) -> str:
+        return f"Story run for job {self.job_id}"

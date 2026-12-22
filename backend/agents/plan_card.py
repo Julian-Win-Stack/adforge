@@ -251,40 +251,21 @@ _IDEA_RESTART_FALLBACK_BOXES = (
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
-    buyer_moment: str = Field(
-        description="The buyer's moment, as the story step wrote it. The shop owner does not see "
-        "this box."
+    story_number: int | None = Field(
+        default=None,
+        description="Which of the story step's stories this idea is, by its number. The app "
+        "copies that story's boxes onto the idea, so you do not write them. Null only for an "
+        "idea that is not one of its stories.",
     )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
-    belief: str = Field(
-        description="The belief the ad changes, from and to, as the story step wrote it. The shop "
-        "owner "
-        "does not see this box."
-    )
-    change: str = Field(
-        description="The change the viewer sees, as the story step wrote it. The shop owner does "
-        "not "
-        "see this box."
-    )
-    sentence: str = Field(
-        description="The sentence, as the story step wrote it. The shop owner does not see this "
-        "box."
-    )
-    story: str = Field(
-        description="The story step's beats told in full: who is in it, where it takes place, what "
-        "happens moment by moment, and why the story could not end this way without this "
-        "product. The boxes after this one sum up what you write here, and the plan starts "
-        "from it. The shop owner does not see this box."
-    )
-    first_frame: str = Field(
-        description="The first frame, as the story step wrote it. The shop owner does not see "
-        "this box."
-    )
-    swap: str = Field(
-        description="The judge's line for this story from the story step. The shop owner does not "
-        "see "
-        "this box."
-    )
+    # Story prototype round 3: code copies these from the kept story (story_step.card_boxes).
+    buyer_moment: SkipJsonSchema[str] = ""
+    belief: SkipJsonSchema[str] = ""
+    change: SkipJsonSchema[str] = ""
+    sentence: SkipJsonSchema[str] = ""
+    story: SkipJsonSchema[str] = ""
+    first_frame: SkipJsonSchema[str] = ""
+    swap: SkipJsonSchema[str] = ""
     feeling: str | None = Field(
         default=None,
         description="The viewer's one feeling at the payoff. Write it in a full sentence. A "
@@ -421,10 +402,11 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas: the three stories the story step returned. Copy each story's moment, belief, "
-    "change, sentence and first frame as written and write its beats as the shots. Change a "
-    "story only where a shot would show a part or state of the product that no picture shows, "
-    "and say what you changed in pick_weighing. They may "
+    "Three ideas: three of the story step's four stories. Give each idea its story_number: the "
+    "app copies that story's moment, belief, change, sentence, first frame, the judge's line "
+    "and the beats onto the idea. Write its beats as the shots. Change a story only where a "
+    "shot would show a part or state of the product that no picture shows, and say what you "
+    "changed in pick_weighing. They may "
     "share one true reason to buy, told with different people or moments; never invent a reason. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "
@@ -492,7 +474,7 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
-        card_tool, changed = self._tidied(job)
+        card_tool, changed = self._with_stories(job)._tidied(job)
         if problem := card_tool._problem(job):
             notices.record(
                 call.session,
@@ -559,6 +541,23 @@ class ShowPlanCard(Tool):
 
             transaction.on_commit(lambda: card_words.clear(session.pk))
         return told
+
+    def _with_stories(self, job: Job) -> Self:
+        """The card with each idea's story boxes copied by code from the story step's story
+        it names (story prototype round 3). An idea naming no kept story keeps its boxes."""
+        from .story_step import card_boxes, latest_kept
+
+        numbered = [getattr(idea, "story_number", None) for idea in self.ideas]
+        if not any(numbered):
+            return self
+        kept = latest_kept(job)
+        ideas = [
+            idea.model_copy(update=card_boxes(kept[number - 1]))
+            if number and 1 <= number <= len(kept)
+            else idea
+            for idea, number in zip(self.ideas, numbered, strict=True)
+        ]
+        return self.model_copy(update={"ideas": ideas})
 
     def _tidied(self, job: Job) -> tuple[Self, list[str]]:
         """The card with harmless slips fixed, and what was changed, in plain words."""
@@ -1510,6 +1509,7 @@ def shown(card: PlanCard) -> dict[str, object]:
 
 
 _NOT_SHOWN = {
+    "story_number",
     "buyer_moment",
     "belief",
     "change",

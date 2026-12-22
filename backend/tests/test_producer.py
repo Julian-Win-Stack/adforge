@@ -363,18 +363,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     card_types = card_form["$defs"]
     assert "seconds" not in card_types["OneAgentIdea"]["properties"]
     idea_boxes = card_types["OneAgentIdea"]["required"]
-    assert idea_boxes[:10] == [
-        "buyer_moment",
-        "built_on",
-        "belief",
-        "change",
-        "sentence",
-        "story",
-        "first_frame",
-        "swap",
-        "feeling",
-        "reason_seen",
-    ]
+    assert idea_boxes[:4] == ["story_number", "built_on", "feeling", "reason_seen"]
     assert idea_boxes.index("kind") < idea_boxes.index("title") < idea_boxes.index("opens")
     assert idea_boxes.index("opens") < idea_boxes.index("shots")
     assert "shows_gift_box" not in card_types["OneAgentIdea"]["properties"]

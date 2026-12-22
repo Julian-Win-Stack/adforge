@@ -416,6 +416,10 @@ class ReadPage(Tool):
                 if page_video_watch.in_progress(job)
                 else told
             )
+        # Story prototype round 3: the story step starts now, in the background.
+        from .story_step import start_in_background
+
+        start_in_background(job)
         # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 

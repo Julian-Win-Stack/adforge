@@ -201,8 +201,8 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     assert card["opening"] == POINTS_OPENING
     assert PlanCard.objects.get(pk=card["id"]).card["opening"] == POINTS_OPENING
     idea_schema = offered_schema["$defs"]["OneAgentIdea"]
-    assert next(iter(idea_schema["properties"])) == "buyer_moment"
-    assert "story" in idea_schema["required"]
+    assert next(iter(idea_schema["properties"])) == "story_number"
+    assert "story" not in idea_schema["properties"]
     saved_choices = PlanCard.objects.get(pk=card["id"]).card["questions"][0]["choices"]
     assert [choice["story"] for choice in saved_choices] == [
         _card_idea(idea)["story"] for idea in ideas
