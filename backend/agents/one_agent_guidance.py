@@ -28,9 +28,8 @@ TOOLS = {
         "comparison if it is already in the conversation. Otherwise compare all the links "
         "before reading one for the ad."
     ),
-    "write_stories": ("Call it once the page is read and before show_plan_card.\n"),
     "show_plan_card": (
-        "Make the three ideas from three of the story step's stories. Keep their product, "
+        "Use the story playbook to write three ideas the page can support. Keep their product, "
         "offer and end card consistent. Recommend an idea and why. Use current offers and say "
         "if the product is out of stock.\n"
         + _PRICE_AND_DEADLINE_RULES

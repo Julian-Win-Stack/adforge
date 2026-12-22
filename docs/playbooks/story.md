@@ -18,7 +18,7 @@ It is for story ideas. A product-shot idea (close shots of the product, no story
 4. **Find the change that shows it.** A before and an after, a surprise, or a question the viewer wants answered once they know who wants what. The setup is never the puzzle. This is the story.
 5. **Say it in one sentence:** "When ___, ___ happens, because of the product." When the sentence will not come, there is no story yet: go back to the change.
 6. **Plan the beats.** A clear first second (who this is and what they want), the turn, the payoff on the product. The app adds the end card.
-7. **The photos come later.** Another step chooses pictures after the ideas are judged. Write from the facts.
+7. **The photos come later.** The pictures are chosen when the picked idea is planned. A picture can start a story, but the story is not a walk through the pictures.
 
 ## Where the story comes from, in order
 

@@ -21,13 +21,14 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    and pace when the owner asks to follow it. The first page tool that brings the page into the
    conversation carries the planning, people and talking-scene tips. The first Ideas card's tool
    reply carries the sound tips, which the Producer reads with the owner's go. Story prototype
-   (round 5): the story step starts in the background as soon as the page's filtered words are
-   in, inside the page read, and gets only those words, the reviews, stock, rating and the
-   owner's words (no picture, no written look); four writers and four judges keep four
-   stories, one run per ad and ask. `write_stories` waits for that run (or runs it) and tells
-   the Producer how to mix the card: one product-shot idea and two stories when the look
-   sells, three stories when what it does sells, three product-shot ideas when the owner asked
-   for product shots ([Story step](../backend/agents/story_step.py)). [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
+   (round 6): the Producer sees the page and the pictures and writes the three ideas itself
+   from the story playbook; the last note before the card (`jobs/picture_rules.py:BEFORE_IDEAS`)
+   gives the playbook's order and the card mix (one product-shot idea and two stories when the
+   look sells, three stories when what it does sells, three product-shot ideas when the owner
+   asked for product shots). The idea's shots carry no picture; each has its line on screen and
+   a must-be-seen list, and the pictures are chosen when the picked idea is planned
+   (`agents/plan_card.py:PICK_PICTURES_NOTE`). The story step (`agents/story_step.py`) is off
+   the path. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
 2. **Save the plan.** The Producer writes the idea sentence and the purpose of each scene.
    The Producer chooses one look for the ad’s light, place, colours and movement from its
    feeling and the product. The app adds the saved look verbatim to drawn picture

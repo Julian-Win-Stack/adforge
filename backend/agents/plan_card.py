@@ -68,6 +68,17 @@ _SHOT_PHOTO_FORM_VERSION = 1
 _SHOT_PHOTO_BOXES = ("starts_from_photo", "no_photo_because")
 _NO_PHOTO = "none"
 BEFORE_PLAN = f"Before you write the plan. {UNSEEN_STATE_FACT}"
+# Story prototype round 6 (Julian, Dec 22 2026): the casting advice, now that the pictures are
+# chosen when the picked idea is planned.
+PICK_PICTURES_NOTE = (
+    "Now give each shot of the picked idea its picture, without rewriting the story around "
+    "the pictures. For each shot ask: must the viewer trust what they see of the product here "
+    "(its pattern, a detail, the logo, the inside, the close look at the product)? Then the "
+    "shot starts from a real picture, which shows the shop's exact product. Every other shot "
+    "(the person, the room, the moment) is drawn, with the product smaller in the frame or on "
+    "screen briefly. As a rule of thumb, real pictures carry one or two shots of a story ad. "
+    "In a product-shot idea every shot starts from a real picture."
+)
 IDEA_PHOTOS = (
     "The idea you are planning starts its shots from these real pictures: {shots} Give each "
     "shot its picture in the plan's photo boxes. A shot kept from a real picture shows that "
@@ -155,15 +166,20 @@ class Shot(BaseModel):
         "for the first one. Two shots of the same thing from the same view read as one shot "
         "filmed twice."
     )
-    starts_from_photo: str = Field(
-        coerce_numbers_to_str=True,
-        description="The library number of the real picture this shot starts from: the "
-        "picture kept as the shot, or kept with the scene drawn around it. Write none when the "
-        "shot starts from no real picture.",
+    # Story prototype round 6 (Julian, Dec 22 2026): pictures are chosen when the picked idea
+    # is planned, so the idea's shots no longer ask for one. Older saved calls keep theirs.
+    starts_from_photo: SkipJsonSchema[str] = Field(default="", coerce_numbers_to_str=True)
+    no_photo_because: SkipJsonSchema[str] = ""
+    line_on_screen: str = Field(
+        default="",
+        description="Hidden from the owner. The words on screen in this shot and whose they "
+        "are (a text on her phone, a note, a caption), or none.",
     )
-    no_photo_because: str = Field(
-        description="Only when starts_from_photo is none: why no real picture starts this "
-        "shot. For a shot that does not show the product, write no product.",
+    must_be_seen: str = Field(
+        default="",
+        description="Hidden from the owner. The few things a viewer must see in this shot to "
+        "follow the story, comma separated (the clock, her phone, the product's pattern), or "
+        "none. They go into the shot's picture request, large and in the foreground.",
     )
     spoken_words: int = Field(
         description="How many words are said over this shot. 0 when no one speaks."
@@ -251,21 +267,59 @@ _IDEA_RESTART_FALLBACK_BOXES = (
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
-    story_number: int | None = Field(
-        default=None,
-        description="Which of the story step's stories this idea is, by its number. The app "
-        "copies that story's boxes onto the idea, so you do not write them. Null for a "
-        "product-shot idea, which is not one of its stories.",
+    buyer_moment: str = Field(
+        description="Write this first: the buyer in one specific moment a camera could film. "
+        "Who they are, where they are and what they are in the middle of. A situation, not an "
+        "audience such as 'women 25 to 40', which gives the ad nobody to film. Example for an "
+        "invented scarf: 'She is at the hallway mirror, late, in the same plain coat as "
+        "yesterday.' A product-shot idea has no buyer's moment and no change: write 'product "
+        "shots, no story' in this box and in belief, change, sentence and story. The shop owner "
+        "does not see this box."
     )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
-    # Story prototype round 3: code copies these from the kept story (story_step.card_boxes).
-    buyer_moment: SkipJsonSchema[str] = ""
-    belief: SkipJsonSchema[str] = ""
-    change: SkipJsonSchema[str] = ""
-    sentence: SkipJsonSchema[str] = ""
-    story: SkipJsonSchema[str] = ""
-    first_frame: SkipJsonSchema[str] = ""
-    swap: SkipJsonSchema[str] = ""
+    belief: str = Field(
+        description="That reason as the one belief this ad changes: what this buyer thinks "
+        "before the ad, and what they think after it. One per idea. Example for an invented "
+        "scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The "
+        "shop owner does not see this box."
+    )
+    change: str = Field(
+        description="The change that shows it: a before and an after, a surprise, or a "
+        "question the viewer wants answered. Say what the viewer sees in the first shot, what "
+        "they see in the last, and what the product does to get from one to the other. When "
+        "the only difference between the first shot and the last is the camera angle, the ad "
+        "is a tour of the product and nothing has changed yet. The shop owner does not see "
+        "this box."
+    )
+    sentence: str = Field(
+        description="The idea in one sentence of this shape: 'When ___, ___ happens, because "
+        "of the product.' Example for an invented scarf: 'When she ties it on over yesterday's "
+        "coat, the outfit looks chosen, because of the scarf.' When the sentence will not "
+        "come, there is no story yet: go back to the change box. The shop owner does not see "
+        "this box."
+    )
+    story: str = Field(
+        description="The whole ad in your own words, as long as it needs, written from the "
+        "boxes above: the hook in the first second, the turn, and the payoff, where the "
+        "product makes the ending happen. Describe who is in it, where it takes place, what "
+        "happens moment by moment, what each person does, what the viewer understands and "
+        "feels, and why the story could not end this way without this product. The boxes "
+        "after this one sum up what you write here, and the plan starts from it. The shop "
+        "owner does not see this box."
+    )
+    first_frame: str = Field(
+        description="The first frame check. Describe shot 1 the way a stranger scrolling past "
+        "would see it, in one or two plain sentences: what is in the frame, and what is "
+        "already moving or already a question. A concrete picture makes a stranger stop; a "
+        "product standing still, or a claim such as 'the best', does not. The shop owner does "
+        "not see this box."
+    )
+    swap: str = Field(
+        description="The swap check. Put an ordinary product of the same kind in this ad, "
+        "such as a plain scarf for a patterned one, and say what the ad could no longer do. "
+        "Name no brand. When the ad would work just as well, it is generic: rebuild it on what "
+        "only this product has (the special box). The shop owner does not see this box."
+    )
     feeling: str | None = Field(
         default=None,
         description="The viewer's one feeling at the payoff. Write it in a full sentence. A "
@@ -402,14 +456,10 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas, mixed as write_stories said: when how the product looks is what sells it, "
-    "one product-shot idea and two of the story step's stories; when what it does sells it, "
-    "three stories; when the owner asked for product shots, three product-shot ideas. Give "
-    "each story idea its story_number: the app copies that story's moment, belief, change, "
-    "sentence, first frame, the judge's line and the beats onto the idea. Write its beats as "
-    "the shots. Change a story only where a shot would show a part or state of the product "
-    "that no picture shows, and say what you changed in pick_weighing. A product-shot idea "
-    "has story_number null and is written by you from the real pictures. The ideas may "
+    "Three ideas you write yourself, mixed as the note before the ideas says: when how the "
+    "product looks is what sells it, one product-shot idea and two stories; when what it does "
+    "sells it, three stories; when the owner asked for product shots, three product-shot "
+    "ideas. The ideas may "
     "share one true reason to buy, told with different people or moments; never invent a reason. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "
@@ -478,7 +528,7 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
-        card_tool, changed = self._with_stories(job)._tidied(job)
+        card_tool, changed = self._tidied(job)
         if problem := card_tool._problem(job):
             notices.record(
                 call.session,
@@ -545,23 +595,6 @@ class ShowPlanCard(Tool):
 
             transaction.on_commit(lambda: card_words.clear(session.pk))
         return told
-
-    def _with_stories(self, job: Job) -> Self:
-        """The card with each idea's story boxes copied by code from the story step's story
-        it names (story prototype round 3). An idea naming no kept story keeps its boxes."""
-        from .story_step import card_boxes, latest_kept
-
-        numbered = [getattr(idea, "story_number", None) for idea in self.ideas]
-        if not any(numbered):
-            return self
-        kept = latest_kept(job)
-        ideas = [
-            idea.model_copy(update=card_boxes(kept[number - 1]))
-            if number and 1 <= number <= len(kept)
-            else idea
-            for idea, number in zip(self.ideas, numbered, strict=True)
-        ]
-        return self.model_copy(update={"ideas": ideas})
 
     def _tidied(self, job: Job) -> tuple[Self, list[str]]:
         """The card with harmless slips fixed, and what was changed, in plain words."""
@@ -870,16 +903,6 @@ def _ideas_problem(ideas: list[tuple[int, OneAgentIdea]], given: int | None) -> 
                     return (
                         f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {box} box."
                     )
-            if "starts_from_photo" not in shot.model_fields_set:
-                continue
-            start = shot.starts_from_photo.strip()
-            if not start:
-                blank = "starts_from_photo"
-            elif start.casefold() == _NO_PHOTO and not shot.no_photo_because.strip():
-                blank = "no_photo_because"
-            else:
-                continue
-            return f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {blank} box."
     for number, idea in ideas:
         if problem := _shots_problem(idea, given):
             return f"idea {number}, {idea.title!r}, {problem}"
@@ -2309,8 +2332,13 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
             + (f" (product: {shot['product_where']})" if shot.get("product_where") else "")
+            + _shot_story_lines(shot)
             for number, shot in enumerate(shots, start=1)
         )
+        if any(_seen(shot.get("must_be_seen")) for shot in shots):
+            from .story_step import SHOOTING_NOTE_SHORT
+
+            detail += f" {SHOOTING_NOTE_SHORT}"
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if moment := idea.get("key_moment"):
@@ -2324,6 +2352,22 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
     if special_shot := idea.get("special_shot"):
         detail += f" The shot that shows it: {special_shot} Keep that shot in the plan."
     return detail
+
+
+def _seen(box: Any) -> str:
+    words = " ".join(str(box or "").split()).rstrip(".")
+    return "" if words.casefold() in {"", "none", "nothing"} else words
+
+
+def _shot_story_lines(shot: dict[str, Any]) -> str:
+    """Story prototype round 6: the shot's line on screen and must-be-seen list, as written
+    on the idea."""
+    said = ""
+    if line := _seen(shot.get("line_on_screen")):
+        said += f" (line on screen: {line})"
+    if seen := _seen(shot.get("must_be_seen")):
+        said += f" (must be seen: {seen})"
+    return said
 
 
 def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
@@ -2399,7 +2443,7 @@ def answer_shown(card: PlanCard) -> dict[str, Any] | None:
 def _idea_photos(idea: dict[str, Any], *, titled: bool) -> str:
     said: list[str] = []
     for number, shot in enumerate(idea.get("shots") or (), start=1):
-        if "starts_from_photo" not in shot:
+        if not str(shot.get("starts_from_photo") or "").strip():
             continue
         photo = _photo_number(str(shot["starts_from_photo"]))
         if photo is not None:
@@ -2433,6 +2477,10 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
         if shows_person:
             guidance.append(real_pictures.SHOP_PERSON_PLAN_FACT)
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
+    # Story prototype round 6: the pictures are chosen here, once the idea is picked.
+    from .story_step import SHOOTING_NOTE
+
+    guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
         guidance.append(PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)

@@ -16,7 +16,6 @@ from jobs import (
     notices,
     page,
     page_branding,
-    page_text,
     photos,
     product_card,
     product_look,
@@ -417,11 +416,6 @@ class ReadPage(Tool):
                 if page_video_watch.in_progress(job)
                 else told
             )
-        # Story prototype round 3: the story step starts now, in the background, unless the
-        # page's words started it already (round 5).
-        from .story_step import start_in_background
-
-        start_in_background(job)
         # The producer reads the page and sees its library itself (ADR 0018).
         return page_for_producer.with_the_page(job, told)
 
@@ -494,13 +488,6 @@ class ReadPage(Tool):
                 job.save(update_fields=["target_seconds", "status"])
         # What the read finds, saved as it is found, for the ideas wait (spec #1567).
         progress = Progress(call)
-        # Story prototype round 5: the story step starts once the page's words are in.
-        from .story_step import start_from_filtered
-
-        def filtered_in(filtered: page_text.FilteredPage) -> None:
-            progress.filtered(filtered)
-            start_from_filtered(job, filtered)
-
         try:
             with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
                 checked = read_and_check_page(
@@ -509,7 +496,7 @@ class ReadPage(Tool):
                     on_usable=partial(_usable, progress, reply, job),
                     compared_page=kept_page(call.session, self.link),
                     filter_early=True,
-                    on_filtered=filtered_in,
+                    on_filtered=progress.filtered,
                 )
         except page.PageUnreadable as error:
             post_notice(
@@ -542,7 +529,7 @@ class ReadPage(Tool):
                 read,
                 product_page,
                 checked.filtering,
-                on_filtered=filtered_in,
+                on_filtered=progress.filtered,
                 on_picked=progress.picked,
             )
         for notice, level in picked.notices:

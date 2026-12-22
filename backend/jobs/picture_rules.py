@@ -175,8 +175,34 @@ STORY_STEP_POINTER = (
     "from the page's words alone, without the pictures, and judges keep the best four. Call "
     "write_stories now: it hands them over with how to mix the card."
 )
-BEFORE_IDEAS = STORY_STEP_POINTER
+# Round 6 (Julian, Dec 22 2026): one agent sees the page and the pictures and writes the ideas.
+ONE_AGENT_BEFORE_IDEAS = (
+    "Before you write the ideas. Use both the page and the pictures. Something you see in a "
+    "picture can be the start of a story.\n"
+    "Write each story idea in the story playbook's order: the buyer in one moment, the one "
+    "belief the ad changes, the change that shows it, the one sentence, then the shots. "
+    "Something changes between the first shot and the last, and the product causes it. A walk "
+    "through the pictures is not a story.\n"
+    "A stranger watches the ad once, with the sound off. Within the first three seconds they "
+    "know who this is, what they want and what is in the way, and the first shot of a story is "
+    "that person in a clear action. The story playbook's Easy to follow list has the rest.\n"
+    "What goes on the card depends on the product and on what the owner asked.\n"
+    "- When how the product looks is what sells it: one product-shot idea and two stories.\n"
+    "- When what the product does is what sells it: three stories.\n"
+    "- When the owner asked for product shots: three product-shot ideas.\n"
+    "A product-shot idea has no story: close shots of the product, the camera moving in on "
+    "what makes it worth buying, each shot with its own look. The story playbook's lines about "
+    "the first shot and the change are for stories, not for it.\n"
+    "The stories on one card sell different reasons to buy. Recommend a story, unless the "
+    "owner asked for product shots.\n"
+    "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
+    f"the idea the owner picks. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
+    "state of the product that no picture shows cannot be filmed right. "
+    f"{PEOPLE_BEFORE_IDEAS}"
+)
+BEFORE_IDEAS = ONE_AGENT_BEFORE_IDEAS
 OLD_BEFORE_IDEAS_ALL = (
+    STORY_STEP_POINTER,
     ROUND_4_STORY_STEP_POINTER,
     STORY_BEFORE_IDEAS_ALL,
     ROUND_4_BEFORE_IDEAS_ALL,
