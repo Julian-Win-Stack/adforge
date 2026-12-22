@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   answerSharedVideo,
   openSharedLink,
@@ -8,10 +8,10 @@ import {
 } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
 import { WatchAgainIcon } from "./icons";
-import { startSharedRecording, viewerId } from "./pageSeen";
+import { playStartsOver, startSharedRecording, viewerId } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
-import { useResting } from "./useResting";
+import { useResting, useSecondPress } from "./useResting";
 import { useSavedVideo } from "./useSavedVideo";
 import { WatchQuestion } from "./WatchQuestion";
 
@@ -134,9 +134,30 @@ function SharedVideo({
   function carryOn(fromStart: boolean) {
     const video = player.current;
     if (!video) return;
-    if (fromStart) video.currentTime = 0;
+    if (fromStart) {
+      if (!video.ended) playStartsOver(video);
+      video.currentTime = 0;
+    }
     carriedOn.current = true;
     void video.play()?.catch(() => undefined);
+  }
+
+  // Not once it ended: then nobody pressed anything to stop it.
+  const [ended, setEnded] = useState(false);
+  useSecondPress(watched && !ended, () => carryOn(false));
+
+  // The controls go when the video shrinks; a viewer on the keyboard stays on the video.
+  const keyed = useRef(false);
+  useEffect(() => {
+    if (watched && keyed.current && document.activeElement === document.body)
+      player.current?.focus({ preventScroll: true });
+  }, [watched]);
+
+  function onKey(event: KeyboardEvent) {
+    keyed.current = true;
+    if (!watched || (event.key !== " " && event.key !== "Enter")) return;
+    event.preventDefault();
+    carryOn(false);
   }
 
   return (
@@ -149,6 +170,11 @@ function SharedVideo({
         // The real address, for the page's records when it plays a saved copy (spec #1971).
         data-video={url}
         controls={look.controls && !resting}
+        tabIndex={watched ? 0 : undefined}
+        onKeyDown={onKey}
+        onPointerMove={() => (keyed.current = false)}
+        onPlay={() => setEnded(false)}
+        onEnded={() => setEnded(true)}
         onClick={watched ? () => carryOn(false) : undefined}
         playsInline
         preload="auto"

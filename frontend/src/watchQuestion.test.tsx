@@ -126,6 +126,36 @@ test("dragging the video's time bar never brings the question up", async () => {
   expect(heading()).toBeNull();
 });
 
+test("a second press on the spot that paused the video plays on, whatever is there now", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  fireEvent.pointerMove(page.video, { clientX: 300, clientY: 500 });
+  page.pause();
+  page.wait();
+  const choice = screen.getByRole("button", { name: "Yes, I'd post it" });
+  fireEvent.click(choice, { detail: 1, clientX: 302, clientY: 501 });
+  expect(posts).toEqual([]);
+  expect(heading()).toBeNull();
+
+  // Elsewhere, or once they had time to read, it is an answer.
+  page.pause();
+  page.wait();
+  page.wait(3500);
+  fireEvent.click(choice, { detail: 1, clientX: 302, clientY: 501 });
+  expect(await screen.findByText("It's yours. Post it anywhere.")).toBeTruthy();
+});
+
+test("Space plays on from a pause", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  fireEvent.keyDown(page.video, { key: " " });
+  page.pause();
+  page.wait();
+  expect(document.activeElement).toBe(page.video);
+  fireEvent.keyDown(page.video, { key: " " });
+  expect(heading()).toBeNull();
+});
+
 test("one tap keeps a Not yet, and the words go on Send", async () => {
   const page = await open(UNANSWERED);
   page.play();

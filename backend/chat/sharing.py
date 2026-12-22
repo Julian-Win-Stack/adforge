@@ -65,7 +65,7 @@ def share(request: Request, session_id: str, seq: int, position: int) -> Respons
     return Response({"link": link}, status=status.HTTP_201_CREATED if made else status.HTTP_200_OK)
 
 
-def _working(token: str) -> SharedVideo:
+def working_link(token: str) -> SharedVideo:
     """The link's record while it works: not stopped, and its chat not hidden."""
     return get_object_or_404(
         SharedVideo.objects.select_related("attachment__message__session__owner", "made_by"),
@@ -85,7 +85,7 @@ def shared(request: Request, token: str) -> Response:
     It is the page's one call, so it is also where an open of the link is recorded, with
     the viewer id the page sends as `?viewer=` (spec #1971). Staff's own looks are not
     recorded (activity/staff_looks.py)."""
-    link = _working(token)
+    link = working_link(token)
     viewer = recording.viewer_id(request.query_params.get("viewer"))
     page: dict[str, object] = {"video": video_address(token)}
     if not staff_looks.is_staff_look(request._request, viewer):
@@ -103,7 +103,7 @@ def shared(request: Request, token: str) -> Response:
 @require_safe
 def shared_file(request: HttpRequest, token: str) -> HttpResponse | FileResponse:
     """The shared video itself, with no sign-in: the exact file the app keeps."""
-    key = _working(token).attachment.file
+    key = working_link(token).attachment.file
     if settings.SHARED_FILES_SENT_BY_CADDY:
         named = HttpResponse()
         named[SHARED_FILE_HEADER] = file_store.url(key)

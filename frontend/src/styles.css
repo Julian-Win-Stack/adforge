@@ -6956,6 +6956,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   cursor: pointer;
 }
 
+/* Its frame clips what is outside it. */
+.watch-video:focus-visible {
+  outline-offset: -2px;
+}
+
 .watch-again {
   position: absolute;
   left: 50%;

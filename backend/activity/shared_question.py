@@ -48,9 +48,11 @@ def save(
     link: SharedVideo, viewer: str, answer: SharedAnswer.Answer, text: str | None = None
 ) -> tuple[SharedAnswer, bool]:
     """Keeps the viewer's tap, and with `text` what they sent under it. A
-    different answer replaces the earlier one, and takes text again; under one answer the first
+    different answer replaces the earlier one and its text, and takes text again; under one answer the first
     text stands. Gives the answer kept and whether anything new was."""
-    words = (text or "").replace("\x00", "").strip()[:TEXT_LIMIT]
+    # The database takes neither a NUL nor half an emoji.
+    words = (text or "").replace("\x00", "").encode(errors="ignore").decode()
+    words = words.strip()[:TEXT_LIMIT]
     with transaction.atomic():
         _, new = SharedAnswer.objects.get_or_create(
             shared_video=link, viewer=viewer, defaults={"answer": answer}
@@ -59,6 +61,8 @@ def save(
         if kept.answer != answer:
             kept.answer = answer
             kept.answered_at = timezone.now()
+            # Words said about the earlier answer are not about this one.
+            kept.text = kept.mailed_text = ""
             kept.text_sent_at = None
             new = True
         if words and kept.text_sent_at is None:

@@ -191,6 +191,62 @@ def test_a_changed_answer_is_mailed_once_naming_the_old_one_and_the_same_one_is_
     assert "Too big." not in mail.outbox[1].body
 
 
+def test_a_changed_answer_drops_the_old_words_and_takes_the_same_ones_again(julian: User) -> None:
+    shared = link(julian)
+    kept, _ = shared_question.save(shared, VIEWER, WRONG, "Too big.")
+
+    # Changed before the first email went: the email holds only the answer.
+    shared_question.save(shared, VIEWER, SharedAnswer.Answer.YES)
+    answer_mail.send(kept.pk)
+    assert "“" not in mail.outbox[0].body
+    (video,) = timeline.links("https://app.example.com/")["shared_videos"]
+    assert video["answers"][0]["text"] == ""
+
+    shared_question.save(shared, VIEWER, WRONG, "Too big.")
+    answer_mail.send(kept.pk)
+    assert "“Too big.”" in mail.outbox[1].body
+    shared_question.save(shared, VIEWER, SharedAnswer.Answer.NOT_MY_STYLE)
+    shared_question.save(shared, VIEWER, SharedAnswer.Answer.NOT_MY_STYLE, "Too big.")
+    answer_mail.send(kept.pk)
+    assert "“Too big.”" in mail.outbox[2].body
+
+
+def test_half_an_emoji_in_the_text_is_dropped(julian: User) -> None:
+    kept, _ = shared_question.save(link(julian), VIEWER, WRONG, "Too\ud83d big")
+
+    assert kept.text == "Too big"
+
+
+@pytest.mark.parametrize("staff_made", [True, False])
+def test_a_session_with_no_owner_goes_by_who_made_the_link(julian: User, staff_made: bool) -> None:
+    shared = link(julian)
+    Session.objects.update(owner=None)
+    if not staff_made:
+        SharedVideo.objects.update(made_by=None)
+
+    assert (opened(shared) is not None) == staff_made
+
+
+def test_the_email_says_how_far_and_that_they_downloaded(julian: User) -> None:
+    shared = link(julian)
+    played(shared, 9.0, ended=False)
+    Row.objects.create(
+        kind=Row.Kind.SHARED_DOWNLOAD, at=timezone.now(), shared_video=shared, viewer=VIEWER
+    )
+    kept, _ = shared_question.save(shared, VIEWER, WRONG)
+    answer_mail.send(kept.pk)
+
+    assert "Ad 2: watched 1 time, to 0:09 of 0:22. Downloaded: yes." in mail.outbox[0].body
+
+
+def test_an_answer_over_a_day_old_is_never_mailed(julian: User) -> None:
+    kept, _ = shared_question.save(link(julian), VIEWER, WRONG)
+
+    answer_mail.send_missed(now=kept.answered_at + answer_mail.LOOK_BACK)
+
+    assert mail.outbox == []
+
+
 def test_blank_text_is_not_a_send(julian: User) -> None:
     shared = link(julian)
 

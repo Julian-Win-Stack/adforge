@@ -15,7 +15,7 @@ from accounts.emails import send_to_staff
 from chat.models import SharedVideo
 from jobs.models import Job
 
-from . import timeline
+from . import stuck_alerts, timeline
 from .models import Row, SharedAnswer
 
 # The watch page reports its plays up to 5 s late (frontend/src/pageSeen.ts:FLUSH_MS); the
@@ -76,7 +76,7 @@ def _write(answer: SharedAnswer, before: str, told_text: str) -> tuple[str, list
     lines = []
     if before and before != answer.answer:
         lines.append(f"Before, they answered: {SharedAnswer.Answer(before).label}")
-    if answer.text != told_text:
+    if answer.text and answer.text != told_text:
         lines.append(f"“{answer.text}”")
     lines.append(_watched(answer))
     thread = _thread_link(link)
@@ -98,8 +98,7 @@ def _name(link: SharedVideo) -> str:
     ads = Job.with_dropped.filter(session=session, number=link.attachment.ad or 1)
     product = next((job.product for job in ads.select_related("product")), None)
     name = (product and (product.brand or product.product_name)) or session.name or "A shop"
-    name = " ".join(name.split())
-    return name if len(name) <= _NAME_LIMIT else name[: _NAME_LIMIT - 1].rstrip() + "…"
+    return stuck_alerts.cut(name, _NAME_LIMIT)
 
 
 def _watched(answer: SharedAnswer) -> str:

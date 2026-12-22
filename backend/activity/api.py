@@ -14,7 +14,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from accounts.auth import signed_in
-from chat.models import Session, SharedVideo
+from chat.models import Session
+from chat.sharing import working_link
 
 from . import (
     answer_mail,
@@ -44,16 +45,6 @@ class Seen(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-def _working_link(token: str) -> SharedVideo:
-    """The shared link while it works: not stopped, and its chat not hidden."""
-    return get_object_or_404(
-        SharedVideo.objects.select_related("attachment__message__session__owner", "made_by"),
-        token=token,
-        stopped_at__isnull=True,
-        attachment__message__session__deleted_at__isnull=True,
-    )
-
-
 class SharedSeen(APIView):
     """POST /api/shared/<token>/seen/: plays, downloads, presses of the play button and
     failed loads on a shared video's page, with no sign-in and no CSRF, as the page's other
@@ -66,7 +57,7 @@ class SharedSeen(APIView):
     throttle_scope = "shared-seen"
 
     def post(self, request: Request, token: str) -> Response:
-        link = _working_link(token)
+        link = working_link(token)
         said = request.data if isinstance(request.data, dict) else {}
         if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
             recording.shared_report(link, request.data, _user_agent(request))
@@ -85,7 +76,7 @@ class SharedQuestion(APIView):
     throttle_scope = "shared-answer"
 
     def post(self, request: Request, token: str) -> Response:
-        link = _working_link(token)
+        link = working_link(token)
         said = request.data if isinstance(request.data, dict) else {}
         answer, text = said.get("answer"), said.get("text")
         viewer = recording.viewer_id(said.get("viewer"))

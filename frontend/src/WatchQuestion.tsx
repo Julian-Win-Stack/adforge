@@ -43,6 +43,7 @@ export function WatchQuestion({
     if (busy) return;
     if (picked === answer && words === undefined) {
       setChanging(false);
+      setFailed(false);
       return;
     }
     setBusy(true);
@@ -141,14 +142,14 @@ export function WatchQuestion({
         </p>
       )}
       {shopLink !== null && happy && (
-        <a className="watch-download watch-question-next" href={shopLink}>
+        <a className="watch-download watch-question-next tap-area" href={shopLink}>
           Make another ad free
         </a>
       )}
       {shopLink !== null &&
         !picking &&
         (answer === "product_wrong" || answer === "not_my_style") && (
-          <a className="watch-question-fix watch-question-next" href={shopLink}>
+          <a className="watch-question-fix watch-question-next tap-area" href={shopLink}>
             Fix it free in AdForge
           </a>
         )}
