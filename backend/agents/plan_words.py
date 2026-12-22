@@ -23,9 +23,10 @@ On-screen words, shot by shot. Picture the cut with no words and ask at each sho
 - Emotional payoff shots stay clean: faces, reactions, the reveal. Words there compete with the moment that sells.
 - The end card always has the product and the call to action.
 - That comes to about 3 to 5 lines in 15 to 25 seconds, not one per shot. Neighbouring shots often share one line that spans the cut.
-- Too many words: a line describes what is already visible; two lines overlap in one shot, or a line goes before it can be read aloud once; a face or the product label is covered; more than about one line every 3 to 4 seconds. Cut in this order: lines that describe the picture; adjectives and repeated benefits; two lines merged into one; a time label the shot already shows clearly. Never cut the hook, a reason or time jump the story needs, the shop's offer, or the call to action.
+- Two reads in one shot is too many, a small label counts as a read: show the label first, then the line after it goes, or put the label on the cut and the line on the next shot.
+- Too many words: a line describes what is already visible; two reads overlap in one shot, or a line goes before it can be read aloud once; a face or the product label is covered; more than about one line every 3 to 4 seconds. Cut in this order: lines that describe the picture; adjectives and repeated benefits; two lines merged into one; a time label the shot already shows clearly. Never cut the hook, a reason or time jump the story needs, the shop's offer, or the call to action.
 - When someone speaks, the speech already shows as captions, so the same question gives fewer lines: add a line only for what the voice does not say, never a repeat of the speech. When no one speaks, the words carry the story.
-- The owner's lines are used word for word, and claims, prices, sizes and offers come only from them or their page. Add only story lines: the opening situation, time labels, a reason; never a claim, number or promise they did not give. Tell the owner in one line of your reply which lines you added and where, for example: "I added 'Due Friday' at 0:00 and 'The next night' at 0:09 to carry the story; everything else is your wording." If they want their lines only, use theirs and carry the story with shot choices."""
+- The owner's lines are used word for word, and claims, prices, sizes and offers come only from them or their page. Add only story lines: the opening situation, time labels, a reason; never a claim, number or promise they did not give. Every line not in the owner's own words is one you added, small time labels included. Tell the owner in one line of your reply which lines you added and where, for example: "I added 'Due Friday' at 0:00 and 'The next night' at 0:09 to carry the story; everything else is your wording." If they want their lines only, use theirs and carry the story with shot choices."""
 WORDS_ADVICE = "Choose and place the lines by the on-screen words advice for the words page."
 _NO_WORDS = {"", "none", "no", "nothing", "-", "no words"}
 _OVER_FOOTAGE = "The words are drawn over the finished footage and cannot move the product"
@@ -85,8 +86,17 @@ def room_for_words(scenes: Sequence[object]) -> str:
         "\n\nThis plan puts on-screen words over these scenes:",
         *(f'- Scene {number}: "{line}"' for number, line in enumerate(words, 1) if line),
         ROOM_FOR_WORDS,
+        ADDED_LINES,
     ]
     return "\n".join(lines)
+
+
+ADDED_LINES = (
+    "In your reply about this plan, name each of these lines that is not in the owner's own "
+    "words, small time labels included, in one line, for example: \"I added 'Due Friday' at "
+    "0:00 and 'The next night' at 0:09 to carry the story; everything else is your wording.\" "
+    "When every line is theirs, say nothing about it."
+)
 
 
 def room_for_scene(scene: int, words: str | None) -> str:
