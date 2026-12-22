@@ -119,11 +119,12 @@ def send_confirm_email(base: str, pending: PendingSignUp, *, new: bool = False) 
 def send_reset_email(base: str, user: User) -> None:
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     link = f"{base.rstrip('/')}/reset/{uid}/{default_token_generator.make_token(user)}"
+    first = not user.has_usable_password()  # A shop's own link's account (ADR 0055).
     _send(
         "reset",
         user.email,
-        subject="Reset your AdForge password",
-        line="Choose a new password for AdForge:",
+        subject="Set your AdForge password" if first else "Reset your AdForge password",
+        line="Choose a password for AdForge:" if first else "Choose a new password for AdForge:",
         link=link,
     )
 

@@ -11,6 +11,7 @@ import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { TermsPage, termsInPath } from "./TermsPage";
 import { PayPage, payInPath } from "./PayPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
+import { SetPasswordDialog } from "./SetPassword";
 import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
@@ -275,6 +276,7 @@ function AccountApp() {
             spotLink={spotLink}
             backFromCard={backFromCard}
             onCardChecked={() => setBackFromCard(null)}
+            onPasswordSet={signedIn}
             onSignOut={() => void leave()}
             signOutError={error}
           />
@@ -298,6 +300,7 @@ function Workspace({
   spotLink = null,
   backFromCard = null,
   onCardChecked,
+  onPasswordSet,
   onSignOut,
   signOutError,
 }: {
@@ -323,6 +326,8 @@ function Workspace({
   backFromCard?: BackFromCard | null;
   /** The check on the way back from Stripe has answered: its line shows only that once. */
   onCardChecked?: () => void;
+  /** A shop's own link's account now has a password (ticket #2026). */
+  onPasswordSet: (account: Account) => void;
   onSignOut: () => void;
   signOutError: string | null;
 }) {
@@ -354,6 +359,8 @@ function Workspace({
   // is signed in, then as the open chat of their own or the card check last heard it.
   const [limit, setLimit] = useState<FreeAdsLimit | null>(account.ad_limit ?? null);
   const [seeingPricing, setSeeingPricing] = useState(false);
+  const [settingPassword, setSettingPassword] = useState(false);
+  const setPassword = account.set_password ? () => setSettingPassword(true) : undefined;
   // Signing in again as the same person keeps this app, so their count is read again.
   const [limitFrom, setLimitFrom] = useState(account);
   if (limitFrom !== account) {
@@ -583,8 +590,16 @@ function Workspace({
           onClose={() => setSeeingPricing(false)}
         />
       )}
+      {settingPassword && (
+        <SetPasswordDialog
+          account={account}
+          onSet={onPasswordSet}
+          onClose={() => setSettingPassword(false)}
+        />
+      )}
       <SessionList
         account={account}
+        onSetPassword={setPassword}
         onSignOut={onSignOut}
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
@@ -679,6 +694,7 @@ function Workspace({
         onStaffStatusesChanged={statusesChanged}
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
+        onSetPassword={setPassword}
         onLimitChanged={setLimit}
         title={heading?.main ?? null}
         titleSite={heading?.site}

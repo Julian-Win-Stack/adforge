@@ -316,6 +316,7 @@ def test_a_card_for_an_email_only_typed_on_a_shops_link_waits_for_its_password(
     done = _done(_add_card_for(stripe, NEW)).json()
     assert done["state"] == "set_password"
     assert Card.objects.get().user is None
+    assert founding_offer.offer_for(user) is None  # No second card while this one waits.
 
     if by == "invite":  # The link we emailed with the card.
         address = f"/api/auth/invites/{Invite.objects.get(email=NEW).token}/"
@@ -324,6 +325,30 @@ def test_a_card_for_an_email_only_typed_on_a_shops_link_waits_for_its_password(
         address = f"/api/auth/password-reset/{uid}/{default_token_generator.make_token(user)}/"
     assert APIClient().post(address, {"password": PASSWORD}).status_code == 200
     assert Card.objects.get().user == user
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize("typed", ["", NEW])
+def test_signed_in_a_card_for_a_typed_email_is_the_accounts_at_once(
+    stripe: FakeStripeWithPay, typed: str
+) -> None:
+    """Its app would go on offering the $20, and a second card, while the first one waits."""
+    user = User(username=NEW, email=NEW)
+    user.set_unusable_password()
+    user.save()
+    ShopLink.objects.create(shop_name="Shop", email=NEW, email_typed=True, account=user)
+    app = APIClient()
+    app.force_login(user)
+    assert founding_offer.offer_for(user) is not None
+
+    page = _page_id(_tap(typed, app))
+    _finish(stripe, page)
+    done = _done(_token(stripe, page), app).json()
+
+    assert done["state"] == "account"
+    assert Card.objects.get().user == user
+    assert founding_offer.offer_for(user) is None
+    assert not Invite.objects.filter(email=NEW).exists()
 
 
 @pytest.mark.usefixtures("offer_on")

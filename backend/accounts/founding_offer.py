@@ -324,7 +324,10 @@ def offer_for(user: User) -> dict[str, Any] | None:
     it (Julian, Dec 14 2026)."""
     if not is_on() or not ad_limit.limited(user):
         return None
-    return _offer(list(Card.objects.filter(user=user)))
+    # A card added for the account's email while it still waits for its owner's password (ADR
+    # 0055) counts too: one shop is never offered a second card.
+    waiting = Q(user=None, email=user.email.lower(), failed_at=None)
+    return _offer(list(Card.objects.filter(Q(user=user) | waiting)))
 
 
 def _offer(cards: list[Card]) -> dict[str, Any] | None:

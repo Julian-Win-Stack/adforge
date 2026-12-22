@@ -29,7 +29,7 @@ from activity import recording
 from activity.models import Row
 from chat.models import Session
 
-from . import ad_limit, emails, founding_offer, pay_link, payments
+from . import ad_limit, emails, first_password, founding_offer, pay_link, payments
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
@@ -37,6 +37,7 @@ from .tasks import charge_the_cards
 
 WRONG_SIGN_IN = "That email and password don't match."
 EMAIL_TAKEN = "That email already has an account. Sign in instead."
+PASSWORD_ALREADY_SET = "This account has a password already."
 
 
 def account_body(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
@@ -60,6 +61,9 @@ def account_body(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
             "ui": settings.REPLAY_SITE,
             "id": str(user.pk),
         }
+    # How a shop's own link's account sets its first password; left out for every other one.
+    if (set_password := first_password.way(user)) is not None:
+        account["set_password"] = set_password
     return account
 
 
@@ -424,7 +428,7 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
         user = emails.user_of_reset_link(uid, token)
         if user is None:
             raise Http404
-        return Response({"email": user.email})
+        return Response({"email": user.email, "first": not user.has_usable_password()})
 
     def post(self, request: Request, uid: str, token: str) -> Response:
         check_csrf(request)
@@ -448,6 +452,44 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
             # One kept while a shop's own link had only typed this email (ADR 0055).
             founding_offer.take_waiting_card(user)
         auth.login(request._request, user)
+        return Response(account_body(user))
+
+
+class SetPassword(APIView):
+    """A shop's own link's account sets its first password (ticket #2026). Typed here, it is
+    saved and this browser stays signed in. For an email typed on the start page nothing is
+    saved: a link to choose the password is mailed there, and the answer names the address."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "sign-in"
+
+    def post(self, request: Request) -> Response:
+        user = signed_in(request)
+        if first_password.way(user) == "by_email":
+            try:
+                emails.send_reset_email(_site(request), user)
+            except CouldNotSend:
+                return _could_not_send()
+            return Response({"mailed_to": user.email})
+        given = PasswordSerializer(data=request.data)
+        with transaction.atomic():
+            # Locked, so of two tries at once the second finds a password and changes nothing.
+            user = User.objects.select_for_update().get(pk=user.pk)
+            if first_password.way(user) != "here":
+                detail = {"detail": PASSWORD_ALREADY_SET}
+                return Response(detail, status=status.HTTP_409_CONFLICT)
+            given.is_valid(raise_exception=True)
+            password = given.validated_data["password"]
+            try:
+                validate_password(password, user)
+            except ValidationError as refused:
+                return _refused("password", list(refused.messages))
+            user.set_password(password)
+            user.save(update_fields=["password"])
+            # The sign-in is kept under the same cookie and saved together with the password: an
+            # open chat asks every second or two, and a new cookie would sign it out meanwhile.
+            request.session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
+            request.session.save()
         return Response(account_body(user))
 
 
@@ -795,14 +837,16 @@ class PayLink(ThrottlePostsOnly, APIView):
         if not given.is_valid():
             return _refused("email", ["Type your email, like you@shop.com."])
         email = (given.validated_data.get("email") or "").strip().lower()
-        if not email:
-            account = _limited_account(request)
-            if account is None:
-                return _refused("email", ["Type your email, like you@shop.com."])
+        account = _limited_account(request)
+        if account is not None and email not in ("", account.email.lower()):
+            account = None  # Paying for another email than the one signed in.
+        if account is not None:
             email = account.email.lower()
+        elif not email:
+            return _refused("email", ["Type your email, like you@shop.com."])
         site = settings.PUBLIC_APP_URL or _site(request)
         try:
-            opened = pay_link.open_for(email, site)
+            opened = pay_link.open_for(email, site, signed_in=account)
         except payments.StripeFailed:
             detail = "Couldn't open the card page. Try again in a minute."
             return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)

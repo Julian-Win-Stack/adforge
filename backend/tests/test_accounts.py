@@ -838,7 +838,7 @@ def test_forgot_password_mails_a_link_that_sets_a_new_password_once() -> None:
     path = reset_path(reset_link_for("aryi@shop.test"))
 
     browser = APIClient()
-    assert browser.get(path).json() == {"email": "aryi@shop.test"}
+    assert browser.get(path).json() == {"email": "aryi@shop.test", "first": False}
     short = browser.post(path, {"password": "short"}, format="json")
     assert short.status_code == 400
     assert "password" in short.json()

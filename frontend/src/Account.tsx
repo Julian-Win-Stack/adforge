@@ -18,6 +18,7 @@ import {
   signIn,
   type Account,
   type InviteLink,
+  type PasswordLink,
 } from "./api";
 import { CloseIcon, SparkIcon } from "./icons";
 
@@ -450,7 +451,7 @@ export function ResetPage({
   onSignedIn: (account: Account) => void;
 }) {
   // undefined while asking, null for a link that no longer works.
-  const [email, setEmail] = useState<string | null | undefined>(undefined);
+  const [link, setLink] = useState<PasswordLink | null | undefined>(undefined);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -459,11 +460,11 @@ export function ResetPage({
     let stale = false;
     readPasswordReset(uid, token)
       .then((found) => {
-        if (!stale) setEmail(found);
+        if (!stale) setLink(found);
       })
       .catch((e: unknown) => {
         if (stale) return;
-        setEmail(null);
+        setLink(null);
         setError(said(e));
       });
     return () => {
@@ -483,7 +484,7 @@ export function ResetPage({
     try {
       onSignedIn(await resetPassword(uid, token, password));
     } catch (e) {
-      if (e instanceof LinkExpired) setEmail(null);
+      if (e instanceof LinkExpired) setLink(null);
       else setError(said(e));
       setSending(false);
     }
@@ -491,12 +492,12 @@ export function ResetPage({
 
   return (
     <Gate>
-      <h1 className="gate-title">New password</h1>
-      {email === undefined ? (
+      <h1 className="gate-title">{link?.first ? "Set a password" : "New password"}</h1>
+      {link === undefined ? (
         <p className="gate-lead" role="status">
           Opening your link...
         </p>
-      ) : email === null ? (
+      ) : link === null ? (
         <>
           <p className="gate-lead" role="alert">
             {error ?? RESET_EXPIRED}
@@ -507,10 +508,19 @@ export function ResetPage({
         </>
       ) : (
         <>
-          <p className="gate-lead">Choose a new password for {email}.</p>
+          <p className="gate-lead">
+            Choose a {link.first ? "" : "new "}password for {link.email}.
+          </p>
           <form className="gate-form" onSubmit={submit}>
             {/* For password managers: the account the new password is for. */}
-            <input type="email" autoComplete="username" value={email} readOnly hidden aria-hidden />
+            <input
+              type="email"
+              autoComplete="username"
+              value={link.email}
+              readOnly
+              hidden
+              aria-hidden
+            />
             <label className="gate-field">
               <span>Password</span>
               <input
