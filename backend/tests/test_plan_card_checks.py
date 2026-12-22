@@ -403,18 +403,12 @@ def test_a_card_names_each_blank_private_box(
     assert _no_card_shown(ad)
 
 
-@pytest.mark.parametrize(
-    ("start", "because", "blank"),
-    [(" ", "Even with a reason.", "starts_from_photo"), ("none", " ", "no_photo_because")],
-)
-def test_a_card_refuses_only_blank_photo_boxes(
-    ad: Job, start: str, because: str, blank: str
-) -> None:
+def test_a_card_shows_with_blank_photo_boxes(ad: Job) -> None:
+    """Story prototype round 6: the idea's shots no longer choose a picture."""
     card = deepcopy(CARD)
-    card["ideas"][0]["shots"][0].update(starts_from_photo=start, no_photo_because=because)
+    card["ideas"][0]["shots"][0].update(starts_from_photo=" ", no_photo_because=" ")
 
-    assert f"shot 1 has a blank {blank} box" in _shown(ad, card)
-    assert _no_card_shown(ad)
+    assert "The Ideas card is shown." in _shown(ad, card)
 
 
 def test_a_card_names_an_ineligible_picture_and_shows_the_idea(ad: Job) -> None:

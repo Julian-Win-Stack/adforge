@@ -4,6 +4,7 @@ import pytest
 import pytest_django
 
 from adforge import file_store
+from agents.story_step import SHOOTING_NOTE
 from gateway.fake import FakeModel
 from jobs.library import CustomerPhoto, Made, OwnerPhoto, PagePhoto, Source
 from jobs.library_items import PICTURE_SIDE, came_from, not_for_on_screen_use
@@ -318,6 +319,8 @@ def test_the_real_picture_list_comes_before_the_shot_guidance(job: Job, face: st
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
         plan_card.CLOSEST_PHOTO_SHOT,
+        plan_card.PICK_PICTURES_NOTE,
+        SHOOTING_NOTE,
     ]
     if face == "face_in_view":
         expected.append(PEOPLE_BEFORE_PLAN)

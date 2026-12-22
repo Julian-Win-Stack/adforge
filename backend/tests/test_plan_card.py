@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from agents import cut, loop, plan_card
 from agents.models import SystemNote, ToolCall
+from agents.story_step import SHOOTING_NOTE
 from agents.tasks import restart_dead_producers
 from chat import messages
 from chat.models import Message, Session
@@ -61,6 +62,9 @@ SHOWN_SHOTS = [{"shows": "A hand picks up the mug."}, {"shows": "Steam rises fro
 
 
 # The story-first boxes every idea writes (Dec 21 2026 prototype).
+# Story prototype round 6: the plan guidance ends on the picture advice.
+PICK_TAIL = f"{plan_card.CLOSEST_PHOTO_SHOT}\n{plan_card.PICK_PICTURES_NOTE}\n{SHOOTING_NOTE}"
+
 STORY_BOXES = {
     "buyer_moment": "A commuter at the kitchen counter, keys in hand.",
     "belief": "From: any mug will do. To: this one keeps up with the morning.",
@@ -201,8 +205,8 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     assert card["opening"] == POINTS_OPENING
     assert PlanCard.objects.get(pk=card["id"]).card["opening"] == POINTS_OPENING
     idea_schema = offered_schema["$defs"]["OneAgentIdea"]
-    assert next(iter(idea_schema["properties"])) == "story_number"
-    assert "story" not in idea_schema["properties"]
+    assert next(iter(idea_schema["properties"])) == "buyer_moment"
+    assert "story" in idea_schema["required"]
     saved_choices = PlanCard.objects.get(pk=card["id"]).card["questions"][0]["choices"]
     assert [choice["story"] for choice in saved_choices] == [
         _card_idea(idea)["story"] for idea in ideas
@@ -517,7 +521,7 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     for number, idea in enumerate(ideas, start=1):
         assert f"Ad {number}: “{idea['title']}”" in given
     told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
-    assert told.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
+    assert told.endswith(f"{PICK_TAIL}\n{PEOPLE_BEFORE_PLAN}")
     # A card takes one answer: a second one changes nothing.
     assert _answer(api, session_id, card_id, ideas=[0, 1, 2]).status_code == 409
     assert _answer(api, session_id, card_id, choices={"plan": 1}).status_code == 409
@@ -743,7 +747,7 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
         shots="shot 1: picture 1. shot 2: none (No picture shows rising steam)."
     )
     assert told.index(plan_card.BEFORE_PLAN) < told.index(pictures) < told.index(LIST_HEADING)
-    assert told.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert told.endswith(PICK_TAIL)
     assert f"built on: What makes {title} different." in told
     for idea in card["ideas"]:
         assert (idea["story"] in told) == (idea["title"] == title)
@@ -801,7 +805,7 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     idea = IDEAS[idea_number - 1]
     [go] = results_of("take_owners_idea")
     assert plan_card.BEFORE_PLAN in go
-    assert go.endswith(plan_card.CLOSEST_PHOTO_SHOT)
+    assert go.endswith(PICK_TAIL)
     assert CARD["special"] in go
     assert f"{idea['special_shot']} Keep that shot in the plan." in go
     for shot in idea["shots"]:
@@ -833,6 +837,8 @@ def test_plan_guidance_covers_people_when_a_chosen_idea_may_show_them(
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
         plan_card.CLOSEST_PHOTO_SHOT,
+        plan_card.PICK_PICTURES_NOTE,
+        SHOOTING_NOTE,
     ]
     if people:
         parts.append(PEOPLE_BEFORE_PLAN)
@@ -899,6 +905,8 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
         REAL_PICTURE_FACTS,
         LAST_RESORT_FACT,
         plan_card.CLOSEST_PHOTO_SHOT,
+        plan_card.PICK_PICTURES_NOTE,
+        SHOOTING_NOTE,
         PEOPLE_BEFORE_PLAN,
     ]
     assert plan_card.answer_shown(card) == {"plan": 0}
@@ -925,7 +933,7 @@ def test_a_card_keeps_the_product_description_from_when_the_owner_answered(sides
     result = tool.run(call)
 
     assert new_sides in result
-    assert result.endswith(f"{plan_card.CLOSEST_PHOTO_SHOT}\n{PEOPLE_BEFORE_PLAN}")
+    assert result.endswith(f"{PICK_TAIL}\n{PEOPLE_BEFORE_PLAN}")
     card.refresh_from_db()
     assert plan_card.for_producer(card) == first
 

@@ -54,6 +54,7 @@ PAGE: tuple[playbooks.Playbook, ...] = (
     "setting-the-scene",
     "people",
     "talking-scene",
+    "story",
 )
 PRODUCT: tuple[playbooks.Playbook, ...] = ("checking",)
 EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
