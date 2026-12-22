@@ -16,9 +16,8 @@ This playbook gives advice. A line that code checks says so.
 
 ## Words on screen
 
-- A line about the people or the moment may be your own.
 - Give each text one idea in 3 to 8 words. Let it play for 2.5 to 4 seconds, long enough to read aloud once. Give viewers one thing to read at a time.
-- Say less than the picture. Use a line for the feeling or what the picture cannot say. The facts and price can wait for the end card.
+- Which shots get a line follows the on-screen words advice given with the plan and the words page.
 - Use page facts where they help the ad's reason to buy. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
 - Look at where the product and faces are in this shot and put the words in its clear area. There is no fixed place: near the top is the face in a portrait shot, and the middle is often the product.
 - Let words sit on the product only when it fills almost the whole frame and there is no other place. On a smaller product they hide what the ad sells.
