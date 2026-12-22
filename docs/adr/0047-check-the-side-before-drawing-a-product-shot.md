@@ -1,6 +1,6 @@
 # Check the side before drawing a product shot
 
-Approved by Julian on Dec 18, 2026. [Spec #1875](https://github.com/Julian-Win-Stack/adforge/issues/1875) · [Draw ticket #1894](https://github.com/Julian-Win-Stack/adforge/issues/1894)
+Approved by Julian on Dec 18, 2026. Amended by [ADR 0052](0052-draw-new-when-asked-to-draw.md): code no longer keeps a plan photo on its own. [Spec #1875](https://github.com/Julian-Win-Stack/adforge/issues/1875) · [Draw ticket #1894](https://github.com/Julian-Win-Stack/adforge/issues/1894)
 
 The picture model copies a product's parts from the one shop photo it sees. When the
 camera needs a side that the photo does not show at all, the model makes up that side.
@@ -19,7 +19,9 @@ of action or a different photo, with the library's side labels. The check runs
 before the ad's draw lock, keeps its answer for the exact photo and words, and lets
 the draw go ahead when it cannot answer. A kept picture, a resumed draw call, and
 an archived replay skip the check. If a fresh kept-photo attempt falls back to drawing a
-new picture, check the fallback before sending its own picture request. Set
+new picture, check the fallback before sending its own picture request (since
+[ADR 0052](0052-draw-new-when-asked-to-draw.md), only shots saved before Dec 22 2026 make such an
+attempt). Set
 `SIDE_CHECK_BEFORE_DRAW=0` to turn the check off.
 
 The narrower question answered correctly 44 of 45 times by hand. It stopped a back

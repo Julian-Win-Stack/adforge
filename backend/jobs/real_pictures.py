@@ -53,9 +53,18 @@ SHOP_PERSON_SHOT = (
     "real picture {number} shows the product this way, but {why}. "
     "draw_product_shots draws from it so the picture shows the ad's person."
 )
-SHOP_PERSON_PLAN_FACT = (
+# Sent before Dec 22 2026, while code kept a keepable plan photo and drew the scene around it.
+OLD_SHOP_PERSON_PLAN_FACT = (
     'A real picture marked "Shows the shop\'s own person" holds whoever the shop photographed. '
     "Kept as a shot (use_shop_photo, or a plan photo that code keeps) it shows that person, "
+    "who will not look like this ad's own cast in the other shots. Drawing the shot from that "
+    "same picture (draw_product_shots with its number in photo_this_way) keeps the product as "
+    "photographed and shows the ad's own person. In an ad with no cast of its own, keeping it "
+    "is fine."
+)
+SHOP_PERSON_PLAN_FACT = (
+    'A real picture marked "Shows the shop\'s own person" holds whoever the shop photographed. '
+    "Kept as a shot (use_shop_photo) it shows that person, "
     "who will not look like this ad's own cast in the other shots. Drawing the shot from that "
     "same picture (draw_product_shots with its number in photo_this_way) keeps the product as "
     "photographed and shows the ad's own person. In an ad with no cast of its own, keeping it "
@@ -68,11 +77,17 @@ UNDER_DETAIL_LINE = (
 MORE_PICTURES = "and {count} more in the library"
 DRAW_AROUND_COLOUR = "The ad's colour is {colour}: draw_around changes only the colour."
 EXACT_SHOT = "real picture {number} is the shot. use_shop_photo, library_item {number}."
-KEEP_SHOT = (
+# Sent before Dec 22 2026, while code kept a keepable plan photo and drew the scene around it.
+OLD_KEEP_SHOT = (
     "real picture {number} shows the product this way. Code keeps picture {number} "
     "and draws the scene around it when you draw this scene, so write the shot as a "
     "wider view of that picture's own moment. To draw this shot new instead, change "
     "the scene's plan first."
+)
+KEEP_SHOT = (
+    "real picture {number} shows the product this way and is good enough to keep. Drawing "
+    "this scene draws a new picture from it. To keep picture {number} itself and have the "
+    "scene drawn around it: use_shop_photo, library_item {number}, method draw_around."
 )
 CUSTOMER_SHOT = (
     "customer's photo {number} shows the product this way: drawing this scene draws a new "

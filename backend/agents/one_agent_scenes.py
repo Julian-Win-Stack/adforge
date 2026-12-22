@@ -475,10 +475,16 @@ ONE_STEP_BLANK = (
 )
 
 
-AROUND_TOOL_FACT = (
+# Sent before Dec 22 2026, while code kept a keepable plan photo and drew the scene around it.
+OLD_AROUND_TOOL_FACT = (
     "When a scene's plan names in photo_this_way a shop photo that shows the whole product, "
     "code keeps that picture and draws the scene around it. To draw the shot new instead, "
     "change the scene's plan first (edit_scene)."
+)
+AROUND_TOOL_FACT = (
+    "This tool always draws a new picture; the photo the scene's plan names in "
+    "photo_this_way goes in as a reference. To keep a real picture itself and have the scene "
+    "drawn around it, use use_shop_photo with that library_item and method draw_around."
 )
 KEPT_AROUND = (
     "Scene {scene}: code kept real picture {photo} (your photo_this_way) and drew the scene "
@@ -487,9 +493,6 @@ KEPT_AROUND = (
 FREE_DRAWING_HINT = (
     "To draw this shot new instead, change the scene's photo_this_way in the plan first "
     "(edit_scene), then draw it."
-)
-PLAN_KEPT = (
-    "Scene {scene}: the plan names real picture {photo} for this shot, so code kept {photo}."
 )
 NOT_LAID = (
     "Scene {scene}: real picture {photo} couldn't be kept and drawn around ({why}), so code drew "
@@ -506,11 +509,15 @@ CUT_NOT_LAID = (
     "name a picture that shows the whole product in photo_this_way, or start the shot from "
     "picture {photo} as it is (use_shop_photo, library_item {photo}, method crop)."
 )
+# KEPT_AROUND to AROUND_IGNORED: said only by steps saved before Dec 22 2026, when code drew
+# around a keepable plan photo on its own (`draw_around_by_default`).
 AROUND_IGNORED = (
     "Code ignored {boxes} for scene {scene}: drawing around a real picture does not use them."
 )
 _CUT = "cut-off: "
 _PLANNED_PHOTO = "planned_draw_around_photo"
+# The plan's photo, sent first as the picture to start from (steps from Dec 22 2026).
+_PLAN_REFERENCE = "plan_reference_photo"
 _NOT_LAID = "draw_around_fallback"
 _FALLBACK_PICK = "Start from this picture of the product and keep the moment it shows."
 _FALLBACK_PICK_LIMIT = "Code left out a reference to make room for planned picture {photo}."
@@ -755,15 +762,17 @@ class DrawScenePicture(AdTool):
                     raise Refused(ONE_STEP_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 number = planned_photo(locked) if call.form_version >= self.form_version else None
-                named = [pick.person for pick in self.picks if isinstance(pick, CastPick)]
                 flags = product_flags.drawing_limit(locked)
-                keep, _ = around_picture(
+                named = [pick.person for pick in self.picks if isinstance(pick, CastPick)]
+                keepable, _ = around_picture(
                     locked,
                     number,
                     around_person(locked, named),
                     saved_only=flags >= product_flags.SECOND_FLAG,
                 )
-                if keep is None:
+                if keepable is None:
+                    # A drawing from the plan's keepable photo was never held to these two
+                    # refusals (it used to be drawn around); it still isn't.
                     product_flags.refuse_another_drawing(call, locked, flags)
                     refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
@@ -771,12 +780,9 @@ class DrawScenePicture(AdTool):
                 run, filing = run_for_making(call, locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
-                if keep is None:
-                    _, earlier, changes = self.references(locked, fallback=number)
-                    prior_notes = reusable_media.failed_picture_notes(
-                        picture for picture, _ in earlier
-                    )
-                    caution = " ".join(filter(None, [*changes, prior_notes]))
+                _, earlier, changes = self.references(locked, fallback=number)
+                prior_notes = reusable_media.failed_picture_notes(picture for picture, _ in earlier)
+                caution = " ".join(filter(None, [*changes, prior_notes]))
                 step = start_making_step(
                     call,
                     locked,
@@ -787,7 +793,7 @@ class DrawScenePicture(AdTool):
                     picture_tool=self.name,
                 )
                 if number is not None:
-                    step.pictures_sent = [{_PLANNED_PHOTO: number, photo_polish.ENABLED: True}]
+                    step.pictures_sent = [{_PLAN_REFERENCE: number}]
                     step.save(update_fields=["pictures_sent"])
             else:
                 numbers = [
@@ -1032,6 +1038,11 @@ def draw(step: SceneStep) -> ProducedItem:
     ):
         raise DrawRequestInterrupted
     fallback = number if not_laid and isinstance(number, int) else None
+    if fallback is None:
+        fallback = next(
+            (saved[_PLAN_REFERENCE] for saved in step.pictures_sent if _PLAN_REFERENCE in saved),
+            None,
+        )
     tool.references(step.scene, fallback=fallback, replacement=replacement)
     prepare_owner_part(step.scene)
     picks, earlier, changes = tool.references(
