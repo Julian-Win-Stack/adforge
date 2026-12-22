@@ -231,6 +231,7 @@ from .resume_tool import Resume
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .see import OneAgentSee
 from .show_pictures import ShowPictures
+from .story_step import WriteStories
 
 PRODUCTION_AMOUNTS_RULE = (
     "Discuss the ad, including the price of the product. Keep amounts for making or changing "
@@ -295,6 +296,7 @@ PRODUCER = Agent(
         AddToLibrary,
         BreakDownReferenceAd,
         CantUseOwnerFiles,
+        WriteStories,
         OneAgentShowPlanCard,
         ChangeIdeas,
         TakeOwnersIdea,

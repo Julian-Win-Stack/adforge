@@ -16,7 +16,7 @@ This playbook gives advice. A line that code checks says so.
 4. **Find the change that shows it.** A before and an after, a surprise, or a question the viewer wants answered. This is the story.
 5. **Say it in one sentence:** "When ___, ___ happens, because of the product." When the sentence will not come, there is no story yet: go back to the change.
 6. **Plan the beats.** A hook in the first second, the turn, the payoff on the product. The app adds the end card.
-7. **Only now match the photos to the beats.** A real photo shows the shop's exact product, so real photos carry the shots that prove what the product is. Drawn shots fill what the photos do not show. The photos decide how the ad is made and serve as proof. They do not decide what the story is.
+7. **The photos come later.** Another step chooses pictures after the ideas are judged. Write from the facts.
 
 ## Where the story comes from, in order
 

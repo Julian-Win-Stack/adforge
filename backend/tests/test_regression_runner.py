@@ -535,7 +535,6 @@ IDEAS = [
 ]
 CARD = {
     "opening": "Here are three ideas.",
-    "page_facts": "Sulphate-free.",
     "buy": "A considered buy for someone's usual routine.",
     "special": "A sulphate-free wash.",
     "buyers": "People who want a simpler hair routine.",

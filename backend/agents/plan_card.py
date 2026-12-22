@@ -252,55 +252,38 @@ class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
     buyer_moment: str = Field(
-        description="Write this first: the buyer in one specific moment a camera could film. "
-        "Who they are, where they are and what they are in the middle of. A situation, not an "
-        "audience such as 'women 25 to 40', which gives the ad nobody to film. Example for an "
-        "invented scarf: 'She is at the hallway mirror, late, in the same plain coat as "
-        "yesterday.' The shop owner does not see this box."
+        description="The buyer's moment, as the story step wrote it. The shop owner does not see "
+        "this box."
     )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
     belief: str = Field(
-        description="That reason as the one belief this ad changes: what this buyer thinks "
-        "before the ad, and what they think after it. One per idea. Example for an invented "
-        "scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The "
-        "shop owner does not see this box."
+        description="The belief the ad changes, from and to, as the story step wrote it. The shop "
+        "owner "
+        "does not see this box."
     )
     change: str = Field(
-        description="The change that shows it: a before and an after, a surprise, or a "
-        "question the viewer wants answered. Say what the viewer sees in the first shot, what "
-        "they see in the last, and what the product does to get from one to the other. When "
-        "the only difference between the first shot and the last is the camera angle, the ad "
-        "is a tour of the product and nothing has changed yet. The shop owner does not see "
-        "this box."
+        description="The change the viewer sees, as the story step wrote it. The shop owner does "
+        "not "
+        "see this box."
     )
     sentence: str = Field(
-        description="The idea in one sentence of this shape: 'When ___, ___ happens, because "
-        "of the product.' Example for an invented scarf: 'When she ties it on over yesterday's "
-        "coat, the outfit looks chosen, because of the scarf.' When the sentence will not "
-        "come, there is no story yet: go back to the change box. The shop owner does not see "
-        "this box."
+        description="The sentence, as the story step wrote it. The shop owner does not see this "
+        "box."
     )
     story: str = Field(
-        description="The whole ad in your own words, as long as it needs, written from the "
-        "boxes above: the hook in the first second, the turn, and the payoff, where the "
-        "product makes the ending happen. Describe who is in it, where it takes place, what "
-        "happens moment by moment, what each person does, what the viewer understands and "
-        "feels, and why the story could not end this way without this product. The boxes "
-        "after this one sum up what you write here, and the plan starts from it. The shop "
-        "owner does not see this box."
+        description="The story step's beats told in full: who is in it, where it takes place, what "
+        "happens moment by moment, and why the story could not end this way without this "
+        "product. The boxes after this one sum up what you write here, and the plan starts "
+        "from it. The shop owner does not see this box."
     )
     first_frame: str = Field(
-        description="The first frame check. Describe shot 1 the way a stranger scrolling past "
-        "would see it, in one or two plain sentences: what is in the frame, and what is "
-        "already moving or already a question. A concrete picture makes a stranger stop; a "
-        "product standing still, or a claim such as 'the best', does not. The shop owner does "
-        "not see this box."
+        description="The first frame, as the story step wrote it. The shop owner does not see "
+        "this box."
     )
     swap: str = Field(
-        description="The swap check. Put an ordinary product of the same kind in this ad, "
-        "such as a plain scarf for a patterned one, and say what the ad could no longer do. "
-        "Name no brand. When the ad would work just as well, it is generic: rebuild it on what "
-        "only this product has (the special box). The shop owner does not see this box."
+        description="The judge's line for this story from the story step. The shop owner does not "
+        "see "
+        "this box."
     )
     feeling: str | None = Field(
         default=None,
@@ -438,8 +421,10 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas, each built in the story playbook's order: the buyer in one moment, the one "
-    "belief the ad changes, the change, the one sentence, the beats, and the photos last. They may "
+    "Three ideas: the three stories the story step returned. Copy each story's moment, belief, "
+    "change, sentence and first frame as written and write its beats as the shots. Change a "
+    "story only where a shot would show a part or state of the product that no picture shows, "
+    "and say what you changed in pick_weighing. They may "
     "share one true reason to buy, told with different people or moments; never invent a reason. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "
@@ -466,13 +451,6 @@ class ShowPlanCard(Tool):
     streams_input = True
 
     opening: str = Field(description=OPENING_GUIDANCE)
-    page_facts: str = Field(
-        description="Before any idea: the facts the ad may use, in the page's own words "
-        "(materials, features, price, offer), and anything the shop owner said. Every claim in "
-        "the ideas comes from this list. Then what the page does not say, such as no reviews "
-        "or nothing about how long it lasts, so the ideas do not say it either. The shop owner "
-        "does not see this box."
-    )
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
     special: str = Field(
         description="What is special about this item, what makes it this product and not "

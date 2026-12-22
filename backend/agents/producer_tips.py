@@ -33,8 +33,6 @@ PAGE: tuple[playbooks.Playbook, ...] = (
     "choosing-the-person",
     *EARLY_SCENE_ADVICE,
     *SCENE_KINDS,
-    # Last, so it is the advice nearest the ideas.
-    "story",
 )
 PLANNED: tuple[playbooks.Playbook, ...] = ("checking",)
 EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")

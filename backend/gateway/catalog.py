@@ -35,6 +35,9 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "mark_product_edges": "gpt-6.2-sol",
     "describe_product_logo": SCENE_PICTURE_VISION_MODEL,
     "produce": PRODUCER_MODEL,
+    # The story step (round 2 prototype, Dec 21 2026): the Producer's model in the test.
+    "write_stories": "gpt-6.3-astra",
+    "judge_stories": "gpt-6.3-astra",
     "summarize_producer": PRODUCER_MODEL,
     "file_regression_complaint": "gpt-6-luna",
     "check_page": "gpt-5-mini",
@@ -201,6 +204,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
 # clip step waits on it.
 ANSWER_SECONDS = 120
 SLOW_ANSWER_SECONDS: dict[str, float] = {
+    "write_stories": 600,
+    "judge_stories": 600,
     "write_first_reply": 20,
     "eval_judge_P1": 600,
     "eval_judge_P4": 600,

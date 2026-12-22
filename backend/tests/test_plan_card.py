@@ -115,7 +115,6 @@ IDEAS = [
 
 CARD: dict[str, Any] = {
     "opening": "I read the page and looked at its photos. Here are three ideas.",
-    "page_facts": "Hand-thrown stoneware, holds 12 oz.",
     "buy": "A considered buy for someone with a long commute.",
     "special": "A hand-thrown stoneware finish.",
     "buyers": "Coffee drinkers with long commutes.",

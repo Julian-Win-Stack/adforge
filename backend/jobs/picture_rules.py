@@ -154,8 +154,16 @@ STORY_BEFORE_IDEAS = (
     "screen briefly. On each shot, starts_from_photo names the real picture the shot starts "
     f"from, or none. {ONE_SHOOT_FACT}"
 )
-BEFORE_IDEAS = f"{STORY_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
-OLD_BEFORE_IDEAS_ALL = (ROUND_4_BEFORE_IDEAS_ALL, *_FIRST_BEFORE_IDEAS_ALL)
+# Round 1 of the story prototype (Dec 21 2026). Kept for saved chats.
+STORY_BEFORE_IDEAS_ALL = f"{STORY_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+# Round 2 (Julian, Dec 21 2026): the story step writes the stories without the pictures.
+STORY_STEP_POINTER = (
+    "Before the ideas. You do not write the stories. The story step writes them from text "
+    "alone, without the pictures, and a judge keeps the best three. Call it now with what the "
+    "pictures show of the product and one clue."
+)
+BEFORE_IDEAS = STORY_STEP_POINTER
+OLD_BEFORE_IDEAS_ALL = (STORY_BEFORE_IDEAS_ALL, ROUND_4_BEFORE_IDEAS_ALL, *_FIRST_BEFORE_IDEAS_ALL)
 
 REAL_PICTURE_FACTS = (
     "A real picture kept as the shot keeps its own background and light, and draw_around "

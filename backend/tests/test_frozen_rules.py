@@ -426,9 +426,8 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
     from agents.plan_card import IDEA_PHOTOS
     from jobs.picture_rules import (
         BEFORE_IDEAS,
-        PEOPLE_BEFORE_IDEAS,
         ROUND_4_BEFORE_IDEAS,
-        STORY_BEFORE_IDEAS,
+        STORY_STEP_POINTER,
     )
 
     assert ROUND_4_BEFORE_IDEAS == (
@@ -457,7 +456,7 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         "picture's own people and place, so plan each of those scenes as its picture's own "
         "moment."
     )
-    assert BEFORE_IDEAS == f"{STORY_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+    assert BEFORE_IDEAS == STORY_STEP_POINTER
 
 
 def test_paste_pose_check_matches_the_agreed_words() -> None:
