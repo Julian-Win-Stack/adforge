@@ -227,6 +227,47 @@ class PostAnswer(models.Model):
         return f"{self.user_id} ad {self.job_id}: {self.answer}"
 
 
+class SharedAnswer(models.Model):
+    """What one viewer of a shared video answered to "Is it good enough to post?" (ticket
+    #2015), asked on links made from a staff account's session. One per link and viewer; a
+    different pick later replaces the answer. Only staff read it."""
+
+    class Answer(models.TextChoices):
+        YES = "yes", "Yes, I'd post it"
+        PRODUCT_WRONG = "product_wrong", "Not yet, the product looks wrong"
+        NOT_MY_STYLE = "not_my_style", "Not yet, it's not my style"
+        NO_VIDEO_ADS = "no_video_ads", "I don't need video ads"
+
+    shared_video = models.ForeignKey(
+        "chat.SharedVideo", on_delete=models.CASCADE, related_name="answers"
+    )
+    viewer = models.CharField(
+        max_length=64, help_text="The random id the viewer's browser keeps (see Row.viewer)."
+    )
+    answer = models.CharField(max_length=20, choices=Answer.choices)
+    answered_at = models.DateTimeField(
+        default=timezone.now, help_text="When this answer was given, or changed to."
+    )
+    text = models.TextField(blank=True, help_text="What the viewer last sent under an answer.")
+    text_sent_at = models.DateTimeField(
+        null=True, blank=True, help_text="When they pressed Send under this answer."
+    )
+    mailed_answer = models.CharField(
+        max_length=20, blank=True, help_text="The answer staff were last emailed."
+    )
+    mailed_text = models.TextField(blank=True, help_text="The text staff were last emailed.")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shared_video", "viewer"], name="one_answer_per_shared_viewer"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.shared_video_id}: {self.answer}"
+
+
 class FixPointerEnd(models.Model):
     """The pointer at Mark a fix (ticket #1807) ended for one of a shop owner's first batch of
     ads: they pressed Mark a fix on it, or the pointer's X. The ad never shows it again, on any

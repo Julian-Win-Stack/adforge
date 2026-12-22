@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import { openSharedLink } from "./api";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  answerSharedVideo,
+  openSharedLink,
+  type OpenedLink,
+  type SharedAnswerPick,
+  type SharedQuestion,
+} from "./api";
 import { DownloadVideo } from "./DownloadVideo";
-import { startSharedRecording, viewerId } from "./pageSeen";
+import { WatchAgainIcon } from "./icons";
+import { playStartsOver, startSharedRecording, viewerId } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
+import { useResting, useSecondPress } from "./useResting";
 import { useSavedVideo } from "./useSavedVideo";
+import { WatchQuestion } from "./WatchQuestion";
 
 /** The code in a shared video's address, `/watch/<code>`, or null on any other page. */
 export function watchCode(): string | null {
@@ -20,10 +29,13 @@ export function watchCode(): string | null {
 
 /** The page a shared link opens (spec #1330), for anyone holding it: no account, no
  * sign-in, nothing else of the app. The video plays from the exact file the app keeps, and
- * Download saves that file. */
+ * Download saves that file. On a link staff made for a shop, the video steps back when it is
+ * paused or ends, and one question shows under it (ticket #2015). */
 export function WatchPage({ code }: { code: string }) {
   // undefined while asking, null when the link no longer works.
-  const [video, setVideo] = useState<string | null | undefined>(undefined);
+  const [link, setLink] = useState<OpenedLink | null | undefined>(undefined);
+  const [question, setQuestion] = useState<SharedQuestion | null>(null);
+  const [resting, setResting] = useState(false);
   const [failed, setFailed] = useState(false);
 
   // Plays and downloads of a shared link are recorded for the link's owner (spec #1766), with
@@ -35,7 +47,9 @@ export function WatchPage({ code }: { code: string }) {
     let stale = false;
     openSharedLink(code, viewerId())
       .then((found) => {
-        if (!stale) setVideo(found);
+        if (stale) return;
+        setLink(found);
+        setQuestion(found?.question ?? null);
       })
       .catch(() => {
         if (!stale) setFailed(true);
@@ -45,24 +59,38 @@ export function WatchPage({ code }: { code: string }) {
     };
   }, [code]);
 
+  const save = (answer: SharedAnswerPick, text?: string) =>
+    answerSharedVideo(code, viewerId(), answer, text).then(setQuestion);
+
   return (
     <main className="gate watch-page" data-area="Shared video page">
       {failed ? (
         <p className="watch-said" role="alert">
           Couldn't open the video. Reload the page to try again.
         </p>
-      ) : video === undefined ? (
+      ) : link === undefined ? (
         <p className="watch-said" role="status">
           Opening the video...
         </p>
-      ) : video === null ? (
+      ) : link === null ? (
         <p className="watch-said" role="alert">
           This link doesn't work anymore. Ask whoever sent it for a new one.
         </p>
       ) : (
         <>
-          <SharedVideo url={video} />
-          <DownloadVideo className="watch-download" url={video} fileName="video.mp4" early />
+          <SharedVideo
+            url={link.video}
+            asks={question !== null}
+            atOnce={link.question?.seen_before ?? false}
+            onResting={setResting}
+          />
+          <DownloadVideo className="watch-download" url={link.video} fileName="video.mp4" early />
+          {question && (
+            // Kept while the video plays again, so words not sent yet stay.
+            <div className="watch-question-place" hidden={!resting}>
+              <WatchQuestion question={question} save={save} />
+            </div>
+          )}
         </>
       )}
     </main>
@@ -70,14 +98,70 @@ export function WatchPage({ code }: { code: string }) {
 }
 
 /** The shared video: its first picture shows at once while it loads, and once pressed it plays
- * only when it can play through without stopping (spec #1413). */
-function SharedVideo({ url }: { url: string }) {
+ * only when it can play through without stopping (spec #1413). On a page that asks, once paused
+ * or over it shrinks with Watch again on it; a press on the picture carries on instead. */
+function SharedVideo({
+  url,
+  asks,
+  atOnce,
+  onResting,
+}: {
+  url: string;
+  asks: boolean;
+  /** Asked already before the first play: the viewer watched on an earlier visit. */
+  atOnce: boolean;
+  onResting: (resting: boolean) => void;
+}) {
   const player = useRef<HTMLVideoElement>(null);
   const src = useSavedVideo(player, url, { save: true });
   const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
+  const paused = useResting(player, src ?? "");
+  // Not while a start waits to load, or under a full-screen video.
+  const stopped = look.started ? paused : atOnce;
+  const resting = asks && stopped && !look.pending && !look.fullscreen;
+  const watched = resting && look.started;
+  useEffect(() => onResting(resting), [resting, onResting]);
+
+  // Watch again goes from under the keyboard, so its place moves to the video's controls.
+  const carriedOn = useRef(false);
+  useEffect(() => {
+    if (resting || !carriedOn.current) return;
+    carriedOn.current = false;
+    player.current?.focus({ preventScroll: true });
+  }, [resting]);
+
+  function carryOn(fromStart: boolean) {
+    const video = player.current;
+    if (!video) return;
+    if (fromStart) {
+      if (!video.ended) playStartsOver(video);
+      video.currentTime = 0;
+    }
+    carriedOn.current = true;
+    void video.play()?.catch(() => undefined);
+  }
+
+  // Not once it ended: then nobody pressed anything to stop it.
+  const [ended, setEnded] = useState(false);
+  useSecondPress(watched && !ended, () => carryOn(false));
+
+  // The controls go when the video shrinks; a viewer on the keyboard stays on the video.
+  const keyed = useRef(false);
+  useEffect(() => {
+    if (watched && keyed.current && document.activeElement === document.body)
+      player.current?.focus({ preventScroll: true });
+  }, [watched]);
+
+  function onKey(event: KeyboardEvent) {
+    keyed.current = true;
+    if (!watched || (event.key !== " " && event.key !== "Enter")) return;
+    event.preventDefault();
+    carryOn(false);
+  }
+
   return (
-    <div className="watch-player play-through-frame">
+    <div className="watch-player play-through-frame" data-resting={resting ? "true" : undefined}>
       <video
         ref={player}
         className={`watch-video ${picture.className}`}
@@ -85,12 +169,23 @@ function SharedVideo({ url }: { url: string }) {
         src={src}
         // The real address, for the page's records when it plays a saved copy (spec #1971).
         data-video={url}
-        controls={look.controls}
+        controls={look.controls && !resting}
+        tabIndex={watched ? 0 : undefined}
+        onKeyDown={onKey}
+        onPointerMove={() => (keyed.current = false)}
+        onPlay={() => setEnded(false)}
+        onEnded={() => setEnded(true)}
+        onClick={watched ? () => carryOn(false) : undefined}
         playsInline
         preload="auto"
         aria-label="Shared video"
       />
       <PlayThroughButton look={look} />
+      {watched && (
+        <button type="button" className="watch-again tap-area" onClick={() => carryOn(true)}>
+          <WatchAgainIcon size={16} /> Watch again
+        </button>
+      )}
     </div>
   );
 }

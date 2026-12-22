@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Card, CardPage, MoreAdsAsk
-from activity.models import FixPointerEnd, PostAnswer
+from activity.models import FixPointerEnd, PostAnswer, SharedAnswer
 from activity.models import Row as ActivityRow
 from agents.models import ReadProgress, ToolCall
 from chat import messages, session_copy
@@ -412,7 +412,8 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
                 grew = True
 
     # Waiting lines and drawing progress belong to live work in the original chat. Shared
-    # links stay with the original's videos: a copy shares nothing until its owner says so.
+    # links stay with the original's videos, with what viewers answered under them: a copy
+    # shares nothing until its owner says so.
     # An ask for more ads is the account's, and only names the chat it was asked from; so
     # are a Stripe card page, which names the chat it returns to, and its card. What a page
     # read has found so far only tells the original's ideas wait. A staff note stays with
@@ -425,6 +426,7 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
         ReadProgress,
         PictureProgress,
         SharedVideo,
+        SharedAnswer,
         MoreAdsAsk,
         CardPage,
         Card,

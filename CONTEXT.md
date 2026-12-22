@@ -27,6 +27,9 @@ One unbroken stretch of the app's page being on the person's screen (tab visible
 **Post question**:
 The one question a shop owner is asked under each of their first three finished ads, once they have watched it: would you post this ad? Only staff see the answer.
 
+**Shared question**:
+The one question a viewer is asked under a shared video from a staff account's session, once it is paused or over: is it good enough to post? Kept per viewer; only staff see the answer.
+
 **Invite**:
 A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
 

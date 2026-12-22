@@ -405,6 +405,14 @@ const onMedia = swallow((event: Event) => {
   if (event.type === "ended") plays.delete(video);
 });
 
+/** Watch again on a video not at its end: the play so far is over, and the next one is another. */
+export const playStartsOver = swallow((video: HTMLVideoElement) => {
+  const play = plays.get(video);
+  if (!play) return;
+  reportPlay(video, play, false);
+  plays.delete(video);
+});
+
 /** One of our videos failed to load (spec #1830): once per address per page load. An error
  * on a `<source>` is its video's. */
 const onVideoError = swallow((event: Event) => {

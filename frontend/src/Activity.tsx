@@ -751,6 +751,7 @@ function LinksTab() {
               <th>Plays</th>
               <th>Watched to</th>
               <th>Downloads</th>
+              <th>Answer</th>
               <th>Last opened</th>
             </tr>
           </thead>
@@ -790,12 +791,28 @@ function LinksTab() {
                       `${clock(video.furthest)}${video.length !== null ? ` of ${clock(video.length)}` : ""}`}
                   </td>
                   <td>{video.downloads}</td>
+                  <td className="activity-answer">
+                    {video.answers[0]?.answer}
+                    {video.answers.length > 1 && (
+                      <span className="activity-quiet"> +{video.answers.length - 1}</span>
+                    )}
+                  </td>
                   <td>{video.last_opened_at && <When at={video.last_opened_at} />}</td>
                 </tr>
                 {open === key && (
                   <tr className="activity-unfolded">
-                    <td colSpan={10}>
+                    <td colSpan={11}>
                       <p className="activity-quiet">Made by {video.made_by_email}</p>
+                      {video.answers.length > 0 && (
+                        <ul aria-label="Answers">
+                          {video.answers.map((one) => (
+                            <li key={one.id}>
+                              <When at={one.at} /> · {one.person ?? "Someone"} · answered “
+                              {one.answer}”{one.text && `: ${one.text}`}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                       {video.seen.length === 0 ? (
                         video.not_recorded_before ? (
                           `Not recorded before ${video.not_recorded_before}.`

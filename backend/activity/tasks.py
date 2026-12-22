@@ -4,7 +4,7 @@ from datetime import datetime
 
 from celery import shared_task
 
-from . import health, ready_mail, staff_mail, stuck_alerts, watch_mail
+from . import answer_mail, health, ready_mail, staff_mail, stuck_alerts, watch_mail
 
 
 @shared_task
@@ -31,8 +31,16 @@ def mail_staff_when_shops_get_stuck(*, now: datetime | None = None) -> None:
 @shared_task
 def mail_staff_when_shared_videos_are_watched(*, now: datetime | None = None) -> None:
     """Every minute (adforge/settings.py:CELERY_BEAT_SCHEDULE): staff's watch emails about
-    shared video links (spec #1971, activity/watch_mail.py)."""
+    shared video links (spec #1971, activity/watch_mail.py), and any email about an answer
+    under one that was lost (activity/answer_mail.py)."""
     watch_mail.send_due(now=now)
+    answer_mail.send_missed(now=now)
+
+
+@shared_task
+def mail_staff_shared_answer(answer_id: int) -> None:
+    """Queued by an answer under a shared video (ticket #2015): staff's email about it."""
+    answer_mail.send(answer_id)
 
 
 @shared_task
