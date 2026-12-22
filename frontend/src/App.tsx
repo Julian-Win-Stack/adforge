@@ -11,6 +11,7 @@ import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { TermsPage, termsInPath } from "./TermsPage";
 import { PayPage, payInPath } from "./PayPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
+import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
@@ -38,11 +39,13 @@ const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 480;
 const SIDEBAR_STEP = 16;
 
-/** A page opened from a link: an invite (`/invite/<token>`), a confirm link we emailed
+/** A page opened from a link: an invite (`/invite/<token>`), a shop's own link
+ * (`/start/<token>`, ticket #2016), a confirm link we emailed
  * (`/confirm/<token>`) or a reset link we emailed (`/reset/<uid>/<token>`); null on any
  * other page. */
 type LinkPage =
   | { kind: "invite"; token: string }
+  | { kind: "start"; token: string }
   | { kind: "confirm"; token: string }
   | { kind: "reset"; uid: string; token: string };
 
@@ -59,6 +62,8 @@ function linkPage(): LinkPage | null {
   const path = window.location.pathname;
   const invite = path.match(/^\/invite\/([^/]+)\/?$/);
   if (invite) return { kind: "invite", token: decoded(invite[1]) };
+  const start = path.match(/^\/start\/([^/]+)\/?$/);
+  if (start) return { kind: "start", token: decoded(start[1]) };
   const confirm = path.match(/^\/confirm\/([^/]+)\/?$/);
   if (confirm) return { kind: "confirm", token: decoded(confirm[1]) };
   const reset = path.match(/^\/reset\/([^/]+)\/([^/]+)\/?$/);
@@ -164,8 +169,9 @@ function AccountApp() {
     };
   }, []);
 
-  // The page records what a shop does (spec #1766), never what staff do.
-  const records = account?.records_activity === true && !account.is_staff;
+  // The page records what a shop does (spec #1766), never what staff do, and not on a link's
+  // page: its address holds the link's secret, and screen replay sends addresses.
+  const records = opened === null && account?.records_activity === true && !account.is_staff;
   useEffect(() => {
     showChat(openId);
   }, [openId]);
@@ -219,6 +225,17 @@ function AccountApp() {
   // Not before the server has answered who is signed in: that answer also sets the CSRF
   // cookie, and one arriving mid-way through these pages' first POST would spoil its token.
   if (account === undefined) return null;
+  if (opened?.kind === "start") {
+    return (
+      <StartPage
+        token={opened.token}
+        onSignedIn={(who, sessionId) => {
+          signedIn(who);
+          setOpenId(sessionId);
+        }}
+      />
+    );
+  }
   if (opened?.kind === "confirm") {
     return <ConfirmPage token={opened.token} onSignedIn={signedIn} />;
   }

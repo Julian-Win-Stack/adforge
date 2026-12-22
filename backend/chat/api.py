@@ -1571,6 +1571,20 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
     )
 
 
+class NotSent(Exception):
+    """A new chat's first message was refused; the message says why."""
+
+
+def start_session(owner: User, text: str) -> Session:
+    """A new session of `owner` whose first message is `text`, sent exactly as if they had
+    typed it. Call it in a transaction, which NotSent should undo."""
+    session = Session.objects.create(owner=owner)
+    sent = _send(session, SendSerializer(data={"text": text}), owner)
+    if sent.status_code != status.HTTP_201_CREATED:
+        raise NotSent(str(sent.data.get("detail", "")))
+    return session
+
+
 def _checked_passages(session: Session, selected: list[PassageInput]) -> list[Passage]:
     if not selected:
         return []

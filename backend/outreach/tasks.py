@@ -34,8 +34,8 @@ def check_mailboxes() -> None:
 
 @shared_task
 def take_in_instantly_email(email_id: str) -> None:
-    """Instantly told us about a reply (outreach/api.py:InstantlyReplies). If it can't be read
-    now, the next check finds it."""
+    """Instantly told us about a reply (outreach/connections.py:InstantlyReplies). If it can't
+    be read now, the next check finds it."""
     try:
         instantly.take_in_email(mailboxes.instantly_mailbox(), email_id)
     except instantly.InstantlyError as error:

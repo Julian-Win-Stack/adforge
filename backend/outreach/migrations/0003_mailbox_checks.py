@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("outreach", "0001_initial"),
+        ("outreach", "0002_shop_link_email_typed"),
     ]
 
     operations = [

@@ -111,6 +111,9 @@ REST_FRAMEWORK = {
         "shared-seen": "60/min",
         # Answers under a shared video (activity/api.py:SharedQuestion): each mails staff.
         "shared-answer": "20/min",
+        # A shop's own link (outreach/api.py), per IP address: opening it, looking at a pasted
+        # product page, and Make my ad.
+        "shop-link": "30/min",
     },
 }
 # Recording what shop owners do (spec #1766, activity/recording.py). Off ("0"), nothing new

@@ -28,6 +28,7 @@ from accounts.models import Invite, SignUpLink
 from adforge import monitoring
 from chat.models import Attachment, Session, SharedVideo
 from jobs.models import ProducedItem
+from outreach.models import ShopLink
 
 from . import devices, timeline
 from .models import Row, Visit
@@ -90,11 +91,13 @@ def record(
     user_agent: str = "",
     shared_video: SharedVideo | None = None,
     sign_up_link: SignUpLink | Invite | None = None,
+    shop_link: ShopLink | None = None,
     viewer: object = None,
 ) -> None:
     """One row the server records itself, now: a sign-in or sign-out of `user`, a shared
-    link opened, a sign-up or invite link opened. With `user_agent`, the row keeps the
-    device and browser; with `viewer`, a shared link's row keeps who opened it (spec #1971).
+    link opened, a sign-up or invite link or a shop's own link opened. With `user_agent`,
+    the row keeps the device and browser; with `viewer`, a shared link's row keeps who opened
+    it (spec #1971).
     A link's rows have no account; staff's own are left out."""
     if not settings.ACTIVITY_RECORDING:
         return
@@ -109,6 +112,7 @@ def record(
             session_id=shared_video.attachment.message.session_id if shared_video else None,
             sign_up_link=sign_up_link if isinstance(sign_up_link, SignUpLink) else None,
             invite=sign_up_link if isinstance(sign_up_link, Invite) else None,
+            shop_link=shop_link,
             viewer=viewer_id(viewer),
         )
         if user_agent:

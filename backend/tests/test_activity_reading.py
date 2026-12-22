@@ -473,7 +473,8 @@ def test_the_list_makes_no_query_per_person() -> None:
 
     assert len(listed["people"]) == 5
     assert len(five) == len(one)
-    assert len(one) <= 16
+    # Two of these read the shops' own links, with and without an account.
+    assert len(one) <= 18
 
 
 # --- One person's timeline ---------------------------------------------------------------

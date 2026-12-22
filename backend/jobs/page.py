@@ -77,6 +77,11 @@ class PageUnreadable(Exception):
     saying why, written for the user."""
 
 
+class PageRefused(PageUnreadable):
+    """The site turned our plain request away (401 or 403). The page may still be there for a
+    real browser, so Firecrawl may read it."""
+
+
 @dataclass(frozen=True)
 class Download:
     final_url: str  # Where redirects ended up; the same as the request's URL if none.
@@ -213,7 +218,8 @@ def _fetched[T](
                             retry_after=retry_after(response.headers),
                         )
                     if response.status_code >= 400:
-                        raise PageUnreadable(
+                        turned_away = response.status_code in (401, 403)
+                        raise (PageRefused if turned_away else PageUnreadable)(
                             f"{current} answered {status}, so trying again won't help."
                         )
                     return take(response, current)

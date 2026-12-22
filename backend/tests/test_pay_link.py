@@ -8,14 +8,18 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
 from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import ad_limit, founding_offer, pay_link, payments
 from accounts.models import Card, CardPage, Invite, OfferSettings, PendingSignUp, SignUpLink
+from outreach.models import ShopLink
 
 from .conftest import signed_in_client
 from .test_charge_the_cards import CHARGE
@@ -297,6 +301,29 @@ def test_a_waiting_card_joins_the_account_made_by_the_emailed_invite(
     # Its months start when the account is made, not when the card was saved.
     assert month.starts_at == card.joined_at
     assert founding_offer.ads_begun(user) == card.ads_a_month
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize("by", ["invite", "reset"])
+def test_a_card_for_an_email_only_typed_on_a_shops_link_waits_for_its_password(
+    stripe: FakeStripeWithPay, by: str
+) -> None:
+    user = User(username=NEW, email=NEW)
+    user.set_unusable_password()
+    user.save()
+    ShopLink.objects.create(shop_name="Shop", email=NEW, email_typed=True, account=user)
+
+    done = _done(_add_card_for(stripe, NEW)).json()
+    assert done["state"] == "set_password"
+    assert Card.objects.get().user is None
+
+    if by == "invite":  # The link we emailed with the card.
+        address = f"/api/auth/invites/{Invite.objects.get(email=NEW).token}/"
+    else:
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        address = f"/api/auth/password-reset/{uid}/{default_token_generator.make_token(user)}/"
+    assert APIClient().post(address, {"password": PASSWORD}).status_code == 200
+    assert Card.objects.get().user == user
 
 
 @pytest.mark.usefixtures("offer_on")

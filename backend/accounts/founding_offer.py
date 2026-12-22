@@ -450,8 +450,14 @@ def open_card_page(user: User, chat: Session | None, site: str) -> str:
 
 
 def account_with(email: str) -> User | None:
-    """The account named by `email` (accounts are named by their lower-cased email)."""
-    return User.objects.filter(username=email.strip().lower()).first() if email else None
+    """The account named by `email` (accounts are named by their lower-cased email). None for
+    one made by a shop's own link with a typed email, until the email's owner sets a password:
+    a card for that email waits for them (ADR 0055)."""
+    account = User.objects.filter(username=email.strip().lower()).first() if email else None
+    link = getattr(account, "shop_link", None)
+    if account is None or (link is not None and link.email_typed and not link.taken_over):
+        return None
+    return account
 
 
 def lock_email(email: str) -> None:
