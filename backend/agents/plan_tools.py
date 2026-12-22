@@ -103,8 +103,8 @@ class OneAgentReplannedScene(FreeScenePlan):
     words_on_screen: str = Field(
         default="",
         description='The words shown on screen during this scene, or "none". The words page '
-        "shows them over this scene. Words say what the picture cannot, such as who it is "
-        "for or what it means; when the action explains itself, it needs none. Blank on a "
+        "shows them over this scene. Decide each scene's line by the on-screen words "
+        "advice in this tool's description. Blank on a "
         f"kept scene keeps what it said. {plan_words.WORDS_NEED_ROOM}",
     )
     carries: str = Field(
