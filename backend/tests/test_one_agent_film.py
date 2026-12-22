@@ -166,6 +166,9 @@ def test_the_producer_sends_the_ad_look_to_the_picture_service_only(
     assert handoffs("make_music")[0]["prompt"] == brief
 
 
+WHOLE_SHOT = "The mug moves through the whole shot, so a cut can't fix it."
+
+
 @pytest.mark.real_ffmpeg
 def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
     producer: ScriptedProducer,
@@ -246,7 +249,7 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
                     "product_looks_wrong": False,
                 },
             ),
-            turn(calls=[film(2)]),
+            turn(calls=[film(2, cut_cant_fix=WHOLE_SHOT)]),
         )
     saved = ToolCall.objects.filter(tool=FilmScene.name).latest("pk")
     assert saved.started_at is None and "same_picture_reason" not in saved.arguments
@@ -264,6 +267,7 @@ def test_the_one_agent_films_product_scenes_in_parallel_and_shows_the_joined_ad(
             description="Live-action close-up of the mug on the table.",
             actions="The mug and camera stay still as light moves across the handle.",
             same_picture_reason="The frame is right. Keeping the mug still resolves the motion.",
+            cut_cant_fix=WHOLE_SHOT,
         ),
         "I'm filming the still version.",
     )

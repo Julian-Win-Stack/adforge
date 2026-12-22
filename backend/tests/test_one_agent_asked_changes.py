@@ -4,9 +4,9 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import asked_changes, one_agent_changes
-from agents.models import AskedChange, AskedChangeFiling, SystemNote
-from chat.models import Attachment, Message
+from agents import asked_changes, cut_or_refilm, one_agent_changes
+from agents.models import AskedChange, AskedChangeFiling, SystemNote, ToolCall
+from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed, Said
 from jobs import card_versions, plan_edits, stale
@@ -32,6 +32,10 @@ pytestmark = [
     pytest.mark.usefixtures("producer_starts_page_read"),
     pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True),
 ]
+
+
+# A new take for an owner's change to a filmed shot says why a cut can't fix it (#1995).
+MID_SHOT = "The flaw shows from second 0.5 to 2.5; a cut can't fix it because it is mid-shot."
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +87,7 @@ def test_changes_are_filed_before_filming_and_the_one_agent_makes_the_revision(
     request = "Show the mug closer in scene 2."
     producer.told(
         request,
-        film(2, owner_asked=True),
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT),
         file_change("I prefer a red mug."),
         file_change(request),
         draw(2, description="The mug fills the foreground."),
@@ -94,9 +98,26 @@ def test_changes_are_filed_before_filming_and_the_one_agent_makes_the_revision(
         "quote" in results_of("file_scene_change")[-2]
         and "exactly" in (results_of("file_scene_change")[-2])
     )
-    assert "Asked change #1" in results_of("file_scene_change")[-1]
+    filed = results_of("file_scene_change")[-1]
+    assert "Asked change #1" in filed
+    # The filmed shot is handed over so a flaw at its start or end can be cut (#1995).
+    assert previous is not None
+    assert f"Scene 2's current clip is {previous.seconds:g} seconds long." in filed
+    assert filed.endswith(cut_or_refilm.ADVICE.format(around=cut_or_refilm.AD_AROUND_SECONDS))
+    frames = ToolCall.objects.filter(tool="file_scene_change").latest("pk").pictures
+    assert frames and all(
+        frame["label"].startswith("Scene 2's current clip, Frame") for frame in frames
+    )
     producer.steps.run_held()
-    producer.told("Is it closer yet?", film(2, owner_asked=True), "The clip is underway.")
+    producer.told(
+        "Is it closer yet?",
+        film(2, owner_asked=True),
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT),
+        "The clip is underway.",
+    )
+    assert results_of("film")[-2].startswith(
+        "Refused: " + cut_or_refilm.REASON_BLANK.format(scene=2)
+    )
     producer.steps.run_held()
 
     filing = AskedChangeFiling.objects.get(coverage__change=AskedChange.objects.get())
@@ -115,6 +136,38 @@ def test_changes_are_filed_before_filming_and_the_one_agent_makes_the_revision(
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
     assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
     assert job.produced.filter(kind="finished_ad").count() == 2
+
+    # A filing that ends in a cut opens no run, and the next message still gets its run.
+    trim = "The end of scene 2 flickers."
+    producer.told(
+        trim,
+        file_change(trim, asked_change=1, instruction="Leave out the flicker at the end."),
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 1, "length": 2.2}]}),
+        ("assemble_ad", {}),
+        "I cut the flicker off the end of scene 2.",
+    )
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
+    cut = AskedChangeFiling.objects.get(owner_message__text=trim)
+    assert not cut.runs.exists()
+    again = "Now show the handle in scene 2."
+    producer.told(
+        again,
+        file_change(again, asked_change=1, instruction="Show the handle."),
+        film(
+            2,
+            owner_asked=True,
+            cut_cant_fix=MID_SHOT,
+            same_picture_reason="The frame is right; the camera turns to the handle.",
+        ),
+        "I'm filming the handle.",
+    )
+    assert results_of("film")[-1].startswith("Started filming scene 2")
+    [ask] = [
+        ask
+        for ask in asked_changes.summary(Session.objects.get())[0]["scenes"][0]["asks"]
+        if ask["message"] == trim
+    ]
+    assert not ask["tried"] and not ask["runs"]
 
 
 def test_whole_ad_notes_reach_the_producer_word_for_word_and_are_no_scene_note(
@@ -178,13 +231,13 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
     producer.told(
         request,
         file_change(request),
-        film(2, owner_asked=True, same_picture_reason=reason),
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT, same_picture_reason=reason),
         "I'm on it.",
     )
     fake_model.respond("make_clip", ClipFailed("The camera stopped before making a clip."))
     producer.woken(
         keep(2, **{"try": 0}),
-        film(2, owner_asked=True, same_picture_reason=reason),
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT, same_picture_reason=reason),
         "The camera stopped. I kept the earlier clip and started the shot again.",
     )
     failed = scene.steps.get(kind=SceneStep.Kind.FILM_SCENE, status=SceneStep.Status.FAILED)
@@ -219,7 +272,7 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
         producer.told(
             ask,
             *filings,
-            film(2, owner_asked=True, same_picture_reason=instruction),
+            film(2, owner_asked=True, cut_cant_fix=MID_SHOT, same_picture_reason=instruction),
             "I started a new angle.",
         )
         answers = results_of("file_scene_change")[-len(filings) :]
@@ -237,14 +290,21 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
 
     ask = "Please try one more angle so the mug fills the frame."
     filing = file_change(ask, asked_change=1)
-    producer.told(ask, filing, film(2, owner_asked=True), "I’ll wait for the shot already filming.")
+    producer.told(
+        ask,
+        filing,
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT),
+        "I’ll wait for the shot already filming.",
+    )
     queued = results_of("file_scene_change")[-1]
     assert "Filed" in queued
     assert "inspect" in queued and "only if it is still needed" in queued
     assert "in progress" in results_of("film")[-1]
     assert len(producer.steps.held) == 1
     producer.woken(
-        keep(2), film(2, owner_asked=True), "I kept the best take. I can offer a different shot."
+        keep(2),
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT),
+        "I kept the best take. I can offer a different shot.",
     )
     refused = results_of("film")[-1]
     assert "closed" in refused and "alternative" in refused
@@ -275,7 +335,7 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
     producer.told(
         repeated,
         file_change(repeated, asked_change=1),
-        film(2, owner_asked=True),
+        film(2, owner_asked=True, cut_cant_fix=MID_SHOT),
         "The close-up is closed. I can still offer a different shot.",
     )
     assert "closed" in results_of("film")[-1]
@@ -389,7 +449,10 @@ def test_the_owner_change_uses_one_run_from_frame_edits_to_film(
     producer.steps.run_held()
     scene = Job.objects.get().scenes.get(number=2)
     end = scene.produced.get(kind=ProducedItem.Kind.END_PICTURE)
-    producer.told("Film with those frames.", film(2, end_picture=end.pk, owner_asked=True))
+    producer.told(
+        "Film with those frames.",
+        film(2, end_picture=end.pk, owner_asked=True, cut_cant_fix=MID_SHOT),
+    )
     producer.steps.run_held()
 
     filing = AskedChangeFiling.objects.get()
