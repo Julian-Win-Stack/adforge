@@ -35,22 +35,29 @@ def first_of_several_tries() -> bool:
     return _first_of_several.get()
 
 
-def with_retries[T](attempt: Callable[[], T], *, delays: Sequence[float] | None = None) -> T:
+def with_retries[T](
+    attempt: Callable[[], T],
+    *,
+    delays: Sequence[float] | None = None,
+    longest_wait: float | None = None,
+) -> T:
     """Run `attempt`, trying again while it raises OutsideServiceDown, as a polite client
     does: after each of `delays` (default RETRY_DELAYS_SECONDS) in turn, each with up to
     RETRY_JITTER_SHARE of it added at random, so calls turned away together don't all come
     back at once; or after as long as the service said to wait, when that is longer, though
-    never longer than LONGEST_RETRY_WAIT_SECONDS. Any other error is not worth retrying and goes
-    straight up."""
+    never longer than `longest_wait` (default LONGEST_RETRY_WAIT_SECONDS). Any other error is
+    not worth retrying and goes straight up."""
     if delays is None:
         delays = settings.RETRY_DELAYS_SECONDS
+    if longest_wait is None:
+        longest_wait = settings.LONGEST_RETRY_WAIT_SECONDS
     for tried, delay in enumerate(delays):
         first = _first_of_several.set(tried == 0)
         try:
             return attempt()
         except OutsideServiceDown as down:
             if down.retry_after is not None:
-                _sleep(min(max(delay, down.retry_after), settings.LONGEST_RETRY_WAIT_SECONDS))
+                _sleep(min(max(delay, down.retry_after), longest_wait))
             else:
                 _sleep(delay * (1 + random.uniform(0, settings.RETRY_JITTER_SHARE)))
         finally:
