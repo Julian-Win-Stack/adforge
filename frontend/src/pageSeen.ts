@@ -58,7 +58,7 @@ const TYPED = new Set([
 type Recording = {
   address: string;
   /** The app's recording pings and sends visits; a shared page sends only plays, downloads,
-   * presses of the round play button and videos that failed to load. */
+   * presses of the round play button, videos that failed to load and its question seen. */
   app: boolean;
   /** A shared page's viewer id, sent with every call (spec #1971). */
   viewer?: string;
@@ -79,6 +79,8 @@ let replay: string | null = null;
 const offersSeen = new Set<string>();
 /** Chats whose out-of-ads stop box was already reported this page load. */
 const stopsSeen = new Set<string>();
+/** Shared pages whose question was already reported this page load. */
+const questionsSeen = new Set<string>();
 /** Our videos already reported as failing to load this page load. */
 const videosFailed = new Set<string>();
 
@@ -632,6 +634,17 @@ export function offerSeen(where: OfferPlace) {
   }
 }
 
+/** The question under a shared video was at least half on screen: once per page load. */
+export function questionSeen() {
+  try {
+    if (!recording || recording.app || questionsSeen.has(recording.address)) return;
+    questionsSeen.add(recording.address);
+    queue({ kind: "question_seen" });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
 /** The out-of-ads stop box came on screen (spec #1830): once per page load per chat. */
 export function outOfAdsSeen() {
   try {
@@ -652,6 +665,7 @@ export function forgetForTests() {
   replay = null;
   offersSeen.clear();
   stopsSeen.clear();
+  questionsSeen.clear();
   videosFailed.clear();
   viewerThisLoad = null;
 }

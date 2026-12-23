@@ -59,6 +59,7 @@ _FROM_A_SHARED_PAGE = {
     "click": Row.Kind.SHARED_DOWNLOAD,
     "pressed": Row.Kind.SHARED_PRESSED,
     "video_failed": Row.Kind.SHARED_FAILED,
+    "question_seen": Row.Kind.SHARED_ASKED,
 }
 # A viewer id is a plain id the watch page made (a UUID, or its fallback); anything else is
 # kept blank.
@@ -154,8 +155,9 @@ def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_age
 
 def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> None:
     """What a shared video's page reports to POST /api/shared/<token>/seen/: its plays,
-    downloads, presses of the round play button and videos that failed to load, stored on
-    the link with no account, with the viewer's id, device and browser (spec #1971)."""
+    downloads, presses of the round play button, videos that failed to load and its question
+    coming on screen, stored on the link with no account, with the viewer's id, device and
+    browser (spec #1971)."""
     if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
         return
     with _never_breaks("shared_seen"):
@@ -305,6 +307,8 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 # When the page last reported the play: watch emails wait until it stops.
                 "reported": now.isoformat(),
             }
+        case "question_seen":
+            kind = Row.Kind.SHARED_ASKED
         case "offer_seen":
             details["where"] = _text(raw.get("where"), WORD_LIMIT)
         case "chat_shown":

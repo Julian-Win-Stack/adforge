@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useRef, type ReactNode } from "react";
 import { CheckIcon } from "./icons";
 import { offerRow } from "./offerText";
 import { offerSeen, type OfferPlace } from "./pageSeen";
+import { useHalfOnScreen } from "./useHalfOnScreen";
 
 /** The founding offer as a shop sees it (spec #1544): the first line as its headline, each
  * other line as a ticked row (a bold lead over a quieter detail, split at "|"), the quiet
@@ -36,20 +37,9 @@ export function OfferBox({
   beforeButton?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = box.current;
-    if (!seenAs || !element || typeof IntersectionObserver === "undefined") return;
-    const watcher = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.5)) {
-          offerSeen(seenAs);
-        }
-      },
-      { threshold: 0.5 },
-    );
-    watcher.observe(element);
-    return () => watcher.disconnect();
-  }, [seenAs]);
+  useHalfOnScreen(box, seenAs !== undefined, () => {
+    if (seenAs) offerSeen(seenAs);
+  });
   const [headline, ...rest] = lines;
   const pieces = smallPrint.split("{terms}");
   return (

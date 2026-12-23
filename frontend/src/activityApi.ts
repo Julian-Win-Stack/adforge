@@ -101,6 +101,10 @@ export type SharedVideoActivity = {
   length: number | null;
   downloads: number;
   last_opened_at: string | null;
+  /** How many people surely saw the question under it; null when it asks none. */
+  saw_question: number | null;
+  /** Each viewer's steps, on a link that asks. */
+  people_steps: { person: string; steps: ActivityStep[] }[];
   /** For a link made before recording began: that time, in Pacific words. */
   not_recorded_before: string | null;
   /** What viewers answered under the video, newest first (ticket #2015). */

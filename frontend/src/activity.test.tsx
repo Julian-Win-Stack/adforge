@@ -167,6 +167,24 @@ const LINKS: ActivityLinks = {
       downloads: 1,
       last_opened_at: "2026-12-16T08:00:00Z",
       not_recorded_before: null,
+      saw_question: 1,
+      people_steps: [
+        {
+          person: "Person 1",
+          steps: [
+            ["opened", "Opened", "2026-12-16T08:00:00Z"],
+            ["watched", "Watched to the end", "2026-12-16T08:01:00Z"],
+            ["saw_question", "Saw the question", "2026-12-16T08:01:20Z"],
+            ["answered", "Answered", null],
+          ].map(([key, label, at]) => ({
+            key: key!,
+            label: label!,
+            at,
+            took_seconds: null,
+            known: true,
+          })),
+        },
+      ],
       answers: [
         {
           id: 7,
@@ -215,6 +233,8 @@ const LINKS: ActivityLinks = {
       downloads: 0,
       last_opened_at: null,
       not_recorded_before: "Dec 16, 6:05 PM PT",
+      saw_question: null,
+      people_steps: [],
       answers: [],
       seen: [],
     },
@@ -581,6 +601,15 @@ test("the Links tab lists sign-up links and shared videos, and a row unfolds its
   expect(videos.queryByText(/Chrome/)).toBeNull();
   await user.click(videos.getByRole("button", { name: "Double Knot Ring" }));
   expect(videos.getByText(/Person 1 · opened · phone · Chrome/)).toBeTruthy();
+  const steps = within(videos.getByRole("list", { name: "Steps of Person 1" }));
+  expect(steps.getAllByRole("listitem").map((one) => [one.textContent, one.dataset.state])).toEqual(
+    [
+      ["Opened", "reached"],
+      ["Watched to the end", "reached"],
+      ["Saw the question", "reached"],
+      ["Answered", "unreached"],
+    ],
+  );
   expect(videos.getByText("Not yet, the product looks wrong")).toBeTruthy();
   expect(
     videos.getByText(
@@ -597,6 +626,42 @@ test("the Links tab lists sign-up links and shared videos, and a row unfolds its
   const links = within(dialog.getByRole("table", { name: "Sign-up links" }));
   await user.click(links.getByRole("button", { name: "one-person link" }));
   expect(links.getByText(/phone · Safari/).textContent).toBe("Dec 15, 9:49:00 PM · phone · Safari");
+});
+
+test.each([
+  [1, true, "1"],
+  [0, false, "?"],
+  [1, false, "1 or more"],
+])("Saw question: %s seen, known %s, reads %s", async (saw, known, words) => {
+  const video = LINKS.shared_videos[0];
+  const step = { key: "saw_question", label: "Saw the question", at: null, took_seconds: null };
+  fakeBackend({ staff: true });
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/activity/links/"
+      ? Promise.resolve(
+          Response.json({
+            sign_up_links: [],
+            shared_videos: [
+              {
+                ...video,
+                saw_question: saw,
+                people_steps: [{ person: "Person 1", steps: [{ ...step, known }] }],
+              },
+            ],
+          }),
+        )
+      : answer(url, init),
+  );
+  const user = setup();
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  await user.click(await screen.findByRole("tab", { name: "Links" }));
+  const table = within(await screen.findByRole("table", { name: "Shared videos" }));
+  const at = table
+    .getAllByRole("columnheader")
+    .findIndex((one) => one.textContent === "Saw question");
+  expect(table.getAllByRole("cell")[at].textContent).toBe(words);
 });
 
 test("This was me greys a shared link's row as yours, and Undo brings it back", async () => {

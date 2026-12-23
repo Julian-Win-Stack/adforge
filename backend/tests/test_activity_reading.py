@@ -25,7 +25,7 @@ from accounts.models import (
     TermsVersion,
 )
 from activity import timeline
-from activity.models import Row, Visit
+from activity.models import Row, SharedAnswer, StaffViewer, Visit
 from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, MarkedFix, MarkedVideo, Message, Session, SharedVideo
@@ -1008,6 +1008,53 @@ def test_links_count_people_number_them_per_chat_and_word_what_happened() -> Non
         "Person 1 played the shared ad 1 to 0:22 of 0:22",
         "Person 2 pressed play on the shared ad 1, but it never started",
         "The shared ad 1 wouldn't load for someone",
+    ]
+
+
+def test_a_link_that_asks_says_how_far_each_viewer_got() -> None:
+    """Opened, watched to the end, saw the question, answered. Not known for a viewer from
+    before "saw" was recorded; an answer means it was seen; staff's own are left out."""
+    MigrationRecorder.Migration.objects.filter(app="activity", name="0010_shared_asked").update(
+        applied=at(40)
+    )
+    julian = staff()
+    ring = chat(julian, 2)
+    finished(ring, 20)
+    Attachment.objects.update(ad=1)
+    link = SharedVideo.objects.create(attachment=Attachment.objects.get(), made_by=julian)
+    StaffViewer.objects.create(viewer="julian")
+    to_the_end = {"furthest": 15.0, "length": 15.0, "ended": True}
+    for viewer, start in (("early", 30), ("saw", 50), ("skipped", 60), ("julian", 70)):
+        shared: dict[str, Any] = {"shared_video": link, "session": ring, "viewer": viewer}
+        row(None, Row.Kind.SHARED_OPENED, start, **shared)
+        if viewer != "skipped":
+            row(None, Row.Kind.SHARED_PLAY, start + 1, play=viewer, details=to_the_end, **shared)
+        if viewer in ("saw", "julian"):
+            row(None, Row.Kind.SHARED_ASKED, start + 2, **shared)
+        if viewer == "early":  # Back since: they may have seen it the first time.
+            row(None, Row.Kind.SHARED_OPENED, 55, **shared)
+
+    def reached() -> tuple[int, list[tuple[str, str]]]:
+        (video,) = timeline.links("https://a.test/")["shared_videos"]
+        return video["saw_question"], [
+            (one["person"], "".join("x" if s["at"] else "-?"[not s["known"]] for s in one["steps"]))
+            for one in video["people_steps"]
+        ]
+
+    assert reached() == (1, [("Person 1", "xx?-"), ("Person 2", "xxx-"), ("Person 3", "x---")])
+    SharedAnswer.objects.create(shared_video=link, viewer="early", answer="yes")
+    assert reached() == (2, [("Person 1", "xxxx"), ("Person 2", "xxx-"), ("Person 3", "x---")])
+
+    (video,) = timeline.links("https://a.test/")["shared_videos"]
+    assert "saw the question" in [one["what"] for one in video["seen"]]
+
+    # A shop's own link asks nothing.
+    Session.objects.update(owner=shop())
+    (video,) = timeline.links("https://a.test/")["shared_videos"]
+    assert (video["saw_question"], video["people_steps"]) == (None, [])
+    assert "Person 2 saw the question under the shared ad 1" in [
+        one["label"]
+        for one in timeline.person_timeline(User.objects.get(username="shop@example.com"))["rows"]
     ]
 
 
