@@ -169,6 +169,14 @@ class OutreachMessage(models.Model):
         blank=True,
         help_text="Instantly's own interest label (ai_interest_value): -1 is not interested.",
     )
+    answer_due_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        editable=False,
+        help_text="When the sorter found this clear yes. Blank once the automatic reply to it "
+        "went or was turned down (automatic_reply.py).",
+    )
     letter = models.CharField(
         max_length=1, blank=True, help_text="The letter the shop answered a follow-up with."
     )
@@ -326,7 +334,7 @@ class WritingRules(models.Model):
 
     def clean(self) -> None:
         """The automatic reply goes out word for word, so it must carry the shop's link."""
-        if self.kind == self.Kind.AUTOMATIC_REPLY and "[their link]" not in self.text:
+        if self.kind == self.Kind.AUTOMATIC_REPLY and "[their link]" not in self.text.lower():
             raise ValidationError({"text": "The link is missing: put [their link] in the text."})
 
 

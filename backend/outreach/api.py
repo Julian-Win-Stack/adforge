@@ -1,12 +1,17 @@
-"""The shop's own page behind its link (`/start/<token>`, ticket #2016): public, no sign-in.
-Reading it changes nothing; opening it signs the browser into the account the link made, once
-there is one."""
+"""The outreach's addresses (spec #2012): the shop's own page behind its link, and staff's
+pages.
+
+The shop's page (`/start/<token>`, ticket #2016) is public, no sign-in. Reading it changes
+nothing; opening it signs the browser into the account the link made, once there is one."""
 
 from typing import Any
 
 from django.contrib import auth
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -23,8 +28,14 @@ from chat.api import NotSent
 from chat.models import Session
 from jobs.product_page_finder import NotOpened, product_at
 
-from . import shop_links
-from .models import ShopLink
+from . import shop_links, sorting, writing
+from .models import (
+    OutreachMessage,
+    OutreachSettings,
+    OutreachThread,
+    ShopLink,
+    WritingRules,
+)
 
 CANNOT_OPEN = "We couldn't open that page. Check the link and try again."
 ALREADY_STARTED = "Your ad has already started. Reload the page to see it."
@@ -173,3 +184,72 @@ class StartFromShopLink(_ShopLinkView):
         except NotSent as refused:
             return _refused("not_sent", str(refused))
         return _signed_in(request, started.account, started.session)
+
+
+class Writing(APIView):
+    """GET and PUT /api/outreach/writing/: the four boxes of "How I write to shops" and the
+    automatic reply's switch. PUT {"boxes": {kind: text}} saves the boxes it names, all or
+    none, and is refused when the automatic reply would lose the shop's link."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(
+            {
+                "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
+                "automatic_reply_on": OutreachSettings.current().automatic_reply_on_since
+                is not None,
+            }
+        )
+
+    def put(self, request: Request) -> Response:
+        boxes = request.data.get("boxes") if isinstance(request.data, dict) else None
+        if not isinstance(boxes, dict) or not all(
+            kind in WritingRules.Kind.values and isinstance(text, str)
+            for kind, text in boxes.items()
+        ):
+            return Response({"detail": "Give the boxes and their words."}, status=400)
+        try:
+            with transaction.atomic():
+                for kind, text in boxes.items():
+                    rules = writing.writing_rules(WritingRules.Kind(kind))
+                    rules.text = text.replace("\r\n", "\n").strip()
+                    rules.clean()
+                    rules.save()
+        except ValidationError as refused:
+            return Response({"detail": " ".join(refused.messages)}, status=400)
+        return self.get(request)
+
+
+class AutomaticReply(APIView):
+    """POST /api/outreach/automatic-reply/ {"on": true|false}: its switch, for the whole app.
+    Replies that came before it was turned on are never answered by it."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        on = request.data.get("on") if isinstance(request.data, dict) else None
+        if not isinstance(on, bool):
+            return Response({"detail": "Give true or false."}, status=400)
+        row = OutreachSettings.current()
+        if on != (row.automatic_reply_on_since is not None):
+            row.automatic_reply_on_since = timezone.now() if on else None
+            row.save(update_fields=["automatic_reply_on_since"])
+        return Response({"on": on})
+
+
+class MessagePile(APIView):
+    """POST /api/outreach/messages/<id>/pile/ {"pile"}: staff put a shop's reply in another
+    pile (sorting.py:move). It sends nothing."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, message_id: int) -> Response:
+        message = get_object_or_404(
+            OutreachMessage, pk=message_id, sender=OutreachMessage.Sender.SHOP
+        )
+        pile = request.data.get("pile") if isinstance(request.data, dict) else None
+        if pile not in OutreachThread.Pile.values or pile == OutreachThread.Pile.NOT_SORTED:
+            return Response({"detail": "Give one of the four piles."}, status=400)
+        sorting.move(message, OutreachThread.Pile(pile))
+        return Response(status=status.HTTP_204_NO_CONTENT)

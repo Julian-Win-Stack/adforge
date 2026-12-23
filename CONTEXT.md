@@ -169,12 +169,16 @@ Where outreach emails go out from and come back to: Instantly as a whole, or one
 _Avoid_: Connection, inbox (one of the addresses Instantly sends from)
 
 **Pile**:
-What a shop's reply was sorted into: clear yes, no, machine reply, or anything else. Not sorted until then.
+What a shop's reply was sorted into: clear yes, no, machine reply, or anything else. Not sorted until then. A thread's pile is that of the shop's newest email that is no machine reply.
 _Avoid_: Category, label (Instantly's own interest label is a separate thing)
 
 **Shop's own link**:
 The one link made for a shop that replied (`/start/<token>`): it opens a page with the shop's product filled in, makes its account in one tap, and signs whoever holds it into that account from then on. It never expires; staff can switch it off.
 _Avoid_: Start link, invite, sign-up link
+
+**Automatic reply**:
+The one email AdForge sends to a shop by itself: Julian's own words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
+_Avoid_: Auto-responder, machine reply (what a shop's own system sends us)
 
 **Draft**:
 An email to a shop that waits on To send until Julian presses Send: video ready, answer to an unclear reply, or follow-up. The kind video owed has no text and reminds him to make the shop's video.

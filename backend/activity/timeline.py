@@ -37,7 +37,8 @@ from accounts.models import (
 from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
-from outreach.models import Mailbox, ShopLink
+from outreach import sorting
+from outreach.models import Mailbox, OutreachMessage, ShopLink
 
 from . import staff_looks
 from .models import PostAnswer, Row, SharedAnswer, Visit
@@ -144,6 +145,7 @@ class Person:
     ads_finished: int
     steps: list[Step]
     shop_link: ShopLink | None = None
+    reply: OutreachMessage | None = None
 
     @property
     def stopped_at(self) -> str | None:
@@ -165,7 +167,7 @@ class Person:
             "ads_finished": self.ads_finished,
             "steps": [step.as_json() for step in self.steps],
             "stopped_at": self.stopped_at,
-            "shop": _shop_json(self.shop_link) if self.shop_link else None,
+            "shop": _shop_json(self.shop_link, self.reply) if self.shop_link else None,
         }
 
 
@@ -174,8 +176,9 @@ def _stopped_at(steps: list[Step]) -> str | None:
     return reached[-1] if reached else None
 
 
-def _shop_json(link: ShopLink) -> dict[str, Any]:
-    """The shop a link was made for, and the email thread Julian wrote to it in."""
+def _shop_json(link: ShopLink, reply: OutreachMessage | None) -> dict[str, Any]:
+    """The shop a link was made for, the email thread Julian wrote to it in, and the pile of
+    its `reply` there."""
     thread = link.thread
     return {
         "name": link.shop_name,
@@ -189,6 +192,8 @@ def _shop_json(link: ShopLink) -> dict[str, Any]:
                     if thread.mailbox.kind == Mailbox.Kind.INSTANTLY
                     else f"Gmail, {thread.mailbox.address}"
                 ),
+                "reply": {"id": reply.pk, "pile": reply.pile} if reply else None,
+                "never_write": thread.never_write,
             }
             if thread
             else None
@@ -198,6 +203,15 @@ def _shop_json(link: ShopLink) -> dict[str, Any]:
 
 def _shop_links() -> QuerySet[ShopLink]:
     return ShopLink.objects.select_related("thread__mailbox")
+
+
+def _replies(links: Iterable[ShopLink]) -> dict[int, OutreachMessage]:
+    """The reply each link's row shows and can move, by the link's id."""
+    listed = list(links)
+    by_thread = sorting.shown_replies(
+        [link.thread for link in listed if link.thread], no_first=True
+    )
+    return {link.pk: by_thread[link.thread_id] for link in listed if link.thread_id in by_thread}
 
 
 def _saw_link(facts: _Facts, link: ShopLink) -> None:
@@ -210,7 +224,9 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
     """The shops with a link and no account yet, as `Person.as_json` gives a person: they have
     no account id, and were last seen when the link was first opened."""
     rows = []
-    for link in _shop_links().filter(account=None):
+    links = list(_shop_links().filter(account=None))
+    replies = _replies(links)
+    for link in links:
         facts = _Facts()
         _saw_link(facts, link)
         steps = _steps(facts.first, began, SHOP_LINK_STEPS)
@@ -229,7 +245,7 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
                 "ads_finished": 0,
                 "steps": [step.as_json() for step in steps],
                 "stopped_at": _stopped_at(steps),
-                "shop": _shop_json(link),
+                "shop": _shop_json(link, replies.get(link.pk)),
                 "link": link.pk,
             }
         )
@@ -335,6 +351,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
         )
     )
     links = {link.account_id: link for link in _shop_links().filter(account__in=ids)}
+    replies = _replies(links.values())
 
     began = recorded_from()
     found = []
@@ -368,6 +385,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
                 ads_finished=len(mine.finished_ads),
                 steps=_steps(mine.first, began, SHOP_LINK_STEPS if own_link else STEPS),
                 shop_link=own_link,
+                reply=replies.get(own_link.pk) if own_link else None,
             )
         )
     return found

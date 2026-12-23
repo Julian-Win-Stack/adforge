@@ -1,5 +1,6 @@
 // Staff's Activity page (spec #1766, "Read API"): who did what in the app, and when.
 import { ApiError, apiFetch } from "./api";
+import type { Pile } from "./outreachApi";
 
 /** One of the twelve main steps, in the order the server gives them. */
 export type ActivityStep = {
@@ -11,11 +12,18 @@ export type ActivityStep = {
   known: boolean;
 };
 
-/** The shop a link was made for, and the email thread Julian wrote to it in. */
+/** The shop a link was made for, and the email thread Julian wrote to it in, with the pile
+ * of its reply there. */
 export type ActivityShop = {
   name: string;
   switched_off: boolean;
-  thread: { url: string; wrote_to: string; from: string } | null;
+  thread: {
+    url: string;
+    wrote_to: string;
+    from: string;
+    reply: { id: number; pile: Pile } | null;
+    never_write: boolean;
+  } | null;
 };
 
 export type ActivityPerson = {

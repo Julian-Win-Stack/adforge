@@ -12,7 +12,7 @@ from django.utils import timezone
 from accounts import founding_offer
 from accounts.models import PendingSignUp
 from chat.models import Session
-from jobs.product_page_finder import FoundProduct, NotOpened
+from jobs.product_page_finder import FoundProduct, NotOpened, find_product_page
 
 from .models import OutreachThread, ShopLink
 
@@ -98,18 +98,41 @@ def set_product(token: str, product: FoundProduct) -> ShopLink:
     AlreadyStarted, and NotOpened for a page whose address is too long to keep."""
     if len(product.link) > LINK_LENGTH:
         raise NotOpened
-    # The database takes no NUL.
-    name, photo = (words.replace("\x00", "") for words in (product.name, product.photo))
     with transaction.atomic():
         link = opened(token, lock=True)
         if link.account is not None:
             raise AlreadyStarted
-        link.product_page = product.link
-        link.product_name = name[:NAME_LENGTH]
-        link.product_photo = photo if len(photo) <= LINK_LENGTH else ""
-        link.product_search = ShopLink.Search.FOUND
-        link.save(update_fields=["product_page", "product_name", "product_photo", "product_search"])
+        facts = _facts(product)
+        for name, value in facts.items():
+            setattr(link, name, value)
+        link.save(update_fields=list(facts))
     return link
+
+
+def _facts(product: FoundProduct) -> dict[str, str]:
+    # The database takes no NUL.
+    name, photo = (words.replace("\x00", "") for words in (product.name, product.photo))
+    return {
+        "product_page": product.link,
+        "product_name": name[:NAME_LENGTH],
+        "product_photo": photo if len(photo) <= LINK_LENGTH else "",
+        "product_search": ShopLink.Search.FOUND,
+    }
+
+
+def find_product(link: ShopLink) -> None:
+    """Search for the page of the product Julian's first email named, and save what it finds or
+    that it found nothing. A product the shop pasted meanwhile stays. Call it outside a
+    transaction."""
+    if link.thread is None or link.product_page:
+        return
+    found = find_product_page(
+        website=link.thread.website, shop_name=link.shop_name, product=link.thread.product_name
+    )
+    if found and len(found.link) > LINK_LENGTH:
+        found = None
+    facts = _facts(found) if found else {"product_search": ShopLink.Search.NOT_FOUND}
+    ShopLink.objects.filter(pk=link.pk, product_page="", account=None).update(**facts)
 
 
 @dataclass(frozen=True)

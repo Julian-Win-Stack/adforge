@@ -14,6 +14,7 @@ import {
   type SharedLinkRow,
 } from "./activityApi";
 import { CloseIcon } from "./icons";
+import { ReplyPile } from "./ReplyPile";
 
 /** Which Activity an address opens: `/activity`, or `/activity/<user id>` on that person. */
 export type ActivityLink = { person: number | null };
@@ -286,6 +287,8 @@ export function ActivityDialog({
   const [list, setList] = useState<ActivityList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(personId);
+  // Counts up to ask again at once, as after a reply was moved to another pile.
+  const [asked, setAsked] = useState(0);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -308,7 +311,7 @@ export function ActivityDialog({
       stale = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [asked]);
 
   function openChat(sessionId: string) {
     onClose();
@@ -362,7 +365,12 @@ export function ActivityDialog({
         )}
         {tab === "people" ? (
           <div className="activity-body" data-picked={picked !== null || undefined}>
-            <PeopleList list={list} picked={picked} onPick={setPicked} />
+            <PeopleList
+              list={list}
+              picked={picked}
+              onPick={setPicked}
+              onMoved={() => setAsked((times) => times + 1)}
+            />
             {picked !== null && (
               <PersonTimeline
                 key={picked}
@@ -385,10 +393,12 @@ function PeopleList({
   list,
   picked,
   onPick,
+  onMoved,
 }: {
   list: ActivityList | null;
   picked: number | null;
   onPick: (id: number) => void;
+  onMoved: () => void;
 }) {
   if (list === null) {
     return (
@@ -421,6 +431,7 @@ function PeopleList({
               person={person}
               picked={picked}
               onPick={onPick}
+              onMoved={onMoved}
             />
           ))}
         </ul>
@@ -446,10 +457,12 @@ function PersonRow({
   person,
   picked,
   onPick,
+  onMoved,
 }: {
   person: ActivityPerson;
   picked: number | null;
   onPick: (id: number) => void;
+  onMoved: () => void;
 }) {
   const { id, shop } = person;
   return (
@@ -470,6 +483,15 @@ function PersonRow({
         </button>
       )}
       {shop && <OpenThread shop={shop} />}
+      {shop?.thread?.reply && (
+        <ReplyPile
+          key={shop.thread.reply.id}
+          shop={shop.name}
+          reply={shop.thread.reply}
+          neverWrite={shop.thread.never_write}
+          onMoved={onMoved}
+        />
+      )}
     </li>
   );
 }
