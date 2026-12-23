@@ -212,10 +212,23 @@ function PersonFacts({ person }: { person: ActivityPerson }) {
 /** The main steps as small chips: a reached one filled with the time it took, an
  * unreached one grey, one that may have happened before recording began "?". */
 function StepsStrip({ person }: { person: ActivityPerson }) {
+  return <Steps steps={person.steps} stoppedAt={person.stopped_at} />;
+}
+
+function Steps({
+  steps,
+  stoppedAt = null,
+  of,
+}: {
+  steps: ActivityStep[];
+  stoppedAt?: string | null;
+  /** Whose steps they are, where the list alone doesn't say. */
+  of?: string;
+}) {
   return (
-    <ol className="activity-steps" aria-label="Steps">
-      {person.steps.map((step) => (
-        <StepChip key={step.key} step={step} stopped={step.key === person.stopped_at} />
+    <ol className="activity-steps" aria-label={of ? `Steps of ${of}` : "Steps"}>
+      {steps.map((step) => (
+        <StepChip key={step.key} step={step} stopped={step.key === stoppedAt} />
       ))}
     </ol>
   );
@@ -851,6 +864,7 @@ function LinksTab() {
               <th>Plays</th>
               <th>Watched to</th>
               <th>Downloads</th>
+              <th>Saw question</th>
               <th>Answer</th>
               <th>Last opened</th>
             </tr>
@@ -891,6 +905,7 @@ function LinksTab() {
                       `${clock(video.furthest)}${video.length !== null ? ` of ${clock(video.length)}` : ""}`}
                   </td>
                   <td>{video.downloads}</td>
+                  <td>{video.saw_question}</td>
                   <td className="activity-answer">
                     {video.answers[0]?.answer}
                     {video.answers.length > 1 && (
@@ -901,8 +916,14 @@ function LinksTab() {
                 </tr>
                 {open === key && (
                   <tr className="activity-unfolded">
-                    <td colSpan={11}>
+                    <td colSpan={12}>
                       <p className="activity-quiet">Made by {video.made_by_email}</p>
+                      {video.people_steps.map((one) => (
+                        <div key={one.person}>
+                          {one.person}
+                          <Steps steps={one.steps} of={one.person} />
+                        </div>
+                      ))}
                       {video.answers.length > 0 && (
                         <ul aria-label="Answers">
                           {video.answers.map((one) => (

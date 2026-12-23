@@ -167,6 +167,24 @@ const LINKS: ActivityLinks = {
       downloads: 1,
       last_opened_at: "2026-12-16T08:00:00Z",
       not_recorded_before: null,
+      saw_question: 1,
+      people_steps: [
+        {
+          person: "Person 1",
+          steps: [
+            ["opened", "Opened", "2026-12-16T08:00:00Z"],
+            ["watched", "Watched to the end", "2026-12-16T08:01:00Z"],
+            ["saw_question", "Saw the question", "2026-12-16T08:01:20Z"],
+            ["answered", "Answered", null],
+          ].map(([key, label, at]) => ({
+            key: key!,
+            label: label!,
+            at,
+            took_seconds: null,
+            known: true,
+          })),
+        },
+      ],
       answers: [
         {
           id: 7,
@@ -215,6 +233,8 @@ const LINKS: ActivityLinks = {
       downloads: 0,
       last_opened_at: null,
       not_recorded_before: "Dec 16, 6:05 PM PT",
+      saw_question: null,
+      people_steps: [],
       answers: [],
       seen: [],
     },
@@ -581,6 +601,15 @@ test("the Links tab lists sign-up links and shared videos, and a row unfolds its
   expect(videos.queryByText(/Chrome/)).toBeNull();
   await user.click(videos.getByRole("button", { name: "Double Knot Ring" }));
   expect(videos.getByText(/Person 1 · opened · phone · Chrome/)).toBeTruthy();
+  const steps = within(videos.getByRole("list", { name: "Steps of Person 1" }));
+  expect(steps.getAllByRole("listitem").map((one) => [one.textContent, one.dataset.state])).toEqual(
+    [
+      ["Opened", "reached"],
+      ["Watched to the end", "reached"],
+      ["Saw the question", "reached"],
+      ["Answered", "unreached"],
+    ],
+  );
   expect(videos.getByText("Not yet, the product looks wrong")).toBeTruthy();
   expect(
     videos.getByText(

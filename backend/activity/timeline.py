@@ -40,7 +40,7 @@ from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
 from outreach.models import Mailbox, OutreachMessage, OutreachThread, ShopLink
 
-from . import staff_looks
+from . import shared_question, staff_looks
 from .models import PostAnswer, Row, SharedAnswer, Visit
 
 # A visit with no call for this long is read as ended at its last call.
@@ -90,6 +90,7 @@ SHARED_KINDS = (
     Row.Kind.SHARED_DOWNLOAD,
     Row.Kind.SHARED_PRESSED,
     Row.Kind.SHARED_FAILED,
+    Row.Kind.SHARED_ASKED,
 )
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -101,10 +102,11 @@ def pacific(when: datetime) -> str:
     return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
 
 
-def recorded_from() -> datetime:
-    """When the activity app began recording: the time its first migration was applied."""
+def recorded_from(migration: str = "0001_initial") -> datetime:
+    """When the activity app began recording: the time its first migration was applied. With
+    `migration`, the one that a kind of row came with."""
     applied = (
-        MigrationRecorder.Migration.objects.filter(app="activity", name="0001_initial")
+        MigrationRecorder.Migration.objects.filter(app="activity", name=migration)
         .values_list("applied", flat=True)
         .first()
     )
@@ -1026,6 +1028,8 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             )
         case Row.Kind.SHARED_FAILED:
             return f"The shared {_shared_video(row)} wouldn't load for {person or 'someone'}", None
+        case Row.Kind.SHARED_ASKED:
+            return f"{who} saw the question under the shared {_shared_video(row)}", None
         case _:
             return row.kind.replace("_", " ").capitalize(), None
 
@@ -1112,7 +1116,7 @@ def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
 def shared_words(row: Row, *, to_the_end: bool = False) -> str:
     """What happened on a shared link, as the Links tab says it: "opened", "played to 0:22 of
     0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
-    it never started", "the video wouldn't load"."""
+    it never started", "the video wouldn't load", "saw the question"."""
     match row.kind:
         case Row.Kind.SHARED_OPENED:
             return "opened"
@@ -1125,6 +1129,8 @@ def shared_words(row: Row, *, to_the_end: bool = False) -> str:
             return "pressed play, but it never started"
         case Row.Kind.SHARED_FAILED:
             return "the video wouldn't load"
+        case Row.Kind.SHARED_ASKED:
+            return "saw the question"
         case _:
             return row.kind.replace("_", " ")
 
@@ -1227,8 +1233,18 @@ def links(base_url: str, *, now: datetime | None = None) -> dict[str, Any]:
     for answer in SharedAnswer.objects.exclude(viewer__in=viewers).order_by("-answered_at", "-pk"):
         answers[answer.shared_video_id].append(answer)
     began = recorded_from()
+    asked_from = recorded_from("0010_shared_asked")
     videos = [
-        _shared(shared, seen[shared.pk], answers[shared.pk], base_url, numbers, viewers, began)
+        _shared(
+            shared,
+            seen[shared.pk],
+            answers[shared.pk],
+            base_url,
+            numbers,
+            viewers,
+            began,
+            asked_from,
+        )
         for shared in SharedVideo.objects.filter(
             attachment__message__session__deleted_at__isnull=True
         ).select_related("attachment__message__session__owner", "made_by")
@@ -1265,6 +1281,55 @@ def _sign_up_link(
     }
 
 
+def _viewer_steps(
+    chat: uuid.UUID,
+    counted: list[Row],
+    answers: list[SharedAnswer],
+    numbers: dict[tuple[uuid.UUID | None, str], int],
+    asked_from: datetime,
+) -> list[tuple[dict[str, Any], bool]]:
+    """Each viewer of one link that asks its question, in their order, with the first time they
+    opened it, watched to the end, saw the question and answered, and whether they saw it.
+    An answer means they saw it. Before `asked_from` that was not recorded, so a viewer from
+    then with no answer reads as not known."""
+    answered = {one.viewer: one.answered_at for one in answers}
+    by_viewer: dict[str, list[Row]] = defaultdict(list)
+    for one in sorted(counted, key=lambda row: row.at):
+        if one.viewer:
+            by_viewer[one.viewer].append(one)
+    found = []
+    for viewer, rows in sorted(by_viewer.items(), key=lambda item: numbers[chat, item[0]]):
+
+        def first(kind: Row.Kind, *, ended: bool = False, rows: list[Row] = rows) -> Any:
+            fits = (one.at for one in rows if one.kind == kind)
+            if ended:
+                fits = (one.at for one in rows if one.kind == kind and one.details.get("ended"))
+            return next(fits, None)
+
+        answer = answered.get(viewer)
+        saw = first(Row.Kind.SHARED_ASKED) or answer
+        steps = [
+            Step("opened", "Opened", first(Row.Kind.SHARED_OPENED), None, True),
+            Step(
+                "watched", "Watched to the end", first(Row.Kind.SHARED_PLAY, ended=True), None, True
+            ),
+            Step(
+                "saw_question",
+                "Saw the question",
+                saw,
+                None,
+                saw is not None or rows[-1].at >= asked_from,
+            ),
+            Step("answered", "Answered", answer, None, True),
+        ]
+        person = {
+            "person": f"Person {numbers[chat, viewer]}",
+            "steps": [step.as_json() for step in steps],
+        }
+        found.append((person, saw is not None))
+    return found
+
+
 def _shared(
     link: SharedVideo,
     seen: list[Row],
@@ -1273,6 +1338,7 @@ def _shared(
     numbers: dict[tuple[uuid.UUID | None, str], int],
     viewers: set[str],
     began: datetime,
+    asked_from: datetime,
 ) -> dict[str, Any]:
     """One shared link with its counts, which leave out staff's own rows (This was me, staff
     viewer ids), and its rows newest first, staff's own among them marked `mine`."""
@@ -1282,6 +1348,11 @@ def _shared(
     plays = [one for one in counted if one.kind == Row.Kind.SHARED_PLAY]
     furthest = [float(one.details["furthest"]) for one in plays if one.details.get("furthest")]
     lengths = [float(one.details["length"]) for one in plays if one.details.get("length")]
+    steps = (
+        _viewer_steps(chat.pk, counted, answers, numbers, asked_from)
+        if shared_question.asks(link)
+        else None
+    )
     return {
         "session": {"id": str(chat.pk), "name": chat.name},
         "owner_email": _email(chat.owner) if chat.owner else "",
@@ -1297,6 +1368,9 @@ def _shared(
         "length": max(lengths, default=None),
         "downloads": sum(one.kind == Row.Kind.SHARED_DOWNLOAD for one in counted),
         "last_opened_at": opens[0].at if opens else None,
+        # Both only on a link that asks the question under its video.
+        "saw_question": None if steps is None else sum(saw for _, saw in steps),
+        "people_steps": [person for person, _ in steps or []],
         # Opens before recording began were never kept (spec #1971).
         "not_recorded_before": pacific(began) if link.made_at < began else None,
         # What viewers answered under the video (activity/shared_question.py), newest first.

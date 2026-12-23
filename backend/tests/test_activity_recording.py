@@ -507,6 +507,7 @@ def test_every_row_from_the_watch_page_keeps_viewer_device_and_browser() -> None
         {"kind": "click", "ago_ms": 0, "name": "Download", "download": "/shared/x.mp4"},
         {"kind": "pressed", "ago_ms": 0, "video": "/shared/x.mp4"},
         {"kind": "video_failed", "ago_ms": 0, "video": "/shared/x.mp4", "error": 4},
+        {"kind": "question_seen", "ago_ms": 0},
     ]
 
     APIClient(HTTP_USER_AGENT=IPHONE).post(
@@ -516,7 +517,13 @@ def test_every_row_from_the_watch_page_keeps_viewer_device_and_browser() -> None
     )
 
     kept = {row.kind: row for row in Row.objects.all()}
-    assert sorted(kept) == ["shared_download", "shared_failed", "shared_play", "shared_pressed"]
+    assert sorted(kept) == [
+        "shared_asked",
+        "shared_download",
+        "shared_failed",
+        "shared_play",
+        "shared_pressed",
+    ]
     for row in kept.values():
         assert (row.viewer, row.page, row.shared_video, row.user) == (VIEWER, PAGE, link, None)
         assert (row.details["device"], row.details["browser"]) == ("phone", "Safari")

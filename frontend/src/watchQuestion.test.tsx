@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SharedQuestion } from "./api";
+import { forgetForTests } from "./pageSeen";
 import { WatchPage } from "./WatchPage";
 
 // Ticket #2015: on a link staff made for a shop, the shared video's page asks one question once
@@ -15,9 +16,13 @@ const UNANSWERED: SharedQuestion = {
 };
 let posts: Record<string, unknown>[] = [];
 let refuse = false;
+/** The kinds of the rows the page reported. */
+let seen: string[] = [];
 
 beforeEach(() => {
   posts = [];
+  seen = [];
+  forgetForTests();
   refuse = false;
   window.localStorage.clear();
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -42,6 +47,12 @@ async function open(question?: SharedQuestion) {
       kept = { ...kept!, answer: said.answer as "yes", text_sent: "text" in said };
       return Response.json(kept);
     }
+    if (url === "/api/shared/code/seen/")
+      seen.push(
+        ...(JSON.parse(String(init?.body)) as { rows: { kind: string }[] }).rows.map(
+          (row) => row.kind,
+        ),
+      );
     return new Response(null, { status: 204 });
   });
   render(<WatchPage code="code" />);
@@ -118,6 +129,56 @@ test.each([
   page.end();
   expect(leave).toHaveBeenCalledTimes(closed);
   Reflect.deleteProperty(document, "fullscreenElement");
+});
+
+test("the question half on screen is reported once, not under an iPhone's full screen", async () => {
+  const watched = new Set<() => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      show: () => void;
+      constructor(tell: (entries: unknown[]) => void) {
+        this.show = () => tell([{ isIntersecting: true, intersectionRatio: 0.5 }]);
+      }
+      observe() {
+        watched.add(this.show);
+      }
+      disconnect() {
+        watched.delete(this.show);
+      }
+    },
+  );
+  const onScreen = () => act(() => watched.forEach((show) => show()));
+  const page = await open(UNANSWERED);
+  const reported = () => seen.filter((kind) => kind === "question_seen").length;
+  onScreen();
+  page.play();
+  page.fire("webkitbeginfullscreen");
+  page.pause();
+  page.wait();
+  onScreen();
+  page.wait(6000);
+  expect(reported()).toBe(0);
+
+  page.fire("webkitendfullscreen");
+  onScreen();
+  onScreen();
+  page.wait(6000);
+  await waitFor(() => expect(reported()).toBe(1));
+});
+
+test("an answer from an earlier visit is not a question seen", async () => {
+  const observed = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe = observed;
+      disconnect() {}
+    },
+  );
+  await open({ ...UNANSWERED, answer: "yes", seen_before: true });
+  expect(heading()).not.toBeNull();
+  expect(observed).not.toHaveBeenCalled();
 });
 
 test("a pause shows the question, and a press on the picture carries on from there", async () => {

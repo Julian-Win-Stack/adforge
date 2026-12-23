@@ -8,8 +8,9 @@ import {
 } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
 import { WatchAgainIcon } from "./icons";
-import { playStartsOver, startSharedRecording, viewerId } from "./pageSeen";
+import { playStartsOver, questionSeen, startSharedRecording, viewerId } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
+import { useHalfOnScreen } from "./useHalfOnScreen";
 import { usePlayThrough } from "./usePlayThrough";
 import { useResting, useSecondPress } from "./useResting";
 import { useSavedVideo } from "./useSavedVideo";
@@ -37,6 +38,10 @@ export function WatchPage({ code }: { code: string }) {
   const [question, setQuestion] = useState<SharedQuestion | null>(null);
   const [resting, setResting] = useState(false);
   const [failed, setFailed] = useState(false);
+  // The iPhone's own full-screen player is over the page.
+  const [covered, setCovered] = useState(false);
+  const place = useRef<HTMLDivElement>(null);
+  useHalfOnScreen(place, question?.answer === null && resting && !covered, questionSeen);
 
   // Plays and downloads of a shared link are recorded for the link's owner (spec #1766), with
   // this browser's viewer id (spec #1971).
@@ -83,11 +88,12 @@ export function WatchPage({ code }: { code: string }) {
             asks={question !== null}
             atOnce={link.question?.seen_before ?? false}
             onResting={setResting}
+            onCovered={setCovered}
           />
           <DownloadVideo className="watch-download" url={link.video} fileName="video.mp4" early />
           {question && (
             // Kept while the video plays again, so words not sent yet stay.
-            <div className="watch-question-place" hidden={!resting}>
+            <div ref={place} className="watch-question-place" hidden={!resting}>
               <WatchQuestion question={question} save={save} />
             </div>
           )}
@@ -117,14 +123,29 @@ function SharedVideo({
   asks,
   atOnce,
   onResting,
+  onCovered,
 }: {
   url: string;
   asks: boolean;
   /** Asked already before the first play: the viewer watched on an earlier visit. */
   atOnce: boolean;
   onResting: (resting: boolean) => void;
+  /** Whether the iPhone's own full-screen player is open. */
+  onCovered: (covered: boolean) => void;
 }) {
   const player = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = player.current;
+    if (!video) return;
+    const open = () => onCovered(true);
+    const close = () => onCovered(false);
+    video.addEventListener("webkitbeginfullscreen", open);
+    video.addEventListener("webkitendfullscreen", close);
+    return () => {
+      video.removeEventListener("webkitbeginfullscreen", open);
+      video.removeEventListener("webkitendfullscreen", close);
+    };
+  }, [onCovered]);
   const src = useSavedVideo(player, url, { save: true });
   const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
