@@ -409,7 +409,7 @@ def test_a_failed_enlarging_records_a_notice_and_hands_over_as_before(
 
     drawn(fake_model, say, steps, shots(1, 2))
 
-    def broken(*_args: Any) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("the file store broke")
 
     monkeypatch.setattr(product_redraw, "find", broken)
