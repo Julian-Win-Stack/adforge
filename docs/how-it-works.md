@@ -344,7 +344,7 @@ Each email from a shop is sorted once by a small model (`backend/outreach/sortin
 
 ### Drafts and the To send page
 
-Every other email waits on staff's To send (`/to-send`, `frontend/src/ToSend.tsx`, [ADR 0057](adr/0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md)). `backend/outreach/drafts.py:keep` makes the drafts what they should be now, every 30 seconds and after each change.
+Every other email waits on staff's To send (`/to-send`, `frontend/src/ToSend.tsx`, [ADR 0057](adr/0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md)). `backend/outreach/drafts.py:keep` makes the drafts what they should be now, every 30 seconds and after each change. The page lists the video emails that can be sent now first, then the questions which chat's ads go, then the rest.
 
 - **Which shop a chat is for** (`chats.py:Shops`). For chats staff made: the shop staff picked in the chat's top bar, else an Instantly or Gmail thread link in the chat's name or staff note, else the product page's site against the thread's website or the shop's email domain, never a site many shops share, such as Etsy (`shop_names.py`). None or several: the top bar asks.
 - **Video ready**: a chat with the status "Ready to send" (`chat/notes.py`, known by that name, so renaming the status turns this off) and a finished ad Julian has not emailed the shop yet. The draft has the newest video of each ad that is not dropped. Two or more such chats of one shop: no draft, a "Pick the ads" row. An older chat waits while the shop's newest is not ready. The top bar says why a chat has no draft.
