@@ -14,6 +14,7 @@ from .models import (
     OutreachSettings,
     OutreachThread,
     ShopLink,
+    ShopNote,
     WritingRules,
 )
 
@@ -122,6 +123,17 @@ class DraftAdmin(admin.ModelAdmin[Draft]):
     raw_id_fields = ["thread", "sessions", "last_message"]
 
 
+@admin.register(ShopNote)
+class ShopNoteAdmin(admin.ModelAdmin[ShopNote]):
+    """What Julian told AdForge about a shop, looked at here. Typed on To send and on the Shops
+    page."""
+
+    list_display = ["thread", "text", "at"]
+    list_select_related = ["thread"]
+    search_fields = ["thread__shop_name", "thread__shop_email", "text"]
+    raw_id_fields = ["thread", "by"]
+
+
 @admin.register(AutomaticAd)
 class AutomaticAdAdmin(admin.ModelAdmin[AutomaticAd]):
     list_display = ["shop_email", "started_at", "finished_at", "needs", "taken_over_at"]
@@ -131,11 +143,11 @@ class AutomaticAdAdmin(admin.ModelAdmin[AutomaticAd]):
 
 @admin.register(WritingRules)
 class WritingRulesAdmin(admin.ModelAdmin[WritingRules]):
-    """The four boxes of "How I write to shops": always these four, so none is added or
-    deleted."""
+    """The boxes of "How I write to shops", looked at here: always the same ones. Changed on that
+    page, which has the waiting drafts written again."""
 
-    list_display = ["kind", "saved_at"]
-    readonly_fields = ["kind", "saved_at"]
+    list_display = ["kind", "changed_at"]
+    readonly_fields = ["kind", "text", "changed_at", "saved_at"]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

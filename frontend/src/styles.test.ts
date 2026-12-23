@@ -131,6 +131,7 @@ const brandMarks = new Set([
   ".shop-words-chip", // what AdForge fills in, in the words of the automatic reply
   ".to-send-link", // a link in a draft, on staff's To send
   ".to-send-problem", // the left edge of what keeps a draft from going out
+  ".to-send-note", // the left edge of what staff told AdForge about a shop
   ".hero-accent",
   ".plan-card-summary-check", // the tick on a folded Ideas card
   '.scene-bar-part[aria-pressed="true"]', // the open scene

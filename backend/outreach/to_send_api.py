@@ -2,6 +2,7 @@
 Every address is staff's only."""
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -20,15 +21,17 @@ from adforge import file_store
 from chat.models import Session
 from jobs.models import ProducedItem
 
-from . import chats, connections, drafts, silence, sorting, tasks
+from . import chats, connections, drafts, notes, silence, sorting, tasks
 from .models import (
     AutomaticAd,
     Draft,
     Mailbox,
     OutreachMessage,
+    OutreachSettings,
     OutreachThread,
     ShopChat,
     ShopLink,
+    WritingRules,
 )
 from .newest_words import newest_words
 
@@ -96,6 +99,8 @@ def _draft_rows() -> list[dict[str, Any]]:
         [draft.thread for draft in waiting if draft.kind in Draft.WORDLESS]
     )
     changing = drafts.being_changed(waiting)
+    changed = dict(WritingRules.objects.values_list("kind", "changed_at"))
+    hours = OutreachSettings.current().late_after_hours
     rows = []
     for draft in waiting:
         found = []
@@ -109,6 +114,7 @@ def _draft_rows() -> list[dict[str, Any]]:
             )
         if draft.kind in Draft.WORDLESS and (begun := _begun(draft)):
             found.append(_chat(begun, []))
+        since = None if draft.kind in Draft.WORDLESS else silence.waits_since(draft)
         rows.append(
             {
                 **_shop(draft.thread),
@@ -119,6 +125,9 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "text": draft.text,
                 "writing": draft.write_due_since is not None,
                 "edited": draft.edited_at is not None,
+                "waited": silence.waited_words(since) if since else None,
+                "old_words": _old_words(draft, changed.get(draft.kind), since, hours),
+                "notes": _notes(draft),
                 "problem": draft.problem,
                 "being_changed": drafts.BEING_CHANGED if draft.pk in changing else "",
                 "sending": draft.send_began_at is not None and not draft.send_problem,
@@ -130,6 +139,33 @@ def _draft_rows() -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def _old_words(
+    draft: Draft, rules_changed: datetime | None, since: datetime | None, hours: int
+) -> list[str]:
+    """What changed since Julian put this draft in his own words, a line each. He can send it
+    all the same."""
+    if not draft.edited_at:
+        return []
+    said = []
+    if rules_changed and draft.written_at and draft.written_at < rules_changed:
+        said.append("Written before you changed your rules.")
+    if not draft.written_late and silence.is_too_long(since, hours):
+        said.append(silence.crossed_words(hours))
+    return said
+
+
+def _notes(draft: Draft) -> list[dict[str, Any]]:
+    """What Julian told AdForge about the shop, oldest first. `older`: for an earlier email."""
+    if draft.kind in Draft.WORDLESS:
+        return []
+    found = notes.of_draft(draft)
+    older = {one.pk for one in found.older}
+    return [
+        {"id": one.pk, "text": one.text, "at": one.at, "older": one.pk in older}
+        for one in sorted([*found.older, *found.for_this_email], key=lambda one: (one.at, one.pk))
+    ]
 
 
 def _known(draft: Draft) -> dict[str, str] | None:
@@ -254,7 +290,7 @@ class DraftText(_StaffView):
 def _text(request: Request, name: str = "text") -> str:
     text = request.data.get(name) if isinstance(request.data, dict) else None
     if not isinstance(text, str):
-        raise serializers.ValidationError({"detail": "Give the email's text."})
+        raise serializers.ValidationError({"detail": "Give the text."})
     return text
 
 
@@ -279,11 +315,33 @@ class DraftButton(_StaffView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class WriteAllAgain(_StaffView):
-    """POST /api/outreach/drafts/write-again/: every waiting draft, with the rules as saved."""
+class DraftNotes(_StaffView):
+    """POST /api/outreach/drafts/<id>/notes/ {"text"}: Julian tells AdForge something about this
+    draft's shop, and the draft is changed by it."""
 
-    def post(self, request: Request) -> Response:
-        drafts.write_all_again()
+    def post(self, request: Request, draft_id: int) -> Response:
+        drafts.add_note(draft_id, _text(request), signed_in(request))
+        tasks.keep_drafts.delay()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DraftNote(_StaffView):
+    """DELETE /api/outreach/drafts/<id>/notes/<note>/: the note goes, and the draft is written
+    again without it."""
+
+    def delete(self, request: Request, draft_id: int, note_id: int) -> Response:
+        drafts.remove_note(draft_id, note_id)
+        tasks.keep_drafts.delay()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AskForEmail(_StaffView):
+    """POST /api/outreach/threads/<id>/ask/ {"text"}: what an email to this shop should do, from
+    its panel on the Shops page. Its draft waits on To send."""
+
+    def post(self, request: Request, thread_id: int) -> Response:
+        get_object_or_404(OutreachThread, pk=thread_id)
+        drafts.ask_for(thread_id, _text(request), signed_in(request))
         tasks.keep_drafts.delay()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -435,7 +493,7 @@ def _stands(chat: chats.Chat, match: chats.Match, thread: OutreachThread | None)
         thread=thread, kind=Draft.Kind.VIDEO_READY, state=Draft.State.WAITING
     )
     if waiting.filter(sessions=chat.session).exists():
-        return {"state": "waiting", "why": "Its email waits on To send."}
+        return {"state": "waiting", "why": drafts.EMAIL_WAITS}
     found = chats.of_thread(thread, chats.Shops())
     counting = [one for one in found if one.counts]
     if len(counting) > 1:

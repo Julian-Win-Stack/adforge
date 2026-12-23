@@ -56,9 +56,10 @@ so you can follow how the design changed.
 | [0054](0054-find-a-shops-product-page-by-web-search.md) | Dec 22 | A shop's product page is found by AI web search, checked by code, with the shop's own list as backup | |
 | [0055](0055-a-shops-own-link-opens-its-account-without-a-password.md) | Dec 22 | A shop's own link signs any browser into the one account it made, with no password, and into no other | |
 | [0056](0056-one-automatic-email-only-and-code-decides-if-it-goes.md) | Dec 22 | The reply to a clear yes is the only email sent to a shop without Julian, and code, not the model, decides if it goes | |
-| [0057](0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md) | Dec 22 | Every other email waits as a draft for Julian; a model writes the words, code puts in the links, and Julian picks between chats | |
+| [0057](0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md) | Dec 22 | Every other email waits as a draft for Julian; a model writes the words, code puts in the links, and Julian picks between chats | [0060](0060-julian-steers-a-draft-with-a-note-per-shop.md), in part |
 | [0058](0058-one-ad-by-itself-for-a-shop-that-wants-its-video.md) | Dec 22 | A shop that wants its video and starts no ad in 10 minutes gets one made by itself, once ever; it waits on To send | |
 | [0059](0059-two-products-shown-together-are-one-product-with-two-pieces.md) | Dec 22 | A second product page joins the chat's one product as a second piece, so both get every photo, look and check the product gets | |
+| [0060](0060-julian-steers-a-draft-with-a-note-per-shop.md) | Dec 23 | Julian tells AdForge what to change in one shop's email; notes beat rules, rules beat his sent emails, and a saved rule reaches the waiting drafts | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

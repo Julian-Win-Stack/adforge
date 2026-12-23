@@ -29,7 +29,7 @@ from chat.api import NotSent
 from chat.models import Session
 from jobs.product_page_finder import NotOpened, product_at
 
-from . import drafts, shop_links, sorting, writing
+from . import drafts, shop_links, sorting, tasks, writing
 from .models import (
     OutreachMessage,
     OutreachSettings,
@@ -207,26 +207,20 @@ class StartFromShopLink(_ShopLinkView):
 
 
 class Writing(APIView):
-    """GET and PUT /api/outreach/writing/: the four boxes of "How I write to shops" and the
-    two switches. PUT {"boxes": {kind: text}} saves the boxes it names, all or
-    none, and is refused when the automatic reply would lose the shop's link."""
+    """GET and PUT /api/outreach/writing/: the boxes of "How I write to shops", the two switches
+    and the hours after which an email says sorry. PUT {"boxes": {kind: text},
+    "late_after_hours"} saves what it names, all or none, and is refused when the automatic
+    reply would lose the shop's link. It has the waiting drafts of each changed box written
+    again and answers how many, and how many Julian had edited and so were left."""
 
     permission_classes = [permissions.IsAdminUser]
 
     def get(self, request: Request) -> Response:
-        return Response(
-            {
-                "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
-                "automatic_reply_on": OutreachSettings.current().automatic_reply_on_since
-                is not None,
-                "ad_by_itself_on": OutreachSettings.current().automatic_ads_on_since is not None,
-                "drafts_waiting": drafts.written().count(),
-                "drafts_edited": drafts.written().filter(edited_at__isnull=False).count(),
-            }
-        )
+        return Response(_writing())
 
     def put(self, request: Request) -> Response:
-        boxes = request.data.get("boxes") if isinstance(request.data, dict) else None
+        given = request.data if isinstance(request.data, dict) else {}
+        boxes = given.get("boxes", {})
         if not isinstance(boxes, dict) or not all(
             kind in WritingRules.Kind.values and isinstance(text, str)
             for kind, text in boxes.items()
@@ -234,14 +228,37 @@ class Writing(APIView):
             return Response({"detail": "Give the boxes and their words."}, status=400)
         try:
             with transaction.atomic():
-                for kind, text in boxes.items():
-                    rules = writing.writing_rules(WritingRules.Kind(kind))
-                    rules.text = text.replace("\r\n", "\n").strip()
-                    rules.clean()
-                    rules.save()
+                if "late_after_hours" in given:
+                    _save_hours(given["late_after_hours"])
+                changed = [
+                    kind
+                    for kind, text in boxes.items()
+                    if writing.save_box(WritingRules.Kind(kind), text)
+                ]
+                again, left = drafts.write_kinds_again(changed)
         except ValidationError as refused:
             return Response({"detail": " ".join(refused.messages)}, status=400)
-        return self.get(request)
+        tasks.keep_drafts.delay()
+        return Response({**_writing(), "written_again": again, "left_edited": left})
+
+
+def _writing() -> dict[str, Any]:
+    row = OutreachSettings.current()
+    return {
+        "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
+        "automatic_reply_on": row.automatic_reply_on_since is not None,
+        "ad_by_itself_on": row.automatic_ads_on_since is not None,
+        "late_after_hours": row.late_after_hours,
+    }
+
+
+def _save_hours(hours: Any) -> None:
+    row = OutreachSettings.current()
+    whole = isinstance(hours, int) and not isinstance(hours, bool)
+    if not whole or not 1 <= hours <= 720:
+        raise ValidationError("Give the hours as a whole number from 1 to 720.")
+    row.late_after_hours = hours
+    row.save(update_fields=["late_after_hours"])
 
 
 class AutomaticReply(APIView):

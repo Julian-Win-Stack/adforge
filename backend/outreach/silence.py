@@ -17,13 +17,18 @@ from activity.models import Row, SharedAnswer
 from chat.models import SharedVideo
 
 from . import chats, letters
-from .models import AutomaticAd, Draft, OutreachMessage, OutreachThread, ShopLink
+from .models import (
+    AutomaticAd,
+    Draft,
+    OutreachMessage,
+    OutreachSettings,
+    OutreachThread,
+    ShopLink,
+)
 from .newest_words import newest_words
 
 FOLLOWS_UP_AFTER = timedelta(days=3)
 OWED_AFTER = timedelta(days=2)
-# An email the shop waited longer for says sorry.
-LATE_AFTER = timedelta(days=3)
 # A mailbox nobody could look into for this long may hold an answer we don't know of.
 _LOOKED_WITHIN = timedelta(hours=1)
 
@@ -175,6 +180,13 @@ def day(when: datetime) -> str:
     return f"{local:%b} {local.day}"
 
 
+def moment(when: datetime, *, year: bool = False) -> str:
+    """ "Dec 19, 6:05 PM" or "Dec 19, 2026, 6:05 PM", in Julian's own time."""
+    local = when.astimezone(timeline.PACIFIC)
+    date = f"{day(when)}, {local.year}" if year else day(when)
+    return f"{date}, {local:%-I:%M %p}"
+
+
 def watched_words(video: OutreachMessage) -> str:
     """ "Watched the video Dec 19, to the end." """
     seen = watched(video)
@@ -232,12 +244,14 @@ def waits_since(draft: Draft) -> datetime | None:
     also its first clear yes after the last video he sent, as an email without the video (the
     automatic reply, a short note) is not what it waits for. An email Julian skipped, or that is
     only a letter, waits for nothing, nor does a yes once the shop made an ad itself. None when it
-    waits for nothing: a follow-up comes after the shop's own silence."""
+    waits for nothing: a follow-up comes after the shop's own silence. An email he asked for and
+    then skipped says nothing of the shop's own."""
     if draft.kind == Kind.FOLLOW_UP:
         return None
     of_shop = same_shop(draft.thread) if draft.kind == Kind.VIDEO_READY else [draft.thread]
     skipped = Draft.objects.filter(thread__in=of_shop, state=State.SKIPPED)
-    answers_done = dict(skipped.values_list("thread").annotate(Max("last_message__at")))
+    answers = skipped.exclude(kind=Kind.ASKED_FOR)
+    answers_done = dict(answers.values_list("thread").annotate(Max("last_message__at")))
     no_video = skipped.filter(kind__in=_NO_VIDEO)
     videos_done = no_video.aggregate(at=Max("last_message__at"))["at"]
     own_ad = ShopLink.objects.filter(thread__in=of_shop).aggregate(at=Max("started_at"))["at"]
@@ -262,8 +276,35 @@ def _by(at: datetime, *moments: datetime | None) -> bool:
 
 
 def is_late(draft: Draft) -> bool:
-    since = waits_since(draft)
-    return since is not None and since < timezone.now() - LATE_AFTER
+    return is_too_long(waits_since(draft), OutreachSettings.current().late_after_hours)
+
+
+def is_too_long(since: datetime | None, hours: int) -> bool:
+    """Whether a shop that waits since then has waited more than Julian's number of hours."""
+    return since is not None and since < timezone.now() - timedelta(hours=hours)
+
+
+def waited_words(since: datetime) -> str:
+    """ "31 hours", and from 48 hours on "2 days 3 hours"."""
+    hours = (timezone.now() - since) // timedelta(hours=1)
+    if hours < 1:
+        return "less than an hour"
+    if hours < 48:
+        return _many(hours, "hour")
+    days, left = divmod(hours, 24)
+    return _many(days, "day") + (f" {_many(left, 'hour')}" if left else "")
+
+
+def _many(count: int, what: str) -> str:
+    return f"{count} {what}" if count == 1 else f"{count} {what}s"
+
+
+def crossed_words(hours: int) -> str:
+    """Under a draft Julian changed before the shop had waited too long."""
+    return (
+        f"This shop has now waited more than {_many(hours, 'hour')}. "
+        "Your words are from before that."
+    )
 
 
 LATE = "Julian is late."
@@ -271,15 +312,14 @@ NOT_LATE = "Julian is not late."
 
 
 def wait_facts(draft: Draft) -> list[str]:
-    """What the writer is told of today and of the wait. Code says if it is late: a model
-    counts days badly."""
-    said = [f"Today is {day(timezone.now())}, {timezone.now().astimezone(timeline.PACIFIC):%Y}."]
+    """What the writer is told of now and of the wait. Code says if it is late: a model counts
+    time badly."""
+    now = timezone.now()
+    said = [f"It is {moment(now, year=True)}, Pacific time, as every time given here."]
     since = waits_since(draft)
     if since is not None:
-        days = (timezone.now() - since).days
-        waited = "less than a day" if not days else "1 day" if days == 1 else f"{days} days"
         said.append(
-            f"The shop has waited {waited} for this email, since {day(since)}. "
+            f"The shop has waited {waited_words(since)} for this email, since {moment(since)}. "
             + (LATE if is_late(draft) else NOT_LATE)
         )
     return said

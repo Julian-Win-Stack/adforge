@@ -12,8 +12,10 @@ import { fullTime } from "./activityParts";
 import { CloseIcon, PlayIcon } from "./icons";
 import { usePreloadWhenNear } from "./nearScreen";
 import {
+  addNote,
   listToSend,
   pickChats,
+  removeNote,
   saveDraft,
   sendDraft,
   skipDraft,
@@ -26,8 +28,10 @@ import {
   type OwedRow,
   type PickRow,
   type ShopChat,
+  type ShopNote,
   type ToSendRow,
 } from "./outreachApi";
+import { NoteBox } from "./NoteBox";
 import { ReplyPile } from "./ReplyPile";
 import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
@@ -43,6 +47,7 @@ const REASONS: Record<ToSendRow["kind"], { words: string; tone: string }> = {
   video_ready: { words: "Video ready", tone: "green" },
   unclear_reply: { words: "Reply needs you", tone: "grey" },
   follow_up: { words: "No answer for 3 days", tone: "pink" },
+  asked_for: { words: "An email you asked for", tone: "teal" },
   video_owed: { words: "Video owed", tone: "amber" },
   no_page: { words: "No product page found", tone: "amber" },
   needs_you: { words: "Its ad needs you", tone: "amber" },
@@ -70,6 +75,7 @@ export function ToSendDialog({
   onOpenChat,
   onSent,
   onStartAd,
+  onUseForEvery,
 }: {
   /** A sentence for each mailbox whose replies don't come in. */
   notRead?: string[];
@@ -80,6 +86,8 @@ export function ToSendDialog({
   onSent: () => void;
   /** A new chat for a shop's product page, its address typed in but not sent. */
   onStartAd: (page: OwedPage, thread: number) => void;
+  /** Makes a note about one shop a rule for every email of that kind. */
+  onUseForEvery: (kind: DraftRow["kind"], text: string) => void;
 }) {
   const [rows, setRows] = useState<ToSendRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -218,7 +226,8 @@ export function ToSendDialog({
           {rows?.length === 0 && (
             <p className="to-send-empty">
               Nothing to send. A draft shows up here when you set “Ready to send” on a shop’s chat,
-              when a shop’s reply needs you, or when a shop hasn’t answered for 3 days.
+              when a shop’s reply needs you, when a shop hasn’t answered for 3 days, or when you ask
+              for an email on the Shops page.
             </p>
           )}
           {rows && rows.length > 0 && (
@@ -252,6 +261,7 @@ export function ToSendDialog({
                     onEditing={editingRow}
                     onSent={onSent}
                     onOpenChat={openChat}
+                    onUseForEvery={(text) => leaveFor(() => onUseForEvery(row.kind, text))}
                   />
                 ),
               )}
@@ -351,6 +361,7 @@ function ToSendRowFrame({
 }) {
   const heading = useId();
   const reason = REASONS[row.kind];
+  const waited = "waited" in row ? row.waited : null;
   return (
     <li className="to-send-row" aria-labelledby={heading}>
       <div className="to-send-shop">
@@ -358,6 +369,11 @@ function ToSendRowFrame({
         <span className="shop-writing-mark" data-tone={reason.tone}>
           {reason.words}
         </span>
+        {waited && (
+          <span className="shop-writing-mark" data-tone="grey">
+            Waited {waited}
+          </span>
+        )}
         <OpenThread shop={row.shop} url={row.open_url} />
         {under}
       </div>
@@ -433,6 +449,7 @@ function DraftToSend({
   onEditing,
   onSent,
   onOpenChat,
+  onUseForEvery,
 }: {
   row: DraftRow;
   onActed: () => Promise<void>;
@@ -440,6 +457,7 @@ function DraftToSend({
   onEditing: (id: string, on: boolean) => void;
   onSent: () => void;
   onOpenChat: (sessionId: string) => void;
+  onUseForEvery: (text: string) => void;
 }) {
   const { busy, failed, press, forget } = usePress(onActed);
   /** The words while they are changed, or null. */
@@ -454,6 +472,13 @@ function DraftToSend({
     onEditing(row.id, changed);
     return () => onEditing(row.id, false);
   }, [onEditing, row.id, changed]);
+
+  // A typed note is lost with the page too.
+  const noteTyped = useCallback(
+    (typed: boolean) => onEditing(`${row.id} note`, typed),
+    [onEditing, row.id],
+  );
+  useEffect(() => () => noteTyped(false), [noteTyped]);
 
   const editing = words !== null;
   useEffect(() => {
@@ -483,7 +508,26 @@ function DraftToSend({
   }
 
   const sending = row.sending || busy === "send";
-  const again = () => void press("write", () => writeDraftAgain(row.draft));
+  const mayWriteOver = () => !row.edited || window.confirm("Write over your changes?");
+
+  function again() {
+    if (mayWriteOver()) void press("write", () => writeDraftAgain(row.draft));
+  }
+
+  function remove(note: ShopNote) {
+    if (mayWriteOver()) void press("note", () => removeNote(row.draft, note.id));
+  }
+
+  const writeAgain = (look: "primary" | "outlined") => (
+    <button
+      type="button"
+      className={`text-button ${look} tap-area`}
+      disabled={busy !== null || row.writing || row.sending}
+      onClick={again}
+    >
+      Write again
+    </button>
+  );
   const said = failed ?? (row.send_problem || null);
   const buttons = editing ? (
     <>
@@ -502,14 +546,7 @@ function DraftToSend({
   ) : (
     <>
       {row.problem ? (
-        <button
-          type="button"
-          className="text-button primary tap-area"
-          disabled={busy !== null || row.writing}
-          onClick={again}
-        >
-          Write it again
-        </button>
+        writeAgain("primary")
       ) : (
         <button
           type="button"
@@ -532,6 +569,7 @@ function DraftToSend({
       >
         Edit
       </button>
+      {!row.problem && writeAgain("outlined")}
       <button
         type="button"
         className="text-button outlined tap-area"
@@ -600,12 +638,85 @@ function DraftToSend({
         </p>
       )}
       {!editing && !row.writing && row.problem && <p className="to-send-problem">{row.problem}</p>}
+      {!row.writing &&
+        row.old_words.map((line) => (
+          <p key={line} className="to-send-said">
+            {line}
+          </p>
+        ))}
       {said && (
         <p role="alert" className="to-send-problem">
           {said}
         </p>
       )}
+      {row.notes.length > 0 && (
+        <ul className="to-send-notes" role="list" aria-label={`Your notes about ${row.shop}`}>
+          {row.notes.map((note) => (
+            <Note
+              key={note.id}
+              note={note}
+              disabled={busy !== null || row.sending || editing}
+              onUseForEvery={() => onUseForEvery(note.text)}
+              onRemove={() => remove(note)}
+            />
+          ))}
+        </ul>
+      )}
+      {/* His open changes would be written over. */}
+      {!editing && (
+        <NoteBox
+          label={`Tell AdForge about ${row.shop}`}
+          hint="Tell AdForge what to change, or what to know about this shop…"
+          button="Tell AdForge"
+          disabled={busy !== null || row.sending}
+          onTyped={noteTyped}
+          onSend={(text) => press("note", () => addNote(row.draft, text))}
+        />
+      )}
     </ToSendRowFrame>
+  );
+}
+
+/** What staff told AdForge about the shop: for this email, or greyed for an earlier one. */
+function Note({
+  note,
+  disabled,
+  onUseForEvery,
+  onRemove,
+}: {
+  note: ShopNote;
+  disabled: boolean;
+  onUseForEvery: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <li className="to-send-note" data-older={note.older || undefined}>
+      <p>
+        {note.older ? (
+          <>
+            Told AdForge{" "}
+            <time dateTime={note.at} title={fullTime(note.at)}>
+              {onDay(note.at)}
+            </time>
+            :{" "}
+          </>
+        ) : (
+          "You told AdForge: "
+        )}
+        <span>{note.text}</span>
+      </p>
+      <button type="button" className="to-send-more tap-area" onClick={onUseForEvery}>
+        Use for every shop
+      </button>
+      <button
+        type="button"
+        className="to-send-more tap-area"
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        Remove
+      </button>
+    </li>
   );
 }
 

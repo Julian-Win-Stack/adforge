@@ -6,8 +6,8 @@ import {
   saveWriting,
   switchAdByItself,
   switchAutomaticReply,
-  writeAllAgain,
   type Boxes,
+  type SavedWriting,
   type WritingKind,
 } from "./outreachApi";
 
@@ -41,21 +41,49 @@ const BOXES: { kind: WritingKind; title: string; mark: string; about: string }[]
     mark: "Written per shop",
     about: "A question, a maybe, “send more information”.",
   },
+  {
+    kind: "asked_for",
+    title: "An email you ask for",
+    mark: "Written per shop",
+    about: "For anything else you ask for on the Shops page.",
+  },
 ];
 
 // What code fills in for each shop, in square brackets in the words.
 const FILLED_IN = ["their link", "product"];
 const PLACEHOLDER = /(\[(?:their link|product)\])/gi;
 
+/** A line to add to a box's rules, from a note about one shop. */
+export type AddedRule = { kind: WritingKind; text: string };
+
+/** The box's words with one more rule: after its last one, before its example. */
+export function withRule(words: string, rule: string): string {
+  const line = `- ${rule
+    .trim()
+    .replace(/^-\s+/, "")
+    .replace(/\s*\n\s*/g, " ")}`;
+  const example = words.search(/^[ \t]*examples?[ \t]*:?[ \t]*$/im);
+  if (example < 0) return [words.trimEnd(), line].filter(Boolean).join("\n");
+  const rules = words.slice(0, example).trimEnd();
+  return `${[rules, line].filter(Boolean).join("\n")}\n\n${words.slice(example)}`;
+}
+
 /** Staff only (ticket #2019): the words and rules for each kind of email to a shop, live on
  * Save, and the switches of what AdForge does by itself. */
-export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
+export function ShopWritingDialog({
+  add = null,
+  onClose,
+}: {
+  /** Opens with this line put in its box, not saved yet. */
+  add?: AddedRule | null;
+  onClose: () => void;
+}) {
   const [saved, setSaved] = useState<Boxes | null>(null);
   const [boxes, setBoxes] = useState<Boxes | null>(null);
   const [on, setOn] = useState({ reply: false, ad: false });
-  /** The drafts on To send, and how many of them are in staff's own words. */
-  const [drafts, setDrafts] = useState({ waiting: 0, edited: 0 });
-  const [busy, setBusy] = useState<"saving" | "switching" | "writing" | null>(null);
+  /** The hours after which an email says sorry, as typed. */
+  const [hours, setHours] = useState({ saved: "", typed: "" });
+  const [busy, setBusy] = useState<"saving" | "switching" | null>(null);
   const [said, setSaid] = useState<{ error: boolean; words: string } | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
 
@@ -71,9 +99,13 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
       .then((found) => {
         if (stale) return;
         setSaved(found.boxes);
-        setBoxes(found.boxes);
+        setBoxes(
+          add
+            ? { ...found.boxes, [add.kind]: withRule(found.boxes[add.kind], add.text) }
+            : found.boxes,
+        );
+        setHours({ saved: `${found.late_after_hours}`, typed: `${found.late_after_hours}` });
         setOn({ reply: found.automatic_reply_on, ad: found.ad_by_itself_on });
-        setDrafts({ waiting: found.drafts_waiting, edited: found.drafts_edited });
       })
       .catch((e: unknown) => {
         if (!stale) setSaid({ error: true, words: inWords(e, "Couldn't load your words.") });
@@ -81,11 +113,23 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
     return () => {
       stale = true;
     };
-  }, []);
+  }, [add]);
+
+  // The line was put in a box that may be far down the page.
+  const loaded = boxes !== null;
+  useEffect(() => {
+    if (!loaded || !add) return;
+    const box = dialog.current?.querySelector<HTMLTextAreaElement>(
+      `[aria-labelledby="writing-${add.kind}"] textarea`,
+    );
+    box?.focus({ preventScroll: true });
+    box?.closest("section")?.scrollIntoView?.({ block: "center" });
+  }, [loaded, add]);
 
   const changed =
     saved && boxes ? BOXES.map((one) => one.kind).filter((one) => boxes[one] !== saved[one]) : [];
-  const unsaved = changed.length > 0;
+  const newHours = hours.typed.trim() !== hours.saved;
+  const unsaved = changed.length > 0 || newHours;
 
   useEffect(() => {
     if (!unsaved) return;
@@ -110,10 +154,20 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
     dialog.current?.focus();
     setSaid(null);
     try {
-      const { boxes: kept } = await saveWriting(
-        Object.fromEntries(changed.map((kind) => [kind, boxes[kind]])),
-      );
+      const typed = hours.typed.trim();
+      const answer = await saveWriting({
+        ...(changed.length > 0 && {
+          boxes: Object.fromEntries(changed.map((kind) => [kind, boxes[kind]])),
+        }),
+        ...(newHours && { late_after_hours: /^\d+$/.test(typed) ? Number(typed) : typed }),
+      });
+      const kept = answer.boxes;
+      const keptHours = `${answer.late_after_hours}`;
       setSaved(kept);
+      setHours((now) => ({
+        saved: keptHours,
+        typed: now.typed === hours.typed ? keptHours : now.typed,
+      }));
       // What was typed while it was saving stays.
       setBoxes((now) =>
         now
@@ -122,7 +176,7 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
             ) as Boxes)
           : kept,
       );
-      setSaid({ error: false, words: "Saved. It is live." });
+      setSaid({ error: false, words: savedWords(answer) });
     } catch (e) {
       setSaid({ error: true, words: inWords(e, "Couldn't save. Try again.") });
     } finally {
@@ -139,24 +193,6 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
       setOn({ ...on, [which]: !on[which] });
     } catch (e) {
       setSaid({ error: true, words: inWords(e, "Couldn't change the switch. Try again.") });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function writeAgain() {
-    if (busy) return;
-    const { edited } = drafts;
-    const theirs = edited === 1 ? "One of them has" : `${edited} of them have`;
-    if (edited > 0 && !window.confirm(`${theirs} your own changes. Write over them?`)) return;
-    setBusy("writing");
-    setSaid(null);
-    try {
-      await writeAllAgain();
-      setDrafts((now) => ({ ...now, edited: 0 }));
-      setSaid({ error: false, words: "Writing them again. They wait on To send." });
-    } catch (e) {
-      setSaid({ error: true, words: inWords(e, "Couldn't write them again. Try again.") });
     } finally {
       setBusy(null);
     }
@@ -205,7 +241,7 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
         <div className="shop-writing-body">
           <p className="invite-dialog-text">
             Only you see this. One box per kind of email. Change the text, press Save, and it is
-            live.
+            live. Drafts already waiting are written again, but the ones you edited yourself.
           </p>
           {boxes ? (
             <>
@@ -221,25 +257,22 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
                 on={on.ad}
                 onFlip={() => void flip("ad")}
               />
-              {drafts.waiting > 0 && (
-                <div className="shop-writing-again">
-                  <p className="shop-writing-about">
-                    {unsaved
-                      ? "Save first: drafts are written with the saved text."
-                      : "Changed your rules? Drafts already waiting keep their old words until you press this."}
-                  </p>
-                  <button
-                    type="button"
-                    className="text-button outlined tap-area"
-                    disabled={unsaved || busy === "writing"}
-                    onClick={() => void writeAgain()}
-                  >
-                    {drafts.waiting === 1
-                      ? "Write again the draft that is waiting"
-                      : `Write again the ${drafts.waiting} drafts that are waiting`}
-                  </button>
-                </div>
-              )}
+              <label className="shop-writing-hours">
+                <span>Say sorry when the shop has waited more than</span>{" "}
+                <span className="shop-writing-hours-end">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Hours a shop may wait before an email says sorry"
+                    value={hours.typed}
+                    onChange={(event) => {
+                      setHours((now) => ({ ...now, typed: event.target.value }));
+                      setSaid(null);
+                    }}
+                  />{" "}
+                  hours
+                </span>
+              </label>
               <div className="shop-writing-boxes">
                 {BOXES.map((one, i) => (
                   <section key={one.kind} aria-labelledby={`writing-${one.kind}`}>
@@ -312,6 +345,26 @@ function Switch({
       </button>
     </div>
   );
+}
+
+/** What a Save did, with the waiting drafts it reached. */
+function savedWords({ written_again: again, left_edited: left }: SavedWriting): string {
+  if (again + left === 0) return "Saved. It is live.";
+  const said = ["Saved."];
+  if (again > 0) {
+    said.push(
+      again === 1
+        ? "1 waiting draft is being written again."
+        : `${again} waiting drafts are being written again.`,
+    );
+  }
+  if (left > 0) {
+    const what = again > 0 ? `${left}` : `${left} waiting ${left === 1 ? "draft" : "drafts"}`;
+    said.push(
+      `${what} you edited yourself ${left === 1 ? "was" : "were"} left as ${left === 1 ? "it was" : "they were"}.`,
+    );
+  }
+  return said.join(" ");
 }
 
 function inWords(error: unknown, otherwise: string): string {

@@ -192,6 +192,8 @@ export type WholeShop = {
   reason: string | null;
   shop: ActivityShop | null;
   threads: NonNullable<ActivityShop["thread"]>[];
+  /** Whether staff can have an email written to it now, and in which thread. Null with none. */
+  ask: { state: "ask" | "waiting" | "said_no"; thread: number } | null;
   made_chats: ChatOfShop[];
   own_chats: ChatOfShop[];
   emailed_at: string | null;

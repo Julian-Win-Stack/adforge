@@ -24,7 +24,7 @@ import { SetPasswordDialog } from "./SetPassword";
 import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
-import { ShopWritingDialog, writingInPath } from "./ShopWriting";
+import { ShopWritingDialog, writingInPath, type AddedRule } from "./ShopWriting";
 import { ToSendDialog, toSendInPath } from "./ToSend";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
@@ -368,6 +368,8 @@ function Workspace({
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
   const [seeingConnections, setSeeingConnections] = useState(account.is_staff && connectionsLink);
   const [seeingWriting, setSeeingWriting] = useState(account.is_staff && writingLink);
+  /** A note about one shop on its way to the rules for every shop. */
+  const [addedRule, setAddedRule] = useState<AddedRule | null>(null);
   const [seeingToSend, setSeeingToSend] = useState(account.is_staff && toSendLink);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
@@ -687,6 +689,7 @@ function Workspace({
           start={seeingActivity}
           onClose={() => setSeeingActivity(null)}
           onOpenChat={(id, at) => goFrom({ page: "activity", at }, id)}
+          onToSend={() => setSeeingToSend(true)}
         />
       )}
       {seeingConnections && (
@@ -708,9 +711,21 @@ function Workspace({
           onOpenChat={(id) => goFrom({ page: "to-send" }, id)}
           onSent={refreshStatuses}
           onStartAd={startAd}
+          onUseForEvery={(kind, text) => {
+            setAddedRule({ kind, text });
+            setSeeingWriting(true);
+          }}
         />
       )}
-      {seeingWriting && <ShopWritingDialog onClose={() => setSeeingWriting(false)} />}
+      {seeingWriting && (
+        <ShopWritingDialog
+          add={addedRule}
+          onClose={() => {
+            setSeeingWriting(false);
+            setAddedRule(null);
+          }}
+        />
+      )}
       {seeingDevNotes &&
         (seeingDevNotes.note === null ? (
           <DevNotesList
