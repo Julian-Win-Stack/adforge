@@ -115,6 +115,7 @@ test("an email changed on the start page gets a link, and the page says what it 
   const window_ = within(screen.getByRole("dialog", { name: "Set a password" }));
   expect(window_.queryByLabelText("Password")).toBeNull();
   expect(window_.getByText(/link you started with won't open your ads anymore/)).toBeTruthy();
+  expect(window_.getByRole("link", { name: "hello@adforge.media" })).toBeTruthy();
   await userEvent.click(window_.getByRole("button", { name: "Email me the link" }));
 
   expect(await window_.findByText(/We sent a link to hello@copperline\.example/)).toBeTruthy();

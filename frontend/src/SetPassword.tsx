@@ -112,6 +112,13 @@ export function SetPasswordDialog({
                   After that, you sign in with this email and your password. The link you started
                   with won't open your ads anymore.
                 </p>
+                <p className="invite-dialog-text">
+                  Not your email? Write to{" "}
+                  <a className="gate-link tap-area" href="mailto:hello@adforge.media">
+                    hello@adforge.media
+                  </a>
+                  .
+                </p>
               </>
             ) : (
               <>
