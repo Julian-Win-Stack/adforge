@@ -95,7 +95,14 @@ beforeEach(() => {
       return Response.json(begun, { status: 201 });
     }
     if (path.endsWith("/api/sessions/begun/messages/") && options?.method === "POST") {
-      const message = { id: 1, seq: 1, role: "user", text: "said", attachments: [], cards: [] };
+      const message = {
+        id: 1,
+        seq: 1,
+        role: "user",
+        text: JSON.parse(String(options.body)).text as string,
+        attachments: [],
+        cards: [],
+      };
       return Response.json({ session: begun, message }, { status: 201 });
     }
     if (path.endsWith("/api/sessions/begun/")) return new Response(null, { status: 204 });
@@ -103,6 +110,10 @@ beforeEach(() => {
       return Response.json({ to_send: rows.length, not_read: notRead });
     }
     const asked = path.match(/\/api\/outreach\/chats\/(\w+)\//);
+    if (asked && options?.method === "PUT") {
+      sent.push({ method: "PUT", path, body: JSON.parse(String(options.body)) });
+      if (refuse) return Response.json({ detail: refuse }, { status: 409 });
+    }
     if (asked) return Response.json({ chat: null, about: about[asked[1]] ?? null });
     if (!path.includes("/api/outreach/")) return Response.json([]);
     if (options?.method) {
@@ -304,7 +315,7 @@ test("a video owed has the shop's page and Skip, and nothing to send", async () 
     kind: "video_owed",
     draft: 8,
     known: { words: "Said yes 2 days ago, got the automatic reply,", end: "hasn't used its link." },
-    page: { url: "https://birch.example/candle", words: "Open its product page" },
+    page: { url: "https://birch.example/candle", words: "Open its product page", shared: false },
   };
   rows = [owed];
   const { user } = shown();
@@ -324,7 +335,7 @@ test("Start its ad opens a new chat with the product page typed in, not sent", a
       ...pick([]),
       kind: "video_owed",
       draft: 8,
-      page: { url: "https://birch.example/candle", words: "Open its product page" },
+      page: { url: "https://birch.example/candle", words: "Open its product page", shared: false },
     },
   ];
   window.history.replaceState(null, "", "/to-send");
@@ -349,11 +360,53 @@ test("Start its ad opens a new chat with the product page typed in, not sent", a
   // Once sent, the page is not typed in again when that chat is deleted.
   await user.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByRole("button", { name: /Candle ad/ });
+  expect(sent).toMatchObject([{ path: "/api/outreach/chats/begun/", body: { thread: 4 } }]);
   await user.click(screen.getByRole("button", { name: "Chat options" }));
   await user.click(screen.getByRole("menuitem", { name: "Delete" }));
   await user.click(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: /Candle ad/ })).toBeNull());
   expect(screen.queryByDisplayValue("https://birch.example/candle")).toBeNull();
+});
+
+test.each([
+  [
+    "another shop's page",
+    "https://fern.example/soap",
+    null,
+    /^This chat isn't on that shop's page/,
+    0,
+  ],
+  ["a shop that can't be saved", "https://birch.example/candle", "No.", /couldn't save that/, 2],
+])("staff are told when To send doesn't learn of the ad: %s", async (_, page, no, told, tries) => {
+  const owedPage = { url: "https://birch.example/candle", words: "Open its site", shared: false };
+  rows = [{ ...pick([]), kind: "video_owed", draft: 8, page: owedPage }];
+  refuse = no;
+  window.history.replaceState(null, "", "/to-send");
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Start its ad" }));
+  const box = screen.getByDisplayValue(owedPage.url);
+  await user.clear(box);
+  await user.type(box, page);
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(told);
+  expect(sent).toHaveLength(tries);
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a shop whose ad was started leads to its chat, not to a second ad", async () => {
+  const page = {
+    url: "https://birch.example/candle",
+    words: "Open its product page",
+    shared: false,
+  };
+  rows = [{ ...pick(["begun"]), kind: "video_owed", draft: 8, page }];
+  const { user, onOpenChat } = shown();
+  expect(await screen.findByText(/^Its ad is being made/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start its ad" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Open its chat" }));
+  expect(onOpenChat).toHaveBeenCalledWith("begun");
 });
 
 test("the last Skip can be undone, or says why not", async () => {

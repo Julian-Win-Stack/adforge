@@ -128,12 +128,16 @@ export type DraftRow = Row & {
   may_have_gone: boolean;
 };
 
-/** A shop that said yes and has no video yet. There is no email to send. */
+export type OwedPage = { url: string; words: string; shared: boolean };
+
+/** A shop that said yes and has no video yet. There is no email to send. Once its ad was
+ * started, `chats` has that chat. */
 export type OwedRow = Row & {
   kind: "video_owed";
   draft: number;
-  /** Where to make its ad from, with the button's words. */
-  page: { url: string; words: string } | null;
+  /** Where to make its ad from, with the button's words. `shared`: many shops sell on that
+   * site, so another page there can be another shop's. */
+  page: OwedPage | null;
 };
 
 export type ToSendRow = PickRow | DraftRow | OwedRow;

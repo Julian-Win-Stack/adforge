@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Exists, F, Max, Min, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -296,6 +296,14 @@ def said_yes_at(thread: OutreachThread) -> datetime | None:
         said = said.filter(at__lte=thread.auto_replied_at)
     yes = said.aggregate(at=Max("at"))["at"]
     return yes or thread.auto_replied_at
+
+
+def first_yes_at(threads: QuerySet[OutreachThread]) -> datetime | None:
+    """The first clear yes in these threads: a later one doesn't make what was done since the
+    first undone."""
+    yes = OutreachMessage.objects.filter(thread__in=threads, pile=Pile.YES)
+    first: datetime | None = yes.aggregate(at=Min("at"))["at"]
+    return first or threads.aggregate(at=Min("auto_replied_at"))["at"]
 
 
 def is_owed(thread: OutreachThread) -> bool:
