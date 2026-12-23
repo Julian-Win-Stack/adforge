@@ -186,11 +186,18 @@ def test_the_endpoint_lists_and_saves_and_never_touches_the_chat() -> None:
 
     listed = api(owner).get(address)
     assert listed.status_code == 200
-    assert listed.json() == {"ads": [{"ad": 1, "watched": False}, {"ad": 2, "watched": False}]}
+    assert listed.json() == {
+        "ads": [{"ad": 1, "watched": False}, {"ad": 2, "watched": False}],
+        "watched": [],
+    }
+    played(owner, session, "ad1.mp4", 10.0)
 
     saved = api(owner).post(address, {"ad": 1, "answer": "yes", "why": "Clear."}, format="json")
     assert saved.status_code == 204
-    assert api(owner).get(address).json() == {"ads": [{"ad": 2, "watched": False}]}
+    assert api(owner).get(address).json() == {
+        "ads": [{"ad": 2, "watched": False}],
+        "watched": [1],
+    }
     assert api(owner).post(address, {"ad": 1, "answer": "yes"}, format="json").status_code == 409
     assert api(owner).post(address, {"ad": 7, "answer": "yes"}, format="json").status_code == 404
     assert api(owner).post(address, {"ad": 2, "answer": "maybe"}, format="json").status_code == 400
@@ -204,8 +211,8 @@ def test_the_endpoint_gives_staff_and_other_accounts_nothing() -> None:
     address = f"/api/sessions/{session.pk}/post-question/"
     reader = staff()
 
-    assert api(reader).get(address).json() == {"ads": []}
-    assert api(shop("other@example.com")).get(address).json() == {"ads": []}
+    assert api(reader).get(address).json() == {"ads": [], "watched": []}
+    assert api(shop("other@example.com")).get(address).json() == {"ads": [], "watched": []}
     refused = api(reader).post(address, {"ad": 1, "answer": "yes"}, format="json")
     assert refused.status_code == 404
 

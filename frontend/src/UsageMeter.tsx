@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FreeAdsLimit, ShopOffer } from "./api";
 import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
+import type { OfferPlace } from "./pageSeen";
 
 /** What the free-ads meter at the foot of the chat list shows (ticket #1585). */
 export type Meter = {
@@ -89,14 +90,18 @@ export function UsageMeter({ limit, onPricing }: { limit: FreeAdsLimit; onPricin
 }
 
 /** The Pricing window: the count, then the founding offer box with the server's own words.
+ * It opens from the meter's See pricing, or by itself right after a shop downloads an ad it
+ * has watched (`seenAs` says which, for the activity record).
  * Its button opens Stripe's card page (`card`) or pay page (`pay`, `retry`) through
  * `onPress`, which leaves the page on success. */
 export function PricingWindow({
   limit,
   onPress,
   onClose,
+  seenAs,
 }: {
   limit: FreeAdsLimit;
+  seenAs: OfferPlace;
   onPress: (kind: ShopOffer["kind"]) => Promise<void>;
   onClose: () => void;
 }) {
@@ -159,7 +164,7 @@ export function PricingWindow({
             termsUrl={offer.terms_url}
             onPress={() => void press(offer.kind)}
             busy={busy}
-            seenAs="meter"
+            seenAs={seenAs}
           />
         )}
         {problem && <p className="limit-stop-problem pricing-window-problem">{problem}</p>}

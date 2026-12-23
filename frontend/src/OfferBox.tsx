@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { CheckIcon } from "./icons";
 import { offerRow } from "./offerText";
-import { offerSeen } from "./pageSeen";
+import { offerSeen, type OfferPlace } from "./pageSeen";
 
 /** The founding offer as a shop sees it (spec #1544): the first line as its headline, each
  * other line as a ticked row (a bold lead over a quieter detail, split at "|"), the quiet
@@ -31,7 +31,7 @@ export function OfferBox({
   busy?: boolean;
   /** Where a shop sees this box, reported once it is half on screen (spec #1766); the Offer
    * page's preview leaves it out. */
-  seenAs?: "stop" | "meter";
+  seenAs?: OfferPlace;
   /** Drawn just above the button: the pay link's email box (ticket #1989). */
   beforeButton?: ReactNode;
 }) {

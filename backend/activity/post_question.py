@@ -80,6 +80,21 @@ def _watched(user: User, session: Session, numbers: Sequence[int]) -> set[int]:
     return seen
 
 
+def watched_ads(user: User | AnonymousUser, session: Session) -> list[int]:
+    """The chat's finished ads its signed-in owner has watched (a recorded play to half or
+    the end), asked about or not: the page shows the founding offer after a download of one.
+    Staff and other accounts get none."""
+    if not asked_account(user) or session.owner_id != user.pk:
+        return []
+    assert isinstance(user, User)
+    numbers = list(
+        Job.objects.filter(session=session, produced__kind=ProducedItem.Kind.FINISHED_AD)
+        .values_list("number", flat=True)
+        .distinct()
+    )
+    return sorted(_watched(user, session, numbers)) if numbers else []
+
+
 def offered(user: User | AnonymousUser, session: Session) -> list[dict[str, Any]]:
     """GET /api/sessions/<id>/post-question/: the chat's ads still to be asked about for
     the signed-in owner, and whether a recorded play already reached half. Staff and other

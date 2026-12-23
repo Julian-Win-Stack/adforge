@@ -120,6 +120,7 @@ test("the Pricing window shows the count and the server's offer, and its button 
   const onClose = vi.fn();
   render(
     <PricingWindow
+      seenAs="meter"
       limit={limit({ left: 2, free_left: 2, offer: offer("card") })}
       onPress={onPress}
       onClose={onClose}
@@ -142,6 +143,7 @@ test("a button that fails says try again and can be tapped again", async () => {
   });
   render(
     <PricingWindow
+      seenAs="meter"
       limit={limit({ left: 0, free_left: 0, offer: offer("retry") })}
       onPress={onPress}
       onClose={() => {}}
@@ -161,6 +163,7 @@ test("Escape, the close button and a click outside close the window", async () =
   const onClose = vi.fn();
   render(
     <PricingWindow
+      seenAs="meter"
       limit={limit({ left: 2, free_left: 2, offer: offer("card") })}
       onPress={async () => {}}
       onClose={onClose}

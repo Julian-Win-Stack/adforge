@@ -27,6 +27,7 @@ export function DownloadVideo({
   early,
   className,
   label,
+  onDownloaded,
 }: {
   url: string;
   /** The saved file's name; without it, the last part of the address, as the link names it. */
@@ -34,6 +35,9 @@ export function DownloadVideo({
   early: boolean;
   className?: string;
   label?: string;
+  /** The video was handed over: the browser took the download link, or the phone's share
+   * menu finished with it. Never for a share menu the owner closed. */
+  onDownloaded?: () => void;
 }) {
   const name = fileName ?? lastPart(url);
   const [shares] = useState(() => sharesVideoFiles(name));
@@ -69,6 +73,7 @@ export function DownloadVideo({
     try {
       await navigator.share({ files: [file] });
       setMode("rest");
+      onDownloaded?.();
     } catch (error) {
       const kind = error instanceof DOMException ? error.name : "";
       if (kind === "AbortError") {
@@ -86,9 +91,13 @@ export function DownloadVideo({
   function onClick(event: MouseEvent<HTMLAnchorElement>) {
     if (plain.current) {
       plain.current = false;
+      onDownloaded?.();
       return;
     }
-    if (!shares) return;
+    if (!shares) {
+      onDownloaded?.();
+      return;
+    }
     event.preventDefault();
     if (mode === "busy") return;
     if (ready.current) {

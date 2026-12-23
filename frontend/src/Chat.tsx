@@ -98,6 +98,8 @@ export function Chat({
   onCardChecked,
   onSetPassword,
   onLimitChanged,
+  onAdWatched,
+  onAdDownloaded,
   staff = false,
   fixStatuses = NO_STATUSES,
   staffStatuses = [],
@@ -138,6 +140,10 @@ export function Chat({
   /** The account's limit as this chat last heard it, for the chat list's free-ads meter.
    * Never told the limit of a chat that isn't the signed-in person's own. */
   onLimitChanged?: (limit: FreeAdsLimit) => void;
+  /** The chat's own shop owner has watched this finished ad, now or on an earlier visit. */
+  onAdWatched?: (ad: number) => void;
+  /** A video of this finished ad was downloaded from the Your ads panel. */
+  onAdDownloaded?: (ad: number) => void;
   /** A staff account: it sees the chat's private notes button and panel (#1749). */
   staff?: boolean;
   /** The id of staff's status on this chat, as the chat list holds it (#1749). */
@@ -851,6 +857,7 @@ export function Chat({
       [...videos].map(([ad, made]) => [ad, made.map((one) => one.attachment.url)] as const),
     ),
     shown: adsOpen && shownAd ? shownAd.ad : null,
+    onWatched: onAdWatched,
   });
   const fixPointer = useFixPointer({
     sessionId,
@@ -1266,6 +1273,7 @@ export function Chat({
             ask={sceneAsk}
             earlier={earlierAsk}
             onMarkFix={openMarkFix}
+            onDownloaded={onAdDownloaded}
             postQuestion={postQuestion}
             fixPointer={fixPointer}
             devNotes={devNotes}

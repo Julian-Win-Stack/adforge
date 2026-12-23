@@ -678,6 +678,7 @@ def test_recorded_rows_read_as_plain_sentences() -> None:
     played_ad(owner, 8.5, what="own_video", ad=None, furthest=3.0, length=10.0)
     row(owner, Row.Kind.DOWNLOAD, 9, details={"what": "finished_ad", "ad": 1, "name": "Download"})
     row(owner, Row.Kind.OFFER_SEEN, 10, details={"where": "stop"})
+    row(owner, Row.Kind.OFFER_SEEN, 11, details={"where": "download"})
 
     rows = by_kind(timeline.person_timeline(owner)["rows"])
 
@@ -702,7 +703,10 @@ def test_recorded_rows_read_as_plain_sentences() -> None:
         "Played their own video to 0:03 of 0:10",
     ]
     assert labels["download"] == ["Downloaded finished ad 1"]
-    assert labels["offer_seen"] == ["Saw the founding offer in the out-of-ads stop"]
+    assert labels["offer_seen"] == [
+        "Saw the founding offer in the out-of-ads stop",
+        "Saw the founding offer after a download",
+    ]
 
 
 def test_a_shared_links_opens_plays_and_downloads_show_on_the_owners_timeline_by_a_visitor() -> (

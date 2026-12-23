@@ -166,13 +166,19 @@ class Mine(APIView):
 
 class PostQuestion(APIView):
     """GET and POST /api/sessions/<id>/post-question/: the chat's ads still to be asked
-    "Would you post this ad?" about, and the owner's answer (ticket #1774). Staff and other
-    accounts are asked about nothing; an ad not asked about is not found, and one whose box
+    "Would you post this ad?" about, and the owner's answer (ticket #1774). GET also lists
+    `watched`: the chat's finished ads the owner has watched. Staff and other accounts are
+    asked about nothing; an ad not asked about is not found, and one whose box
     was closed or whose answer was sent is a conflict."""
 
     def get(self, request: Request, session_id: str) -> Response:
         session = get_object_or_404(Session, pk=session_id)
-        return Response({"ads": post_question.offered(request.user, session)})
+        return Response(
+            {
+                "ads": post_question.offered(request.user, session),
+                "watched": post_question.watched_ads(request.user, session),
+            }
+        )
 
     def post(self, request: Request, session_id: str) -> Response:
         session = get_object_or_404(Session, pk=session_id)
