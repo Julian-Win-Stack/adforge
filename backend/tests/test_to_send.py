@@ -477,6 +477,66 @@ def test_both_chats_go_in_one_email_and_both_are_already_sent(
     assert (names, len(mail.sent)) == ({"Already sent"}, 1)
 
 
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("Two ads:\n[video link]\n[video link]\n\n[their link]", "Two ads:\n{0}\n{1}\n\n"),
+        ("Two ads: [video link] [Video link]\n[their link]", "Two ads: \n{0}\n{1}\n"),
+        ("1. [video link]\n2. [video link]\n[their link]", "1. {0}\n2. {1}\n"),
+    ],
+)
+def test_each_video_link_is_in_the_email_once(
+    written: str, shown: str, fake_model: FakeModel
+) -> None:
+    a_thread()
+    a_chat("Ready to send", ads=2)
+    draft = kept_and_written(fake_model, written)
+    links = [video["link"] for video in draft.videos]
+    assert draft.problem == ""
+    assert draft.text.startswith(shown.format(*links).replace(" \n", "\n"))
+    assert [draft.text.count(link) for link in links] == [1, 1]
+
+
+def test_an_ad_dropped_and_another_added_leaves_no_link_twice(fake_model: FakeModel) -> None:
+    a_thread()
+    session = a_chat("Ready to send", ads=2)
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    Job.objects.filter(session=session, number=1).update(dropped_at=NOW)
+    finish(session, 3)
+    drafts.keep()
+    draft.refresh_from_db()
+    links = [video["link"] for video in draft.videos]
+    assert (files_of(draft)[1][-8:], draft.text.count("/watch/")) == ("3_v1.mp4", 2)
+    assert [draft.text.count(link) for link in links] == [1, 1]
+
+
+def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
+    def row(id: str, **more: Any) -> None:
+        thread = a_thread(id, shop_name=id, shop_email=f"{id}@shop.example")
+        Draft.objects.create(thread=thread, text="Hi", **{"kind": "video_ready", **more})
+
+    row("sent-wrong", send_problem="Instantly is down.")
+    row("ready")
+    row("reply", kind="unclear_reply")
+    row("held", problem="The ads changed since you edited this.")
+    row("writing", write_due_since=NOW)
+    a_thread("two-chats", shop_name="pick")
+    for _ in range(2):
+        a_chat("Ready to send", name=UNIBOX.replace(THREAD_ID, "two-chats"))
+    shown = [one["shop"] for one in rows(client)]
+    assert shown == ["ready", "sent-wrong", "pick", "writing", "held", "reply"]
+
+
+def test_drafts_held_back_for_a_doubled_link_are_written_again() -> None:
+    more = {"kind": "video_ready", "problem": "The draft has the video link more than once."}
+    held = Draft.objects.create(thread=a_thread(), **more)
+    Draft.objects.create(thread=a_thread("two"), edited_at=NOW, **more)
+    Draft.objects.create(thread=a_thread("three"), kind="video_ready", text="Fine")
+    migration = importlib.import_module("outreach.migrations.0011_doubled_video_links")
+    migration.write_again(apps, None)
+    assert drafts.due().get() == held
+
+
 def test_a_waiting_draft_goes_when_a_second_chat_becomes_ready(client: APIClient) -> None:
     a_thread()
     a_chat("Ready to send", days_ago=2)

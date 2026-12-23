@@ -8,6 +8,7 @@ now. So a chat that was ready before this was built, or before its mailbox was c
 its draft the same way as one marked just now."""
 
 import logging
+import re
 from collections.abc import Iterable
 from contextlib import suppress
 from datetime import datetime, timedelta
@@ -197,8 +198,11 @@ def _new_videos(draft: Draft, chosen: list[chats.Chat], files: list[str]) -> Non
         old = [video["link"] for video in draft.videos]
         same_number = len(files) == len(old) and all(video["link"] for video in videos)
         if same_number and all(link and link in draft.text for link in old):
-            for before, after in zip(old, videos, strict=True):
-                draft.text = draft.text.replace(before, after["link"])
+            # All at once: a link that moves up a place must not be replaced a second time.
+            new = {before: after["link"] for before, after in zip(old, videos, strict=True)}
+            draft.text = re.sub(
+                "|".join(map(re.escape, new)), lambda link: new[link[0]], draft.text
+            )
         elif draft.edited_at:
             draft.problem = ADS_CHANGED
         else:

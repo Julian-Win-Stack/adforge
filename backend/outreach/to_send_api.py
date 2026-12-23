@@ -150,11 +150,19 @@ def _pick_rows() -> list[dict[str, Any]]:
     ]
 
 
+def _is_ready_video(row: dict[str, Any]) -> bool:
+    """Also while it is sent, and when a Send failed: the row stays where he pressed."""
+    is_video = row["kind"] == Draft.Kind.VIDEO_READY
+    return is_video and not row["writing"] and not row["problem"]
+
+
 class ToSend(_StaffView):
-    """GET /api/outreach/to-send/: every row, the questions for Julian first."""
+    """GET /api/outreach/to-send/: every row. The video emails Julian can send now come first,
+    together (his ask, Dec 22 2026), then the questions for him, then the rest."""
 
     def get(self, request: Request) -> Response:
-        return Response({"rows": [*_pick_rows(), *_draft_rows()]})
+        rows = [*_pick_rows(), *_draft_rows()]
+        return Response({"rows": sorted(rows, key=lambda row: not _is_ready_video(row))})
 
 
 class DraftText(_StaffView):

@@ -166,7 +166,8 @@ def _written(
             ),
             output=ShopEmail,
         ).email.strip()
-        problem = wrong_with(text, needed)
+        text = _BESIDE_ANOTHER.sub(VIDEO_LINK, text)
+        problem = wrong_with(text, needed, len(videos))
         if not problem and link is None and THEIR_LINK in text.lower():
             problem = "Your rules put no link in a follow-up, and the draft has one."
         if not problem and unanswered is not None:
@@ -184,11 +185,15 @@ def _written(
 # A forgotten space after a full stop reads the same, and costs one more try.
 _ADDRESS = re.compile(r"\w+://\S*|(?<![\w-])(?:[\w-]+[.。．｡])+[^\W\d_]{2,}(?:[/:?#]\S*)?")
 _BRACKETS = re.compile(r"\[[^\[\]\n]{1,40}\]")
+# The model often writes one mark per video, each on its line: together they are one place.
+_MARK = re.escape(VIDEO_LINK)
+_BESIDE_ANOTHER = re.compile(rf"{_MARK}(?:\s*{_MARK})+", re.IGNORECASE)
 _FILLED_IN = {VIDEO_LINK, THEIR_LINK, "[product]"}
 
 
-def wrong_with(text: str, needed: list[str]) -> str:
-    """Why an email the model wrote can't be sent, in plain words, or ""."""
+def wrong_with(text: str, needed: list[str], videos: int = 1) -> str:
+    """Why an email the model wrote can't be sent, in plain words, or "". It brings so many
+    videos, and has one place for all their links or one for each."""
     if not text:
         return "The draft came out empty."
     if found := _ADDRESS.search(text):
@@ -201,15 +206,20 @@ def wrong_with(text: str, needed: list[str]) -> str:
     for mark, name in ((VIDEO_LINK, "video link"), (THEIR_LINK, "shop's own link")):
         if mark in needed and mark not in marks:
             return f"The draft has no {name}."
-    if marks.count(VIDEO_LINK) > 1:
+    if marks.count(VIDEO_LINK) not in (0, 1, videos):
         return "The draft has the video link more than once."
     return ""
 
 
 def _with_links(text: str, videos: list[str], own_link: str, product: str) -> str:
-    """The email with every link put in: several videos one per line, on lines of their own."""
+    """The email with every link put in, once: several videos one per line, on lines of their
+    own, or each in its own place."""
+    each = iter(videos)
+    apart = len(videos) > 1 and len(re.findall(_MARK, text, re.IGNORECASE)) == len(videos)
 
     def links(found: re.Match[str]) -> str:
+        if apart:
+            return next(each)
         if len(videos) < 2:
             return "".join(videos) or found[0]
         before = text[: found.start()].rstrip(" ")
@@ -220,7 +230,7 @@ def _with_links(text: str, videos: list[str], own_link: str, product: str) -> st
             + ("" if not after or after.startswith("\n") else "\n")
         )
 
-    text = re.sub(re.escape(VIDEO_LINK), links, text, flags=re.IGNORECASE)
+    text = re.sub(_MARK, links, text, flags=re.IGNORECASE)
     text = re.sub(r"[ \t]+\n", "\n", text)
     return writing.filled(text, their_link=own_link, product=product or "product")
 
