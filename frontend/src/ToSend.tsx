@@ -19,6 +19,7 @@ import {
   skipDraft,
   writeDraftAgain,
   type DraftRow,
+  type OwedRow,
   type PickRow,
   type ShopChat,
   type ToSendRow,
@@ -36,6 +37,8 @@ const REASONS: Record<ToSendRow["kind"], { words: string; tone: string }> = {
   pick: { words: "Pick the ads", tone: "violet" },
   video_ready: { words: "Video ready", tone: "green" },
   unclear_reply: { words: "Reply needs you", tone: "grey" },
+  follow_up: { words: "No answer for 3 days", tone: "pink" },
+  video_owed: { words: "Video owed", tone: "amber" },
 };
 
 export function toSendInPath(): boolean {
@@ -81,7 +84,7 @@ export function ToSendDialog({
       });
   }, []);
 
-  const busy = rows?.some((row) => row.kind !== "pick" && (row.writing || row.sending)) ?? false;
+  const busy = rows?.some((row) => "writing" in row && (row.writing || row.sending)) ?? false;
   useEffect(() => {
     void load();
     return () => {
@@ -165,7 +168,7 @@ export function ToSendDialog({
           {rows?.length === 0 && (
             <p className="to-send-empty">
               Nothing to send. A draft shows up here when you set “Ready to send” on a shop’s chat,
-              or when a shop’s reply needs you.
+              when a shop’s reply needs you, or when a shop hasn’t answered for 3 days.
             </p>
           )}
           {rows && rows.length > 0 && (
@@ -173,6 +176,8 @@ export function ToSendDialog({
               {rows.map((row) =>
                 row.kind === "pick" ? (
                   <PickTheAds key={row.id} row={row} onActed={acted} onOpenChat={openChat} />
+                ) : row.kind === "video_owed" ? (
+                  <VideoOwed key={row.id} row={row} onActed={acted} />
                 ) : (
                   <DraftToSend
                     key={row.id}
@@ -249,7 +254,13 @@ function ToSendRowFrame({
         {under}
       </div>
       <div className="to-send-email">
-        {row.said && <TheySaid said={row.said} />}
+        {row.known ? (
+          <p className="to-send-said">
+            {row.known.words} <strong>{row.known.end}</strong>
+          </p>
+        ) : (
+          row.said && <TheySaid said={row.said} />
+        )}
         {row.said && row.kind === "unclear_reply" && (
           <ReplyPile
             shop={row.shop}
@@ -262,7 +273,7 @@ function ToSendRowFrame({
       </div>
       <div className="to-send-buttons">
         {buttons}
-        <p>goes out on {row.goes_out_on}</p>
+        {row.kind !== "video_owed" && <p>goes out on {row.goes_out_on}</p>}
       </div>
     </li>
   );
@@ -472,6 +483,49 @@ function DraftToSend({
       {said && (
         <p role="alert" className="to-send-problem">
           {said}
+        </p>
+      )}
+    </ToSendRowFrame>
+  );
+}
+
+/** A shop that was promised a video: there is no email until its ad is made. */
+function VideoOwed({ row, onActed }: { row: OwedRow; onActed: () => Promise<void> }) {
+  const { busy, failed, press } = usePress(onActed);
+  return (
+    <ToSendRowFrame
+      row={row}
+      onActed={onActed}
+      buttons={
+        <>
+          {row.page && (
+            <a
+              className="text-button outlined tap-area"
+              href={row.page.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {row.page.words}
+            </a>
+          )}
+          <button
+            type="button"
+            className="text-button outlined tap-area"
+            disabled={busy !== null}
+            onClick={() => void press("skip", () => skipDraft(row.draft))}
+          >
+            Skip
+          </button>
+        </>
+      }
+    >
+      <p className="to-send-draft to-send-owed">
+        No draft yet. You promised this shop a video. Make its ad, set “Ready to send”, and the
+        draft appears here.
+      </p>
+      {failed && (
+        <p role="alert" className="to-send-problem">
+          {failed}
         </p>
       )}
     </ToSendRowFrame>

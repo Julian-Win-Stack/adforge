@@ -102,6 +102,8 @@ type Row = ShopThread & {
   /** What the shop last wrote. */
   said: { id: number; pile: Pile; at: string; text: string } | null;
   chats: ShopChat[];
+  /** What AdForge knows of a silent shop; `end` stands out. */
+  known?: { words: string; end: string } | null;
 };
 
 /** A shop with several chats ready: whose ads go in its email is staff's pick. */
@@ -109,7 +111,7 @@ export type PickRow = Row & { kind: "pick" };
 
 /** An email that waits for Send. */
 export type DraftRow = Row & {
-  kind: "video_ready" | "unclear_reply";
+  kind: "video_ready" | "unclear_reply" | "follow_up";
   draft: number;
   text: string;
   /** AdForge is writing it now. */
@@ -124,7 +126,15 @@ export type DraftRow = Row & {
   may_have_gone: boolean;
 };
 
-export type ToSendRow = PickRow | DraftRow;
+/** A shop that said yes and has no video yet. There is no email to send. */
+export type OwedRow = Row & {
+  kind: "video_owed";
+  draft: number;
+  /** Where to make its ad from, with the button's words. */
+  page: { url: string; words: string } | null;
+};
+
+export type ToSendRow = PickRow | DraftRow | OwedRow;
 
 export async function listToSend(): Promise<ToSendRow[]> {
   return (await read<{ rows: ToSendRow[] }>("/api/outreach/to-send/")).rows;

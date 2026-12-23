@@ -37,6 +37,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off. Not an invite.
 - **Automatic reply**: the only email AdForge sends to a shop by itself: Julian's words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
 - **Draft**: an email that goes out only when Julian presses Send. The kind "video owed" has no text; it reminds him to make the video.
+- **Letter**: the answer a shop picks in a follow-up email by replying with one letter.
 - **Ready to send**: the status staff set on a session so that its shop's draft is written. After Send it is **Already sent**.
 - **Writing rules**: Julian's words per kind of email. The automatic reply's are sent word for word; the others guide the model that drafts.
 

@@ -136,7 +136,7 @@ def test_a_new_box_starts_with_the_four_boxes_and_the_approved_automatic_reply()
             "Julian"
         ),
         WritingRules.Kind.VIDEO_READY: writing.VIDEO_READY,
-        WritingRules.Kind.FOLLOW_UP: "",
+        WritingRules.Kind.FOLLOW_UP: writing.FOLLOW_UP,
         WritingRules.Kind.UNCLEAR_REPLY: writing.UNCLEAR_REPLY,
     }
 

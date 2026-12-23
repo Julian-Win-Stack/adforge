@@ -4,6 +4,7 @@ a shop running one would send nothing, and answer 204 whatever was stored: recor
 changes what the person sees. The read endpoints are staff's, and the machine key's."""
 
 from django.conf import settings
+from django.contrib.auth import get_user
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from rest_framework import permissions, status
@@ -91,7 +92,7 @@ class SharedQuestion(APIView):
         kept, new = shared_question.save(link, viewer, SharedAnswer.Answer(answer), text)
         if new:
             answer_mail.queue(kept)
-        return Response(shared_question.state(link, viewer))
+        return Response(shared_question.state(link, viewer, get_user(request._request)))
 
 
 class Everyone(APIView):

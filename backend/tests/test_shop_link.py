@@ -388,6 +388,7 @@ def test_a_shop_shows_on_activity_before_it_has_an_account() -> None:
             "wrote_to": EMAIL,
             "from": "Instantly",
             "reply": None,
+            "letter": None,
             "never_write": False,
         },
     }

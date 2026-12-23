@@ -15,6 +15,7 @@ from adforge import monitoring
 from gateway.gateway import call_model
 from gateway.types import Handoff
 
+from . import letters
 from .models import EmailToRetry, OutreachMessage, OutreachThread
 
 logger = logging.getLogger(__name__)
@@ -73,8 +74,10 @@ class ReplyPile(BaseModel):
 
 def sort(message: OutreachMessage) -> None:
     """Put a shop's email that is not sorted yet in its pile. A clear yes is then due for the
-    automatic reply (automatic_reply.py)."""
-    pile = _asked(message)
+    automatic reply (automatic_reply.py). One that only gives the letter of an answer needs no
+    model: it is anything else, and gets no draft (drafts.py)."""
+    letter = letters.keep(message)
+    pile = Pile.OTHER if letter is not None and not letter.more else _asked(message)
     due = timezone.now() if pile == Pile.YES else None
     with transaction.atomic():
         thread = OutreachThread.objects.select_for_update().get(pk=message.thread_id)

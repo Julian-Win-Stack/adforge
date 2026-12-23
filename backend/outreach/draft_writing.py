@@ -16,7 +16,7 @@ from adforge import monitoring
 from gateway.gateway import call_model
 from gateway.types import Handoff
 
-from . import chats, drafts, shop_links, writing
+from . import chats, drafts, letters, shop_links, silence, writing
 from .models import Draft, OutreachMessage, OutreachThread, ShopLink, WritingRules
 from .newest_words import newest_words
 
@@ -93,7 +93,11 @@ def write(draft_id: int) -> ShopLink | None:
         return None
     due_since = draft.write_due_since
     thread = draft.thread
-    link = shop_links.for_thread(thread, sent=False)
+    rules = writing.writing_rules(WritingRules.Kind(draft.kind)).text
+    # Julian's rules say whether the shop's own link is in a follow-up; the others can hold it.
+    linked = draft.kind != Draft.Kind.FOLLOW_UP or THEIR_LINK in rules.lower()
+    link = shop_links.for_thread(thread, sent=False) if linked else None
+    unanswered = None
     last_message = drafts.newest_message(thread)
     videos: list[dict[str, str]] = []
     try:
@@ -101,7 +105,13 @@ def write(draft_id: int) -> ShopLink | None:
             videos = drafts.with_links(_chosen(draft))
             if not videos:
                 return None  # Its ads changed this moment: drafts.keep makes it right.
-        text, problem = _written(draft, link, [video["link"] for video in videos])
+        if draft.kind == Draft.Kind.FOLLOW_UP:
+            unanswered = silence.unanswered_video(thread)
+            if unanswered is None:
+                return None  # The shop answered this moment.
+        text, problem = _written(
+            draft, rules, link, [video["link"] for video in videos], unanswered
+        )
     except Exception as error:
         monitoring.failed("shop_email_not_written", type(error).__name__, draft=draft.pk)
         logger.warning("Draft %s couldn't be written", draft.pk, exc_info=True)
@@ -113,7 +123,7 @@ def write(draft_id: int) -> ShopLink | None:
         last_message=last_message,
         write_due_since=None,
     )
-    return link if link.product_search == ShopLink.Search.LOOKING else None
+    return link if link and link.product_search == ShopLink.Search.LOOKING else None
 
 
 def _chosen(draft: Draft) -> list[chats.Chat]:
@@ -122,14 +132,20 @@ def _chosen(draft: Draft) -> list[chats.Chat]:
     return [one for one in chats.of_thread(draft.thread, shops) if one.session.pk in ids]
 
 
-def _written(draft: Draft, link: ShopLink, videos: list[str]) -> tuple[str, str]:
-    """The email with its links in, and why it can't be sent, or ""."""
+def _written(
+    draft: Draft,
+    rules: str,
+    link: ShopLink | None,
+    videos: list[str],
+    unanswered: OutreachMessage | None,
+) -> tuple[str, str]:
+    """The email with its links in, and why it can't be sent, or "". `unanswered` is the video
+    email a follow-up is about."""
     if not settings.PUBLIC_APP_URL:
         return "", NO_ADDRESS
-    if link.switched_off_at is not None:
+    if link is not None and link.switched_off_at is not None:
         return "", LINK_OFF
     thread = draft.thread
-    rules = writing.writing_rules(WritingRules.Kind(draft.kind)).text
     needed = [VIDEO_LINK] if videos else []
     # Julian's rules say whether the shop's own link is in this kind of email.
     if THEIR_LINK in rules.lower():
@@ -142,7 +158,7 @@ def _written(draft: Draft, link: ShopLink, videos: list[str]) -> tuple[str, str]
             instructions=INSTRUCTIONS,
             handoff=ShopEmailHandoff(
                 rules=rules or "None yet: a short, friendly, plain email.",
-                facts=_facts(thread, len(videos)),
+                facts=_facts(thread, len(videos), unanswered),
                 thread=_said(thread),
                 emails_he_sent=_examples(),
                 links_needed=needed,
@@ -151,9 +167,16 @@ def _written(draft: Draft, link: ShopLink, videos: list[str]) -> tuple[str, str]
             output=ShopEmail,
         ).email.strip()
         problem = wrong_with(text, needed)
+        if not problem and link is None and THEIR_LINK in text.lower():
+            problem = "Your rules put no link in a follow-up, and the draft has one."
+        if not problem and unanswered is not None:
+            problem = silence.wrong_with(text, unanswered)
+            # Without them one letter back can't be read. Julian's rules may ask for none.
+            if not problem and letters.answers(rules) and not letters.answers(text):
+                problem = "The draft has no answers with a letter each."
         if not problem:
             break
-    own_link = shop_links.address(settings.PUBLIC_APP_URL, link)
+    own_link = shop_links.address(settings.PUBLIC_APP_URL, link) if link else THEIR_LINK
     return _with_links(text, videos, own_link, thread.product_name), problem
 
 
@@ -202,7 +225,7 @@ def _with_links(text: str, videos: list[str], own_link: str, product: str) -> st
     return writing.filled(text, their_link=own_link, product=product or "product")
 
 
-def _facts(thread: OutreachThread, videos: int) -> list[str]:
+def _facts(thread: OutreachThread, videos: int, unanswered: OutreachMessage | None) -> list[str]:
     facts = [f"The shop: {thread.shop_name or thread.website or thread.shop_email}"]
     if thread.product_name:
         facts.append(f"The product in Julian's first email: {thread.product_name}")
@@ -212,7 +235,9 @@ def _facts(thread: OutreachThread, videos: int) -> list[str]:
             if videos == 1
             else f"This email brings {videos} finished video ads."
         )
-    if (watched := _watched(thread)) is not None:
+    if unanswered is not None:
+        facts += silence.facts(unanswered)
+    elif (watched := _watched(thread)) is not None:
         facts.append(
             "The shop played a video Julian sent earlier."
             if watched

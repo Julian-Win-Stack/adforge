@@ -8724,6 +8724,20 @@ button.shop-words-chip {
   font-size: var(--font-size-12);
 }
 
+/* The answer a shop picked by letter in a follow-up email. */
+.activity-letter {
+  margin: 0;
+  padding: 0 8px 10px;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  overflow-wrap: anywhere;
+}
+
+.activity-letter strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .reply-pile-name {
   display: inline-flex;
   gap: 4px;
@@ -8882,6 +8896,17 @@ button.shop-words-chip {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.to-send-owed {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.to-send-buttons a.text-button {
+  padding-inline: 4px;
+  text-align: center;
+  text-decoration: none;
 }
 
 .to-send-draft[data-writing] {

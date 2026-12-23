@@ -1113,7 +1113,10 @@ export type SharedAnswerPick = "yes" | "product_wrong" | "not_my_style" | "no_vi
 export type SharedQuestion = {
   answer: SharedAnswerPick | null;
   text_sent: boolean;
+  /** The shop's own link, only for a viewer it may be given to. */
   shop_link: string | null;
+  /** The shop has a link that this viewer isn't given: they open it from Julian's email. */
+  link_in_email: boolean;
   seen_before: boolean;
 };
 

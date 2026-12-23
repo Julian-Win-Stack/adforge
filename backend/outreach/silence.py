@@ -1,0 +1,295 @@
+"""The shops that wait on Julian because time passed (ticket #2021): one that didn't answer its
+video for 3 days gets a follow-up, and one that said yes 2 days ago and has no video is owed it.
+drafts.py keeps their rows on To send; here is who is due, and what is known of them."""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Coalesce
+from django.utils import timezone
+
+from activity import staff_looks, timeline
+from activity.models import Row, SharedAnswer
+from chat.models import SharedVideo
+
+from . import chats
+from .models import Draft, OutreachMessage, OutreachThread, ShopLink
+from .newest_words import newest_words
+
+FOLLOWS_UP_AFTER = timedelta(days=3)
+OWED_AFTER = timedelta(days=2)
+# A mailbox nobody could look into for this long may hold an answer we don't know of.
+_LOOKED_WITHIN = timedelta(hours=1)
+
+Kind = Draft.Kind
+State = Draft.State
+Sender = OutreachMessage.Sender
+Pile = OutreachThread.Pile
+
+# How a video got to a shop: our shared link, or before there were any a file on Google Drive.
+_VIDEO = r"/watch/[\w-]+|drive\.google\.com/[^\s?#>)]+|[^\s/]+\.mp4"
+
+
+def due() -> set[int]:
+    """The threads that may be due for either row: a wide net, read every half minute.
+    `unanswered_video` and `owed_since` decide."""
+    return set(_maybe_silent()) | set(_maybe_owed())
+
+
+def same_shop(thread: OutreachThread) -> QuerySet[OutreachThread]:
+    """This thread and any other with the same shop: Julian can have written to it twice."""
+    return OutreachThread.objects.filter(shop_email__iexact=thread.shop_email)
+
+
+# --- No answer for 3 days ---
+
+
+def _maybe_silent() -> QuerySet[OutreachThread, int]:
+    newest = (
+        OutreachMessage.objects.filter(thread=OuterRef("pk"))
+        .exclude(pile=Pile.MACHINE)
+        .order_by("-at", "-pk")
+    )
+    done = Draft.objects.filter(thread=OuterRef("pk"), kind=Kind.FOLLOW_UP).exclude(
+        state=State.WAITING
+    )
+    return (
+        OutreachThread.objects.filter(~Exists(done), never_write=False)
+        .annotate(
+            last_by=Subquery(newest.values("sender")[:1]),
+            last_at=Subquery(newest.values("at")[:1]),
+            last_text=Subquery(newest.values("text")[:1]),
+        )
+        .filter(
+            last_by=Sender.JULIAN,
+            last_at__lte=timezone.now() - FOLLOWS_UP_AFTER,
+            last_text__iregex=_VIDEO,
+        )
+        .values_list("pk", flat=True)
+    )
+
+
+def unanswered_video(thread: OutreachThread) -> OutreachMessage | None:
+    """Julian's email with the video, when the shop has been silent about it for 3 days and
+    never got a follow-up. Anything he wrote after it was his follow-up, the same link again
+    too."""
+    shops = same_shop(thread)
+    emails = OutreachMessage.objects.filter(thread__in=shops).exclude(pile=Pile.MACHINE)
+    video = emails.order_by("at", "pk").last()
+    if (
+        video is None
+        or video.thread_id != thread.pk
+        or video.sender != Sender.JULIAN
+        or video.at > timezone.now() - FOLLOWS_UP_AFTER
+    ):
+        return None
+    earlier = [
+        newest_words(text)
+        for text in emails.filter(sender=Sender.JULIAN)
+        .exclude(pk=video.pk)
+        .values_list("text", flat=True)
+    ]
+    if not _videos_in([newest_words(video.text)]) - _videos_in(earlier):
+        return None
+    if Draft.objects.filter(thread__in=shops, kind=Kind.FOLLOW_UP).exclude(state=State.WAITING):
+        return None
+    # An answer under an earlier video is one too: the shop said what it thinks.
+    answered = SharedAnswer.objects.filter(
+        shared_video__in=chats.links_in([newest_words(video.text), *earlier])
+    ).exclude(viewer__in=staff_looks.staff_viewers())
+    return None if answered.exists() else video
+
+
+def _videos_in(texts: Iterable[str]) -> set[str]:
+    return {found for text in texts for found in re.findall(_VIDEO, text, re.IGNORECASE)}
+
+
+def is_followed(thread: OutreachThread) -> bool:
+    """Whether every mailbox the shop was written to from was looked into lately, so that no
+    answer in one is news."""
+    looked = same_shop(thread).values_list("mailbox__last_checked_at", flat=True)
+    return all(at is not None and at > timezone.now() - _LOOKED_WITHIN for at in looked)
+
+
+def _links(video: OutreachMessage) -> QuerySet[SharedVideo]:
+    return chats.links_in([newest_words(video.text)])
+
+
+@dataclass(frozen=True)
+class Watched:
+    """What the shop did with the videos of one email."""
+
+    # How many videos the email brought, and how many of them were played.
+    videos: int
+    played: int
+    last_at: datetime | None
+    to_the_end: bool
+    furthest: str
+    # False for a video from before shared links: nothing says if it was played.
+    known: bool
+
+
+def watched(video: OutreachMessage) -> Watched:
+    links = list(_links(video))
+    viewers = staff_looks.staff_viewers()
+    plays = [
+        row
+        for row in Row.objects.filter(shared_video__in=links, kind=Row.Kind.SHARED_PLAY)
+        if staff_looks.counts(row, viewers)
+    ]
+    furthest = max(plays, key=lambda row: row.details.get("furthest") or 0.0, default=None)
+    return Watched(
+        videos=len(links),
+        played=len({row.shared_video_id for row in plays}),
+        last_at=max((row.at for row in plays), default=None),
+        to_the_end=any(row.details.get("ended") for row in plays),
+        furthest=timeline.played_to(furthest.details) if furthest else "",
+        known=bool(links),
+    )
+
+
+def day(when: datetime) -> str:
+    """ "Dec 19", in Julian's own time."""
+    local = when.astimezone(timeline.PACIFIC)
+    return f"{local:%b} {local.day}"
+
+
+def watched_words(video: OutreachMessage) -> str:
+    """ "Watched the video Dec 19, to the end." """
+    seen = watched(video)
+    if not seen.known:
+        return f"You sent the video {day(video.at)}."
+    what = "the video" if seen.videos == 1 else "the videos"
+    if seen.last_at is None:
+        return f"Hasn't watched {what} you sent {day(video.at)}."
+    if seen.videos > 1:
+        what = f"{seen.played} of the {seen.videos} videos"
+    how_far = "to the end" if seen.to_the_end else f"up to {seen.furthest}"
+    return f"Watched {what} {day(seen.last_at)}, {how_far}."
+
+
+NOT_WATCHED = 'The shop has not watched yet, so "Haven\'t had time to look yet" is an answer.'
+
+
+def facts(video: OutreachMessage) -> list[str]:
+    """What the follow-up's writer is told of the silence."""
+    seen = watched(video)
+    many = f"{seen.videos} video ads" if seen.videos > 1 else "a video ad"
+    said = [f"Julian sent {many} on {day(video.at)}, and the shop has not answered since."]
+    if seen.last_at is not None:
+        said.append(watched_words(video).replace("Watched", "The shop watched", 1))
+    elif seen.known:
+        said.append(NOT_WATCHED)
+    else:
+        said.append("It is not known if the shop watched.")
+    return said
+
+
+# "Haven't had time to look yet", "didn't get a chance to watch it", "I haven't watched it".
+# Not "haven't had time to post".
+_NOT_LOOKED = re.compile(
+    r"\b(?:haven|hadn|didn|not)\W?t?\s+(?:yet\s+)?"
+    r"(?:(?:had|have|got|gotten|get|found|find)\s+(?:\w+\s+){0,2}(?:time|chance|moment|minute)\b"
+    r"(?:\s+(?:to|for|yet|and)){0,3}\s+(?:\w+\s+)?)?"
+    r"(?:look|watch|see|seen|view|check|open)(?:ed)?\b",
+    re.IGNORECASE,
+)
+
+
+def wrong_with(text: str, video: OutreachMessage) -> str:
+    """Why this follow-up doesn't fit what is known, or ""."""
+    if watched(video).last_at is not None and _NOT_LOOKED.search(text):
+        return "The shop watched the video, so “Haven't had time to look yet” doesn't fit."
+    return ""
+
+
+# --- A video owed ---
+
+
+def _maybe_owed() -> QuerySet[OutreachThread, int]:
+    sent = OutreachMessage.objects.filter(
+        thread=OuterRef("pk"), sender=Sender.JULIAN, text__iregex=_VIDEO
+    )
+    decided = Draft.objects.filter(thread=OuterRef("pk"), state=State.SKIPPED).filter(
+        kind__in=[Kind.VIDEO_OWED, Kind.VIDEO_READY]
+    )
+    return (
+        OutreachThread.objects.filter(~Exists(sent), ~Exists(decided), never_write=False)
+        .annotate(yes=Max("messages__at", filter=Q(messages__pile=Pile.YES)))
+        .annotate(since=Coalesce(F("auto_replied_at"), F("yes")))
+        .filter(since__lte=timezone.now() - OWED_AFTER, shop_link__started_at=None)
+        .values_list("pk", flat=True)
+    )
+
+
+def said_yes_at(thread: OutreachThread) -> datetime | None:
+    """When the shop said yes: its newest clear yes, or the one the automatic reply answered."""
+    said = thread.messages.filter(pile=Pile.YES)
+    if thread.auto_replied_at is not None:
+        said = said.filter(at__lte=thread.auto_replied_at)
+    yes = said.aggregate(at=Max("at"))["at"]
+    return yes or thread.auto_replied_at
+
+
+def is_owed(thread: OutreachThread) -> bool:
+    """Whether the shop said yes 2 days ago and still waits for its video: none was emailed, it
+    didn't make one with its own link, and Julian didn't skip it."""
+    shops = same_shop(thread)
+    since = thread.auto_replied_at or said_yes_at(thread)
+    if since is None or since > timezone.now() - OWED_AFTER:
+        return False
+    if OutreachMessage.objects.filter(
+        thread__in=shops, sender=Sender.JULIAN, text__iregex=_VIDEO
+    ).exists():
+        return False
+    if ShopLink.objects.filter(thread__in=shops, started_at__isnull=False).exists():
+        return False
+    of_shop = Draft.objects.filter(thread__in=shops)
+    decided = Q(state=State.SKIPPED, kind__in=[Kind.VIDEO_OWED, Kind.VIDEO_READY])
+    if of_shop.filter(decided | Q(state=State.SENT, kind=Kind.VIDEO_READY)).exists():
+        return False
+    # Two threads with one shop still owe it one video.
+    return (
+        not of_shop.filter(state=State.WAITING, kind=Kind.VIDEO_OWED)
+        .exclude(thread=thread)
+        .exists()
+    )
+
+
+def owed_words(thread: OutreachThread) -> tuple[str, str]:
+    """What the row says, and the end of it that stands out."""
+    yes = said_yes_at(thread)
+    said = f"Said yes {_ago(yes)}" if yes else "Said yes"
+    if thread.auto_replied_at is None:
+        return f"{said}.", "No video was sent."
+    link = ShopLink.objects.filter(thread=thread).first()
+    if link is not None and link.opened_at is not None:
+        return f"{said}, got the automatic reply,", "opened its link but made no ad."
+    return f"{said}, got the automatic reply,", "hasn't used its link."
+
+
+def _ago(when: datetime) -> str:
+    days = (
+        timezone.now().astimezone(timeline.PACIFIC).date()
+        - when.astimezone(timeline.PACIFIC).date()
+    ).days
+    return f"{days} days ago" if days <= 7 else day(when)
+
+
+def product_pages(threads: Iterable[OutreachThread]) -> dict[int, tuple[str, str]]:
+    """Where to make each shop's ad from, by the thread's id, with the button's words: its
+    product's page, or its site where that page isn't known."""
+    links = {
+        link.thread_id: link.product_page
+        for link in ShopLink.objects.filter(thread__in=threads).exclude(product_page="")
+    }
+    found = {}
+    for thread in threads:
+        if page := links.get(thread.pk):
+            found[thread.pk] = (page, "Open its product page")
+        elif thread.website:
+            found[thread.pk] = (f"https://{thread.website}", "Open its site")
+    return found

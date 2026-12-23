@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ShopEmailLine, ShopPill } from "./ChatShop";
-import type { ChatShop, DraftRow, PickRow, ShopChat, ToSendRow } from "./outreachApi";
+import type { ChatShop, DraftRow, OwedRow, PickRow, ShopChat, ToSendRow } from "./outreachApi";
 import { onDay, ToSendDialog } from "./ToSend";
 
 const LINK = "https://app.example/watch/one";
@@ -232,6 +232,43 @@ test("a reply that needs staff can be moved to another pile from its row", async
   await user.click(await screen.findByRole("button", { name: /Anything else/ }));
   await user.click(screen.getByRole("menuitemradio", { name: /Clear yes/ }));
   expect(sent[0]).toMatchObject({ path: "/api/outreach/messages/9/pile/", body: { pile: "yes" } });
+});
+
+test("a silent shop's row says what is known instead of what it last said", async () => {
+  rows = [
+    draft({
+      kind: "follow_up",
+      chats: [],
+      known: { words: "Watched the video Dec 19, to the end.", end: "No reply, no tap." },
+    }),
+  ];
+  shown();
+  await screen.findByText("No answer for 3 days");
+  expect(screen.getByText("No reply, no tap.").parentElement?.textContent).toBe(
+    "Watched the video Dec 19, to the end. No reply, no tap.",
+  );
+  expect(screen.queryByText(/They said/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+});
+
+test("a video owed has the shop's page and Skip, and nothing to send", async () => {
+  const owed: OwedRow = {
+    ...pick([]),
+    id: "draft-8",
+    kind: "video_owed",
+    draft: 8,
+    known: { words: "Said yes 2 days ago, got the automatic reply,", end: "hasn't used its link." },
+    page: { url: "https://birch.example/candle", words: "Open its product page" },
+  };
+  rows = [owed];
+  const { user } = shown();
+  expect(await screen.findByText(/You promised this shop a video/)).toBeTruthy();
+  const page = screen.getByRole("link", { name: "Open its product page" });
+  expect(page.getAttribute("href")).toBe("https://birch.example/candle");
+  for (const name of ["Send", "Edit"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByText(/goes out on/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Skip" }));
+  expect(sent[0].path).toBe("/api/outreach/drafts/8/skip/");
 });
 
 test("a day reads as today with the time, or as its date", () => {

@@ -22,6 +22,8 @@ export type ActivityShop = {
     wrote_to: string;
     from: string;
     reply: { id: number; pile: Pile } | null;
+    /** The answer the shop picked by letter in a follow-up email. */
+    letter: { letter: string; says: string; at: string } | null;
     never_write: boolean;
   } | null;
 };
@@ -44,7 +46,9 @@ export type ActivityPerson = {
   /** Only for a shop with its own link (ticket #2016). */
   shop?: ActivityShop | null;
   /** The link's own id, on a shop with no account yet. */
-  link?: number;
+  link?: number | null;
+  /** The email thread's id, on a shop with no link that answered a follow-up by letter. */
+  thread?: number | null;
 };
 
 export type ActivityList = {

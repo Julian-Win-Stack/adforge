@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db.migrations.recorder import MigrationRecorder
-from django.db.models import Count, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from accounts.auth import MACHINE_USERNAME
@@ -38,7 +38,7 @@ from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
-from outreach.models import Mailbox, OutreachMessage, ShopLink
+from outreach.models import Mailbox, OutreachMessage, OutreachThread, ShopLink
 
 from . import staff_looks
 from .models import PostAnswer, Row, SharedAnswer, Visit
@@ -146,6 +146,7 @@ class Person:
     steps: list[Step]
     shop_link: ShopLink | None = None
     reply: OutreachMessage | None = None
+    letter: OutreachMessage | None = None
 
     @property
     def stopped_at(self) -> str | None:
@@ -167,7 +168,11 @@ class Person:
             "ads_finished": self.ads_finished,
             "steps": [step.as_json() for step in self.steps],
             "stopped_at": self.stopped_at,
-            "shop": _shop_json(self.shop_link, self.reply) if self.shop_link else None,
+            "shop": (
+                _shop_json(self.shop_link, self.shop_link.thread, self.reply, self.letter)
+                if self.shop_link
+                else None
+            ),
         }
 
 
@@ -176,13 +181,17 @@ def _stopped_at(steps: list[Step]) -> str | None:
     return reached[-1] if reached else None
 
 
-def _shop_json(link: ShopLink, reply: OutreachMessage | None) -> dict[str, Any]:
-    """The shop a link was made for, the email thread Julian wrote to it in, and the pile of
-    its `reply` there."""
-    thread = link.thread
+def _shop_json(
+    link: ShopLink | None,
+    thread: OutreachThread | None,
+    reply: OutreachMessage | None,
+    letter: OutreachMessage | None,
+) -> dict[str, Any]:
+    """The shop, by the name its link was made for, the email thread Julian wrote to it in, the
+    pile of its `reply` there, and the `letter` it answered a follow-up with."""
     return {
-        "name": link.shop_name,
-        "switched_off": link.switched_off_at is not None,
+        "name": link.shop_name if link else str(thread),
+        "switched_off": link is not None and link.switched_off_at is not None,
         "thread": (
             {
                 "url": thread.open_url,
@@ -193,6 +202,11 @@ def _shop_json(link: ShopLink, reply: OutreachMessage | None) -> dict[str, Any]:
                     else f"Gmail, {thread.mailbox.address}"
                 ),
                 "reply": {"id": reply.pk, "pile": reply.pile} if reply else None,
+                "letter": (
+                    {"letter": letter.letter, "says": letter.letter_says, "at": letter.at}
+                    if letter
+                    else None
+                ),
                 "never_write": thread.never_write,
             }
             if thread
@@ -214,6 +228,14 @@ def _replies(links: Iterable[ShopLink]) -> dict[int, OutreachMessage]:
     return {link.pk: by_thread[link.thread_id] for link in listed if link.thread_id in by_thread}
 
 
+def _letters(threads: Iterable[OutreachThread | None]) -> dict[int | None, OutreachMessage]:
+    """The newest letter each shop answered a follow-up with, by its thread's id."""
+    lettered = OutreachMessage.objects.filter(
+        thread__in=[thread for thread in threads if thread]
+    ).exclude(letter="")
+    return {one.thread_id: one for one in lettered.order_by("at", "pk")}
+
+
 def _saw_link(facts: _Facts, link: ShopLink) -> None:
     facts.saw("link_sent", link.sent_at)
     facts.saw("link_opened", link.opened_at)
@@ -222,36 +244,59 @@ def _saw_link(facts: _Facts, link: ShopLink) -> None:
 
 def not_started(began: datetime) -> list[dict[str, Any]]:
     """The shops with a link and no account yet, as `Person.as_json` gives a person: they have
-    no account id, and were last seen when the link was first opened."""
+    no account id, and were last seen when the link was first opened. And the shops that were
+    never sent a link and answered a follow-up with a letter: they have no steps."""
     rows = []
     # A link only a draft on To send holds has not reached the shop.
     held = Q(sent_at=None, opened_at=None)
     links = list(_shop_links().filter(account=None).exclude(held))
     replies = _replies(links)
+    letters = _letters([link.thread for link in links])
     for link in links:
         facts = _Facts()
         _saw_link(facts, link)
         steps = _steps(facts.first, began, SHOP_LINK_STEPS)
+        shop = _shop_json(link, link.thread, replies.get(link.pk), letters.get(link.thread_id))
         rows.append(
-            {
-                "id": None,
-                "email": link.email,
-                "joined_at": None,
-                "joined_by": None,
-                "last_seen_at": link.opened_at,
-                "on_now": False,
-                "device": None,
-                "visits": 0,
-                "days": 0,
-                "chats": 0,
-                "ads_finished": 0,
-                "steps": [step.as_json() for step in steps],
-                "stopped_at": _stopped_at(steps),
-                "shop": _shop_json(link, replies.get(link.pk)),
-                "link": link.pk,
-            }
+            _no_account(link.email, link.opened_at, steps, shop) | {"link": link.pk, "thread": None}
+        )
+    lettered = list(
+        OutreachThread.objects.filter(
+            Exists(OutreachMessage.objects.filter(thread=OuterRef("pk")).exclude(letter="")),
+            ~Exists(ShopLink.objects.filter(thread=OuterRef("pk")).exclude(held, account=None)),
+        ).select_related("mailbox")
+    )
+    by_thread = sorting.shown_replies(lettered, no_first=True)
+    letters = _letters(lettered)
+    for thread in lettered:
+        letter = letters[thread.pk]
+        shop = _shop_json(None, thread, by_thread.get(thread.pk), letter)
+        rows.append(
+            _no_account(thread.shop_email, letter.at, [], shop)
+            | {"link": None, "thread": thread.pk}
         )
     return rows
+
+
+def _no_account(
+    email: str, seen: datetime | None, steps: list[Step], shop: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "id": None,
+        "email": email,
+        "joined_at": None,
+        "joined_by": None,
+        "last_seen_at": seen,
+        "on_now": False,
+        "device": None,
+        "visits": 0,
+        "days": 0,
+        "chats": 0,
+        "ads_finished": 0,
+        "steps": [step.as_json() for step in steps],
+        "stopped_at": _stopped_at(steps),
+        "shop": shop,
+    }
 
 
 def shops() -> QuerySet[User]:
@@ -354,6 +399,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
     )
     links = {link.account_id: link for link in _shop_links().filter(account__in=ids)}
     replies = _replies(links.values())
+    letters = _letters([link.thread for link in links.values()])
 
     began = recorded_from()
     found = []
@@ -388,6 +434,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
                 steps=_steps(mine.first, began, SHOP_LINK_STEPS if own_link else STEPS),
                 shop_link=own_link,
                 reply=replies.get(own_link.pk) if own_link else None,
+                letter=letters.get(own_link.thread_id) if own_link else None,
             )
         )
     return found
