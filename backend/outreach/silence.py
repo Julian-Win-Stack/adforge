@@ -1,6 +1,7 @@
 """The shops that wait on Julian because time passed (ticket #2021): one that didn't answer its
 video for 3 days gets a follow-up, and one that said yes 2 days ago and has no video is owed it.
-drafts.py keeps their rows on To send; here is who is due, and what is known of them."""
+drafts.py keeps their rows on To send; here is who is due, and what is known of them. Also how
+long a shop has waited for the email Julian owes it, so that a late one says sorry."""
 
 import re
 from collections.abc import Iterable
@@ -21,6 +22,8 @@ from .newest_words import newest_words
 
 FOLLOWS_UP_AFTER = timedelta(days=3)
 OWED_AFTER = timedelta(days=2)
+# An email the shop waited longer for says sorry.
+LATE_AFTER = timedelta(days=3)
 # A mailbox nobody could look into for this long may hold an answer we don't know of.
 _LOOKED_WITHIN = timedelta(hours=1)
 
@@ -204,6 +207,52 @@ def wrong_with(text: str, video: OutreachMessage) -> str:
     if watched(video).last_at is not None and _NOT_LOOKED.search(text):
         return "The shop watched the video, so “Haven't had time to look yet” doesn't fit."
     return ""
+
+
+# --- How long the shop has waited ---
+
+
+def waits_since(draft: Draft) -> datetime | None:
+    """Since when the shop waits for this email: its first one after Julian's last. For a video,
+    also its first clear yes after the last video he sent, as an email without the video (the
+    automatic reply, a short note) is not what it waits for. None when it waits for nothing: a
+    follow-up comes after the shop's own silence."""
+    if draft.kind == Kind.FOLLOW_UP:
+        return None
+    of_shop = same_shop(draft.thread) if draft.kind == Kind.VIDEO_READY else [draft.thread]
+    unanswered: datetime | None = None
+    said_yes: datetime | None = None
+    for email in OutreachMessage.objects.filter(thread__in=of_shop).order_by("at", "pk"):
+        if email.sender == Sender.JULIAN:
+            unanswered = None
+            if _videos_in([newest_words(email.text)]):
+                said_yes = None
+        elif email.pile != Pile.MACHINE:
+            unanswered = unanswered or email.at
+            if email.pile == Pile.YES:
+                said_yes = said_yes or email.at
+    waits = [unanswered, said_yes if draft.kind == Kind.VIDEO_READY else None]
+    return min((at for at in waits if at is not None), default=None)
+
+
+def is_late(draft: Draft) -> bool:
+    since = waits_since(draft)
+    return since is not None and since < timezone.now() - LATE_AFTER
+
+
+def wait_facts(draft: Draft) -> list[str]:
+    """What the writer is told of today and of the wait. Code says if it is late: a model
+    counts days badly."""
+    said = [f"Today is {day(timezone.now())}, {timezone.now().astimezone(timeline.PACIFIC):%Y}."]
+    since = waits_since(draft)
+    if since is not None:
+        days = (timezone.now() - since).days
+        waited = "less than a day" if not days else "1 day" if days == 1 else f"{days} days"
+        said.append(
+            f"The shop has waited {waited} for this email, since {day(since)}. "
+            + ("Julian is late." if is_late(draft) else "Julian is not late.")
+        )
+    return said
 
 
 # --- A video owed ---

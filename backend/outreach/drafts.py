@@ -155,7 +155,7 @@ def _keep_video(thread: OutreachThread, draft: Draft | None, shops: chats.Shops)
     if files != [video["file"] for video in draft.videos]:
         _new_videos(draft, counting, files)
     elif not draft.edited_at:
-        _again_if_they_wrote(draft)
+        _again_if_it_no_longer_fits(draft)
     elif not draft.problem and _julian_wrote_since(draft):
         draft.problem = WROTE_SINCE
         draft.save(update_fields=["problem"])
@@ -272,7 +272,7 @@ def _keep_reply(thread: OutreachThread, draft: Draft | None) -> None:
                 thread=thread, kind=Kind.UNCLEAR_REPLY, write_due_since=timezone.now()
             )
     elif not draft.edited_at:
-        _again_if_they_wrote(draft)
+        _again_if_it_no_longer_fits(draft)
 
 
 def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
@@ -326,13 +326,14 @@ def newest_message(thread: OutreachThread) -> OutreachMessage | None:
     return of_people(thread).order_by("at", "pk").last()
 
 
-def _again_if_they_wrote(draft: Draft) -> None:
+def _again_if_it_no_longer_fits(draft: Draft) -> None:
     """A draft answers the thread as it was. After another email in it, it is written again,
-    once that email is sorted: a machine's changes nothing."""
-    if (
-        draft.write_due_since is None
-        and not being_read(_this(draft.thread))
-        and draft.last_message != newest_message(draft.thread)
+    once that email is sorted: a machine's changes nothing. Also once the shop has waited so
+    long that it should say sorry."""
+    if draft.write_due_since or being_read(_this(draft.thread)):
+        return
+    if draft.last_message != newest_message(draft.thread) or draft.written_late != silence.is_late(
+        draft
     ):
         _write_again(draft)
 

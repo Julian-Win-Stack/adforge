@@ -232,6 +232,67 @@ def test_a_video_sent_before_there_were_shared_links_is_followed_up() -> None:
     assert video and silence.watched_words(video) == f"You sent the video {silence.day(video.at)}."
 
 
+# --- How long the shop has waited ---
+
+
+def waited(thread: OutreachThread, kind: str = "video_ready") -> float | None:
+    """For how many days the shop has waited for this kind of email."""
+    since = silence.waits_since(Draft(thread=thread, kind=kind))
+    return round((timezone.now() - since) / DAY, 1) if since else None
+
+
+def asks(thread: OutreachThread, days: float, pile: str = "yes") -> None:
+    email = said(thread, "Hello", pile)
+    OutreachMessage.objects.filter(pk=email.pk).update(at=timezone.now() - days * DAY)
+
+
+def answers(thread: OutreachThread, days: float, text: str = "One moment") -> None:
+    wrote(thread, text, at=timezone.now() - days * DAY)
+
+
+def test_since_when_a_shop_waits() -> None:
+    thread = a_thread()
+    thread.messages.all().delete()
+    answers(thread, 20, "I made a video ad of your board. Reply yes")
+    assert waited(thread) is None
+    asks(thread, 9)
+    answers(thread, 8.9)  # The automatic reply, or a note: the shop still waits for its video.
+    assert (waited(thread), waited(thread, "unclear_reply")) == (9, None)
+    # A robot's email asks nothing, and a second question waits as long as the first.
+    asks(thread, 8, "machine")
+    asks(thread, 7, "other")
+    asks(thread, 1, "other")
+    assert (waited(thread), waited(thread, "unclear_reply")) == (9, 7)
+    # The video went, from another thread with the shop; then it wanted another one.
+    twin = a_thread("twin", shop_email="Tom@Oakridge.example")
+    twin.messages.all().delete()
+    answers(twin, 0.5, "Here: https://app.example/watch/abc")
+    assert (waited(thread), waited(thread, "unclear_reply")) == (None, 7)
+    asks(twin, 0.1)
+    assert (waited(thread), waited(thread, "follow_up")) == (0.1, None)
+
+
+def test_a_draft_is_written_again_once_it_is_late_and_only_then(fake_model: FakeModel) -> None:
+    thread = a_thread(pile="other")
+    asked: list[draft_writing.ShopEmailHandoff] = []
+    draft = kept_and_written(fake_model, "Hi, [their link]", asked=asked)
+    drafts.keep()
+    assert not drafts.due().exists()
+
+    thread.messages.filter(sender="julian").update(at=timezone.now() - 9 * DAY)
+    thread.messages.filter(sender="shop").update(at=timezone.now() - 3.1 * DAY)
+    draft = kept_and_written(fake_model, "Sorry, [their link]", asked=asked)
+    drafts.keep()
+    assert not drafts.due().exists()
+    assert ["is late." in " ".join(one.facts) for one in asked] == [False, True]
+    assert "waited 3 days" in " ".join(asked[1].facts)
+
+    # Julian's own words stay, however long the shop waits.
+    Draft.objects.filter(pk=draft.pk).update(written_late=False, edited_at=timezone.now())
+    drafts.keep()
+    assert not drafts.due().exists()
+
+
 # --- A video owed ---
 
 
