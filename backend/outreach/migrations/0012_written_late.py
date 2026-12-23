@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("outreach", "0010_gmail_all_searched"),
+        ("outreach", "0011_doubled_video_links"),
     ]
 
     operations = [

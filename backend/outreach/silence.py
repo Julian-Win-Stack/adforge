@@ -16,7 +16,7 @@ from activity import staff_looks, timeline
 from activity.models import Row, SharedAnswer
 from chat.models import SharedVideo
 
-from . import chats
+from . import chats, letters
 from .models import Draft, OutreachMessage, OutreachThread, ShopLink
 from .newest_words import newest_words
 
@@ -215,11 +215,17 @@ def wrong_with(text: str, video: OutreachMessage) -> str:
 def waits_since(draft: Draft) -> datetime | None:
     """Since when the shop waits for this email: its first one after Julian's last. For a video,
     also its first clear yes after the last video he sent, as an email without the video (the
-    automatic reply, a short note) is not what it waits for. None when it waits for nothing: a
-    follow-up comes after the shop's own silence."""
+    automatic reply, a short note) is not what it waits for. An email Julian skipped, or that is
+    only a letter, waits for nothing, nor does a yes once the shop made an ad itself. None when it
+    waits for nothing: a follow-up comes after the shop's own silence."""
     if draft.kind == Kind.FOLLOW_UP:
         return None
     of_shop = same_shop(draft.thread) if draft.kind == Kind.VIDEO_READY else [draft.thread]
+    skipped = Draft.objects.filter(thread__in=of_shop, state=State.SKIPPED)
+    answers_done = dict(skipped.values_list("thread").annotate(Max("last_message__at")))
+    no_video = skipped.filter(kind__in=[Kind.VIDEO_OWED, Kind.VIDEO_READY])
+    videos_done = no_video.aggregate(at=Max("last_message__at"))["at"]
+    own_ad = ShopLink.objects.filter(thread__in=of_shop).aggregate(at=Max("started_at"))["at"]
     unanswered: datetime | None = None
     said_yes: datetime | None = None
     for email in OutreachMessage.objects.filter(thread__in=of_shop).order_by("at", "pk"):
@@ -227,17 +233,26 @@ def waits_since(draft: Draft) -> datetime | None:
             unanswered = None
             if _videos_in([newest_words(email.text)]):
                 said_yes = None
-        elif email.pile != Pile.MACHINE:
-            unanswered = unanswered or email.at
-            if email.pile == Pile.YES:
+        elif email.pile != Pile.MACHINE and not letters.is_only_a_letter(email):
+            if not _by(email.at, answers_done.get(email.thread_id)):
+                unanswered = unanswered or email.at
+            if email.pile == Pile.YES and not _by(email.at, videos_done, own_ad):
                 said_yes = said_yes or email.at
     waits = [unanswered, said_yes if draft.kind == Kind.VIDEO_READY else None]
     return min((at for at in waits if at is not None), default=None)
 
 
+def _by(at: datetime, *moments: datetime | None) -> bool:
+    return any(moment is not None and at <= moment for moment in moments)
+
+
 def is_late(draft: Draft) -> bool:
     since = waits_since(draft)
     return since is not None and since < timezone.now() - LATE_AFTER
+
+
+LATE = "Julian is late."
+NOT_LATE = "Julian is not late."
 
 
 def wait_facts(draft: Draft) -> list[str]:
@@ -250,7 +265,7 @@ def wait_facts(draft: Draft) -> list[str]:
         waited = "less than a day" if not days else "1 day" if days == 1 else f"{days} days"
         said.append(
             f"The shop has waited {waited} for this email, since {day(since)}. "
-            + ("Julian is late." if is_late(draft) else "Julian is not late.")
+            + (LATE if is_late(draft) else NOT_LATE)
         )
     return said
 
