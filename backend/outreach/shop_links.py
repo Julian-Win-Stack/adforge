@@ -4,6 +4,7 @@ shows, and starting the shop's account and first session from it."""
 from dataclasses import dataclass
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -77,6 +78,15 @@ def went_out(thread: OutreachThread, text: str) -> None:
 def address(base: str, link: ShopLink) -> str:
     """The link itself, at the site's address `base`."""
     return f"{base.rstrip('/')}/start/{link.token}"
+
+
+def way_back(account: User) -> str | None:
+    """The address of the shop's own link when an email to `account` may carry it, or None.
+    Not for a typed email, which may be a stranger's (ADR 0055): the link would sign them in."""
+    link = ShopLink.objects.filter(account=account, switched_off_at=None, email_typed=False).first()
+    if link is None or account.email.lower() != link.email.lower():
+        return None
+    return address(settings.PUBLIC_APP_URL, link)
 
 
 def opened(token: str, *, lock: bool = False) -> ShopLink:

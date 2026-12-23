@@ -331,7 +331,8 @@ class _Everything:
             emailed_to = {self.thread_shop[pk].key for pk in one.threads if pk in self.thread_shop}
             if its is None or emailed_to - {its.key}:
                 outside.append(one)
-            elif one.link.made_by_id == owner and not one.emailed_at:
+            elif one.link.made_by_id in (owner, None) and not one.emailed_at:
+                # Made by the shop, or by the app for its ready email (ready_mail.py).
                 its.own_videos.append(one)
             else:
                 (its.videos if one.given else its.marked).append(one)

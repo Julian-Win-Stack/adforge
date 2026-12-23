@@ -411,9 +411,9 @@ function OwnLinks({ videos }: { videos: WholeShop["own_videos"] }) {
   if (videos.length === 0) return null;
   return (
     <>
-      <h4>Links this shop made itself</h4>
+      <h4>Links to this shop's own ads</h4>
       <div className="activity-table-scroll">
-        <table className="activity-table" aria-label="Links this shop made itself">
+        <table className="activity-table" aria-label="Links to this shop's own ads">
           <thead>
             <tr>
               <th>Video</th>

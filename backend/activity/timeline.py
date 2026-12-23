@@ -757,8 +757,12 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
     for link in SharedVideo.objects.filter(attachment__message__session__owner=user).select_related(
         "attachment__message"
     ):
-        by = "owner" if link.made_by_id == user.pk else "staff"
-        who = "Made" if by == "owner" else "Staff made"
+        if link.made_by_id is None:  # For the ready email (ready_mail.py).
+            by, who = "app", "The app made"
+        elif link.made_by_id == user.pk:
+            by, who = "owner", "Made"
+        else:
+            by, who = "staff", "Staff made"
         video = video_name(link.attachment.ad, link.attachment.scene)
         session = link.attachment.message.session_id
         lines.append(
