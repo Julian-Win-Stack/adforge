@@ -9,6 +9,7 @@ from base64 import urlsafe_b64encode
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, QuerySet
 from django.db.models.functions import Lower
@@ -358,6 +359,7 @@ class Draft(models.Model):
         VIDEO_READY = "video_ready", "Video ready"
         UNCLEAR_REPLY = "unclear_reply", "Answer to an unclear reply"
         FOLLOW_UP = "follow_up", "Follow-up"
+        ASKED_FOR = "asked_for", "An email you asked for"
         VIDEO_OWED = "video_owed", "Video owed"
         NO_PAGE = "no_page", "No product page found"
 
@@ -395,6 +397,16 @@ class Draft(models.Model):
         blank=True,
         db_index=True,
         help_text="Since when it waits to be written, or written again. Blank: it is written.",
+    )
+    changes_text = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text="It is written again for a new note: from the text as it stands, not afresh.",
+    )
+    written_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When its words were last written, by AdForge or by Julian.",
     )
     written_late = models.BooleanField(
         default=False,
@@ -442,6 +454,28 @@ class Draft(models.Model):
         return f"{self.get_kind_display()}, {self.get_state_display().lower()}"
 
 
+class ShopNote(models.Model):
+    """What Julian told AdForge about one shop, typed on a row of To send or on the Shops page.
+    It stays for the shop's later emails too (notes.py)."""
+
+    thread = models.ForeignKey(OutreachThread, on_delete=models.CASCADE, related_name="notes")
+    text = models.TextField()
+    at = models.DateTimeField(default=timezone.now)
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["at", "id"]
+
+    def __str__(self) -> str:
+        return self.text[:80]
+
+
 class WritingRules(models.Model):
     """One box of "How I write to shops". The automatic reply's box is sent word for word;
     the others hold rules and examples for the model that writes the drafts. Read it through
@@ -452,10 +486,14 @@ class WritingRules(models.Model):
         VIDEO_READY = "video_ready", "Email with the video link"
         FOLLOW_UP = "follow_up", "Follow-up after 3 days of silence"
         UNCLEAR_REPLY = "unclear_reply", "Answer to an unclear reply"
+        ASKED_FOR = "asked_for", "An email you ask for"
 
     kind = models.CharField(max_length=20, choices=Kind.choices, unique=True)
     text = models.TextField(blank=True)
     saved_at = models.DateTimeField(auto_now=True)
+    changed_at = models.DateTimeField(
+        default=timezone.now, help_text="When Julian last saved other words than there were."
+    )
 
     class Meta:
         verbose_name_plural = "writing rules"
@@ -515,8 +553,8 @@ class AutomaticAd(models.Model):
 
 
 class OutreachSettings(models.Model):
-    """The switches of what AdForge does by itself, one row, read through current(). Each is off
-    until Julian turns it on, and no deploy changes it."""
+    """The switches of what AdForge does by itself, each off until Julian turns it on, and his
+    number of hours for a late email. One row, read through current(); no deploy changes it."""
 
     automatic_reply_on_since = models.DateTimeField(
         null=True,
@@ -537,6 +575,11 @@ class OutreachSettings(models.Model):
         blank=True,
         related_name="+",
         help_text="Who turned it on: the ads' chats are theirs.",
+    )
+    late_after_hours = models.PositiveSmallIntegerField(
+        default=24,
+        validators=[MinValueValidator(1), MaxValueValidator(720)],
+        help_text="An email to a shop that has waited more hours than this says sorry.",
     )
 
     class Meta:

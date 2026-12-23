@@ -33,11 +33,13 @@ export function ActivityDialog({
   start,
   onClose,
   onOpenChat,
+  onToSend,
 }: {
   start: ActivityLink;
   onClose: () => void;
   /** `at` is where Activity stood, for the way back from the chat. */
   onOpenChat: (sessionId: string, at: ActivityLink) => void;
+  onToSend: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(start.tab ?? "shops");
 
@@ -91,7 +93,18 @@ export function ActivityDialog({
             </button>
           ))}
         </div>
-        {tab === "shops" ? <ShopsTab start={start} onOpenChat={openChat} /> : <LinksTab />}
+        {tab === "shops" ? (
+          <ShopsTab
+            start={start}
+            onOpenChat={openChat}
+            onToSend={() => {
+              onClose();
+              onToSend();
+            }}
+          />
+        ) : (
+          <LinksTab />
+        )}
       </div>
     </div>
   );

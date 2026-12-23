@@ -261,6 +261,7 @@ const WHOLE: WholeShop = {
       never_write: false,
     },
   ],
+  ask: { state: "ask", thread: 4 },
   made_chats: [CHAT],
   own_chats: [],
   emailed_at: "2026-12-15T22:20:00Z",
@@ -278,6 +279,8 @@ function fakeBackend({ staff }: { staff: boolean }) {
   const count = (group: ShopGroup) => shops.filter((one) => one.groups.includes(group)).length;
   let rows = [...NEWEST];
   const mine = new Set<number>();
+  let ask = WHOLE.ask;
+  const asks: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     requests.push(url);
     const asked = new URL(url, "http://app.example");
@@ -326,8 +329,15 @@ function fakeBackend({ staff }: { staff: boolean }) {
       const seen = mine.has(OPENED.id)
         ? { ...VIDEO, opened: false, said: "not opened yet", people: [], mine: [OPENED] }
         : VIDEO;
-      return Response.json({ ...WHOLE, videos: [seen] });
+      return Response.json({ ...WHOLE, ask, videos: [seen] });
     }
+    if (path === "/api/outreach/threads/4/ask/") {
+      asks.push({ path, body: JSON.parse(init?.body as string) });
+      if (ask?.state !== "ask") return Response.json({ detail: "It said no." }, { status: 409 });
+      ask = { ...ask, state: "waiting" };
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/outreach/to-send/") return Response.json({ rows: [] });
     const marking = path.match(/^\/api\/activity\/rows\/(\d+)\/mine\/$/);
     if (marking && init?.method === "POST") {
       const said = JSON.parse(init.body as string) as { mine: boolean };
@@ -345,6 +355,11 @@ function fakeBackend({ staff }: { staff: boolean }) {
   });
   return {
     requests,
+    asks,
+    /** Whether an email can be asked for is this from the next look on. */
+    askIs(state: NonNullable<WholeShop["ask"]>["state"] | null) {
+      ask = state && { state, thread: 4 };
+    },
     /** The next look at the shop's timeline has this row at its end. */
     addRow(one: ActivityRow) {
       rows = [...rows, one];
@@ -485,6 +500,36 @@ test("a shop opens on its videos, with each person's steps and what they said", 
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
   expect(await screen.findByRole("region", { name: "Copperline" })).toBeTruthy();
+});
+
+test("staff say what an email to the shop should do, and it waits on To send", async () => {
+  const backend = fakeBackend({ staff: true });
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+  const box = await dialog.findByRole("textbox", { name: /What should this email to Copperline/ });
+  await user.type(box, "Ask what looked wrong{Enter}");
+  await dialog.findByText(/Its email waits on To send/);
+  expect(backend.asks.map((one) => one.body)).toEqual([{ text: "Ask what looked wrong" }]);
+  await user.click(dialog.getByRole("button", { name: "Open To send" }));
+  expect(await screen.findByRole("dialog", { name: "To send" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull();
+});
+
+test.each([
+  ["said_no", /This shop said no/],
+  [null, null],
+] as const)("a shop that is %s has no box to ask for an email", async (state, words) => {
+  const backend = fakeBackend({ staff: true });
+  backend.askIs(state);
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+  await dialog.findByText("Ad 1");
+  expect(dialog.queryByRole("textbox", { name: /What should this email/ })).toBeNull();
+  expect(dialog.queryByText(/said no|waits on To send/)?.textContent ?? null).toEqual(
+    words && expect.stringMatching(words),
+  );
 });
 
 test("This was me takes a row out of the shop's people, and Undo brings it back", async () => {

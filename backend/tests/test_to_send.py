@@ -918,8 +918,8 @@ def test_the_model_reads_the_thread_the_rules_and_how_julian_answers(
     [given] = asked
     assert [(one.who, one.text) for one in given.thread][-1] == ("the shop", "Sure, Tom")
     assert (given.rules, given.links_needed) == (rules.text, ["[their link]"])
-    # Not his first emails, and no other shop's links.
-    assert given.emails_he_sent == ["Here: [video link] or [their link]"]
+    # What he typed in his own mailbox is no example of this kind of email.
+    assert given.emails_he_sent == []
 
 
 def test_a_model_that_fails_leaves_the_draft_for_julian(fake_model: FakeModel) -> None:
@@ -943,9 +943,9 @@ def test_words_for_a_draft_written_again_meanwhile_are_dropped(
     with pytest.raises(drafts.Refused):  # Julian's box was open; his words stay in it.
         drafts.edit(draft.pk, "Mine", shown=draft.text)
 
-    def pressed_again_meanwhile(*args: Any) -> tuple[str, str]:
+    def pressed_again_meanwhile(*args: Any) -> draft_writing.Written:
         drafts.write_again(draft.pk)
-        return "Written with the old rules", ""
+        return draft_writing.Written("Written with the old rules", "")
 
     monkeypatch.setattr(draft_writing, "_written", pressed_again_meanwhile)
     draft_writing.write(draft.pk)
@@ -1001,18 +1001,6 @@ def test_a_send_that_died_with_its_worker_says_so(fake_model: FakeModel) -> None
     assert draft.send_problem == drafts.STOPPED
 
 
-def test_write_again_redoes_only_what_waits(client: APIClient, fake_model: FakeModel) -> None:
-    thread = a_thread(pile="other")
-    waiting = kept_and_written(fake_model, ANSWER)
-    edited(waiting, "Mine")
-    for state in ("sent", "skipped"):
-        Draft.objects.create(thread=thread, kind="follow_up", state=state, text="Old")
-    writing_page = client.get("/api/outreach/writing/").json()
-    assert (writing_page["drafts_waiting"], writing_page["drafts_edited"]) == (1, 1)
-    client.post("/api/outreach/drafts/write-again/")
-    assert drafts.due().get() == waiting
-
-
 # --- What must never happen: a second email, a wrong one, or his words lost ---
 
 
@@ -1032,7 +1020,7 @@ def test_an_email_that_may_have_gone_goes_again_only_when_julian_was_asked(
     draft = kept_and_written(fake_model, ANSWER)
     first = draft.text
     unsure_send(draft, mail, julian)
-    drafts.write_all_again()
+    assert drafts.write_kinds_again(["unclear_reply"]) == (0, 0)
     assert not drafts.due().exists()
     if then == "edit":
         edited(draft, "Mine")
@@ -1297,7 +1285,9 @@ def test_empty_boxes_get_the_starting_words_and_saved_ones_stay() -> None:
         ("get", "summary/"),
         ("put", "drafts/1/"),
         ("post", "drafts/1/send/"),
-        ("post", "drafts/write-again/"),
+        ("post", "drafts/1/notes/"),
+        ("delete", "drafts/1/notes/1/"),
+        ("post", "threads/1/ask/"),
         ("post", "threads/1/pick/"),
         ("post", "threads/1/unskip/"),
         ("get", "shops/"),

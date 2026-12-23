@@ -2,6 +2,8 @@
 
 import re
 
+from django.utils import timezone
+
 from .models import WritingRules
 
 # Julian approved these words on Dec 22 2026. Code fills in the two placeholders.
@@ -48,6 +50,13 @@ Rules
 - Never name the tools the videos are made with or say how they are made.
 - End with their link: [their link]"""
 
+# Lines Julian approved for the boxes above (spec #2052).
+ASKED_FOR = """\
+Rules
+- Short. No "I hope this finds you well".
+- If they ask the price: the first ad is free, then $20 a month for unlimited use.
+- Never name the tools the videos are made with or say how they are made."""
+
 # The answers are Julian's own words from the spec, with the one he was offered added.
 FOLLOW_UP = """\
 Rules
@@ -78,6 +87,7 @@ STARTING = {
     WritingRules.Kind.VIDEO_READY: VIDEO_READY,
     WritingRules.Kind.FOLLOW_UP: FOLLOW_UP,
     WritingRules.Kind.UNCLEAR_REPLY: UNCLEAR_REPLY,
+    WritingRules.Kind.ASKED_FOR: ASKED_FOR,
 }
 
 _THEIR_LINK = re.compile(re.escape("[their link]"), re.IGNORECASE)
@@ -95,9 +105,22 @@ def names_product(text: str) -> bool:
 
 
 def writing_rules(kind: WritingRules.Kind) -> WritingRules:
-    """The box for this kind of email. A box starts with all four (migrations 0001, 0007 and 0009);
-    a database emptied since gets the starting text back on first read."""
+    """The box for this kind of email. Each starts with its words (migrations 0001, 0007, 0009
+    and 0015); a database emptied since gets the starting text back on first read."""
     rules, _ = WritingRules.objects.get_or_create(
         kind=kind, defaults={"text": STARTING.get(kind, "")}
     )
     return rules
+
+
+def save_box(kind: WritingRules.Kind, text: str) -> bool:
+    """Save the box's words, and say if they are others than before. Refused (ValidationError)
+    when the automatic reply lost the shop's link."""
+    rules = writing_rules(kind)
+    text = text.replace("\r\n", "\n").strip()
+    if text == rules.text:
+        return False
+    rules.text, rules.changed_at = text, timezone.now()
+    rules.clean()
+    rules.save()
+    return True
