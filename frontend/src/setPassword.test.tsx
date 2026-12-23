@@ -130,7 +130,8 @@ test("after the card, one line asks; Not now hides it and leaves the button", as
   render(<App />);
 
   expect(await screen.findByText(LINE)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "See pricing" })).toBeNull();
+  // The usage meter reads the new limit a render after the line shows.
+  await waitFor(() => expect(screen.queryByRole("button", { name: "See pricing" })).toBeNull());
   await userEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.queryByText(LINE)).toBeNull();
   expect(footButton()).not.toBeNull();

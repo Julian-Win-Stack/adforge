@@ -10,6 +10,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.utils import timezone
 from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from accounts import emails
 from accounts.auth import MACHINE_USERNAME
@@ -487,3 +488,51 @@ def test_the_email_counts_against_the_day_and_skips_the_per_address_limit() -> N
     assert len(mail.outbox) == emails.DAILY_LIMIT_PER_ADDRESS + 1
     assert cache.get(day) == emails.DAILY_LIMIT_PER_ADDRESS + 1
     assert cache.get(f"{day}:shop@example.com") is None
+
+
+def emailed(session: Session) -> tuple[int, dict[str, str]]:
+    """What the chat's address gives someone signed out."""
+    answer = APIClient().post(f"/api/sessions/{session.pk}/emailed-video/")
+    return answer.status_code, answer.json()
+
+
+def test_an_older_emails_chat_address_opens_the_video_for_a_shop_with_no_password() -> None:
+    shipped()
+    session = chat(owner())
+    dropped, ad, older = picked(session, 0, count=3)
+    finished(older, 9)
+    finished(ad, 10)
+    finished(dropped, 10.5)
+    run(11)
+    Mailed.objects.update(at=START)
+    Job.objects.filter(pk=dropped.pk).update(dropped_at=at(12))
+
+    status, body = emailed(session)
+    assert status == 200
+    assert body == {"code": watch(ad).rpartition("/")[2]}
+
+
+@pytest.mark.parametrize(
+    "why", ["password", "staff", "closed", "hidden", "not emailed", "new email", "stopped"]
+)
+def test_a_chats_address_opens_no_video_otherwise(why: str) -> None:
+    shipped()
+    user = owner()
+    session = chat(user)
+    [ad] = picked(session, 0)
+    if why == "not emailed":
+        on_the_app(user, 9, 10.5)
+    finished(ad, 10)
+    run(11)
+    Mailed.objects.update(at=START if why != "new email" else datetime(2026, 12, 25, tzinfo=UTC))
+    if why == "stopped":
+        SharedVideo.objects.update(stopped_at=at(12))
+    if why == "password":
+        user.set_password("pearls-forever")
+    user.is_staff = why == "staff"
+    user.is_active = why != "closed"
+    user.save()
+    if why == "hidden":
+        Session.objects.filter(pk=session.pk).update(deleted_at=at(12))
+
+    assert emailed(session)[0] == 404

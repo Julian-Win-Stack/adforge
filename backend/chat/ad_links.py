@@ -98,6 +98,17 @@ def link_made_by_app(video: Attachment) -> SharedVideo:
         return _working_link(Attachment.objects.select_for_update().get(pk=video.pk), None)
 
 
+def link_unless_stopped(video: Attachment) -> SharedVideo | None:
+    """As link_made_by_app, but None for a video someone stopped sharing, until it is shared
+    again."""
+    with transaction.atomic():
+        locked = Attachment.objects.select_for_update().get(pk=video.pk)
+        links = locked.shared_links.all()
+        if links.exists() and not links.filter(stopped_at__isnull=True).exists():
+            return None
+        return _working_link(locked, None)
+
+
 def _working_link(shown: Attachment, made_by: User | None) -> SharedVideo:
     """Call it with the attachment locked, so two calls can't make two links."""
     working = shown.shared_links.filter(stopped_at__isnull=True).first()

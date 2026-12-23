@@ -31,6 +31,7 @@ import {
   listFolders,
   listSessions,
   listStaffStatuses,
+  emailedVideo,
   me,
   onSignedOut,
   signOut,
@@ -150,6 +151,8 @@ function AccountApp() {
   const [opened, setOpened] = useState(linkPage);
   const [openId, setOpenId] = useState<string | null>(chatInPath);
   const [backFromCard, setBackFromCard] = useState(backFromCardPage);
+  // The code of the video an older "ad is ready" email's chat address opens, signed out.
+  const [emailed, setEmailed] = useState<string | null>(null);
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [activityLink] = useState(activityInPath);
@@ -168,8 +171,13 @@ function AccountApp() {
   useEffect(() => {
     let stale = false;
     me()
-      .then((found) => {
+      .then(async (found) => {
+        const chat = found === null && window.location.search === "" ? chatInPath() : null;
+        // Not on the way back from Stripe or a dev note, which have a query. Any trouble here
+        // leaves the sign-in page.
+        const code = chat === null ? null : await emailedVideo(chat).catch(() => null);
         if (stale) return;
+        setEmailed(code);
         setAccount((now) => (now === undefined ? found : now));
         setKept((now) => now ?? found);
         if (found) void keepSavedVideosFor(found.email);
@@ -244,6 +252,7 @@ function AccountApp() {
   // Not before the server has answered who is signed in: that answer also sets the CSRF
   // cookie, and one arriving mid-way through these pages' first POST would spoil its token.
   if (account === undefined) return null;
+  if (account === null && emailed !== null) return <WatchPage code={emailed} />;
   if (opened?.kind === "start") {
     return (
       <StartPage

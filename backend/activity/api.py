@@ -23,6 +23,7 @@ from . import (
     answer_mail,
     fix_pointer,
     post_question,
+    ready_mail,
     recording,
     shared_question,
     shops,
@@ -82,6 +83,23 @@ class SharedSeen(APIView):
         if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
             recording.shared_report(link, request.data, _user_agent(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class EmailedVideo(APIView):
+    """POST /api/sessions/<id>/emailed-video/: someone signed out opened the address of a chat
+    whose ready email had it on its button (ready_mail.py:emailed_video). Answers {"code"}, the
+    watch page's code of its finished video, or not found. No sign-in, and nothing of the chat."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "shop-link"
+
+    def post(self, request: Request, session_id: str) -> Response:
+        link = ready_mail.emailed_video(get_object_or_404(Session, pk=session_id))
+        if link is None:
+            raise Http404
+        return Response({"code": link.token})
 
 
 class SharedQuestion(APIView):
