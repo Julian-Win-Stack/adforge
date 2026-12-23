@@ -1138,6 +1138,17 @@ export async function openSharedLink(code: string, viewer?: string): Promise<Ope
   return readJson<OpenedLink>(response);
 }
 
+/** The watch page's code of the video in a chat whose "ad is ready" email had the chat's address
+ * on its button, for a shop that is signed out and has no password; null for any other chat. */
+export async function emailedVideo(chat: string): Promise<string | null> {
+  const response = await fetch(
+    `/api/sessions/${encodeURIComponent(chat)}/emailed-video/`,
+    jsonRequest("POST", {}),
+  );
+  if (response.status === 404) return null;
+  return (await readJson<{ code: string }>(response)).code;
+}
+
 /** Keeps the viewer's answer under a shared video (a different one replaces it), or with `text`
  * the words they sent after it. Answers what is kept. */
 export async function answerSharedVideo(

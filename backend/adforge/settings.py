@@ -114,7 +114,7 @@ REST_FRAMEWORK = {
         # Answers under a shared video (activity/api.py:SharedQuestion): each mails staff.
         "shared-answer": "20/min",
         # A shop's own link (outreach/api.py), per IP address: opening it, looking at a pasted
-        # product page, and Make my ad.
+        # product page, and Make my ad. Also a chat's address opened signed out.
         "shop-link": "30/min",
     },
 }

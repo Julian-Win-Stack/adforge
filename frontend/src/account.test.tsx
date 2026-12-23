@@ -1094,6 +1094,17 @@ test("the link in an ads-ready email opens the owner's own chat", async () => {
   await waitFor(() => expect(chatTitle()).toBe("Pearl hoops"));
 });
 
+test("signed out with no password, an older ads-ready email's link opens the video", async () => {
+  const backend = fakeBackend();
+  backend.answerOnce("POST /api/sessions/session-2/emailed-video/", 200, { code: "abc" });
+  backend.answerOnce("GET /api/shared/abc/", 200, { video: "/shared/abc/video.mp4" });
+  window.history.replaceState(null, "", "/chats/session-2");
+  render(<App />);
+
+  expect(await screen.findByLabelText("Shared video")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
 test("signed out, the link in an ads-ready email opens the chat after signing in", async () => {
   const backend = fakeBackend();
   backend.account("aryi@shop.example", "pearls-forever");

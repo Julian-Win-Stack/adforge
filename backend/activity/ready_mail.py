@@ -11,7 +11,7 @@ key), for an owner on the app at that moment, for a round found more than LATE a
 was shown, or for rounds already finished when this first runs. Each of those is marked, so
 nothing goes for it later. `Mailed` keeps each round to one send."""
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from html import escape
 
 from django.conf import settings
@@ -21,9 +21,9 @@ from django.utils import timezone
 
 from accounts.auth import MACHINE_USERNAME
 from accounts.emails import CouldNotSend, send_ads_ready
-from chat.ad_links import link_made_by_app, newest_shown
+from chat.ad_links import link_made_by_app, link_unless_stopped, newest_shown
 from chat.ads_wait import FINISHED, Round, latest_round
-from chat.models import Attachment, Message, Session
+from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs import notices
 from jobs.models import ProducedItem, Product
@@ -38,6 +38,10 @@ _FIRST_RUN = "ads_ready_first_run"
 LATE = timedelta(minutes=60)
 # How far back the task looks for finished videos. Older rounds are never mailed.
 _LOOK_BACK = timedelta(days=1)
+
+# Emails sent before this had the chat's address on their button (emailed_video): the end of
+# the day, in California, that the button began to open the video.
+_BUTTON_OPENED_CHAT_UNTIL = datetime(2026, 12, 24, 8, tzinfo=UTC)
 
 CHANGE_ASK = "Want something changed?"
 CHANGE_LINK = "Tell the agent in the chat"
@@ -111,6 +115,33 @@ def _mark(user: User | None, kind: str, key: str, *, sent: bool) -> bool:
     except IntegrityError:
         return False
     return True
+
+
+def emailed_video(session: Session) -> SharedVideo | None:
+    """The link of the newest finished video the chat has shown, for whoever opens the chat's
+    address signed out. Ready emails once had that address on their button, and a shop that came
+    in by its own link has no password to sign in with. None unless its owner got such an email
+    for this chat and has no password. It gives the video alone, not the chat."""
+    owner = session.owner
+    if owner is None or session.deleted_at is not None or owner.has_usable_password():
+        return None
+    if ready_email_to(owner) is None:
+        return None
+    mailed = Mailed.objects.filter(
+        user=owner,
+        kind=ADS_READY,
+        sent=True,
+        at__lt=_BUTTON_OPENED_CHAT_UNTIL,
+        key__startswith=f"{session.pk}:",
+    )
+    if not mailed.exists():
+        return None
+    videos = newest_shown(
+        session, session.jobs.filter(dropped_at=None).values_list("pk", flat=True)
+    )
+    if not videos:
+        return None
+    return link_unless_stopped(max(videos.values(), key=lambda video: video.message.seq))
 
 
 def _on_the_app(owner: User | None, now: datetime) -> bool:
