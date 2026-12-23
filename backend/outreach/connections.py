@@ -1,13 +1,20 @@
 """Staff's Connections page, and Instantly telling us about a new reply (spec #2012)."""
 
+import re
+from typing import Any
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db.models import Count
+from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import instantly, mailboxes, tasks
+from . import gmail, instantly, mailboxes, tasks
+from .models import Mailbox
 
 
 class Connections(APIView):
@@ -27,9 +34,72 @@ class Connections(APIView):
                     "campaigns": state.campaigns,
                     "last_checked_at": mailbox.last_checked_at,
                     "threads": mailbox.threads.count(),
-                }
+                },
+                "gmail": [
+                    _gmail_row(one)
+                    for one in mailboxes.connected_gmail()
+                    .annotate(followed=Count("threads"))
+                    .order_by("pk")
+                ],
             }
         )
+
+
+def _gmail_row(mailbox: Mailbox) -> dict[str, Any]:
+    """What Connections shows of a Gmail account: never its app password. `mailbox` carries
+    `followed`, the number of its threads."""
+    problem = mailbox.problem
+    if not mailbox.app_password():
+        problem = "Its app password can't be read any more. Connect it again."
+    return {
+        "id": mailbox.pk,
+        "address": mailbox.address,
+        "connected": not problem,
+        "problem": problem,
+        "last_checked_at": mailbox.last_checked_at,
+        "threads": getattr(mailbox, "followed", 0),
+    }
+
+
+class GmailAccounts(APIView):
+    """POST /api/outreach/gmail/ {address, password}: connect a Gmail account by its app
+    password, or connect it again. The password is never answered back; Sentry
+    blanks a field or variable called `password`, so it is kept in nothing else."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        if not isinstance(request.data, dict):
+            return Response(status=status.HTTP_400_BAD_REQUEST)
+        address = str(request.data.get("address") or "").strip().lower()
+        password = "".join(str(request.data.get("password") or "").split())
+        try:
+            validate_email(address)
+            address.encode("ascii")
+        except ValidationError, UnicodeEncodeError:
+            return _refused("Type the whole Gmail address.")
+        # Google shows it as four groups of four letters; the spaces don't count.
+        if not re.fullmatch(r"[a-zA-Z]{16}", password):
+            return _refused("An app password is 16 letters. Copy the whole one from Google.")
+        try:
+            mailboxes.connect_gmail(address, password)
+        except gmail.GmailError as error:
+            return _refused(str(error))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _refused(words: str) -> Response:
+    return Response({"detail": words}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class GmailAccount(APIView):
+    """DELETE /api/outreach/gmail/<id>/: remove a Gmail account and its app password."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def delete(self, request: Request, mailbox_id: int) -> Response:
+        mailboxes.remove_gmail(get_object_or_404(mailboxes.connected_gmail(), pk=mailbox_id))
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class InstantlyReplies(APIView):

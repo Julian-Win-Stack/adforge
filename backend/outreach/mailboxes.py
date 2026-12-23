@@ -4,7 +4,9 @@ thread. Each kind has a module with `check(mailbox)`, `refresh(thread)` and
 
 from typing import Protocol
 
-from . import instantly
+from django.db.models import QuerySet
+
+from . import gmail, instantly
 from .models import Mailbox, OutreachMessage, OutreachThread
 
 
@@ -18,12 +20,48 @@ class _Mail(Protocol):
     ) -> OutreachMessage: ...
 
 
-_MAIL: dict[str, _Mail] = {Mailbox.Kind.INSTANTLY: instantly}
+_MAIL: dict[str, _Mail] = {Mailbox.Kind.INSTANTLY: instantly, Mailbox.Kind.GMAIL: gmail}
 
 
 def instantly_mailbox() -> Mailbox:
     """The one row Instantly has, connected or not."""
     return Mailbox.objects.get_or_create(kind=Mailbox.Kind.INSTANTLY, address="")[0]
+
+
+def connect_gmail(address: str, password: str) -> Mailbox:
+    """Connect a Gmail account, or connect it again, once Gmail let us in with this app
+    password. Raises gmail.GmailError with the plain reason when it didn't. Its emails are
+    read by gmail_follower.py, which sees the account within seconds."""
+    gmail.Inbox(address, password).close()
+    known = Mailbox.objects.filter(kind=Mailbox.Kind.GMAIL)
+    mailbox = next((one for one in known if _inbox(one.address) == _inbox(address)), None)
+    if mailbox is None:
+        mailbox = Mailbox.objects.get_or_create(kind=Mailbox.Kind.GMAIL, address=address)[0]
+    mailbox.set_app_password(password)
+    mailbox.problem = ""
+    mailbox.save(update_fields=["app_password_encrypted", "problem"])
+    return mailbox
+
+
+def _inbox(address: str) -> str:
+    """The address its inbox is known by: Gmail lets its own be written with dots anywhere."""
+    name, _, domain = address.lower().rpartition("@")
+    if domain in ("gmail.com", "googlemail.com"):
+        return f"{name.replace('.', '')}@gmail.com"
+    return f"{name}@{domain}"
+
+
+def connected_gmail() -> QuerySet[Mailbox]:
+    """The connected Gmail accounts. A removed one's row stays, without its password: its
+    threads say which shops must never be written to again."""
+    return Mailbox.objects.filter(kind=Mailbox.Kind.GMAIL).exclude(app_password_encrypted="")
+
+
+def remove_gmail(mailbox: Mailbox) -> None:
+    """Forget a Gmail account's app password, so that nothing is read or sent there."""
+    mailbox.set_app_password("")
+    mailbox.problem = ""
+    mailbox.save(update_fields=["app_password_encrypted", "problem"])
 
 
 def check(mailbox: Mailbox) -> None:

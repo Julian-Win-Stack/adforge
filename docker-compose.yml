@@ -60,6 +60,11 @@ services:
     <<: *backend
     command: celery -A adforge beat --loglevel=info --schedule /tmp/celerybeat-schedule
 
+  # Reads the Gmail accounts connected on staff's Connections page (outreach/gmail_follower.py).
+  mail:
+    <<: *backend
+    command: python manage.py follow_gmail
+
   frontend:
     image: node:24
     working_dir: /app

@@ -654,6 +654,8 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.CLAUDE_API_KEY = ""
     settings.ELEVENLABS_API_KEY = ""
     settings.INSTANTLY_API_KEY = ""
+    settings.GMAIL_IMAP_URL = "imap://127.0.0.1:1"
+    settings.GMAIL_SMTP_URL = "smtp://127.0.0.1:1"
     settings.FAL_KEY = ""
     settings.CREATIFY_API_ID = ""
     settings.CREATIFY_API_KEY = ""

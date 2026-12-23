@@ -23,8 +23,8 @@ class MailboxAdmin(admin.ModelAdmin[Mailbox]):
     where the app password is never shown."""
 
     list_display = ["__str__", "kind", "has_app_password", "last_checked_at"]
-    fields = ["kind", "address", "has_app_password", "last_checked_at"]
-    readonly_fields = ["kind", "address", "has_app_password", "last_checked_at"]
+    fields = ["kind", "address", "has_app_password", "last_checked_at", "problem"]
+    readonly_fields = ["kind", "address", "has_app_password", "last_checked_at", "problem"]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

@@ -27,7 +27,7 @@ printf '%s' "${FAKE_HEALTH:-401}"
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 args=" $* "
 if [[ "$args" == *" ps --status running --services "* ]]; then
-  printf '%s\n' ${FAKE_RUNNING:-backend worker beat web db redis}
+  printf '%s\n' ${FAKE_RUNNING:-backend worker beat mail web db redis}
 elif [[ "$args" == *" ps -q "* ]]; then
   printf 'c1\nc2\n'
 elif [[ "$1" == inspect ]]; then
@@ -158,7 +158,7 @@ def test_a_missing_page_is_not_an_answer(tmp_path: Path) -> None:
 
 def test_a_stopped_or_restarting_worker_is_not_healthy(tmp_path: Path) -> None:
     box = Box(tmp_path)
-    box.check(FAKE_RUNNING="backend beat web db redis")
+    box.check(FAKE_RUNNING="backend beat mail web db redis")
     assert "NOT HEALTHY: worker isn't running" in box.log.read_text()
 
     box.push("main", "next")
