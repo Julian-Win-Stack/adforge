@@ -1120,8 +1120,8 @@ export type SharedQuestion = {
   seen_before: boolean;
 };
 
-/** `question` is there only when the page asks: a link from a staff account's session, opened
- * by someone who isn't staff. */
+/** `question` is there only when the page asks: a link from a staff account's session. Staff
+ * are asked too, but nothing they answer is kept. */
 export type OpenedLink = { video: string; question?: SharedQuestion };
 
 /** A shared link's video and question, or null when the link was stopped or never was. Asked

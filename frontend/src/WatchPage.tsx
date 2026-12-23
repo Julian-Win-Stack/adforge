@@ -97,6 +97,18 @@ export function WatchPage({ code }: { code: string }) {
   );
 }
 
+/** Leaves the iPhone's own full-screen player, which `document.fullscreenElement` knows nothing
+ * of. Any other full screen is left alone. */
+function leavePhoneFullscreen(video: PhoneVideo) {
+  if (video.webkitDisplayingFullscreen && document.fullscreenElement !== video)
+    video.webkitExitFullscreen?.();
+}
+
+type PhoneVideo = HTMLVideoElement & {
+  webkitDisplayingFullscreen?: boolean;
+  webkitExitFullscreen?: () => void;
+};
+
 /** The shared video: its first picture shows at once while it loads, and once pressed it plays
  * only when it can play through without stopping (spec #1413). On a page that asks, once paused
  * or over it shrinks with Watch again on it; a press on the picture carries on instead. */
@@ -174,7 +186,11 @@ function SharedVideo({
         onKeyDown={onKey}
         onPointerMove={() => (keyed.current = false)}
         onPlay={() => setEnded(false)}
-        onEnded={() => setEnded(true)}
+        onEnded={(event) => {
+          setEnded(true);
+          // The question is on the page, behind the full-screen video.
+          if (asks) leavePhoneFullscreen(event.currentTarget);
+        }}
         onClick={watched ? () => carryOn(false) : undefined}
         playsInline
         preload="auto"

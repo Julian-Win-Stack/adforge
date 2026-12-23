@@ -141,15 +141,29 @@ def test_a_link_from_a_shops_own_session_asks_nothing(queued: list[int]) -> None
     assert queued == []
 
 
-def test_a_staff_viewer_is_never_asked_and_never_recorded(julian: User) -> None:
-    shared = link(julian)
+def test_staff_see_what_a_shop_sees_and_nothing_of_theirs_is_kept(
+    julian: User, queued: list[int]
+) -> None:
+    shared, thread = shops_video(julian)
     signed_in = APIClient(REMOTE_ADDR=STAFF_ADDRESS)
     signed_in.force_login(julian)
     signed_in.get("/api/activity/links/")
 
-    assert opened(shared, address=STAFF_ADDRESS) is None
-    assert answered(shared, {"answer": "yes"})[0] == 404
+    assert opened(shared, address=STAFF_ADDRESS) == says(None)
+    status, state = answered(shared, {"answer": "yes"}, address=STAFF_ADDRESS)
+    own = ShopLink.objects.get(thread=thread)
+    button = {"shop_link": f"https://app.example.com/start/{own.token}"}
+    assert (status, state) == (200, says("yes", seen=True) | button)
+    assert own.sent_at is None  # The shop hasn't been given it.
+    _, state = answered(shared, {"answer": "product_wrong", "text": "Too big."})
+    assert state == says("product_wrong", sent=True, seen=True) | button
+    _, state = answered(shared, {"answer": "no_video_ads", "text": " "})
+    assert state == says("no_video_ads", seen=True)
+
+    assert opened(shared, address=STAFF_ADDRESS) == says(None)  # Asked afresh each time.
     assert not SharedAnswer.objects.exists()
+    assert not Row.objects.exists()
+    assert queued == []
 
 
 def test_a_stopped_link_takes_no_answer(julian: User) -> None:

@@ -82,22 +82,28 @@ def working_link(token: str) -> SharedVideo:
 def shared(request: Request, token: str) -> Response:
     """What the watch page needs, with no sign-in: where the video is and, on a link from a
     staff account's session, `question`: what this viewer answered under it so far, if
-    anything (activity/shared_question.py). Staff are never asked.
+    anything (activity/shared_question.py). Staff are asked too, afresh each time.
     It is the page's one call, so it is also where an open of the link is recorded, with
     the viewer id the page sends as `?viewer=` (spec #1971). Staff's own looks are not
     recorded (activity/staff_looks.py)."""
     link = working_link(token)
     viewer = recording.viewer_id(request.query_params.get("viewer"))
     page: dict[str, object] = {"video": video_address(token)}
-    if not staff_looks.is_staff_look(request._request, viewer):
+    staff = staff_looks.is_staff_look(request._request, viewer)
+    if not staff:
         recording.record(
             Row.Kind.SHARED_OPENED,
             shared_video=link,
             user_agent=request.headers.get("User-Agent", ""),
             viewer=viewer,
         )
-        if shared_question.asks(link):
-            page["question"] = shared_question.state(link, viewer, get_user(request._request))
+    if shared_question.asks(link):
+        account = get_user(request._request)
+        page["question"] = (
+            shared_question.staff_state(link, account)
+            if staff
+            else shared_question.state(link, viewer, account)
+        )
     return Response(page)
 
 

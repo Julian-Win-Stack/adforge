@@ -68,8 +68,8 @@ class SharedSeen(APIView):
 class SharedQuestion(APIView):
     """POST /api/shared/<token>/answer/ {"viewer", "answer", "text"?}: a viewer's answer to
     "Is it good enough to post?" under a shared video, or the text they sent after it, with no
-    sign-in (activity/shared_question.py). Answers what is kept. A link that asks nothing, and
-    staff's own looks, are not found."""
+    sign-in (activity/shared_question.py). Answers what is kept. A link that asks nothing is
+    not found. Staff see what a shop would, and nothing they answer is kept or emailed."""
 
     authentication_classes: list[type] = []
     permission_classes = [permissions.AllowAny]
@@ -87,12 +87,15 @@ class SharedQuestion(APIView):
             raise ValidationError({"answer": "Give one of the four answers."})
         if text is not None and not isinstance(text, str):
             raise ValidationError({"text": "Give words."})
-        if not shared_question.asks(link) or staff_looks.is_staff_look(request._request, viewer):
+        if not shared_question.asks(link):
             return Response({"detail": "Nothing is asked here."}, status=404)
+        account = get_user(request._request)
+        if staff_looks.is_staff_look(request._request, viewer):
+            return Response(shared_question.staff_state(link, account, answer, text))
         kept, new = shared_question.save(link, viewer, SharedAnswer.Answer(answer), text)
         if new:
             answer_mail.queue(kept)
-        return Response(shared_question.state(link, viewer, get_user(request._request)))
+        return Response(shared_question.state(link, viewer, account))
 
 
 class Everyone(APIView):
