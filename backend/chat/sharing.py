@@ -62,6 +62,11 @@ def share(request: Request, session_id: str, seq: int, position: int) -> Respons
         made = working is None
         if working is None:
             working = SharedVideo.objects.create(attachment=video, made_by=signed_in(request))
+        elif working.made_by_id is None and session.owner == signed_in(request):
+            # The app made it for the ready email. Now the shop shares its ad itself.
+            working.made_by = signed_in(request)
+            working.made_at = timezone.now()
+            working.save(update_fields=["made_by", "made_at"])
     link = watch_link(settings.PUBLIC_APP_URL or request.build_absolute_uri("/"), working)
     return Response({"link": link}, status=status.HTTP_201_CREATED if made else status.HTTP_200_OK)
 

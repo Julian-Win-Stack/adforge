@@ -11,9 +11,9 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from chat import messages
-from chat.models import Attachment, Message, Session
+from chat.models import Attachment, Message, Session, SharedVideo
 
-from .conftest import served, signed_in_client
+from .conftest import served, shop_owner, signed_in_client
 
 pytestmark = pytest.mark.django_db
 
@@ -147,6 +147,22 @@ def test_stopping_a_link_ends_it_and_sharing_again_makes_a_new_one() -> None:
     assert new != old
     assert opened(old) == (404, None)
     assert opened(new) == (200, f"/shared/{new}/video.mp4")
+
+
+def test_sharing_a_video_the_app_made_a_link_for_makes_that_link_the_shops() -> None:
+    client = signed_in_client()
+    owner = shop_owner()
+    session = Session.objects.create(owner=owner)
+    message = Message.objects.create(session=session, seq=1, role=Message.Role.AGENT)
+    video = Attachment.objects.create(
+        message=message, position=1, kind=Attachment.Kind.VIDEO, file="ad.mp4"
+    )
+    made_by_app = SharedVideo.objects.create(attachment=video)
+
+    answer = client.post(share_address(str(session.pk), 1))
+
+    assert token_of(answer.json()["link"]) == made_by_app.token
+    assert SharedVideo.objects.get().made_by == owner
 
 
 def test_only_someone_who_can_see_the_chat_shares_its_video() -> None:
