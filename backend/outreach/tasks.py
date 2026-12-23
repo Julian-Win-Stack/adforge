@@ -6,7 +6,7 @@ from celery import shared_task
 
 from jobs.job_locks import try_one_at_a_time
 
-from . import automatic_reply, instantly, mailboxes, shop_links, sorting
+from . import automatic_reply, draft_writing, drafts, instantly, mailboxes, shop_links, sorting
 from .models import OutreachMessage, OutreachThread, ShopLink
 
 logger = logging.getLogger(__name__)
@@ -17,18 +17,26 @@ _CHECK_LOCK = 2017
 _SORT_LOCK = 20191
 # Work not begun by the next check is dropped: that check queues it again.
 _UNTIL_NEXT_CHECK = 30
+# "One look over the drafts at a time" and "one writing of a draft at a time".
+_DRAFTS_LOCK = 2020
+_WRITE_LOCK = 20201
+# "One search for a link's product at a time": it costs money, and two drafts can ask for it.
+_SEARCH_LOCK = 20202
+# The worker makes the ads too, so many drafts at once wait for each other, not the ads for them.
+_WRITTEN_AT_ONCE = 5
 
 
 @shared_task
 def check_mailboxes() -> None:
     """Every 30 seconds (adforge/settings.py:CELERY_BEAT_SCHEDULE): take in new emails. A
     failed check says so in the log and the next one makes up for it. Then sort and answer
-    whatever still waits for it."""
+    whatever still waits for it, and bring the drafts on To send up to date."""
     try:
         if instantly.has_key():
             _check_instantly()
     finally:
         sort_and_answer_waiting()
+        keep_drafts.apply_async(expires=_UNTIL_NEXT_CHECK)
 
 
 def _check_instantly() -> None:
@@ -83,15 +91,43 @@ def sort_and_answer(message_id: int) -> None:
         link = automatic_reply.answer(message_id)
     if link is not None:
         find_shop_link_product.delay(link.pk)
+    if message is not None:
+        keep_drafts.apply_async(expires=_UNTIL_NEXT_CHECK)
+
+
+@shared_task
+def keep_drafts() -> None:
+    """Make the drafts on To send what they should be now (drafts.py), and have the ones that
+    wait for their words written."""
+    with try_one_at_a_time(_DRAFTS_LOCK, "all") as ours:
+        if ours:
+            drafts.keep()
+    # One being written is still due, so it takes one of the places.
+    newest = drafts.due().order_by("-write_due_since", "-pk")
+    for pk in newest.values_list("pk", flat=True)[:_WRITTEN_AT_ONCE]:
+        write_draft.apply_async((pk,), expires=_UNTIL_NEXT_CHECK)
+
+
+@shared_task
+def write_draft(draft_id: int) -> None:
+    """Write one draft (draft_writing.py)."""
+    with try_one_at_a_time(_WRITE_LOCK, str(draft_id)) as ours:
+        link = draft_writing.write(draft_id) if ours else None
+    if link is not None:
+        find_shop_link_product.delay(link.pk)
 
 
 @shared_task
 def find_shop_link_product(link_id: int) -> None:
     """Find the product's page for a shop's link. The link has already gone out; its page says
     "Finding your product…" until this is done."""
-    link = ShopLink.objects.select_related("thread").filter(pk=link_id).first()
-    if link is not None:
-        shop_links.find_product(link)
+    with try_one_at_a_time(_SEARCH_LOCK, str(link_id)) as ours:
+        if not ours:
+            return
+        looking = ShopLink.objects.filter(product_search=ShopLink.Search.LOOKING)
+        link = looking.select_related("thread").filter(pk=link_id).first()
+        if link is not None:
+            shop_links.find_product(link)
 
 
 @shared_task

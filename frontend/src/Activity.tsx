@@ -15,6 +15,7 @@ import {
 } from "./activityApi";
 import { CloseIcon } from "./icons";
 import { ReplyPile } from "./ReplyPile";
+import { OpenThread } from "./ShopThread";
 
 /** Which Activity an address opens: `/activity`, or `/activity/<user id>` on that person. */
 export type ActivityLink = { person: number | null };
@@ -161,22 +162,6 @@ function addGaps(
         ? null
         : a.on_page_seconds + b.on_page_seconds,
   };
-}
-
-/** The way to the email thread with a shop, in Instantly or Gmail. */
-function OpenThread({ shop }: { shop: ActivityShop }) {
-  if (!shop.thread?.url) return null;
-  return (
-    <a
-      className="activity-thread tap-area"
-      href={shop.thread.url}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={`Open thread with ${shop.name}`}
-    >
-      Open thread ↗
-    </a>
-  );
 }
 
 /** Where Julian wrote to a shop: "You wrote to hello@shop.com · Instantly". */
@@ -482,7 +467,7 @@ function PersonRow({
           <PersonFacts person={person} />
         </button>
       )}
-      {shop && <OpenThread shop={shop} />}
+      {shop && <OpenThread shop={shop.name} url={shop.thread?.url ?? null} />}
       {shop?.thread?.reply && (
         <ReplyPile
           key={shop.thread.reply.id}
@@ -603,7 +588,7 @@ function PersonTimeline({
             {person.shop && (
               <p className="activity-person-facts">
                 <WroteTo shop={person.shop} />
-                <OpenThread shop={person.shop} />
+                <OpenThread shop={person.shop.name} url={person.shop.thread?.url ?? null} />
               </p>
             )}
             <StepsStrip person={person} />

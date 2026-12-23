@@ -9,6 +9,25 @@ PUBLIC_MAIL_DOMAINS = frozenset(
     "gmx.com gmx.de mail.com zoho.com naver.com qq.com 163.com 126.com yandex.com".split()
 )
 
+# Many shops share these sites, whatever the ending or what stands before the name: a page
+# there doesn't say which shop it is.
+_MARKETPLACES = frozenset(
+    "etsy amazon amzn ebay faire walmart aliexpress alibaba temu tiktok instagram facebook fb "
+    "pinterest youtube twitter linktr beacons depop poshmark mercari redbubble zazzle shopee "
+    "lazada wish bol kickstarter indiegogo google".split()
+)
+# On these a shop has a site of its own in front of the name, and only that one is the shop's.
+_SHOP_BUILDERS = frozenset(
+    "myshopify.com shopify.com shop.app square.site squarespace.com wixsite.com wix.com "
+    "bigcartel.com mybigcommerce.com weebly.com wordpress.com godaddysites.com webflow.io "
+    "company.site carrd.co".split()
+)
+
+
+def is_shared_site(site: str) -> bool:
+    """Whether this site ("etsy.com") is home to many shops, so it stands for none."""
+    return site in _SHOP_BUILDERS or not _MARKETPLACES.isdisjoint(site.split(".")[:-1])
+
 
 def shop_domain(address: str) -> str:
     """The domain of a shop's email address (or a domain as it is); blank for a public mail

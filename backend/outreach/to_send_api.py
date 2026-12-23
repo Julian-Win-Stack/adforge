@@ -1,0 +1,296 @@
+"""Staff's To send page (ticket #2020), and the shop a chat's ads are for in the chat's top bar.
+Every address is staff's only."""
+
+from collections.abc import Iterable
+from typing import Any
+from uuid import UUID
+
+from django.db.models import Max, Q
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from rest_framework import permissions, serializers, status
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.auth import signed_in
+from adforge import file_store
+from chat.models import Session
+from jobs.models import ProducedItem
+
+from . import chats, drafts, sorting, tasks
+from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat
+from .newest_words import newest_words
+
+# How many shops the picker lists at once; typing narrows them.
+_SHOPS_LISTED = 40
+
+
+class _StaffView(APIView):
+    permission_classes = [permissions.IsAdminUser]
+
+    def handle_exception(self, exc: Exception) -> Response:
+        if isinstance(exc, drafts.Refused):
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        return super().handle_exception(exc)
+
+
+def goes_out_on(thread: OutreachThread) -> str:
+    box = thread.mailbox
+    return "Instantly" if box.kind == Mailbox.Kind.INSTANTLY else f"Gmail, {box.address}"
+
+
+def _shop(thread: OutreachThread) -> dict[str, Any]:
+    return {
+        "thread": thread.pk,
+        "shop": str(thread),
+        "open_url": thread.open_url,
+        "goes_out_on": goes_out_on(thread),
+    }
+
+
+def _said(reply: OutreachMessage | None) -> dict[str, Any] | None:
+    if reply is None:
+        return None
+    return {"id": reply.pk, "pile": reply.pile, "at": reply.at, "text": newest_words(reply.text)}
+
+
+def _chat(session: Session, videos: Iterable[tuple[int, str, Any]]) -> dict[str, Any]:
+    return {
+        "session": str(session.pk),
+        "name": session.name,
+        "made_at": session.created_at,
+        "videos": [
+            {"number": number, "video": file_store.url(file), "finished_at": finished_at}
+            for number, file, finished_at in videos
+        ],
+    }
+
+
+def _draft_rows() -> list[dict[str, Any]]:
+    waiting = list(
+        Draft.objects.filter(state=Draft.State.WAITING)
+        .select_related("thread__mailbox")
+        .prefetch_related("sessions")
+        .order_by("-made_at", "-pk")
+    )
+    replies = sorting.shown_replies([draft.thread for draft in waiting])
+    files = {video["file"] for draft in waiting for video in draft.videos}
+    made = {
+        (item.job.session_id, item.file): item
+        for item in ProducedItem.objects.filter(
+            file__in=files, kind=ProducedItem.Kind.FINISHED_AD
+        ).select_related("job")
+    }
+    rows = []
+    for draft in waiting:
+        found = []
+        for session in sorted(draft.sessions.all(), key=lambda one: one.created_at, reverse=True):
+            items = [made.get((session.pk, video["file"])) for video in draft.videos]
+            found.append(
+                _chat(
+                    session,
+                    [(one.job.number, one.file, one.created_at) for one in items if one],
+                )
+            )
+        rows.append(
+            {
+                **_shop(draft.thread),
+                "id": f"draft-{draft.pk}",
+                "draft": draft.pk,
+                "kind": draft.kind,
+                "said": _said(replies.get(draft.thread_id)),
+                "text": draft.text,
+                "writing": draft.write_due_since is not None,
+                "edited": draft.edited_at is not None,
+                "problem": draft.problem,
+                "sending": draft.send_began_at is not None and not draft.send_problem,
+                "send_problem": draft.send_problem,
+                "may_have_gone": draft.send_began_at is not None and bool(draft.send_problem),
+                "chats": found,
+            }
+        )
+    return rows
+
+
+def _pick_rows() -> list[dict[str, Any]]:
+    asked = drafts.to_ask(chats.Shops())
+    replies = sorting.shown_replies([thread for thread, _ in asked])
+    return [
+        {
+            **_shop(thread),
+            "id": f"pick-{thread.pk}",
+            "kind": "pick",
+            "said": _said(replies.get(thread.pk)),
+            "chats": [
+                _chat(one.session, [(ad.ad, ad.file, ad.finished_at) for ad in one.videos])
+                for one in found
+            ],
+        }
+        for thread, found in asked
+    ]
+
+
+class ToSend(_StaffView):
+    """GET /api/outreach/to-send/: every row, the questions for Julian first."""
+
+    def get(self, request: Request) -> Response:
+        return Response({"rows": [*_pick_rows(), *_draft_rows()]})
+
+
+class DraftText(_StaffView):
+    """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem"}: the email in Julian's own
+    words, and the text and the line under it he started from."""
+
+    def put(self, request: Request, draft_id: int) -> Response:
+        text, shown, problem = (_text(request, name) for name in ("text", "shown", "problem"))
+        drafts.edit(draft_id, text, shown=shown, problem=problem)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _text(request: Request, name: str = "text") -> str:
+    text = request.data.get(name) if isinstance(request.data, dict) else None
+    if not isinstance(text, str):
+        raise serializers.ValidationError({"detail": "Give the email's text."})
+    return text
+
+
+class DraftButton(_StaffView):
+    """POST /api/outreach/drafts/<id>/<send|skip|write-again>/. Send takes {"text"}, the email
+    as the page shows it, and sends that or nothing. {"again": true} says Julian was asked
+    about an email that may have gone already."""
+
+    def post(self, request: Request, draft_id: int, button: str) -> Response:
+        if button == "send":
+            again = isinstance(request.data, dict) and request.data.get("again") is True
+            drafts.send(draft_id, _text(request), signed_in(request), again=again)
+        elif button == "skip":
+            drafts.skip(draft_id)
+        elif button == "write-again":
+            drafts.write_again(draft_id)
+        else:
+            raise Http404
+        tasks.keep_drafts.delay()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WriteAllAgain(_StaffView):
+    """POST /api/outreach/drafts/write-again/: every waiting draft, with the rules as saved."""
+
+    def post(self, request: Request) -> Response:
+        drafts.write_all_again()
+        tasks.keep_drafts.delay()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PickSerializer(serializers.Serializer[None]):
+    chosen = serializers.ListField(child=serializers.UUIDField())
+    shown = serializers.ListField(child=serializers.UUIDField())
+
+
+class PickChats(_StaffView):
+    """POST /api/outreach/threads/<id>/pick/ {"chosen", "shown"}: whose ads go in the shop's
+    email, of the chats the page showed. None chosen: no email."""
+
+    def post(self, request: Request, thread_id: int) -> Response:
+        given = PickSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        drafts.pick(thread_id, given.validated_data["chosen"], given.validated_data["shown"])
+        tasks.keep_drafts.delay()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _choice(thread: OutreachThread) -> dict[str, Any]:
+    return {**_shop(thread), "email": thread.shop_email}
+
+
+class ShopChoices(_StaffView):
+    """GET /api/outreach/shops/?q=: the shops a chat can be for, the newest emails first."""
+
+    def get(self, request: Request) -> Response:
+        threads = OutreachThread.objects.filter(never_write=False).select_related("mailbox")
+        for word in request.query_params.get("q", "").replace("\x00", "").split()[:5]:
+            threads = threads.filter(
+                Q(shop_name__icontains=word)
+                | Q(shop_email__icontains=word)
+                | Q(website__icontains=word)
+                | Q(product_name__icontains=word)
+            )
+        newest = threads.annotate(newest=Max("messages__at")).order_by("-newest", "-pk")
+        return Response({"shops": [_choice(one) for one in newest[:_SHOPS_LISTED]]})
+
+
+class ChatShop(_StaffView):
+    """GET /api/outreach/chats/<session>/: the shop this chat's ads are for, and where its email
+    stands. `chat` is null for a chat that isn't ready to send, or a shop's own.
+    PUT {"thread"}: staff pick the shop."""
+
+    def get(self, request: Request, session_id: UUID) -> Response:
+        found = chats.one(session_id, chats.Shops())
+        if found is None or not found[0].ready:
+            return Response({"chat": None})
+        chat, match = found
+        threads = OutreachThread.objects.select_related("mailbox").filter(pk__in=match.threads)
+        thread = threads.first() if match.thread else None
+        return Response(
+            {
+                "chat": {
+                    "shop": _choice(thread) if thread else None,
+                    "may_be": [] if thread else [_choice(one) for one in threads],
+                    **_stands(chat, match, thread),
+                }
+            }
+        )
+
+    def put(self, request: Request, session_id: UUID) -> Response:
+        session = get_object_or_404(chats.made_by_staff(), pk=session_id)
+        given = request.data.get("thread") if isinstance(request.data, dict) else None
+        if not isinstance(given, int) or isinstance(given, bool):
+            raise serializers.ValidationError({"detail": "Give the shop."})
+        chats.pick_shop(session, get_object_or_404(OutreachThread, pk=given))
+        tasks.keep_drafts.delay()
+        return self.get(request, session_id)
+
+
+def _stands(chat: chats.Chat, match: chats.Match, thread: OutreachThread | None) -> dict[str, Any]:
+    """Why the chat has no email, or that it waits on To send, in plain words. `newer` is the
+    chat that keeps it from going."""
+    if thread is None:
+        if len(match.threads) > 1:
+            return {"state": "no_shop", "why": f"{len(match.threads)} shops fit. Pick one."}
+        if match.named:
+            why = "AdForge hasn't read the email thread in this chat's name. Pick the shop."
+            return {"state": "no_shop", "why": why}
+        return {"state": "no_shop", "why": "Pick the shop to get its email written."}
+    if drafts.said_no(thread):
+        return _held("This shop said no, so it gets no email.")
+    if chat.left_out == ShopChat.LeftOut.NOT_PICKED:
+        return _held("Left out of this shop's email: you picked another chat.")
+    if chat.left_out == ShopChat.LeftOut.SKIPPED:
+        return _held("You skipped this shop's email.")
+    if not chat.videos and chat.emailed:
+        return _held("This shop already got the ads of this chat.")
+    if not chat.videos:
+        return _held("No email yet: this chat has no finished ad.")
+    waiting = Draft.objects.filter(
+        thread=thread, kind=Draft.Kind.VIDEO_READY, state=Draft.State.WAITING
+    )
+    if waiting.filter(sessions=chat.session).exists():
+        return {"state": "waiting", "why": "Its email waits on To send."}
+    found = chats.of_thread(thread, chats.Shops())
+    counting = [one for one in found if one.counts]
+    if len(counting) > 1:
+        return {"state": "waiting", "why": "This shop has more chats ready. Pick the ads."}
+    mine = next((one for one in found if one.session == chat.session), None)
+    newer = drafts.newer_holding(found, mine) if mine else None
+    if newer is not None:
+        why = "with no finished ad" if newer.ready else "that isn't Ready to send"
+        return {
+            **_held(f"No email yet: this shop has a newer chat {why}."),
+            "newer": str(newer.session.pk),
+        }
+    return {"state": "waiting", "why": "Its email is being written."}
+
+
+def _held(why: str) -> dict[str, Any]:
+    return {"state": "held", "why": why}

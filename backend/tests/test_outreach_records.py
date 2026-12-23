@@ -15,6 +15,7 @@ from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 from rest_framework import serializers
 
+from outreach import writing
 from outreach.models import (
     Draft,
     Mailbox,
@@ -134,9 +135,9 @@ def test_a_new_box_starts_with_the_four_boxes_and_the_approved_automatic_reply()
             "Your [product] is already filled in. One tap and it makes the ad for you.\n\n"
             "Julian"
         ),
-        WritingRules.Kind.VIDEO_READY: "",
+        WritingRules.Kind.VIDEO_READY: writing.VIDEO_READY,
         WritingRules.Kind.FOLLOW_UP: "",
-        WritingRules.Kind.UNCLEAR_REPLY: "",
+        WritingRules.Kind.UNCLEAR_REPLY: writing.UNCLEAR_REPLY,
     }
 
 

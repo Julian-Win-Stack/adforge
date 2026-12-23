@@ -1,0 +1,258 @@
+"""Which shop a chat's ads are for (ticket #2020). Julian names the chats he makes for shops
+with the link of that shop's email thread, so that link decides; without one, the product
+page's site does. Staff pick the shop by hand when neither says one shop."""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime
+from urllib.parse import quote, unquote, urlsplit
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import Q, QuerySet
+
+from chat.ad_links import newest_ad_files
+from chat.models import Attachment, Session, SharedVideo, StaffNote
+from jobs.models import ProducedItem
+from jobs.page import site_of
+
+from .models import Mailbox, OutreachMessage, OutreachThread, ShopChat
+from .shop_names import is_shared_site, shop_domain
+
+# The two shapes of a thread's link, with any words around it.
+_INSTANTLY = re.compile(r"app\.instantly\.ai/app/unibox/([^\s?#/&]+)", re.IGNORECASE)
+_GMAIL = re.compile(r"mail\.google\.com/mail/[^\s#]*#[^\s/]+/([0-9a-f]{16})\b", re.IGNORECASE)
+_GMAIL_ACCOUNT = re.compile(r"[?&]authuser=([^&#\s]+)", re.IGNORECASE)
+_WATCH = re.compile(r"/watch/([\w-]+)")
+
+LeftOut = ShopChat.LeftOut
+
+
+@dataclass(frozen=True)
+class Match:
+    """The email threads a chat may be for. One: it is that shop's. `named` says a link in its
+    name or note led there, `by_hand` that staff picked it."""
+
+    threads: tuple[int, ...] = ()
+    named: bool = False
+    by_hand: bool = False
+
+    @property
+    def thread(self) -> int | None:
+        return self.threads[0] if len(self.threads) == 1 else None
+
+
+class Shops:
+    """Every outreach thread, by its own id and by its shop's site, read once for many chats."""
+
+    def __init__(self) -> None:
+        self._by_id: dict[tuple[str, str], list[tuple[str, int]]] = defaultdict(list)
+        self._by_site: dict[str, set[int]] = defaultdict(set)
+        for pk, kind, address, external_id, website, email in OutreachThread.objects.values_list(
+            "pk", "mailbox__kind", "mailbox__address", "external_id", "website", "shop_email"
+        ):
+            self._by_id[kind, external_id].append((address.lower(), pk))
+            for site in _own_sites(website, email):
+                self._by_site[site].add(pk)
+
+    def of(self, session: Session) -> Match:
+        """The threads this chat may be for. Needs its shop_chat, staff_note and product."""
+        chat: ShopChat | None = getattr(session, "shop_chat", None)
+        if chat is not None and chat.thread_id is not None:
+            return Match((chat.thread_id,), by_hand=True)
+        note = getattr(session, "staff_note", None)
+        named = self._named(f"{session.name}\n{note.text if note else ''}")
+        if named is not None:
+            return Match(tuple(sorted(named)), named=True)
+        product = getattr(session, "product", None)
+        return Match(tuple(sorted(self._selling_on(product.product_url if product else ""))))
+
+    def _named(self, words: str) -> set[int] | None:
+        """The threads whose links are in these words; None when they hold no such link."""
+        instantly = [unquote(one) for one in _INSTANTLY.findall(words)]
+        gmail = list(_GMAIL.finditer(words))
+        if not instantly and not gmail:
+            return None
+        found = {pk for one in instantly for _, pk in self._by_id[Mailbox.Kind.INSTANTLY, one]}
+        for link in gmail:
+            # Gmail's own number for the thread, which the link writes in hex.
+            holders = self._by_id[Mailbox.Kind.GMAIL, str(int(link[1], 16))]
+            account = _GMAIL_ACCOUNT.search(link[0])
+            address = unquote(account[1]).lower() if account else ""
+            found |= {pk for owner, pk in holders if "@" not in address or owner == address}
+        return found
+
+    def _selling_on(self, page: str) -> set[int]:
+        """The threads with the shop whose site this page is on, "shop.brand.com" being on
+        "brand.com" too."""
+        names = _site(page).split(".")
+        for start in range(len(names) - 1):
+            if found := self._by_site.get(".".join(names[start:])):
+                return found
+        return set()
+
+
+def _own_sites(website: str, email: str) -> set[str]:
+    """The sites that are this shop's alone."""
+    sites = {_site(website), _site(shop_domain(email))}
+    return {site for site in sites if site and not is_shared_site(site)}
+
+
+def _site(address: str) -> str:
+    try:
+        return site_of(urlsplit(address if "://" in address else f"https://{address}"))
+    except ValueError:
+        return ""
+
+
+def made_by_staff() -> QuerySet[Session]:
+    """The chats that can be for a shop: staff's own (one from before accounts has no owner).
+    A shop's chats in its own account are never sent to it."""
+    return Session.objects.filter(
+        Q(owner__is_staff=True) | Q(owner=None), deleted_at=None
+    ).select_related("owner", "shop_chat", "staff_note", "product")
+
+
+@dataclass(frozen=True)
+class Video:
+    """The newest finished video of one ad."""
+
+    file: str
+    ad: int
+    finished_at: datetime
+
+
+@dataclass
+class Chat:
+    """One chat of a shop, and the finished ads the shop has not been emailed yet."""
+
+    session: Session
+    ready: bool
+    left_out: str
+    # Its status says Already sent.
+    sent: bool
+    videos: list[Video] = field(default_factory=list)
+    emailed: int = 0
+
+    @property
+    def counts(self) -> bool:
+        """Whether its ads wait to go in the shop's email."""
+        return self.ready and not self.left_out and bool(self.videos)
+
+
+def of_thread(thread: OutreachThread, shops: Shops) -> list[Chat]:
+    """The thread's chats, newest first."""
+    may_be = Q(shop_chat__thread=thread)
+    for site in _own_sites(thread.website, thread.shop_email):
+        may_be |= Q(product__product_url__icontains=site)
+    own_id = thread.external_id
+    if thread.mailbox.kind == Mailbox.Kind.GMAIL and own_id.isdecimal():
+        own_id = f"{int(own_id):016x}"
+    for written in {own_id, quote(own_id, safe="")}:
+        may_be |= Q(name__icontains=written) | Q(staff_note__text__icontains=written)
+    sessions = [
+        one
+        for one in made_by_staff().filter(may_be).order_by("-created_at", "pk")
+        if shops.of(one).thread == thread.pk
+    ]
+    return _with_videos(sessions, thread)
+
+
+def _with_videos(sessions: list[Session], thread: OutreachThread | None) -> list[Chat]:
+    # chat.notes tells this module of a status change.
+    from chat.notes import ALREADY_SENT, ready_sessions
+
+    ready = {one.pk for one in ready_sessions().filter(pk__in=[one.pk for one in sessions])}
+    done = set(
+        StaffNote.objects.filter(
+            session__in=sessions, statuses__name__iexact=ALREADY_SENT
+        ).values_list("session_id", flat=True)
+    )
+    newest = newest_ad_files(sessions)
+    files = [file for ads in newest.values() for file in ads]
+    made = {
+        item.file: item
+        for item in ProducedItem.objects.filter(
+            file__in=files, kind=ProducedItem.Kind.FINISHED_AD, job__session__in=sessions
+        )
+        .select_related("job")
+        .order_by("pk")
+    }
+    # A video the chat never showed has no link to send (chat.ad_links.shared_videos).
+    shown = set(
+        Attachment.objects.filter(
+            file__in=files,
+            message__session__in=sessions,
+            message__role="agent",
+            kind=Attachment.Kind.VIDEO,
+        ).values_list("file", flat=True)
+    )
+    emailed = (
+        set(emailed_links(thread).values_list("attachment__file", flat=True)) if thread else set()
+    )
+    found = []
+    for session in sessions:
+        mine = [file for file in newest.get(session.pk, []) if file in shown]
+        chat: ShopChat | None = getattr(session, "shop_chat", None)
+        found.append(
+            Chat(
+                session,
+                ready=session.pk in ready,
+                left_out=chat.left_out if chat else "",
+                sent=session.pk in done,
+                videos=[
+                    Video(file, made[file].job.number, made[file].created_at)
+                    for file in mine
+                    if file not in emailed
+                ],
+                emailed=sum(file in emailed for file in mine),
+            )
+        )
+    return found
+
+
+def emailed_links(thread: OutreachThread) -> QuerySet[SharedVideo]:
+    """The shared links Julian emailed in this thread, by hand or from here."""
+    texts = thread.messages.filter(
+        sender=OutreachMessage.Sender.JULIAN, text__contains="/watch/"
+    ).values_list("text", flat=True)
+    tokens = {token for text in texts for token in _WATCH.findall(text)}
+    return SharedVideo.objects.filter(token__in=tokens)
+
+
+def waiting_threads(shops: Shops) -> list[int]:
+    """The threads with a chat that is ready to send."""
+    from chat.notes import ready_sessions
+
+    ready = made_by_staff().filter(pk__in=ready_sessions().values("pk"))
+    return sorted({thread for one in ready if (thread := shops.of(one).thread) is not None})
+
+
+def one(session_id: UUID | str, shops: Shops) -> tuple[Chat, Match] | None:
+    """One chat and what it matches; None for a shop's own chat or a hidden one."""
+    session = made_by_staff().filter(pk=session_id).first()
+    if session is None:
+        return None
+    match = shops.of(session)
+    thread = OutreachThread.objects.filter(pk=match.thread or 0).first()
+    return _with_videos([session], thread)[0], match
+
+
+def ready_changed(session: Session) -> None:
+    """Staff put Ready to send on the chat or took it off: it counts afresh, and To send is
+    brought up to date at once."""
+    from . import tasks
+
+    ShopChat.objects.filter(session=session).update(left_out="")
+    transaction.on_commit(tasks.keep_drafts.delay)
+
+
+def pick_shop(session: Session, thread: OutreachThread) -> None:
+    """Staff say which shop this chat is for."""
+    ShopChat.objects.update_or_create(session=session, defaults={"thread": thread, "left_out": ""})
+
+
+def leave_out(sessions: list[Session], why: ShopChat.LeftOut) -> None:
+    for session in sessions:
+        ShopChat.objects.update_or_create(session=session, defaults={"left_out": why})

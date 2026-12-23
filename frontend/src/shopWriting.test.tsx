@@ -21,6 +21,8 @@ beforeEach(() => {
       unclear_reply: "",
     },
     automatic_reply_on: false,
+    drafts_waiting: 0,
+    drafts_edited: 0,
   };
   staff = true;
   sent = [];
@@ -170,4 +172,25 @@ test("staff move a reply to another pile; Escape closes only the menu", async ()
     { method: "POST", path: "/api/outreach/messages/31/pile/", body: { pile: "yes" } },
   ]);
   expect(pile.textContent).toBe("Clear yes");
+});
+
+test("the waiting drafts are written again on a press, with a question first for changed ones", async () => {
+  const user = userEvent.setup();
+  writing = { ...writing, drafts_waiting: 3, drafts_edited: 1 };
+  const asked = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  const { dialog, box } = await opened();
+  const again = await dialog.findByRole<HTMLButtonElement>("button", {
+    name: "Write again the 3 drafts that are waiting",
+  });
+
+  await user.click(again);
+  expect(sent).toEqual([]);
+  await user.click(again);
+  await dialog.findByText("Writing them again. They wait on To send.");
+  expect(sent.map((one) => one.path)).toEqual(["/api/outreach/drafts/write-again/"]);
+
+  // Written with the saved rules, so not while there are unsaved ones.
+  await user.type(box, " more");
+  expect(again.disabled).toBe(true);
+  asked.mockRestore();
 });

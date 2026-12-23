@@ -6,9 +6,10 @@ too (`folder_statuses`)."""
 
 from typing import Any
 
+from django.contrib.auth.models import User
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Max, Q, QuerySet
 from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, serializers, status
@@ -18,15 +19,22 @@ from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from accounts.auth import signed_in
+from outreach import chats as outreach_chats
 
 from .api import _session_for_view
 from .models import (
     MOST_STATUS_CHARACTERS,
+    Session,
     StaffNote,
     StaffStatus,
     folders_of,
     sessions_visible_to,
 )
+
+# The two statuses the outreach reads and sets, by name (migration 0056): the ads of a chat
+# with the first go in a draft to its shop, and Send changes it to the second.
+READY_TO_SEND = "Ready to send"
+ALREADY_SENT = "Already sent"
 
 # Far more than a list of faults needs; keeps one runaway paste from filling a row.
 MOST_NOTE_CHARACTERS = 100_000
@@ -69,8 +77,10 @@ def session_note(request: Request, session_id: str) -> Response:
     PUT {"text", "statuses"}: saves what was sent; the statuses sent replace the chat's, and an
     empty list clears them."""
     session = _session_for_view(request, session_id)
+    note = StaffNote.objects.filter(session=session).first()
     if request.method == "GET":
-        return Response(_shown(StaffNote.objects.filter(session=session).first()))
+        return Response(_shown(note))
+    was_ready = note is not None and ready_to_send(note)
     given = NoteSerializer(data=request.data)
     given.is_valid(raise_exception=True)
     changes = dict(given.validated_data)
@@ -81,7 +91,38 @@ def session_note(request: Request, session_id: str) -> Response:
         )
         if statuses is not None:
             note.statuses.set(StaffStatus.objects.filter(pk__in=statuses))
+            if ready_to_send(note) != was_ready:
+                outreach_chats.ready_changed(session)
     return Response(_shown(note))
+
+
+def ready_to_send(note: StaffNote) -> bool:
+    """Whether the chat's ads wait to be sent to its shop."""
+    names = {one.name.casefold() for one in note.ordered_statuses()}
+    return READY_TO_SEND.casefold() in names and ALREADY_SENT.casefold() not in names
+
+
+def ready_sessions() -> QuerySet[Session]:
+    """Every chat that is ready_to_send and not hidden."""
+    waiting = StaffNote.objects.filter(statuses__name__iexact=READY_TO_SEND).exclude(
+        statuses__name__iexact=ALREADY_SENT
+    )
+    return Session.objects.filter(staff_note__in=waiting, deleted_at__isnull=True)
+
+
+def mark_sent(session: Session, by: User | None) -> None:
+    """The chat's ads went to the shop: Ready to send becomes Already sent, and its other
+    statuses stay."""
+    with transaction.atomic():
+        sent = StaffStatus.objects.filter(name__iexact=ALREADY_SENT).first()
+        if sent is None:  # Staff removed it.
+            last = StaffStatus.objects.aggregate(last=Max("position"))["last"] or 0
+            sent = StaffStatus.objects.create(
+                name=ALREADY_SENT, tone=StaffStatus.Tone.VIOLET, position=last + 1
+            )
+        note, _ = StaffNote.objects.update_or_create(session=session, defaults={"updated_by": by})
+        note.statuses.remove(*StaffStatus.objects.filter(name__iexact=READY_TO_SEND))
+        note.statuses.add(sent)
 
 
 @api_view(["GET"])

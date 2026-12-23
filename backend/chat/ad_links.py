@@ -42,7 +42,7 @@ def newest_ad_files(sessions: Iterable[Session]) -> dict[uuid.UUID, list[str]]:
     return {session_id: list(ads.values()) for session_id, ads in newest.items()}
 
 
-def share_links(session: Session, base_url: str, made_by: User) -> list[str]:
+def shared_videos(session: Session, made_by: User | None) -> list[SharedVideo]:
     """The working share link of each ad's newest video, in ad-number order, made now for a
     video not shared yet. An ad whose video the chat never showed has no link."""
     links = []
@@ -66,7 +66,7 @@ def share_links(session: Session, base_url: str, made_by: User) -> list[str]:
             working = shown.shared_links.filter(stopped_at__isnull=True).first()
             if working is None:
                 working = SharedVideo.objects.create(attachment=shown, made_by=made_by)
-        links.append(watch_link(base_url, working))
+        links.append(working)
     return links
 
 
@@ -77,4 +77,5 @@ def copy_ad_links(request: Request, session_id: str) -> Response:
     now for any not shared yet (#1755)."""
     session = get_object_or_404(sessions_visible_to(signed_in(request)), pk=session_id)
     base = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
-    return Response({"links": share_links(session, base, signed_in(request))})
+    shared = shared_videos(session, signed_in(request))
+    return Response({"links": [watch_link(base, one) for one in shared]})

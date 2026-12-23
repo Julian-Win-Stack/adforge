@@ -42,7 +42,13 @@ export async function movePile(messageId: number, pile: Pile): Promise<void> {
 /** One box of "How I write to shops" per kind of email. */
 export type WritingKind = "automatic_reply" | "video_ready" | "follow_up" | "unclear_reply";
 export type Boxes = Record<WritingKind, string>;
-export type Writing = { boxes: Boxes; automatic_reply_on: boolean };
+export type Writing = {
+  boxes: Boxes;
+  automatic_reply_on: boolean;
+  /** How many drafts wait on To send, and how many of them staff put in their own words. */
+  drafts_waiting: number;
+  drafts_edited: number;
+};
 
 export async function getWriting(): Promise<Writing> {
   const response = await apiFetch("/api/outreach/writing/");
@@ -78,4 +84,118 @@ export async function removeGmail(id: number): Promise<void> {
   if (!response.ok && response.status !== 404) {
     throw new ApiError(`The server answered ${response.status}.`);
   }
+}
+
+/** A shop's email thread, and where an answer to it goes out: "Instantly" or "Gmail, me@…". */
+export type ShopThread = { thread: number; shop: string; open_url: string; goes_out_on: string };
+
+/** A chat staff made for a shop, with its finished ads. */
+export type ShopChat = {
+  session: string;
+  name: string;
+  made_at: string;
+  videos: { number: number; video: string; finished_at: string }[];
+};
+
+type Row = ShopThread & {
+  id: string;
+  /** What the shop last wrote. */
+  said: { id: number; pile: Pile; at: string; text: string } | null;
+  chats: ShopChat[];
+};
+
+/** A shop with several chats ready: whose ads go in its email is staff's pick. */
+export type PickRow = Row & { kind: "pick" };
+
+/** An email that waits for Send. */
+export type DraftRow = Row & {
+  kind: "video_ready" | "unclear_reply";
+  draft: number;
+  text: string;
+  /** AdForge is writing it now. */
+  writing: boolean;
+  edited: boolean;
+  /** Why it can't be sent as it stands; blank when it can. */
+  problem: string;
+  sending: boolean;
+  /** Why the last Send didn't work; blank otherwise. */
+  send_problem: string;
+  /** Nobody knows if the last Send went out: the thread tells. */
+  may_have_gone: boolean;
+};
+
+export type ToSendRow = PickRow | DraftRow;
+
+export async function listToSend(): Promise<ToSendRow[]> {
+  return (await read<{ rows: ToSendRow[] }>("/api/outreach/to-send/")).rows;
+}
+
+/** Staff's own words for a draft. Refused, with why, when it changed since they started from
+ * `from`: an ad finished meanwhile would be lost. */
+export async function saveDraft(
+  draft: number,
+  text: string,
+  from: { text: string; problem: string },
+): Promise<void> {
+  const body = { text, shown: from.text, problem: from.problem };
+  await send("PUT", `/api/outreach/drafts/${draft}/`, body);
+}
+
+/** Sends the draft as the page shows it, or refuses, with why, when it has changed since.
+ * `again` says staff looked for an email that may have gone already, and it isn't there. */
+export async function sendDraft(draft: number, text: string, again: boolean): Promise<void> {
+  await send("POST", `/api/outreach/drafts/${draft}/send/`, { text, again });
+}
+
+export async function skipDraft(draft: number): Promise<void> {
+  await send("POST", `/api/outreach/drafts/${draft}/skip/`, {});
+}
+
+export async function writeDraftAgain(draft: number): Promise<void> {
+  await send("POST", `/api/outreach/drafts/${draft}/write-again/`, {});
+}
+
+/** Every waiting draft, with the rules as saved. */
+export async function writeAllAgain(): Promise<void> {
+  await send("POST", "/api/outreach/drafts/write-again/", {});
+}
+
+/** Whose ads go in the shop's email, of the chats the page showed. None: no email. */
+export async function pickChats(thread: number, chosen: string[], shown: string[]): Promise<void> {
+  await send("POST", `/api/outreach/threads/${thread}/pick/`, { chosen, shown });
+}
+
+export type ShopChoice = ShopThread & { email: string };
+
+export async function findShops(words: string): Promise<ShopChoice[]> {
+  const asked = `/api/outreach/shops/?q=${encodeURIComponent(words)}`;
+  return (await read<{ shops: ShopChoice[] }>(asked)).shops;
+}
+
+/** The shop a chat's ads are for, and where its email stands. */
+export type ChatShop = {
+  shop: ShopChoice | null;
+  /** The shops that fit, when more than one does. */
+  may_be: ShopChoice[];
+  state: "no_shop" | "held" | "waiting";
+  /** Where its email stands, in plain words. */
+  why: string;
+  /** The newer chat that keeps the email from being written. */
+  newer?: string;
+};
+
+/** Null for a chat that isn't "Ready to send", or a shop's own. */
+export async function chatShop(session: string): Promise<ChatShop | null> {
+  return (await read<{ chat: ChatShop | null }>(`/api/outreach/chats/${session}/`)).chat;
+}
+
+export async function pickShop(session: string, thread: number): Promise<ChatShop | null> {
+  const answer = await send("PUT", `/api/outreach/chats/${session}/`, { thread });
+  return ((await answer.json()) as { chat: ChatShop | null }).chat;
+}
+
+async function read<T>(path: string): Promise<T> {
+  const response = await apiFetch(path);
+  if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
+  return (await response.json()) as T;
 }

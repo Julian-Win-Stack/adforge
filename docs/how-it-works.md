@@ -342,6 +342,16 @@ A shop that replies to Julian's email gets its own link (`/start/<token>`, [ADR 
 
 Each email from a shop is sorted once by a small model (`backend/outreach/sorting.py`, purpose `sort_shop_reply`) into a pile: clear yes, no, machine reply or anything else. A thread's pile is that of the shop's newest email that is no machine reply. A no marks the thread never-write. A clear yes gets the automatic reply when every rule in code allows it (`automatic_reply.py`, [ADR 0056](adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)): the words of box 1, with the shop's own link made in the same step; only then is the product search queued. A push from Instantly sorts and answers at once; the check every 30 seconds queues whatever is still unsorted or due (`OutreachMessage.answer_due_since`). Staff write the words and turn the reply on or off on "How I write to shops" (`/writing`), and move a wrongly sorted reply on the shop's Activity row, which sends nothing.
 
+### Drafts and the To send page
+
+Every other email waits on staff's To send (`/to-send`, `frontend/src/ToSend.tsx`, [ADR 0057](adr/0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md)). `backend/outreach/drafts.py:keep` makes the drafts what they should be now, every 30 seconds and after each change.
+
+- **Which shop a chat is for** (`chats.py:Shops`). For chats staff made: the shop staff picked in the chat's top bar, else an Instantly or Gmail thread link in the chat's name or staff note, else the product page's site against the thread's website or the shop's email domain, never a site many shops share, such as Etsy (`shop_names.py`). None or several: the top bar asks.
+- **Video ready**: a chat with the status "Ready to send" (`chat/notes.py`, known by that name, so renaming the status turns this off) and a finished ad Julian has not emailed the shop yet. The draft has the newest video of each ad that is not dropped. Two or more such chats of one shop: no draft, a "Pick the ads" row. An older chat waits while the shop's newest is not ready. The top bar says why a chat has no draft.
+- **Reply needs you**: the shop's reply that counts is sorted "anything else" and Julian hasn't written since.
+- **The words** (`draft_writing.py`, purpose `write_shop_email`): written again when the shop writes, or on "Write again", but Julian's own changes are kept: when the ads change, or another email goes to the shop, they wait for him to look. Five are written at a time (`tasks.keep_drafts`), as the worker makes the ads too. A wrong or missing link: tried again once, then shown with the reason and no Send.
+- **Send** reads the thread first and stops when it can't, or when an email of the shop is not sorted yet. It answers the shop's email that counts, never a ticket robot's, and turns the chats' status to "Already sent". A shop that said no in any thread gets no draft and no row.
+
 ### Watching shared links
 
 A shared video's page (`/watch/<code>`) records its opens (server side, `chat/sharing.py:shared`), plays with how far, Download presses, presses of the round play button and videos that failed to load (`frontend/src/pageSeen.ts:startSharedRecording`, stored by `backend/activity/recording.py:shared_report` as `shared_*` rows on the link). Recording changes nothing the viewer sees (spec #1971).

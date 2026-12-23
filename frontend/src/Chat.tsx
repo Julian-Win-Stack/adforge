@@ -69,6 +69,7 @@ import {
   rememberNotesOpen,
   useStaffNote,
 } from "./StaffNotes";
+import { ShopEmailLine, ShopPill, useChatShop } from "./ChatShop";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon } from "./icons";
 
 const POLL_EVERY_MS = 2000;
@@ -102,6 +103,8 @@ export function Chat({
   staffStatuses = [],
   onFixStatusesChanged,
   onStaffStatusesChanged,
+  onToSend,
+  onOpenChat,
   spot = null,
 }: {
   sessionId: string | null;
@@ -143,6 +146,9 @@ export function Chat({
   staffStatuses?: StaffStatus[];
   onFixStatusesChanged?: (sessionId: string, picked: number[]) => void;
   onStaffStatusesChanged?: (change: StatusesChange) => void;
+  /** Staff only: opens To send. */
+  onToSend?: () => void;
+  onOpenChat?: (sessionId: string) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -159,6 +165,8 @@ export function Chat({
   } | null>(null);
   // Staff's private notes on this chat (#1749): open or shut carries from chat to chat.
   const notesShown = staff && sessionId !== null;
+  // The shop this chat's ads are for, once staff set "Ready to send" on it (ticket #2020).
+  const shop = useChatShop(notesShown && fixStatuses.length > 0 ? sessionId : null);
   const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst());
   const note = useStaffNote(notesShown ? sessionId : null);
   // Staff's dev notes on this chat's ads (spec #1974), and the spot a link opened.
@@ -1023,12 +1031,14 @@ export function Chat({
           {title ?? (sessionId ? "Untitled" : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
+        {shop.chat && <ShopPill shop={shop.chat} onPick={shop.pick} />}
         {notesShown && (
           <FixStatusPill
             sessionId={sessionId}
             picked={fixStatuses}
             statuses={staffStatuses}
             onChange={(picked) => onFixStatusesChanged?.(sessionId, picked)}
+            onSaved={shop.refresh}
             onStatusesChanged={(change) => onStaffStatusesChanged?.(change)}
           />
         )}
@@ -1056,6 +1066,14 @@ export function Chat({
           </button>
         )}
       </header>
+      {shop.chat && (
+        <ShopEmailLine
+          shop={shop.chat}
+          problem={shop.problem}
+          onToSend={onToSend}
+          onOpenChat={onOpenChat}
+        />
+      )}
       {copyNote !== null && (
         <div className="copy-note" role="status">
           <CopyIcon size={14} />

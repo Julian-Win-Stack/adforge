@@ -63,6 +63,7 @@ export function SessionList({
   onInvite,
   onPeople,
   onActivity,
+  onToSend,
   onConnections,
   onWriting,
   onOffer,
@@ -95,6 +96,8 @@ export function SessionList({
   onActivity?: () => void;
   /** Staff only: opens Connections, the mailboxes AdForge reads and answers shops in. */
   onConnections?: () => void;
+  /** Staff only: opens To send, the emails to shops that wait for Send. */
+  onToSend?: () => void;
   /** Staff only: opens "How I write to shops", the words and rules for emails to shops. */
   onWriting?: () => void;
   /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
@@ -729,6 +732,7 @@ export function SessionList({
         ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
         ...(onActivity ? [{ kind: "item" as const, label: "Activity", onPick: onActivity }] : []),
         ...(onOffer ? [{ kind: "item" as const, label: "Offer", onPick: onOffer }] : []),
+        ...(onToSend ? [{ kind: "item" as const, label: "To send", onPick: onToSend }] : []),
         ...(onConnections
           ? [{ kind: "item" as const, label: "Connections", onPick: onConnections }]
           : []),

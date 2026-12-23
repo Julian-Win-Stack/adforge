@@ -5,6 +5,7 @@ import {
   getWriting,
   saveWriting,
   switchAutomaticReply,
+  writeAllAgain,
   type Boxes,
   type WritingKind,
 } from "./outreachApi";
@@ -51,7 +52,9 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState<Boxes | null>(null);
   const [boxes, setBoxes] = useState<Boxes | null>(null);
   const [on, setOn] = useState(false);
-  const [busy, setBusy] = useState<"saving" | "switching" | null>(null);
+  /** The drafts on To send, and how many of them are in staff's own words. */
+  const [drafts, setDrafts] = useState({ waiting: 0, edited: 0 });
+  const [busy, setBusy] = useState<"saving" | "switching" | "writing" | null>(null);
   const [said, setSaid] = useState<{ error: boolean; words: string } | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
 
@@ -69,6 +72,7 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
         setSaved(found.boxes);
         setBoxes(found.boxes);
         setOn(found.automatic_reply_on);
+        setDrafts({ waiting: found.drafts_waiting, edited: found.drafts_edited });
       })
       .catch((e: unknown) => {
         if (!stale) setSaid({ error: true, words: inWords(e, "Couldn't load your words.") });
@@ -134,6 +138,24 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
       setOn(!on);
     } catch (e) {
       setSaid({ error: true, words: inWords(e, "Couldn't change the switch. Try again.") });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function writeAgain() {
+    if (busy) return;
+    const { edited } = drafts;
+    const theirs = edited === 1 ? "One of them has" : `${edited} of them have`;
+    if (edited > 0 && !window.confirm(`${theirs} your own changes. Write over them?`)) return;
+    setBusy("writing");
+    setSaid(null);
+    try {
+      await writeAllAgain();
+      setDrafts((now) => ({ ...now, edited: 0 }));
+      setSaid({ error: false, words: "Writing them again. They wait on To send." });
+    } catch (e) {
+      setSaid({ error: true, words: inWords(e, "Couldn't write them again. Try again.") });
     } finally {
       setBusy(null);
     }
@@ -208,6 +230,25 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
                   {on ? "On" : "Off"}
                 </button>
               </div>
+              {drafts.waiting > 0 && (
+                <div className="shop-writing-again">
+                  <p className="shop-writing-about">
+                    {unsaved
+                      ? "Save first: drafts are written with the saved text."
+                      : "Changed your rules? Drafts already waiting keep their old words until you press this."}
+                  </p>
+                  <button
+                    type="button"
+                    className="text-button outlined tap-area"
+                    disabled={unsaved || busy === "writing"}
+                    onClick={() => void writeAgain()}
+                  >
+                    {drafts.waiting === 1
+                      ? "Write again the draft that is waiting"
+                      : `Write again the ${drafts.waiting} drafts that are waiting`}
+                  </button>
+                </div>
+              )}
               <div className="shop-writing-boxes">
                 {BOXES.map((one, i) => (
                   <section key={one.kind} aria-labelledby={`writing-${one.kind}`}>
