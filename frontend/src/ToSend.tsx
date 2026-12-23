@@ -480,7 +480,7 @@ function DraftToSend({
         row.text && <div className="to-send-draft">{withLinks(row.text)}</div>
       )}
       {!row.writing && row.being_changed && (
-        <p role="status" className="to-send-problem">
+        <p role="status" className="to-send-said">
           {row.being_changed}
         </p>
       )}

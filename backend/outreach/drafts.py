@@ -17,12 +17,13 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import F, Max, Q, QuerySet
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from adforge import monitoring
 from chat.ad_links import newest_ad_files, shared_videos
 from chat.models import Session
+from chat.session_copy import running_steps
 from chat.sharing import watch_link
 
 from . import chats, letters, mailboxes, shop_links, silence, sorting
@@ -37,6 +38,9 @@ Sender = OutreachMessage.Sender
 
 # A Send no worker reports back on for this long has died with its worker.
 SENDS_FOR = timedelta(minutes=5)
+
+# A scene step no worker took for this long is lost.
+STEP_LOST_AFTER = timedelta(hours=1)
 
 STOPPED = "AdForge stopped while sending this. Look in the thread before you send it again."
 BEING_CHANGED = "This ad is being changed."
@@ -236,7 +240,12 @@ def being_changed(waiting: Iterable[Draft]) -> set[int]:
         if draft.kind == Kind.VIDEO_READY
     }
     chats_shown = Session.objects.filter(pk__in=set().union(*of_draft.values()))
-    working = set(working_chats(chats_shown).values_list("pk", flat=True))
+    # A step may wait long for a free worker, and one whose worker died is failed only later.
+    steps = running_steps(OuterRef("pk")).filter(seen_at__gt=timezone.now() - STEP_LOST_AFTER)
+    working = {
+        *working_chats(chats_shown).values_list("pk", flat=True),
+        *chats_shown.filter(Exists(steps)).values_list("pk", flat=True),
+    }
     newest = {file for files in newest_ad_files(chats_shown).values() for file in files}
     return {
         draft.pk

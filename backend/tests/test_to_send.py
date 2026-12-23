@@ -15,11 +15,12 @@ from pytest_django import Settings as SettingsWrapper
 from rest_framework.test import APIClient
 
 from activity import timeline
+from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session, StaffNote, StaffStatus
 from gateway.fake import FakeModel
 from gateway.types import ModelRequest
-from jobs.models import Job, ProducedItem, Product
+from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from outreach import chats, draft_writing, drafts, mailboxes, tasks, writing
 from outreach.draft_writing import wrong_with
 from outreach.errors import MailboxDown, NotSent
@@ -548,6 +549,32 @@ def test_send_is_locked_while_the_ad_is_being_changed(
     drafts.keep()
     assert (lock(), files_of(draft), mail.sent) == ("", [newest], [])
 
+    # `keep` leaves an email that may have gone as it is, so its old video locks nothing.
+    finish(session, 1, version=3)
+    Draft.objects.update(send_began_at=NOW, send_problem="Instantly didn't say.")
+    assert lock() == ""
+
+
+def test_a_step_that_waits_for_a_worker_locks_send_but_a_lost_one_does_not() -> None:
+    session = a_chat("Ready to send")
+    draft = Draft.objects.create(thread=a_thread(), kind="video_ready")
+    draft.sessions.set([session])
+    job = Job.objects.get(session=session)
+    step = SceneStep.objects.create(
+        scene=Scene.objects.create(job=job, number=1),
+        kind=SceneStep.Kind.FILM_SCENE,
+        tool_call=ToolCall.objects.create(
+            session=session, call_id="film", tool="film_scene", arguments={}
+        ),
+    )
+    locked = []
+    for minutes in (4, 61):
+        SceneStep.objects.update(seen_at=timezone.now() - timedelta(minutes=minutes))
+        locked.append(drafts.being_changed([draft]) == {draft.pk})
+    assert locked == [True, False]
+    SceneStep.objects.filter(pk=step.pk).update(status="failed", seen_at=timezone.now())
+    assert drafts.being_changed([draft]) == set()
+
 
 def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
     def row(id: str, **more: Any) -> None:
@@ -559,11 +586,12 @@ def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
     row("reply", kind="unclear_reply")
     row("held", problem="The ads changed since you edited this.")
     row("writing", write_due_since=NOW)
+    row("changing", videos=[{"file": "old.mp4", "link": "old"}])
     a_thread("two-chats", shop_name="pick")
     for _ in range(2):
         a_chat("Ready to send", name=UNIBOX.replace(THREAD_ID, "two-chats"))
     shown = [one["shop"] for one in rows(client)]
-    assert shown == ["ready", "sent-wrong", "pick", "writing", "held", "reply"]
+    assert shown == ["ready", "sent-wrong", "pick", "changing", "writing", "held", "reply"]
 
 
 def test_drafts_with_a_doubled_link_are_written_again() -> None:
