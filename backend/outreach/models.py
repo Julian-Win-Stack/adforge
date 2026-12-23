@@ -372,6 +372,10 @@ class Draft(models.Model):
         db_index=True,
         help_text="Since when it waits to be written, or written again. Blank: it is written.",
     )
+    written_late = models.BooleanField(
+        default=False,
+        help_text="The shop had waited too long for it when it was written, so it says sorry.",
+    )
     last_message = models.ForeignKey(
         OutreachMessage,
         on_delete=models.SET_NULL,

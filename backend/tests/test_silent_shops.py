@@ -1,7 +1,7 @@
 """The rows time puts on To send, the letter a shop answers with, and the email that says drafts
 wait (ticket #2021). The mailbox and the model are fakes; nothing is sent to a shop."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -230,6 +230,116 @@ def test_a_video_sent_before_there_were_shared_links_is_followed_up() -> None:
     assert follow_up()
     video = silence.unanswered_video(thread)
     assert video and silence.watched_words(video) == f"You sent the video {silence.day(video.at)}."
+
+
+# --- How long the shop has waited ---
+
+
+def waited(thread: OutreachThread, kind: str = "video_ready") -> float | None:
+    """For how many days the shop has waited for this kind of email."""
+    since = silence.waits_since(Draft(thread=thread, kind=kind))
+    return round((timezone.now() - since) / DAY, 1) if since else None
+
+
+def asks(thread: OutreachThread, days: float, pile: str = "yes") -> None:
+    email = said(thread, "Hello", pile)
+    OutreachMessage.objects.filter(pk=email.pk).update(at=timezone.now() - days * DAY)
+
+
+def answers(thread: OutreachThread, days: float, text: str = "One moment") -> None:
+    wrote(thread, text, at=timezone.now() - days * DAY)
+
+
+def test_since_when_a_shop_waits() -> None:
+    thread = a_thread()
+    thread.messages.all().delete()
+    answers(thread, 20, "I made a video ad of your board. Reply yes")
+    assert waited(thread) is None
+    asks(thread, 9)
+    answers(thread, 8.9)  # The automatic reply, or a note: the shop still waits for its video.
+    assert (waited(thread), waited(thread, "unclear_reply")) == (9, None)
+    # A robot's email asks nothing, and a second question waits as long as the first.
+    asks(thread, 8, "machine")
+    asks(thread, 7, "other")
+    asks(thread, 1, "other")
+    assert (waited(thread), waited(thread, "unclear_reply")) == (9, 7)
+    # The video went, from another thread with the shop; then it wanted another one.
+    twin = a_thread("twin", shop_email="Tom@Oakridge.example")
+    twin.messages.all().delete()
+    answers(twin, 0.5, "Here: https://app.example/watch/abc")
+    assert (waited(thread), waited(thread, "unclear_reply")) == (None, 7)
+    asks(twin, 0.1)
+    assert (waited(thread), waited(thread, "follow_up")) == (0.1, None)
+
+
+def test_an_email_that_needs_no_answer_starts_no_wait() -> None:
+    thread = a_thread()
+    thread.messages.all().delete()
+    answers(thread, 20, "How was it?\n\nA: Haven't had time\nB: Not good\nC: I posted it")
+    asks(thread, 12, "other")
+    letter = thread.messages.last()
+    assert letter
+    letter.text, letter.letter = "C", "C"
+    letter.save()
+    assert waited(thread, "unclear_reply") is None
+    asks(thread, 10, "other")
+    assert waited(thread, "unclear_reply") == 10
+    draft = Draft.objects.create(thread=thread, kind="unclear_reply")
+    drafts.skip(draft.pk)
+    assert waited(thread, "unclear_reply") is None
+    asks(thread, 0.1, "other")
+    assert (waited(thread), waited(thread, "unclear_reply")) == (0.1, 0.1)
+
+
+@pytest.mark.parametrize("how", ["its own ad", "a skipped answer", "a skipped video"])
+def test_how_the_wait_for_a_video_ends_without_one(how: str) -> None:
+    thread = a_thread()
+    thread.messages.all().delete()
+    asks(thread, 10)
+    answers(thread, 9.9)
+    if how == "its own ad":
+        ShopLink.objects.create(thread=thread, started_at=timezone.now() - 9 * DAY)
+    else:
+        kind = "unclear_reply" if how == "a skipped answer" else "video_owed"
+        drafts.skip(Draft.objects.create(thread=thread, kind=kind).pk)
+    # Skipping one answer says nothing of the video.
+    assert waited(thread) == (10 if how == "a skipped answer" else None)
+    asks(thread, 1)
+    assert waited(thread) == (10 if how == "a skipped answer" else 1)
+
+
+@pytest.mark.parametrize(("days", "late"), [(2.9, False), (3.1, True)])
+def test_an_answer_is_late_after_three_days(days: float, late: bool) -> None:
+    thread = a_thread()
+    thread.messages.all().delete()
+    asks(thread, days)
+    assert silence.is_late(Draft(thread=thread, kind="video_ready")) is late
+
+
+def test_the_writer_reads_each_email_with_julians_own_date() -> None:
+    thread = a_thread()
+    thread.messages.update(at=datetime(2026, 12, 20, 2, tzinfo=UTC))
+    assert {one.date for one in draft_writing._said(thread)} == {"Dec 19, 2026"}
+
+
+def test_a_draft_is_written_again_once_it_is_late_and_only_then(fake_model: FakeModel) -> None:
+    thread = a_thread(pile="other")
+    asked: list[draft_writing.ShopEmailHandoff] = []
+    draft = kept_and_written(fake_model, "Hi, [their link]", asked=asked)
+    drafts.keep()
+    assert not drafts.due().exists()
+
+    thread.messages.filter(sender="julian").update(at=timezone.now() - 9 * DAY)
+    thread.messages.filter(sender="shop").update(at=timezone.now() - 3.1 * DAY)
+    draft = kept_and_written(fake_model, "Sorry, [their link]", asked=asked)
+    drafts.keep()
+    assert not drafts.due().exists()
+    assert [silence.LATE in " ".join(one.facts) for one in asked] == [False, True]
+
+    # Julian's own words stay, however long the shop waits.
+    Draft.objects.filter(pk=draft.pk).update(written_late=False, edited_at=timezone.now())
+    drafts.keep()
+    assert not drafts.due().exists()
 
 
 # --- A video owed ---
