@@ -23,7 +23,7 @@ from adforge import monitoring
 from chat.ad_links import shared_videos
 from chat.sharing import watch_link
 
-from . import chats, mailboxes, shop_links, sorting
+from . import chats, letters, mailboxes, shop_links, silence, sorting
 from .errors import MailboxDown, NotSent
 from .models import Draft, OutreachMessage, OutreachThread, ShopChat
 
@@ -54,6 +54,7 @@ def keep() -> None:
     threads = {
         *chats.waiting_threads(shops),
         *_unanswered(),
+        *silence.due(),
         *Draft.objects.filter(state=State.WAITING).values_list("thread_id", flat=True),
     }
     for thread_id in sorted(threads):
@@ -90,10 +91,14 @@ def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
                 if not _under_way(draft):
                     draft.delete()
             return
+        shops = shops or chats.Shops()
         if Kind.VIDEO_READY not in held:
-            _keep_video(thread, waiting.get(Kind.VIDEO_READY), shops or chats.Shops())
+            _keep_video(thread, waiting.get(Kind.VIDEO_READY), shops)
         if Kind.UNCLEAR_REPLY not in held:
             _keep_reply(thread, waiting.get(Kind.UNCLEAR_REPLY))
+        if Kind.FOLLOW_UP not in held:
+            _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP))
+        _keep_owed(thread, waiting.get(Kind.VIDEO_OWED), shops)
 
 
 def _locked(thread_id: int) -> OutreachThread | None:
@@ -242,6 +247,7 @@ def _keep_reply(thread: OutreachThread, draft: Draft | None) -> None:
         reply is not None
         and reply.pile == OutreachThread.Pile.OTHER
         and not thread.messages.filter(sender=Sender.JULIAN, at__gt=reply.at).exists()
+        and not letters.is_only_a_letter(reply)
     )
     if not wanted or reply is None:
         if draft:
@@ -256,6 +262,48 @@ def _keep_reply(thread: OutreachThread, draft: Draft | None) -> None:
             )
     elif not draft.edited_at:
         _again_if_they_wrote(draft)
+
+
+def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
+    """The one follow-up to a video nobody answered for 3 days. Another video on its way to the
+    shop comes first. An email of the shop that isn't sorted yet can be a robot's, so the draft
+    stays until it is; `send` refuses it meanwhile."""
+    if draft and being_read(silence.same_shop(thread)):
+        return
+    video = silence.unanswered_video(thread)
+    if video is None or _waits(thread, Kind.VIDEO_READY):
+        if draft:
+            draft.delete()
+    elif draft is None:
+        if silence.is_followed(thread):
+            Draft.objects.create(thread=thread, kind=Kind.FOLLOW_UP, write_due_since=timezone.now())
+    elif not (draft.write_due_since or draft.edited_at or draft.problem):
+        # The shop watched after it was written. Julian's own words stay his.
+        if silence.wrong_with(draft.text, video):
+            _write_again(draft)
+
+
+def _keep_owed(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:
+    """The reminder that a shop still waits for its video. It leaves once another row of the
+    shop is here: its video's email, the question whose ads go in it, or a reply to answer."""
+    owed = silence.is_owed(thread) and not (
+        _waits(thread, Kind.VIDEO_READY, Kind.UNCLEAR_REPLY)
+        or any(
+            sum(one.counts for one in chats.of_thread(of_shop, shops)) > 1
+            for of_shop in silence.same_shop(thread).select_related("mailbox")
+        )
+    )
+    if draft and not owed:
+        draft.delete()
+    elif owed and draft is None:
+        Draft.objects.create(thread=thread, kind=Kind.VIDEO_OWED)
+
+
+def _waits(thread: OutreachThread, *kinds: Draft.Kind) -> bool:
+    """Whether the shop has such a row, in this thread or another one with it."""
+    return Draft.objects.filter(
+        thread__in=silence.same_shop(thread), state=State.WAITING, kind__in=kinds
+    ).exists()
 
 
 def of_people(thread: OutreachThread) -> QuerySet[OutreachMessage]:
@@ -347,6 +395,13 @@ def _waiting(draft_id: int) -> Draft:
     raise Refused("This draft is no longer waiting.")
 
 
+def _waiting_email(draft_id: int) -> Draft:
+    draft = _waiting(draft_id)
+    if draft.kind == Kind.VIDEO_OWED:
+        raise Refused("This shop has no email yet: make its ad first.")
+    return draft
+
+
 def edit(draft_id: int, text: str, *, shown: str, problem: str = "") -> None:
     """Julian's own words: they go as he wrote them, links and all. `shown` and `problem` are
     the text he started from and the line under it: a draft that changed since is not written
@@ -355,7 +410,7 @@ def edit(draft_id: int, text: str, *, shown: str, problem: str = "") -> None:
     if not text:
         raise Refused("The email is empty.")
     with transaction.atomic():
-        draft = _waiting(draft_id)
+        draft = _waiting_email(draft_id)
         if draft.write_due_since or draft.text != shown or draft.problem not in ("", problem):
             raise Refused(
                 "This draft changed while you were editing, so yours is not saved. "
@@ -391,7 +446,7 @@ def written() -> QuerySet[Draft]:
 def write_again(draft_id: int) -> None:
     """Have this draft written afresh, with the rules as they are now."""
     with transaction.atomic():
-        _write_again(_waiting(draft_id))
+        _write_again(_waiting_email(draft_id))
 
 
 def write_all_again() -> None:
@@ -415,7 +470,7 @@ def send(draft_id: int, shown: str, by: User, *, again: bool = False) -> None:
         _look_in(thread)
         keep_thread(thread.pk)
     with transaction.atomic():
-        draft = _waiting(draft_id)
+        draft = _waiting_email(draft_id)
         _may_go(draft, shown, again)
         before = draft.send_began_at
         draft.send_began_at, draft.send_problem = timezone.now(), ""
@@ -461,6 +516,8 @@ def _may_go(draft: Draft, shown: str, again: bool) -> None:
         raise Refused("This draft is being written again.")
     if draft.problem:
         raise Refused(draft.problem)
+    if draft.kind == Kind.FOLLOW_UP and silence.unanswered_video(draft.thread) is None:
+        raise Refused("This shop isn't silent any more. Look at the page again.")
     if draft.text != shown:
         raise Refused("This draft changed since you opened the page. Read it again.")
     if draft.send_began_at and not again:

@@ -10,6 +10,7 @@ const UNANSWERED: SharedQuestion = {
   answer: null,
   text_sent: false,
   shop_link: null,
+  link_in_email: false,
   seen_before: false,
 };
 let posts: Record<string, unknown>[] = [];
@@ -199,7 +200,13 @@ test.each([
   ["not_my_style", ASKED, "Fix it free in AdForge"],
   ["no_video_ads", ASKED, null],
 ] as const)("after %s, a later visit shows the state after it", async (answer, says, button) => {
-  await open({ answer, text_sent: false, shop_link: "/start/abc", seen_before: true });
+  await open({
+    answer,
+    text_sent: false,
+    shop_link: "/start/abc",
+    link_in_email: false,
+    seen_before: true,
+  });
 
   expect(heading()).toBe(says);
   expect(screen.getByText(/^You said: /)).toBeTruthy();
@@ -250,4 +257,24 @@ test("a link with no question stays as it was when paused or over", async () => 
   expect(heading()).toBeNull();
   expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
   expect(page.video.controls).toBe(true);
+});
+
+// Once a shop has started, its link signs in anyone who opens it, and videos get forwarded.
+test.each([
+  ["yes", "To make another ad free, open your own link in Julian's email."],
+  ["product_wrong", "To fix it free, open your own link in Julian's email."],
+  ["no_video_ads", null],
+] as const)("after %s, a viewer not given the link is told where it is", async (answer, line) => {
+  await open({
+    answer,
+    text_sent: false,
+    shop_link: null,
+    link_in_email: true,
+    seen_before: true,
+  });
+
+  expect(screen.queryByText(/^To .*open your own link in Julian's email\.$/)?.textContent).toBe(
+    line ?? undefined,
+  );
+  expect(screen.queryByRole("link", { name: /free/ })).toBeNull();
 });

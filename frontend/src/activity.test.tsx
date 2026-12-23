@@ -403,6 +403,11 @@ test("a shop with its own link shows by name with Open thread, also before it ha
     wrote_to: "hello@copperline.example",
     from: "Instantly",
     reply: { id: 31, pile: "other" as const },
+    letter: {
+      letter: "B",
+      says: "The ad wasn't good enough",
+      at: "2026-12-16T09:00:00Z",
+    },
     never_write: false,
   };
   const people = [
@@ -428,6 +433,7 @@ test("a shop with its own link shows by name with Open thread, also before it ha
   expect(
     within(started).getByText("You wrote to hello@copperline.example · Instantly"),
   ).toBeTruthy();
+  expect(dialog.getByText(/^Answered/).textContent).toContain("“The ad wasn't good enough”");
   const open = dialog.getAllByRole("link", { name: /Open thread/ });
   expect(open.map((one) => one.getAttribute("href"))).toEqual([thread.url]);
   // No account yet: a row, with no timeline to open.
@@ -435,6 +441,39 @@ test("a shop with its own link shows by name with Open thread, also before it ha
   const waiting = within(dialog.getByText("Birch & Bloom").closest("li")!);
   expect(waiting.getByText("not started yet")).toBeTruthy();
   expect(waiting.getByText("link switched off")).toBeTruthy();
+});
+
+test("a shop that answered by letter and has no link shows by name, with no steps", async () => {
+  const people = [
+    {
+      ...SHOP,
+      id: null,
+      link: null,
+      thread: 4,
+      steps: [],
+      stopped_at: null,
+      shop: {
+        name: "Fern & Clay",
+        switched_off: false,
+        thread: {
+          url: "https://mail.example/thread-4",
+          wrote_to: "mia@fern.example",
+          from: "Instantly",
+          reply: { id: 40, pile: "other" as const },
+          letter: { letter: "C", says: "The ads were fine", at: "2026-12-16T09:00:00Z" },
+          never_write: false,
+        },
+      },
+    },
+  ];
+  fakeBackend({ staff: true, people });
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  const row = within((await dialog.findByText("Fern & Clay")).closest("li")!);
+  expect(row.getByText(/^Answered/).textContent).toContain("“The ads were fine”");
+  expect(row.queryByText("not started yet")).toBeNull();
+  expect(row.queryByRole("list", { name: "Steps" })).toBeNull();
 });
 
 test("a person's timeline shows seconds, day headings, the gap lines and the replay link", async () => {

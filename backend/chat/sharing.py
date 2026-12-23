@@ -5,6 +5,7 @@ The link's random code is the only thing that opens it, and it opens nothing els
 import mimetypes
 
 from django.conf import settings
+from django.contrib.auth import get_user
 from django.db import transaction
 from django.http import FileResponse, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404
@@ -96,7 +97,7 @@ def shared(request: Request, token: str) -> Response:
             viewer=viewer,
         )
         if shared_question.asks(link):
-            page["question"] = shared_question.state(link, viewer)
+            page["question"] = shared_question.state(link, viewer, get_user(request._request))
     return Response(page)
 
 

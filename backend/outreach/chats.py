@@ -4,6 +4,7 @@ page's site does. Staff pick the shop by hand when neither says one shop."""
 
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote, unquote, urlsplit
@@ -214,11 +215,35 @@ def _with_videos(sessions: list[Session], thread: OutreachThread | None) -> list
 
 def emailed_links(thread: OutreachThread) -> QuerySet[SharedVideo]:
     """The shared links Julian emailed in this thread, by hand or from here."""
-    texts = thread.messages.filter(
-        sender=OutreachMessage.Sender.JULIAN, text__contains="/watch/"
-    ).values_list("text", flat=True)
+    return links_in(
+        thread.messages.filter(
+            sender=OutreachMessage.Sender.JULIAN, text__contains="/watch/"
+        ).values_list("text", flat=True)
+    )
+
+
+def links_in(texts: Iterable[str]) -> QuerySet[SharedVideo]:
     tokens = {token for text in texts for token in _WATCH.findall(text)}
     return SharedVideo.objects.filter(token__in=tokens)
+
+
+def thread_of_link(link: SharedVideo) -> OutreachThread | None:
+    """The one shop this shared video is for: the thread it was emailed in, else its chat's.
+    None when those name different shops: Julian showed one shop's video to another, and its
+    page must not lead to an account that isn't the viewer's."""
+    emailed = list(
+        OutreachThread.objects.filter(
+            pk__in=OutreachMessage.objects.filter(
+                sender=OutreachMessage.Sender.JULIAN, text__contains=f"/watch/{link.token}"
+            ).values("thread")
+        ).order_by("pk")
+    )
+    found = Shops().of(link.attachment.message.session).thread
+    of_chat = OutreachThread.objects.filter(pk=found).first() if found else None
+    threads = [*emailed, *([of_chat] if of_chat else [])]
+    if len({thread.shop_email.lower() for thread in threads}) != 1:
+        return None
+    return emailed[-1] if emailed else of_chat
 
 
 def waiting_threads(shops: Shops) -> list[int]:

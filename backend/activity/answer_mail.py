@@ -70,6 +70,8 @@ def send_missed(*, now: datetime | None = None) -> None:
 
 
 def _write(answer: SharedAnswer, before: str, told_text: str) -> tuple[str, list[str]]:
+    from outreach import chats  # The outreach app reads this one.
+
     link = answer.shared_video
     session = link.attachment.message.session
     base = settings.PUBLIC_APP_URL.rstrip("/")
@@ -79,21 +81,17 @@ def _write(answer: SharedAnswer, before: str, told_text: str) -> tuple[str, list
     if answer.text and answer.text != told_text:
         lines.append(f"“{answer.text}”")
     lines.append(_watched(answer))
-    thread = _thread_link(link)
-    if thread:
-        lines.append(f"Open thread: {thread}")
+    thread = chats.thread_of_link(link)
+    if thread and thread.open_url:
+        lines.append(f"Open thread: {thread.open_url}")
     lines.append(f"Open the chat: {base}/chats/{session.pk}")
     lines.append(f"Activity: {base}/activity")
-    return f"{_name(link)} answered: {SharedAnswer.Answer(answer.answer).label}", lines
-
-
-def _thread_link(link: SharedVideo) -> str | None:
-    """The shop's email thread. None until sessions are matched to one (spec #2012)."""
-    return None
+    name = stuck_alerts.cut(str(thread), _NAME_LIMIT) if thread else _name(link)
+    return f"{name} answered: {SharedAnswer.Answer(answer.answer).label}", lines
 
 
 def _name(link: SharedVideo) -> str:
-    """The shop's name, else the product's, else the session's, on one short line."""
+    """The product's shop, else the product, else the session's, on one short line."""
     session = link.attachment.message.session
     ads = Job.with_dropped.filter(session=session, number=link.attachment.ad or 1)
     product = next((job.product for job in ads.select_related("product")), None)

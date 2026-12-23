@@ -353,6 +353,12 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 600.0,
         "options": {"expires": 600},
     },
+    # One email to staff when new drafts wait on To send (ticket #2021).
+    "mail-waiting-drafts": {
+        "task": "outreach.tasks.mail_waiting_drafts",
+        "schedule": 60.0,
+        "options": {"expires": 60},
+    },
     "keep-instantly-telling-us": {
         "task": "outreach.tasks.keep_instantly_telling_us",
         "schedule": 600.0,

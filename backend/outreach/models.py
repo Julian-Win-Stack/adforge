@@ -187,6 +187,9 @@ class OutreachMessage(models.Model):
     letter = models.CharField(
         max_length=1, blank=True, help_text="The letter the shop answered a follow-up with."
     )
+    letter_says = models.CharField(
+        max_length=300, blank=True, help_text="The words of that answer in the follow-up."
+    )
 
     class Meta:
         ordering = ["at", "id"]

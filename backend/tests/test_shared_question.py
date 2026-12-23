@@ -3,9 +3,10 @@ whoever opens a link made from a staff account's session. Who is asked, what is 
 one email staff get about each answer."""
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.core import mail
 from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks, Settings
@@ -16,6 +17,9 @@ from activity.models import Row, SharedAnswer, StaffViewer
 from chat import messages
 from chat.models import Attachment, Message, Session, SharedVideo
 from jobs.models import Job, Product
+from outreach import chats
+from outreach import tasks as outreach_tasks
+from outreach.models import Mailbox, OutreachThread, ShopChat, ShopLink
 
 pytestmark = pytest.mark.django_db
 
@@ -44,7 +48,13 @@ def queued(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def says(answer: str | None, *, sent: bool = False, seen: bool = False) -> dict[str, object]:
-    return {"answer": answer, "text_sent": sent, "shop_link": None, "seen_before": seen}
+    return {
+        "answer": answer,
+        "text_sent": sent,
+        "shop_link": None,
+        "link_in_email": False,
+        "seen_before": seen,
+    }
 
 
 def link(owner: User, ad: int = 2) -> SharedVideo:
@@ -342,3 +352,123 @@ def test_the_links_tab_shows_the_answers_but_not_staffs_own(julian: User) -> Non
     assert StaffViewer.objects.filter(viewer=VIEWER).exists()
     (video,) = timeline.links("https://app.example.com/")["shared_videos"]
     assert video["answers"] == []
+
+
+def shops_video(julian: User, **more: Any) -> tuple[SharedVideo, OutreachThread]:
+    """A video Julian emailed a shop."""
+    shared = link(julian)
+    mailbox = Mailbox.objects.create(kind=Mailbox.Kind.INSTANTLY)
+    thread = OutreachThread.objects.create(
+        mailbox=mailbox, external_id="t1", shop_email="tom@oakridge.example", **more
+    )
+    thread.messages.create(
+        external_id="m1",
+        sender="julian",
+        text=f"Here: https://app.example/watch/{shared.token}",
+        at=timezone.now(),
+    )
+    return shared, thread
+
+
+def leads_to(shared: SharedVideo, viewer: User | AnonymousUser) -> tuple[object, object]:
+    said = shared_question.state(shared, VIEWER, viewer)
+    return said["shop_link"], said["link_in_email"]
+
+
+def test_the_shops_own_link_is_given_until_someone_starts_it(julian: User) -> None:
+    shared, thread = shops_video(julian)
+    nobody = AnonymousUser()
+    assert leads_to(shared, nobody) == (None, False)  # Not answered yet.
+    assert not ShopLink.objects.exists()
+
+    shared_question.save(shared, VIEWER, WRONG)
+    address, in_email = leads_to(shared, nobody)
+    own = ShopLink.objects.get(thread=thread)
+    assert (address, in_email) == (f"https://app.example.com/start/{own.token}", False)
+
+    shop = User.objects.create_user(username="tom@oakridge.example")
+    ShopLink.objects.update(account=shop, started_at=timezone.now())
+    assert own.token not in str(opened(shared))
+    assert leads_to(shared, nobody) == (None, True)
+    assert leads_to(shared, User.objects.create_user(username="else@x.example")) == (None, True)
+    assert leads_to(shared, shop) == (address, False)
+
+    ShopLink.objects.update(switched_off_at=timezone.now())
+    assert leads_to(shared, nobody) == (None, False)
+
+
+def test_an_answer_that_leads_nowhere_or_a_video_of_no_known_shop_gives_no_link(
+    julian: User,
+) -> None:
+    shared, thread = shops_video(julian)
+    shared_question.save(shared, VIEWER, SharedAnswer.Answer.NO_VIDEO_ADS)
+    assert leads_to(shared, AnonymousUser()) == (None, False)
+    thread.delete()
+    shared_question.save(shared, VIEWER, WRONG)
+    assert leads_to(shared, AnonymousUser()) == (None, False)
+    assert not ShopLink.objects.exists()
+
+
+def test_only_the_shops_own_account_gets_a_started_link_from_the_page(julian: User) -> None:
+    shared, thread = shops_video(julian)
+    shared_question.save(shared, VIEWER, WRONG)
+    leads_to(shared, AnonymousUser())
+    shop = User.objects.create_user(username="tom@oakridge.example")
+    ShopLink.objects.update(account=shop, started_at=timezone.now())
+    token = ShopLink.objects.get(thread=thread).token
+    answer = {"viewer": VIEWER, "answer": WRONG}
+    for account, given in ((None, False), (shop, True)):
+        browser = APIClient(REMOTE_ADDR="198.51.100.9")
+        if account:
+            browser.force_login(account)
+        page = browser.get(f"/api/shared/{shared.token}/", {"viewer": VIEWER})
+        tapped = browser.post(f"/api/shared/{shared.token}/answer/", answer, format="json")
+        assert (token in page.content.decode()) == given
+        assert (token in tapped.content.decode()) == given
+
+
+def test_a_video_shown_to_two_shops_leads_to_neither(julian: User) -> None:
+    shared, thread = shops_video(julian)
+    # The same shop in a second thread is no other shop.
+    again = OutreachThread.objects.create(
+        mailbox=thread.mailbox, external_id="t2", shop_email="Tom@oakridge.example"
+    )
+    text = f"https://app.example/watch/{shared.token}"
+    again.messages.create(external_id="m2", sender="julian", text=text, at=timezone.now())
+    assert chats.thread_of_link(shared) == again
+    other = OutreachThread.objects.create(
+        mailbox=thread.mailbox, external_id="t3", shop_email="mia@fern.example"
+    )
+    sample = other.messages.create(external_id="m3", sender="julian", text=text, at=timezone.now())
+    assert chats.thread_of_link(shared) is None
+    sample.delete()
+    # The chat it was made in is another shop's.
+    ShopChat.objects.create(session=shared.attachment.message.session, thread=other)
+    assert chats.thread_of_link(shared) is None
+    thread.delete()
+    again.delete()
+    assert chats.thread_of_link(shared) == other  # Emailed nowhere: its chat says.
+
+
+def test_a_link_made_from_the_page_starts_its_product_search(
+    julian: User,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    searched: list[int] = []
+    monkeypatch.setattr(outreach_tasks.find_shop_link_product, "delay", searched.append)
+    shared, _ = shops_video(julian)
+    shared_question.save(shared, VIEWER, WRONG)
+    with django_capture_on_commit_callbacks(execute=True):
+        leads_to(shared, AnonymousUser())
+        leads_to(shared, AnonymousUser())
+    assert searched == [ShopLink.objects.get().pk]
+
+
+def test_the_answer_email_opens_the_shops_thread(julian: User) -> None:
+    shared, _ = shops_video(julian, shop_name="Oakridge", open_url="https://mail.example/t1")
+    kept, _ = shared_question.save(shared, VIEWER, WRONG)
+    answer_mail.send(kept.pk)
+
+    assert mail.outbox[0].subject.startswith("Oakridge answered: ")
+    assert "Open thread: https://mail.example/t1" in mail.outbox[0].body

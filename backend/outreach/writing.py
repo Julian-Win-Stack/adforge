@@ -48,9 +48,35 @@ Rules
 - Never name the tools the videos are made with or say how they are made.
 - End with their link: [their link]"""
 
+# The answers are Julian's own words from the spec, with the one he was offered added.
+FOLLOW_UP = """\
+Rules
+- Ask which answer is closest, with a letter for each, so that one letter is enough to answer.
+- Offer "Haven't had time to look yet" only when the facts say they have not watched.
+- Always offer "They're good, I just haven't posted yet".
+- Letter the answers A, B, C and so on, with no letter left out.
+- Say "it" and "the ad" when they got one video.
+- Plain text, short, no links.
+- Never name the tools the videos are made with or say how they are made.
+
+Example
+Hi,
+
+A quick one about the video ads I sent you. Which is closest?
+
+A: Haven't had time to look yet
+B: I watched them, but the ads weren't good enough
+C: The ads were fine, I just don't need more video ads
+D: I'd use the app, but $20 a month for unlimited usage is too much
+E: They're good, I just haven't posted yet
+
+One letter is all I need. Thank you!
+Julian"""
+
 STARTING = {
     WritingRules.Kind.AUTOMATIC_REPLY: AUTOMATIC_REPLY,
     WritingRules.Kind.VIDEO_READY: VIDEO_READY,
+    WritingRules.Kind.FOLLOW_UP: FOLLOW_UP,
     WritingRules.Kind.UNCLEAR_REPLY: UNCLEAR_REPLY,
 }
 
@@ -69,7 +95,7 @@ def names_product(text: str) -> bool:
 
 
 def writing_rules(kind: WritingRules.Kind) -> WritingRules:
-    """The box for this kind of email. A box starts with all four (migrations 0001 and 0007);
+    """The box for this kind of email. A box starts with all four (migrations 0001, 0007 and 0009);
     a database emptied since gets the starting text back on first read."""
     rules, _ = WritingRules.objects.get_or_create(
         kind=kind, defaults={"text": STARTING.get(kind, "")}

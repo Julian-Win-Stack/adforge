@@ -27,7 +27,7 @@ export function WatchQuestion({
   const [failed, setFailed] = useState(false);
   const [changing, setChanging] = useState(false);
   const box = useRef<HTMLElement>(null);
-  const { answer, text_sent: sent, shop_link: shopLink } = question;
+  const { answer, text_sent: sent, shop_link: shopLink, link_in_email: inEmail } = question;
 
   // The control just pressed goes, so the keyboard's place moves to the box, not to the top of
   // the page.
@@ -59,6 +59,7 @@ export function WatchQuestion({
 
   const picking = answer === null || changing;
   const happy = answer === "yes" && !picking;
+  const fixable = !picking && (answer === "product_wrong" || answer === "not_my_style");
   const chosen = ANSWERS.find(([one]) => one === answer)?.[1];
   return (
     <section
@@ -141,18 +142,19 @@ export function WatchQuestion({
           Couldn't save that. Please try again.
         </p>
       )}
-      {shopLink !== null && happy && (
-        <a className="watch-download watch-question-next tap-area" href={shopLink}>
-          Make another ad free
+      {shopLink !== null && (happy || fixable) && (
+        <a
+          className={`${happy ? "watch-download" : "watch-question-fix"} watch-question-next tap-area`}
+          href={shopLink}
+        >
+          {happy ? "Make another ad free" : "Fix it free in AdForge"}
         </a>
       )}
-      {shopLink !== null &&
-        !picking &&
-        (answer === "product_wrong" || answer === "not_my_style") && (
-          <a className="watch-question-fix watch-question-next tap-area" href={shopLink}>
-            Fix it free in AdForge
-          </a>
-        )}
+      {shopLink === null && inEmail && (happy || fixable) && (
+        <p className="watch-question-quiet">
+          To {happy ? "make another ad free" : "fix it free"}, open your own link in Julian's email.
+        </p>
+      )}
     </section>
   );
 }

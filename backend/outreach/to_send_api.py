@@ -18,7 +18,7 @@ from adforge import file_store
 from chat.models import Session
 from jobs.models import ProducedItem
 
-from . import chats, drafts, sorting, tasks
+from . import chats, drafts, silence, sorting, tasks
 from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat
 from .newest_words import newest_words
 
@@ -82,6 +82,9 @@ def _draft_rows() -> list[dict[str, Any]]:
             file__in=files, kind=ProducedItem.Kind.FINISHED_AD
         ).select_related("job")
     }
+    pages = silence.product_pages(
+        [draft.thread for draft in waiting if draft.kind == Draft.Kind.VIDEO_OWED]
+    )
     rows = []
     for draft in waiting:
         found = []
@@ -108,9 +111,25 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "send_problem": draft.send_problem,
                 "may_have_gone": draft.send_began_at is not None and bool(draft.send_problem),
                 "chats": found,
+                "known": _known(draft),
+                "page": _page(pages.get(draft.thread_id)),
             }
         )
     return rows
+
+
+def _known(draft: Draft) -> dict[str, str] | None:
+    """What AdForge knows of a silent shop, and the end of it that stands out."""
+    if draft.kind == Draft.Kind.VIDEO_OWED:
+        words, end = silence.owed_words(draft.thread)
+        return {"words": words, "end": end}
+    if draft.kind == Draft.Kind.FOLLOW_UP and (video := silence.unanswered_video(draft.thread)):
+        return {"words": silence.watched_words(video), "end": "No reply, no tap."}
+    return None
+
+
+def _page(found: tuple[str, str] | None) -> dict[str, str] | None:
+    return {"url": found[0], "words": found[1]} if found else None
 
 
 def _pick_rows() -> list[dict[str, Any]]:

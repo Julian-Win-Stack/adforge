@@ -186,7 +186,7 @@ function PersonFacts({ person }: { person: ActivityPerson }) {
       <span className="activity-person-line" data-shop={shop ? true : undefined}>
         {shop && <strong className="activity-shop-name">{shop.name}</strong>}
         {person.id === null ? (
-          <span className="activity-not-started">not started yet</span>
+          person.link !== null && <span className="activity-not-started">not started yet</span>
         ) : (
           <span className="activity-email">{person.email}</span>
         )}
@@ -204,7 +204,7 @@ function PersonFacts({ person }: { person: ActivityPerson }) {
         )}
         {person.device && <span>{person.device}</span>}
       </span>
-      <StepsStrip person={person} />
+      {person.steps.length > 0 && <StepsStrip person={person} />}
     </>
   );
 }
@@ -412,7 +412,7 @@ function PeopleList({
         <ul className="activity-people-list">
           {list.people.map((person) => (
             <PersonRow
-              key={person.id ?? `link-${person.link}`}
+              key={person.id ?? (person.link ? `link-${person.link}` : `thread-${person.thread}`)}
               person={person}
               picked={picked}
               onPick={onPick}
@@ -476,6 +476,12 @@ function PersonRow({
           neverWrite={shop.thread.never_write}
           onMoved={onMoved}
         />
+      )}
+      {shop?.thread?.letter && (
+        <p className="activity-letter">
+          Answered {shop.thread.letter.letter}, <When at={shop.thread.letter.at} />:{" "}
+          <strong>“{shop.thread.letter.says}”</strong>
+        </p>
       )}
     </li>
   );
