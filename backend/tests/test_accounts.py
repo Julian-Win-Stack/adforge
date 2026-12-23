@@ -1027,6 +1027,18 @@ def test_staff_emails_go_to_the_one_address_the_machine_names(settings: Settings
     ]
 
 
+def test_a_machines_address_that_is_not_one_address_still_reaches_staff(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings.STAFF_ALERTS_TO = "julian@adforge.test,helper@adforge.test"
+    account("julian@adforge.test", staff=True)
+
+    emails.send_to_staff(subject="A shop is stuck", lines=["Look"])
+
+    assert [sent.to for sent in mail.outbox] == [["julian@adforge.test"]]
+    assert "STAFF_ALERTS_TO" in caplog.text
+
+
 def test_an_account_that_is_not_limited_cannot_ask(settings: Settings) -> None:
     account("julian@adforge.test", staff=True)
     shop = account("aryi@shop.test")

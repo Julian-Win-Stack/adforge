@@ -12,7 +12,9 @@ from django.contrib.auth.models import User
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import signing
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives, send_mail
+from django.core.validators import validate_email
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -148,7 +150,13 @@ def _staff_addresses() -> list[str]:
     """Who gets the emails to staff: STAFF_ALERTS_TO alone when it is set, so a person with
     several staff accounts gets one copy, else every active staff account with an email."""
     if settings.STAFF_ALERTS_TO:
-        return [settings.STAFF_ALERTS_TO]
+        try:
+            validate_email(settings.STAFF_ALERTS_TO)
+        except ValidationError:
+            # Alerts are marked as sent before they go, so a typo here must not lose them.
+            logger.error("STAFF_ALERTS_TO isn't one email address; mailing the staff accounts")
+        else:
+            return [settings.STAFF_ALERTS_TO]
     return list(
         User.objects.filter(is_staff=True, is_active=True)
         .exclude(email="")

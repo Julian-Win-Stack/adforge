@@ -379,7 +379,7 @@ def refuse_if_too_many_chats(session: Session, actor: User) -> None:
 
 def after_model_call(sender: Any, instance: Any, **_: Any) -> None:
     """Hooked to every saved ModelCall: the first time the chat owner's spending reaches the
-    ceiling, every active staff account with an email gets one email, sent by the worker. The
+    ceiling, staff get one email (emails.py:_staff_addresses), sent by the worker. The
     ceiling it was sent for is kept (MoneyStopMail), so no second email goes until staff raise
     the account's free ads above it and the new ceiling is reached too. The model call is
     already paid for, so a failure here is logged and never fails its save."""
