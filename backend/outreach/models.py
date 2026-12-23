@@ -293,6 +293,11 @@ class ShopLink(models.Model):
         return self.shop_name
 
     @property
+    def reached(self) -> bool:
+        """Whether the shop has it, and not only a draft."""
+        return bool(self.sent_at or self.opened_at)
+
+    @property
     def taken_over(self) -> bool:
         """The account is a typed email's, and that email's owner has since set a password: only
         an invite or a reset link mailed there can. It is theirs now, not the link's."""

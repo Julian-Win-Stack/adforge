@@ -640,8 +640,7 @@ function Workspace({
       {seeingOffer && <OfferPage onClose={() => setSeeingOffer(false)} />}
       {seeingActivity && (
         <ActivityDialog
-          personId={seeingActivity.person}
-          startTab={seeingActivity.tab}
+          start={seeingActivity}
           onClose={() => setSeeingActivity(null)}
           onOpenChat={(id, at) => goFrom({ page: "activity", at }, id)}
         />

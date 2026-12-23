@@ -16,8 +16,8 @@ from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from accounts.emails import send_to_staff
-from chat.models import SharedVideo
-from jobs.models import Job
+from chat.models import Session, SharedVideo
+from jobs.models import Job, Product
 
 from . import stuck_alerts, timeline
 from .models import Row, SharedAnswer
@@ -107,6 +107,10 @@ def shop_name(link: SharedVideo, thread: OutreachThread | None) -> str:
     session = link.attachment.message.session
     ads = Job.with_dropped.filter(session=session, number=link.attachment.ad or 1)
     product = next((job.product for job in ads.select_related("product")), None)
+    return name_without_thread(session, product)
+
+
+def name_without_thread(session: Session, product: Product | None) -> str:
     name = (product and (product.brand or product.product_name)) or session.name or "A shop"
     return stuck_alerts.cut(name, _NAME_LIMIT)
 

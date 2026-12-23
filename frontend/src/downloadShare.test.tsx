@@ -48,6 +48,12 @@ function phone({
   return shared;
 }
 
+function refusedWith(name: string) {
+  return async () => {
+    throw new DOMException("refused", name);
+  };
+}
+
 /** The video's bytes as the server sends them; a test can hold one back. */
 function videoServer() {
   const fetched: string[] = [];
@@ -113,8 +119,9 @@ async function chatWithAds(urls: string[], videos: ReturnType<typeof videoServer
   return user;
 }
 
-async function watchPage(videos: ReturnType<typeof videoServer>) {
-  vi.stubGlobal("fetch", async (url: string) => {
+async function watchPage(videos: ReturnType<typeof videoServer>, seen: string[] = []) {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/shared/code-1/seen/") seen.push(init!.body as string);
     if (url.split("?")[0] === "/api/shared/code-1/")
       return Response.json({ video: "/shared/code-1/v.mp4" });
     if (url.startsWith("/shared/")) return videos.serve(url);
@@ -200,6 +207,32 @@ test("the shared-video page's Download shares video.mp4, fetched before any tap"
   await waitFor(() => expect(shared).toHaveLength(1));
   expectOneVideoFile(shared[0], "video.mp4");
   expect(left).toEqual([]);
+});
+
+test.each([
+  ["a share menu that finished", {}, 1],
+  ["a share menu only closed", { share: refusedWith("AbortError") }, 0],
+  ["a share that failed and fell back to the link", { share: refusedWith("DataError") }, 1],
+  ["the plain link", { touch: false }, 1],
+])("the shared-video page counts downloads: %s", async (_, setup, times) => {
+  phone(setup);
+  const videos = videoServer();
+  const seen: string[] = [];
+  const user = await watchPage(videos, seen);
+  if (!("touch" in setup)) await waitFor(() => expect(videos.fetched).toHaveLength(1));
+  await act(() => Promise.resolve());
+
+  await user.click(screen.getByRole("link", { name: "Download" }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  // Leaving the page sends what waits.
+  window.dispatchEvent(new Event("pagehide"));
+
+  const rows = seen.flatMap((body) => (JSON.parse(body) as { rows: { download?: string }[] }).rows);
+  expect(rows.map((row) => row.download).filter(Boolean)).toEqual(
+    Array(times).fill("/shared/code-1/v.mp4"),
+  );
 });
 
 test("tapped before the file is ready, Download is busy, then shares once it arrives", async () => {

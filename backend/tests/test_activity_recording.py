@@ -66,6 +66,17 @@ def test_a_call_starts_a_visit_a_later_one_extends_it_and_hidden_ends_it() -> No
     assert Visit.objects.count() == 2
 
 
+def test_a_visit_keeps_the_browsers_viewer_id() -> None:
+    owner = signed_in_client()
+
+    ping(owner, viewer=["not", "an", "id"])
+    assert Visit.objects.get().viewer == ""
+
+    ping(owner, viewer="viewer-1")
+    ping(owner)  # A page from before the id was sent never blanks it.
+    assert Visit.objects.get().viewer == "viewer-1"
+
+
 def test_a_ping_hours_after_the_last_one_starts_a_new_visit() -> None:
     # The hide call was lost (phone locked, laptop slept): the open visit went stale.
     owner = signed_in_client()

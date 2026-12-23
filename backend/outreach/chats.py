@@ -232,8 +232,13 @@ def emailed_links(thread: OutreachThread) -> QuerySet[SharedVideo]:
     )
 
 
+def watch_tokens(text: str) -> list[str]:
+    """The codes of the shared links in an email."""
+    return _WATCH.findall(text)
+
+
 def links_in(texts: Iterable[str]) -> QuerySet[SharedVideo]:
-    tokens = {token for text in texts for token in _WATCH.findall(text)}
+    tokens = {token for text in texts for token in watch_tokens(text)}
     return SharedVideo.objects.filter(token__in=tokens)
 
 
@@ -246,15 +251,18 @@ def thread_of_link(link: SharedVideo) -> OutreachThread | None:
 
 @dataclass(frozen=True)
 class LinkShop:
-    """The thread of `thread_of_link`; with none, `several` says more than one fits the video."""
+    """The thread of `thread_of_link`; with none, `several` says more than one fits the video,
+    and `fits` which. `emailed`: it was emailed in every one of them."""
 
     thread: OutreachThread | None = None
     several: bool = False
+    fits: tuple[OutreachThread, ...] = ()
+    emailed: bool = False
 
 
-def shops_of_links(links: Iterable[SharedVideo]) -> dict[int, LinkShop]:
+def shops_of_links(links: Iterable[SharedVideo], shops: Shops | None = None) -> dict[int, LinkShop]:
     """Whose video each of many links is, by the link's id. Three queries, when the links come
-    with their session's shop_chat, staff_note and product."""
+    with their session's shop_chat, staff_note and product; two with `shops` read already."""
     listed = list(links)
     if not listed:
         return {}
@@ -263,11 +271,11 @@ def shops_of_links(links: Iterable[SharedVideo]) -> dict[int, LinkShop]:
     for thread_id, text in OutreachMessage.objects.filter(
         sender=OutreachMessage.Sender.JULIAN, text__contains=written
     ).values_list("thread_id", "text"):
-        for token in _WATCH.findall(text):
+        for token in watch_tokens(text):
             emailed[token].add(thread_id)
-    shops = Shops()
+    shops = shops or Shops()
     of_chat = {link.pk: shops.of(link.attachment.message.session) for link in listed}
-    named = {match.thread for match in of_chat.values() if match.thread is not None}
+    named = {pk for match in of_chat.values() for pk in match.threads}
     threads = (
         OutreachThread.objects.select_related("mailbox")
         .filter(pk__in=named.union(*(emailed[link.token] for link in listed)))
@@ -279,9 +287,14 @@ def shops_of_links(links: Iterable[SharedVideo]) -> dict[int, LinkShop]:
         its = [threads[pk] for pk in (match.thread, *sorted(emailed[link.token])) if pk in threads]
         if len({thread.shop_email.lower() for thread in its}) == 1:
             # The last it was emailed in, else its chat's.
-            found[link.pk] = LinkShop(its[-1])
+            found[link.pk] = LinkShop(its[-1], fits=(its[-1],))
         else:
-            found[link.pk] = LinkShop(several=bool(its) or len(match.threads) > 1)
+            may_be = its or [threads[pk] for pk in match.threads if pk in threads]
+            found[link.pk] = LinkShop(
+                several=bool(its) or len(match.threads) > 1,
+                fits=tuple(may_be),
+                emailed={thread.pk for thread in may_be} <= emailed[link.token],
+            )
     return found
 
 

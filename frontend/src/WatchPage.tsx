@@ -8,7 +8,13 @@ import {
 } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
 import { WatchAgainIcon } from "./icons";
-import { playStartsOver, questionSeen, startSharedRecording, viewerId } from "./pageSeen";
+import {
+  playStartsOver,
+  questionSeen,
+  sharedVideoTaken,
+  startSharedRecording,
+  viewerId,
+} from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { useHalfOnScreen } from "./useHalfOnScreen";
 import { usePlayThrough } from "./usePlayThrough";
@@ -90,7 +96,13 @@ export function WatchPage({ code }: { code: string }) {
             onResting={setResting}
             onCovered={setCovered}
           />
-          <DownloadVideo className="watch-download" url={link.video} fileName="video.mp4" early />
+          <DownloadVideo
+            className="watch-download"
+            url={link.video}
+            fileName="video.mp4"
+            early
+            onDownloaded={() => sharedVideoTaken(link.video)}
+          />
           {question && (
             // Kept while the video plays again, so words not sent yet stay.
             <div ref={place} className="watch-question-place" hidden={!resting}>

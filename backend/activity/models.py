@@ -36,6 +36,15 @@ class Visit(models.Model):
     device = models.CharField(max_length=10, choices=Device.choices)
     browser = models.CharField(max_length=10)
     width = models.PositiveIntegerField(null=True, blank=True, help_text="Screen width in CSS px.")
+    viewer = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The random id this browser has on shared links' pages (Row.viewer), so a "
+        "watcher is known by the account that uses the app in the same browser. Blank before "
+        "it was kept or when the browser sent none.",
+    )
 
     class Meta:
         constraints = [
@@ -132,9 +141,9 @@ class Row(models.Model):
         max_length=64,
         blank=True,
         default="",
-        help_text="On a shared link's row: the random id the viewer's browser keeps for every "
-        "shared link of this site, so one person is told apart from another. Blank before "
-        "spec #1971 or when the browser sent none.",
+        help_text="On the row of a shared link or a shop's own link: the random id the viewer's "
+        "browser keeps for every shared link of this site, so one person is told apart from "
+        "another. Blank before spec #1971 or when the browser sent none.",
     )
     hidden_at = models.DateTimeField(
         null=True,

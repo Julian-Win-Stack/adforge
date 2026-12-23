@@ -1,6 +1,6 @@
 import type { ActivityPerson, ActivityStep } from "./activityApi";
 
-// What staff's Activity tabs share: how a time and a length of time are said, and the steps.
+// What staff's Activity shares: how a time and a length of time are said, and the steps.
 
 // While the dialog is open it asks again this often, so staff can follow someone live.
 export const ACTIVITY_REFRESH_MS = 30_000;
@@ -64,6 +64,21 @@ export function dateTime(at: string): string {
   return `${date}, ${timeOfDay(at)}`;
 }
 
+/** A video's second as a player shows it: "0:12". */
+export function clock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** A date and time without seconds: "Dec 15, 9:50 PM"; on the same day as `after`, only the
+ * time. */
+export function dayAndMinute(at: string, after: string | null = null): string {
+  const when = new Date(at);
+  const time = plain(when.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
+  if (after !== null && new Date(after).toDateString() === when.toDateString()) return time;
+  return `${when.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}
+
 /** When someone was last seen, as a row says it: "3 h ago". */
 export function seenAgo(at: string, now: number = Date.now()): string {
   const seconds = Math.max(0, Math.floor((now - new Date(at).getTime()) / 1000));
@@ -74,36 +89,50 @@ export function seenAgo(at: string, now: number = Date.now()): string {
 /** The main steps as small chips: a reached one filled with the time it took, an
  * unreached one grey, one that may have happened before recording began "?". */
 export function StepsStrip({ person }: { person: ActivityPerson }) {
-  return <Steps steps={person.steps} stoppedAt={person.stopped_at} />;
-}
-
-export function Steps({
-  steps,
-  stoppedAt = null,
-  of,
-}: {
-  steps: ActivityStep[];
-  stoppedAt?: string | null;
-  /** Whose steps they are, where the list alone doesn't say. */
-  of?: string;
-}) {
   return (
-    <ol className="activity-steps" aria-label={of ? `Steps of ${of}` : "Steps"}>
-      {steps.map((step) => (
-        <StepChip key={step.key} step={step} stopped={step.key === stoppedAt} />
+    <ol className="activity-steps" aria-label="Steps">
+      {person.steps.map((step) => (
+        <StepChip key={step.key} step={step} stopped={step.key === person.stopped_at} />
       ))}
     </ol>
   );
 }
 
+const stateOf = (step: ActivityStep) =>
+  step.at !== null ? "reached" : step.known ? "unreached" : "unknown";
+
+function stepTitle(step: ActivityStep): string {
+  if (step.at !== null) return fullTime(step.at);
+  return step.known ? "Not reached" : "Not known: it may have happened before recording began";
+}
+
+/** The same steps as one thin line, for a row of the Shops list. */
+export function StepsTrack({
+  steps,
+  stoppedAt,
+}: {
+  steps: ActivityStep[];
+  stoppedAt: string | null;
+}) {
+  const reached = steps.filter((step) => step.at !== null).length;
+  return (
+    <span className="shops-track" role="img" aria-label={`${reached} of ${steps.length} steps`}>
+      {steps.map((step) => (
+        <span
+          key={step.key}
+          className="shops-track-step"
+          data-state={stateOf(step)}
+          data-stopped={step.key === stoppedAt || undefined}
+          title={`${step.label}: ${stepTitle(step)}`}
+        />
+      ))}
+    </span>
+  );
+}
+
 function StepChip({ step, stopped }: { step: ActivityStep; stopped: boolean }) {
-  const state = step.at !== null ? "reached" : step.known ? "unreached" : "unknown";
-  const title =
-    step.at !== null
-      ? fullTime(step.at)
-      : step.known
-        ? "Not reached"
-        : "Not known: it may have happened before recording began";
+  const state = stateOf(step);
+  const title = stepTitle(step);
   return (
     <li
       className="activity-step"
