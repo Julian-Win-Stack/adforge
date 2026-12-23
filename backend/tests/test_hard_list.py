@@ -2,7 +2,7 @@
 
 import pytest
 
-from agents.hard_list import same_product
+from jobs.page import same_product
 
 SHOP = "https://shop.example/products/mug"
 

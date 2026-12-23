@@ -18,7 +18,7 @@ from jobs import (
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.notices import warnings_for_ad
 
-from . import lifecycle, page_views
+from . import lifecycle, page_views, pieces
 from .photos import evidence_photos
 
 
@@ -138,11 +138,16 @@ def render_try(
 def judge_picture_references(
     scene: Scene, picture: ProducedItem, colour: str
 ) -> list[library.SentPicture]:
-    """The clip judge gets the real photos and page views used to draw the picture."""
+    """The clip judge gets the real photos and page views used to draw the picture. Of a joined
+    product, those of the pieces the picture shows, each with a real photo of its own."""
     photos = [
         *(photo for photo in evidence_photos(picture) if photo.library_number is not None),
         *page_views.drawn_with(picture),
     ]
+    shown = pieces.shown_in(picture, photos)
+    piece_of = {photo.file: one.name for one in shown for photo in one.photos}
+    if shown:
+        photos = pieces.only(scene, shown, photos)
     labels = page_views.judge_labels(scene.job, photos, colour, scene=scene.number)
     return [
         library.SentPicture(
@@ -153,6 +158,7 @@ def judge_picture_references(
             for_=None,
             label=label,
             file=photo.file,
+            piece=piece_of.get(photo.file, ""),
         )
         for number, (photo, label) in enumerate(zip(photos, labels, strict=True), 1)
     ]

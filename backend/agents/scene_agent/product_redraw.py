@@ -25,7 +25,7 @@ from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Message
 from gateway.gateway import call_model, edit_picture
 from gateway.types import BlockedBySafetyFilter, Handoff, Image
-from jobs import as_the_product, notices, product_guides, product_look, tiny_product
+from jobs import as_the_product, joined_pages, notices, product_guides, product_look, tiny_product
 from jobs.library import LibraryEntry
 from jobs.models import Job, ProducedItem
 
@@ -116,6 +116,8 @@ class _FindHandoff(Handoff):
     searching: str
     # Preserve the handoff for saved main-part searches.
     whole: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The one piece of a joined product (jobs.joined_pages) searched for.
+    product_to_find: str = Field(default="", exclude_if=lambda value: not value)
 
 
 @dataclass(frozen=True)
@@ -157,19 +159,22 @@ def on_product_flag(
     colour: str = "",
     scene: int | None = None,
     source: SelectedPhoto | None = None,
+    alone: joined_pages.Alone | None = None,
 ) -> Redrawn:
     """The picture `key` with its product redrawn when `ruling` is a product flag on a tiny
     product; else as it is, with its ruling, at no cost (#1643: on a product that is not tiny
     the redraw rarely passed the second check and left a see-through second copy, so the
     Producer decides what to do with the flag)."""
-    if not is_product_flag(ruling) or not tiny_product.job_is_tiny(job):
+    if not _flagged(ruling, alone) or not tiny_product.job_is_tiny(job):
         return Redrawn(key, ruling)
     first = redraw_product(
-        job, key, ruling, recheck=recheck, colour=colour, scene=scene, source=source
+        job, key, ruling, recheck=recheck, colour=colour, scene=scene, source=source, alone=alone
     )
-    if not is_product_flag(first.ruling) or "skipped" in (first.record or {}):
+    if not _flagged(first.ruling, alone) or "skipped" in (first.record or {}):
         return first
-    return _repeat(job, first, recheck=recheck, colour=colour, scene=scene, source=source)
+    return _repeat(
+        job, first, recheck=recheck, colour=colour, scene=scene, source=source, alone=alone
+    )
 
 
 def _repeat(
@@ -180,21 +185,23 @@ def _repeat(
     colour: str,
     scene: int | None,
     source: SelectedPhoto | None,
+    alone: joined_pages.Alone | None,
 ) -> Redrawn:
     """A tiny product still flagged after `first`: redrawn again from the picture just kept,
     with the kept check's own words, while the check flags it, up to MOST_TINY_REDRAWS."""
     kept, chain, stopped = first, [first.record or {}], False
-    while is_product_flag(kept.ruling) and len(chain) < MOST_TINY_REDRAWS:
+    while _flagged(kept.ruling, alone) and len(chain) < MOST_TINY_REDRAWS:
         again = redraw_product(
             job,
             kept.file,
             kept.ruling,
             recheck=recheck,
             colour=colour,
-            wrong=_says(kept.ruling),
+            wrong=_says(kept.ruling, alone),
             scene=scene,
             after=len(chain),
             source=source,
+            alone=alone,
         )
         if "skipped" in (again.record or {}):
             # The reason is in the skip's developer notice.
@@ -204,7 +211,7 @@ def _repeat(
         chain.append(again.record or {})
     if len(chain) == 1:
         return first
-    if not is_product_flag(kept.ruling):
+    if not _flagged(kept.ruling, alone):
         ended = PASSED
     elif stopped:
         ended = STOPPED
@@ -219,14 +226,18 @@ def _repeat(
             for each in chain
         ],
         "line": REPEATED_LINE.format(
-            times=len(chain), ended=ended, says=_says(kept.ruling) or "no fault"
+            times=len(chain), ended=ended, says=_says(kept.ruling, alone) or "no fault"
         ),
     }
     return Redrawn(kept.file, kept.ruling, record)
 
 
-def _says(ruling: dict[str, Any]) -> str:
+def _says(ruling: dict[str, Any], alone: joined_pages.Alone | None) -> str:
     """The check's own words about the product in `ruling`."""
+    if alone is not None:
+        return " ".join(
+            str(each["says"]) for each in ruling.get("pieces", []) if each["name"] == alone.name
+        )
     answers = ruling.get("answers")
     same = answers.get("product_same") if isinstance(answers, dict) else None
     return str(same.get("says") or "") if isinstance(same, dict) else ""
@@ -245,6 +256,17 @@ def _guides_in(job: Job, colour: str) -> list[product_guides.Guide]:
     return [guide for guide in guides if guide.photo in shows]
 
 
+def failed_pieces(ruling: dict[str, Any] | None) -> list[str]:
+    """The pieces of a joined product the picture check failed, by name."""
+    return [each["name"] for each in (ruling or {}).get("pieces", []) if each["passes"] is False]
+
+
+def _flagged(ruling: dict[str, Any], alone: joined_pages.Alone | None) -> bool:
+    if alone is not None:
+        return is_product_flag(ruling) and alone.name in failed_pieces(ruling)
+    return is_product_flag(ruling)
+
+
 def redraw_product(
     job: Job,
     key: str,
@@ -257,18 +279,23 @@ def redraw_product(
     scene: int | None = None,
     after: int = 0,
     source: SelectedPhoto | None = None,
+    alone: joined_pages.Alone | None = None,
 ) -> Redrawn:
     """Redraw the product in the picture `key` once: its patch, enlarged, beside the product's
     guides when it has them (jobs/product_guides.py), else up to MOST_PHOTOS real photos,
     pasted back and checked again by `recheck`. `words` say what must change in the product,
     for a redraw asked for without a flag; `wrong` is the last check's own words about it, for
-    a repeat. `after` counts the redraws already kept before this one. Never raises."""
+    a repeat. `after` counts the redraws already kept before this one. `alone` redraws one
+    piece of a joined product, from `source`, a photo of it. Never raises."""
     # Imported here: agents.pause imports the drawing modules that call this one.
     from agents.pause import StoppedByPause
 
     started = time.monotonic()
     name = f"product-redraw/{job.pk}/{uuid.uuid4().hex[:12]}"
     record: dict[str, Any] = {"first_file": key, "first_ruling": ruling}
+    piece = alone.name if alone is not None else ""
+    if piece:
+        record["piece"] = piece
     try:
         if source is None:
             guides = _guides_in(job, colour)
@@ -298,12 +325,14 @@ def redraw_product(
             record["photos"] = [photo.number for photo in photos]
         # An owner-requested fix keeps their updated look line alongside their change.
         asked = Asked(
-            look=product_look.drawing_line(job) if source is None or words else "",
+            # The look line of a joined product describes every piece, so one piece goes without.
+            look=product_look.drawing_line(job) if (source is None or words) and not piece else "",
             words=words,
             wrong=wrong,
             guided=bool(guides),
+            alone=alone,
         )
-        box = find(job, key, references, DRAWN)
+        box = find(job, key, references, DRAWN, piece=piece)
         if box is None:
             raise _Skip(NOT_FOUND)
         record["box"] = box.model_dump()
@@ -334,7 +363,7 @@ def redraw_product(
         if made is None:
             raise _Skip("the picture model's safety filter refused the patch twice")
         tries = [made]
-        found = [find(job, made, references, REDRAWN)]
+        found = [find(job, made, references, REDRAWN, piece=piece)]
         offs = [_off(found[0], height, width)]
         if offs[0] is None or offs[0] > SIZE_SLACK:
             try:
@@ -345,7 +374,7 @@ def redraw_product(
                 record["refused"].append(side)
             else:
                 tries.append(again)
-                found.append(find(job, again, references, REDRAWN))
+                found.append(find(job, again, references, REDRAWN, piece=piece))
                 offs.append(_off(found[-1], height, width))
         # Not found in the redrawn patch counts as the worst.
         ranks = [float("inf") if off is None else off for off in offs]
@@ -369,12 +398,12 @@ def redraw_product(
         pasted.paste(redrawn, (left, top), fade(side))
         new_key = _save(pasted, f"{name}-redrawn.png")
         new_ruling = recheck(new_key)
-        says = _says(ruling)
+        says = _says(ruling, alone)
         record.update(
             file=new_key,
             ruling=new_ruling,
             seconds=round(time.monotonic() - started, 1),
-            line=FLAGGED_LINE.format(says=says) if is_product_flag(ruling) else ASKED_LINE,
+            line=FLAGGED_LINE.format(says=says) if _flagged(ruling, alone) else ASKED_LINE,
         )
         return Redrawn(new_key, new_ruling, record)
     except StoppedByPause:
@@ -389,7 +418,7 @@ def redraw_product(
             if after
             else "as drawn, with its first check"
         )
-        what = "flagged on the product" if is_product_flag(ruling) else "whose redraw was asked"
+        what = "flagged on the product" if _flagged(ruling, alone) else "whose redraw was asked"
         notices.post_notice(
             job,
             notices.PRODUCT_REDRAW_SKIPPED,
@@ -419,6 +448,7 @@ class Asked:
     words: str = ""
     wrong: str = ""
     guided: bool = False
+    alone: joined_pages.Alone | None = None
 
 
 def _redraw(
@@ -459,7 +489,8 @@ def prompt(count: int, share: float, asked: Asked, *, size_first: bool, wider: b
         "Skin, cloth, hands, light and everything else stay exactly as they are in picture 1.",
         PRODUCT_DESIGN_LINE,
     ]
-    return "\n".join(line for line in lines if line)
+    words = "\n".join(line for line in lines if line)
+    return asked.alone.edit(words) if asked.alone is not None else words
 
 
 def _guide_line(count: int, wider: bool) -> str:
@@ -487,13 +518,15 @@ def find(
     *,
     try_once: bool = False,
     whole: bool = False,
+    piece: str = "",
 ) -> product_look.Box | None:
-    """The product's box in the picture as shares of it, or None when it isn't there."""
+    """The product's box in the picture as shares of it, or None when it isn't there. Of a
+    joined product, the box of the one named `piece`, which `references` show."""
     box = call_model(
         job=job,
         purpose=product_look.BOX_PURPOSE,
         instructions=FIND_WHOLE if whole else FIND_INSTRUCTIONS,
-        handoff=_FindHandoff(picture=key, searching=searching, whole=whole),
+        handoff=_FindHandoff(picture=key, searching=searching, whole=whole, product_to_find=piece),
         output=product_look.Found,
         pay_once=True,
         single_attempt=try_once,

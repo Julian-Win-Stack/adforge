@@ -16,7 +16,7 @@ from chat.models import Message
 from gateway import catalog
 from gateway.gateway import edit_picture
 from gateway.types import BlockedBySafetyFilter
-from jobs import notices, product_guides, product_look
+from jobs import joined_pages, notices, product_guides, product_look
 from jobs.models import Job
 
 from . import part_fix_zoom, product_redraw
@@ -75,11 +75,14 @@ def fix_part(
     photo_number: int | None = None,
     scene: int | None = None,
     edit: Callable[..., str] = edit_picture,
+    alone: joined_pages.Alone | None = None,
 ) -> PartFix:
-    """Fix the part from the supplied photo, retaining the closer edit if it runs twice."""
+    """Fix the part from the supplied photo, retaining the closer edit if it runs twice. Of a
+    joined product the part is on the `alone` piece, the one the photo shows."""
     from agents.loop import Refused
     from agents.pause import StoppedByPause
 
+    piece = alone.name if alone is not None else ""
     calls: list[dict[str, Any]] = []
     record: dict[str, Any] = {
         "first_file": key,
@@ -89,9 +92,12 @@ def fix_part(
         "what": what,
         "size_before": None,
         "calls": calls,
+        **({"piece": piece} if piece else {}),
     }
     try:
-        before = product_redraw.find(job, key, [photo], product_redraw.DRAWN, whole=True)
+        before = product_redraw.find(
+            job, key, [photo], product_redraw.DRAWN, whole=True, piece=piece
+        )
         if before is None:
             record["reason"] = "not_found"
             notices.post_notice(
@@ -161,6 +167,7 @@ def fix_part(
                         scene=scene,
                         record=call,
                         edit=edit,
+                        alone=alone,
                     )
                 except part_fix_zoom.ZoomRefused:
                     sources, way, way_reason = None, WHOLE, "zoom_refused_on_both_services"
@@ -176,7 +183,7 @@ def fix_part(
                 made = edit(
                     job=job,
                     purpose=WHOLE_PURPOSE,
-                    prompt=prompt,
+                    prompt=prompt if alone is None else alone.edit(prompt),
                     pictures=[key, photo],
                     size=requested_size,
                     quality="high",
@@ -213,7 +220,7 @@ def fix_part(
             _failed(job, scene, error)
             break
 
-        found = _find_after(job, made, photo, scene)
+        found = _find_after(job, made, photo, scene, piece)
         off = product_redraw._off(found, height, width)
         call.update(file=made, size=_size_of(found), size_off=off)
         if not kept or (off is not None and best_off is not None and off < best_off):
@@ -251,12 +258,16 @@ def _size_of(box: product_look.Box | None) -> dict[str, float] | None:
     return {"height": box.bottom - box.top, "width": box.right - box.left}
 
 
-def _find_after(job: Job, key: str, photo: str, scene: int | None) -> product_look.Box | None:
+def _find_after(
+    job: Job, key: str, photo: str, scene: int | None, piece: str
+) -> product_look.Box | None:
     from agents.loop import Refused
     from agents.pause import StoppedByPause
 
     try:
-        box = product_redraw.find(job, key, [photo], product_redraw.REDRAWN, whole=True)
+        box = product_redraw.find(
+            job, key, [photo], product_redraw.REDRAWN, whole=True, piece=piece
+        )
         if box is not None:
             return box
         why = "the product was not found in the edited picture"

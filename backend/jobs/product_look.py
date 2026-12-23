@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
+from itertools import zip_longest
 
 import PIL.Image
 import PIL.ImageOps
@@ -26,6 +27,7 @@ from gateway.types import Handoff, Image
 from . import (
     body_measure,
     job_locks,
+    joined_pages,
     library_items,
     listing_size,
     notices,
@@ -422,7 +424,7 @@ def _write_look(job: Job, product: Product) -> None:
             "look line is written without the card's real size.",
             Message.Level.INFO,
         )
-    photos = real_photos(job)[:MOST_PHOTOS]
+    photos = _writers_photos(job, product)
     if not photos:
         _failed(product, "no real photo of the product is in the library")
         return
@@ -434,6 +436,68 @@ def _write_look(job: Job, product: Product) -> None:
         _failed(product, str(error) or type(error).__name__)
         return
     _keep_unless_ready(product, written.parts)
+
+
+def _writers_photos(job: Job, product: Product) -> list[LibraryEntry]:
+    """The real photos the writer sees, at most MOST_PHOTOS; of a joined product, taken from
+    each piece in turn, so every piece is seen."""
+    photos = real_photos(job)
+    pieces = joined_pages.pieces_of(product)
+    if not pieces:
+        return photos[:MOST_PHOTOS]
+    in_turn = [
+        item
+        for row in zip_longest(*joined_pages.by_piece(pieces, photos))
+        for item in row
+        if item is not None
+    ]
+    return in_turn[:MOST_PHOTOS]
+
+
+def write_for_every_piece(job: Job) -> bool:
+    """Write the look line again from photos of every piece of a joined product, over the
+    saved one, the size left as it is; whether it is now written. A failure keeps the look
+    line there was, with a notice. Run again after it was saved, it pays for nothing."""
+    with job_locks.one_at_a_time(job_locks.PRODUCT_LOOK_LOCK, str(job.product_id)):
+        product = Product.objects.get(pk=job.product_id)
+        photos = _writers_photos(job, product)
+        joined = {number for each in joined_pages.pages_of(product) for number in each.photos}
+        seen = sorted(item.number for item in photos if item.number in joined)
+        done = {number for each in joined_pages.pages_of(product) for number in each.look_photos}
+        if seen and set(seen) == done:
+            return True
+        try:
+            if not photos:
+                raise ValueError("no real photo of the product is in the library")
+            with charged_to(None):
+                written = write(job, product, photos)
+        except Exception as error:
+            logger.exception("Job %s: the joined look line couldn't be written", job.pk)
+            why = str(error) or type(error).__name__
+            if product.product_look_status == READY:
+                notices.post_notice(
+                    product,
+                    notices.PRODUCT_LOOK_FAILED,
+                    "The look line couldn't be written again for the joined page, so it stays "
+                    f"as it was: {why}",
+                    Message.Level.PROBLEM,
+                )
+            else:
+                _failed(product, why)
+            return False
+        with transaction.atomic():
+            kept = Product.objects.select_for_update().get(pk=product.pk)
+            if kept.product_look_status != READY and _of_the_page(product, [written.measuring]):
+                _take_size(kept, written.parts)
+            _keep(kept, _look_parts(written.parts))
+            kept.joined_pages = [
+                each.model_copy(
+                    update={"look_photos": [n for n in each.photos if n in seen]}
+                ).model_dump()
+                for each in joined_pages.pages_of(kept)
+            ]
+            kept.save(update_fields=["joined_pages"])
+    return True
 
 
 def _finish_size(job: Job, product: Product) -> None:
@@ -506,7 +570,7 @@ def _size_from_photos(job: Job) -> bool:
         if settings.CUSTOMER_PHOTOS
         else None
     )
-    shop = real_photos(job)
+    shop = _of_the_page(product, real_photos(job))
     # A shared product can be sized before and after the run by different ads. Use its
     # page-reading job for the worn-photo receipts on both attempts.
     reader = run.job if run is not None else job
@@ -598,7 +662,8 @@ def _written(
     )
     handoff = _LookHandoff(
         product_url=product.product_url,
-        page_text=page.for_model(product.page_text_full or product.page_text),
+        page_text=page.for_model(product.page_text_full or product.page_text)
+        + joined_pages.added_words(product),
         real_size=product.real_size,
         photos=[library_items.library_line(item) for item in photos],
         options=product_options.shown_names(job),
@@ -696,12 +761,24 @@ def _keep_unless_ready(product: Product, written: WrittenLook) -> None:
         kept = Product.objects.select_for_update().get(pk=product.pk)
         if kept.product_look_status == READY:
             return
-        if kept.longest_side_mm is None:
-            kept.longest_side_mm = written.longest_side_mm
-        kept.longest_side_status = SIZE_DONE if kept.longest_side_mm is not None else SIZE_PENDING
-        _keep(
-            kept, LookParts.model_validate(written.model_dump(include=set(LookParts.model_fields)))
-        )
+        _take_size(kept, written)
+        _keep(kept, _look_parts(written))
+
+
+def _of_the_page(product: Product, photos: list[LibraryEntry]) -> list[LibraryEntry]:
+    """Of a joined product, the photos of the chat's own page's piece: the saved size is its."""
+    pieces = joined_pages.pieces_of(product)
+    return joined_pages.by_piece(pieces, photos)[0] if pieces else photos
+
+
+def _take_size(product: Product, written: WrittenLook) -> None:
+    if product.longest_side_mm is None:
+        product.longest_side_mm = written.longest_side_mm
+    product.longest_side_status = SIZE_DONE if product.longest_side_mm is not None else SIZE_PENDING
+
+
+def _look_parts(written: WrittenLook) -> LookParts:
+    return LookParts.model_validate(written.model_dump(include=set(LookParts.model_fields)))
 
 
 def change_part(product: Product, part: str, text: str) -> str:

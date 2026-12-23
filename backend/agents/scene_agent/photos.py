@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from chat.models import Message
-from jobs import as_the_product, library_items, notices, owner_parts
+from jobs import as_the_product, joined_pages, library_items, notices, owner_parts
 from jobs.models import ProducedItem, Scene
 
 # The picture model takes 16 pictures at most: the picture being edited, then the photos.
@@ -35,6 +35,9 @@ class SelectedPhoto(BaseModel):
     shows: str | None = Field(default=None, exclude_if=lambda value: value is None)
     whole_shop_model: bool = Field(default=False, exclude_if=lambda value: not value)
     customer_photo: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The piece of a joined product (jobs.joined_pages) this photo shows, for one code sent
+    # beside a one-photo shot's own photo.
+    piece: str = Field(default="", exclude_if=lambda value: not value)
 
     @field_validator("library_number", mode="before")
     @classmethod
@@ -47,6 +50,13 @@ class ShotPhoto:
     source: SelectedPhoto
     colour: SelectedPhoto | None
     replaced: bool = False
+    # Of a joined product, the photos of its other pieces the shot was drawn from.
+    pieces: tuple[SelectedPhoto, ...] = ()
+
+    @property
+    def checked_with(self) -> list[SelectedPhoto]:
+        """The product photos the shot's picture is checked against."""
+        return [self.source, *self.pieces]
 
 
 def one_photo(picture: ProducedItem) -> ShotPhoto | None:
@@ -55,6 +65,7 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
         return None
     seen: set[int] = set()
     replacement: SelectedPhoto | None = None
+    beside: tuple[SelectedPhoto, ...] = ()
     current: ProducedItem | None = picture
     while current is not None:
         seen.add(current.pk)
@@ -63,6 +74,7 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
         if replacement is None and isinstance(fix, dict) and fix.get("check_photo"):
             try:
                 replacement = SelectedPhoto.model_validate(fix["check_photo"])
+                beside = tuple(photo for photo in _saved_photos(current, saved) if photo.piece)
             except ValidationError:
                 _incomplete(current, "the saved repair photo is invalid")
         form = saved.get("form")
@@ -103,7 +115,10 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
                     if colour is not None and colour.file == chosen.file:
                         colour = None
                     return ShotPhoto(
-                        chosen, colour, replacement is not None or bool(form.get(REPLACEMENT_PHOTO))
+                        chosen,
+                        colour,
+                        replacement is not None or bool(form.get(REPLACEMENT_PHOTO)),
+                        _other_pieces(current, source, photos, chosen),
                     )
                 # Older multi-photo shots sometimes named a starting photo too.
         if current.kind == ProducedItem.Kind.END_PICTURE and current.made_from_id:
@@ -111,7 +126,25 @@ def one_photo(picture: ProducedItem) -> ShotPhoto | None:
         current = _previous_picture(
             current, saved, seen, "made_from", "redrawn_from", "edited_from"
         )
-    return ShotPhoto(replacement, None, replaced=True) if replacement is not None else None
+    if replacement is None:
+        return None
+    return ShotPhoto(replacement, None, replaced=True, pieces=beside)
+
+
+def _other_pieces(
+    picture: ProducedItem, source: SelectedPhoto, photos: list[SelectedPhoto], chosen: SelectedPhoto
+) -> tuple[SelectedPhoto, ...]:
+    """The photos of a joined product's pieces `chosen` doesn't show, when the shot was drawn
+    from a photo of each."""
+    sent = [photo for photo in photos if photo.piece]
+    if not sent:
+        return ()
+    product = picture.job.product
+    return tuple(
+        photo
+        for photo in [source, *sent]
+        if not joined_pages.same_piece(product, photo.library_number, chosen.library_number)
+    )
 
 
 def record_customer_source(scene: Scene, source: SelectedPhoto) -> None:
@@ -205,7 +238,7 @@ def _previous_picture(
 def check_photos(picture: ProducedItem) -> list[SelectedPhoto]:
     """Use the saved photo for a one-photo check and ancestry evidence for other pictures."""
     shot = one_photo(picture)
-    return [shot.source] if shot is not None else evidence_photos(picture)
+    return shot.checked_with if shot is not None else evidence_photos(picture)
 
 
 def evidence_photos(
@@ -246,7 +279,7 @@ def evidence_photos(
         for photo in photos:
             key = photo.library_number if photo.library_number is not None else photo.file
             kept[key] = photo
-    return _numbered(list(kept.values()), 1)
+    return numbered(list(kept.values()), 1)
 
 
 def edit_photos(
@@ -273,7 +306,11 @@ def edit_photos(
     else:
         product_numbers = {item.number for item in as_the_product.real_photos(picture.job)}
         part = owner_parts.part_picture(picture.scene)
-        required = [shot.source, *([shot.colour] if shot.colour is not None else [])]
+        required = [
+            shot.source,
+            *([shot.colour] if shot.colour is not None else []),
+            *shot.pieces,
+        ]
         chosen = {photo.library_number for photo in required}
         own.update(chosen)
         photos = [
@@ -297,7 +334,19 @@ def edit_photos(
         removable.extend(
             photo for photo in photos if photo.library_number in own and photo not in required
         )
-    dropped = removable[: max(0, len(photos) + len(carried) - MOST_EDIT_PHOTOS)]
+    over = max(0, len(photos) + len(carried) - MOST_EDIT_PHOTOS)
+    dropped = removable[:over]
+    if over and (pieces := joined_pages.pieces_of(picture.job.product)):
+        # Every piece keeps one real photo before any piece sends a second.
+        removable += [each for each in photos if each not in removable and each not in required]
+        left = joined_pages.to_drop(
+            pieces,
+            {item.number for item in as_the_product.real_photos(picture.job)},
+            [photo.library_number for photo in required],
+            [photo.library_number for photo in removable],
+            over,
+        )
+        dropped = [removable[at] for at in left]
     if dropped:
         photos = [photo for photo in photos if photo not in dropped]
         if shot is None:
@@ -322,10 +371,10 @@ def edit_photos(
             f"{problem}",
             Message.Level.PROBLEM,
         )
-    return _numbered(photos, 2)
+    return numbered(photos, 2)
 
 
-def _numbered(photos: list[SelectedPhoto], first: int) -> list[SelectedPhoto]:
+def numbered(photos: list[SelectedPhoto], first: int) -> list[SelectedPhoto]:
     return [
         photo.model_copy(update={"line": re.sub(r"^Image \d+\b", f"Image {number}", photo.line)})
         for number, photo in enumerate(photos, first)

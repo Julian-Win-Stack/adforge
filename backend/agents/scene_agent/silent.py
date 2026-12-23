@@ -40,7 +40,7 @@ from jobs.drawn_size import product_mm
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.tiny_product import VIDEO_FACT
 
-from . import new_place_photo, small_in_frame, zoom_after_draw
+from . import new_place_photo, pieces, small_in_frame
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
@@ -699,9 +699,10 @@ class PhotoFit(BaseModel):
         key = shot.file
         zoom_record = {}
         if not stayed_in_place:
-            zoomed = zoom_after_draw.redraw(job, key, photos[0].file, scene=scene.number)
-            key = zoomed.file
-            zoom_record = {"small_zoom": zoomed.record}
+            zoomed = pieces.redraw_small(scene, key, photos, source=photos[0])
+            if zoomed is not None:
+                key = zoomed.file
+                zoom_record = {"small_zoom": zoomed.record}
         ruling = check(
             job,
             key,

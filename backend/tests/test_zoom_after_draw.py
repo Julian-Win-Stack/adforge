@@ -214,6 +214,8 @@ def test_a_paid_crop_resumes_only_its_put_back_and_keeps_the_resized_file_on_rep
     assert fake_model.edits_asked == [(PUT_BACK, "1152x2048")]
     [put_back] = handoffs(PUT_BACK)
     assert put_back["pictures"][1] == piece
+    looked = handoffs(product_look.BOX_PURPOSE)
+    assert len(looked) == 2 and not any("product_to_find" in each for each in looked)
     assert len(recorded(api, session_id, kind="small_product_zoomed")) == 1
     assert len(recorded(api, session_id, kind="part_fix_image_rescaled")) == 1
 

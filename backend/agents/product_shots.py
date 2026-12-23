@@ -34,6 +34,7 @@ from jobs import (
     drawn_size,
     face_swap,
     frame_words,
+    joined_pages,
     key_moment,
     library_items,
     notices,
@@ -67,11 +68,11 @@ from .producer_common import AdTool, _a_planned_scene
 from .scene_agent import (
     lifecycle,
     page_views,
+    pieces,
     product_flags,
     product_redraw,
     shot_photo,
     shot_side_after_draw,
-    zoom_after_draw,
 )
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
@@ -158,6 +159,26 @@ ONE_PHOTO_PRODUCT = (
     "Draw no part of the product that image 1 does not show. Add no logo, text or part."
 )
 ONE_PHOTO_COLOUR = "Draw the product in {colour}."
+# A joined product (jobs.joined_pages) worn whole: one photo of each piece, no piece the lesser.
+# No image number but 1 is named, as a side redraw renumbers the images after the first.
+PIECE_SENT_LINE = "The {name}, a real photo of it, worn together with {others}."
+JOINED_PRODUCT = (
+    "The product is {names}, worn together. The {first} is exactly the one in image 1, seen from "
+    "the same side, and every other piece is exactly the one in its own image: every part, mark, "
+    "zip, strip and piece of lettering of each keeps its shape, its size and its place on that "
+    "piece. Keep the pieces apart: nothing of one goes onto another. Draw no part of a piece that "
+    "its own image does not show. Add no logo, text or part."
+)
+JOINED_COLOUR = "Draw the {name} in {colour}."
+JOINED_SCENE = (
+    "Take the person, the place and the light from this shot's words and the other images. "
+    "Do not copy the background or person of any product photo."
+)
+JOINED_MATCH = (
+    "Image {number}: an earlier shot of this same ad. Match its table, background props, "
+    "cloth, loose things and light only. The product comes from its own images alone, not from "
+    "this picture."
+)
 ONE_PHOTO_SCENE = (
     "Take the person, the place and the light from this shot's words and the other images. "
     "Do not copy image 1's background or person."
@@ -1038,6 +1059,58 @@ def _scene_photos(scene: Scene, others: PhotoRows, first: int) -> list[SelectedP
     ]
 
 
+@dataclass(frozen=True)
+class _Worn:
+    """A joined product in a shot of its wearer: the piece the shot's own photo shows, and the
+    photo sent of each other piece."""
+
+    shown: joined_pages.Piece
+    others: list[as_the_product.PiecePhoto]
+
+    @property
+    def pieces(self) -> list[joined_pages.Piece]:
+        return [self.shown, *(each.piece for each in self.others)]
+
+    def sent(self, job: Job, first: int) -> list[SelectedPhoto]:
+        """The other pieces' photos, their lines numbered from Image `first`."""
+        return [
+            SelectedPhoto(
+                file=as_the_product.sent_as(job, each.item).file,
+                line=f"Image {number}: "
+                + PIECE_SENT_LINE.format(
+                    name=each.piece.name,
+                    others=joined_pages.names_of(
+                        [piece for piece in self.pieces if piece != each.piece]
+                    ),
+                ),
+                library_number=each.item.number,
+                original_file=each.item.file,
+                piece=each.piece.name,
+            )
+            for number, each in enumerate(self.others, first)
+        ]
+
+
+def _worn_whole(scene: Scene, tool: ShotPicture, source: SelectedPhoto) -> _Worn | None:
+    """The pieces of a joined product a shot of its wearer draws beside `source`'s. None for
+    any other product, for a shot of one named piece, and for a shot no wearer of the product
+    is in: those are drawn from `source` alone."""
+    pieces = joined_pages.pieces_of(scene.job.product)
+    if not pieces or tool.product_photo is not None:
+        return None
+    seen = set(cast.visible(scene))
+    if not any(each.wears_product and each.name in seen for each in cast.members(scene.job)):
+        return None
+    shown = joined_pages.piece_with(pieces, source.library_number)
+    photos = as_the_product.piece_photos(
+        scene.job,
+        scene.job.product_photos,
+        leave_out=frozenset(scene_references.excluded(scene)),
+    )
+    others = [each for each in photos if each.piece != shown]
+    return _Worn(shown, others) if others else None
+
+
 def _cast(carried: tuple[tuple[ProducedItem, str], ...], first: int) -> list[SelectedPhoto]:
     return [
         SelectedPhoto(file=item.file, line=f"Image {first + number}: {take}", scene_picture=item.pk)
@@ -1259,6 +1332,11 @@ def _draw_one_photo(
                         original_file=extra.file,
                     )
                 )
+        worn = _worn_whole(scene, tool, source)
+        beside = worn.sent(scene.job, len(sent) + 1) if worn else []
+        if len(sent) + len(beside) + len(others) + len(cast_picks) > page_views.MOST_PICTURES:
+            raise Refused(REFERENCE_LIMIT.format(most=page_views.MOST_PICTURES))
+        sent.extend(beside)
         sent.extend(_scene_photos(scene, others, len(sent) + 1))
         sent.extend(_cast(cast_picks, len(sent) + 1))
         records = [photo.model_dump(exclude_none=True) for photo in sent]
@@ -1268,7 +1346,7 @@ def _draw_one_photo(
         if tool.index and len(files) < page_views.MOST_PICTURES:
             if match := _first_shot_picture(call, group):
                 files.append(match)
-                lines.append(ONE_PHOTO_MATCH.format(number=len(files)))
+                lines.append((JOINED_MATCH if worn else ONE_PHOTO_MATCH).format(number=len(files)))
         each = group["shots"][tool.index]
         on_product = str(each.get("on_product") or "").strip()
         description, *rest = _shot_lines({**each, "product_photo": None})
@@ -1294,9 +1372,17 @@ def _draw_one_photo(
                 None,
                 [
                     with_ad_look(scene.job, scene_words),
-                    ONE_PHOTO_PRODUCT,
-                    ONE_PHOTO_COLOUR.format(colour=colour) if extra is not None else "",
-                    ONE_PHOTO_SCENE,
+                    JOINED_PRODUCT.format(
+                        names=joined_pages.names_of(worn.pieces), first=worn.shown.name
+                    )
+                    if worn
+                    else ONE_PHOTO_PRODUCT,
+                    ""
+                    if extra is None
+                    else JOINED_COLOUR.format(name=worn.shown.name, colour=colour)
+                    if worn
+                    else ONE_PHOTO_COLOUR.format(colour=colour),
+                    JOINED_SCENE if worn else ONE_PHOTO_SCENE,
                     ONE_PHOTO_END,
                 ],
             )
@@ -1355,29 +1441,28 @@ def _draw_one_photo(
         key, prompt, sent = facing.file, facing.prompt, facing.photos
         source = sent[0]
 
-    zoomed = zoom_after_draw.redraw(scene.job, key, source.file, scene=scene.number)
+    # A joined product's shot was drawn from a photo of each piece it shows.
+    evidence = [source, *(photo for photo in sent if photo.piece)]
+    drawing = key
+    zoomed = pieces.redraw_small(scene, key, evidence, source=source)
+    assert zoomed is not None
     key = zoomed.file
 
     def checked(picture: str) -> dict[str, Any]:
         return check(
             scene.job,
             picture,
-            [source],
+            evidence,
             scene_step=step,
             colour=colour,
             starting=scene,
             making="starting picture",
             drawn=True,
+            redrawn_from=drawing,
         )
 
-    redrawn = product_redraw.on_product_flag(
-        scene.job,
-        key,
-        checked(key),
-        recheck=checked,
-        colour=colour,
-        scene=scene.number,
-        source=source,
+    redrawn = pieces.redraw_flagged(
+        scene, key, checked(key), evidence, recheck=checked, colour=colour, source=source
     )
     sized = drawn_size.size_drawn(scene.job, redrawn.file)
     if owner_quote_verified and source.library_number is not None:

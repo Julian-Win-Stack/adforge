@@ -15,7 +15,14 @@ from chat.models import Message
 from gateway.gateway import call_model, edit_picture
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
-from jobs import library_items, notices, product_card, product_edges, real_pictures
+from jobs import (
+    joined_pages,
+    library_items,
+    notices,
+    product_card,
+    product_edges,
+    real_pictures,
+)
 from jobs.library import CUSTOMER_PHOTO_SOURCE, Side
 from jobs.models import Scene, SceneStep
 
@@ -241,7 +248,7 @@ def _redraw(
 
     scene = step.scene
     try:
-        replacement = _best_photo(scene, side, drawing_source)
+        replacement = _best_photo(scene, side, photos[0].library_number, drawing_source)
     except StoppedByPause:
         raise
     except Exception as error:
@@ -287,7 +294,10 @@ def _why(receipt: ModelCall) -> str:
 
 
 def _best_photo(
-    scene: Scene, side: Side, drawing_source: Callable[[int], SelectedPhoto | None]
+    scene: Scene,
+    side: Side,
+    first: int | None,
+    drawing_source: Callable[[int], SelectedPhoto | None],
 ) -> SelectedPhoto | None:
     job = scene.job
     for group in (real_pictures.real_pictures, real_pictures.customer_photos):
@@ -296,6 +306,7 @@ def _best_photo(
                 photo
                 for photo in group(job)
                 if photo.side == side
+                and joined_pages.same_piece(job.product, photo.number, first)
                 and (mark := product_edges.saved_mark(job, photo)) is not None
                 and mark.whole
             ),

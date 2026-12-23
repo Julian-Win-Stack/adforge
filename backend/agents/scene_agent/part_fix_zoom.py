@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from chat.models import Message
 from gateway.gateway import edit_picture, picture_service_for
 from gateway.types import BlockedBySafetyFilter, RefusedForMoney
-from jobs import notices, product_look
+from jobs import joined_pages, notices, product_look
 from jobs.models import Job
 
 from . import product_redraw
@@ -121,6 +121,7 @@ def draw(
     scene: int | None,
     record: dict[str, Any],
     edit: Callable[..., str] = edit_picture,
+    alone: joined_pages.Alone | None = None,
 ) -> str:
     """Return the put-back edit, recording the actual route and refusals for each step."""
     zoom_prompt = ZOOM_WORDS.format(part=part)
@@ -128,6 +129,8 @@ def draw(
     if size_first:
         zoom_prompt = _size_first(zoom_prompt, ZOOM_SIZE)
         back_prompt = _size_first(back_prompt, PUT_BACK_SIZE)
+    if alone is not None:
+        zoom_prompt, back_prompt = alone.edit(zoom_prompt), alone.said(back_prompt)
     return draw_pair(
         job,
         sources,

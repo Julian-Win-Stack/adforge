@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Self
 
@@ -47,7 +47,7 @@ from gateway.types import (
 )
 from jobs.presenter_words import presenter_words
 
-from . import assembly, notices, product_card
+from . import assembly, joined_pages, notices, product_card
 from .library import PAGE_VIEW_TIER, VIDEO_API_MOST_PIECE_SECONDS, SentList, sent_list_of
 from .models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
@@ -441,6 +441,7 @@ def judged(
     blind: Iterable[tuple[str, int]] = (),
     product_skipped: bool = False,
     pass_through: Sequence[dict[str, Any] | None] | None = None,
+    every_answer_needed: bool = False,
 ) -> dict[str, Any]:
     """Combine PRODUCT and PASS_THROUGH, retaining historical MOTION answers when supplied.
 
@@ -448,6 +449,8 @@ def judged(
     an unreadable product answer is not checked. A skipped product stays unsure (#290).
     A pass-through fails the clip even if PRODUCT was skipped. Missing or partially refused
     pass-through answers leave it unsure. Omit the new check when settling historical inputs.
+    With `every_answer_needed`, each PRODUCT answer is about another piece of a joined product,
+    so a missing one leaves the clip unsure.
     MOTION cannot fail a clip or leave it unsure or unchecked, even when it can't answer.
     """
     blind = tuple(blind)
@@ -456,6 +459,7 @@ def judged(
     unsure = any(answer["verdict"] == "unsure" for _, answer in usable) or any(
         check == "product" for check, _ in blind
     )
+    unsure = unsure or every_answer_needed and 0 < len(usable) < len(first)
     verdict: Verdict
     if product_skipped:
         verdict = "unsure"
@@ -700,8 +704,14 @@ def _asked_against_sent(
     job = step.scene.job
     talking = step.scene.kind == Scene.Kind.TALKING
     card = product_card.card_of(job)
+    # Of a joined product, the pieces the starting picture shows: each is judged by itself.
+    pieces = [
+        piece
+        for piece in joined_pages.pieces_of(job.product)
+        if any(photo.piece == piece.name for photo in sent.picture_photos)
+    ]
     told: dict[str, Any] = {
-        "product": card.name,
+        "product": joined_pages.names_of(pieces) if pieces else card.name,
         "prompt_sent_to_the_video_api": sent.prompt,
         "references": sent_said(sent),
         "clip_seconds": clip.seconds,
@@ -770,8 +780,21 @@ def _asked_against_sent(
     )
     if detail is not None:
         told["detail_the_references_never_show"] = detail
-    product_asks = [
-        _Ask(
+
+    def product_ask(ask: int, piece: joined_pages.Piece | None) -> _Ask:
+        its, beside = told, shown
+        if piece is not None:
+            # Its own photos, and the ones that show no piece of the product.
+            only = sent.model_copy(
+                update={
+                    "picture_photos": [
+                        photo for photo in sent.picture_photos if photo.piece in ("", piece.name)
+                    ]
+                }
+            )
+            its = {**told, "product": piece.name, "references": sent_said(only)}
+            beside = [Image(label=r["label"], key=r["key"]) for r in sent_references(only)]
+        return _Ask(
             "check_clip_product",
             check_words(
                 PRODUCT_CHECK,
@@ -781,15 +804,20 @@ def _asked_against_sent(
             )
             + views
             + left_out,
-            SentClipCheckHandoff(ask=ask, **{k: v for k, v in told.items() if k != "order"}),
+            SentClipCheckHandoff(ask=ask, **{k: v for k, v in its.items() if k != "order"}),
             ProductVerdict,
-            [*shown, *_frames_shown(pictures["sides"])],
-            references=len(shown),
+            [*beside, *_frames_shown(pictures["sides"])],
+            references=len(beside),
             frames=_times(pictures["sides"]),
         )
+
+    asked_about: list[tuple[int, joined_pages.Piece | None]] = [
+        (ask, piece)
         for ask in range(1, ASKS + 1)
+        for piece in (*pieces, *([] if pieces else [None]))
         if not product_skipped
     ]
+    product_asks = [product_ask(ask, piece) for ask, piece in asked_about]
     pass_through_asks = [
         _Ask(
             "check_clip_pass_through",
@@ -808,7 +836,10 @@ def _asked_against_sent(
             for each in asks
         ]
         answers = [each.result() for each in asked]
-    product = answers[: len(product_asks)]
+    product = [
+        _about(piece, each) if piece is not None else each
+        for (_, piece), each in zip(asked_about, answers, strict=False)
+    ]
     pass_through = answers[len(product_asks) :]
     blinded = [
         (check, ask, each.blind)
@@ -822,6 +853,11 @@ def _asked_against_sent(
     blind = [
         {"check": check, "ask": ask, "seconds": list(seconds)} for check, ask, seconds in blinded
     ]
+    unchecked = [
+        piece.name
+        for (_, piece), each in zip(asked_about, product, strict=True)
+        if piece is not None and each.answer is None and any(other.answer for other in product)
+    ]
     ruling = {
         **judged(
             [each.answer for each in product],
@@ -829,12 +865,14 @@ def _asked_against_sent(
             blind=[(check, ask) for check, ask, _ in blinded],
             product_skipped=product_skipped,
             pass_through=[each.answer for each in pass_through],
+            every_answer_needed=bool(pieces),
         ),
         **facts,
         **_past_the_filter(product),
         **({"refused_frames": blind} if blind else {}),
         **({"detail_not_shown": detail} if detail is not None else {}),
         **({"references_answer_unusable": True} if first_still_unusable else {}),
+        **({"unchecked_pieces": unchecked} if unchecked else {}),
     }
     if cannot_tell is not None:
         ruling["cannot_tell"] = cannot_tell
@@ -843,6 +881,16 @@ def _asked_against_sent(
     # never leaves a reference out (references=0), so a refusal leaves it unanswered and
     # PRODUCT runs, which leaves the picture out and says so.
     return ruling, answers
+
+
+def _about(piece: joined_pages.Piece, said: _Answered) -> _Answered:
+    """A PRODUCT answer about one piece of a joined product, its fault naming the piece."""
+    if said.answer is None:
+        return said
+    answer = {**said.answer, "piece": piece.name}
+    if answer["verdict"] == "fail":
+        answer["fault"] = f"The {piece.name}: {_problem(said.answer)}"
+    return replace(said, answer=answer)
 
 
 def _sent_ruling_facts(step: SceneStep, clip: ProducedItem) -> dict[str, Any]:
@@ -891,6 +939,9 @@ def _say_the_judge_is_unsure(step: SceneStep, clip: ProducedItem, ruling: dict[s
         _ask_to_watch(
             clip, ": I couldn't fully check for things passing through a body or solid object"
         )
+    if kept and (unchecked := ruling.get("unchecked_pieces")):
+        names = " and ".join(f"the {name}" for name in unchecked)
+        _ask_to_watch(clip, f": I couldn't check {names}")
     never: list[str | None] = [ruling["cannot_tell"]] if "cannot_tell" in ruling else []
     never += [
         answer["references_never_show"]

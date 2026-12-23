@@ -3,6 +3,7 @@ picture made from one."""
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from django.conf import settings
@@ -14,11 +15,22 @@ from chat import waiting_messages
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
-from jobs import notices, page, product_card, product_edges, product_guides, step_lines
+from jobs import (
+    colours,
+    joined_pages,
+    notices,
+    page,
+    product_card,
+    product_edges,
+    product_guides,
+    step_lines,
+)
+from jobs.joined_pages import Piece
 from jobs.models import Job, Scene, SceneStep
 from jobs.presenter_words import presenter_words
+from jobs.threads import page_photo_answers
 
-from . import page_views, product_redraw
+from . import page_views, pieces, product_redraw
 from .photos import SelectedPhoto
 
 logger = logging.getLogger(__name__)
@@ -84,6 +96,8 @@ PICTURE_HEIGHT = "picture_height_px"
 # of the ruling the Producer reads like the heights, and told in words.
 REAL_PRODUCT = "real_product"
 MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT, REAL_PRODUCT, product_edges.CUT_EDGES)
+# A joined product's answer for each piece, for code; question 1's answer says them in words.
+PIECES = "pieces"
 ENLARGED_CUT_LABEL = "Enlarged cut of the product in the picture to check:"
 ENLARGED_GUIDE_LABEL = "Enlarged real photo of the product:"
 # Julian's approved wording, Dec 11 2026 (after a pickier first wording failed pictures for
@@ -115,9 +129,12 @@ def instructions(starting: bool, *, passed_start: bool = False) -> str:
 
 
 def told(ruling: dict[str, object] | None) -> str:
-    """The ruling as the Producer reads it: its measurement and real-product mark left out."""
+    """The ruling as the Producer reads it: its measurement, its real-product mark and a joined
+    product's separate answers left out."""
     return json.dumps(
-        ruling if ruling is None else {k: v for k, v in ruling.items() if k not in MEASURED}
+        ruling
+        if ruling is None
+        else {k: v for k, v in ruling.items() if k not in (*MEASURED, PIECES)}
     )
 
 
@@ -134,7 +151,9 @@ class Enlarged:
         return f"\n\n{ENLARGED_CHECK_PARAGRAPH}" if self.images else ""
 
 
-def enlarged(job: Job, key: str, photos: list[SelectedPhoto], scene: int) -> Enlarged:
+def enlarged(
+    job: Job, key: str, photos: list[SelectedPhoto], scene: int, piece: Piece | None = None
+) -> Enlarged:
     """For a tiny product with guides, checked with its library photos: its main part found in
     the picture `key`, measured, and under CHECK_BELOW px cut enlarged. Never raises but on a
     pause; anything else leaves the check as before, with a notice."""
@@ -144,11 +163,18 @@ def enlarged(job: Job, key: str, photos: list[SelectedPhoto], scene: int) -> Enl
     if not any(photo.library_number is not None for photo in photos):
         return Enlarged()
     guides = product_guides.of_job(job)
+    if piece is not None:
+        every = joined_pages.pieces_of(job.product)
+        guides = [each for each in guides if joined_pages.piece_with(every, each.photo) == piece]
     if not guides:
         return Enlarged()
     try:
         box = product_redraw.find(
-            job, key, [guide.file for guide in guides], product_redraw.CHECKED
+            job,
+            key,
+            [guide.file for guide in guides],
+            product_redraw.CHECKED,
+            piece=piece.name if piece is not None else "",
         )
         if box is None:
             raise _NotFound("its main part was not found in the picture")
@@ -200,11 +226,14 @@ class Answer(BaseModel):
     )
 
 
-class PictureCheckAnswers(BaseModel):
+class ProductAnswer(BaseModel):
     product_same: Answer = Field(
         description="Question 1: does the product, with what is inside it, "
         "look the same as in its photos?"
     )
+
+
+class PictureCheckAnswers(ProductAnswer):
     physics: Answer = Field(description="Question 2: does anything in the picture break physics?")
 
 
@@ -269,10 +298,14 @@ def check(
     passed_start: str | None = None,
     making: str = "",
     drawn: bool = False,
+    redrawn_from: str = "",
 ) -> dict[str, object]:
     """Check a starting picture in the context of its scene, or check an end picture.
     If an end picture was edited from a passed start, compare the product with that start.
-    A `drawn` picture of a tiny product is also measured and maybe checked enlarged."""
+    A `drawn` picture of a tiny product is also measured and maybe checked enlarged. Of a
+    joined product, each piece the picture shows gets a check of its own, from its own
+    photos; the questions that are not about the product are asked with the first. A picture
+    `redrawn_from` another is asked about every piece that one showed."""
     assert starting is None or passed_start is None
     if not settings.QUALITY_CHECKS:
         return {"status": "passed", "answers": None}
@@ -286,90 +319,107 @@ def check(
         else ""
     )
     product_colour = colour if colour is not None else job.product_colour
-    lines = page_views.check_lines(
-        job,
-        photos,
-        product_colour,
-        scene=scene,
-        making=making or ("end picture" if starting is None else "starting picture"),
-    )
-    handoff = PictureCheckHandoff(
-        product_name=product_card.card_of(job).name,
-        product_colour=product_colour,
-        page_text=page.for_model(job.product.page_text),
-        owner_chat=owner or "(none)",
-        photos=lines,
-    )
-    if starting is not None:
-        handoff = StartingSceneHandoff(
-            **handoff.model_dump(),
-            scene_kind=Scene.Kind(starting.kind).label,
-            scene_line=starting.line,
-            scene_action=scene_action(starting),
+
+    def ask[Out: ProductAnswer](
+        one: pieces.PieceShown | None, output: type[Out]
+    ) -> tuple[Out, dict[str, int]]:
+        """The answer about the product, or about `one` piece of a joined product; and a tiny
+        product's measured heights."""
+        shown = pieces.only(scene_step.scene, [one], photos) if one is not None else photos
+        # Only the chat's own page has colours; a joined photo carries none.
+        its_colour = product_colour if one is None or one.piece.photos is None else colours.NONE
+        lines = page_views.check_lines(
+            job,
+            shown,
+            its_colour,
+            scene=scene,
+            making=making or ("end picture" if starting is None else "starting picture"),
         )
+        handoff = PictureCheckHandoff(
+            product_name=one.name if one is not None else product_card.card_of(job).name,
+            product_colour=its_colour,
+            page_text=joined_pages.piece_words(job.product, one.piece)
+            if one is not None
+            else page.for_model(job.product.page_text) + joined_pages.added_words(job.product),
+            owner_chat=owner or "(none)",
+            photos=lines,
+        )
+        if starting is not None:
+            handoff = StartingSceneHandoff(
+                **handoff.model_dump(),
+                scene_kind=Scene.Kind(starting.kind).label,
+                scene_line=starting.line,
+                scene_action=scene_action(starting),
+            )
+        tiny = (
+            enlarged(job, key, shown, scene, one.piece if one is not None else None)
+            if drawn
+            else Enlarged()
+        )
+
+        def asked(sent: Enlarged) -> Out:
+            return call_model(
+                job=job,
+                purpose="check_scene_picture",
+                instructions=instructions(
+                    starting is not None, passed_start=passed_start is not None
+                )
+                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(shown) else "")
+                + sent.paragraph,
+                handoff=handoff,
+                output=output,
+                pay_once=True,
+                images=[
+                    Image(
+                        label="The starting picture to check:"
+                        if starting is not None
+                        else "The end picture to check:",
+                        key=key,
+                    ),
+                    *(
+                        [
+                            Image(
+                                label="The passed starting picture it was edited from:",
+                                key=passed_start,
+                            )
+                        ]
+                        if passed_start is not None
+                        else []
+                    ),
+                    *(
+                        Image(label=line, key=photo.file)
+                        for line, photo in zip(lines, shown, strict=True)
+                    ),
+                    *sent.images,
+                ],
+            )
+
+        try:
+            return asked(tiny), tiny.measured
+        except BlockedBySafetyFilter:
+            if not tiny.images:
+                raise
+            # The enlarged cut can be refused where the whole picture is not: check as
+            # for any product, keeping the measurement.
+            notices.post_notice(
+                job,
+                notices.ENLARGED_CHECK_SKIPPED,
+                f"Scene {scene}'s picture was checked without the enlarged product: the "
+                "safety filter refused the check with it.",
+                Message.Level.PROBLEM,
+                scene=scene,
+            )
+            return asked(Enlarged(tiny.measured)), tiny.measured
+
     output = PictureCheckAnswers if starting is None else StartingPictureAnswers
-    tiny = enlarged(job, key, photos, scene) if drawn else Enlarged()
-
-    def asked(sent: Enlarged) -> PictureCheckAnswers:
-        return call_model(
-            job=job,
-            purpose="check_scene_picture",
-            instructions=instructions(starting is not None, passed_start=passed_start is not None)
-            + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else "")
-            + sent.paragraph,
-            handoff=handoff,
-            output=output,
-            pay_once=True,
-            images=[
-                Image(
-                    label="The starting picture to check:"
-                    if starting is not None
-                    else "The end picture to check:",
-                    key=key,
-                ),
-                *(
-                    [
-                        Image(
-                            label="The passed starting picture it was edited from:",
-                            key=passed_start,
-                        )
-                    ]
-                    if passed_start is not None
-                    else []
-                ),
-                *(
-                    Image(label=line, key=photo.file)
-                    for line, photo in zip(lines, photos, strict=True)
-                ),
-                *sent.images,
-            ],
-        )
-
+    # Found before the check's line shows: a picture no piece is found in is asked about whole.
+    shown_pieces = pieces.in_picture(scene_step.scene, key, photos, redrawn_from=redrawn_from)
     try:
         with step_lines.showing(job, step_lines.CHECKING_PICTURE, scene_step=scene_step):
-            try:
-                answer = asked(tiny)
-            except BlockedBySafetyFilter:
-                if not tiny.images:
-                    raise
-                # The enlarged cut can be refused where the whole picture is not: check as
-                # for any product, keeping the measurement.
-                notices.post_notice(
-                    job,
-                    notices.ENLARGED_CHECK_SKIPPED,
-                    f"Scene {scene}'s picture was checked without the enlarged product: the "
-                    "safety filter refused the check with it.",
-                    Message.Level.PROBLEM,
-                    scene=scene,
-                )
-                answer = asked(Enlarged(tiny.measured))
-    except (
-        BlockedBySafetyFilter,
-        UnusableReply,
-        UnreadableImage,
-        AnswerTookTooLong,
-        OutsideServiceDown,
-    ) as error:
+            if shown_pieces:
+                return _by_piece(shown_pieces, output, ask)
+            answer, measured = ask(None, output)
+    except UNCHECKED as error:
         logger.warning("Starting picture unchecked: %s", error)
         if isinstance(error, BlockedBySafetyFilter):
             notices.post_refused_by_the_filter(
@@ -391,5 +441,73 @@ def check(
     return {
         "status": "passed" if verdict(answer) else "failed",
         "answers": answer.model_dump(),
-        **tiny.measured,
+        **measured,
+    }
+
+
+# What leaves a check without an answer.
+UNCHECKED = (
+    BlockedBySafetyFilter,
+    UnusableReply,
+    UnreadableImage,
+    AnswerTookTooLong,
+    OutsideServiceDown,
+)
+
+
+def _by_piece(
+    shown: list[pieces.PieceShown],
+    output: type[PictureCheckAnswers],
+    ask: Callable[[pieces.PieceShown, type[ProductAnswer]], tuple[ProductAnswer, dict[str, int]]],
+) -> dict[str, object]:
+    """The ruling on a joined product's picture: failed on the product when any piece is, its
+    words naming each failed piece first, with each piece's own answer kept. A piece that
+    could not be checked leaves the picture unchecked, unless another answer fails it."""
+
+    def answered(at: int) -> tuple[ProductAnswer, dict[str, int]] | Exception:
+        try:
+            return ask(shown[at], output if at == 0 else ProductAnswer)
+        except UNCHECKED as error:
+            return error
+
+    with page_photo_answers(answered, range(len(shown))) as answers:
+        got = list(answers)
+    asked = [
+        (one, answer[0])
+        for one, answer in zip(shown, got, strict=True)
+        if not isinstance(answer, Exception)
+    ]
+    failed = [(one, answer) for one, answer in asked if not answer.product_same.passes]
+    first = None if isinstance(got[0], Exception) else got[0]
+    full = first[0] if first is not None else None
+    passes = not failed and isinstance(full, PictureCheckAnswers) and verdict(full)
+    for error in got:
+        if isinstance(error, Exception) and (passes or full is None and not failed):
+            raise error
+    unanswered = [
+        f"The {one.name} could not be checked."
+        for one, answer in zip(shown, got, strict=True)
+        if isinstance(answer, Exception)
+    ]
+    said = [*failed, *(each for each in asked if each not in failed)]
+    product_same = Answer(
+        passes=not failed,
+        says=" ".join(
+            [*(f"The {one.name}: {answer.product_same.says}" for one, answer in said), *unanswered]
+        ),
+    )
+    return {
+        "status": "passed" if passes else "failed",
+        "answers": {
+            **(full.model_dump() if full is not None else {}),
+            "product_same": product_same.model_dump(),
+        },
+        # Every piece shown, so its clip is judged on each; None for one without an answer.
+        PIECES: [
+            {"name": one.name, "passes": None, "says": ""}
+            if isinstance(answer, Exception)
+            else {"name": one.name, **answer[0].product_same.model_dump()}
+            for one, answer in zip(shown, got, strict=True)
+        ],
+        **(first[1] if first is not None else {}),
     }

@@ -13,7 +13,7 @@ import re
 import tempfile
 import threading
 from collections import deque
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from copy import copy
 from dataclasses import asdict, dataclass, field
@@ -70,11 +70,13 @@ from jobs.notices import warnings_for_ad
 
 from . import (
     ad_words,
+    as_the_product,
     assembly,
     auto_fix,
     clip_judge,
     cut_out,
     firecrawl,
+    joined_pages,
     key_moment,
     library,
     library_items,
@@ -2007,6 +2009,9 @@ def _draw_worn_cast(job: Job, member: CastMember, who: str, direction: str) -> s
         by_number[number].file for number in job.product_photos if number in by_number
     ]
     pictures.extend(product_photos)
+    if pieces := as_the_product.piece_photos(job, job.product_photos):
+        pictures, told = _worn_pieces(job, pieces, pictures, by_number.values())
+        prompt += told
     if pictures:
         prompt += " Match the exact product design, colour and lettering in its references."
     if direction:
@@ -2016,6 +2021,27 @@ def _draw_worn_cast(job: Job, member: CastMember, who: str, direction: str) -> s
             job=job, purpose="draw_person", prompt=prompt, pictures=list(dict.fromkeys(pictures))
         )
     return draw_picture(job=job, purpose="draw_person", prompt=prompt)
+
+
+def _worn_pieces(
+    job: Job,
+    pieces: list[as_the_product.PiecePhoto],
+    pictures: list[str],
+    items: Iterable[library.LibraryEntry],
+) -> tuple[list[str], str]:
+    """For a joined product: `pictures` with a real photo of each piece none of them shows
+    added, and what the prompt says of them, each picture named by the piece it shows."""
+    number_of = {item.file: item.number for item in items}
+    every = joined_pages.pieces_of(job.product)
+    pictures = list(dict.fromkeys(pictures))
+    shown = [joined_pages.piece_with(every, number_of.get(file)) for file in pictures]
+    for each in pieces:
+        if each.piece not in shown:
+            pictures.append(each.item.file)
+            shown.append(each.piece)
+    images = " ".join(f"Image {n} shows the {piece.name}." for n, piece in enumerate(shown, 1))
+    names = joined_pages.names_of([each.piece for each in pieces])
+    return pictures, f" The product is {names}, all worn together by this person. {images}"
 
 
 def keep_cast_portrait(job: Job, name: str, file: str) -> ProducedItem:

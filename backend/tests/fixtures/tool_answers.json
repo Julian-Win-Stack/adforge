@@ -24,7 +24,7 @@
   },
   "cant": {
     "kind": "cant",
-    "text": "Refused: this ad is for the product at https://shop.example/products/mug, whose page has already been read, and https://shop.example/products/teapot is another product's page. One ad is for one product: tell the shop owner \"start a new ad for that\" in plain words, with the chat's \"New session\" button, and go on with this ad. Nothing was done.",
+    "text": "Refused: this ad is for the product at https://shop.example/products/mug, whose page has already been read, and https://shop.example/products/teapot is another product's page, and this chat's page can't be replaced. If the shop owner wants that product shown together with this one in the same ad, join it with join_product_page. If they want an ad for it alone, tell them to start a new ad for that with the chat's \"New session\" button, and go on with this ad. Nothing was done.",
     "pictures": []
   },
   "fold_line": "make_clip, scene 3: started the clip; $0.00"

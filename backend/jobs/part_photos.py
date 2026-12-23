@@ -10,7 +10,7 @@ from gateway.gateway import call_model
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
-from . import as_the_product, cut_and_send, notices, real_pictures
+from . import as_the_product, cut_and_send, joined_pages, notices, real_pictures
 from .job_locks import LIBRARY_LOCK, PART_PHOTO_PICK_LOCK, one_at_a_time
 from .library import CustomerPhoto, LibraryEntry, OwnerPhoto, PictureLabel, add_to_library, entry
 from .library_items import in_the_library
@@ -74,8 +74,10 @@ def pick_or_raise(
     *,
     retry_call: int | None = None,
     saved: LibraryEntry | None = None,
+    piece: joined_pages.Piece | None = None,
 ) -> LibraryEntry | None:
-    """Return the exact selected file, with None reserved for a confirmed no-match."""
+    """Return the exact selected file, with None reserved for a confirmed no-match. The part
+    is on `piece` of a joined product: only photos of it are offered."""
     from agents.pause import StoppedByPause
 
     try:
@@ -86,11 +88,12 @@ def pick_or_raise(
         selected = _ask(
             job,
             picture,
-            part.strip(),
+            f"the {piece.name}: {part.strip()}" if piece is not None else part.strip(),
             message_id,
             attached,
             retry_call,
             saved=None if attached else saved,
+            piece=piece,
         )
     except StoppedByPause:
         raise
@@ -137,6 +140,7 @@ def _ask(
     retry_call: int | None,
     *,
     saved: LibraryEntry | None,
+    piece: joined_pages.Piece | None,
 ) -> LibraryEntry | None:
     key = f"{job.pk}:{picture}:{message_id}:{part}"
     with one_at_a_time(PART_PHOTO_PICK_LOCK, key):
@@ -150,17 +154,22 @@ def _ask(
             saved_number=saved.number if saved else None,
         )
         if saved is not None:
-            picked = _try_group(job, handoff.model_copy(update={"group": "saved"}), [saved])
+            picked = _try_group(job, handoff.model_copy(update={"group": "saved"}), [saved], piece)
             if picked is not None:
                 return picked
-        if (picked := _try_group(job, handoff, attached)) is not None or attached:
+        if (picked := _try_group(job, handoff, attached, piece)) is not None or attached:
             return picked
         if settings.CUSTOMER_PHOTOS:
-            return _try_group(job, handoff.model_copy(update={"group": "customer"}), [])
+            return _try_group(job, handoff.model_copy(update={"group": "customer"}), [], piece)
         return None
 
 
-def _try_group(job: Job, handoff: _Selection, offered: list[LibraryEntry]) -> LibraryEntry | None:
+def _try_group(
+    job: Job,
+    handoff: _Selection,
+    offered: list[LibraryEntry],
+    piece: joined_pages.Piece | None,
+) -> LibraryEntry | None:
     calls = job.model_calls.filter(
         purpose=PURPOSE,
         handoff__picture=handoff.picture,
@@ -193,10 +202,12 @@ def _try_group(job: Job, handoff: _Selection, offered: list[LibraryEntry]) -> Li
             if handoff.group == "customer"
             else real_pictures.real_pictures
         )
+        pieces = joined_pages.pieces_of(job.product)
         offered = [
             photo.model_copy(update={"file": as_the_product.sent_as(job, photo).file})
             for photo in _colour_matches(job, group(job))
             if photo.number != handoff.saved_number
+            and (piece is None or joined_pages.piece_with(pieces, photo.number) == piece)
         ]
     photos = {photo.number: photo for photo in offered}
     if not photos:

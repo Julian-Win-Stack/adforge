@@ -37,7 +37,7 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo, product_redraw, small_in_frame, zoom_after_draw
+from . import lifecycle, page_views, pieces, product_logo, product_redraw, small_in_frame
 from .photos import REPLACEMENT_PHOTO, SelectedPhoto, edit_photos, evidence_photos, one_photo
 from .picture_check import check, told
 
@@ -165,6 +165,10 @@ def draw_starting_picture(
     shot = one_photo(editing) if editing is not None else None
     originals = {item.number: item for item in library_items.originals(scene.job)}
     photos = [replacement] if replacement is not None else []
+    if replacement is not None:
+        # The replacement shows one piece of a joined product; the others still go.
+        photos += pieces.missing(scene, photos, 2)
+    replaced_with = photos.copy()
     pick_limit = page_views.MOST_PICTURES
     used = int(editing is not None) + len(photos) + len(picks) + len(earlier)
     if used > pick_limit:
@@ -276,9 +280,9 @@ def draw_starting_picture(
     product_photos = [*photos, *views]
     photos = product_photos.copy()
     if replacement is not None:
-        evidence = [replacement]
+        evidence = replaced_with
     elif shot is not None:
-        evidence = [shot.source]
+        evidence = shot.checked_with
     else:
         evidence = photos.copy() if editing is None else [*evidence, *views]
     for picture, take in earlier:
@@ -407,6 +411,8 @@ def draw_starting_picture(
             )
         raise Refused(refusal) from None
 
+    drawing = str(key)
+
     def checked(picture: str) -> dict[str, Any]:
         return check(
             scene.job,
@@ -417,6 +423,7 @@ def draw_starting_picture(
             starting=scene,
             making="edited picture" if editing else "starting picture",
             drawn=True,
+            redrawn_from=drawing,
         )
 
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
@@ -444,18 +451,21 @@ def draw_starting_picture(
         kept_form = {**kept_form, **real_product_again.carried(editing, pasted.record)}
         told = real_product_again.told(editing, pasted.record)
     else:
-        if shot is not None and pasted is None:
-            zoomed = zoom_after_draw.redraw(scene.job, key, shot.source.file, scene=scene.number)
+        source = shot.source if shot is not None else None
+        zoomed = (
+            pieces.redraw_small(scene, key, evidence, source=source) if pasted is None else None
+        )
+        if zoomed is not None:
             key = zoomed.file
             kept_form["small_zoom"] = zoomed.record
-        redrawn = product_redraw.on_product_flag(
-            scene.job,
+        redrawn = pieces.redraw_flagged(
+            scene,
             key,
             checked(key),
+            evidence,
             recheck=checked,
             colour=colour or "",
-            scene=scene.number,
-            source=shot.source if shot else None,
+            source=source,
         )
         told = (real_product_again.EDIT_COPY.format(why=pasted),) if pasted else ()
         told += (redrawn.line,) if redrawn.line else ()

@@ -1,7 +1,9 @@
 """The hard list (spec #247 point 13): the only refusals of the shop owner's or the producer's
 wish that live in code. Each is a tool answer, a can't with the reason, never a stop:
 
-- a new product mid-ad: the read-page tool refuses a second product's page in a session;
+- a new product mid-ad: the read-page tool refuses to replace a session's product page with
+  another product's. It says that page can be joined (agents.join_product_page) when the owner
+  wants the two shown together;
 - a page's how-to photo sent to the picture model (round 13 hair retest: its posed hands
   were copied); the agent still follows its steps in words;
 - the video API's limits: code cuts what a clip is sent to them (jobs.cut_and_send), and the
@@ -10,14 +12,13 @@ wish that live in code. Each is a tool answer, a can't with the reason, never a 
 Nothing else is a code refusal of a wish. A new guard is added only after a graded failure,
 as a tool answer with a reason, and lives here only if it refuses a wish."""
 
-from urllib.parse import parse_qsl, urlencode, urlsplit
-
 from adforge.retry import OutsideServiceDown
 from jobs import owner_parts, page, scene_references, work
 from jobs.library import library_of
 from jobs.models import Job, Scene
 
 from .loop import Refused
+from .models import JOIN_PRODUCT_PAGE
 
 # What the producer is told to tell the shop owner of another product's page, and the
 # chat's button that starts a new ad (frontend App, "New session").
@@ -58,10 +59,10 @@ def refuse_how_to_photo(job: Job, numbers: list[int]) -> None:
 
 def refuse_another_product(job: Job, link: str) -> None:
     """Refuse `link` when the job has a product page already and `link` is another
-    product's: one ad never mixes two products. Asked before anything is read, so the job's
-    page is never replaced by another product's. A link is this ad's product when it is,
-    or its page says it is (where it answers from, or the address it names as its own), the
-    link first given, where that page answered from, or the address it named as its own."""
+    product's: one ad never mixes two products by replacing its page. Asked before anything
+    is read. A link is this ad's product when it is, or its page says it is (where it answers
+    from, or the address it names as its own), the link first given, where that page answered
+    from, or the address it named as its own."""
     known = [job.product.product_url, job.product.page_final_url, job.product.page_canonical_url]
     if _among(link, known):
         return
@@ -78,33 +79,12 @@ def refuse_another_product(job: Job, link: str) -> None:
         return
     raise Refused(
         f"this ad is for the product at {job.product.product_url}, whose page has already "
-        "been read, "
-        f"and {link} is another product's page. One ad is for one product: tell the shop "
-        f'owner "{ANOTHER_PRODUCT}" in plain words, with the chat\'s "{NEW_AD_BUTTON}" '
-        "button, and go on with this ad."
+        f"been read, and {link} is another product's page, and this chat's page can't be "
+        "replaced. If the shop owner wants that product shown together with this one in the "
+        f"same ad, join it with {JOIN_PRODUCT_PAGE}. If they want an ad for it alone, tell them "
+        f'to {ANOTHER_PRODUCT} with the chat\'s "{NEW_AD_BUTTON}" button, and go on with this ad.'
     )
 
 
 def _among(link: str, known: list[str]) -> bool:
-    return any(same_product(link, each) for each in known if each)
-
-
-def same_product(link: str, other: str) -> bool:
-    """Whether two links are to the same product's page: the same address, whatever its
-    scheme, a leading "www.", a trailing slash, a place on the page (#...) or the
-    parameters that only track where a visitor came from. Any other difference, a parameter
-    that picks the product among them, is another product."""
-    return _product_address(link) == _product_address(other)
-
-
-def _product_address(link: str) -> tuple[str, str, str]:
-    parts = urlsplit(link.strip())
-    host = page.site_of(parts)
-    if parts.port is not None:
-        host = f"{host}:{parts.port}"
-    query = sorted(
-        (key, value)
-        for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if not page.is_tracking(key)
-    )
-    return host, parts.path.rstrip("/") or "/", urlencode(query)
+    return any(page.same_product(link, each) for each in known if each)
