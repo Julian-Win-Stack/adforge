@@ -5,13 +5,15 @@
 #
 # Restarting the worker marks every running step dead (agents/tasks.py,
 # carry_on_after_the_worker_starts), so the order is: build the new images while the old
-# ones keep running, wait until no ad is being made, save the database, then restart. The
-# gap between the last check and the restart is only the save, never a build.
-#   DEPLOY_WAIT_MINUTES  how long to wait for running ads before giving up (default 60; it
+# ones keep running, wait until no ad is being made and nobody has touched the app for 5
+# minutes (backend/activity/touches.py), save the database (minutes, on the live machine),
+# check both again, then restart. Someone back during the save means waiting and saving again.
+#   DEPLOY_WAIT_MINUTES  how long to wait for ads and people before giving up (default 60; it
 #                        then exits 75 and restarts nothing)
-#   FORCE=1              restart without waiting, killing whatever is running
-# Exits 75 ("try again later", for deploy/follow.sh) when ads were still running at the end of
-# the wait or another deploy is running, and 76 when the backend couldn't say what runs.
+#   FORCE=1              restart without waiting, killing whatever is running, whoever is there
+# Exits 75 ("try again later", for deploy/follow.sh) when the app was still in use at the end of
+# the wait or another deploy is running, and 76 when the backend couldn't say what runs
+# or who is there.
 # Each deploy saves the database to ~/deploy-backups/before-deploy-<UTC time>.sql.gz and
 # keeps the last 5 (the deploying user can't write /srv; nightly saves are in backup.sh).
 # Once the new app runs, it removes the old app copies and trims Docker's build files to
@@ -22,6 +24,8 @@ compose=(docker compose -f deploy/compose.yml)
 check_every=30
 wait_minutes=${DEPLOY_WAIT_MINUTES:-60}
 backups="$HOME/deploy-backups"
+waited=0 # seconds, over the whole deploy
+file=""  # this deploy's save of the database
 
 busy() {
   # Producers and steps seen in the last five minutes. A dead one stays marked running
@@ -30,42 +34,54 @@ busy() {
   "${compose[@]}" exec -T backend python manage.py shell --no-imports -c "
 from datetime import timedelta
 from django.utils import timezone
+from activity import touches
 from chat.models import Session
 from jobs.models import SceneStep
 alive = timezone.now() - timedelta(minutes=5)
 producers = Session.objects.filter(producer_running=True, producer_seen_at__gt=alive).count()
 steps = SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=alive).count()
-print(producers + steps, f'{producers} producers and {steps} steps are working')
+people, who = touches.lately()
+print(producers + steps + people, f'{producers} producers and {steps} steps are working; {who}')
 " | tail -n 1
 }
 
+# Says what runs and who is there; true when nothing and nobody. Sets said and asked.
+idle() {
+  local count
+  read -r count said < <(busy) || true
+  asked=1
+  if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
+    count=1 said="couldn't ask the backend what is running" asked=0
+  fi
+  echo "$said"
+  [[ "$count" == 0 ]]
+}
+
+# One more check_every of waiting, or gives up once the wait is over.
+wait_more() {
+  if ((waited >= wait_minutes * 60)); then
+    # A save made for a restart that never came is no use, and would push out a real one.
+    [[ -z "$file" ]] || rm -f "$file"
+    if [[ $asked == 0 ]]; then
+      # Not "busy": waiting on a broken backend would hold back the fix for it.
+      echo "Still couldn't ask the backend what is running after ${wait_minutes} minutes; nothing was restarted. FORCE=1 deploys anyway." >&2
+      exit 76
+    fi
+    echo "Still in use after ${wait_minutes} minutes: ${said}; nothing was restarted. Try again later, or FORCE=1 to restart anyway." >&2
+    exit 75
+  fi
+  sleep "$check_every"
+  waited=$((waited + check_every))
+}
+
 wait_until_idle() {
-  local waited=0 count said asked
-  while true; do
-    read -r count said < <(busy) || true
-    asked=1
-    if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
-      count=1 said="couldn't ask the backend what is running" asked=0
-    fi
-    echo "$said"
-    [[ "$count" == 0 ]] && return 0
-    if ((waited >= wait_minutes * 60)); then
-      if [[ $asked == 0 ]]; then
-        # Not "busy": waiting on a broken backend would hold back the fix for it.
-        echo "Still couldn't ask the backend what is running after ${wait_minutes} minutes; nothing was restarted. FORCE=1 deploys anyway." >&2
-        exit 76
-      fi
-      echo "Still busy after ${wait_minutes} minutes; nothing was restarted. Try again later, or FORCE=1 to kill them." >&2
-      exit 75
-    fi
-    sleep "$check_every"
-    waited=$((waited + check_every))
-  done
+  until idle; do wait_more; done
 }
 
 save_database() {
   mkdir -p "$backups"
-  local file
+  # A second save in one deploy takes the place of its first, so older deploys' saves stay.
+  [[ -z "$file" ]] || rm -f "$file"
   file="$backups/before-deploy-$(date -u +%Y%m%d-%H%M%S).sql.gz"
   if ! "${compose[@]}" exec -T db pg_dump -U adforge adforge | gzip > "$file"; then
     rm -f "$file"
@@ -73,8 +89,6 @@ save_database() {
     exit 1
   fi
   echo "Saved the database to $file"
-  # shellcheck disable=SC2012 # our own file names, no odd characters
-  ls -1t "$backups"/before-deploy-*.sql.gz | tail -n +6 | xargs -r rm --
 }
 
 check_migrations() {
@@ -89,7 +103,11 @@ check_migrations() {
 clean_up() {
   # After the restart, so a failure here never fails a deploy that already went live: the
   # next deploy tries again. Each build leaves the previous app copy nameless ("dangling");
-  # images a container still uses are never removed.
+  # images a container still uses are never removed. The same goes for the old saves.
+  # shellcheck disable=SC2012 # our own file names, no odd characters
+  if [[ -n "$file" ]] && ! ls -1t "$backups"/before-deploy-*.sql.gz | tail -n +6 | xargs -r rm --; then
+    echo "Couldn't remove old database saves; the deploy itself went fine." >&2
+  fi
   if ! docker image prune -f; then
     echo "Couldn't remove old app copies; the deploy itself went fine." >&2
   fi
@@ -137,12 +155,16 @@ check_migrations
 
 # A failed ps stops here (set -e), rather than skipping the wait and the save.
 running=$("${compose[@]}" ps --status running --services)
-if grep -qx backend <<< "$running" && [[ "${FORCE:-0}" != 1 ]]; then
-  wait_until_idle
-fi
-if grep -qx db <<< "$running"; then
+waits=0
+if grep -qx backend <<< "$running" && [[ "${FORCE:-0}" != 1 ]]; then waits=1; fi
+while true; do
+  [[ $waits == 0 ]] || wait_until_idle
+  if ! grep -qx db <<< "$running"; then break; fi
   save_database
-fi
+  # A shop picked its ad during a two-minute save once, and the restart cut it off.
+  if [[ $waits == 0 ]] || idle; then break; fi
+  wait_more
+done
 
 "${compose[@]}" up -d --remove-orphans
 "${compose[@]}" ps

@@ -228,6 +228,8 @@ test("while a message with a video sends, the video shows its percent and MB", a
   expect((request.body?.get("videos") as File).name).toBe("Screen Recording.mov");
 
   request.progress(143_000_000, 340_000_000);
+  // A long upload holds a deploy back, with no hand on the page.
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toContain("/api/touch/");
 
   const uploads = screen.getByRole("list", { name: "Uploads" });
   expect(within(uploads).getByText("Uploading 143 of 340 MB")).toBeDefined();

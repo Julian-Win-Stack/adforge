@@ -174,6 +174,28 @@ class StaffViewer(models.Model):
         return self.viewer
 
 
+class Touch(models.Model):
+    """When a person last clicked, scrolled, tapped or typed in the app, one row each: read
+    only by a deploy, which waits until nobody has for 5 minutes (activity/touches.py). Staff
+    are in it too, so it never counts as activity. Kept a day."""
+
+    class Kind(models.TextChoices):
+        STAFF = "staff", "staff"
+        SHOP = "shop", "a shop"
+        VISITOR = "visitor", "a visitor on a public page"
+
+    who = models.CharField(
+        max_length=80,
+        unique=True,
+        help_text='"user:<id>", or "page:<random id of the page load>" for no account.',
+    )
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    at = models.DateTimeField(db_index=True)
+
+    def __str__(self) -> str:
+        return f"{self.who} {self.at:%Y-%m-%d %H:%M:%S}"
+
+
 class Mailed(models.Model):
     """An email staff got about an account, so it goes once (activity/staff_mail.py). The
     unique constraint stops a second worker or a retry from sending it again. `kind` names

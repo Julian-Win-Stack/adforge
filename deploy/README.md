@@ -21,7 +21,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (read
 | `backend.Dockerfile` | `backend/Dockerfile` plus gunicorn and `cloud_settings.py` |
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
 | `web.Dockerfile`, `Caddyfile` | The built page, the website and Caddy |
-| `deploy.sh` | Builds new code, waits until no ad is being made, saves the database, restarts |
+| `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
 
@@ -178,12 +178,23 @@ The Caddyfile has PostHog's US hosts written in (`us-assets.i.posthog.com`,
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
 - What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
   fetch and check out the branch; build the new images while the old ones keep running; stop
-  if the new code's migrations are missing or clash (`makemigrations --check`); if ads are
-  being made, check every 30 s (printing how many) until none are, for up to
-  `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75 and restarts nothing, or 76 if the
-  backend couldn't say what runs); save the database to
+  if the new code's migrations are missing or clash (`makemigrations --check`); while ads are
+  being made or anyone has used the app in the last 5 minutes, check every 30 s (printing how
+  many) until neither, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75, says what
+  or who it waited for and restarts nothing, or exits 76 if the backend couldn't say); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
-  stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
+  stops the deploy); check both again, and go back to waiting if someone or an ad started
+  during the save; then restart on the built images. `FORCE=1` skips the wait.
+- "Used the app" is a click, tap, scroll, key or mouse move on any page, by anyone: staff, shops
+  and visitors on public pages; not the website at the shops' own domain (`frontend/src/lastTouch.ts`, `backend/activity/touches.py`). A
+  tab open and untouched doesn't count. A tab still on a build from before this rule tells
+  nothing until it reloads.
+- Coming from a commit from before this rule (its first deploy, or after a rollback),
+  `deploy.sh <branch>` runs the old script to its end: it waits for ads but looks at no people,
+  so check by hand that nobody is there. If that deploy gives up (exit 75), the next try runs
+  the new script against the old backend, which can't say who is there, and exits 76: check
+  by hand that no ad is being made and nobody is there, then use `FORCE=1`.
+- `FORCE=1` can't pass a deploy that is already waiting: stop that one first.
 - While the backend restarts (about 13 s), Caddy holds `/api`, `/shared` and the sign-in check
   in front of `/media` for up to 30 s until it answers, instead of failing them with 502.
 - Caddy writes one line per `/media` request (status, bytes, time, protocol, byte range;
@@ -202,8 +213,8 @@ The Caddyfile has PostHog's US hosts written in (`us-assets.i.posthog.com`,
 A machine can follow one branch: every 20 s `deploy/follow.sh` asks GitHub where the branch
 is, and when it has moved, runs `deploy.sh <branch>`. A push is live about a minute later,
 with no one asked. Then it checks the app: the API answers, and 20 s later every service still
-runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads (here up to 30 min;
-if ads still run then, the next check tries again). A commit whose deploy failed is left
+runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads and people using the app (here up to 30 min;
+if it is still in use then, the next check tries again). A commit whose deploy failed is left
 alone until the branch moves again.
 
 Open tabs pick up a deploy by themselves. Each frontend build stamps its own version into the
@@ -233,6 +244,6 @@ A newer `follow.sh` goes in place the same way (`install` again). The copy in
 |---|---|
 | Follow another branch | `echo <branch> > /etc/adforge-follow/branch` (picked up within 20 s) |
 | Pause it | `: > /etc/adforge-follow/branch` |
-| Deploy now, killing running ads | `sudo -u adforge -H adforge-follow now` (`FORCE=1`; also retries a failed commit) |
+| Deploy now, killing running ads, whoever is using the app | `sudo -u adforge -H adforge-follow now` (`FORCE=1`; also retries a failed commit) |
 | See what happened | `/var/log/adforge-follow/follow.log` (one line per deploy), `deploys.log` (deploy.sh's output) |
 | See what runs | `/var/lib/adforge-follow/deployed` |

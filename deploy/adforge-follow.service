@@ -11,5 +11,5 @@ User=adforge
 ExecStart=/usr/local/bin/adforge-follow
 StateDirectory=adforge-follow
 LogsDirectory=adforge-follow
-# deploy.sh builds, then waits up to 30 min for running ads.
+# deploy.sh builds, then waits up to 30 min for running ads and people using the app.
 TimeoutStartSec=2h
