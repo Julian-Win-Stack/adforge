@@ -3,7 +3,11 @@ tap, so the app owner can write to the shop while it is looking. One per answer,
 another only when the viewer changes the answer or sends text: each answer keeps what staff were
 told (`SharedAnswer.mailed_answer`, `mailed_text`)."""
 
+from __future__ import annotations
+
+from collections.abc import Iterable
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import transaction
@@ -17,6 +21,9 @@ from jobs.models import Job
 
 from . import stuck_alerts, timeline
 from .models import Row, SharedAnswer
+
+if TYPE_CHECKING:
+    from outreach.models import OutreachThread
 
 # The watch page reports its plays up to 5 s late (frontend/src/pageSeen.ts:FLUSH_MS); the
 # email waits for the one that just ended.
@@ -80,18 +87,23 @@ def _write(answer: SharedAnswer, before: str, told_text: str) -> tuple[str, list
         lines.append(f"Before, they answered: {SharedAnswer.Answer(before).label}")
     if answer.text and answer.text != told_text:
         lines.append(f"“{answer.text}”")
-    lines.append(_watched(answer))
+    rows = list(Row.objects.filter(shared_video=link, viewer=answer.viewer))
+    video = timeline.video_name(link.attachment.ad, link.attachment.scene).capitalize()
+    downloaded = "yes" if has_downloaded(rows) else "no"
+    lines.append(f"{video}: {watched(rows)}. Downloaded: {downloaded}.")
     thread = chats.thread_of_link(link)
     if thread and thread.open_url:
         lines.append(f"Open thread: {thread.open_url}")
     lines.append(f"Open the chat: {base}/chats/{session.pk}")
     lines.append(f"Activity: {base}/activity")
-    name = stuck_alerts.cut(str(thread), _NAME_LIMIT) if thread else _name(link)
-    return f"{name} answered: {SharedAnswer.Answer(answer.answer).label}", lines
+    return f"{shop_name(link, thread)} answered: {SharedAnswer.Answer(answer.answer).label}", lines
 
 
-def _name(link: SharedVideo) -> str:
-    """The product's shop, else the product, else the session's, on one short line."""
+def shop_name(link: SharedVideo, thread: OutreachThread | None) -> str:
+    """The shop of the link's email thread, else the product's shop, else the product, else the
+    session's, on one short line."""
+    if thread:
+        return stuck_alerts.cut(str(thread), _NAME_LIMIT)
     session = link.attachment.message.session
     ads = Job.with_dropped.filter(session=session, number=link.attachment.ad or 1)
     product = next((job.product for job in ads.select_related("product")), None)
@@ -99,21 +111,17 @@ def _name(link: SharedVideo) -> str:
     return stuck_alerts.cut(name, _NAME_LIMIT)
 
 
-def _watched(answer: SharedAnswer) -> str:
-    """ "Ad 2: watched 2 times, to the end. Downloaded: no." for the one who answered."""
-    link = answer.shared_video
-    rows = Row.objects.filter(shared_video=link, viewer=answer.viewer)
-    plays = [row.details for row in rows.filter(kind=Row.Kind.SHARED_PLAY)]
+def watched(rows: Iterable[Row]) -> str:
+    """ "watched 2 times, to the end", from what one viewer did on a link."""
+    plays = [row.details for row in rows if row.kind == Row.Kind.SHARED_PLAY]
     if not plays:
-        watched = "no play recorded"
-    else:
-        times = "1 time" if len(plays) == 1 else f"{len(plays)} times"
-        if any(said.get("ended") for said in plays):
-            how_far = "to the end"
-        else:
-            furthest = max(plays, key=lambda said: said.get("furthest") or 0.0)
-            how_far = f"to {timeline.played_to(furthest)}"
-        watched = f"watched {times}, {how_far}"
-    downloaded = rows.filter(kind=Row.Kind.SHARED_DOWNLOAD).exists()
-    video = timeline.video_name(link.attachment.ad, link.attachment.scene).capitalize()
-    return f"{video}: {watched}. Downloaded: {'yes' if downloaded else 'no'}."
+        return "no play recorded"
+    times = "1 time" if len(plays) == 1 else f"{len(plays)} times"
+    if any(said.get("ended") for said in plays):
+        return f"watched {times}, to the end"
+    furthest = max(plays, key=lambda said: said.get("furthest") or 0.0)
+    return f"watched {times}, to {timeline.played_to(furthest)}"
+
+
+def has_downloaded(rows: Iterable[Row]) -> bool:
+    return any(row.kind == Row.Kind.SHARED_DOWNLOAD for row in rows)

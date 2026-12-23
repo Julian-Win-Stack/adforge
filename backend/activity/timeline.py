@@ -248,20 +248,9 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
     """The shops with a link and no account yet, as `Person.as_json` gives a person: they have
     no account id, and were last seen when the link was first opened. And the shops that were
     never sent a link and answered a follow-up with a letter: they have no steps."""
-    rows = []
     # A link only a draft on To send holds has not reached the shop.
     held = Q(sent_at=None, opened_at=None)
-    links = list(_shop_links().filter(account=None).exclude(held))
-    replies = _replies(links)
-    letters = _letters([link.thread for link in links])
-    for link in links:
-        facts = _Facts()
-        _saw_link(facts, link)
-        steps = _steps(facts.first, began, SHOP_LINK_STEPS)
-        shop = _shop_json(link, link.thread, replies.get(link.pk), letters.get(link.thread_id))
-        rows.append(
-            _no_account(link.email, link.opened_at, steps, shop) | {"link": link.pk, "thread": None}
-        )
+    rows = _links_not_started(_shop_links().filter(account=None).exclude(held), began)
     lettered = list(
         OutreachThread.objects.filter(
             Exists(OutreachMessage.objects.filter(thread=OuterRef("pk")).exclude(letter="")),
@@ -278,6 +267,45 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
             | {"link": None, "thread": thread.pk}
         )
     return rows
+
+
+def _links_not_started(found: Iterable[ShopLink], began: datetime) -> list[dict[str, Any]]:
+    """The rows of these links, which made no account yet."""
+    rows = []
+    links = list(found)
+    replies = _replies(links)
+    letters = _letters([link.thread for link in links])
+    for link in links:
+        facts = _Facts()
+        _saw_link(facts, link)
+        steps = _steps(facts.first, began, SHOP_LINK_STEPS)
+        shop = _shop_json(link, link.thread, replies.get(link.pk), letters.get(link.thread_id))
+        rows.append(
+            _no_account(link.email, link.opened_at, steps, shop) | {"link": link.pk, "thread": None}
+        )
+    return rows
+
+
+def of_thread(thread: OutreachThread) -> dict[str, Any] | None:
+    """The shop Julian wrote to in this thread, as People lists it: its account, else its own
+    link. None when it has neither, or a link that has not reached it. An address another shop
+    typed on its own link proves nothing, so that link and its account are never taken."""
+    links = list(_shop_links().filter(thread=thread))
+    accounts = User.objects.none()
+    if email := thread.shop_email:
+        same = Q(email__iexact=email, email_typed=False) | Q(thread__shop_email__iexact=email)
+        links += _shop_links().filter(same).exclude(thread=thread).order_by("pk")
+        accounts = (
+            shops()
+            .filter(Q(username__iexact=email) | Q(email__iexact=email))
+            .exclude(shop_link__email_typed=True)
+        )
+    account = next((link.account for link in links if link.account), None)
+    account = account or accounts.order_by("pk").first()
+    if account is not None:
+        return people([account])[0].as_json()
+    reached = [link for link in links if link.sent_at or link.opened_at]
+    return next(iter(_links_not_started(reached[:1], recorded_from())), None)
 
 
 def _no_account(

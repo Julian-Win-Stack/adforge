@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { ApiError } from "./api";
-import { fullTime } from "./Activity";
+import { fullTime } from "./activityParts";
 import { CloseIcon, PlayIcon } from "./icons";
 import { usePreloadWhenNear } from "./nearScreen";
 import {

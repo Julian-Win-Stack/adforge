@@ -241,19 +241,48 @@ def thread_of_link(link: SharedVideo) -> OutreachThread | None:
     """The one shop this shared video is for: the thread it was emailed in, else its chat's.
     None when those name different shops: Julian showed one shop's video to another, and its
     page must not lead to an account that isn't the viewer's."""
-    emailed = list(
-        OutreachThread.objects.filter(
-            pk__in=OutreachMessage.objects.filter(
-                sender=OutreachMessage.Sender.JULIAN, text__contains=f"/watch/{link.token}"
-            ).values("thread")
-        ).order_by("pk")
+    return shops_of_links([link])[link.pk].thread
+
+
+@dataclass(frozen=True)
+class LinkShop:
+    """The thread of `thread_of_link`; with none, `several` says more than one fits the video."""
+
+    thread: OutreachThread | None = None
+    several: bool = False
+
+
+def shops_of_links(links: Iterable[SharedVideo]) -> dict[int, LinkShop]:
+    """Whose video each of many links is, by the link's id. Three queries, when the links come
+    with their session's shop_chat, staff_note and product."""
+    listed = list(links)
+    if not listed:
+        return {}
+    written = f"/watch/{listed[0].token}" if len(listed) == 1 else "/watch/"
+    emailed: dict[str, set[int]] = defaultdict(set)
+    for thread_id, text in OutreachMessage.objects.filter(
+        sender=OutreachMessage.Sender.JULIAN, text__contains=written
+    ).values_list("thread_id", "text"):
+        for token in _WATCH.findall(text):
+            emailed[token].add(thread_id)
+    shops = Shops()
+    of_chat = {link.pk: shops.of(link.attachment.message.session) for link in listed}
+    named = {match.thread for match in of_chat.values() if match.thread is not None}
+    threads = (
+        OutreachThread.objects.select_related("mailbox")
+        .filter(pk__in=named.union(*(emailed[link.token] for link in listed)))
+        .in_bulk()
     )
-    found = Shops().of(link.attachment.message.session).thread
-    of_chat = OutreachThread.objects.filter(pk=found).first() if found else None
-    threads = [*emailed, *([of_chat] if of_chat else [])]
-    if len({thread.shop_email.lower() for thread in threads}) != 1:
-        return None
-    return emailed[-1] if emailed else of_chat
+    found = {}
+    for link in listed:
+        match = of_chat[link.pk]
+        its = [threads[pk] for pk in (match.thread, *sorted(emailed[link.token])) if pk in threads]
+        if len({thread.shop_email.lower() for thread in its}) == 1:
+            # The last it was emailed in, else its chat's.
+            found[link.pk] = LinkShop(its[-1])
+        else:
+            found[link.pk] = LinkShop(several=bool(its) or len(match.threads) > 1)
+    return found
 
 
 def waiting_threads(shops: Shops) -> list[int]:

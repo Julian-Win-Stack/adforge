@@ -20,6 +20,7 @@ from chat.sharing import working_link
 
 from . import (
     answer_mail,
+    feedback,
     fix_pointer,
     post_question,
     recording,
@@ -150,6 +151,27 @@ class Links(APIView):
 
     def get(self, request: Request) -> Response:
         return Response(timeline.links(settings.PUBLIC_APP_URL or request.build_absolute_uri("/")))
+
+
+class Feedback(APIView):
+    """GET /api/activity/feedback/: every answer to the question under a shared video, newest
+    first, and how many people watched one to the end (activity/feedback.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(feedback.everything())
+
+
+class FeedbackAnswer(APIView):
+    """GET /api/activity/feedback/<id>/: one answer with all there is about who gave it."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request, answer_id: int) -> Response:
+        answer = get_object_or_404(feedback.answers(), pk=answer_id)
+        base_url = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
+        return Response(feedback.one(answer, base_url))
 
 
 class Mine(APIView):
