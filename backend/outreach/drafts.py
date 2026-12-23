@@ -198,8 +198,15 @@ def _new_videos(draft: Draft, chosen: list[chats.Chat], files: list[str]) -> Non
         old = [video["link"] for video in draft.videos]
         same_number = len(files) == len(old) and all(video["link"] for video in videos)
         if same_number and all(link and link in draft.text for link in old):
-            # All at once: a link that moves up a place must not be replaced a second time.
-            new = {before: after["link"] for before, after in zip(old, videos, strict=True)}
+            # A video that stays keeps its place and the words beside it.
+            stays = {
+                video["link"]: links[video["file"]]
+                for video in draft.videos
+                if video["file"] in files
+            }
+            came = [video["link"] for video in videos if video["link"] not in stays.values()]
+            gone = [link for link in old if link not in stays]
+            new = stays | dict(zip(gone, came, strict=True))
             draft.text = re.sub(
                 "|".join(map(re.escape, new)), lambda link: new[link[0]], draft.text
             )

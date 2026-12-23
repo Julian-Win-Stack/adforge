@@ -477,37 +477,46 @@ def test_both_chats_go_in_one_email_and_both_are_already_sent(
     assert (names, len(mail.sent)) == ({"Already sent"}, 1)
 
 
-@pytest.mark.parametrize(
-    ("written", "shown"),
-    [
-        ("Two ads:\n[video link]\n[video link]\n\n[their link]", "Two ads:\n{0}\n{1}\n\n"),
-        ("Two ads: [video link] [Video link]\n[their link]", "Two ads: \n{0}\n{1}\n"),
-        ("1. [video link]\n2. [video link]\n[their link]", "1. {0}\n2. {1}\n"),
-    ],
-)
-def test_each_video_link_is_in_the_email_once(
-    written: str, shown: str, fake_model: FakeModel
-) -> None:
+def test_each_video_link_is_in_the_email_once(fake_model: FakeModel) -> None:
     a_thread()
     a_chat("Ready to send", ads=2)
-    draft = kept_and_written(fake_model, written)
-    links = [video["link"] for video in draft.videos]
-    assert draft.problem == ""
-    assert draft.text.startswith(shown.format(*links).replace(" \n", "\n"))
-    assert [draft.text.count(link) for link in links] == [1, 1]
+    draft = kept_and_written(fake_model, "Two ads:\n[video link]\n[video link]\n\n[their link]")
+    one, two = (video["link"] for video in draft.videos)
+    assert (draft.problem, draft.text.startswith(f"Two ads:\n{one}\n{two}\n\n")) == ("", True)
+    assert draft.text.count("/watch/") == 2
 
 
-def test_an_ad_dropped_and_another_added_leaves_no_link_twice(fake_model: FakeModel) -> None:
+@pytest.mark.parametrize(
+    ("written", "links", "shown"),
+    [
+        ("Ads: [video link] [Video link]", "12", "Ads:\n1\n2"),
+        ("a. [video link]\nb. [video link]", "12", "a. 1\nb. 2"),
+        ("Main: [video link]\nShorter: [video link][video link]", "123", "Main: 1\nShorter: 2\n3"),
+        ("Both: [video link] [video link]\nAgain: [video link]", "12", None),
+    ],
+)
+def test_where_the_video_links_go(written: str, links: str, shown: str | None) -> None:
+    text = draft_writing.one_place(written)
+    problem = draft_writing.wrong_with(text, [draft_writing.VIDEO_LINK], len(links))
+    assert problem == ("" if shown else "The draft has the video link more than once.")
+    if shown:
+        assert draft_writing._with_links(text, list(links), "", "") == shown
+
+
+def test_a_video_that_stays_keeps_its_place_when_another_is_swapped(
+    fake_model: FakeModel,
+) -> None:
     a_thread()
     session = a_chat("Ready to send", ads=2)
-    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    draft = kept_and_written(fake_model, "a. [video link]\nb. [video link]\n[their link]")
+    kitchen = draft.videos[1]["link"]
     Job.objects.filter(session=session, number=1).update(dropped_at=NOW)
     finish(session, 3)
     drafts.keep()
     draft.refresh_from_db()
-    links = [video["link"] for video in draft.videos]
-    assert (files_of(draft)[1][-8:], draft.text.count("/watch/")) == ("3_v1.mp4", 2)
-    assert [draft.text.count(link) for link in links] == [1, 1]
+    assert [file[-8:] for file in files_of(draft)] == ["2_v1.mp4", "3_v1.mp4"]
+    assert draft.videos[0]["link"] == kitchen
+    assert draft.text.startswith(f"a. {draft.videos[1]['link']}\nb. {kitchen}\n")
 
 
 def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
@@ -527,14 +536,21 @@ def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
     assert shown == ["ready", "sent-wrong", "pick", "writing", "held", "reply"]
 
 
-def test_drafts_held_back_for_a_doubled_link_are_written_again() -> None:
-    more = {"kind": "video_ready", "problem": "The draft has the video link more than once."}
-    held = Draft.objects.create(thread=a_thread(), **more)
-    Draft.objects.create(thread=a_thread("two"), edited_at=NOW, **more)
-    Draft.objects.create(thread=a_thread("three"), kind="video_ready", text="Fine")
+def test_drafts_with_a_doubled_link_are_written_again() -> None:
+    held = {"problem": "The draft has the video link more than once."}
+    swapped = {"text": "C C", "videos": [{"file": "b", "link": "B"}, {"file": "c", "link": "C"}]}
+
+    def draft(id: str, **more: Any) -> int:
+        return Draft.objects.create(thread=a_thread(id), kind="video_ready", **more).pk
+
+    again = {draft("held", **held), draft("swapped", **swapped)}
+    draft("edited", **held, edited_at=NOW)
+    draft("swapped and edited", **swapped, edited_at=NOW)
+    draft("may have gone", **swapped, send_began_at=NOW)
+    draft("right", **{**swapped, "text": "B C"})
     migration = importlib.import_module("outreach.migrations.0011_doubled_video_links")
     migration.write_again(apps, None)
-    assert drafts.due().get() == held
+    assert set(Draft.objects.exclude(write_due_since=None).values_list("pk", flat=True)) == again
 
 
 def test_a_waiting_draft_goes_when_a_second_chat_becomes_ready(client: APIClient) -> None:

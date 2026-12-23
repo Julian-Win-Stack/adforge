@@ -166,7 +166,7 @@ def _written(
             ),
             output=ShopEmail,
         ).email.strip()
-        text = _BESIDE_ANOTHER.sub(VIDEO_LINK, text)
+        text = one_place(text)
         problem = wrong_with(text, needed, len(videos))
         if not problem and link is None and THEIR_LINK in text.lower():
             problem = "Your rules put no link in a follow-up, and the draft has one."
@@ -185,7 +185,6 @@ def _written(
 # A forgotten space after a full stop reads the same, and costs one more try.
 _ADDRESS = re.compile(r"\w+://\S*|(?<![\w-])(?:[\w-]+[.。．｡])+[^\W\d_]{2,}(?:[/:?#]\S*)?")
 _BRACKETS = re.compile(r"\[[^\[\]\n]{1,40}\]")
-# The model often writes one mark per video, each on its line: together they are one place.
 _MARK = re.escape(VIDEO_LINK)
 _BESIDE_ANOTHER = re.compile(rf"{_MARK}(?:\s*{_MARK})+", re.IGNORECASE)
 _FILLED_IN = {VIDEO_LINK, THEIR_LINK, "[product]"}
@@ -209,6 +208,16 @@ def wrong_with(text: str, needed: list[str], videos: int = 1) -> str:
     if marks.count(VIDEO_LINK) not in (0, 1, videos):
         return "The draft has the video link more than once."
     return ""
+
+
+def one_place(text: str) -> str:
+    """The model often writes one mark per video, each on its line: when those are all its marks,
+    they are one place for all the links."""
+    joined = _BESIDE_ANOTHER.sub(VIDEO_LINK, text)
+    if len(re.findall(_MARK, joined, re.IGNORECASE)) == 1:
+        return joined
+    # Two links must not run into each other.
+    return re.sub(rf"({_MARK})(?={_MARK})", r"\1\n", text, flags=re.IGNORECASE)
 
 
 def _with_links(text: str, videos: list[str], own_link: str, product: str) -> str:
