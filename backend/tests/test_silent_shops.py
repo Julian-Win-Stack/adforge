@@ -482,7 +482,9 @@ def test_a_letter_with_more_words_is_sorted_too(fake_model: FakeModel) -> None:
     thread, _ = silent()
     wrote(thread, ASKED, at=timezone.now() - DAY)
     reply = said(thread, "B\nCan you make it brighter?")
-    fake_model.answer_unscripted(sorting.PURPOSE, lambda request: {"pile": "other"})
+    fake_model.answer_unscripted(
+        sorting.PURPOSE, lambda request: {"pile": "other", "wants_video": False}
+    )
     sorting.sort(reply)
     drafts.keep()
     assert the_draft("unclear_reply")
@@ -512,7 +514,9 @@ def test_box_3_starts_with_the_answers_julian_wrote() -> None:
 
 
 def sorted_as(fake_model: FakeModel, pile: str) -> None:
-    fake_model.answer_unscripted(sorting.PURPOSE, lambda request: {"pile": pile})
+    fake_model.answer_unscripted(
+        sorting.PURPOSE, lambda request: {"pile": pile, "wants_video": False}
+    )
 
 
 def test_unsubscribe_under_a_letter_is_a_no(fake_model: FakeModel) -> None:
@@ -685,7 +689,7 @@ def test_a_draft_in_one_thread_ends_what_is_owed_in_another() -> None:
     Draft.objects.filter(kind="video_owed").delete()
     thread = OutreachThread.objects.exclude(pk=other.pk).get()
     Draft.objects.filter(pk=ready.pk).update(state="sent")
-    assert not silence.is_owed(thread)
+    assert not silence.is_owed(thread, chats.Shops())
 
 
 def test_an_owed_yes_is_the_one_before_the_automatic_reply() -> None:

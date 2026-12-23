@@ -107,6 +107,7 @@ def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
             _keep_reply(thread, waiting.get(Kind.UNCLEAR_REPLY))
         if Kind.FOLLOW_UP not in held:
             _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP))
+        _keep_no_page(thread, waiting.get(Kind.NO_PAGE), shops)
         _keep_owed(thread, waiting.get(Kind.VIDEO_OWED), shops)
 
 
@@ -333,17 +334,37 @@ def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
 def _keep_owed(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:
     """The reminder that a shop still waits for its video. It leaves once another row of the
     shop is here: its video's email, the question whose ads go in it, or a reply to answer."""
-    owed = silence.is_owed(thread) and not (
-        _waits(thread, Kind.VIDEO_READY, Kind.UNCLEAR_REPLY)
-        or any(
-            sum(one.counts for one in chats.of_thread(of_shop, shops)) > 1
-            for of_shop in silence.same_shop(thread).select_related("mailbox")
-        )
+    owed = silence.is_owed(thread, shops) and not (
+        _waits(thread, Kind.VIDEO_READY, Kind.UNCLEAR_REPLY, Kind.NO_PAGE)
+        or _is_asked_about(thread, shops)
     )
     if draft and not owed:
         draft.delete()
     elif owed and draft is None:
         Draft.objects.create(thread=thread, kind=Kind.VIDEO_OWED)
+
+
+def _keep_no_page(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:
+    """That AdForge found no product to make the shop's ad for (automatic_ads.py makes the row).
+    It leaves once the shop has its video, or a row with it, or made its own ad."""
+    if draft is None:
+        return
+    of_shop = silence.same_shop(thread)
+    if (
+        _waits(thread, Kind.VIDEO_READY)
+        or _is_asked_about(thread, shops)
+        or silence.video_was_emailed(of_shop)
+        or silence.made_its_own(of_shop)
+    ):
+        draft.delete()
+
+
+def _is_asked_about(thread: OutreachThread, shops: chats.Shops) -> bool:
+    """Whether Julian is asked which of the shop's ads go in its email (to_ask)."""
+    return any(
+        sum(one.counts for one in chats.of_thread(of_shop, shops)) > 1
+        for of_shop in silence.same_shop(thread).select_related("mailbox")
+    )
 
 
 def _waits(thread: OutreachThread, *kinds: Draft.Kind) -> bool:
@@ -445,7 +466,7 @@ def _waiting(draft_id: int) -> Draft:
 
 def _waiting_email(draft_id: int) -> Draft:
     draft = _waiting(draft_id)
-    if draft.kind == Kind.VIDEO_OWED:
+    if draft.kind in Draft.WORDLESS:
         raise Refused("This shop has no email yet: make its ad first.")
     return draft
 
@@ -481,7 +502,7 @@ def skip(draft_id: int) -> None:
         # Words from before the thread's newest email are not for it: after an Undo they are
         # written again. The ones Julian changed stay, and say so if he wrote since.
         newest = newest_message(draft.thread)
-        if draft.last_message != newest and draft.kind != Kind.VIDEO_OWED:
+        if draft.last_message != newest and draft.kind not in Draft.WORDLESS:
             if not draft.edited_at:
                 draft.write_due_since = draft.write_due_since or timezone.now()
             elif not draft.problem and _julian_wrote_since(draft):
@@ -525,7 +546,7 @@ def written() -> QuerySet[Draft]:
     """The waiting drafts a model writes, but the ones a Send holds: under way, or nobody
     knows if it went."""
     return Draft.objects.filter(state=State.WAITING, send_began_at=None).exclude(
-        kind=Kind.VIDEO_OWED
+        kind__in=Draft.WORDLESS
     )
 
 

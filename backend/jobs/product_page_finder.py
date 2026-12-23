@@ -164,6 +164,26 @@ def product_at(link: str) -> FoundProduct:
         raise NotOpened(str(error)) from error
 
 
+def product_named_at(link: str) -> FoundProduct | None:
+    """The product at a link a shop wrote in an email, or None when the page isn't one
+    product's own. A page that turns us away or is down just now counts when its address
+    is one a product has."""
+    try:
+        link = _without_tracking(page.product_link(link))
+        product, is_products = _read(_downloaded(link, ()))
+    except (page.PageRefused, OutsideServiceDown) as error:
+        logger.info("%s could not be read: %s", link, error)
+        product = FoundProduct(link=link, name="", photo="")
+        is_products = bool(_PRODUCT_ADDRESS.search(urlsplit(link).path))
+    except _UNREADABLE as error:
+        logger.info("%s could not be read: %s", link, error)
+        return None
+    return product if is_products and _same_site(product.link, link) else None
+
+
+_PRODUCT_ADDRESS = re.compile(r"/products?/[^/]+", re.IGNORECASE)
+
+
 def _downloaded(link: str, retry_delays: tuple[float, ...]) -> page.Download:
     return page.download(
         _without_tracking(link),

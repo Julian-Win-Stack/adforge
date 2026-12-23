@@ -138,7 +138,7 @@ def test_a_clear_yes_gets_the_approved_words_before_its_product_is_found(
 ) -> None:
     thread = a_thread(website="copperline.example")
     reply = a_reply(thread)
-    fake_model.respond(sorting.PURPOSE, {"pile": "yes"})
+    fake_model.respond(sorting.PURPOSE, {"pile": "yes", "wants_video": True})
     tasks.sort_and_answer(reply.pk)
 
     link = ShopLink.objects.get(thread=thread)
@@ -166,7 +166,7 @@ def test_a_clear_yes_gets_the_approved_words_before_its_product_is_found(
 
     # Handed out twice, or said again: still one email.
     tasks.sort_and_answer(reply.pk)
-    fake_model.respond(sorting.PURPOSE, {"pile": "yes"})
+    fake_model.respond(sorting.PURPOSE, {"pile": "yes", "wants_video": True})
     again = a_reply(thread, "again", at=NOW)
     tasks.sort_and_answer(again.pk)
     again.refresh_from_db()
@@ -297,7 +297,7 @@ def test_a_no_marks_the_thread_and_a_later_yes_is_not_answered(
 ) -> None:
     thread = a_thread()
     for id, pile in [("no", "no"), ("then-yes", "yes")]:
-        fake_model.respond(sorting.PURPOSE, {"pile": pile})
+        fake_model.respond(sorting.PURPOSE, {"pile": pile, "wants_video": pile == "yes"})
         tasks.sort_and_answer(a_reply(thread, id).pk)
     thread.refresh_from_db()
     assert (thread.never_write, mail.sent) == (True, [])
@@ -441,15 +441,15 @@ def test_a_crash_in_the_check_doesnt_stop_the_sorting(
 def test_a_pile_staff_gave_meanwhile_stays(monkeypatch: pytest.MonkeyPatch) -> None:
     reply = a_reply(a_thread())
 
-    def asked(message: OutreachMessage) -> OutreachThread.Pile:
+    def asked(message: OutreachMessage) -> tuple[OutreachThread.Pile, bool]:
         sorting.move(reply, Pile.MACHINE)
-        return Pile.YES
+        return Pile.YES, True
 
     monkeypatch.setattr(sorting, "_asked", asked)
     sorting.sort(reply)
     sorting.leave_to_julian(reply)
     reply.refresh_from_db()
-    assert (reply.pile, reply.answer_due_since) == ("machine", None)
+    assert (reply.pile, reply.answer_due_since, reply.ad_due_since) == ("machine", None, None)
 
 
 def test_an_email_cut_short_is_sorted_once_whole_or_after_an_hour() -> None:
@@ -517,6 +517,7 @@ def test_the_switch_keeps_its_value_when_migrations_run_again() -> None:
 
     # Pressed again, it doesn't start over, which would leave out the replies since.
     client.post("/api/outreach/automatic-reply/", {"on": True}, format="json")
+    connection.check_constraints()  # Rows of this transaction would keep the table busy.
     call_command("migrate", "outreach", "0003", verbosity=0)
     call_command("migrate", verbosity=0)
     assert OutreachSettings.current().automatic_reply_on_since == since is not None

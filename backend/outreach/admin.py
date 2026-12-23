@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from . import shop_links
 from .models import (
+    AutomaticAd,
     Draft,
     EmailToRetry,
     Mailbox,
@@ -121,6 +122,13 @@ class DraftAdmin(admin.ModelAdmin[Draft]):
     raw_id_fields = ["thread", "sessions", "last_message"]
 
 
+@admin.register(AutomaticAd)
+class AutomaticAdAdmin(admin.ModelAdmin[AutomaticAd]):
+    list_display = ["shop_email", "started_at", "finished_at", "needs", "taken_over_at"]
+    search_fields = ["shop_email", "thread__shop_name"]
+    raw_id_fields = ["thread", "session"]
+
+
 @admin.register(WritingRules)
 class WritingRulesAdmin(admin.ModelAdmin[WritingRules]):
     """The four boxes of "How I write to shops": always these four, so none is added or
@@ -138,10 +146,10 @@ class WritingRulesAdmin(admin.ModelAdmin[WritingRules]):
 
 @admin.register(OutreachSettings)
 class OutreachSettingsAdmin(admin.ModelAdmin[OutreachSettings]):
-    """Looked at here; the switch itself is on "How I write to shops"."""
+    """Looked at here; the switches themselves are on "How I write to shops"."""
 
-    list_display = ["__str__", "automatic_reply_on_since"]
-    readonly_fields = ["automatic_reply_on_since"]
+    list_display = ["__str__", "automatic_reply_on_since", "automatic_ads_on_since"]
+    readonly_fields = ["automatic_reply_on_since", "automatic_ads_on_since", "automatic_ads_by"]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

@@ -37,6 +37,9 @@ from django.utils import timezone
 from activity import touches
 from chat.models import Session
 from jobs.models import SceneStep
+# While this deploy waits, AdForge starts no ad by itself. The backend asked is the one from
+# before the deploy, which may not know this yet.
+getattr(touches, 'deploy_asks', lambda: None)()
 alive = timezone.now() - timedelta(minutes=5)
 producers = Session.objects.filter(producer_running=True, producer_seen_at__gt=alive).count()
 steps = SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=alive).count()

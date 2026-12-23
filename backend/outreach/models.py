@@ -1,6 +1,7 @@
 """What the outreach work (spec #2012) keeps: the mailboxes Julian writes to shops from, each
 email conversation with a shop, the shop's own link, the emails waiting for him to press
-Send, his rules for writing them, and the automatic reply's switch."""
+Send, his rules for writing them, the ads AdForge makes for shops by itself, and the switches of
+what it does by itself."""
 
 import logging
 from base64 import urlsafe_b64encode
@@ -9,7 +10,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -186,6 +187,20 @@ class OutreachMessage(models.Model):
         help_text="When the sorter found this clear yes. Blank once the automatic reply to it "
         "went or was turned down (automatic_reply.py).",
     )
+    ad_due_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        editable=False,
+        help_text="When the sorter found that the shop wants its video. Blank once AdForge "
+        "started its ad, or turned that down (automatic_ads.py).",
+    )
+    ad_search_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the shop's product was first searched for, for its automatic ad.",
+    )
     answer_to = models.EmailField(
         blank=True,
         help_text="Gmail only: where an answer to the shop's email goes. Blank when nobody "
@@ -337,13 +352,17 @@ class ShopChat(models.Model):
 
 class Draft(models.Model):
     """An email to a shop that waits on To send until Julian presses Send (drafts.py). A video
-    owed has no text: it reminds him to make the shop's video."""
+    owed and a product page not found have no text: they ask him to make the shop's video."""
 
     class Kind(models.TextChoices):
         VIDEO_READY = "video_ready", "Video ready"
         UNCLEAR_REPLY = "unclear_reply", "Answer to an unclear reply"
         FOLLOW_UP = "follow_up", "Follow-up"
         VIDEO_OWED = "video_owed", "Video owed"
+        NO_PAGE = "no_page", "No product page found"
+
+    # The kinds that are no email.
+    WORDLESS = (Kind.VIDEO_OWED, Kind.NO_PAGE)
 
     class State(models.TextChoices):
         WAITING = "waiting", "Waiting"
@@ -450,15 +469,74 @@ class WritingRules(models.Model):
             raise ValidationError({"text": "The link is missing: put [their link] in the text."})
 
 
+class AutomaticAd(models.Model):
+    """The one ad AdForge started by itself for a shop (automatic_ads.py). The row stays for
+    good, also when its chat is deleted: a shop never gets a second one."""
+
+    thread = models.ForeignKey(OutreachThread, on_delete=models.PROTECT, related_name="+")
+    shop_email = models.EmailField(help_text="Whose ad it is, in small letters.")
+    session = models.OneToOneField(
+        "chat.Session", on_delete=models.SET_NULL, null=True, related_name="automatic_ad"
+    )
+    started_at = models.DateTimeField(default=timezone.now)
+    cards_answered = models.PositiveSmallIntegerField(default=0)
+    questions_answered = models.PositiveSmallIntegerField(default=0)
+    taken_over_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When staff wrote or pressed something in its chat. AdForge answers nothing "
+        "there from then on.",
+    )
+    cost_paused_at = models.DateTimeField(
+        null=True, blank=True, help_text="When AdForge paused its chat for what it cost."
+    )
+    needs = models.CharField(
+        max_length=300, blank=True, help_text="Why it needs a person. Blank: it doesn't."
+    )
+    finished_at = models.DateTimeField(
+        null=True, blank=True, help_text="When its ad was finished, or its chat was gone."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(Lower("shop_email"), name="one_automatic_ad_per_shop")
+        ]
+
+    def __str__(self) -> str:
+        return self.shop_email
+
+    @classmethod
+    def under_way(cls) -> QuerySet[AutomaticAd]:
+        """The ads that are not finished, but the ones whose chat staff gave a status: how it
+        stands is theirs to say from then on."""
+        return cls.objects.filter(
+            finished_at=None, session__isnull=False, session__deleted_at=None
+        ).exclude(session__staff_note__statuses__isnull=False)
+
+
 class OutreachSettings(models.Model):
-    """The switch of the automatic reply, one row, read through current(). It is off until
-    Julian turns it on, and no deploy changes it."""
+    """The switches of what AdForge does by itself, one row, read through current(). Each is off
+    until Julian turns it on, and no deploy changes it."""
 
     automatic_reply_on_since = models.DateTimeField(
         null=True,
         blank=True,
         help_text="When the automatic reply was turned on. Blank: it is off. A reply that came "
         "before this time is never answered by itself.",
+    )
+    automatic_ads_on_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When making the ad by itself was turned on. Blank: it is off. A shop whose "
+        "reply came before this time gets no ad by itself.",
+    )
+    automatic_ads_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who turned it on: the ads' chats are theirs.",
     )
 
     class Meta:

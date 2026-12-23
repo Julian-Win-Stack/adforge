@@ -353,6 +353,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 30.0,
         "options": {"expires": 30},
     },
+    "make-ads-by-itself": {
+        "task": "outreach.tasks.make_ads_by_itself",
+        "schedule": 15.0,
+        "options": {"expires": 15},
+    },
     "retry-outreach-emails": {
         "task": "outreach.tasks.retry_emails",
         "schedule": 600.0,

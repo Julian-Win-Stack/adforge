@@ -69,6 +69,16 @@ def asks_the_owner(session: Session, since: datetime) -> bool:
     return row is not None and _asked(row, since)
 
 
+def wants_more_than_words(session: Session) -> str:
+    """What the chat asks for that no typed answer gives, in words, or ""."""
+    row = _with_asks(Session.objects.filter(pk=session.pk)).values(*_ASKS).first()
+    if row is None:
+        return ""
+    if row["panel_wanted"]:
+        return "the product page to be pasted"
+    return "a product photo" if row["no_product_photo"] else ""
+
+
 def waiting(sessions: QuerySet[Session]) -> set[UUID]:
     """The ids of the chats among `sessions` that wait on the owner, in one query."""
     idle = (

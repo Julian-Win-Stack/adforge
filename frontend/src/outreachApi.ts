@@ -45,6 +45,7 @@ export type Boxes = Record<WritingKind, string>;
 export type Writing = {
   boxes: Boxes;
   automatic_reply_on: boolean;
+  ad_by_itself_on: boolean;
   /** How many drafts wait on To send, and how many of them staff put in their own words. */
   drafts_waiting: number;
   drafts_edited: number;
@@ -64,6 +65,10 @@ export async function saveWriting(boxes: Partial<Boxes>): Promise<Writing> {
 
 export async function switchAutomaticReply(on: boolean): Promise<void> {
   await send("POST", "/api/outreach/automatic-reply/", { on });
+}
+
+export async function switchAdByItself(on: boolean): Promise<void> {
+  await send("POST", "/api/outreach/ad-by-itself/", { on });
 }
 
 async function send(method: "POST" | "PUT", path: string, body: unknown): Promise<Response> {
@@ -130,23 +135,27 @@ export type DraftRow = Row & {
 
 export type OwedPage = { url: string; words: string; shared: boolean };
 
-/** A shop that said yes and has no video yet. There is no email to send. Once its ad was
- * started, `chats` has that chat. */
+/** A shop that said yes and has no video yet, or whose product AdForge couldn't find to make its
+ * ad by itself. There is no email to send. Once its ad was started, `chats` has that chat. */
 export type OwedRow = Row & {
-  kind: "video_owed";
+  kind: "video_owed" | "no_page";
   draft: number;
   /** Where to make its ad from, with the button's words. `shared`: many shops sell on that
    * site, so another page there can be another shop's. */
   page: OwedPage | null;
 };
 
-export type ToSendRow = PickRow | DraftRow | OwedRow;
+/** An ad AdForge makes by itself, in the one chat in `chats`. `reason` says why it needs a
+ * person; blank while it needs none. */
+export type ByItselfRow = Row & { kind: "being_made" | "needs_you"; reason: string };
+
+export type ToSendRow = PickRow | DraftRow | OwedRow | ByItselfRow;
 
 export async function listToSend(): Promise<ToSendRow[]> {
   return (await read<{ rows: ToSendRow[] }>("/api/outreach/to-send/")).rows;
 }
 
-/** How many rows To send has, and a sentence for each mailbox whose replies don't come in. */
+/** How many rows of To send wait for staff, and a sentence for each mailbox whose replies don't come in. */
 export type OutreachSummary = { to_send: number; not_read: string[] };
 
 export async function outreachSummary(): Promise<OutreachSummary> {

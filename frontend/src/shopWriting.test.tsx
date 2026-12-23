@@ -21,6 +21,7 @@ beforeEach(() => {
       unclear_reply: "",
     },
     automatic_reply_on: false,
+    ad_by_itself_on: false,
     drafts_waiting: 0,
     drafts_edited: 0,
   };
@@ -117,10 +118,13 @@ test("a refused save says why and keeps what was typed", async () => {
   asked.mockRestore();
 });
 
-test("the switch turns the automatic reply on, and stays off when that failed", async () => {
+test.each([
+  ["Automatic reply", "automatic-reply", "Make the ad by itself"],
+  ["Make the ad by itself", "ad-by-itself", "Automatic reply"],
+])("the switch %s turns on alone, and stays off when that failed", async (name, path, other) => {
   const user = userEvent.setup();
   const { dialog } = await opened();
-  const onOff = dialog.getByRole("switch", { name: "Automatic reply" });
+  const onOff = dialog.getByRole("switch", { name });
   refuse = "No.";
   await user.click(onOff);
   await dialog.findByText("No.");
@@ -130,9 +134,11 @@ test("the switch turns the automatic reply on, and stays off when that failed", 
   await waitFor(() => expect(onOff.getAttribute("aria-checked")).toBe("true"));
   expect(sent.at(-1)).toEqual({
     method: "POST",
-    path: "/api/outreach/automatic-reply/",
+    path: `/api/outreach/${path}/`,
     body: { on: true },
   });
+  const left = dialog.getByRole("switch", { name: other });
+  expect(left.getAttribute("aria-checked")).toBe("false");
 });
 
 test("a shop never gets the page", async () => {

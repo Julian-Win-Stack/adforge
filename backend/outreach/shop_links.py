@@ -147,6 +147,12 @@ def find_product(link: ShopLink) -> None:
     ShopLink.objects.filter(pk=link.pk, product_page="", account=None).update(**facts)
 
 
+def use_product(link: ShopLink, product: FoundProduct) -> None:
+    """Put the product the shop named in an email on its link, unless it started already."""
+    if len(product.link) <= LINK_LENGTH:
+        ShopLink.objects.filter(pk=link.pk, account=None).update(**_facts(product))
+
+
 @dataclass(frozen=True)
 class Started:
     account: User
