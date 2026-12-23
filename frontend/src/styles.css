@@ -420,11 +420,11 @@ button:disabled {
   font-size: var(--font-size-12);
 }
 
-/* Staff's statuses on a chat's row (#1749). With several, the chips shorten too, so the
-   chat's name always keeps room to be read. */
+/* Staff's status on a chat's row (#1749), always in full: the chat's name gives way. A name
+   staff made very long is cut, so the row still says which chat it is. */
 .session-fix-status {
-  flex: 0 1 auto;
-  min-width: 3em;
+  flex: none;
+  max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-inline-start: 8px;
@@ -433,12 +433,16 @@ button:disabled {
   font-size: var(--font-size-12);
 }
 
-.session-fix-status + .session-fix-status {
-  margin-inline-start: 4px;
+/* "+1": how many more statuses the row has than the one it shows. */
+.session-more-statuses {
+  flex: none;
+  margin-inline-start: 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
 }
 
-.session-open:has(.session-fix-status) .session-name {
-  min-width: 72px;
+.session-more-statuses + .session-fix-status {
+  margin-inline-start: 4px;
 }
 
 .session-item:hover .session-open,
@@ -632,13 +636,10 @@ button:disabled {
 }
 
 /* Staff's statuses on a folder: the same chips as a chat's row, in the toggle's own gaps. */
-.folder-toggle .session-fix-status {
+.folder-toggle .session-fix-status,
+.folder-toggle .session-more-statuses {
   margin-inline-start: 0;
   white-space: nowrap;
-}
-
-.folder-toggle:has(.session-fix-status) .folder-name {
-  min-width: 56px;
 }
 
 .folder-count {
@@ -759,11 +760,40 @@ button:disabled {
   opacity: 1;
 }
 
-/* Touch screens have no hover, so a row's buttons always show there. */
+/* Touch screens have no hover, so a row's buttons always show there, and a status goes
+   under the chat's name. */
 @media (hover: none) {
   .session-item .icon-button,
   .folder-row .icon-button {
     opacity: 1;
+  }
+
+  .session-open:has(.session-fix-status) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .session-open:has(.session-fix-status) .session-name {
+    flex-basis: 100%;
+  }
+
+  .session-name ~ .session-more-statuses,
+  .session-name + .session-fix-status {
+    margin-inline-start: 0;
+  }
+}
+
+/* While a row's buttons are hidden, its name and status take their room. */
+@media (hover: hover) {
+  .session-item:has(.session-fix-status):not(
+      .active,
+      :hover,
+      :focus-within,
+      :has([aria-expanded="true"])
+    )
+    .icon-button {
+    position: absolute;
+    right: 0;
   }
 }
 
@@ -789,6 +819,11 @@ button:disabled {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-3);
+}
+
+/* Staff's has three groups. */
+.menu[aria-label="Account options"] {
+  max-height: min(480px, calc(100vh - 16px));
 }
 
 .menu [role="separator"] {
@@ -918,6 +953,21 @@ button:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Staff's way back to the page the chat was opened from. */
+.chat-back {
+  flex-shrink: 0;
+  padding: 3px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+}
+
+.chat-back:hover {
+  background: var(--surface-2);
 }
 
 .chat-title-site {
@@ -5437,6 +5487,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .chat-shop-line {
+  --tap-room-y: 1px;
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
@@ -5577,11 +5628,24 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-top: 16px;
 }
 
-/* Staff's quiet notes icon (#1749): grey, no words, just left of "Your ads". */
+/* Staff's quiet Notes button (#1749), just left of "Your ads". */
 .chat-notes-button {
   position: relative;
+  border-radius: var(--radius-pill);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 32px;
   margin-left: auto;
+  padding: 0 8px;
   flex-shrink: 0;
+}
+
+.chat-notes-word {
+  font-size: var(--font-size-13);
+  font-weight: 500;
 }
 
 .chat-notes-button[aria-expanded="true"] {
@@ -5597,7 +5661,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 .chat-notes-dot {
   position: absolute;
   top: 5px;
-  right: 5px;
+  left: 22px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -7458,6 +7522,63 @@ button.watch-question-choice:hover:not(:disabled) {
   text-overflow: ellipsis;
 }
 
+/* Staff's two daily pages, always in view above the email: To send with its count, and
+   Activity. */
+.staff-row {
+  --tap-room-x: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 6px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.staff-row-button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+}
+
+.staff-row-button:hover {
+  background: var(--surface-2);
+}
+
+.staff-row-count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The search box on top of staff's lists of shops. */
+.staff-search {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-14);
+}
+
+.people-dialog > .staff-search {
+  margin-top: 10px;
+}
+
 /* The signed-in email and the account menu, at the foot of the sidebar. */
 .account-row {
   display: flex;
@@ -7535,8 +7656,9 @@ button.watch-question-choice:hover:not(:disabled) {
   font-size: var(--font-size-12);
 }
 
-/* The meter's border is the line above the email. */
-.usage-meter + .account-row {
+/* The line above the email is the meter's border, or staff's row's. */
+.usage-meter + .account-row,
+.staff-row + .account-row {
   margin-top: 0;
   border-top: 0;
 }
@@ -7797,9 +7919,11 @@ button.watch-question-choice:hover:not(:disabled) {
   gap: 6px 12px;
 }
 
+/* Buttons that would squeeze the words (Remove card beside the rest) go under them. */
 .people-row {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   align-items: center;
   justify-content: space-between;
   padding: 10px 0;
@@ -7808,6 +7932,7 @@ button.watch-question-choice:hover:not(:disabled) {
 
 .people-row-text {
   display: flex;
+  flex: 1 1 220px;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -7819,6 +7944,36 @@ button.watch-question-choice:hover:not(:disabled) {
   font-size: var(--font-size-14);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.people-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  overflow-wrap: anywhere;
+}
+
+.people-name strong,
+.people-paused {
+  font-weight: 600;
+}
+
+.people-email[data-shop] {
+  color: var(--text-2);
+}
+
+.people-paused {
+  color: var(--text);
+  font-size: var(--font-size-13);
+}
+
+.people-activity {
+  --tap-room-y: 4px;
+  align-self: flex-start;
 }
 
 .people-numbers {
@@ -8935,6 +9090,21 @@ button.shop-words-chip {
   font-size: var(--font-size-12);
 }
 
+/* At the top of To send: a mailbox that is not read, and the last Skip with its Undo. */
+.to-send-notice {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.to-send-notice > span {
+  flex: 1 1 240px;
+}
+
+.to-send-notice .to-send-more {
+  flex-shrink: 0;
+}
+
 /* A quiet button that reads as a link. */
 .to-send-more {
   color: var(--text-2);
@@ -9215,6 +9385,12 @@ button.shop-words-chip {
   .chat-shop-line {
     justify-content: flex-start;
     margin-top: 0;
+  }
+
+  /* The bar keeps its room for the chat's name. */
+  .chat-back-to,
+  .chat-notes-word {
+    display: none;
   }
 }
 
@@ -9766,6 +9942,7 @@ button.shop-words-chip {
 
 .people-row-actions {
   display: flex;
+  margin-left: auto;
   flex-shrink: 0;
   flex-wrap: wrap;
   gap: 8px;
@@ -9797,13 +9974,35 @@ button.shop-words-chip {
 }
 
 /* Remove card's confirm takes its own line under the row, so the row's words keep room. */
-.people-row:has(.people-row-confirm) {
-  flex-wrap: wrap;
-}
-
 .people-row-actions.people-row-confirm {
   flex-basis: 100%;
   justify-content: flex-start;
+}
+
+@media (max-width: 720px) {
+  /* An account's words take the whole width, and its buttons their own line under them. */
+  .people-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .people-row-text {
+    flex: none;
+  }
+
+  .people-row .people-email {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .people-row-actions {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .people-row-actions .people-free {
+    margin-left: auto;
+  }
 }
 
 /* Charge the cards at the top of People (spec #1544): the screen's main button, and its
@@ -10283,4 +10482,20 @@ button.shop-words-chip {
   color: var(--text);
   font-size: var(--font-size-13);
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  /* Copy link and Delete go under the note, so its words keep the whole width. */
+  .dev-notes-rows li {
+    flex-wrap: wrap;
+    padding-bottom: 6px;
+  }
+
+  .dev-notes-row {
+    flex-basis: 100%;
+  }
+
+  .dev-notes-row + .dev-note-copy {
+    margin-left: 58px;
+  }
 }

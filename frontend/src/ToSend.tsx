@@ -17,6 +17,8 @@ import {
   saveDraft,
   sendDraft,
   skipDraft,
+  unskipDraft,
+  unskipPick,
   writeDraftAgain,
   type DraftRow,
   type OwedRow,
@@ -25,6 +27,7 @@ import {
   type ToSendRow,
 } from "./outreachApi";
 import { ReplyPile } from "./ReplyPile";
+import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
 
 /** How often the page asks for its rows: often while AdForge writes or sends one. */
@@ -47,19 +50,28 @@ export function toSendInPath(): boolean {
 
 /** Staff only (ticket #2020): every email to a shop that waits for Send, one row each. */
 export function ToSendDialog({
+  notRead = [],
   onClose,
+  onConnections,
   onOpenChat,
   onSent,
+  onStartAd,
 }: {
+  /** A sentence for each mailbox whose replies don't come in. */
+  notRead?: string[];
   onClose: () => void;
+  onConnections: () => void;
   onOpenChat: (sessionId: string) => void;
   /** An email went out: its chats are "Already sent" now. */
   onSent: () => void;
+  /** A new chat for a shop's product page, its address typed in but not sent. */
+  onStartAd: (page: string) => void;
 }) {
   const [rows, setRows] = useState<ToSendRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** The drafts being changed, whose words are lost when the page closes. */
   const [editing, setEditing] = useState<Set<string>>(new Set());
+  const [skipped, setSkipped] = useState<Skipped | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -122,11 +134,13 @@ export function ToSendDialog({
     if (mayLeave()) onClose();
   }
 
-  function openChat(sessionId: string) {
+  /** Closes the page, once he agreed to lose changed words, and goes on. */
+  function leaveFor(next: () => void) {
     if (!mayLeave()) return;
     onClose();
-    onOpenChat(sessionId);
+    next();
   }
+  const openChat = (sessionId: string) => leaveFor(() => onOpenChat(sessionId));
 
   return (
     <div className="dialog-backdrop" onMouseDown={close}>
@@ -160,6 +174,28 @@ export function ToSendDialog({
           <p className="invite-dialog-text">
             Only you see this. Nothing here goes out until you press Send.
           </p>
+          {notRead.map((sentence) => (
+            <div key={sentence} className="notice needs-you to-send-notice" role="status">
+              <span>{sentence}</span>
+              <button
+                type="button"
+                className="to-send-more tap-area"
+                onClick={() => leaveFor(onConnections)}
+              >
+                Open Connections
+              </button>
+            </div>
+          ))}
+          {skipped && (
+            <SkippedLine
+              key={skipped.key}
+              skipped={skipped}
+              onUndone={async () => {
+                await acted();
+                setSkipped(null);
+              }}
+            />
+          )}
           {rows === null && !error && (
             <p className="to-send-empty" role="status">
               Getting your drafts...
@@ -175,14 +211,27 @@ export function ToSendDialog({
             <ul className="to-send-rows" role="list">
               {rows.map((row) =>
                 row.kind === "pick" ? (
-                  <PickTheAds key={row.id} row={row} onActed={acted} onOpenChat={openChat} />
+                  <PickTheAds
+                    key={row.id}
+                    row={row}
+                    onActed={acted}
+                    onSkipped={setSkipped}
+                    onOpenChat={openChat}
+                  />
                 ) : row.kind === "video_owed" ? (
-                  <VideoOwed key={row.id} row={row} onActed={acted} />
+                  <VideoOwed
+                    key={row.id}
+                    row={row}
+                    onActed={acted}
+                    onSkipped={setSkipped}
+                    onStartAd={(page) => leaveFor(() => onStartAd(page))}
+                  />
                 ) : (
                   <DraftToSend
                     key={row.id}
                     row={row}
                     onActed={acted}
+                    onSkipped={setSkipped}
                     onEditing={editingRow}
                     onSent={onSent}
                     onOpenChat={openChat}
@@ -199,6 +248,48 @@ export function ToSendDialog({
 
 function inWords(error: unknown, otherwise: string): string {
   return error instanceof ApiError ? error.message : otherwise;
+}
+
+/** What the last Skip took off the page, and its way back. `key` tells two Skips apart. */
+type Skipped = { key: string; words: string; undo: () => Promise<void> };
+
+function skippedDraft(row: DraftRow | OwedRow): Skipped {
+  const what = row.kind === "video_owed" ? "the video owed" : "the email";
+  return {
+    key: `${row.id} ${Date.now()}`,
+    words: `Skipped ${what} to ${row.shop}.`,
+    undo: () => unskipDraft(row.draft),
+  };
+}
+
+function SkippedLine({ skipped, onUndone }: { skipped: Skipped; onUndone: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  async function undo() {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await skipped.undo();
+    } catch (e) {
+      setFailed(inWords(e, "That didn't work. Try again."));
+      setBusy(false);
+      return;
+    }
+    await onUndone();
+  }
+  return (
+    <div className="notice to-send-notice" role="status">
+      <span>{failed ?? skipped.words}</span>
+      <button
+        type="button"
+        className="to-send-more tap-area"
+        disabled={busy}
+        onClick={() => void undo()}
+      >
+        Undo
+      </button>
+    </div>
+  );
 }
 
 /** One press at a time on a row, and why the last one didn't work. */
@@ -321,12 +412,14 @@ function timeOf(date: Date): string {
 function DraftToSend({
   row,
   onActed,
+  onSkipped,
   onEditing,
   onSent,
   onOpenChat,
 }: {
   row: DraftRow;
   onActed: () => Promise<void>;
+  onSkipped: (skipped: Skipped) => void;
   onEditing: (id: string, on: boolean) => void;
   onSent: () => void;
   onOpenChat: (sessionId: string) => void;
@@ -366,6 +459,10 @@ function DraftToSend({
       "This email may have gone already. Is it missing from the thread? Send it again?";
     if (row.may_have_gone && !window.confirm(looked)) return;
     if (await press("send", () => sendDraft(row.draft, row.text, row.may_have_gone))) onSent();
+  }
+
+  async function skip() {
+    if (await press("skip", () => skipDraft(row.draft))) onSkipped(skippedDraft(row));
   }
 
   const sending = row.sending || busy === "send";
@@ -422,7 +519,7 @@ function DraftToSend({
         type="button"
         className="text-button outlined tap-area"
         disabled={busy !== null || row.sending}
-        onClick={() => void press("skip", () => skipDraft(row.draft))}
+        onClick={() => void skip()}
       >
         Skip
       </button>
@@ -438,6 +535,7 @@ function DraftToSend({
           <button
             type="button"
             className="to-send-more tap-area"
+            title={sessionTitle(chat, { staff: true })}
             onClick={() => onOpenChat(chat.session)}
           >
             Open the chat
@@ -495,29 +593,54 @@ function DraftToSend({
 }
 
 /** A shop that was promised a video: there is no email until its ad is made. */
-function VideoOwed({ row, onActed }: { row: OwedRow; onActed: () => Promise<void> }) {
+function VideoOwed({
+  row,
+  onActed,
+  onSkipped,
+  onStartAd,
+}: {
+  row: OwedRow;
+  onActed: () => Promise<void>;
+  onSkipped: (skipped: Skipped) => void;
+  onStartAd: (page: string) => void;
+}) {
   const { busy, failed, press } = usePress(onActed);
+  const { page } = row;
+
+  async function skip() {
+    if (await press("skip", () => skipDraft(row.draft))) onSkipped(skippedDraft(row));
+  }
+
   return (
     <ToSendRowFrame
       row={row}
       onActed={onActed}
       buttons={
         <>
-          {row.page && (
-            <a
-              className="text-button outlined tap-area"
-              href={row.page.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {row.page.words}
-            </a>
+          {page && (
+            <>
+              <button
+                type="button"
+                className="text-button primary tap-area"
+                onClick={() => onStartAd(page.url)}
+              >
+                Start its ad
+              </button>
+              <a
+                className="text-button outlined tap-area"
+                href={page.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {page.words}
+              </a>
+            </>
           )}
           <button
             type="button"
             className="text-button outlined tap-area"
             disabled={busy !== null}
-            onClick={() => void press("skip", () => skipDraft(row.draft))}
+            onClick={() => void skip()}
           >
             Skip
           </button>
@@ -555,10 +678,12 @@ function withLinks(text: string): ReactNode[] {
 function PickTheAds({
   row,
   onActed,
+  onSkipped,
   onOpenChat,
 }: {
   row: PickRow;
   onActed: () => Promise<void>;
+  onSkipped: (skipped: Skipped) => void;
   onOpenChat: (sessionId: string) => void;
 }) {
   const { busy, failed, press } = usePress(onActed);
@@ -568,7 +693,15 @@ function PickTheAds({
   // A chat can leave the row while it is ticked.
   const picked = all.filter((one) => ticked.has(one));
 
-  const use = (chosen: string[]) => void press("pick", () => pickChats(row.thread, chosen, all));
+  const choose = (chosen: string[]) => press("pick", () => pickChats(row.thread, chosen, all));
+  async function skip() {
+    if (!(await choose([]))) return;
+    onSkipped({
+      key: `${row.id} ${Date.now()}`,
+      words: `Skipped the email to ${row.shop}.`,
+      undo: () => unskipPick(row.thread, all),
+    });
+  }
   const playingRef = useRef<HTMLVideoElement>(null);
 
   return (
@@ -581,7 +714,7 @@ function PickTheAds({
             type="button"
             className="text-button primary tap-area"
             disabled={busy !== null}
-            onClick={() => use(all)}
+            onClick={() => void choose(all)}
           >
             {many ? `Use all ${all.length}` : "Use both"}
           </button>
@@ -590,7 +723,7 @@ function PickTheAds({
               type="button"
               className="text-button outlined tap-area"
               disabled={busy !== null}
-              onClick={() => use(picked)}
+              onClick={() => void choose(picked)}
             >
               Use the ticked ones
             </button>
@@ -599,7 +732,7 @@ function PickTheAds({
             type="button"
             className="text-button outlined tap-area"
             disabled={busy !== null}
-            onClick={() => use([])}
+            onClick={() => void skip()}
           >
             Skip
           </button>
@@ -629,7 +762,7 @@ function PickTheAds({
                 : null
             }
             busy={busy !== null}
-            onOnly={() => use([chat.session])}
+            onOnly={() => void choose([chat.session])}
             onOpen={() => onOpenChat(chat.session)}
           />
         ))}
@@ -675,7 +808,12 @@ function ChatCard({
         ) : (
           <span>Made {made}</span>
         )}
-        <button type="button" className="to-send-more tap-area" onClick={onOpen}>
+        <button
+          type="button"
+          className="to-send-more tap-area"
+          title={sessionTitle(chat, { staff: true })}
+          onClick={onOpen}
+        >
           Open the chat
         </button>
       </div>

@@ -212,6 +212,15 @@ export function ChatIcon({ size = 14 }: IconProps) {
   );
 }
 
+/** Angle brackets, as in code: staff's dev note on an ad or a scene. */
+export function CodeIcon({ size = 18 }: IconProps) {
+  return (
+    <svg {...base(size)} strokeWidth={1.8}>
+      <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14" />
+    </svg>
+  );
+}
+
 /** A page with lines: staff's private notes on a chat. */
 export function NoteIcon({ size = 18 }: IconProps) {
   return (

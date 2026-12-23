@@ -55,7 +55,28 @@ export function askedAgo(askedAt: string, now: number = Date.now()): string {
 }
 
 function counts(person: Person): string {
-  return [`${person.ads_started} started`, `${person.ads_left} left`].join(" · ");
+  return `Ads: ${person.ads_started} started · ${person.ads_left} left`;
+}
+
+function CostLine({ person }: { person: Person }) {
+  if (!person.paused) {
+    return (
+      <span className="people-numbers">
+        Cost so far ${person.spent_usd} · pauses at ${person.ceiling_usd}
+      </span>
+    );
+  }
+  return (
+    <strong className="people-paused">
+      Paused at ${person.ceiling_usd} · cost so far ${person.spent_usd}
+    </strong>
+  );
+}
+
+/** Whether what is typed in the search box is in one of these, case ignored. */
+export function fits(typed: string, ...words: string[]): boolean {
+  const wanted = typed.trim().toLowerCase();
+  return words.some((one) => one.toLowerCase().includes(wanted));
 }
 
 /** A row's free ads: how many it has and how many it used. */
@@ -104,7 +125,15 @@ export function chargeQuestion(preview: ChargePreview): string {
 
 /** Staff only (spec #1535): every account that is not staff, those that asked for more ads
  * first, with what each has made and cost, and its free ads with a minus and a plus. */
-export function PeopleDialog({ onClose }: { onClose: () => void }) {
+export function PeopleDialog({
+  onClose,
+  onActivity,
+}: {
+  onClose: () => void;
+  /** Opens Activity on an account. */
+  onActivity: (person: number) => void;
+}) {
+  const [typed, setTyped] = useState("");
   const [people, setPeople] = useState<Person[] | null>(null);
   const [adding, setAdding] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +163,8 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
         if (!stale) setPeople(found);
       })
       .catch((e: unknown) => {
-        if (!stale) setError(e instanceof ApiError ? e.message : "Couldn't load People.");
+        if (!stale)
+          setError(e instanceof ApiError ? e.message : "Couldn't load Free ads and cards.");
       });
     listWaitingCards()
       .then((found) => {
@@ -161,6 +191,9 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       stale = true;
     };
   }, []);
+
+  const shownPeople = people?.filter((one) => fits(typed, one.shop, one.email)) ?? [];
+  const shownWaiting = waiting.filter((one) => fits(typed, one.email));
 
   // While a run is going, ask until it ends, then show the rows and totals it left.
   useEffect(() => {
@@ -276,7 +309,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="People"
+        aria-label="Free ads and cards"
         className="invite-dialog people-dialog"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -287,7 +320,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
         }}
       >
         <div className="invite-dialog-head">
-          <h2>People</h2>
+          <h2>Free ads and cards</h2>
           <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
             <CloseIcon size={14} />
           </button>
@@ -338,9 +371,24 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {waitingNote && <p className="people-numbers">{waitingNote}</p>}
-        {waiting.length > 0 && (
+        {people !== null && people.length + waiting.length > 0 && (
+          <input
+            type="search"
+            className="staff-search"
+            aria-label="Search a shop or email"
+            placeholder="Search a shop or email"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        )}
+        {people !== null &&
+          people.length + waiting.length > 0 &&
+          shownPeople.length + shownWaiting.length === 0 && (
+            <p className="invite-dialog-text">No shop fits.</p>
+          )}
+        {shownWaiting.length > 0 && (
           <ul className="people-list" aria-label="Cards waiting for an account">
-            {waiting.map((row) => (
+            {shownWaiting.map((row) => (
               <li key={row.email} className="people-row" aria-label={row.email}>
                 <div className="people-row-text">
                   <span className="people-email">{row.email}</span>
@@ -399,17 +447,19 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
         {people !== null && people.length === 0 && (
           <p className="invite-dialog-text">No one has made an account yet.</p>
         )}
-        {people !== null && people.length > 0 && (
+        {shownPeople.length > 0 && (
           <ul className="people-list">
-            {people.map((person) => (
+            {shownPeople.map((person) => (
               <li key={person.id} className="people-row" aria-label={person.email}>
                 <div className="people-row-text">
-                  <span className="people-email">{person.email}</span>
-                  <span className="people-numbers">{counts(person)}</span>
-                  <span className="people-numbers">
-                    ${person.spent_usd} of ${person.ceiling_usd}
-                    {person.paused && " · Paused"}
+                  <span className="people-name">
+                    {person.shop && <strong>{person.shop}</strong>}{" "}
+                    <span className="people-email" data-shop={person.shop ? true : undefined}>
+                      {person.email}
+                    </span>
                   </span>
+                  <span className="people-numbers">{counts(person)}</span>
+                  <CostLine person={person} />
                   {person.asked_at && (
                     <span className="people-asked">{askedAgo(person.asked_at)}</span>
                   )}
@@ -419,6 +469,13 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                     </span>
                   )}
                   {notes[person.id] && <span className="people-numbers">{notes[person.id]}</span>}
+                  <button
+                    type="button"
+                    className="to-send-more people-activity tap-area"
+                    onClick={() => onActivity(person.id)}
+                  >
+                    Their activity
+                  </button>
                 </div>
                 <div
                   className={`people-row-actions${confirming === person.id ? " people-row-confirm" : ""}`}

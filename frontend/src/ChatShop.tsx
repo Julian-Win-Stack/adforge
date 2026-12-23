@@ -2,16 +2,26 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { ApiError } from "./api";
 import { ChevronIcon } from "./icons";
-import { chatShop, findShops, pickShop, type ChatShop, type ShopChoice } from "./outreachApi";
+import {
+  chatShop,
+  findShops,
+  pickShop,
+  type ChatAbout,
+  type ChatShop,
+  type ChatShopAnswer,
+  type ShopChoice,
+} from "./outreachApi";
+import { OpenThread } from "./ShopThread";
 
 /** How often the open chat asks where its email stands. */
 const REFRESH_MS = 10_000;
 const TYPING_PAUSE_MS = 250;
 
-/** Staff only (ticket #2020): the shop the open chat's ads are for, once the chat is "Ready to
- * send", and where that shop's email stands. `sessionId` is null when there is nothing to ask. */
-export function useChatShop(sessionId: string | null) {
-  const [found, setFound] = useState<{ session: string; chat: ChatShop | null } | null>(null);
+/** Staff only (ticket #2020): the shop the open chat is about, and once the chat is "Ready to
+ * send", where that shop's email stands. `sessionId` is null when there is nothing to ask.
+ * Only a chat with a status is asked about again and again: `hasStatus`. */
+export function useChatShop(sessionId: string | null, hasStatus: boolean) {
+  const [found, setFound] = useState<({ session: string } & ChatShopAnswer) | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const newest = useRef(0);
 
@@ -19,8 +29,8 @@ export function useChatShop(sessionId: string | null) {
     const mine = ++newest.current;
     if (sessionId === null) return;
     chatShop(sessionId)
-      .then((chat) => {
-        if (mine === newest.current) setFound({ session: sessionId, chat });
+      .then((answer) => {
+        if (mine === newest.current) setFound({ session: sessionId, ...answer });
       })
       // It asks again by itself, and the chat works without it.
       .catch(() => {});
@@ -28,29 +38,34 @@ export function useChatShop(sessionId: string | null) {
 
   useEffect(() => {
     refresh();
+    return () => {
+      newest.current += 1;
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!hasStatus) return;
     const asking = window.setInterval(() => {
       if (document.visibilityState !== "hidden") refresh();
     }, REFRESH_MS);
-    return () => {
-      newest.current += 1;
-      window.clearInterval(asking);
-    };
-  }, [refresh]);
+    return () => window.clearInterval(asking);
+  }, [refresh, hasStatus]);
 
   async function pick(thread: number) {
     if (sessionId === null) return;
     const mine = ++newest.current;
     setProblem(null);
     try {
-      const chat = await pickShop(sessionId, thread);
-      if (mine === newest.current) setFound({ session: sessionId, chat });
+      const answer = await pickShop(sessionId, thread);
+      if (mine === newest.current) setFound({ session: sessionId, ...answer });
     } catch (e) {
       setProblem(e instanceof ApiError ? e.message : "Couldn't save the shop. Try again.");
     }
   }
 
-  const chat = found !== null && found.session === sessionId ? found.chat : null;
-  return { chat, problem, pick, refresh };
+  const mine = found !== null && found.session === sessionId ? found : null;
+  const chat = hasStatus ? (mine?.chat ?? null) : null;
+  return { chat, about: mine?.about ?? null, problem, pick, refresh };
 }
 
 /** "Shop: Oakridge Boards ▾", beside the chat's status: a press picks another shop. */
@@ -88,32 +103,54 @@ export function ShopPill({
   );
 }
 
-/** Under the top bar: where the shop's email stands, and the way on. */
+/** "Oakridge Boards' own chat · tom@oakridge.example", or "For Pine & Thread." */
+function whose({ shop, email, own }: ChatAbout): string {
+  if (!own) return `For ${shop}.`;
+  const name = shop || email;
+  const owns = `${name}${/s$/i.test(name) ? "’" : "’s"} own chat`;
+  return shop ? `${owns} · ${email}` : owns;
+}
+
+/** Under the top bar: whose the chat is or where the shop's email stands, and the way on to
+ * the shop's activity and its email thread. */
 export function ShopEmailLine({
   shop,
+  about,
   problem,
   onToSend,
   onOpenChat,
+  onActivity,
 }: {
-  shop: ChatShop;
+  shop: ChatShop | null;
+  about: ChatAbout | null;
   problem: string | null;
   onToSend?: () => void;
   onOpenChat?: (sessionId: string) => void;
+  /** Opens Activity on the shop's account. */
+  onActivity?: (person: number) => void;
 }) {
-  const { newer } = shop;
+  if (shop === null && about === null) return null;
+  const newer = shop?.newer;
+  const person = about?.person ?? null;
   return (
     <p className="chat-shop-line" role="status">
-      <span>{problem ?? shop.why}</span>
+      <span>{problem ?? shop?.why ?? (about && whose(about))}</span>
       {newer && onOpenChat && (
         <button type="button" className="to-send-more tap-area" onClick={() => onOpenChat(newer)}>
           Open the newer chat
         </button>
       )}
-      {shop.state === "waiting" && onToSend && (
+      {shop?.state === "waiting" && onToSend && (
         <button type="button" className="to-send-more tap-area" onClick={onToSend}>
           Open To send
         </button>
       )}
+      {person !== null && onActivity && (
+        <button type="button" className="to-send-more tap-area" onClick={() => onActivity(person)}>
+          Their activity
+        </button>
+      )}
+      {about && <OpenThread shop={about.shop || about.email} url={about.open_url || null} />}
     </p>
   );
 }

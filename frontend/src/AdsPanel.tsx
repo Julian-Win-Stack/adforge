@@ -24,7 +24,7 @@ import { PostQuestionBox } from "./PostQuestionBox";
 import type { FixPointer } from "./fixPointer";
 import { FIX_POINTER_AREA, FixPointerBubble } from "./FixPointerBubble";
 import { DevNoteBox, madeOnLine, spotKey, type ChatDevNotes } from "./DevNotes";
-import { NoteIcon } from "./icons";
+import { CodeIcon } from "./icons";
 
 /** A dev-note link opened the chat at one spot (spec #1974): the ad's video of `version`
  * plays from `scene` (as that video numbers it). Each link opened is a new request. */
@@ -514,7 +514,7 @@ function AdView({
               aria-expanded={wholeOpen}
               onClick={() => setWholeChoice(!wholeOpen)}
             >
-              <NoteIcon size={15} />
+              <CodeIcon size={15} />
             </button>
           </div>
           {madeOn && <p className="dev-strip-made">{madeOnLine(madeOn)}</p>}

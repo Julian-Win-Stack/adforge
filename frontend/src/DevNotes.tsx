@@ -12,7 +12,8 @@ import {
   type MadeOn,
 } from "./api";
 import { clock } from "./FinishedAd";
-import { CloseIcon, CopyIcon, NoteIcon } from "./icons";
+import { CloseIcon, CodeIcon, CopyIcon } from "./icons";
+import { sessionTitle } from "./sessionTitle";
 import type { SaveState } from "./StaffNotes";
 
 /** Staff's dev notes (spec #1974): a private note on one scene, or the whole ad, of one
@@ -224,7 +225,7 @@ export function DevNoteBox({
     <div className="dev-note" role="group" aria-label={label}>
       <div className="dev-note-head">
         <span className="dev-note-label">
-          <NoteIcon size={14} /> Dev note
+          <CodeIcon size={14} /> Dev note
         </span>
         <span className="dev-note-who">Only admins see this.</span>
         {stored && <CopyLinkButton link={stored.links.page} />}
@@ -388,7 +389,7 @@ export function DevNotePage({
       {note && (
         <>
           <p className="dev-note-where">
-            <strong>{note.chat.name || "Untitled chat"}</strong> · {spotLine(note)}
+            <strong>{sessionTitle(note.chat, { staff: true })}</strong> · {spotLine(note)}
             <span> · on {note.machine}</span>
           </p>
           {note.stamp && <p className="dev-note-stamp">{madeOnLine(note.stamp)}</p>}
@@ -509,7 +510,7 @@ export function DevNotesList({
             <button
               type="button"
               className="dev-notes-row"
-              aria-label={`Open the note on ${note.chat.name || "Untitled chat"}, ${spotLine(note, { short: true })}`}
+              aria-label={`Open the note on ${sessionTitle(note.chat, { staff: true })}, ${spotLine(note, { short: true })}`}
               onClick={() => onOpen(note.id)}
             >
               {note.links.picture ? <img src={note.links.picture} alt="" loading="lazy" /> : <i />}
@@ -519,7 +520,7 @@ export function DevNotesList({
                     month: "short",
                     day: "numeric",
                   })}{" "}
-                  · {note.chat.name || "Untitled chat"} · {spotLine(note, { short: true })}
+                  · {sessionTitle(note.chat, { staff: true })} · {spotLine(note, { short: true })}
                 </span>
                 <span className="dev-notes-row-text">{note.text.split("\n")[0]}</span>
               </span>
@@ -528,7 +529,7 @@ export function DevNotesList({
             <button
               type="button"
               className="dev-note-copy dev-note-delete tap-area"
-              aria-label={`Delete the note on ${note.chat.name || "Untitled chat"}, ${spotLine(note, { short: true })}`}
+              aria-label={`Delete the note on ${sessionTitle(note.chat, { staff: true })}, ${spotLine(note, { short: true })}`}
               disabled={removing === note.id || sendingRemoval}
               onClick={() => {
                 setRemoving(note.id);

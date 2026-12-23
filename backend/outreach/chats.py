@@ -320,3 +320,10 @@ def pick_shop(session: Session, thread: OutreachThread) -> None:
 def leave_out(sessions: list[Session], why: ShopChat.LeftOut) -> None:
     for session in sessions:
         ShopChat.objects.update_or_create(session=session, defaults={"left_out": why})
+
+
+def take_back(sessions: Iterable[UUID]) -> None:
+    """Undo a Skip: these chats count again. One left out because another was picked stays out."""
+    ShopChat.objects.filter(session__in=list(sessions), left_out=LeftOut.SKIPPED).update(
+        left_out=""
+    )

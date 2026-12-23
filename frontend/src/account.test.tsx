@@ -550,8 +550,8 @@ test("staff can invite someone and see other owners' chats under their email", a
   expect(within(hilla).getByRole("button", { name: "Hilla's ring" })).toBeTruthy();
 
   await user.click(sidebar().getByRole("button", { name: "Account options" }));
-  await user.click(screen.getByRole("menuitem", { name: "Invite someone" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "Invite someone" }));
+  await user.click(screen.getByRole("menuitem", { name: "Invite or reset password" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Invite or reset password" }));
 
   // The shared sign-up link shows at once, to copy.
   const shared = await dialog.findByLabelText("Sign-up link");
@@ -663,7 +663,7 @@ test("a shop owner sees neither Invite someone nor anyone else's chats", async (
   expect(await (await shownSidebar()).findByRole("button", { name: "Aryi's pearls" })).toBeTruthy();
   expect(sidebar().queryByRole("button", { name: "Hilla's ring" })).toBeNull();
   await user.click(sidebar().getByRole("button", { name: "Account options" }));
-  expect(screen.queryByRole("menuitem", { name: "Invite someone" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Invite or reset password" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
 });
 
@@ -967,6 +967,7 @@ test("a sign-in refused for another reason doesn't ask to confirm", async () => 
 const ARYI: Person = {
   id: 4,
   email: "aryi@shop.example",
+  shop: "Aryi Pearls",
   joined_at: "2026-09-18T10:00:00Z",
   ads_started: 3,
   ads_left: 0,
@@ -982,6 +983,7 @@ const HILLA: Person = {
   ...ARYI,
   id: 5,
   email: "hilla@shop.example",
+  shop: "",
   ads_started: 1,
   ads_left: 2,
   spent_usd: "6.10",
@@ -998,13 +1000,13 @@ test("staff open People, see who asked, and add 1 free ad to an account", async 
   render(<App />);
 
   await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
-  await user.click(screen.getByRole("menuitem", { name: "People" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  await user.click(screen.getByRole("menuitem", { name: "Free ads and cards" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
 
   const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
   expect(aryi.getByText("Asked 2 h ago")).toBeTruthy();
-  expect(aryi.getByText("3 started · 0 left")).toBeTruthy();
-  expect(aryi.getByText("$21.40 of $60.00")).toBeTruthy();
+  expect(aryi.getByText("Ads: 3 started · 0 left")).toBeTruthy();
+  expect(aryi.getByText("Cost so far $21.40 · pauses at $60.00")).toBeTruthy();
   const hilla = within(dialog.getByRole("listitem", { name: "hilla@shop.example" }));
   expect(hilla.queryByText(/Asked/)).toBeNull();
   expect(dialog.getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual([
@@ -1018,10 +1020,10 @@ test("staff open People, see who asked, and add 1 free ad to an account", async 
 
   await user.click(aryi.getByRole("button", { name: "One more free ad" }));
 
-  expect(await aryi.findByText("3 started · 1 left")).toBeTruthy();
+  expect(await aryi.findByText("Ads: 3 started · 1 left")).toBeTruthy();
   expect(aryi.getByText("4 free ads · 3 used")).toBeTruthy();
   expect(aryi.queryByText(/Asked/)).toBeNull();
-  expect(aryi.getByText("$21.40 of $80.00")).toBeTruthy();
+  expect(aryi.getByText("Cost so far $21.40 · pauses at $80.00")).toBeTruthy();
   expect(
     backend.requests.some((r) => r.method === "POST" && r.url === "/api/auth/people/4/free-ads/"),
   ).toBe(true);
@@ -1029,7 +1031,31 @@ test("staff open People, see who asked, and add 1 free ad to an account", async 
   await user.click(aryi.getByRole("button", { name: "One fewer free ad" }));
 
   expect(await aryi.findByText("3 free ads · 3 used")).toBeTruthy();
-  expect(aryi.getByText("$21.40 of $60.00")).toBeTruthy();
+  expect(aryi.getByText("Cost so far $21.40 · pauses at $60.00")).toBeTruthy();
+});
+
+test("an account is found by its shop's name, says when it is paused, and leads to its activity", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({ ...ARYI, paused: true });
+  backend.person({ ...HILLA });
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
+  expect(await dialog.findByText("Paused at $60.00 · cost so far $21.40")).toBeTruthy();
+
+  const box = dialog.getByRole("searchbox", { name: "Search a shop or email" });
+  await user.type(box, "nobody");
+  expect(dialog.getByText("No shop fits.")).toBeTruthy();
+  await user.clear(box);
+  await user.type(box, "PEARLS");
+  expect(dialog.getAllByRole("listitem")).toHaveLength(1);
+
+  await user.click(dialog.getByRole("button", { name: "Their activity" }));
+  expect(screen.queryByRole("dialog", { name: "Free ads and cards" })).toBeNull();
+  expect(await screen.findByRole("dialog", { name: "Activity" })).toBeTruthy();
 });
 
 test("the People link in an ask email opens People for staff", async () => {
@@ -1040,7 +1066,7 @@ test("the People link in an ask email opens People for staff", async () => {
   window.history.replaceState(null, "", "/people");
   render(<App />);
 
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
   expect(await dialog.findByRole("listitem", { name: "aryi@shop.example" })).toBeTruthy();
 });
 
@@ -1091,8 +1117,8 @@ test("a shop owner has no People in the menu", async () => {
   render(<App />);
 
   await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
-  expect(screen.queryByRole("menuitem", { name: "People" })).toBeNull();
-  expect(screen.queryByRole("dialog", { name: "People" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Free ads and cards" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Free ads and cards" })).toBeNull();
 });
 
 test("a plus that fails says so and leaves the row as it was", async () => {
@@ -1104,7 +1130,7 @@ test("a plus that fails says so and leaves the row as it was", async () => {
   window.history.replaceState(null, "", "/people");
   const user = setup();
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
   const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
 
   await user.click(aryi.getByRole("button", { name: "One more free ad" }));
@@ -1121,7 +1147,7 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
   render(<App />);
 
   await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
-  await user.click(screen.getByRole("menuitem", { name: "Offer" }));
+  await user.click(screen.getByRole("menuitem", { name: "Offer wording" }));
   const page = within(await screen.findByRole("main", { name: "Offer" }));
 
   const before = within(await page.findByRole("region", { name: "Before launch preview" }));
@@ -1193,7 +1219,7 @@ test("a shop owner has no Offer in the menu and no Offer page", async () => {
   render(<App />);
 
   await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
-  expect(screen.queryByRole("menuitem", { name: "Offer" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Offer wording" })).toBeNull();
   expect(screen.queryByRole("main", { name: "Offer" })).toBeNull();
 });
 
@@ -1230,7 +1256,7 @@ test("staff see each account's card and the totals, and remove a card after one 
   window.history.replaceState(null, "", "/people");
   const user = setup();
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
 
   expect(
     await dialog.findByText("1 card on file · 3 of 20 spots · 1 paid · 1 failed · $20 paid in"),
@@ -1274,7 +1300,7 @@ test("Keep leaves the card on file", async () => {
   window.history.replaceState(null, "", "/people");
   const user = setup();
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
   const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
 
   await user.click(aryi.getByRole("button", { name: "Remove card" }));
@@ -1325,7 +1351,7 @@ test("a removal Stripe didn't answer still removes the card and says so", async 
   window.history.replaceState(null, "", "/people");
   const user = setup();
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
   const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
 
   await user.click(aryi.getByRole("button", { name: "Remove card" }));
@@ -1357,7 +1383,7 @@ test("staff charge the cards after a confirm that names the cards and the total"
     window.history.replaceState(null, "", "/people");
     const user = setup();
     render(<App />);
-    const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
 
     await user.click(await dialog.findByRole("button", { name: "Charge the cards" }));
 
@@ -1402,7 +1428,7 @@ test("Cancel on the confirm charges nothing", async () => {
   window.history.replaceState(null, "", "/people");
   const user = setup();
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
 
   await user.click(await dialog.findByRole("button", { name: "Charge the cards" }));
   expect(dialog.getByText("Charge 1 card, $20 in all? Each is charged once, now.")).toBeTruthy();
@@ -1421,7 +1447,7 @@ test("People has no Charge the cards while the offer is off", async () => {
   backend.signIn("julian@adforge.example");
   window.history.replaceState(null, "", "/people");
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
 
   await dialog.findByRole("listitem", { name: "aryi@shop.example" });
   await waitFor(() =>
