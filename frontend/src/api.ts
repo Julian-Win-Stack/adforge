@@ -1123,8 +1123,8 @@ export type SharedQuestion = {
   seen_before: boolean;
 };
 
-/** `question` is there only when the page asks: a link from a staff account's session, opened
- * by someone who isn't staff. */
+/** `question` is there only when the page asks: a link from a staff account's session. Staff
+ * are asked too, but nothing they answer is kept. */
 export type OpenedLink = { video: string; question?: SharedQuestion };
 
 /** A shared link's video and question, or null when the link was stopped or never was. Asked
@@ -1201,8 +1201,8 @@ async function shopLinkJson<T>(response: Response): Promise<T | null> {
 }
 
 /** Says this browser opened a shop's own link; once the shop has started, that signs it in. */
-export async function openShopLink(token: string): Promise<ShopLinkAnswer> {
-  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", {}));
+export async function openShopLink(token: string, viewer: string): Promise<ShopLinkAnswer> {
+  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", { viewer }));
   return (await shopLinkJson<ShopLinkAnswer>(response)) ?? { state: "off" };
 }
 
@@ -1236,10 +1236,11 @@ export async function startShopLink(
   productPage: string,
   email: string,
   otherEmail: string,
+  viewer: string,
 ): Promise<{ account: Account; session: string | null }> {
   const response = await apiFetch(
     shopLinkUrl(token, "start/"),
-    jsonRequest("POST", { product_page: productPage, email, other_email: otherEmail }),
+    jsonRequest("POST", { product_page: productPage, email, other_email: otherEmail, viewer }),
   );
   const started = await shopLinkJson<{ account: Account; session: string | null }>(response);
   if (started === null) throw new ApiError(LINK_OFF);

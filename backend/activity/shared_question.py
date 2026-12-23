@@ -1,7 +1,8 @@
 """The question under a shared video (ticket #2015): "Julian here. I made this for you. Is it
 good enough to post?". It is asked of whoever opens a link made from a staff account's session,
-never of staff themselves. Each viewer's answer is kept against the link, with what they type
-under it; they may change it later. Staff hear of it by email (activity/answer_mail.py)."""
+staff included, though nothing staff answer is kept. Each viewer's answer is kept against the
+link, with what they type under it; they may change it later. Staff hear of it by email
+(activity/answer_mail.py)."""
 
 from typing import Any
 
@@ -33,11 +34,12 @@ _LEAD_ON = (
 
 
 def shop_link(
-    link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser
+    link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser, *, sent: bool = True
 ) -> tuple[str | None, bool]:
     """The shop's own link, which the page's two buttons open, made now if there is none; and
     whether there is one this viewer isn't given. A started link signs in anyone who opens it,
-    and videos get forwarded, so then only the shop's own account gets its address."""
+    and videos get forwarded, so then only the shop's own account gets its address. With `sent`
+    off (staff looking) a link made now doesn't count as sent to the shop."""
     from outreach import chats, shop_links, tasks  # The outreach app reads this one.
     from outreach.models import ShopLink
 
@@ -45,7 +47,7 @@ def shop_link(
     if thread is None:
         return None, False
     had = ShopLink.objects.filter(thread=thread).exists()
-    own = shop_links.for_thread(thread)
+    own = shop_links.for_thread(thread, sent=sent)
     if not had:
         transaction.on_commit(lambda: tasks.find_shop_link_product.delay(own.pk), robust=True)
     if own.switched_off_at is not None:
@@ -65,17 +67,60 @@ def state(
     address, in_email = (
         shop_link(link, account) if kept and kept.answer in _LEAD_ON else (None, False)
     )
-    return {
-        "answer": kept.answer if kept else None,
-        "text_sent": kept is not None and kept.text_sent_at is not None,
-        "shop_link": address,
-        "link_in_email": in_email,
-        "seen_before": kept is not None
+    return _page(
+        kept.answer if kept else None,
+        text_sent=kept is not None and kept.text_sent_at is not None,
+        shop_link=address,
+        link_in_email=in_email,
+        seen_before=kept is not None
         or bool(viewer)
         and Row.objects.filter(
             shared_video=link, viewer=viewer, kind=Row.Kind.SHARED_PLAY
         ).exists(),
+    )
+
+
+def staff_state(
+    link: SharedVideo,
+    account: AbstractBaseUser | AnonymousUser,
+    answer: str | None = None,
+    text: str | None = None,
+) -> dict[str, Any]:
+    """The same for a staff look (activity/staff_looks.py): what a shop would see after this
+    `answer` and `text`. None of it is kept, so an opening page always asks afresh."""
+    address, in_email = (
+        shop_link(link, account, sent=False) if answer in _LEAD_ON else (None, False)
+    )
+    return _page(
+        answer,
+        text_sent=bool(_clean(text)),
+        shop_link=address,
+        link_in_email=in_email,
+        seen_before=answer is not None,
+    )
+
+
+def _page(
+    answer: str | None,
+    *,
+    text_sent: bool,
+    shop_link: str | None,
+    link_in_email: bool,
+    seen_before: bool,
+) -> dict[str, Any]:
+    return {
+        "answer": answer,
+        "text_sent": text_sent,
+        "shop_link": shop_link,
+        "link_in_email": link_in_email,
+        "seen_before": seen_before,
     }
+
+
+def _clean(text: str | None) -> str:
+    """The words as kept: the database takes neither a NUL nor half an emoji."""
+    words = (text or "").replace("\x00", "").encode(errors="ignore").decode()
+    return words.strip()[:TEXT_LIMIT]
 
 
 def save(
@@ -84,9 +129,7 @@ def save(
     """Keeps the viewer's tap, and with `text` what they sent under it. A different answer
     replaces the earlier one and its text, and takes text again; under one answer the first
     text stands. Gives the answer kept and whether anything new was."""
-    # The database takes neither a NUL nor half an emoji.
-    words = (text or "").replace("\x00", "").encode(errors="ignore").decode()
-    words = words.strip()[:TEXT_LIMIT]
+    words = _clean(text)
     with transaction.atomic():
         _, new = SharedAnswer.objects.get_or_create(
             shared_video=link, viewer=viewer, defaults={"answer": answer}

@@ -100,6 +100,26 @@ test("the question shows when the video ends, and Watch again plays it from the 
   expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
 });
 
+test.each([
+  ["an iPhone's own full screen closes at the end, so the question is there", UNANSWERED, 1, false],
+  ["it stays open on a link with no question", undefined, 0, false],
+  ["a laptop's or Android's full screen is left alone", UNANSWERED, 0, true],
+])("%s", async (_name, question, closed, standard) => {
+  const page = await open(question);
+  const leave = vi.fn();
+  Object.assign(page.video, { webkitDisplayingFullscreen: true, webkitExitFullscreen: leave });
+  if (standard)
+    Object.defineProperty(document, "fullscreenElement", { value: page.video, configurable: true });
+  page.play();
+  page.pause();
+  page.wait();
+  expect(leave).not.toHaveBeenCalled();
+  page.play();
+  page.end();
+  expect(leave).toHaveBeenCalledTimes(closed);
+  Reflect.deleteProperty(document, "fullscreenElement");
+});
+
 test("a pause shows the question, and a press on the picture carries on from there", async () => {
   const page = await open(UNANSWERED);
   page.play();

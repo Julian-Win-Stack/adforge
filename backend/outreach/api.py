@@ -47,6 +47,10 @@ STAFF = (
     "You're signed in as staff, so this link doesn't sign you in as the shop. "
     "Open it in a private window to use it."
 )
+STAFF_BROWSER = (
+    "This browser has been used by AdForge staff, so it can't start the shop's ad. "
+    "Open the link in a private window to use it."
+)
 
 
 def _page(link: ShopLink) -> dict[str, Any]:
@@ -81,6 +85,13 @@ def _refused(code: str, detail: str) -> Response:
     return Response({"code": code, "detail": detail}, status=status.HTTP_409_CONFLICT)
 
 
+def _viewer(request: Request) -> str:
+    """The browser's viewer id, the one it has on shared videos' pages."""
+    return recording.viewer_id(
+        request.data.get("viewer") if isinstance(request.data, dict) else None
+    )
+
+
 class _ShopLinkView(ThrottlePostsOnly, APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -110,7 +121,11 @@ class OpenShopLink(_ShopLinkView):
     def post(self, request: Request, token: str) -> Response:
         check_csrf(request)
         link = shop_links.opened(token)
-        if not staff_looks.is_staff_look(request._request, ""):
+        # A shop on an address staff used is not marked as staff's here: it couldn't start.
+        viewer = _viewer(request)
+        if not (
+            staff_looks.is_staff_look(request._request, "") or staff_looks.is_staff_viewer(viewer)
+        ):
             ShopLink.objects.filter(pk=link.pk, opened_at=None).update(opened_at=timezone.now())
             recording.record(
                 Row.Kind.LINK_OPENED,
@@ -169,6 +184,9 @@ class StartFromShopLink(_ShopLinkView):
         check_csrf(request)
         if recording.viewer_is_staff(request._request):
             return _refused("staff", STAFF)
+        # Staff get this link from a shared video's page too (activity/shared_question.py).
+        if staff_looks.is_staff_viewer(_viewer(request)):
+            return _refused("staff", STAFF_BROWSER)
         given = StartSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         try:

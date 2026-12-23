@@ -17,7 +17,7 @@ from rest_framework.test import APIClient
 from accounts import founding_offer
 from accounts.models import Card, Invite, PendingSignUp, SignUpLink, TermsVersion
 from activity import timeline
-from activity.models import Row
+from activity.models import Row, StaffAddress, StaffViewer
 from agents import tasks
 from chat.models import Message, Session
 from jobs.product_page_finder import FoundProduct, NotOpened, product_at
@@ -392,6 +392,32 @@ def test_a_shop_shows_on_activity_before_it_has_an_account() -> None:
             "never_write": False,
         },
     }
+
+
+def test_a_signed_out_staff_phone_is_not_counted_and_cannot_start_for_the_shop() -> None:
+    link = a_link()
+    StaffViewer.objects.create(viewer="julians-phone", at=timezone.now())
+    phone = APIClient(REMOTE_ADDR="198.51.100.9")
+
+    opened = post(phone, link, "open", viewer="julians-phone")
+    refused = post(phone, link, "start", email=EMAIL, viewer="julians-phone")
+
+    assert opened.json()["state"] == "ready"
+    assert (refused.status_code, refused.json()["code"]) == (409, "staff")
+    link.refresh_from_db()
+    assert (link.opened_at, link.account) == (None, None)
+    assert not Row.objects.exists()
+
+
+def test_a_shop_on_an_address_staff_used_can_still_start() -> None:
+    link = a_link()
+    StaffAddress.objects.create(network="198.51.100.9", last_seen_at=timezone.now())
+    shop = APIClient(REMOTE_ADDR="198.51.100.9")
+
+    post(shop, link, "open", viewer="the-shop")
+
+    assert not StaffViewer.objects.exists()
+    assert post(shop, link, "start", email=EMAIL, viewer="the-shop").status_code == 200
 
 
 def test_staff_make_a_threads_link_by_hand_once_and_switch_it_off_and_on() -> None:
