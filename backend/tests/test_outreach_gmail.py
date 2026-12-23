@@ -9,6 +9,7 @@ import ssl
 import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import timedelta
 from email import message_from_bytes
 from pathlib import Path
 from threading import Thread
@@ -20,6 +21,7 @@ import sentry_sdk  # noqa: TID251  # what would be sent is caught here, never se
 from django.contrib.auth.models import User
 from django.db import OperationalError
 from django.test import Client
+from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 
 from outreach import gmail, gmail_follower, mailboxes, tasks
@@ -217,11 +219,14 @@ def test_no_other_mail_is_opened_or_kept(fake: FakeGmail) -> None:
     fake.put(2, ME, friend, "Dinner tonight?")
     fake.put(2, friend, ADDRESS, "Yes")
     fake.put(2, ME, friend, "Watch this video ad", headers="In-Reply-To: <4@mail.example>\n")
+    fake.put(4, ME, friend, "Lunch tomorrow?")
     mailbox = an_account()
-    mailboxes.check(mailbox)
-    fake.put(2, friend, ADDRESS, "Nice video ad")
-    fake.put(3, friend, ADDRESS, "A new video ad")
-    mailboxes.check(mailbox)
+    with gmail.Inbox(ADDRESS, PASSWORD) as inbox:
+        gmail.take_in_new(mailbox, inbox)
+        fake.put(2, friend, ADDRESS, "Nice video ad")
+        fake.put(2, ME, friend, "One more video ad", headers="In-Reply-To: <4@mail.example>\n")
+        fake.put(3, friend, ADDRESS, "A new video ad")
+        gmail.take_in_new(mailbox, inbox)
 
     assert fake.opened == []
     assert not OutreachThread.objects.exists()
@@ -230,6 +235,39 @@ def test_no_other_mail_is_opened_or_kept(fake: FakeGmail) -> None:
     assert asked == {"(X-GM-THRID)"}
     # And nothing in the account can be changed: All Mail is only ever looked at.
     assert not any(one.startswith("SELECT") for one in fake.commands)
+
+
+@pytest.mark.django_db
+def test_an_email_that_says_video_ads_begins_an_outreach_thread(fake: FakeGmail) -> None:
+    fake.put(THREAD, ME, SHOP, "I made 3 video ads of your Pick Variety Pack.")
+    fake.put(THREAD, SHOP, ADDRESS, "Yes")
+    mailboxes.check(an_account())
+    assert OutreachThread.objects.get().product_name == "Pick Variety Pack"
+    assert [text for _, text, _ in words()][1:] == ["Yes"]
+
+
+@pytest.mark.django_db
+def test_threads_missed_by_the_old_search_come_in_without_connecting_again(
+    fake: FakeGmail,
+) -> None:
+    """The search missed "video ads" until Dec 22 2026: an account checked before that has all
+    of its mail searched once more, on whichever connection, then only the last days."""
+    fake.put(1, "Old name <" + ADDRESS + ">", SHOP, FIRST).at -= timedelta(days=20)
+    mailbox = an_account()
+    mailbox.last_checked_at = timezone.now()
+    mailbox.uid_validity, mailbox.next_uid = fake.numbering, 2
+    mailbox.save()
+    newer = OutreachThread.objects.create(mailbox=mailbox, external_id="2", shop_email=SHOP)
+    newer.messages.create(sender="julian", external_id="<2>", text=FIRST, at=timezone.now())
+    Mailbox.objects.update(sender_name="Julian")
+    for _ in range(2):
+        mailbox.refresh_from_db()
+        mailboxes.check(mailbox)
+    assert OutreachThread.objects.count() == 2
+    searches = [one for one in fake.commands if "X-GM-RAW" in one]
+    assert ["after:" in one for one in searches] == [False, True]
+    # The old email doesn't bring back the name he had then.
+    assert mailbox.sender_name == "Julian"
 
 
 @pytest.mark.django_db
@@ -245,7 +283,7 @@ def test_a_thread_gmail_found_that_does_not_say_video_ad_is_not_kept(
     fake: FakeGmail, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(fake_gmail.Mail, "says", lambda mail, phrase: True)
-    fake.put(1, ME, SHOP, "The invoice")
+    fake.put(1, ME, SHOP, "The video adapter")
     fake.put(1, SHOP, ADDRESS, "Paid")
     mailboxes.check(an_account())
     assert fake.opened == [1]

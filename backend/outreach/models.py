@@ -52,6 +52,13 @@ class Mailbox(models.Model):
     # holds for as long as Gmail keeps the same numbering (uid_validity).
     uid_validity = models.BigIntegerField(null=True, blank=True, editable=False)
     next_uid = models.BigIntegerField(null=True, blank=True, editable=False)
+    # Gmail only: until then a shop's no can sit in a thread not taken in yet.
+    all_searched_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When all of its mail had been searched for outreach threads. Blank: not yet.",
+    )
     sender_name = models.CharField(
         max_length=200, blank=True, help_text="The name his emails from this Gmail account carry."
     )

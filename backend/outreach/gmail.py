@@ -1,9 +1,9 @@
 """Gmail, one account at a time, with an app password: finding the outreach threads, reading
 them over IMAP, and answering in them over SMTP.
 
-Only outreach threads are opened: those whose first email this account sent and says "video
-ad". Gmail's own search finds them; of every other email nothing but its thread's number is
-asked for, never its sender, subject or words. Nothing is marked read or changed.
+Only outreach threads are opened: those whose first email this account sent and says "video ad"
+or "video ads". Gmail's own search finds them; of every other email nothing but its thread's
+number is asked for, never its sender, subject or words. Nothing is marked read or changed.
 
 The app password goes from Mailbox.app_password() straight into the sign-in. Gmail's errors
 are said again in our own words, so that no error or log line holds it."""
@@ -42,7 +42,10 @@ from .shop_names import shop_domain, shop_name
 logger = logging.getLogger(__name__)
 
 # What tells an outreach thread: its first email says this (spec #2012).
-PHRASE = "video ad"
+_SAYS_IT = re.compile(r"\bvideo ads?\b")
+# The same for Gmail's search, which finds whole words only: "video ad" alone doesn't find the
+# emails that say "3 video ads" (seen live, Dec 22 2026).
+_SEARCH = r"in:sent {\"video ad\" \"video ads\"}"
 # Gmail's search learns of a sent email a little after it went, so each check looks for new
 # outreach threads this far back again.
 _LOOK_BACK = timedelta(days=2)
@@ -401,9 +404,10 @@ def take_in_new(mailbox: Mailbox, inbox: Inbox) -> None:
         ).exists():
             return
         _follow(mailbox, inbox, thread_id, uids)
+    mailbox.all_searched_at = mailbox.all_searched_at or started
     mailbox.last_checked_at = started
     mailbox.problem = ""
-    mailbox.save(update_fields=["last_checked_at", "problem"])
+    mailbox.save(update_fields=["all_searched_at", "last_checked_at", "problem"])
 
 
 def _done(mailbox: Mailbox, what: str, work: Callable[[], None]) -> None:
@@ -455,15 +459,16 @@ def _try_again(mailbox: Mailbox, inbox: Inbox) -> None:
 
 
 def _raw_search(since: datetime | None = None) -> str:
-    asked = f'in:sent \\"{PHRASE}\\"'
+    asked = _SEARCH
     if since:
         asked += f" after:{int(since.timestamp())}"
     return f'"{asked}"'
 
 
 def _saying_the_phrase(mailbox: Mailbox, inbox: Inbox) -> dict[str, set[int]]:
-    """The emails this account sent that say "video ad", by thread."""
-    checked = mailbox.last_checked_at
+    """The emails this account sent that say "video ad", by thread: in all of its mail until
+    that was searched once, then in the last days."""
+    checked = mailbox.last_checked_at if mailbox.all_searched_at else None
     asked = _raw_search(checked - _LOOK_BACK if checked else None)
     threads: dict[str, set[int]] = {}
     for some in batched(inbox.search("X-GM-RAW", asked), _UIDS_A_CALL, strict=False):
@@ -496,7 +501,7 @@ def _begin(mailbox: Mailbox, inbox: Inbox, thread_id: str, first: Email, later: 
     """Keep a new thread with its first email. False when it is no outreach thread. Its later
     emails are put aside in the same go, so that a check cut short doesn't lose them."""
     # Gmail's search can be looser than its words: look for the phrase ourselves.
-    says_it = PHRASE in " ".join(f"{first.subject} {first.text}".lower().split())
+    says_it = _SAYS_IT.search(" ".join(f"{first.subject} {first.text}".lower().split()))
     ours = {mailbox.address.lower(), first.from_address}
     shop_email = next((address for address in first.to if address not in ours), "")
     if not (first.was_sent and says_it and shop_email):
@@ -518,7 +523,11 @@ def _begin(mailbox: Mailbox, inbox: Inbox, thread_id: str, first: Email, later: 
     _keep(mailbox, thread, first)
     for uid in later:
         EmailToRetry.objects.get_or_create(mailbox=mailbox, external_id=_email_key(inbox, uid))
-    if first.from_name and first.from_name != mailbox.sender_name:
+    # An old thread can come in after a newer one: the newest name is the one he uses now.
+    newer = OutreachMessage.objects.filter(
+        thread__mailbox=mailbox, sender=OutreachMessage.Sender.JULIAN, at__gt=first.at
+    )
+    if first.from_name and first.from_name != mailbox.sender_name and not newer.exists():
         mailbox.sender_name = first.from_name[:200]
         mailbox.save(update_fields=["sender_name"])
     return True
@@ -532,9 +541,9 @@ def open_url(address: str, thread_id: str) -> str:
 
 
 def product_name(text: str) -> str:
-    """The X of "a video ad of your X", from the first email."""
+    """The X of "a video ad of your X" or "3 video ads of your X", from the first email."""
     found = re.search(
-        r"video\s+ad\s+(?:of|for)\s+your\s+(.+?)(?=(?<!\bDr)(?<!\bSt)(?<!\bMr)(?<!\bMrs)(?<!\bNo)[.!?](?:\s|$)|\n\s*\n|$)",
+        r"video\s+ads?\s+(?:of|for)\s+your\s+(.+?)(?=(?<!\bDr)(?<!\bSt)(?<!\bMr)(?<!\bMrs)(?<!\bNo)[.!?](?:\s|$)|\n\s*\n|$)",
         text,
         re.IGNORECASE | re.DOTALL,
     )

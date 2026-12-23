@@ -61,6 +61,10 @@ def _answer(message: OutreachMessage) -> ShopLink | None:
         return ShopLink.objects.filter(thread=thread).first()
     if not _allowed(message):
         return None
+    if mailboxes.connected_gmail().filter(all_searched_at=None).exists():
+        # The shop may have said no in a thread not taken in yet.
+        _try_later(message, "a Gmail account is still read for the first time")
+        return None
     try:
         # Julian may have written a moment ago, or the shop again: read the thread as it is now.
         mailboxes.refresh(thread)
