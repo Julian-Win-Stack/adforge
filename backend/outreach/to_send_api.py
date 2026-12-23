@@ -98,6 +98,8 @@ def _draft_rows() -> list[dict[str, Any]]:
                     [(one.job.number, one.file, one.created_at) for one in items if one],
                 )
             )
+        if draft.kind == Draft.Kind.VIDEO_OWED and (begun := _begun(draft.thread)):
+            found.append(_chat(begun, []))
         rows.append(
             {
                 **_shop(draft.thread),
@@ -131,8 +133,18 @@ def _known(draft: Draft) -> dict[str, str] | None:
     return None
 
 
-def _page(found: tuple[str, str] | None) -> dict[str, str] | None:
-    return {"url": found[0], "words": found[1]} if found else None
+def _begun(thread: OutreachThread) -> Session | None:
+    """The chat this shop's ad was started in after its yes, so the row leads there and not to
+    a second ad."""
+    shops = silence.same_shop(thread)
+    since = silence.first_yes_at(shops)
+    return chats.picked_for(shops, since) if since else None
+
+
+def _page(found: tuple[str, str] | None) -> dict[str, Any] | None:
+    if found is None:
+        return None
+    return {"url": found[0], "words": found[1], "shared": chats.on_shared_site(found[0])}
 
 
 def _pick_rows() -> list[dict[str, Any]]:

@@ -16,6 +16,7 @@ import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
 import { SessionList } from "./SessionList";
 import { sessionTitle, sessionTitleParts } from "./sessionTitle";
+import { linksToShop } from "./shopPage";
 import { TermsPage, termsInPath } from "./TermsPage";
 import { PayPage, payInPath } from "./PayPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
@@ -38,10 +39,12 @@ import {
   type Account,
   type Folder,
   type FreeAdsLimit,
+  type Sent,
   type Session,
   type ShopOffer,
   type StaffStatus,
 } from "./api";
+import { pickShop, type OwedPage } from "./outreachApi";
 import { useOutreachSummary } from "./outreachSummary";
 import { NO_STATUSES, type StatusesChange } from "./StaffNotes";
 import { goTo } from "./goTo";
@@ -363,7 +366,14 @@ function Workspace({
   // The staff page the open chat was opened from, for its way back.
   const [cameFrom, setCameFrom] = useState<CameFrom | null>(null);
   // The words a new chat starts with in its message box; each Start its ad is a new request.
-  const [startWith, setStartWith] = useState<{ words: string; request: number } | null>(null);
+  const [startWith, setStartWith] = useState<{
+    words: string;
+    page: OwedPage;
+    thread: number;
+    request: number;
+  } | null>(null);
+  /** Why To send may still offer to start an ad that was started. Goes with the chat. */
+  const [startNote, setStartNote] = useState<string | null>(null);
   /** What is typed in the open new chat, not sent. */
   const newChatWords = useRef("");
   const outreach = useOutreachSummary(account.is_staff);
@@ -570,6 +580,7 @@ function Workspace({
   function go(sessionId: string | null) {
     setChatSpot(null);
     setCameFrom(null);
+    setStartNote(null);
     // New chat, pressed while on a new chat, keeps what is typed there.
     if (sessionId !== null || openId !== null) setStartWith(null);
     setOpenId(sessionId);
@@ -589,12 +600,36 @@ function Workspace({
   }
 
   /** To send's Start its ad: a new chat with the product page typed in, for staff to send. */
-  function startAd(page: string) {
+  function startAd(page: OwedPage, thread: number) {
     const typed = openId === null ? newChatWords.current.trim() : "";
     const lose = "The new chat has words you haven't sent. Replace them with this product page?";
     if (typed !== "" && typed !== startWith?.words && !window.confirm(lose)) return;
     go(null);
-    setStartWith((before) => ({ words: page, request: (before?.request ?? 0) + 1 }));
+    setStartWith((before) => ({
+      words: page.url,
+      page,
+      thread,
+      request: (before?.request ?? 0) + 1,
+    }));
+  }
+
+  /** The shop's row on To send then leads to the chat just begun, so nobody pays for a second
+   * ad. Staff are told when it doesn't. */
+  async function tellToSend(sent: Sent, begun: { page: OwedPage; thread: number }) {
+    const pick = () => pickShop(sent.session.id, begun.thread);
+    if (!linksToShop(sent.message.text, begun.page)) {
+      setStartNote(
+        "This chat isn't on that shop's page, so To send still offers Start its ad for the shop.",
+      );
+      return;
+    }
+    try {
+      await pick().catch(pick);
+    } catch {
+      setStartNote(
+        "This shop's ad is started, but To send couldn't save that. Don't press Start its ad again.",
+      );
+    }
   }
 
   /** A dev note's Go to chat: the chat opens at the note's spot. */
@@ -622,9 +657,9 @@ function Workspace({
       data-resizing={sidebarDrag !== null || undefined}
       style={{ "--session-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
     >
-      {(error ?? signOutError) && (
+      {(error ?? signOutError ?? startNote) && (
         <p role="alert" className="notice info app-error">
-          {error ?? signOutError}
+          {error ?? signOutError ?? startNote}
         </p>
       )}
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
@@ -841,6 +876,7 @@ function Workspace({
         onSent={(sent) => {
           remember(sent.session);
           setOpenId(sent.session.id);
+          if (typedIn) void tellToSend(sent, typedIn);
           setStartWith(null);
         }}
         onWaitingChanged={(id, waiting) => {

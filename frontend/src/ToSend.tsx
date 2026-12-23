@@ -21,6 +21,7 @@ import {
   unskipPick,
   writeDraftAgain,
   type DraftRow,
+  type OwedPage,
   type OwedRow,
   type PickRow,
   type ShopChat,
@@ -65,7 +66,7 @@ export function ToSendDialog({
   /** An email went out: its chats are "Already sent" now. */
   onSent: () => void;
   /** A new chat for a shop's product page, its address typed in but not sent. */
-  onStartAd: (page: string) => void;
+  onStartAd: (page: OwedPage, thread: number) => void;
 }) {
   const [rows, setRows] = useState<ToSendRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -224,7 +225,8 @@ export function ToSendDialog({
                     row={row}
                     onActed={acted}
                     onSkipped={setSkipped}
-                    onStartAd={(page) => leaveFor(() => onStartAd(page))}
+                    onStartAd={(page) => leaveFor(() => onStartAd(page, row.thread))}
+                    onOpenChat={openChat}
                   />
                 ) : (
                   <DraftToSend
@@ -598,14 +600,17 @@ function VideoOwed({
   onActed,
   onSkipped,
   onStartAd,
+  onOpenChat,
 }: {
   row: OwedRow;
   onActed: () => Promise<void>;
   onSkipped: (skipped: Skipped) => void;
-  onStartAd: (page: string) => void;
+  onStartAd: (page: OwedPage) => void;
+  onOpenChat: (sessionId: string) => void;
 }) {
   const { busy, failed, press } = usePress(onActed);
   const { page } = row;
+  const begun = row.chats[0];
 
   async function skip() {
     if (await press("skip", () => skipDraft(row.draft))) onSkipped(skippedDraft(row));
@@ -617,15 +622,26 @@ function VideoOwed({
       onActed={onActed}
       buttons={
         <>
+          {begun && (
+            <button
+              type="button"
+              className="text-button primary tap-area"
+              onClick={() => onOpenChat(begun.session)}
+            >
+              Open its chat
+            </button>
+          )}
           {page && (
             <>
-              <button
-                type="button"
-                className="text-button primary tap-area"
-                onClick={() => onStartAd(page.url)}
-              >
-                Start its ad
-              </button>
+              {!begun && (
+                <button
+                  type="button"
+                  className="text-button primary tap-area"
+                  onClick={() => onStartAd(page)}
+                >
+                  Start its ad
+                </button>
+              )}
               <a
                 className="text-button outlined tap-area"
                 href={page.url}
@@ -648,8 +664,9 @@ function VideoOwed({
       }
     >
       <p className="to-send-draft to-send-owed">
-        No draft yet. You promised this shop a video. Make its ad, set “Ready to send”, and the
-        draft appears here.
+        {begun
+          ? "Its ad is being made. Set its chat to “Ready to send” when it's good, and the draft appears here."
+          : "No draft yet. You promised this shop a video. Make its ad, set “Ready to send”, and the draft appears here."}
       </p>
       {failed && (
         <p role="alert" className="to-send-problem">

@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 
 from activity import timeline
 from activity.models import Row, SharedAnswer, StaffViewer
-from chat.models import Attachment, SharedVideo
+from chat.models import Attachment, Session, SharedVideo
 from gateway.fake import FakeModel
 from outreach import (
     chats,
@@ -356,7 +356,11 @@ def test_a_shop_that_never_used_its_link_is_owed_its_video(client: APIClient, ju
     [row] = rows(client)
     assert row["known"]["words"].endswith("days ago, got the automatic reply,")
     assert row["known"]["end"] == "hasn't used its link."
-    assert row["page"] == {"url": "https://oakridge.example", "words": "Open its site"}
+    assert row["page"] == {
+        "url": "https://oakridge.example",
+        "words": "Open its site",
+        "shared": False,
+    }
     ShopLink.objects.update(product_page="https://oakridge.example/board", opened_at=yes)
     [row] = rows(client)
     assert row["page"]["words"] == "Open its product page"
@@ -633,6 +637,44 @@ def test_the_owed_row_stays_while_an_older_chat_is_held_back(
     assert [row["kind"] for row in rows(client)] == ["video_owed"]
     status(newer, "Ready to send")  # Both ready: he is asked whose ads go in.
     assert owed() is None
+
+
+def test_the_owed_row_names_the_chat_its_ad_is_made_in_until_that_is_deleted(
+    client: APIClient, julian: User
+) -> None:
+    thread = a_thread(shop_email="tom@etsy.example", website="")
+    thread.messages.update(at=timezone.now() - 9 * DAY)
+    assert owed()
+    assert rows(client)[0]["chats"] == []
+    begun = a_chat(name="Walnut board", ads=0, owner=julian)
+    client.put(f"/api/outreach/chats/{begun.pk}/", {"thread": thread.pk}, format="json")
+    assert [chat["session"] for chat in rows(client)[0]["chats"]] == [str(begun.pk)]
+    Session.objects.filter(pk=begun.pk).update(deleted_at=timezone.now())
+    assert rows(client)[0]["chats"] == []
+
+
+def test_the_newest_chat_picked_after_the_first_yes_is_the_one_its_ad_is_made_in(
+    client: APIClient, julian: User
+) -> None:
+    thread, other = a_thread(), a_thread("other", shop_email="Tom@oakridge.example")
+    thread.messages.update(at=timezone.now() - 9 * DAY)
+    other.messages.update(at=timezone.now() - 5 * DAY)
+    picked = {}
+    for days_ago, its in ((10, thread), (7, thread), (6, other)):
+        chat = a_chat(name="Board", ads=0, owner=julian)
+        Session.objects.filter(pk=chat.pk).update(created_at=timezone.now() - days_ago * DAY)
+        chats.pick_shop(chat, its)
+        picked[days_ago] = chat
+    assert owed()
+
+    def shown() -> list[str]:
+        return [chat["session"] for chat in rows(client)[0]["chats"]]
+
+    assert shown() == [str(picked[6].pk)]
+    picked[6].delete()
+    assert shown() == [str(picked[7].pk)]
+    picked[7].delete()
+    assert shown() == []  # The one from before its yes was not made for it.
 
 
 def test_a_draft_in_one_thread_ends_what_is_owed_in_another() -> None:

@@ -325,6 +325,18 @@ def ready_changed(session: Session) -> None:
     transaction.on_commit(tasks.keep_drafts.delay)
 
 
+def picked_for(threads: QuerySet[OutreachThread], since: datetime) -> Session | None:
+    """The newest chat made `since` then that staff picked one of these threads for by hand,
+    as Start its ad does."""
+    picked = made_by_staff().filter(shop_chat__thread__in=threads, created_at__gte=since)
+    return picked.order_by("-created_at").first()
+
+
+def on_shared_site(page: str) -> bool:
+    """Whether many shops sell on this page's site, so only the page itself is the shop's."""
+    return is_shared_site(_site(page))
+
+
 def pick_shop(session: Session, thread: OutreachThread) -> None:
     """Staff say which shop this chat is for."""
     ShopChat.objects.update_or_create(session=session, defaults={"thread": thread, "left_out": ""})
