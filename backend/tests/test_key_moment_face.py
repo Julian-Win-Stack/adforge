@@ -42,7 +42,7 @@ def _offer_ideas(
     ideas[0]["who_is_on_screen"] = who
     ideas[0]["face_on_screen"] = face or _face_from(who)
     for idea in ideas:
-        idea["length_reason"] = "One moment is enough to tell the story."
+        idea["longer_adds"] = "You would also see it used again the next day."
     _card_shown(producer, link, card={**CARD, "ideas": ideas, **options})
 
 

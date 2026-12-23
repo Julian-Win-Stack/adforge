@@ -264,7 +264,7 @@ def make_the_ad(
                 "special_shot": "A close shot shows the product doing the task.",
                 "opens": opening,
                 "why": "It shows what the product does.",
-                "length_reason": "It gives the demonstration time to read clearly.",
+                "longer_adds": "You would also see it used again the next day.",
                 "who_is_on_screen": "A presenter shows how they use the product.",
                 "key_moment": "",
                 "face_on_screen": "face_in_view",

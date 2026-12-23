@@ -49,7 +49,7 @@ def _idea_with_people(face: str) -> list[dict[str, Any]]:
     ideas[0]["who_is_on_screen"] = PERSON_IDEA
     ideas[0]["face_on_screen"] = face
     for idea in ideas:
-        idea["length_reason"] = "One moment is enough to tell the story."
+        idea["longer_adds"] = "You would also see it used again the next day."
     return ideas
 
 

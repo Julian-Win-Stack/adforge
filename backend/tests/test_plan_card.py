@@ -100,7 +100,7 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
         "shots": shots_for(seconds),
         "reason_seen": f"A held mug makes the reason for {idea['title']} visible.",
         "special_shot": f"The close shot shows the mug's finish for {idea['title']}.",
-        "length_reason": "That gives the moment time to play at real speed.",
+        "longer_adds": "You would also see the mug still steaming at the office.",
         "who_is_on_screen": "No one.",
         "key_moment": "",
         "face_on_screen": "no_one",
@@ -223,7 +223,7 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
             {
                 **idea,
                 "shots": SHOWN_SHOTS,
-                "length_reason": "That gives the moment time to play at real speed.",
+                "longer_adds": "You would also see the mug still steaming at the office.",
                 "facts": ["Product only", "No talking", "2 shots"],
                 "sells": f"what makes {idea['title']} different",
                 "different_from_video": "",
@@ -995,7 +995,10 @@ def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
         title = IDEAS[number - 1]["title"]
         said = f"Ad {number}: I'll make “{title}”, about {seconds} seconds.\nOpens on {title}."
         assert ("agent", said) in chat(api, session_id)
-    assert all(f"Ad {i}:" in results_of("take_owners_idea")[0] for i in (1, 2))
+    [taken] = results_of("take_owners_idea")
+    assert all(f"Ad {i}:" in taken for i in (1, 2))
+    # Only the 15-second idea grew, so only it carries what 30 seconds adds.
+    assert taken.count(plan_card.LONGER_NOTE) == (1 if length is not None else 0)
 
 
 @pytest.mark.parametrize(

@@ -133,7 +133,7 @@ def test_the_reference_breakdown_guides_ideas_and_the_correct_ad_plan(
     assert shown["questions"][0]["choices"][1] == {
         **idea,
         "shots": SHOWN_SHOTS,
-        "length_reason": "That gives the moment time to play at real speed.",
+        "longer_adds": "You would also see the mug still steaming at the office.",
         "facts": ["Product only", "No talking", "2 shots"],
         "sells": _card_idea(idea)["sells"],
     }

@@ -238,7 +238,10 @@ export type CardPlan = (
   built_on: string;
   /** The whole ad in one sentence; on a card saved before #1257, what its first seconds show. */
   opens: string;
+  /** Why the idea needs its length, on a card saved before #2057. */
   length_reason?: string;
+  /** What a 30-second version of the ad would also show, for the length step. */
+  longer_adds?: string;
   /** On a whole-ad idea: who is in it and whether a face shows, talking, and how many shots,
    * each part already worded; parts the idea has no box for are left out. */
   facts?: string[];

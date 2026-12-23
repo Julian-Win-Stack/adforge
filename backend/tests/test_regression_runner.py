@@ -518,7 +518,7 @@ IDEAS = [
         "special_shot": "A close view shows the product as they use it.",
         "opens": f"Opens on {title}.",
         "why": "The buyer can see how it fits their routine.",
-        "length_reason": "The product demonstration needs room for each step.",
+        "longer_adds": "You would also see it used again the next day.",
         "who_is_on_screen": "A customer uses the product. No spoken lines.",
         "key_moment": "",
         "face_on_screen": "face_in_view",

@@ -1824,7 +1824,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
-.plan-card-sells-label {
+.plan-card-sells-label,
+.plan-card-adds-label {
   font-weight: 500;
 }
 

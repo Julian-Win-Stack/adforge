@@ -103,6 +103,11 @@ CLOSEST_PHOTO_SHOT = (
     "which photo would make the owner's shot real. Do not wait for that photo: make the ad now, "
     "and tell the owner in one line with the finished ad which photo would add their shot."
 )
+LONGER_NOTE = (
+    "The owner set about 30 seconds, longer than this idea's own shots. What you wrote that a "
+    "30-second version adds:"
+)
+LONGER_NEXT = "Give anything new it names its own shots in the plan."
 PRODUCT_PHOTO_SIDES = 'The product description says: "{label}: {sides}"'
 # Chosen ideas the owner's words changed when the Producer took them, by their index on the
 # card.
@@ -361,10 +366,17 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "owner gave a length, make the shots and end card add up to within "
         f"{pace.LENGTH_ALLOWANCE_SECONDS} seconds of it."
     )
-    length_reason: str | None = Field(
+    longer_adds: str | None = Field(
         default=None,
-        description="In one plain sentence for the owner, say why the idea needs this length, "
-        "from what its shots must show at real speed.",
+        description="For the shop owner, who may choose about 30 seconds instead of this idea's "
+        "own length: one short plain sentence, about 15 words, on what a 30-second version of "
+        "this ad would also show, beyond the shots above. The owner reads it under that choice, "
+        "after the words 'In this ad:', and when they choose it the plan gives what you name "
+        "here its own shots, so name moments a camera could film, not a mood or a slower pace. "
+        "When a longer version would only repeat what is there, as product shots with no story "
+        "often do, say that, and that short is better. Example for an invented scarf: 'You "
+        "would also see her get home, still warm, and hang it by the door.' Leave it blank when "
+        "the owner already gave a length, or when this idea runs about 30 seconds itself.",
     )
     who_is_on_screen: str | None = Field(
         default=None,
@@ -862,10 +874,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
                     "seconds": [None, 15, 30],
                     "tradeoffs": [
                         "",
-                        "More people watch to the end, and the price shows sooner. "
-                        "Best for one clear moment.",
-                        "The moment gets room to breathe. It takes longer to make, "
-                        "and more clips means more chances of a flaw.",
+                        "Gets one message across. More people watch to the end.",
+                        "Viewers get time to feel something, and the ad can say more.",
                     ],
                     "pick": 0,
                 },
@@ -880,6 +890,8 @@ def _saved_idea(made: OneAgentIdea, given: int | None) -> dict[str, Any]:
     for box in _IDEA_RESTART_FALLBACK_BOXES:
         if box not in made.model_fields_set:
             idea.pop(box, None)
+    if not _written(idea.get("longer_adds")):
+        idea.pop("longer_adds", None)
     idea["seconds"] = given if given is not None else idea_seconds(made)
     return idea
 
@@ -2327,6 +2339,8 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         )
         if any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
+        if (adds := idea.get("longer_adds")) and _grew_to_30(idea):
+            detail += f" {LONGER_NOTE} {adds} {LONGER_NEXT}"
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if moment := idea.get("key_moment"):
@@ -2340,6 +2354,15 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
     if special_shot := idea.get("special_shot"):
         detail += f" The shot that shows it: {special_shot} Keep that shot in the plan."
     return detail
+
+
+def _grew_to_30(idea: dict[str, Any]) -> bool:
+    """Whether the ad's length is about 30 seconds and the idea's own shots make about 15."""
+    own = pace.own_ad_seconds(sum(shot["seconds"] for shot in idea["shots"]))
+    return (
+        pace.set_length_near(idea["seconds"]) == pace.LONGEST_AD
+        and pace.set_length_near(own) == pace.SHORTEST_AD
+    )
 
 
 def _written(box: Any) -> str:
