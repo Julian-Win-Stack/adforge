@@ -1,4 +1,11 @@
-import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { showChat, startRecording } from "./pageSeen";
 import { startReplay } from "./screenReplay";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
@@ -366,7 +373,13 @@ function Workspace({
   // The account's free ad limit for the meter (ticket #1585): first as the server said who
   // is signed in, then as the open chat of their own or the card check last heard it.
   const [limit, setLimit] = useState<FreeAdsLimit | null>(account.ad_limit ?? null);
-  const [seeingPricing, setSeeingPricing] = useState(false);
+  // The Pricing window, and what opened it: See pricing, or a download of a watched ad.
+  const [seeingPricing, setSeeingPricing] = useState<false | "meter" | "download">(false);
+  // The finished ads this shop has watched, as `chat:ad`: kept here so they outlast a change of
+  // chat, and read when a download ends.
+  const watchedAds = useRef(new Set<string>());
+  // The ads whose download already opened it on this page load: once per ad.
+  const offeredAfter = useRef(new Set<string>());
   const [settingPassword, setSettingPassword] = useState(false);
   const setPassword = account.set_password ? () => setSettingPassword(true) : undefined;
   // Signing in again as the same person keeps this app, so their count is read again.
@@ -618,6 +631,7 @@ function Workspace({
           limit={limit}
           onPress={openOfferPage}
           onClose={() => setSeeingPricing(false)}
+          seenAs={seeingPricing}
         />
       )}
       {settingPassword && (
@@ -641,7 +655,7 @@ function Workspace({
         onDevNotes={
           account.is_staff ? () => setSeeingDevNotes({ note: null, fromList: false }) : undefined
         }
-        meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing(true)} />}
+        meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing("meter")} />}
         sessions={sessions}
         staffStatuses={staffStatuses}
         copiedAfter={copiedAfter}
@@ -729,6 +743,15 @@ function Workspace({
         onCardChecked={onCardChecked}
         onSetPassword={setPassword}
         onLimitChanged={setLimit}
+        onAdWatched={(ad) => watchedAds.current.add(`${openId}:${ad}`)}
+        onAdDownloaded={(ad) => {
+          // A failed charge to retry is not the offer: that box stays where it is.
+          if (!limit?.offer || limit.offer.kind === "retry") return;
+          const key = `${openId}:${ad}`;
+          if (!watchedAds.current.has(key) || offeredAfter.current.has(key)) return;
+          offeredAfter.current.add(key);
+          setSeeingPricing("download");
+        }}
         title={heading?.main ?? null}
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}

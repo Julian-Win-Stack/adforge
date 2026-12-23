@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { answerPostQuestion, readPostQuestion, type PostAnswerPick } from "./api";
 
 /** The Post question's box under one ad (ticket #1774): asked once the owner has watched the
@@ -40,13 +40,18 @@ export function usePostQuestion({
   asks,
   videos,
   shown,
+  onWatched,
 }: {
   sessionId: string | null;
   /** False for staff and for a chat that isn't the signed-in person's own. */
   asks: boolean;
   videos: ReadonlyMap<number, readonly string[]>;
   shown: number | null;
+  /** The owner has watched this ad (to half, now or on an earlier visit), asked about or
+   * not. May be called again for the same ad. */
+  onWatched?: (ad: number) => void;
 }): PostQuestion {
+  const heardWatched = useEffectEvent((ad: number) => onWatched?.(ad));
   const [held, setHeld] = useState<Boxes>(() => empty(sessionId, shown));
   let state = held;
   if (held.session !== sessionId) {
@@ -72,7 +77,7 @@ export function usePostQuestion({
     if (!asks || sessionId === null || finished === "") return;
     let current = true;
     readPostQuestion(sessionId)
-      .then((ads) => {
+      .then(({ ads, watched }) => {
         if (!current) return;
         setHeld((before) => {
           if (before.session !== sessionId) return before;
@@ -87,6 +92,7 @@ export function usePostQuestion({
           }
           return { ...before, boxes };
         });
+        watched.forEach((ad) => heardWatched(ad));
       })
       .catch(() => undefined);
     return () => {
@@ -94,17 +100,19 @@ export function usePostQuestion({
     };
   }, [asks, sessionId, finished]);
 
-  // A play on the page of an asked ad's video that reaches half, or its end.
+  // A play on the page of a finished ad's video that reaches half, or its end.
   useEffect(() => {
     if (!enabled) return;
     const byAddress = new Map(JSON.parse(addresses) as [string, number][]);
     function heard(event: Event) {
       const video = event.target;
       if (!(video instanceof HTMLVideoElement)) return;
-      const ad = byAddress.get(pathOf(video.currentSrc || video.src));
+      // A saved copy plays from a `blob:` address and names its real one in `data-video`.
+      const ad = byAddress.get(pathOf(video.dataset.video || video.currentSrc || video.src));
       if (ad === undefined) return;
       const half = Number.isFinite(video.duration) && video.currentTime >= video.duration / 2;
       if (event.type !== "ended" && !half) return;
+      heardWatched(ad);
       change(ad, (box) => (box.watched ? box : { ...box, watched: true }), false);
     }
     document.addEventListener("timeupdate", heard, true);

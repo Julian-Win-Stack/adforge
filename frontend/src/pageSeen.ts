@@ -621,9 +621,13 @@ export function setReplay(address: string | null) {
   replay = address;
 }
 
-/** The founding offer's box was at least half on screen, in the out-of-ads stop or in the
- * usage meter's popup: once per page load per place per chat. */
-export function offerSeen(where: "stop" | "meter") {
+/** Where a shop can see the founding offer's box: the out-of-ads stop, the Pricing window
+ * opened from the usage meter, or that window opened by a download of a watched ad. */
+export type OfferPlace = "stop" | "meter" | "download";
+
+/** The founding offer's box was at least half on screen: once per page load per place per
+ * chat. */
+export function offerSeen(where: OfferPlace) {
   try {
     if (!recording?.app) return;
     const key = `${where}:${openChat ?? ""}`;

@@ -2149,11 +2149,17 @@ export async function endFixPointer(
 export type PostQuestionAd = { ad: number; watched: boolean };
 export type PostAnswerPick = "yes" | "not_yet";
 
-/** The chat's ads still to be asked about for its signed-in owner; none for anyone else. */
-export async function readPostQuestion(sessionId: string): Promise<PostQuestionAd[]> {
+/** The chat's ads still to be asked about for its signed-in owner, and every finished ad of
+ * the chat a recorded play of theirs took to half (`watched`); none for anyone else. */
+export async function readPostQuestion(
+  sessionId: string,
+): Promise<{ ads: PostQuestionAd[]; watched: number[] }> {
   const response = await apiFetch(`/api/sessions/${sessionId}/post-question/`);
-  const said = await readJson<{ ads?: PostQuestionAd[] }>(response);
-  return Array.isArray(said?.ads) ? said.ads : [];
+  const said = await readJson<{ ads?: PostQuestionAd[]; watched?: number[] }>(response);
+  return {
+    ads: Array.isArray(said?.ads) ? said.ads : [],
+    watched: Array.isArray(said?.watched) ? said.watched : [],
+  };
 }
 
 /** Saves a pick (no `why`), a Send (`why`, blank allowed) or a close. Only staff read it. */

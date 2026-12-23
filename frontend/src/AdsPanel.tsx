@@ -78,6 +78,7 @@ export function AdsPanel({
   onChoose,
   onClose,
   onMarkFix,
+  onDownloaded,
   ask,
   earlier,
   postQuestion = null,
@@ -93,6 +94,8 @@ export function AdsPanel({
   onChoose: (ad: number) => void;
   onClose: () => void;
   onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
+  /** The owner downloaded a video of this ad, its newest or an earlier one. */
+  onDownloaded?: (ad: number) => void;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
   /** “Would you post this ad?” under the shown ad's video, for the chat's own shop owner. */
@@ -199,6 +202,7 @@ export function AdsPanel({
           sessionId={sessionId}
           entry={shown}
           onMarkFix={onMarkFix}
+          onDownloaded={onDownloaded}
           ask={ask?.ad === shown.ad ? ask : null}
           earlier={earlier?.ad === shown.ad ? earlier : null}
           postQuestion={postQuestion}
@@ -219,6 +223,7 @@ function EarlierVersion({
   devNoted = false,
   playing,
   onPlay,
+  onDownloaded,
 }: {
   sessionId: string | null;
   video: PanelAd["videos"][number];
@@ -227,6 +232,7 @@ function EarlierVersion({
   devNoted?: boolean;
   playing: boolean;
   onPlay: () => void;
+  onDownloaded?: () => void;
 }) {
   const share = useShare({
     sessionId: sessionId ?? "",
@@ -252,6 +258,7 @@ function EarlierVersion({
         url={video.attachment.url}
         early={false}
         label={`Download version ${number}`}
+        onDownloaded={onDownloaded}
       />
       {sessionId !== null && (
         <>
@@ -271,6 +278,7 @@ function AdView({
   ask,
   earlier,
   onMarkFix,
+  onDownloaded,
   postQuestion,
   fixPointer,
   devNotes,
@@ -278,6 +286,7 @@ function AdView({
 }: {
   sessionId: string | null;
   entry: PanelAd;
+  onDownloaded?: (ad: number) => void;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
   postQuestion: PostQuestion | null;
@@ -391,6 +400,7 @@ function AdView({
               playsInline
               preload="auto"
               src={src}
+              data-video={showing.attachment.url}
               autoPlay={!isNewest}
               aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
               onPlay={() => setPlaying(true)}
@@ -415,6 +425,7 @@ function AdView({
               className="results-panel-download tap-area"
               url={newest.attachment.url}
               early
+              onDownloaded={() => onDownloaded?.(entry.ad)}
             />
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
@@ -478,6 +489,7 @@ function AdView({
                       )
                     }
                     playing={showing === one}
+                    onDownloaded={() => onDownloaded?.(entry.ad)}
                     onPlay={() => play(index)}
                   />
                 ))}
