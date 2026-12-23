@@ -139,6 +139,59 @@ export type ActivityLinks = {
   shared_videos: SharedVideoActivity[];
 };
 
+/** One answer to the question under a shared video, as the Feedback tab lists it. */
+export type FeedbackRow = {
+  id: number;
+  at: string;
+  shop: string;
+  answer: string;
+  text: string;
+  /** "Ad 2". */
+  video: string;
+  /** "watched 2 times, to the end". */
+  watched: string;
+  downloaded: boolean;
+  thread_url: string | null;
+  /** Why there is no thread to open, in words. */
+  no_thread: string | null;
+  session: { id: string; name: string; hidden: boolean };
+};
+
+export type Feedback = {
+  asked_from: string;
+  watched_to_the_end: number;
+  /** Everyone who answered, and since `saw_from` everyone it came on screen for. */
+  saw_the_question: number;
+  saw_from: string;
+  answered: number;
+  answers: FeedbackRow[];
+};
+
+/** One answer with all there is about the person who gave it. */
+export type FeedbackPerson = FeedbackRow & {
+  /** Null once the file is no longer kept. */
+  video_file: string | null;
+  video_link: string;
+  video_stopped: boolean;
+  wrote_to: string | null;
+  /** What they did with every video we sent, newest first. */
+  seen: {
+    id: number;
+    at: string;
+    video: string;
+    what: string;
+    device: string;
+    browser: string;
+  }[];
+  /** How many there are; `seen` holds the newest. */
+  seen_in_all: number;
+  other_people: number;
+  other_answers: FeedbackRow[];
+  person: ActivityPerson | null;
+  /** Why there is no person, in words. */
+  no_person: string | null;
+};
+
 async function answer<T>(response: Response): Promise<T> {
   if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
   return (await response.json()) as T;
@@ -164,6 +217,15 @@ export async function personActivity(
 /** Sign-up links and shared videos, with their opens. */
 export async function activityLinks(): Promise<ActivityLinks> {
   return answer<ActivityLinks>(await apiFetch("/api/activity/links/"));
+}
+
+/** Every answer to the question under a shared video, newest first. */
+export async function listFeedback(): Promise<Feedback> {
+  return answer<Feedback>(await apiFetch("/api/activity/feedback/"));
+}
+
+export async function feedbackPerson(id: number): Promise<FeedbackPerson> {
+  return answer<FeedbackPerson>(await apiFetch(`/api/activity/feedback/${id}/`));
 }
 
 /** This was me (`mine`) or Undo on one shared link's row (spec #1971). */

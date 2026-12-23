@@ -12,6 +12,8 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/fix-pointer/", api.FixPointer.as_view()),
     path("activity/", api.Everyone.as_view()),
     path("activity/links/", api.Links.as_view()),
+    path("activity/feedback/", api.Feedback.as_view()),
+    path("activity/feedback/<int:answer_id>/", api.FeedbackAnswer.as_view()),
     path("activity/<int:user_id>/", api.PersonTimeline.as_view()),
     path("activity/rows/<int:row_id>/mine/", api.Mine.as_view()),
 ]

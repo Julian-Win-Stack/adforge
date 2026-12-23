@@ -8278,6 +8278,111 @@ button.activity-person:hover,
   }
 }
 
+/* Activity's Feedback tab: each answer with its ways to the thread and the chat, and all there
+   is about the person beside the list. */
+.feedback-count {
+  margin: 0 0 4px;
+  color: var(--text);
+  font-size: var(--font-size-15);
+}
+
+.feedback-answer {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.feedback-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.feedback-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  /* On top, room for the links' tap areas, which must not cover the row's own button. */
+  padding: 6px 8px 12px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+/* Under the row, not over its corner: the row has two of them. */
+.activity-person-item .feedback-ways .activity-thread {
+  position: relative;
+  top: auto;
+  right: auto;
+}
+
+.feedback-person {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.feedback-person > * {
+  flex-shrink: 0;
+}
+
+.feedback-person > .feedback-ways {
+  padding: 0;
+}
+
+.feedback-person h3 {
+  margin: 0;
+}
+
+.feedback-person h4 {
+  margin: 12px 0 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.feedback-person .activity-row-links,
+.feedback-person .activity-quiet {
+  margin: 0;
+}
+
+.feedback-video {
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 360px;
+  border-radius: var(--radius-12);
+  background: var(--bg);
+}
+
+.feedback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  list-style: none;
+}
+
+.feedback-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.feedback-list time {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.feedback-timeline {
+  align-self: flex-start;
+}
+
 /* Staff's Connections page (spec #2012): one row per mailbox, with whether it works. */
 .connections-dialog {
   width: min(720px, 100%);
@@ -9777,6 +9882,16 @@ button.shop-words-chip {
 
   .activity-row-links {
     --tap-room-x: 6px;
+  }
+
+  .feedback-ways {
+    --tap-room-x: 8px;
+    --tap-room-y: 6px;
+  }
+
+  /* The video is right above. */
+  .feedback-person .activity-row-links {
+    --tap-room-y: 8px;
   }
 
   /* Its row's own button is right above. */

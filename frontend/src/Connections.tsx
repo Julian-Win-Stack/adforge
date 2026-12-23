@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { fullTime } from "./Activity";
+import { fullTime } from "./activityParts";
 import { ApiError } from "./api";
 import { CloseIcon } from "./icons";
 import {

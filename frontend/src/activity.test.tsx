@@ -11,6 +11,8 @@ import type {
   ActivityPerson,
   ActivityRow,
   ActivityStep,
+  FeedbackPerson,
+  FeedbackRow,
 } from "./activityApi";
 
 const NOW = "2026-12-16T12:00:00Z";
@@ -241,7 +243,55 @@ const LINKS: ActivityLinks = {
   ],
 };
 
-/** Stands in for the server: who is signed in, their chats, and the three Activity reads. */
+const NO_STYLE: FeedbackRow = {
+  id: 7,
+  at: "2026-12-16T09:00:00Z",
+  shop: "Oakridge",
+  answer: "Not yet, it's not my style",
+  text: "I like slower videos",
+  video: "Ad 1",
+  watched: "watched 2 times, to the end",
+  downloaded: false,
+  thread_url: "https://mail.example/thread-1",
+  no_thread: null,
+  session: CHAT,
+};
+
+const NO_THREAD: FeedbackRow = {
+  ...NO_STYLE,
+  id: 6,
+  shop: "Fern Rings",
+  answer: "Yes, I'd post it",
+  text: "",
+  thread_url: null,
+  no_thread: "No email thread found",
+  session: { ...CHAT, id: "session-2", hidden: true },
+};
+
+const OAKRIDGE_PERSON: FeedbackPerson = {
+  ...NO_STYLE,
+  video_file: "/media/ads/ad1.mp4",
+  video_link: "https://app.example/watch/abc",
+  video_stopped: false,
+  wrote_to: "hello@oakridge.example",
+  seen: [
+    {
+      id: 40,
+      at: "2026-12-16T08:58:00Z",
+      video: "Ad 1",
+      what: "played to 0:19 of 0:19, to the end",
+      device: "phone",
+      browser: "Safari",
+    },
+  ],
+  seen_in_all: 60,
+  other_people: 1,
+  other_answers: [],
+  person: SHOP,
+  no_person: null,
+};
+
+/** Stands in for the server: who is signed in, their chats, and the Activity reads. */
 function fakeBackend({
   staff,
   people = [OTHER, SHOP],
@@ -304,6 +354,17 @@ function fakeBackend({
         })),
       });
     }
+    if (path === "/api/activity/feedback/") {
+      return Response.json({
+        asked_from: "2026-12-14T00:00:00Z",
+        watched_to_the_end: 8,
+        saw_the_question: 5,
+        saw_from: "2026-12-16T00:00:00Z",
+        answered: 2,
+        answers: [NO_STYLE, NO_THREAD],
+      });
+    }
+    if (path === "/api/activity/feedback/7/") return Response.json(OAKRIDGE_PERSON);
     if (path === "/api/activity/12/") {
       const before = asked.searchParams.get("before");
       if (before) return Response.json({ person: SHOP, more: false, rows: OLDER });
@@ -682,4 +743,42 @@ test("This was me greys a shared link's row as yours, and Undo brings it back", 
   expect(backend.requests).toContain("/api/activity/rows/40/mine/");
   await user.click(within(mine).getByRole("button", { name: "Undo" }));
   expect(await videos.findByText(/Person 1 · opened/)).toBeTruthy();
+});
+
+test("the Feedback tab lists every answer, and a press opens all about that person", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  await user.click(dialog.getByRole("tab", { name: "Feedback" }));
+
+  const answers = within(await dialog.findByRole("list", { name: "Answers" }));
+  expect(dialog.getByText(/watched to the end,/).textContent).toBe(
+    "8 watched to the end, 5 saw the question, 2 answered",
+  );
+  const [oakridge, fern] = answers.getAllByRole("listitem");
+  expect(oakridge.textContent).toContain("“I like slower videos”");
+  expect(oakridge.textContent).toContain("Ad 1, watched 2 times, to the end");
+  const thread = within(oakridge).getByRole("link", { name: "Open thread with Oakridge" });
+  expect(thread.getAttribute("href")).toBe("https://mail.example/thread-1");
+  expect(within(fern).getByText("No email thread found")).toBeTruthy();
+  expect(within(fern).getByText("Its chat was deleted")).toBeTruthy();
+  expect(within(fern).queryByRole("link")).toBeNull();
+
+  await user.click(answers.getByRole("button", { name: /^Oakridge/ }));
+  const person = within(await dialog.findByRole("region", { name: "Oakridge" }));
+  expect(person.getByText("You wrote to hello@oakridge.example")).toBeTruthy();
+  expect(person.getByLabelText("Ad 1").getAttribute("src")).toBe("/media/ads/ad1.mp4");
+  expect(person.getByText(/to the end · phone · Safari/)).toBeTruthy();
+  expect(person.getByText("Showing the newest 1 of 60.")).toBeTruthy();
+  await user.click(person.getByRole("button", { name: "See everything they did in the app" }));
+  expect(await dialog.findByRole("list", { name: "Timeline" })).toBeTruthy();
+
+  await user.click(dialog.getByRole("tab", { name: "Feedback" }));
+  await user.click(await dialog.findByRole("link", { name: "Open chat of Oakridge" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
+  await waitFor(() =>
+    expect(document.querySelector(".chat-title")?.textContent).toBe("Double Knot Ring"),
+  );
 });
