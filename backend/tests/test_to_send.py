@@ -519,6 +519,36 @@ def test_a_video_that_stays_keeps_its_place_when_another_is_swapped(
     assert draft.text.startswith(f"a. {draft.videos[1]['link']}\nb. {kitchen}\n")
 
 
+def test_send_is_locked_while_the_ad_is_being_changed(
+    client: APIClient, fake_model: FakeModel, mail: FakeMail
+) -> None:
+    a_thread()
+    session = a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+
+    def lock() -> str:
+        draft.refresh_from_db()
+        says: str = rows(client)[0]["being_changed"]
+        return says
+
+    def works(on: bool) -> None:
+        Session.objects.filter(pk=session.pk).update(producer_running=on)
+
+    assert lock() == ""
+    works(True)
+    assert lock() == drafts.BEING_CHANGED
+    answer = client.post(
+        f"/api/outreach/drafts/{draft.pk}/send/", {"text": draft.text}, format="json"
+    )
+    assert (answer.status_code, answer.json()["detail"]) == (409, drafts.BEING_CHANGED)
+    works(False)  # The change failed, or was paused.
+    assert lock() == ""
+    newest = finish(session, 1, version=2)  # Its link is not in the email yet.
+    assert lock() == drafts.BEING_CHANGED
+    drafts.keep()
+    assert (lock(), files_of(draft), mail.sent) == ("", [newest], [])
+
+
 def test_video_emails_ready_to_send_are_on_top(client: APIClient) -> None:
     def row(id: str, **more: Any) -> None:
         thread = a_thread(id, shop_name=id, shop_email=f"{id}@shop.example")

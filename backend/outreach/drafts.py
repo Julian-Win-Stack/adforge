@@ -21,7 +21,8 @@ from django.db.models import F, Max, Q, QuerySet
 from django.utils import timezone
 
 from adforge import monitoring
-from chat.ad_links import shared_videos
+from chat.ad_links import newest_ad_files, shared_videos
+from chat.models import Session
 from chat.sharing import watch_link
 
 from . import chats, letters, mailboxes, shop_links, silence, sorting
@@ -38,6 +39,7 @@ Sender = OutreachMessage.Sender
 SENDS_FOR = timedelta(minutes=5)
 
 STOPPED = "AdForge stopped while sending this. Look in the thread before you send it again."
+BEING_CHANGED = "This ad is being changed."
 ADS_CHANGED = "The ads changed since you edited this."
 WROTE_SINCE = "An email went to this shop since you edited this."
 
@@ -220,6 +222,29 @@ def _new_videos(draft: Draft, chosen: list[chats.Chat], files: list[str]) -> Non
             return
     draft.videos = [{"file": file, "link": ""} for file in files]
     _write_again(draft)
+
+
+def being_changed(waiting: Iterable[Draft]) -> set[int]:
+    """The ids of the video emails whose ads are being changed: their chat is working, or made
+    a newer video that `keep` has not put in yet. When a change fails or is paused the chat
+    stops working, so nothing stays locked."""
+    from agents.tasks import working_chats  # agents reads this app.
+
+    of_draft = {
+        draft: {one.pk for one in draft.sessions.all()}
+        for draft in waiting
+        if draft.kind == Kind.VIDEO_READY
+    }
+    chats_shown = Session.objects.filter(pk__in=set().union(*of_draft.values()))
+    working = set(working_chats(chats_shown).values_list("pk", flat=True))
+    newest = {file for files in newest_ad_files(chats_shown).values() for file in files}
+    return {
+        draft.pk
+        for draft, sessions in of_draft.items()
+        # `keep` leaves an email that may have gone as it is.
+        if sessions & working
+        or (not draft.send_began_at and any(one["file"] not in newest for one in draft.videos))
+    }
 
 
 def with_links(chosen: list[chats.Chat]) -> list[dict[str, str]]:
@@ -526,6 +551,8 @@ def _may_go(draft: Draft, shown: str, again: bool) -> None:
         raise Refused("The shop just wrote. AdForge is reading it.")
     if draft.write_due_since:
         raise Refused("This draft is being written again.")
+    if being_changed([draft]):
+        raise Refused(BEING_CHANGED)
     if draft.problem:
         raise Refused(draft.problem)
     if draft.kind == Kind.FOLLOW_UP and silence.unanswered_video(draft.thread) is None:

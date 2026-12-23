@@ -85,6 +85,7 @@ def _draft_rows() -> list[dict[str, Any]]:
     pages = silence.product_pages(
         [draft.thread for draft in waiting if draft.kind == Draft.Kind.VIDEO_OWED]
     )
+    changing = drafts.being_changed(waiting)
     rows = []
     for draft in waiting:
         found = []
@@ -107,6 +108,7 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "writing": draft.write_due_since is not None,
                 "edited": draft.edited_at is not None,
                 "problem": draft.problem,
+                "being_changed": drafts.BEING_CHANGED if draft.pk in changing else "",
                 "sending": draft.send_began_at is not None and not draft.send_problem,
                 "send_problem": draft.send_problem,
                 "may_have_gone": draft.send_began_at is not None and bool(draft.send_problem),
@@ -153,7 +155,7 @@ def _pick_rows() -> list[dict[str, Any]]:
 def _is_ready_video(row: dict[str, Any]) -> bool:
     """Also while it is sent, and when a Send failed: the row stays where he pressed."""
     is_video = row["kind"] == Draft.Kind.VIDEO_READY
-    return is_video and not row["writing"] and not row["problem"]
+    return is_video and not (row["writing"] or row["problem"] or row["being_changed"])
 
 
 class ToSend(_StaffView):

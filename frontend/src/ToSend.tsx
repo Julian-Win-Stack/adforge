@@ -400,7 +400,7 @@ function DraftToSend({
         <button
           type="button"
           className={`text-button ${row.may_have_gone ? "outlined" : "primary"} tap-area`}
-          disabled={busy !== null || row.writing || row.sending}
+          disabled={busy !== null || row.writing || row.sending || row.being_changed !== ""}
           onClick={() => void send()}
         >
           {sending ? "Sending..." : row.may_have_gone ? "Send again" : "Send"}
@@ -478,6 +478,11 @@ function DraftToSend({
         </div>
       ) : (
         row.text && <div className="to-send-draft">{withLinks(row.text)}</div>
+      )}
+      {!row.writing && row.being_changed && (
+        <p role="status" className="to-send-problem">
+          {row.being_changed}
+        </p>
       )}
       {!editing && !row.writing && row.problem && <p className="to-send-problem">{row.problem}</p>}
       {said && (
