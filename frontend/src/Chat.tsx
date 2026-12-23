@@ -95,6 +95,7 @@ export function Chat({
   someoneElses = false,
   backFromCard = false,
   onCardChecked,
+  onSetPassword,
   onLimitChanged,
   staff = false,
   fixStatuses = NO_STATUSES,
@@ -129,6 +130,8 @@ export function Chat({
   backFromCard?: boolean;
   /** The check on the way back from Stripe answered. */
   onCardChecked?: () => void;
+  /** Opens "Set a password"; given only while the account can set its first one (#2026). */
+  onSetPassword?: () => void;
   /** The account's limit as this chat last heard it, for the chat list's free-ads meter.
    * Never told the limit of a chat that isn't the signed-in person's own. */
   onLimitChanged?: (limit: FreeAdsLimit) => void;
@@ -172,6 +175,8 @@ export function Chat({
   const [freeAds, setFreeAds] = useState<FreeAdsLimit | null>(null);
   // The server's line once a card is saved, shown once, on the way back from Stripe.
   const [cardSavedLine, setCardSavedLine] = useState<string | null>(null);
+  // Asked once under it, while the account has no password (#2026).
+  const [askPassword, setAskPassword] = useState(false);
   // The ads the owner said not to make: they have no tab in the Your ads panel.
   const [dropped, setDropped] = useState<readonly number[]>([]);
   const [producerWorking, setProducerWorking] = useState(false);
@@ -488,6 +493,8 @@ export function Chat({
       .then(({ savedLine, limit }) => {
         if (stale) return;
         setCardSavedLine(savedLine);
+        // A month means the card or payment was kept, not only that Stripe's page was left.
+        setAskPassword(Boolean(limit?.month));
         if (limit) setFreeAds(limit);
         cardChecked();
       })
@@ -1181,6 +1188,21 @@ export function Chat({
               <p className="card-saved-line" role="status">
                 {cardSavedLine}
               </p>
+            )}
+            {askPassword && onSetPassword && (
+              <div className="password-ask" role="group" aria-label="Set a password">
+                <p>Set a password so you can sign in from anywhere</p>
+                <button type="button" className="password-ask-set tap-area" onClick={onSetPassword}>
+                  Set password
+                </button>
+                <button
+                  type="button"
+                  className="text-button tap-area"
+                  onClick={() => setAskPassword(false)}
+                >
+                  Not now
+                </button>
+              </div>
             )}
             {/* An open Ideas card shows its own stop box, unless it is folded on hold. */}
             {freeAds?.paused && (!openCard || cardOnHold) && (

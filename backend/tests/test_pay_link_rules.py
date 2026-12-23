@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
-from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -16,7 +15,7 @@ from django.utils.http import urlsafe_base64_encode
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts import founding_offer, pay_link, payments
+from accounts import emails, founding_offer, pay_link, payments
 from accounts.models import Card, CardPage
 
 from .conftest import signed_in_client
@@ -146,7 +145,7 @@ def test_the_real_owner_resetting_the_password_signs_the_other_person_out() -> N
     assert other.get("/api/auth/me/").status_code == 200
 
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    reset = f"/api/auth/password-reset/{uid}/{default_token_generator.make_token(user)}/"
+    reset = f"/api/auth/password-reset/{uid}/{emails.password_links.make_token(user)}/"
     owner = APIClient()
     assert owner.post(reset, {"password": "the owner's own password 9"}).status_code == 200
 

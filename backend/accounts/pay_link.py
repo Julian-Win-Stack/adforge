@@ -37,11 +37,13 @@ def _waiting_payer(email: str) -> Payer:
     return Payer(None, email)
 
 
-def box_for(email: str) -> tuple[Payer, dict[str, Any] | None]:
+def box_for(email: str, signed_in: User | None = None) -> tuple[Payer, dict[str, Any] | None]:
     """Who pays for `email`, and the box it is offered: its account's own box, or for an
     email with no account the box a new account gets (retry after a failed charge of its
-    waiting card, none while one waits)."""
-    account = founding_offer.account_with(email)
+    waiting card, none while one waits). `signed_in` is the email's account when this
+    browser is signed in to it: it pays as in the app, also with an email only typed on a
+    shop's own link (ADR 0055)."""
+    account = signed_in or founding_offer.account_with(email)
     if account is not None:
         return Payer.of(account), founding_offer.offer_for(account)
     payer = _waiting_payer(email)
@@ -62,10 +64,10 @@ class Opened:
     token: str
 
 
-def open_for(email: str, site: str) -> Opened | None:
+def open_for(email: str, site: str, signed_in: User | None = None) -> Opened | None:
     """Opens the Stripe page `email` is offered, or None when it is offered nothing (a card
     on file or paid, staff, or a card waiting)."""
-    payer, box = box_for(email)
+    payer, box = box_for(email, signed_in)
     if box is None:
         return None
     token = new_token()
@@ -121,7 +123,7 @@ def done(token: str, browser: str | None) -> Done | None:
     card = _kept_card(page)
     if card is None:
         return Done("not_finished", page.email)
-    if founding_offer.account_with(page.email) is not None:
+    if card.user_id is not None:
         return Done("account", page.email, _line(card))
     if User.objects.filter(username=page.email).exists():
         # Made by a shop's own link with a typed email (ADR 0055): the emailed link proves it.

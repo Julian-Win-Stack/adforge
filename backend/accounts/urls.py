@@ -13,6 +13,7 @@ urlpatterns = [
     path("invites/<str:token>/", api.InviteByToken.as_view()),
     path("confirm/resend/", api.ResendConfirm.as_view()),
     path("confirm/<str:token>/", api.ConfirmEmail.as_view()),
+    path("password/", api.SetPassword.as_view()),
     path("password-reset/", api.PasswordReset.as_view()),
     path("password-reset/<str:uid>/<str:token>/", api.PasswordResetByLink.as_view()),
     path("more-ads/", api.MoreAds.as_view()),

@@ -34,6 +34,15 @@ The account is saved on the link when it is made and can't be set by hand.
 - The page's address is a secret, so screen replay and recording start only after it is gone.
 - "Forgot your password?" gives the owner of the email a password for the account, should they
   want one.
+- **"Set a password" in the app** ([ticket #2026](https://github.com/Julian-Win-Stack/adforge/issues/2026)),
+  only while the account has none. On the email the link was sent to, the shop types it there and
+  the link goes on working. With a typed email nothing is saved in the app: a link to choose the
+  password is mailed to that address, and the window first says that the shop's own link then stops
+  opening the account. So it is too once staff switch the link off, so whoever came in with it
+  can't keep the account for good. A password signs the account's other browsers out.
+- Signed in to the account, a card added on the pay page is the account's at once, as with the
+  button in the app. The
+  account's card and one waiting for its email count as one shop's: it never gets a second.
 
 ## What we turned down
 

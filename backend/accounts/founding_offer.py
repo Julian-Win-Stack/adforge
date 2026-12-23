@@ -324,7 +324,7 @@ def offer_for(user: User) -> dict[str, Any] | None:
     it (Julian, Dec 14 2026)."""
     if not is_on() or not ad_limit.limited(user):
         return None
-    return _offer(list(Card.objects.filter(user=user)))
+    return _offer(list(Payer.of(user).cards()))
 
 
 def _offer(cards: list[Card]) -> dict[str, Any] | None:
@@ -395,9 +395,13 @@ class Payer:
         return cls(user, (user.email or user.username).lower())
 
     def cards(self) -> models.QuerySet[Card]:
+        """Every card of the shop: its account's, and those waiting for its email. Both can be
+        there while an email typed on a shop's own link waits for its owner's password (ADR
+        0055), and however the shop came in it must never be charged for two."""
+        waiting = Q(user=None, email=self.email)
         if self.user is not None:
-            return Card.objects.filter(user=self.user)
-        return Card.objects.filter(user=None, email=self.email)
+            return Card.objects.filter(Q(user=self.user) | waiting)
+        return Card.objects.filter(Q(user__username=self.email) | waiting)
 
 
 @dataclass(frozen=True)
@@ -652,6 +656,9 @@ def _record_payment(page_id: str) -> Card | None:
         if paid_twice is None:
             # It closes the payer's other open pay pages too.
             has_paid(card, payment_id=paid.payment_id)
+            if payer.user is not None and card.user_id is None:
+                # A card that waited, paid by its account signed in: the account's from now.
+                Card.objects.filter(pk=card.pk).update(user=payer.user, joined_at=timezone.now())
     if paid_twice is not None:
         _mail_staff_paid_twice(paid_twice, paid.payment_id)
         return paid_twice
@@ -735,9 +742,11 @@ def has_paid(card: Card, *, payment_id: str) -> None:
 
 def close_open_pay_pages(user_id: int | None, email: str = "") -> None:
     """Expires the account's pay pages that haven't been recorded, at Stripe, or an email's
-    with no account yet. A page Stripe won't expire has already been paid: recording it
-    tells staff of the second payment."""
-    mine = Q(user_id=user_id) if user_id is not None else Q(user=None, email=email)
+    with no account yet, and those of a card waiting for the account. A page Stripe won't
+    expire has already been paid: recording it tells staff of the second payment."""
+    mine = Q(user_id=user_id) if user_id is not None else Q(user__username=email)
+    if email:
+        mine |= Q(user=None, email=email)
     open_pages = CardPage.objects.filter(mine, kind=CardPage.PAY, recorded_at=None)
     for page_id in open_pages.values_list("stripe_id", flat=True):
         try:
@@ -781,7 +790,7 @@ def remove_waiting_card(email: str, by: User) -> bool | None:
 
 def _remove(payer: Payer, by: User) -> bool | None:
     with transaction.atomic():
-        card = payer.cards().select_for_update().filter(removed_at=None).first()
+        card = payer.cards().select_for_update(of=("self",)).filter(removed_at=None).first()
         if card is None or card.paid_at is not None:
             # A charged card stays as it is, also one charged while this waited on its lock.
             return None

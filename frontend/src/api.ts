@@ -572,6 +572,9 @@ export type Account = {
   email: string;
   is_staff: boolean;
   ad_limit?: FreeAdsLimit | null;
+  /** Only for an account a shop's own link made that has no password yet (ticket #2026): it is
+   * typed in the app, or chosen from a link mailed to the account's email. */
+  set_password?: "here" | "by_email";
   /** The page records what this account does (spec #1766): never for staff. */
   records_activity?: boolean;
   /** Screen replay through PostHog (ticket #1772): only for a recorded shop on a machine with
@@ -676,11 +679,31 @@ function resetAddress(uid: string, token: string): string {
   return `/api/auth/password-reset/${encodeURIComponent(uid)}/${encodeURIComponent(token)}/`;
 }
 
-/** Whose password an emailed reset link resets, or null when the link no longer works. */
-export async function readPasswordReset(uid: string, token: string): Promise<string | null> {
+/** Whose password an emailed reset link sets, or null when the link no longer works. */
+export type PasswordLink = {
+  email: string;
+  /** The account has no password yet. */
+  first: boolean;
+};
+
+export async function readPasswordReset(uid: string, token: string): Promise<PasswordLink | null> {
   const response = await fetch(resetAddress(uid, token));
   if (response.status === 404) return null;
-  return (await readJson<{ email: string }>(response)).email;
+  return readJson<PasswordLink>(response);
+}
+
+/** Saves the first password of the signed-in account, which a shop's own link made. */
+export async function setFirstPassword(password: string): Promise<Account> {
+  const response = await apiFetch("/api/auth/password/", jsonRequest("POST", { password }));
+  await mailRefused(response);
+  return accountOf(response);
+}
+
+/** Mails the signed-in account a link to choose its first password; answers the address. */
+export async function mailPasswordLink(): Promise<string> {
+  const response = await apiFetch("/api/auth/password/", jsonRequest("POST", {}));
+  await mailRefused(response);
+  return (await readJson<{ mailed_to: string }>(response)).mailed_to;
 }
 
 /** Sets a new password through an emailed reset link; the person is then signed in. */

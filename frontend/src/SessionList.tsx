@@ -53,10 +53,12 @@ type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string 
  * ways; a closed folder held under a drag opens. Staff
  * also see other owners' chats, under each owner's email, below their own. At the foot, the
  * signed-in email and a menu to sign out, and for staff to invite someone; above it, for a
- * limited account, the free-ads meter. */
+ * limited account, the free-ads meter; under it, Set a password while a shop's own link's
+ * account has none. */
 export function SessionList({
   account,
   meter,
+  onSetPassword,
   onSignOut,
   onInvite,
   onPeople,
@@ -82,6 +84,8 @@ export function SessionList({
   account: Account;
   /** The free-ads meter, shown above the email (ticket #1585); nothing when not limited. */
   meter?: ReactNode;
+  /** Opens "Set a password", for a shop's own link's account that has none (ticket #2026). */
+  onSetPassword?: () => void;
   onSignOut: () => void;
   /** Staff only: opens the invite dialog. */
   onInvite?: () => void;
@@ -1000,6 +1004,11 @@ export function SessionList({
             <MoreIcon />
           </button>
         </div>
+        {onSetPassword && (
+          <button type="button" className="set-password-button tap-area" onClick={onSetPassword}>
+            Set a password
+          </button>
+        )}
       </div>
       {menu && (
         <Menu

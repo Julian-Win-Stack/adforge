@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
-from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
 from django.utils import timezone
@@ -17,7 +16,7 @@ from django.utils.http import urlsafe_base64_encode
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts import ad_limit, founding_offer, pay_link, payments
+from accounts import ad_limit, emails, founding_offer, pay_link, payments
 from accounts.models import Card, CardPage, Invite, OfferSettings, PendingSignUp, SignUpLink
 from outreach.models import ShopLink
 
@@ -316,14 +315,97 @@ def test_a_card_for_an_email_only_typed_on_a_shops_link_waits_for_its_password(
     done = _done(_add_card_for(stripe, NEW)).json()
     assert done["state"] == "set_password"
     assert Card.objects.get().user is None
+    assert founding_offer.offer_for(user) is None  # No second card while this one waits.
 
     if by == "invite":  # The link we emailed with the card.
         address = f"/api/auth/invites/{Invite.objects.get(email=NEW).token}/"
     else:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
-        address = f"/api/auth/password-reset/{uid}/{default_token_generator.make_token(user)}/"
+        address = f"/api/auth/password-reset/{uid}/{emails.password_links.make_token(user)}/"
     assert APIClient().post(address, {"password": PASSWORD}).status_code == 200
     assert Card.objects.get().user == user
+
+
+def _typed_email_shop() -> tuple[User, APIClient]:
+    """An account made by a shop's own link with a typed email, and its signed-in browser."""
+    user = User(username=NEW, email=NEW)
+    user.set_unusable_password()
+    user.save()
+    ShopLink.objects.create(shop_name="Shop", email=NEW, email_typed=True, account=user)
+    app = APIClient()
+    app.force_login(user)
+    return user, app
+
+
+def _charged() -> list[tuple[str, int]]:
+    founding_offer.launch()
+    return [(one.outcome, one.dollars) for one in founding_offer.charge_the_cards()]
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize("typed", ["", NEW])
+def test_signed_in_a_card_for_a_typed_email_is_the_accounts_at_once(
+    stripe: FakeStripeWithPay, typed: str
+) -> None:
+    user, app = _typed_email_shop()
+    page = _page_id(_tap(typed, app))
+    _finish(stripe, page)
+
+    assert _done(_token(stripe, page), app).json()["state"] == "account"
+    assert Card.objects.get().user == user
+    assert founding_offer.offer_for(user) is None
+    # Nor from another browser, signed out.
+    assert _tap(NEW).json() == {"url": None, "detail": pay_link.NOTHING}
+    assert _charged() == [("paid", 20)]
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize("signed_in_first", [True, False])
+def test_two_pages_open_for_one_typed_email_keep_one_card(
+    stripe: FakeStripeWithPay, signed_in_first: bool
+) -> None:
+    _, app = _typed_email_shop()
+    pages = [_page_id(_tap("", app)), _page_id(_tap(NEW))]
+    for page in pages if signed_in_first else reversed(pages):
+        _finish(stripe, page)
+        founding_offer.record(page)
+    assert Card.objects.count() == 1
+    assert _charged() == [("paid", 20)]
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_failed_waiting_card_is_paid_signed_in_at_the_agreed_price_once(
+    stripe: FakeStripeWithPay,
+) -> None:
+    user, app = _typed_email_shop()
+    _add_card_for(stripe, NEW)
+    _launch()
+    Card.objects.update(failed_at=timezone.now(), failed_reason="declined")
+    OfferSettings.objects.update(price=49)
+
+    page = _page_id(_tap("", app))
+    assert stripe.pay_pages[page]["amount"] == 20
+    _finish(stripe, page)
+    assert _done(_token(stripe, page), app).json()["state"] == "account"
+
+    card = Card.objects.get()
+    assert card.user == user and card.paid_at is not None
+    month = founding_offer.month(user)
+    assert month is not None and month.kind == "paid"
+    assert founding_offer.ads_begun(user) == card.ads_a_month
+    assert _tap(NEW).json()["url"] is None
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_signed_in_a_card_for_another_email_is_not_the_accounts(
+    stripe: FakeStripeWithPay,
+) -> None:
+    _, app = _typed_email_shop()
+    page = _page_id(_tap("friend@shop.test", app))
+    _finish(stripe, page)
+    founding_offer.record(page)
+    card = Card.objects.get()
+    assert (card.user, card.email) == (None, "friend@shop.test")
 
 
 @pytest.mark.usefixtures("offer_on")

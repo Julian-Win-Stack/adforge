@@ -8,9 +8,9 @@ import {
   type PayDone,
   type PayLinkPage,
 } from "./api";
+import { MIN_PASSWORD } from "./password";
 import { OfferBox } from "./OfferBox";
 
-const MIN_PASSWORD = 8;
 const COULD_NOT_REACH = "Couldn't reach the server. Reload the page to try again.";
 
 /** Whether the page was opened at `/pay`: the pay link is for anyone, signed in or not. */
@@ -221,7 +221,8 @@ function DonePage({ token }: { token: string }) {
       </h1>
       {done.line && <p className="pay-done-line">{done.line}</p>}
       {done.state === "account" && (
-        <a className="gate-button pay-done-open" href="/">
+        // As back from Stripe: the app then asks for a password, if the account has none.
+        <a className="gate-button pay-done-open" href="/?card=saved">
           Open AdForge
         </a>
       )}

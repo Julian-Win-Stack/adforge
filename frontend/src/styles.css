@@ -9126,6 +9126,47 @@ button.shop-words-chip {
   text-align: end;
 }
 
+/* Under it, for a shop's own link's account with no password (ticket #2026). */
+.password-ask {
+  --tap-room-x: 2px;
+  --tap-room-y: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: min(680px, 100%);
+  margin: 0 auto 8px;
+}
+
+.password-ask p {
+  margin: 0 6px 0 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
+.password-ask-set,
+.set-password-button {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 550;
+  transition: background 120ms;
+}
+
+.password-ask-set:hover,
+.set-password-button:hover {
+  background: var(--border-strong);
+}
+
+/* At the foot of the chat list, under the email. */
+.set-password-button {
+  --tap-room-y: 2px;
+  margin: 4px 4px 2px;
+}
+
 /* People with the founding offer on: the totals at the top, each row's card, and its
    buttons side by side (Remove card asks once before it goes). */
 .people-totals {
