@@ -420,6 +420,15 @@ def openai_account(environ: Mapping[str, str]) -> tuple[str, str]:
     return environ.get("OPENAI_API_KEY", ""), environ.get("OPENAI_BASE_URL", "")
 
 
+def openai_pictures_per_minute(environ: Mapping[str, str]) -> int:
+    """How many pictures this machine asks OpenAI for a minute. Anything below 1 stops the app
+    at startup, before a deploy replaces the running one, instead of failing every picture."""
+    rate = int(environ.get("OPENAI_PICTURES_PER_MINUTE") or 220)
+    if rate < 1:
+        raise ValueError(f"OPENAI_PICTURES_PER_MINUTE must be 1 or more, not {rate}.")
+    return rate
+
+
 def openai_pictures_account(environ: Mapping[str, str]) -> tuple[str, str]:
     """The key and address pictures are drawn with: always OpenAI's own servers, never our
     Azure copy, even when Azure answers every other call (Julian 2026-10-20: "always use
@@ -617,9 +626,10 @@ from adforge import monitoring  # noqa: E402
 monitoring.start(SENTRY_DSN, LANGFUSE_ENVIRONMENT)
 
 # Shared outside-service admission (all workers and ads use the same Postgres state).
-# OpenAI's own limit is 150 pictures a minute (Launch tier, Dec 15 2026); keep
-# 30 spare for the test box, which shares the account.
-OPENAI_PICTURES_PER_MINUTE = 120
+# OpenAI's own limit is 250 pictures a minute (Dec 22 2026, docs/rate-limits.md).
+# Each machine paces only itself, so the live one takes 220 and the test box, which shares
+# the account, is set to the other 30 in its deploy/.env.
+OPENAI_PICTURES_PER_MINUTE = openai_pictures_per_minute(os.environ)
 FIRECRAWL_REQUESTS_PER_MINUTE = 10
 FIRECRAWL_CONCURRENCY = 2
 ELEVENLABS_TRANSCRIPTION_CONCURRENCY = 8

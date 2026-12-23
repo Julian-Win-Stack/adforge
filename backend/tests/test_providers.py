@@ -32,6 +32,7 @@ from adforge.settings import (
     azure_setting,
     openai_account,
     openai_pictures_account,
+    openai_pictures_per_minute,
     second_azure_account,
 )
 from chat.models import Session
@@ -2143,3 +2144,15 @@ def test_azure_settings_have_names_codex_cloud_accepts() -> None:
         "old"
     )
     assert azure_setting({"AZURE_OPENAI_MAX_INPUT_TOKENS": "9"}, "MAX_INPUT_TOKENS") == "9"
+
+
+@pytest.mark.parametrize(("value", "rate"), [(None, 220), ("", 220), ("30", 30)])
+def test_a_machine_sets_its_own_picture_pace(value: str | None, rate: int) -> None:
+    environ = {} if value is None else {"OPENAI_PICTURES_PER_MINUTE": value}
+    assert openai_pictures_per_minute(environ) == rate
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_a_picture_pace_below_one_stops_the_app_at_startup(value: str) -> None:
+    with pytest.raises(ValueError, match="OPENAI_PICTURES_PER_MINUTE"):
+        openai_pictures_per_minute({"OPENAI_PICTURES_PER_MINUTE": value})
