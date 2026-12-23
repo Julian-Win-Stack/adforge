@@ -29,7 +29,7 @@ _BARE_DIRECTIVE = re.compile(
 _AFTER_CARD = re.compile(
     r"^\s*(?:yes[, ]+|go ahead[, ]+|please\s+)?"
     r"(?:make (?:it|that)\s+|go with\s+|let['’]s do\s+)?"
-    r"(\d{1,5})"
+    rf"{_APPROX}{_AMOUNT}"
     rf"(?:{_UNITS})?(?:\s+(?:instead|please))*[.!\s]*$",
     re.IGNORECASE,
 )

@@ -104,8 +104,8 @@ CLOSEST_PHOTO_SHOT = (
     "and tell the owner in one line with the finished ad which photo would add their shot."
 )
 LONGER_NOTE = (
-    "The owner set about 30 seconds, longer than this idea's own shots. What you wrote that a "
-    "30-second version adds:"
+    "The owner set {seconds} seconds, and this idea's own shots make about {own}. What you wrote "
+    "that a 30-second version adds:"
 )
 LONGER_NEXT = "Give anything new it names its own shots in the plan."
 PRODUCT_PHOTO_SIDES = 'The product description says: "{label}: {sides}"'
@@ -376,7 +376,8 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "When a longer version would only repeat what is there, as product shots with no story "
         "often do, say that, and that short is better. Example for an invented scarf: 'You "
         "would also see her get home, still warm, and hang it by the door.' Leave it blank when "
-        "the owner already gave a length, or when this idea runs about 30 seconds itself.",
+        "the owner gave a length before the card, which then doesn't ask it, or when this idea "
+        "runs about 30 seconds itself.",
     )
     who_is_on_screen: str | None = Field(
         default=None,
@@ -2339,8 +2340,11 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         )
         if any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
-        if (adds := idea.get("longer_adds")) and _grew_to_30(idea):
-            detail += f" {LONGER_NOTE} {adds} {LONGER_NEXT}"
+        if adds := idea.get("longer_adds"):
+            own = pace.own_ad_seconds(sum(shot["seconds"] for shot in shots))
+            if _grew_to_30(own, idea["seconds"]):
+                note = LONGER_NOTE.format(seconds=idea["seconds"], own=own)
+                detail += f" {note} {adds} {LONGER_NEXT}"
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if moment := idea.get("key_moment"):
@@ -2356,12 +2360,13 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
     return detail
 
 
-def _grew_to_30(idea: dict[str, Any]) -> bool:
-    """Whether the ad's length is about 30 seconds and the idea's own shots make about 15."""
-    own = pace.own_ad_seconds(sum(shot["seconds"] for shot in idea["shots"]))
+def _grew_to_30(own: int, seconds: int) -> bool:
+    """Whether an idea that is about 15 seconds by itself was set to about 30, with room for
+    more shots."""
     return (
-        pace.set_length_near(idea["seconds"]) == pace.LONGEST_AD
-        and pace.set_length_near(own) == pace.SHORTEST_AD
+        pace.set_length_near(own) == pace.SHORTEST_AD
+        and pace.set_length_near(seconds) == pace.LONGEST_AD
+        and seconds - own > pace.LENGTH_ALLOWANCE_SECONDS
     )
 
 

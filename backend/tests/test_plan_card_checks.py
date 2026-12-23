@@ -377,6 +377,7 @@ ADDS = [f"You would also see moment {number}." for number in (1, 2)]
         (15, {"plan": [0], "length": 1}, []),
         (15, {"plan": [0], "target_seconds": 20}, []),
         (23, {"plan": [0], "length": 2}, []),
+        (22, {"plan": [0], "target_seconds": 25}, []),
     ],
     ids=[
         "30 tapped",
@@ -387,6 +388,7 @@ ADDS = [f"You would also see moment {number}." for number in (1, 2)]
         "15 tapped",
         "20 typed",
         "an idea already about 30",
+        "3 seconds more than the idea needs",
     ],
 )
 def test_the_picked_idea_carries_what_30_seconds_adds_only_when_it_became_longer(
@@ -403,7 +405,7 @@ def test_the_picked_idea_carries_what_30_seconds_adds_only_when_it_became_longer
     told = plan_card.for_producer(card)
 
     assert [adds for adds in ADDS if adds in told] == given
-    assert told.count(plan_card.LONGER_NOTE) == len(given)
+    assert told.count(plan_card.LONGER_NEXT) == len(given)
 
 
 @pytest.mark.parametrize(

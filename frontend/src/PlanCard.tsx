@@ -52,7 +52,8 @@ const LENGTH_ALLOWANCE_SECONDS = 3;
 /** How a step offering the length the idea needs shows its choices for an idea of `seconds`.
  * The idea's own length takes the place of the set length it is about, so the owner sees
  * "About 15 seconds" and "About 30 seconds" and no 15 beside a 14-second idea: from 12 to 22
- * seconds is about 15, from 23 to 33 about 30. An idea further out shows its own seconds
+ * seconds is about 15, from 23 to 33 about 30 (the server's
+ * pace.set_length_near). An idea further out shows its own seconds
  * beside every set length. `stand` is the set length's index the idea's own length replaces,
  * or -1. `adds` (what 30 seconds adds to the one ad this card makes) goes under "About 30
  * seconds" only while the idea's own length shows as "About 15 seconds". */

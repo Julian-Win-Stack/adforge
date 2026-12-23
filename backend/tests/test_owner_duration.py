@@ -44,3 +44,8 @@ def test_card_approval_can_name_the_idea_and_its_duration_together() -> None:
 )
 def test_plan_and_shape_words_read_as_a_requested_length(message: str, seconds: int | None) -> None:
     assert owner_ad_duration(message) == seconds
+
+
+@pytest.mark.parametrize("words", ["about 30 seconds", "About 30", "Go with around 30 seconds."])
+def test_a_card_answer_can_use_the_buttons_own_words(words: str) -> None:
+    assert owner_ad_duration(words, answering_card=True) == 30

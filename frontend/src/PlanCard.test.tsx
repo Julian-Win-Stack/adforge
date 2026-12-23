@@ -342,6 +342,23 @@ test.each([
   expect(card.queryAllByText("In this ad:")).toHaveLength(says ? 1 : 0);
 });
 
+test.each([
+  ["one idea", { plan: [0], length: 2 }, 1],
+  ["two ideas", { plan: [0, 1], length: 2 }, 0],
+  ["one idea and the owner's own", { plan: [0], idea: "Add my dog", length: 2 }, 0],
+])(
+  "an answered card opened again says what 30 adds only for one idea: %s",
+  async (_, answer, shown) => {
+    const plan_card = addsCard(15, { state: "answered", answer });
+    await session([LINK, said("agent", "", { plan_card })]);
+    await userEvent.click(screen.getByRole("button", { name: /You chose/ }));
+    await userEvent.click(next());
+
+    expect(screen.getByText(NEW_LENGTH.tradeoffs[2])).toBeTruthy();
+    expect(screen.queryAllByText("In this ad:")).toHaveLength(shown);
+  },
+);
+
 test("a tapped length stays while the ideas change and is sent by its index", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
   const card = within(screen.getByRole("form", { name: "Ideas card" }));

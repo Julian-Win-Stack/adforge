@@ -998,7 +998,7 @@ def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
     [taken] = results_of("take_owners_idea")
     assert all(f"Ad {i}:" in taken for i in (1, 2))
     # Only the 15-second idea grew, so only it carries what 30 seconds adds.
-    assert taken.count(plan_card.LONGER_NOTE) == (1 if length is not None else 0)
+    assert taken.count(plan_card.LONGER_NEXT) == (1 if length is not None else 0)
 
 
 @pytest.mark.parametrize(
