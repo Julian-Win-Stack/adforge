@@ -101,6 +101,7 @@ test("one press on Make my ad lands in the chat it started", async () => {
     product_page: BRACELET.page,
     email: "hello@copperline.example",
     other_email: "",
+    viewer: expect.stringMatching(/^[A-Za-z0-9-]+$/),
   });
 });
 
@@ -186,6 +187,7 @@ test("a mistyped email gets a hint, and both spellings are sent", async () => {
       product_page: BRACELET.page,
       email: "sara@gmail.com",
       other_email: "sara@gmial.com",
+      viewer: expect.any(String),
     }),
   );
 });

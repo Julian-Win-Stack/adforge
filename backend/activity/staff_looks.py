@@ -89,7 +89,7 @@ def is_staff_look(request: HttpRequest, viewer: str, *, now: datetime | None = N
     from . import recording
 
     now = now or timezone.now()
-    if viewer and StaffViewer.objects.filter(viewer=viewer).exists():
+    if is_staff_viewer(viewer):
         return True
     staff = recording.viewer_is_staff(request)
     if not staff:
@@ -103,6 +103,11 @@ def is_staff_look(request: HttpRequest, viewer: str, *, now: datetime | None = N
     if staff and viewer:
         _add_viewer(viewer, now)
     return staff
+
+
+def is_staff_viewer(viewer: str) -> bool:
+    """Whether this viewer id is staff's already. Unlike `is_staff_look`, marks nobody."""
+    return bool(viewer) and StaffViewer.objects.filter(viewer=viewer).exists()
 
 
 def _add_viewer(viewer: str, now: datetime) -> None:

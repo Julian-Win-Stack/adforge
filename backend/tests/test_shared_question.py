@@ -142,15 +142,20 @@ def test_a_link_from_a_shops_own_session_asks_nothing(queued: list[int]) -> None
 
 
 def test_staff_see_what_a_shop_sees_and_nothing_of_theirs_is_kept(
-    julian: User, queued: list[int]
+    julian: User,
+    queued: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
+    monkeypatch.setattr(outreach_tasks.find_shop_link_product, "delay", lambda pk: None)
     shared, thread = shops_video(julian)
     signed_in = APIClient(REMOTE_ADDR=STAFF_ADDRESS)
     signed_in.force_login(julian)
     signed_in.get("/api/activity/links/")
 
     assert opened(shared, address=STAFF_ADDRESS) == says(None)
-    status, state = answered(shared, {"answer": "yes"}, address=STAFF_ADDRESS)
+    with django_capture_on_commit_callbacks(execute=True):
+        status, state = answered(shared, {"answer": "yes"}, address=STAFF_ADDRESS)
     own = ShopLink.objects.get(thread=thread)
     button = {"shop_link": f"https://app.example.com/start/{own.token}"}
     assert (status, state) == (200, says("yes", seen=True) | button)

@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { Gate } from "./Account";
 import { suggestedEmail } from "./emailTypo";
+import { viewerId } from "./pageSeen";
 
 // How often the page asks whether the product was found.
 export const PRODUCT_POLL_MS = 2_000;
@@ -59,7 +60,7 @@ export function StartPage({
 
   useEffect(() => {
     let stale = false;
-    opening.current ??= openShopLink(token);
+    opening.current ??= openShopLink(token, viewerId());
     opening.current
       .then((found) => {
         if (stale) return;
@@ -155,6 +156,7 @@ function StartForm({
         product.page,
         typed,
         changingEmail ? other : "",
+        viewerId(),
       );
       onSignedIn(account, session);
     } catch (e) {
