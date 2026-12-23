@@ -323,6 +323,8 @@ Ads asked for in words are counted the same way. `take_owners_idea` (`agents/pla
 
 ### Stuck alerts
 
+Every email to staff in this document goes to `STAFF_ALERTS_TO` alone when it is set, else to every active staff account (`accounts/emails.py:_staff_addresses`).
+
 Staff get one plain email per incident when a shop gets stuck (spec #1830, `backend/activity/stuck_alerts.py`), with Pacific times and links to the chat and the shop's Activity page. Nothing the shop sees changes. Read every minute from what the app saved (`activity.tasks.mail_staff_when_shops_get_stuck`), for shops only (`activity/timeline.py:shops()`, chats not deleted):
 
 - **A1, the agent stopped**: a stop line (`producer_stopped`, `ad_blocked_by_filter`, `chat_full`) with no agent message after it and nothing running, 5 minutes on. Every stop until the agent writes again is one incident; the email quotes the line and the `producer_gave_up` reason.
@@ -355,7 +357,6 @@ Every other email waits on staff's To send (`/to-send`, `frontend/src/ToSend.tsx
 - **Video owed**: a clear yes at least 2 days old, from the automatic reply where one went, with the shop's own link not started and no video sent. No words and no Send: the shop's product page and Skip. It leaves when its "video ready" draft comes or a video goes.
 - **The words** (`draft_writing.py`, purpose `write_shop_email`): the writer is told today's date and how long the shop has waited (`silence.py:waits_since`: since its first email Julian hasn't answered; for a video since its yes, as long as no video was sent; an email Julian skipped, or that is only a letter, doesn't count, nor a yes once the shop made its own ad). After more than 3 days it says sorry for the late reply, and a follow-up never does. Written again when the shop writes, when the 3 days pass, or on "Write again", but Julian's own changes are kept: when the ads change, or another email goes to the shop, they wait for him to look. Five are written at a time (`tasks.keep_drafts`), as the worker makes the ads too. A wrong or missing link: tried again once, then shown with the reason and no Send.
 - **Send** reads the thread first and stops when it can't, or when an email of the shop is not sorted yet. It answers the shop's email that counts, never a ticket robot's, and turns the chats' status to "Already sent". A shop that said no in any thread gets no draft and no row.
-- **The email that drafts wait** (`waiting_mail.py`, every minute): once every new draft has its words (an hour at most) and no new row came for 2 minutes, or the first is 10 minutes old, staff get one email that lists every waiting row and why. None goes again until a new row comes (`activity.Mailed`, kind `to_send`); a draft staff made themselves by picking the ads is no news.
 - **A letter as the answer** (`letters.py`): a follow-up offers lettered answers, and a reply that starts with one of the letters keeps it with its words on the email. Staff are emailed at once and the shop's Activity row shows it. A shop with no own link gets a row without steps for it. A letter with nothing else asks no model and gets no draft. Anything more is sorted like any reply, a signature too ("C / Unsubscribe" is a no), but a letter with only a signature gets no draft.
 
 ### Watching shared links

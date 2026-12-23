@@ -22,8 +22,8 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts import ad_limit
-from accounts.models import Invite, PendingSignUp, SignUp
+from accounts import ad_limit, emails
+from accounts.models import Invite, MoreAdsAsk, PendingSignUp, SignUp
 from chat.models import Folder, Session
 from jobs.models import Job
 
@@ -1009,6 +1009,22 @@ def test_a_shop_out_of_ads_asks_once_and_each_staff_account_gets_one_email() -> 
     assert again.status_code == 200
     assert again.json()["ad_limit"]["asked"] is True
     assert len(mail.outbox) == 2
+
+
+def test_staff_emails_go_to_the_one_address_the_machine_names(settings: Settings) -> None:
+    settings.STAFF_ALERTS_TO = "julian@adforge.test"
+    account("julian@adforge.test", staff=True)
+    account("helper@adforge.test", staff=True)
+    shop = account("aryi@shop.test")
+    ask = MoreAdsAsk.objects.create(user=shop)
+
+    emails.send_to_staff(subject="A shop is stuck", lines=["Look"])
+    emails.send_more_ads_email("http://testserver", ask, ad_limit.person(shop), 0)
+
+    assert [(sent.subject, sent.to) for sent in mail.outbox] == [
+        ("A shop is stuck", ["julian@adforge.test"]),
+        ("aryi@shop.test asked for more ads", ["julian@adforge.test"]),
+    ]
 
 
 def test_an_account_that_is_not_limited_cannot_ask(settings: Settings) -> None:

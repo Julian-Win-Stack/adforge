@@ -46,6 +46,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # AD_LIMIT_FROM=2026-12-12T00:00:00Z   turns the free ad limit on from that time (UTC); empty is off. Never on the prototype box
 # STOP_BEFORE_FILMING=1   pictures-only tests: the agent's film tool films nothing and pays nothing. Never on the live machine
 # OPENAI_PICTURES_PER_MINUTE=220   pictures this machine asks OpenAI for a minute; set 30 on the prototype box, which shares the live machine's 250 (docs/rate-limits.md)
+# STAFF_ALERTS_TO=<email>   the one address every email to staff goes to; unset, each goes to every active staff account, one Resend email apiece
 # STUCK_ALERTS=1   emails staff when a shop gets stuck (spec #1830; docs/how-it-works.md "Stuck alerts"); 0 sends none
 # MACHINE_NAME=live   names this machine on each finished video's stamp and on dev notes (spec #1974); default LANGFUSE_ENVIRONMENT. deploy.sh adds the commit and branch it built (GIT_COMMIT, GIT_BRANCH), so staff see "Made on <machine> · <branch> · <commit> · <time>" under each ad
 # READY_EMAILS=1   emails a shop owner when the ads they picked are ready (spec #1787); 0 sends none. Needs PUBLIC_APP_URL for the link, else off

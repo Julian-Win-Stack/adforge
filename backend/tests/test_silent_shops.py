@@ -1,5 +1,5 @@
-"""The rows time puts on To send, the letter a shop answers with, and the email that says drafts
-wait (ticket #2021). The mailbox and the model are fakes; nothing is sent to a shop."""
+"""The rows time puts on To send, and the letter a shop answers with (ticket #2021).
+The mailbox and the model are fakes; nothing is sent to a shop."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,8 +21,6 @@ from outreach import (
     letters,
     silence,
     sorting,
-    tasks,
-    waiting_mail,
     writing,
 )
 from outreach.models import (
@@ -497,55 +495,6 @@ def test_a_letter_from_before_the_mailbox_was_connected_is_not_emailed() -> None
     assert outbox.outbox == []
 
 
-# --- Drafts are waiting ---
-
-
-def test_one_email_for_a_batch_and_none_until_something_new(fake_model: FakeModel) -> None:
-    silent()
-    a_thread("yes", shop_name="Fern & Clay", shop_email="mia@fern.example").messages.update(
-        at=timezone.now() - 9 * DAY
-    )
-    kept_and_written(fake_model, ASKED)
-    waiting_mail.send_due()
-    assert outbox.outbox == []  # More of the batch may still come.
-    Draft.objects.update(made_at=timezone.now() - timedelta(minutes=3))
-    for _ in range(2):
-        waiting_mail.send_due()
-    [email] = outbox.outbox
-    assert email.subject == "2 rows wait on To send"
-    assert "Oakridge Boards · no answer for 3 days" in email.body
-    assert "Fern & Clay · video owed" in email.body
-    assert "https://app.example/to-send" in email.body
-
-    # A batch that keeps growing is told of after 10 minutes.
-    Draft.objects.all().delete()
-    thread = OutreachThread.objects.first()
-    assert thread
-    old = Draft.objects.create(thread=thread, kind="video_ready", text="Hi")
-    Draft.objects.create(thread=thread, kind="unclear_reply", text="Hi")
-    waiting_mail.send_due()
-    assert len(outbox.outbox) == 1
-    Draft.objects.filter(pk=old.pk).update(made_at=timezone.now() - timedelta(minutes=11))
-    waiting_mail.send_due()
-    assert outbox.outbox[1].subject == "2 drafts are ready to send"
-
-
-def test_the_question_whose_ads_go_in_is_in_the_email_and_his_pick_is_no_news(
-    client: APIClient, monkeypatch: pytest.MonkeyPatch, fake_model: FakeModel
-) -> None:
-    thread = a_thread()
-    both = [a_chat("Ready to send", days_ago=1), a_chat("Ready to send")]
-    monkeypatch.setattr(waiting_mail, "QUIET", timedelta(0))
-    waiting_mail.send_due()
-    [email] = outbox.outbox
-    assert "Oakridge Boards · pick the ads" in email.body
-    ids = [one.pk for one in both]
-    drafts.pick(thread.pk, ids, ids)
-    Draft.objects.update(write_due_since=None, text="Hi")
-    waiting_mail.send_due()
-    assert len(outbox.outbox) == 1
-
-
 # --- The box's starting words ---
 
 
@@ -596,39 +545,6 @@ def test_a_letter_shows_on_activity_for_a_shop_never_sent_a_link() -> None:
     ShopLink.objects.filter(pk=link.pk).update(sent_at=timezone.now())
     [person] = timeline.not_started(timeline.recorded_from())
     assert person["link"] == link.pk
-
-
-def test_a_batch_written_slowly_is_one_email() -> None:
-    made = []
-    for number in range(6):
-        thread = a_thread(f"t{number}", shop_email=f"a@s{number}.example", pile="other")
-        made.append(
-            Draft.objects.create(
-                thread=thread, kind="unclear_reply", write_due_since=timezone.now()
-            )
-        )
-    Draft.objects.update(made_at=timezone.now() - timedelta(minutes=20))
-    for draft in made:
-        assert outbox.outbox == []
-        Draft.objects.filter(pk=draft.pk).update(write_due_since=None, text="Hi")
-        waiting_mail.send_due()
-    [email] = outbox.outbox
-    assert email.subject == "6 drafts are ready to send"
-
-
-def test_one_draft_that_never_gets_its_words_holds_the_email_an_hour() -> None:
-    written = Draft.objects.create(thread=a_thread(), kind="unclear_reply", text="Hi")
-    Draft.objects.create(
-        thread=a_thread("stuck", shop_email="a@b.example"),
-        kind="unclear_reply",
-        write_due_since=timezone.now(),
-    )
-    Draft.objects.filter(pk=written.pk).update(made_at=timezone.now() - timedelta(minutes=50))
-    waiting_mail.send_due()
-    assert outbox.outbox == []
-    Draft.objects.filter(pk=written.pk).update(made_at=timezone.now() - timedelta(minutes=61))
-    waiting_mail.send_due()
-    assert len(outbox.outbox) == 1
 
 
 def test_an_edited_follow_up_outlives_a_robots_email_and_waits_for_its_sorting(
@@ -760,13 +676,3 @@ def test_how_far_the_shop_watched() -> None:
     words = silence.watched_words(video)
     assert words.startswith("Watched 1 of the 2 videos ")
     assert words.endswith(", up to 0:12 of 0:22.")
-
-
-def test_with_alerts_off_nothing_is_emailed_now_or_later(settings: Any) -> None:
-    settings.ACTIVITY_ALERTS = False
-    Draft.objects.create(thread=a_thread(), kind="unclear_reply", text="Hi")
-    Draft.objects.update(made_at=timezone.now() - timedelta(minutes=3))
-    tasks.mail_waiting_drafts()
-    settings.ACTIVITY_ALERTS = True
-    tasks.mail_waiting_drafts()
-    assert outbox.outbox == []
