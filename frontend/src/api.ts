@@ -1,5 +1,6 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
 import { forgetSavedVideos } from "./savedVideos";
+import { touched } from "./lastTouch";
 import { whileSending } from "./newVersion";
 import { heardVideoLimits } from "./videoLimits";
 import { type OwnerWait, ownerWaitOf } from "./ownerWait";
@@ -529,6 +530,8 @@ async function uploadForm(
       request.open("POST", url);
       if (token !== null) request.setRequestHeader("X-CSRFToken", token);
       request.upload.onprogress = (event) => {
+        // A deploy would cut the upload off, and a long one needs no hand on the page.
+        touched();
         if (event.lengthComputable) onUpload(event.loaded, event.total);
       };
       request.onload = () => {

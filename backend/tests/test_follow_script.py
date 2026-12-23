@@ -9,11 +9,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 # Logs the branch and FORCE it was called with, checks the branch out as deploy.sh does, and
-# exits with $FAKE_EXIT (75 is deploy.sh's "ads are still running").
+# exits with $FAKE_EXIT (75 is deploy.sh's "still in use").
 FAKE_DEPLOY = r"""#!/usr/bin/env bash
 echo "$1 FORCE=${FORCE:-0}" >> "$CALLS"
 cd "$(dirname "$0")/.."
 git fetch -q origin "$1" && git checkout -q --detach FETCH_HEAD
+[[ "${FAKE_EXIT:-0}" == 75 ]] && echo "Still in use after 30 minutes: 1 person used the app." >&2
 exit "${FAKE_EXIT:-0}"
 """
 
@@ -182,7 +183,7 @@ def test_a_busy_app_is_tried_again_on_the_next_check(tmp_path: Path) -> None:
 
     assert box.check(FAKE_EXIT="75") == ["main FORCE=0"]
     assert not (box.state / "deployed").exists()
-    assert "still working" in box.log.read_text()
+    assert "1 person used the app. The next check tries again." in box.log.read_text()
 
     assert box.check() == ["main FORCE=0"]
     assert box.deployed() == box.git("rev-parse", "main")

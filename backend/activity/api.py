@@ -26,6 +26,7 @@ from . import (
     shared_question,
     staff_looks,
     timeline,
+    touches,
 )
 from .models import FixPointerEnd, PostAnswer, Row, SharedAnswer
 
@@ -43,6 +44,22 @@ class Seen(APIView):
 
     def post(self, request: Request) -> Response:
         recording.page_report(request.user, request.data, _user_agent(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class Touched(APIView):
+    """POST /api/touch/ {"page"}: someone just clicked, scrolled, tapped or typed on any page,
+    signed in or not, so a deploy waits (activity/touches.py). No CSRF: all it can do is note
+    that the browser's own account is here. 60 calls a minute per IP address."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "touch"
+
+    def post(self, request: Request) -> Response:
+        said = request.data if isinstance(request.data, dict) else {}
+        touches.touched(get_user(request._request), said.get("page"))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

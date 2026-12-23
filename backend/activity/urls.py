@@ -4,6 +4,7 @@ from . import api, health
 
 urlpatterns = [
     path("health/", health.health),
+    path("touch/", api.Touched.as_view()),
     path("seen/", api.Seen.as_view()),
     path("shared/<str:token>/seen/", api.SharedSeen.as_view()),
     path("shared/<str:token>/answer/", api.SharedQuestion.as_view()),

@@ -1,4 +1,5 @@
-"""Run deploy/deploy.sh with a fake docker: it builds, waits, saves, then restarts."""
+"""Run deploy/deploy.sh with a fake docker: it builds, waits, saves, checks again, then
+restarts."""
 
 import fcntl
 import os
@@ -25,7 +26,7 @@ elif [[ "$args" == *" exec -T backend "* ]]; then
   sed -i 1d "$BUSY_COUNTS" 2>/dev/null
   count=${count:-0}
   echo "Imported nothing"
-  echo "$count $count producers and 0 steps are working"
+  echo "$count $count producers and 0 steps are working; 0 people used the app"
 elif [[ "$args" == *" run --rm --no-deps -T backend "* ]]; then
   [[ "${MIGRATIONS_MISSING:-0}" == 1 ]] && { echo "Migrations for 'chat':"; exit 1; }
   echo "No changes detected"
@@ -138,6 +139,7 @@ def test_it_builds_then_waits_for_running_ads_then_saves_the_database_then_resta
         "sleep",
         "check",
         "dump",
+        "check",
         "up",
         "drop old app copies",
         "cap build files",
@@ -156,7 +158,32 @@ def test_it_gives_up_without_restarting_when_ads_keep_running_past_the_wait(
     assert result.returncode == 75
     assert steps == ["build", "migrations", "check", "sleep", "check", "sleep", "check"]
     assert "nothing was restarted" in result.stderr
+    # Who or what it waited for.
+    assert "1 producers and 0 steps are working; 0 people used the app" in result.stderr
     assert not backups.exists() or not list(backups.iterdir())
+
+
+def test_someone_back_while_the_database_is_saved_makes_it_wait_again(tmp_path: Path) -> None:
+    result, steps, backups = _deploy(tmp_path, busy=[0, 1, 1, 0, 0])
+
+    assert result.returncode == 0, result.stderr
+    assert steps[2:-2] == ["check", "dump", "check", "sleep", "check", "sleep"] + [
+        "check",
+        "dump",
+        "check",
+        "up",
+    ]
+    # The second save takes the place of the first, so older deploys' saves are kept.
+    assert len(list(backups.glob("before-deploy-*.sql.gz"))) == 1
+
+
+def test_someone_back_at_every_save_still_ends_the_wait(tmp_path: Path) -> None:
+    """The wait's limit counts the whole deploy, not each round."""
+    result, steps, _ = _deploy(tmp_path, busy=[0, 1] * 20, DEPLOY_WAIT_MINUTES="1")
+
+    assert result.returncode == 75
+    assert "up" not in steps
+    assert steps.count("sleep") == 2
 
 
 def test_force_skips_the_wait_but_still_saves_the_database(tmp_path: Path) -> None:

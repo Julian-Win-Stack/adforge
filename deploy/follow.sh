@@ -5,8 +5,8 @@
 #   follow.sh       deploy the followed branch if it moved
 #   follow.sh now   deploy it now, killing whatever is running (FORCE=1), even a commit that
 #                   failed before
-# deploy.sh still builds first and waits until no ad is being made, here up to
-# DEPLOY_WAIT_MINUTES (default 30); if ads are still running then, the next check tries again.
+# deploy.sh still builds first and waits until no ad is being made and nobody has used
+# the app for 5 minutes, here up to DEPLOY_WAIT_MINUTES (default 30); if it is in use then, the next check tries again.
 # A commit whose deploy failed is left alone until the branch moves again.
 # The followed branch is the first line of $FOLLOW_BRANCH_FILE; an empty file pauses it.
 set -uo pipefail
@@ -14,7 +14,7 @@ repo=${FOLLOW_REPO:-/srv/adforge}
 branch_file=${FOLLOW_BRANCH_FILE:-/etc/adforge-follow/branch}
 state=${FOLLOW_STATE:-/var/lib/adforge-follow}
 log=${FOLLOW_LOG:-/var/log/adforge-follow/follow.log}
-busy_exit=75 # deploy.sh: ads were still running, nothing was restarted
+busy_exit=75 # deploy.sh: the app was still in use, nothing was restarted
 # After a restart the API must answer (401 without a key) within this long, and then, after
 # the settle time, every service must still run with no restarts.
 health_url=${FOLLOW_HEALTH_URL:-http://127.0.0.1:8000/api/auth/check/}
@@ -92,7 +92,7 @@ if [[ $code == 0 ]]; then
     say "live: $branch $(cut -c1-7 "$state/deployed"), but NOT HEALTHY: $problem (docker compose -f deploy/compose.yml logs)"
   fi
 elif [[ $code == "$busy_exit" ]]; then
-  say "ads still working, nothing restarted; the next check tries again"
+  say "$(tail -n 1 "$out") The next check tries again."
 else
   echo "$want" > "$state/failed"
   say "FAILED $branch ${want:0:7} (exit $code); the next push tries again. Last lines:"
