@@ -377,6 +377,20 @@ def test_a_reply_that_cannot_go_now_is_tried_again_for_an_hour(
     assert (message.pile, message.answer_due_since) == ("other", None)
 
 
+def test_a_reply_waits_until_every_gmail_account_was_read_once(mail: FakeMail) -> None:
+    """The shop's no can be in a thread of an account still read for the first time."""
+    gmail = Mailbox(kind="gmail", address="jo@inbox.example")
+    gmail.set_app_password("a" * 16)
+    gmail.save()
+    message = a_yes_due(a_thread())
+    assert automatic_reply.answer(message.pk) is None
+    assert (mail.sent, list(automatic_reply.due())) == ([], [message])
+
+    Mailbox.objects.filter(pk=gmail.pk).update(all_searched_at=NOW)
+    assert automatic_reply.answer(message.pk) is not None
+    assert len(mail.sent) == 1
+
+
 def test_a_reply_that_may_have_gone_is_never_sent_again(mail: FakeMail) -> None:
     message = a_yes_due(a_thread())
     mail.fails = NotSent("no answer", may_have_gone=True)

@@ -377,6 +377,24 @@ def test_without_a_link_the_products_site_decides_unless_two_shops_fit() -> None
     assert set(matched(session).threads) == {thread.pk, second.pk}
 
 
+def test_a_waiting_draft_stays_when_another_thread_with_the_shop_comes_in(
+    fake_model: FakeModel, julian: User
+) -> None:
+    a_thread()
+    page = "https://oakridge.example/products/board"
+    session = a_chat("Ready to send", name="Oakridge board", owner=julian, page=page)
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    edited(draft, f"{draft.text}\nPS my own words")
+    second = gmail_thread()
+    drafts.keep()
+    kept = the_draft()
+    assert kept is not None and (kept.pk, kept.text) == (draft.pk, draft.text)
+    # He can still say the ad is for the other one.
+    chats.pick_shop(session, second)
+    drafts.keep()
+    assert [one.thread for one in Draft.objects.filter(state="waiting")] == [second]
+
+
 def test_an_unmatched_chat_gets_its_draft_once_its_shop_is_picked(client: APIClient) -> None:
     thread = a_thread()
     session = a_chat("Ready to send", name="Walnut board")

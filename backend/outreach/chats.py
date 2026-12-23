@@ -18,7 +18,7 @@ from chat.models import Attachment, Session, SharedVideo, StaffNote
 from jobs.models import ProducedItem
 from jobs.page import site_of
 
-from .models import Mailbox, OutreachMessage, OutreachThread, ShopChat
+from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat
 from .shop_names import is_shared_site, shop_domain
 
 # The two shapes of a thread's link, with any words around it.
@@ -152,10 +152,20 @@ def of_thread(thread: OutreachThread, shops: Shops) -> list[Chat]:
         own_id = f"{int(own_id):016x}"
     for written in {own_id, quote(own_id, safe="")}:
         may_be |= Q(name__icontains=written) | Q(staff_note__text__icontains=written)
+    # A second thread with the shop can come in later, and the chat then fits both. Its email
+    # that already waits, maybe with Julian's own words, stays where it is.
+    drafted = set(
+        Session.objects.filter(
+            shop_drafts__thread=thread, shop_drafts__state=Draft.State.WAITING
+        ).values_list("pk", flat=True)
+    )
+
+    def is_its(session: Session) -> bool:
+        match = shops.of(session)
+        return match.thread == thread.pk or (session.pk in drafted and thread.pk in match.threads)
+
     sessions = [
-        one
-        for one in made_by_staff().filter(may_be).order_by("-created_at", "pk")
-        if shops.of(one).thread == thread.pk
+        one for one in made_by_staff().filter(may_be).order_by("-created_at", "pk") if is_its(one)
     ]
     return _with_videos(sessions, thread)
 
