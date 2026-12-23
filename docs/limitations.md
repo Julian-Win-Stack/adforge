@@ -27,7 +27,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   the join goes ahead and its answer names the shortfall. Text-only scenes and the end card
   do not count toward that number.
 
-- **A joined page or item** ([ADR 0059](adr/0059-two-products-shown-together-are-one-product-with-two-pieces.md)) is built and tested only for two clothing items worn together by one person. It can't be taken out of a chat again: the owner starts a new chat. Sizes, options and the shop's price come from the first page only. A shot that shows the pieces without a person wearing them is drawn from its one photo. Whether a product is tiny is measured on the first item only.
+- **A joined page or item** ([ADR 0059](adr/0059-two-products-shown-together-are-one-product-with-two-pieces.md)) is built and tested only for two clothing items worn together by one person. It can't be taken out of a chat again: the owner starts a new chat. Sizes, options and the shop's price come from the first page only. A shot that shows the pieces without a person wearing them is drawn from its one photo. Whether a product is tiny is measured on the first item only. An item drawn small can still fail its check after its redraw, as in a one-item ad: in two real runs (207 and 326 px, then 377 px on the longer side) no small item passed after it (2026-12-23).
 
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
 
