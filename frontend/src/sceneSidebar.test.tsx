@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdsPanel, type PanelAd } from "./AdsPanel";
 import { useSceneWork } from "./sceneWork";
-import { SessionList, sessionTitle } from "./SessionList";
+import { SessionList } from "./SessionList";
+import { sessionTitle } from "./sessionTitle";
 import type { Attachment, CardVersion, Message, SentList, Session } from "./api";
 import { EMPTY_SENT_LIST, sentListFixture } from "./sentListFixture";
 

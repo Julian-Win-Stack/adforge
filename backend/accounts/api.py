@@ -529,6 +529,7 @@ def _person_row(row: ad_limit.Person) -> dict[str, object]:
     return {
         "id": row.user.pk,
         "email": row.user.email or row.user.username,
+        "shop": row.shop,
         "joined_at": row.user.date_joined,
         "ads_started": row.ads_started,
         "ads_left": row.ads_left,

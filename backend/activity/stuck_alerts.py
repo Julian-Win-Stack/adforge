@@ -694,7 +694,7 @@ def _out_of_ads_email(user: User, row: Row, allowed: int) -> Callable[[], tuple[
             f"{email} saw the out-of-ads box at {pacific(row.at)} and didn't ask for more.",
             f"Ads started: {ad_limit.ads_started(user)} of {allowed} allowed, {plan}.",
             f"Spent: ${ad_limit.spent(user):.2f}",
-            f"Add ads on People: {base}/people",
+            f"Add free ads: {base}/people",
         ]
         session = row.session
         if session is not None and session.owner_id == user.pk and session.deleted_at is None:

@@ -1127,6 +1127,7 @@ def test_people_is_for_staff_and_lists_open_asks_first_with_the_limit_numbers() 
     assert {key: first[key] for key in first if key not in ("joined_at", "asked_at")} == {
         "id": asker.pk,
         "email": "aryi@shop.test",
+        "shop": "",
         "ads_started": 2,
         "ads_left": 1,
         "free_ads": 3,

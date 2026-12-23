@@ -935,6 +935,8 @@ export type CardTotals = {
 export type Person = {
   id: number;
   email: string;
+  /** The shop its own link was made for; blank for an account without one. */
+  shop: string;
   joined_at: string;
   ads_started: number;
   ads_left: number;

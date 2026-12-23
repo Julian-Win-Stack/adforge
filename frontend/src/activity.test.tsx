@@ -404,18 +404,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("staff open Activity from the menu, between People and Offer", async () => {
+test("staff open Activity from the menu, before Free ads and cards", async () => {
   fakeBackend({ staff: true });
   const user = setup();
   render(<App />);
 
   await openMenu(user);
   const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
-  expect(items.slice(items.indexOf("People"), items.indexOf("Offer") + 1)).toEqual([
-    "People",
-    "Activity",
-    "Offer",
-  ]);
+  expect(items.indexOf("Activity")).toBe(items.indexOf("Free ads and cards") - 1);
   await user.click(screen.getByRole("menuitem", { name: "Activity" }));
 
   const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
@@ -579,7 +575,7 @@ test("a person's timeline shows seconds, day headings, the gap lines and the rep
   expect(timeline.getByText("Ad 1: “Sisters with matching knot rings”")).toBeTruthy();
 });
 
-test("pressing a row's chat name closes Activity and opens that chat", async () => {
+test("a row's chat name opens that chat, and its way back opens the same shop", async () => {
   fakeBackend({ staff: true });
   const user = setup();
   const { timeline } = await shopTimeline();
@@ -590,6 +586,9 @@ test("pressing a row's chat name closes Activity and opens that chat", async () 
   await waitFor(() =>
     expect(document.querySelector(".chat-title")?.textContent).toBe("Double Knot Ring"),
   );
+
+  await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+  expect(await screen.findByRole("list", { name: "Timeline" })).toBeTruthy();
 });
 
 test("Main steps hides clicks and visits, and adds their gaps to the next row", async () => {
@@ -781,4 +780,8 @@ test("the Feedback tab lists every answer, and a press opens all about that pers
   await waitFor(() =>
     expect(document.querySelector(".chat-title")?.textContent).toBe("Double Knot Ring"),
   );
+
+  await user.click(screen.getByRole("button", { name: "Back to Activity" }));
+  const back = await screen.findByRole("tab", { name: "Feedback" });
+  expect(back.getAttribute("aria-selected")).toBe("true");
 });

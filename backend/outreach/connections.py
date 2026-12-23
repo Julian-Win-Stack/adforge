@@ -45,12 +45,27 @@ class Connections(APIView):
         )
 
 
+def gmail_problem(mailbox: Mailbox) -> str:
+    """Why this Gmail account is not read; blank when it is."""
+    if not mailbox.app_password():
+        return "Its app password can't be read any more. Connect it again."
+    return mailbox.problem
+
+
+def not_read() -> list[str]:
+    """One sentence for each connected Gmail account whose replies don't come in. From the
+    database alone: it is asked every minute."""
+    return [
+        f"{one.address} is not being read. {problem}"
+        for one in mailboxes.connected_gmail().order_by("pk")
+        if (problem := gmail_problem(one))
+    ]
+
+
 def _gmail_row(mailbox: Mailbox) -> dict[str, Any]:
     """What Connections shows of a Gmail account: never its app password. `mailbox` carries
     `followed`, the number of its threads."""
-    problem = mailbox.problem
-    if not mailbox.app_password():
-        problem = "Its app password can't be read any more. Connect it again."
+    problem = gmail_problem(mailbox)
     return {
         "id": mailbox.pk,
         "address": mailbox.address,

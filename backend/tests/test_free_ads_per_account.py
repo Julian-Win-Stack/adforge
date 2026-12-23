@@ -18,6 +18,7 @@ from accounts.models import AdAllowance, MoreAdsAsk
 from agents import free_ads
 from chat.models import Session
 from jobs.models import Job
+from outreach.models import ShopLink
 
 pytestmark = pytest.mark.django_db
 
@@ -122,6 +123,13 @@ def test_staff_change_free_ads_over_http_and_are_refused_below_ads_started() -> 
     assert lowered.json()["detail"] == ad_limit.CantLower.detail
     assert odd.status_code == 400
     assert ad_limit.free_ads(shop) == 1
+
+
+def test_a_shops_row_has_the_name_its_own_link_was_made_for() -> None:
+    shop = _shop()
+    assert ad_limit.person(shop).shop == ""
+    ShopLink.objects.create(shop_name="Oakridge Boards", email="tom@oakridge.example", account=shop)
+    assert [row.shop for row in ad_limit.people()] == ["Oakridge Boards"]
 
 
 def test_an_unused_account_lowered_to_none_is_out_of_ads_not_paused() -> None:

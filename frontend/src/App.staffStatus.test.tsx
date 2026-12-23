@@ -124,12 +124,12 @@ function chip(name: string) {
 }
 
 function chips(name: string) {
-  return [...row(name).querySelectorAll<HTMLElement>(".session-fix-status")].map(
-    (one) => one.textContent,
-  );
+  return [
+    ...row(name).querySelectorAll<HTMLElement>(".session-more-statuses, .session-fix-status"),
+  ].map((one) => one.textContent);
 }
 
-test("staff see each chat's statuses as chips in their colours in the list", async () => {
+test("staff see a chat's last status in full in the list, and how many more it has", async () => {
   serve({ cuff: [1], hoops: [3, 4] });
   render(<App />);
 
@@ -137,8 +137,11 @@ test("staff see each chat's statuses as chips in their colours in the list", asy
   await waitFor(() => expect(chip("Copper cuff")).not.toBeNull());
   expect(chip("Copper cuff")!.textContent).toBe("Fixing");
   expect(chip("Copper cuff")!.dataset.tone).toBe("amber");
-  expect(chips("Silver hoops")).toEqual(["Ready to send", "Already sent"]);
-  expect(chip("Silver hoops")!.dataset.tone).toBe("blue");
+  expect(chips("Silver hoops")).toEqual(["+1", "Already sent"]);
+  expect(chip("Silver hoops")!.dataset.tone).toBe("violet");
+  expect(row("Silver hoops").querySelector<HTMLElement>(".session-more-statuses")!.title).toBe(
+    "Ready to send, Already sent",
+  );
 });
 
 test("ticking statuses in the top bar saves each and keeps the menu open", async () => {
@@ -161,7 +164,7 @@ test("ticking statuses in the top bar saves each and keeps the menu open", async
   await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Fixing" }));
 
   // Shown in the menu's order, whatever order they were ticked in.
-  expect(chips("Copper cuff")).toEqual(["Fixing", "Already sent"]);
+  expect(chips("Copper cuff")).toEqual(["+1", "Already sent"]);
   expect((await pill()).textContent).toBe("FixingAlready sent");
   expect(
     within(screen.getByRole("menu"))
@@ -187,7 +190,7 @@ test("unticking a status takes it off", async () => {
   const calls = serve({ cuff: [1, 2] });
   render(<App />);
 
-  await waitFor(() => expect(chips("Copper cuff")).toEqual(["Fixing", "Fixed"]));
+  await waitFor(() => expect(chips("Copper cuff")).toEqual(["+1", "Fixed"]));
   await userEvent.click(await pill());
   await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Fixing" }));
 
@@ -222,7 +225,7 @@ test("No status clears them all on the pill and the row", async () => {
   const calls = serve({ cuff: [1, 3] });
   render(<App />);
 
-  await waitFor(() => expect(chips("Copper cuff")).toEqual(["Fixing", "Ready to send"]));
+  await waitFor(() => expect(chips("Copper cuff")).toEqual(["+1", "Ready to send"]));
   await userEvent.click(await pill());
   await userEvent.click(screen.getByRole("menuitem", { name: "No status" }));
 
@@ -320,9 +323,9 @@ test("a rename the server refuses goes back to the saved name and isn't sent aga
 
 function folderChips() {
   const toggle = screen.getByRole("button", { name: /^Round 1,/ });
-  return [...toggle.querySelectorAll<HTMLElement>(".session-fix-status")].map(
-    (one) => one.textContent,
-  );
+  return [
+    ...toggle.querySelectorAll<HTMLElement>(".session-more-statuses, .session-fix-status"),
+  ].map((one) => one.textContent);
 }
 
 async function folderStatusMenu() {
@@ -341,7 +344,7 @@ test("staff tick several statuses on a folder and its row shows them", async () 
   await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Already sent" }));
   await userEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Fixing" }));
 
-  expect(folderChips()).toEqual(["Fixing", "Fixed", "Already sent"]);
+  expect(folderChips()).toEqual(["+2", "Already sent"]);
   await waitFor(() =>
     expect(calls).toEqual([
       { method: "PUT", url: "/api/folders/f1/staff-statuses/", body: { statuses: [2, 4] } },
@@ -354,7 +357,7 @@ test("No status clears a folder's statuses", async () => {
   const calls = serve({ folder: [1, 3] });
   render(<App />);
 
-  await waitFor(() => expect(folderChips()).toEqual(["Fixing", "Ready to send"]));
+  await waitFor(() => expect(folderChips()).toEqual(["+1", "Ready to send"]));
   await userEvent.click(
     within(await folderStatusMenu()).getByRole("menuitem", { name: "No status" }),
   );
@@ -380,7 +383,7 @@ test("removing a status takes it off the folders that had it", async () => {
   serve({ folder: [1, 2] });
   render(<App />);
 
-  await waitFor(() => expect(folderChips()).toEqual(["Fixing", "Fixed"]));
+  await waitFor(() => expect(folderChips()).toEqual(["+1", "Fixed"]));
   const box = await editor();
   vi.stubGlobal("confirm", () => true);
   await userEvent.click(within(box).getByRole("button", { name: "Remove Fixed" }));

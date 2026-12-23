@@ -275,7 +275,7 @@ def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person, chat_l
         "",
         chat_line,
         "",
-        f"Add ads on People: {site}/people",
+        f"Add free ads: {site}/people",
         "Reply to this email to answer them.",
     ]
     text = "\n".join(lines) + "\n"

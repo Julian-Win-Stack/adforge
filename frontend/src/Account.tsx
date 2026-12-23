@@ -661,7 +661,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Invite someone"
+        aria-label="Invite or reset password"
         className="invite-dialog"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -672,7 +672,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
         }}
       >
         <div className="invite-dialog-head">
-          <h2>Invite someone</h2>
+          <h2>Invite or reset password</h2>
           <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
             <CloseIcon size={14} />
           </button>

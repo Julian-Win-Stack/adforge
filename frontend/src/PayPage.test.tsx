@@ -136,6 +136,7 @@ test("People copies each pay link and lists cards waiting for an account", async
     Response.json([
       {
         id: 1,
+        shop: "",
         email: "shop@shop.test",
         joined_at: "2026-12-01T00:00:00Z",
         ads_started: 0,
@@ -163,7 +164,7 @@ test("People copies each pay link and lists cards waiting for an account", async
   answers["GET /api/auth/people/charge/"] = () =>
     Response.json({ cards: 1, total_usd: 20, running: false, launched_at: null });
   answers["POST /api/auth/people/waiting/remove/"] = () => Response.json({ waiting: [] });
-  render(<PeopleDialog onClose={() => {}} />);
+  render(<PeopleDialog onClose={() => {}} onActivity={() => {}} />);
 
   const waiting = await screen.findByRole("listitem", { name: "new@shop.test" });
   expect(within(waiting).getByText("No account yet")).toBeTruthy();

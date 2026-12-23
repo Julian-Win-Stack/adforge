@@ -45,6 +45,8 @@ STEP_LOST_AFTER = timedelta(hours=1)
 STOPPED = "AdForge stopped while sending this. Look in the thread before you send it again."
 BEING_CHANGED = "This ad is being changed."
 ADS_CHANGED = "The ads changed since you edited this."
+SAID_NO = "This shop said no, so it gets no email."
+NEWER_WAITS = "This shop has a newer email waiting."
 WROTE_SINCE = "An email went to this shop since you edited this."
 
 
@@ -475,10 +477,48 @@ def skip(draft_id: int) -> None:
     with transaction.atomic():
         draft = _waiting(draft_id)
         draft.state = State.SKIPPED
-        draft.write_due_since = None
-        draft.last_message = newest_message(draft.thread)
-        draft.save(update_fields=["state", "write_due_since", "last_message"])
+        # `write_due_since` stays, so that a draft not written yet is written after an Undo.
+        # Words from before the thread's newest email are not for it: after an Undo they are
+        # written again. The ones Julian changed stay, and say so if he wrote since.
+        newest = newest_message(draft.thread)
+        if draft.last_message != newest and draft.kind != Kind.VIDEO_OWED:
+            if not draft.edited_at:
+                draft.write_due_since = draft.write_due_since or timezone.now()
+            elif not draft.problem and _julian_wrote_since(draft):
+                draft.problem = WROTE_SINCE
+        draft.last_message = newest
+        draft.save(update_fields=["state", "last_message", "write_due_since", "problem"])
         chats.leave_out(list(draft.sessions.all()), ShopChat.LeftOut.SKIPPED)
+
+
+def unskip(draft_id: int) -> None:
+    """Undo a Skip: the draft waits again with the same words and videos."""
+    with transaction.atomic():
+        thread_id = Draft.objects.filter(pk=draft_id).values_list("thread_id", flat=True).first()
+        thread = _locked(thread_id) if thread_id is not None else None
+        draft = Draft.objects.filter(pk=draft_id, state=State.SKIPPED).first()
+        if thread is None or draft is None:
+            raise Refused("This email is no longer skipped.")
+        if said_no(thread):
+            raise Refused(SAID_NO)
+        if thread.drafts.filter(state=State.WAITING, kind=draft.kind).exists():
+            raise Refused(NEWER_WAITS)
+        draft.state = State.WAITING
+        draft.save(update_fields=["state"])
+        chats.take_back(draft.sessions.values_list("pk", flat=True))
+
+
+def unskip_pick(thread_id: int, shown: Iterable[UUID]) -> None:
+    """Undo a Skip of the question whose ads go: these chats are asked about again."""
+    with transaction.atomic():
+        thread = _locked(thread_id)
+        if thread is None or said_no(thread):
+            raise Refused("This shop is no longer waiting.")
+        if thread.drafts.filter(state=State.WAITING, kind=Kind.VIDEO_READY).exists():
+            raise Refused(NEWER_WAITS)
+        offered = set(shown)
+        its = {one.session.pk for one in chats.of_thread(thread, chats.Shops())}
+        chats.take_back(offered & its)
 
 
 def written() -> QuerySet[Draft]:
@@ -555,7 +595,7 @@ def _look_in(thread: OutreachThread) -> None:
 
 def _may_go(draft: Draft, shown: str, again: bool) -> None:
     if said_no(draft.thread):
-        raise Refused("This shop said no, so it gets no email.")
+        raise Refused(SAID_NO)
     if being_read(OutreachThread.objects.filter(shop_email__iexact=draft.thread.shop_email)):
         raise Refused("The shop just wrote. AdForge is reading it.")
     if draft.write_due_since:

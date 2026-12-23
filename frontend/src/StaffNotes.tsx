@@ -191,6 +191,7 @@ export function NotesButton({
       onClick={onToggle}
     >
       <NoteIcon />
+      <span className="chat-notes-word">Notes</span>
       {noted && <i className="chat-notes-dot" aria-hidden="true" />}
     </button>
   );

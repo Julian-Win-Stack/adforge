@@ -14,7 +14,8 @@ import { NewVersionBar } from "./NewVersionBar";
 import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
-import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
+import { SessionList } from "./SessionList";
+import { sessionTitle, sessionTitleParts } from "./sessionTitle";
 import { TermsPage, termsInPath } from "./TermsPage";
 import { PayPage, payInPath } from "./PayPage";
 import { PricingWindow, UsageMeter } from "./UsageMeter";
@@ -41,6 +42,7 @@ import {
   type ShopOffer,
   type StaffStatus,
 } from "./api";
+import { useOutreachSummary } from "./outreachSummary";
 import { NO_STATUSES, type StatusesChange } from "./StaffNotes";
 import { goTo } from "./goTo";
 import { keepSavedVideosFor } from "./savedVideos";
@@ -358,6 +360,13 @@ function Workspace({
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
   );
+  // The staff page the open chat was opened from, for its way back.
+  const [cameFrom, setCameFrom] = useState<CameFrom | null>(null);
+  // The words a new chat starts with in its message box; each Start its ad is a new request.
+  const [startWith, setStartWith] = useState<{ words: string; request: number } | null>(null);
+  /** What is typed in the open new chat, not sent. */
+  const newChatWords = useRef("");
+  const outreach = useOutreachSummary(account.is_staff);
   // Staff's dev notes (spec #1974): the list (note null) or one note's page, and whether the
   // page was opened from the list.
   const [seeingDevNotes, setSeeingDevNotes] = useState<{
@@ -464,6 +473,7 @@ function Workspace({
   /** After a Send the server marks the shop's chats "Already sent". Nothing shows when the
    * list can't be had: the next load brings it. */
   function refreshStatuses() {
+    outreach.refresh();
     listSessions()
       .then((found) => {
         const statuses = new Map(found.map((one) => [one.id, one.staff_statuses]));
@@ -488,6 +498,7 @@ function Workspace({
   function forgetSessions(ids: Set<string>) {
     setSessions((all) => all.filter((one) => !ids.has(one.id)));
     setOpenId((current) => (current !== null && ids.has(current) ? null : current));
+    if (openId !== null && ids.has(openId)) setCameFrom(null);
     if (openId !== null && ids.has(openId) && isNarrow()) setSidebarOpen(false);
   }
 
@@ -498,6 +509,7 @@ function Workspace({
         const ids = new Set(visible.map((one) => one.id));
         setSessions(visible);
         setOpenId((current) => (current !== null && !ids.has(current) ? null : current));
+        if (openId !== null && !ids.has(openId)) setCameFrom(null);
         if (openId !== null && !ids.has(openId) && isNarrow()) setSidebarOpen(false);
       } catch {
         setError("The folder was deleted, but your chats couldn't be refreshed.");
@@ -528,7 +540,7 @@ function Workspace({
     const start = kind === "card" ? startCardPage : startPayPage;
     goTo(await start(ownOpenId));
   }
-  const heading = open ? sessionTitleParts(open) : null;
+  const heading = open ? sessionTitleParts(open, { staff }) : null;
   const openWaiting = open?.waiting === true;
 
   // Ads of the open chat that finished while the tab was hidden; coming back clears them.
@@ -557,24 +569,50 @@ function Workspace({
   /** On a phone the sidebar covers the chat, so picking a session puts it away. */
   function go(sessionId: string | null) {
     setChatSpot(null);
+    setCameFrom(null);
+    // New chat, pressed while on a new chat, keeps what is typed there.
+    if (sessionId !== null || openId !== null) setStartWith(null);
     setOpenId(sessionId);
     if (isNarrow()) setSidebarOpen(false);
+  }
+
+  /** A staff page opens a chat, whose top bar then has the way back to that page. */
+  function goFrom(from: CameFrom, sessionId: string) {
+    go(sessionId);
+    setCameFrom(from);
+  }
+
+  function goBack(from: CameFrom) {
+    setCameFrom(null);
+    if (from.page === "to-send") setSeeingToSend(true);
+    else setSeeingActivity(from.at);
+  }
+
+  /** To send's Start its ad: a new chat with the product page typed in, for staff to send. */
+  function startAd(page: string) {
+    const typed = openId === null ? newChatWords.current.trim() : "";
+    const lose = "The new chat has words you haven't sent. Replace them with this product page?";
+    if (typed !== "" && typed !== startWith?.words && !window.confirm(lose)) return;
+    go(null);
+    setStartWith((before) => ({ words: page, request: (before?.request ?? 0) + 1 }));
   }
 
   /** A dev note's Go to chat: the chat opens at the note's spot. */
   function goToSpot(to: ChatSpot) {
     setSeeingDevNotes(null);
+    setCameFrom(null);
     setChatSpot((before) => ({ ...to, request: (before?.request ?? 0) + 1 }));
     setOpenId(to.chat);
     if (isNarrow()) setSidebarOpen(false);
   }
+  const typedIn = openId === null ? startWith : null;
   const spotHere = chatSpot !== null && chatSpot.chat === openId ? chatSpot : null;
 
   /** The session list's copy opens the new session below its source, named after it. */
   function openCopy(original: Session, copy: Session) {
     setSessions((all) => all.flatMap((one) => (one.id === original.id ? [one, copy] : [one])));
     setCopiedAfter((all) => ({ ...all, [copy.id]: original.id }));
-    setCopied({ id: copy.id, from: sessionTitle(original) });
+    setCopied({ id: copy.id, from: sessionTitle(original, { staff }) });
     go(copy.id);
   }
 
@@ -590,21 +628,43 @@ function Workspace({
         </p>
       )}
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
-      {seeingPeople && <PeopleDialog onClose={() => setSeeingPeople(false)} />}
+      {seeingPeople && (
+        <PeopleDialog
+          onClose={() => setSeeingPeople(false)}
+          onActivity={(person) => {
+            setSeeingPeople(false);
+            setSeeingActivity({ person });
+          }}
+        />
+      )}
       {seeingOffer && <OfferPage onClose={() => setSeeingOffer(false)} />}
       {seeingActivity && (
         <ActivityDialog
           personId={seeingActivity.person}
+          startTab={seeingActivity.tab}
           onClose={() => setSeeingActivity(null)}
-          onOpenChat={go}
+          onOpenChat={(id, at) => goFrom({ page: "activity", at }, id)}
         />
       )}
-      {seeingConnections && <ConnectionsDialog onClose={() => setSeeingConnections(false)} />}
+      {seeingConnections && (
+        <ConnectionsDialog
+          onClose={() => {
+            setSeeingConnections(false);
+            outreach.refresh();
+          }}
+        />
+      )}
       {seeingToSend && (
         <ToSendDialog
-          onClose={() => setSeeingToSend(false)}
-          onOpenChat={go}
+          notRead={outreach.summary?.not_read}
+          onClose={() => {
+            setSeeingToSend(false);
+            outreach.refresh();
+          }}
+          onConnections={() => setSeeingConnections(true)}
+          onOpenChat={(id) => goFrom({ page: "to-send" }, id)}
           onSent={refreshStatuses}
+          onStartAd={startAd}
         />
       )}
       {seeingWriting && <ShopWritingDialog onClose={() => setSeeingWriting(false)} />}
@@ -655,6 +715,8 @@ function Workspace({
         onDevNotes={
           account.is_staff ? () => setSeeingDevNotes({ note: null, fromList: false }) : undefined
         }
+        toSendCount={outreach.summary?.to_send ?? null}
+        notRead={outreach.summary?.not_read.length}
         meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing("meter")} />}
         sessions={sessions}
         staffStatuses={staffStatuses}
@@ -722,7 +784,11 @@ function Workspace({
         </>
       )}
       <Chat
-        key={`${openId ?? "new"}${spotHere ? `:${spotHere.request}` : ""}`}
+        key={`${openId ?? "new"}${spotHere ? `:${spotHere.request}` : ""}${typedIn ? `:typed-${typedIn.request}` : ""}`}
+        startWith={typedIn?.words}
+        onTyped={(words) => {
+          newChatWords.current = openId === null ? words : "";
+        }}
         spot={spotHere?.spot ?? null}
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
@@ -739,6 +805,15 @@ function Workspace({
         onStaffStatusesChanged={statusesChanged}
         onToSend={() => setSeeingToSend(true)}
         onOpenChat={go}
+        onActivity={(person) => setSeeingActivity({ person })}
+        back={
+          cameFrom
+            ? {
+                to: cameFrom.page === "to-send" ? "To send" : "Activity",
+                onPress: () => goBack(cameFrom),
+              }
+            : undefined
+        }
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
         onSetPassword={setPassword}
@@ -767,6 +842,7 @@ function Workspace({
         onSent={(sent) => {
           remember(sent.session);
           setOpenId(sent.session.id);
+          setStartWith(null);
         }}
         onWaitingChanged={(id, waiting) => {
           setSessions((all) =>
@@ -796,6 +872,9 @@ function Workspace({
     </div>
   );
 }
+
+/** The staff page a chat was opened from, and where on Activity. */
+type CameFrom = { page: "to-send" } | { page: "activity"; at: ActivityLink };
 
 /** The tab's title: the page's own, a call to the owner while the open chat waits, or, while
  * the tab is hidden, word that ads of the open chat finished (this wins over waiting). */

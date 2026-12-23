@@ -3,7 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ShopEmailLine, ShopPill } from "./ChatShop";
-import type { ChatShop, DraftRow, OwedRow, PickRow, ShopChat, ToSendRow } from "./outreachApi";
+import type { Session } from "./api";
+import type {
+  ChatAbout,
+  ChatShop,
+  DraftRow,
+  OwedRow,
+  PickRow,
+  ShopChat,
+  ToSendRow,
+} from "./outreachApi";
 import { onDay, ToSendDialog } from "./ToSend";
 
 const LINK = "https://app.example/watch/one";
@@ -12,6 +21,11 @@ let rows: ToSendRow[];
 let staff: boolean;
 let sent: { method: string; path: string; body: unknown }[];
 let refuse: string | null;
+let notRead: string[];
+let sessions: Partial<Session>[];
+/** The chat a first message makes. */
+const begun = { id: "begun", name: "Candle ad", created_at: "2026-12-22T18:00:00Z" };
+let about: Record<string, ChatAbout>;
 
 const chat = (session: string, made_at: string): ShopChat => ({
   session,
@@ -57,6 +71,9 @@ beforeEach(() => {
   staff = true;
   sent = [];
   refuse = null;
+  notRead = [];
+  sessions = [];
+  about = {};
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (url: string | URL | Request, options?: RequestInit) => {
@@ -73,6 +90,20 @@ beforeEach(() => {
         shops: shops.filter((one) => !path.includes("fern") || one.thread === 5),
       });
     }
+    if (path.endsWith("/api/sessions/")) {
+      if (options?.method !== "POST") return Response.json(sessions);
+      return Response.json(begun, { status: 201 });
+    }
+    if (path.endsWith("/api/sessions/begun/messages/") && options?.method === "POST") {
+      const message = { id: 1, seq: 1, role: "user", text: "said", attachments: [], cards: [] };
+      return Response.json({ session: begun, message }, { status: 201 });
+    }
+    if (path.endsWith("/api/sessions/begun/")) return new Response(null, { status: 204 });
+    if (path.endsWith("/api/outreach/summary/")) {
+      return Response.json({ to_send: rows.length, not_read: notRead });
+    }
+    const asked = path.match(/\/api\/outreach\/chats\/(\w+)\//);
+    if (asked) return Response.json({ chat: null, about: about[asked[1]] ?? null });
     if (!path.includes("/api/outreach/")) return Response.json([]);
     if (options?.method) {
       sent.push({ method: options.method, path, body: JSON.parse(String(options.body)) });
@@ -89,9 +120,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function shown() {
-  const done = { onClose: vi.fn(), onOpenChat: vi.fn(), onSent: vi.fn() };
-  render(<ToSendDialog {...done} />);
+function shown(notRead: string[] = []) {
+  const done = {
+    onClose: vi.fn(),
+    onConnections: vi.fn(),
+    onOpenChat: vi.fn(),
+    onSent: vi.fn(),
+    onStartAd: vi.fn(),
+  };
+  render(<ToSendDialog {...done} notRead={notRead} />);
   return { ...done, user: userEvent.setup() };
 }
 
@@ -100,7 +137,7 @@ test("staff open To send from the menu, change a draft and send what they read",
   render(<App />);
   const sidebar = within(await screen.findByRole("navigation", { name: "Chats" }));
   await user.click(sidebar.getByRole("button", { name: "Account options" }));
-  await user.click(screen.getByRole("menuitem", { name: "To send" }));
+  await user.click(screen.getByRole("menuitem", { name: "To send · 1" }));
 
   const row = within(await screen.findByRole("listitem", { name: "Oakridge Boards" }));
   expect(row.getByText("goes out on Instantly")).toBeTruthy();
@@ -278,6 +315,141 @@ test("a video owed has the shop's page and Skip, and nothing to send", async () 
   expect(screen.queryByText(/goes out on/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Skip" }));
   expect(sent[0].path).toBe("/api/outreach/drafts/8/skip/");
+  expect(await screen.findByText("Skipped the video owed to Oakridge Boards.")).toBeTruthy();
+});
+
+test("Start its ad opens a new chat with the product page typed in, not sent", async () => {
+  rows = [
+    {
+      ...pick([]),
+      kind: "video_owed",
+      draft: 8,
+      page: { url: "https://birch.example/candle", words: "Open its product page" },
+    },
+  ];
+  window.history.replaceState(null, "", "/to-send");
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Start its ad" }));
+  expect(screen.queryByRole("dialog", { name: "To send" })).toBeNull();
+  expect(screen.getByDisplayValue("https://birch.example/candle")).toBeTruthy();
+  expect(sent).toEqual([]);
+
+  // Its words are asked about before another shop's page takes their place.
+  const box = screen.getByDisplayValue("https://birch.example/candle");
+  await user.type(box, " in winter");
+  const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  for (const left of ["https://birch.example/candle in winter", "https://birch.example/candle"]) {
+    await user.click(screen.getByRole("button", { name: "To send 1" }));
+    await user.click(await screen.findByRole("button", { name: "Start its ad" }));
+    expect(screen.getByDisplayValue(left)).toBeTruthy();
+  }
+  expect(ask).toHaveBeenCalledTimes(2);
+
+  // Once sent, the page is not typed in again when that chat is deleted.
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("button", { name: /Candle ad/ });
+  await user.click(screen.getByRole("button", { name: "Chat options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Candle ad/ })).toBeNull());
+  expect(screen.queryByDisplayValue("https://birch.example/candle")).toBeNull();
+});
+
+test("the last Skip can be undone, or says why not", async () => {
+  const { user } = shown();
+  await user.click(await screen.findByRole("button", { name: "Skip" }));
+  expect(await screen.findByText("Skipped the email to Oakridge Boards.")).toBeTruthy();
+  refuse = "This shop has a newer email waiting.";
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(await screen.findByText(refuse)).toBeTruthy();
+  refuse = null;
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+  expect(sent.map((one) => one.path)).toEqual([
+    "/api/outreach/drafts/7/skip/",
+    "/api/outreach/drafts/7/unskip/",
+    "/api/outreach/drafts/7/unskip/",
+  ]);
+});
+
+test("a skipped question whose ads go is undone for the chats it showed", async () => {
+  rows = [pick(["one", "two"])];
+  const { user } = shown();
+  await user.click(await screen.findByRole("button", { name: "Skip" }));
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]).toMatchObject({
+    path: "/api/outreach/threads/4/unskip/",
+    body: { shown: ["one", "two"] },
+  });
+});
+
+test("the chat list says how many wait, the menu which mailbox isn't read, and To send why", async () => {
+  notRead = ["hello@mail.example is not being read. Gmail said no."];
+  const user = userEvent.setup();
+  render(<App />);
+  const button = await screen.findByRole("button", { name: "To send 1" });
+  await user.click(screen.getByRole("button", { name: "Account options" }));
+  expect(screen.getByRole("menuitem", { name: "Connections · 1 not read" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(button);
+  const dialog = within(await screen.findByRole("dialog", { name: "To send" }));
+  expect(dialog.getByText(notRead[0])).toBeTruthy();
+  expect(dialog.getByRole("button", { name: "Open Connections" })).toBeTruthy();
+  rows = [];
+  await user.click(dialog.getByRole("button", { name: "Close" }));
+  expect(await screen.findByRole("button", { name: "To send" })).toBeTruthy();
+});
+
+test("a chat opened from To send has the way back, until another chat is picked", async () => {
+  sessions = ["one", "two"].map((id) => ({
+    id,
+    name: `Chat ${id}`,
+    created_at: "2026-12-20T18:00:00Z",
+  }));
+  window.history.replaceState(null, "", "/to-send");
+  const user = userEvent.setup();
+  render(<App />);
+  const open = async () => user.click(await screen.findByRole("button", { name: "Open the chat" }));
+  await open();
+  await user.click(await screen.findByRole("button", { name: "Back to To send" }));
+  expect(screen.queryByRole("button", { name: /Back to/ })).toBeNull();
+  await open();
+  expect(await screen.findByRole("button", { name: "Back to To send" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Chat two" }));
+  expect(screen.queryByRole("button", { name: /Back to/ })).toBeNull();
+});
+
+const OAKRIDGE: ChatAbout = {
+  shop: "Oakridge Boards",
+  email: "tom@oakridge.example",
+  open_url: "https://mail.example/thread",
+  person: 12,
+  own: true,
+};
+
+test.each([
+  [OAKRIDGE, "Oakridge Boards’ own chat · tom@oakridge.example", true],
+  [{ ...OAKRIDGE, shop: "", open_url: "" }, "tom@oakridge.example’s own chat", false],
+  [{ ...OAKRIDGE, own: false, person: null }, "For Oakridge Boards.", true],
+])("a chat's line says whose it is: %#", (given, words, thread) => {
+  const onActivity = vi.fn();
+  render(<ShopEmailLine shop={null} about={given} problem={null} onActivity={onActivity} />);
+  expect(screen.getByText(words)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Open thread/ }) !== null).toBe(thread);
+  screen.queryByRole("button", { name: "Their activity" })?.click();
+  expect(onActivity.mock.calls).toEqual(given.person === null ? [] : [[12]]);
+});
+
+test("a chat named with only its shop's thread link goes by the shop's name", async () => {
+  const link = "https://mail.google.com/mail/?authuser=me@x.example#all/18f0000000000001";
+  sessions = [{ id: "one", name: link, created_at: "2026-12-20T18:00:00Z" }];
+  about = { one: { ...OAKRIDGE, own: false } };
+  render(<App />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Untitled" }));
+  expect(await screen.findByText("For Oakridge Boards.")).toBeTruthy();
+  expect(screen.getByText("Oakridge Boards")).toBeTruthy();
 });
 
 test("a day reads as today with the time, or as its date", () => {
@@ -293,7 +465,7 @@ test("a chat no shop fits says so, and a shop is found and picked", async () => 
   render(
     <>
       <ShopPill shop={none} onPick={picked} />
-      <ShopEmailLine shop={none} problem={null} />
+      <ShopEmailLine shop={none} about={null} problem={null} />
     </>,
   );
   expect(screen.getByRole("status").textContent).toBe("Pick the shop.");

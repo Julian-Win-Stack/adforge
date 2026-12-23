@@ -27,10 +27,12 @@ import { ChatLink } from "./ChatLink";
 import { FeedbackTab } from "./Feedback";
 import { CloseIcon } from "./icons";
 import { ReplyPile } from "./ReplyPile";
+import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
 
-/** Which Activity an address opens: `/activity`, or `/activity/<user id>` on that person. */
-export type ActivityLink = { person: number | null };
+/** Where Activity opens: an address gives `/activity`, or `/activity/<user id>` on that person;
+ * the way back from a chat gives the tab too. */
+export type ActivityLink = { person: number | null; tab?: Tab };
 
 export function activityInPath(): ActivityLink | null {
   const found = window.location.pathname.match(/^\/activity(?:\/(\d+))?\/?$/);
@@ -165,15 +167,18 @@ const TABS: [Tab, string][] = [
  * sign-up links and shared videos. */
 export function ActivityDialog({
   personId = null,
+  startTab = "people",
   onClose,
   onOpenChat,
 }: {
   /** The person to open on, as `/activity/<user id>` gives it. */
   personId?: number | null;
+  startTab?: Tab;
   onClose: () => void;
-  onOpenChat: (sessionId: string) => void;
+  /** `at` is where Activity stood, for the way back from the chat. */
+  onOpenChat: (sessionId: string, at: ActivityLink) => void;
 }) {
-  const [tab, setTab] = useState<Tab>("people");
+  const [tab, setTab] = useState<Tab>(startTab);
   const [list, setList] = useState<ActivityList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(personId);
@@ -205,7 +210,7 @@ export function ActivityDialog({
 
   function openChat(sessionId: string) {
     onClose();
-    onOpenChat(sessionId);
+    onOpenChat(sessionId, { person: picked, tab });
   }
 
   return (
@@ -609,7 +614,7 @@ function TimelineRow({
             <span className="activity-row-links">
               {session && (
                 <ChatLink id={session.id} onOpen={onOpenChat}>
-                  {session.name || "Untitled chat"}
+                  {sessionTitle(session, { staff: true })}
                   {session.hidden && " (deleted)"}
                 </ChatLink>
               )}
@@ -784,7 +789,7 @@ function LinksTab() {
                         toggle(key);
                       }}
                     >
-                      {video.session.name || "Untitled chat"}
+                      {sessionTitle(video.session, { staff: true })}
                     </button>
                   </td>
                   <td>{video.owner_email}</td>

@@ -438,7 +438,7 @@ def mail_staff(owner: User) -> None:
             f"Spent: ${spent(owner):.2f}",
             f"Limit: ${ceiling(owner):.2f}",
             f"Ads started: {ads_started(owner)}",
-            f"Change its free ads on the People page: {people}",
+            f"Change its free ads on Free ads and cards: {people}",
         ],
     )
 
@@ -499,6 +499,8 @@ class Person:
     asked_at: datetime | None
     # The account's card for the founding offer (accounts/founding_offer.py:card_state).
     card: dict[str, Any] | None = None
+    # The shop its own link was made for; blank for an account with no such link.
+    shop: str = ""
 
 
 def person(user: User) -> Person:
@@ -517,13 +519,15 @@ def person(user: User) -> Person:
         paused=limited(user) and _past(cost, user),
         asked_at=account.asked_at,
         card=founding_offer.card_state(user),
+        shop=link.shop_name if (link := getattr(user, "shop_link", None)) else "",
     )
 
 
 def people() -> list[Person]:
     """Every account that is not staff: those with an open ask first (newest ask first),
     then the newest accounts."""
-    rows = [person(user) for user in User.objects.filter(is_staff=False).order_by("-date_joined")]
+    users = User.objects.filter(is_staff=False).select_related("shop_link")
+    rows = [person(user) for user in users.order_by("-date_joined")]
     asked = sorted((row for row in rows if row.asked_at), key=lambda row: row.asked_at or _EVER)
     return [*reversed(asked), *(row for row in rows if row.asked_at is None)]
 

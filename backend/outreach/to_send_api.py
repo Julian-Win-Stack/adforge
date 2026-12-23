@@ -14,12 +14,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.auth import signed_in
+from activity import timeline
 from adforge import file_store
 from chat.models import Session
 from jobs.models import ProducedItem
 
-from . import chats, drafts, silence, sorting, tasks
-from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat
+from . import chats, connections, drafts, silence, sorting, tasks
+from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat, ShopLink
 from .newest_words import newest_words
 
 # How many shops the picker lists at once; typing narrows them.
@@ -167,6 +168,18 @@ class ToSend(_StaffView):
         return Response({"rows": sorted(rows, key=lambda row: not _is_ready_video(row))})
 
 
+class Summary(_StaffView):
+    """GET /api/outreach/summary/: how many rows To send has, and the mailboxes that are not
+    read. Staff's page asks every minute, so it calls nothing outside. A deploy doesn't wait
+    for it: only a click, scroll, tap or key counts as someone using the app
+    (activity/touches.py)."""
+
+    def get(self, request: Request) -> Response:
+        waiting = Draft.objects.filter(state=Draft.State.WAITING).count()
+        asked = len(drafts.to_ask(chats.Shops()))
+        return Response({"to_send": waiting + asked, "not_read": connections.not_read()})
+
+
 class DraftText(_StaffView):
     """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem"}: the email in Julian's own
     words, and the text and the line under it he started from."""
@@ -185,9 +198,9 @@ def _text(request: Request, name: str = "text") -> str:
 
 
 class DraftButton(_StaffView):
-    """POST /api/outreach/drafts/<id>/<send|skip|write-again>/. Send takes {"text"}, the email
-    as the page shows it, and sends that or nothing. {"again": true} says Julian was asked
-    about an email that may have gone already."""
+    """POST /api/outreach/drafts/<id>/<send|skip|unskip|write-again>/. Send takes {"text"},
+    the email as the page shows it, and sends that or nothing. {"again": true} says Julian was
+    asked about an email that may have gone already."""
 
     def post(self, request: Request, draft_id: int, button: str) -> Response:
         if button == "send":
@@ -195,6 +208,8 @@ class DraftButton(_StaffView):
             drafts.send(draft_id, _text(request), signed_in(request), again=again)
         elif button == "skip":
             drafts.skip(draft_id)
+        elif button == "unskip":
+            drafts.unskip(draft_id)
         elif button == "write-again":
             drafts.write_again(draft_id)
         else:
@@ -212,9 +227,12 @@ class WriteAllAgain(_StaffView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class PickSerializer(serializers.Serializer[None]):
-    chosen = serializers.ListField(child=serializers.UUIDField())
+class ShownSerializer(serializers.Serializer[None]):
     shown = serializers.ListField(child=serializers.UUIDField())
+
+
+class PickSerializer(ShownSerializer):
+    chosen = serializers.ListField(child=serializers.UUIDField())
 
 
 class PickChats(_StaffView):
@@ -225,6 +243,18 @@ class PickChats(_StaffView):
         given = PickSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         drafts.pick(thread_id, given.validated_data["chosen"], given.validated_data["shown"])
+        tasks.keep_drafts.delay()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class UnskipPick(_StaffView):
+    """POST /api/outreach/threads/<id>/unskip/ {"shown"}: undo a Skip of "Which ads go in the
+    email?", for the chats that row showed."""
+
+    def post(self, request: Request, thread_id: int) -> Response:
+        given = ShownSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        drafts.unskip_pick(thread_id, given.validated_data["shown"])
         tasks.keep_drafts.delay()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -251,23 +281,30 @@ class ShopChoices(_StaffView):
 
 class ChatShop(_StaffView):
     """GET /api/outreach/chats/<session>/: the shop this chat's ads are for, and where its email
-    stands. `chat` is null for a chat that isn't ready to send, or a shop's own.
+    stands. `chat` is null for a chat that isn't ready to send, or a shop's own. `about` is the
+    shop of any chat, null when none is known.
     PUT {"thread"}: staff pick the shop."""
 
     def get(self, request: Request, session_id: UUID) -> Response:
         found = chats.one(session_id, chats.Shops())
-        if found is None or not found[0].ready:
-            return Response({"chat": None})
+        if found is None:
+            return Response({"chat": None, "about": _own_chat(session_id)})
         chat, match = found
-        threads = OutreachThread.objects.select_related("mailbox").filter(pk__in=match.threads)
+        threads = OutreachThread.objects.select_related("mailbox", "shop_link").filter(
+            pk__in=match.threads
+        )
         thread = threads.first() if match.thread else None
+        about = _about(thread) if thread else None
+        if not chat.ready:
+            return Response({"chat": None, "about": about})
         return Response(
             {
                 "chat": {
                     "shop": _choice(thread) if thread else None,
                     "may_be": [] if thread else [_choice(one) for one in threads],
                     **_stands(chat, match, thread),
-                }
+                },
+                "about": about,
             }
         )
 
@@ -281,6 +318,38 @@ class ChatShop(_StaffView):
         return self.get(request, session_id)
 
 
+def _about(thread: OutreachThread) -> dict[str, Any]:
+    """The shop a chat staff made is for."""
+    link: ShopLink | None = getattr(thread, "shop_link", None)
+    return {
+        "shop": str(thread),
+        "email": thread.shop_email,
+        "open_url": thread.open_url,
+        "person": link.account_id if link else None,
+        "own": False,
+    }
+
+
+def _own_chat(session_id: UUID) -> dict[str, Any] | None:
+    """The shop whose own chat this is. `shop` is blank for one that signed up without a link
+    of its own."""
+    session = (
+        Session.objects.filter(pk=session_id, deleted_at=None, owner__in=timeline.shops())
+        .select_related("owner__shop_link__thread")
+        .first()
+    )
+    if session is None or session.owner is None:
+        return None
+    link: ShopLink | None = getattr(session.owner, "shop_link", None)
+    return {
+        "shop": link.shop_name if link else "",
+        "email": session.owner.email or session.owner.username,
+        "open_url": link.thread.open_url if link and link.thread else "",
+        "person": session.owner.pk,
+        "own": True,
+    }
+
+
 def _stands(chat: chats.Chat, match: chats.Match, thread: OutreachThread | None) -> dict[str, Any]:
     """Why the chat has no email, or that it waits on To send, in plain words. `newer` is the
     chat that keeps it from going."""
@@ -292,7 +361,7 @@ def _stands(chat: chats.Chat, match: chats.Match, thread: OutreachThread | None)
             return {"state": "no_shop", "why": why}
         return {"state": "no_shop", "why": "Pick the shop to get its email written."}
     if drafts.said_no(thread):
-        return _held("This shop said no, so it gets no email.")
+        return _held(drafts.SAID_NO)
     if chat.left_out == ShopChat.LeftOut.NOT_PICKED:
         return _held("Left out of this shop's email: you picked another chat.")
     if chat.left_out == ShopChat.LeftOut.SKIPPED:

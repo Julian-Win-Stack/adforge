@@ -644,6 +644,138 @@ def test_skipping_the_pick_or_the_draft_is_not_asked_again(client: APIClient) ->
     assert rows(client) == []
 
 
+def test_a_skip_is_undone_with_the_same_words(client: APIClient) -> None:
+    a_thread()
+    a_chat("Ready to send")
+    drafts.keep()
+    draft = the_draft()
+    assert draft
+    edited(draft, "My own words")
+    before = rows(client)
+    client.post(f"/api/outreach/drafts/{draft.pk}/skip/")
+    drafts.keep()
+    assert rows(client) == []
+    assert client.post(f"/api/outreach/drafts/{draft.pk}/unskip/").status_code == 204
+    drafts.keep()
+    assert rows(client) == before
+    with pytest.raises(drafts.Refused, match="no longer skipped"):
+        drafts.unskip(draft.pk)
+
+
+def test_a_draft_skipped_before_it_was_written_is_written_after_an_undo() -> None:
+    a_thread()
+    a_chat("Ready to send")
+    drafts.keep()
+    draft = drafts.due().get()
+    drafts.skip(draft.pk)
+    assert not drafts.due().exists()
+    drafts.unskip(draft.pk)
+    assert drafts.due().get() == draft
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_words_from_before_the_newest_email_dont_look_current_after_skip_and_undo(
+    edited: bool,
+) -> None:
+    thread = a_thread(pile="other")
+    drafts.keep()
+    draft = the_draft("unclear_reply")
+    assert draft
+    Draft.objects.filter(pk=draft.pk).update(
+        text="Old words",
+        write_due_since=None,
+        edited_at=NOW if edited else None,
+        last_message=drafts.newest_message(thread),
+    )
+    if edited:
+        thread.messages.create(external_id="by-hand", sender="julian", at=timezone.now(), text="Hm")
+    else:
+        the_shop_writes(thread)
+    drafts.skip(draft.pk)
+    drafts.unskip(draft.pk)
+    draft.refresh_from_db()
+    if edited:
+        assert (draft.problem, draft.write_due_since) == (drafts.WROTE_SINCE, None)
+    else:
+        assert drafts.due().get() == draft
+
+
+def test_a_skip_is_not_undone_over_a_newer_email_or_a_no() -> None:
+    thread = a_thread(pile="other")
+    drafts.keep()
+    old = the_draft("unclear_reply")
+    assert old
+    drafts.skip(old.pk)
+    the_shop_writes(thread, pile="other")
+    drafts.keep()
+    with pytest.raises(drafts.Refused, match="newer email waiting"):
+        drafts.unskip(old.pk)
+    Draft.objects.filter(state="waiting").delete()
+    OutreachThread.objects.update(never_write=True)
+    with pytest.raises(drafts.Refused, match="said no"):
+        drafts.unskip(old.pk)
+
+
+def test_a_skipped_pick_is_asked_again_after_an_undo(client: APIClient) -> None:
+    thread = a_thread()
+    ids = [str(a_chat("Ready to send").pk) for _ in range(2)]
+    path = f"/api/outreach/threads/{thread.pk}"
+    client.post(f"{path}/pick/", {"chosen": [], "shown": ids}, format="json")
+    assert rows(client) == []
+    undone = client.post(f"{path}/unskip/", {"shown": ids}, format="json")
+    assert undone.status_code == 204
+    assert {one["session"] for one in rows(client)[0]["chats"]} == set(ids)
+
+
+# --- What the chat list and the top bar show of it ---
+
+
+def test_the_summary_counts_the_rows_and_names_a_mailbox_not_read(client: APIClient) -> None:
+    a_thread()
+    a_chat("Ready to send")
+    a_chat("Ready to send")
+    a_thread("other", pile="other", shop_email="mia@fern.example", website="fern.example")
+    works = Mailbox(kind="gmail", address="fine@mail.example")
+    refused = Mailbox(kind="gmail", address="hello@mail.example", problem="Gmail said no.")
+    for box in (works, refused):
+        box.set_app_password("a" * 16)
+        box.save()
+    drafts.keep()
+
+    summary = client.get("/api/outreach/summary/").json()
+
+    assert summary["to_send"] == len(rows(client)) == 2
+    assert summary["not_read"] == ["hello@mail.example is not being read. Gmail said no."]
+
+
+def test_a_chat_says_which_shop_it_is_about(client: APIClient, julian: User) -> None:
+    thread = a_thread(open_url="https://mail.example/thread")
+    shop = shop_owner()
+    ShopLink.objects.create(
+        thread=thread, shop_name="Oakridge", email="tom@oakridge.example", account=shop
+    )
+
+    def about(chat: Session) -> Any:
+        said = client.get(f"/api/outreach/chats/{chat.pk}/").json()
+        assert said["chat"] is None
+        return said["about"]
+
+    known = {"open_url": "https://mail.example/thread", "person": shop.pk}
+    assert about(a_chat(owner=shop)) == {
+        **known,
+        "shop": "Oakridge",
+        "email": shop.email or shop.username,
+        "own": True,
+    }
+    assert about(a_chat(owner=julian)) == {
+        **known,
+        "shop": "Oakridge Boards",
+        "email": "tom@oakridge.example",
+        "own": False,
+    }
+    assert about(a_chat(name="A test", owner=julian)) is None
+
+
 # --- An unclear reply ---
 
 
@@ -1162,10 +1294,12 @@ def test_empty_boxes_get_the_starting_words_and_saved_ones_stay() -> None:
     ("method", "path"),
     [
         ("get", "to-send/"),
+        ("get", "summary/"),
         ("put", "drafts/1/"),
         ("post", "drafts/1/send/"),
         ("post", "drafts/write-again/"),
         ("post", "threads/1/pick/"),
+        ("post", "threads/1/unskip/"),
         ("get", "shops/"),
         ("get", "chats/6b0c0c3e-8a9c-4f0e-9c39-0a4a4b9f7a10/"),
     ],

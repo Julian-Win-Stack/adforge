@@ -142,6 +142,14 @@ export async function listToSend(): Promise<ToSendRow[]> {
   return (await read<{ rows: ToSendRow[] }>("/api/outreach/to-send/")).rows;
 }
 
+/** How many rows To send has, and a sentence for each mailbox whose replies don't come in. */
+export type OutreachSummary = { to_send: number; not_read: string[] };
+
+export async function outreachSummary(): Promise<OutreachSummary> {
+  const found = await read<Partial<OutreachSummary>>("/api/outreach/summary/");
+  return { to_send: found.to_send ?? 0, not_read: found.not_read ?? [] };
+}
+
 /** Staff's own words for a draft. Refused, with why, when it changed since they started from
  * `from`: an ad finished meanwhile would be lost. */
 export async function saveDraft(
@@ -163,6 +171,11 @@ export async function skipDraft(draft: number): Promise<void> {
   await send("POST", `/api/outreach/drafts/${draft}/skip/`, {});
 }
 
+/** Undoes a Skip; refused, with why, when the shop has a newer email waiting. */
+export async function unskipDraft(draft: number): Promise<void> {
+  await send("POST", `/api/outreach/drafts/${draft}/unskip/`, {});
+}
+
 export async function writeDraftAgain(draft: number): Promise<void> {
   await send("POST", `/api/outreach/drafts/${draft}/write-again/`, {});
 }
@@ -175,6 +188,11 @@ export async function writeAllAgain(): Promise<void> {
 /** Whose ads go in the shop's email, of the chats the page showed. None: no email. */
 export async function pickChats(thread: number, chosen: string[], shown: string[]): Promise<void> {
   await send("POST", `/api/outreach/threads/${thread}/pick/`, { chosen, shown });
+}
+
+/** Undoes a Skip of that question, for the chats its row showed. */
+export async function unskipPick(thread: number, shown: string[]): Promise<void> {
+  await send("POST", `/api/outreach/threads/${thread}/unskip/`, { shown });
 }
 
 export type ShopChoice = ShopThread & { email: string };
@@ -196,14 +214,33 @@ export type ChatShop = {
   newer?: string;
 };
 
-/** Null for a chat that isn't "Ready to send", or a shop's own. */
-export async function chatShop(session: string): Promise<ChatShop | null> {
-  return (await read<{ chat: ChatShop | null }>(`/api/outreach/chats/${session}/`)).chat;
+/** The shop any chat is about, with the ways to its email thread and its activity. */
+export type ChatAbout = {
+  /** Blank for a shop that signed up without a link of its own. */
+  shop: string;
+  email: string;
+  /** Blank with no email thread known. */
+  open_url: string;
+  /** The shop's account; null when it has none. */
+  person: number | null;
+  /** The shop's own chat, not one staff made for it. */
+  own: boolean;
+};
+
+export type ChatShopAnswer = {
+  /** Null for a chat that isn't "Ready to send", or a shop's own. */
+  chat: ChatShop | null;
+  /** Null when the chat is about no known shop. */
+  about: ChatAbout | null;
+};
+
+export async function chatShop(session: string): Promise<ChatShopAnswer> {
+  return read<ChatShopAnswer>(`/api/outreach/chats/${session}/`);
 }
 
-export async function pickShop(session: string, thread: number): Promise<ChatShop | null> {
+export async function pickShop(session: string, thread: number): Promise<ChatShopAnswer> {
   const answer = await send("PUT", `/api/outreach/chats/${session}/`, { thread });
-  return ((await answer.json()) as { chat: ChatShop | null }).chat;
+  return (await answer.json()) as ChatShopAnswer;
 }
 
 async function read<T>(path: string): Promise<T> {

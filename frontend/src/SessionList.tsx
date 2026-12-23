@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -37,6 +36,7 @@ import {
 } from "./icons";
 import { Menu, type MenuChoice } from "./Menu";
 import { CopyAdLinksButton } from "./CopyAdLinks";
+import { sessionTitle } from "./sessionTitle";
 import { sameIds, StatusChip } from "./StaffNotes";
 
 /** How long a drag rests on a closed folder before it opens. */
@@ -68,6 +68,8 @@ export function SessionList({
   onWriting,
   onOffer,
   onDevNotes,
+  toSendCount = null,
+  notRead = 0,
   sessions,
   staffStatuses = [],
   copiedAfter = {},
@@ -104,6 +106,10 @@ export function SessionList({
   onOffer?: () => void;
   /** Staff only: opens Dev notes, every note on an ad or scene on this machine. */
   onDevNotes?: () => void;
+  /** Staff only: how many rows wait on To send; null until it is known. */
+  toSendCount?: number | null;
+  /** Staff only: how many mailboxes' replies don't come in. */
+  notRead?: number;
   sessions: Session[];
   /** Staff only: every status a chat or folder can have, for the chips on the rows and the
    * folders' Status menu. */
@@ -529,7 +535,11 @@ export function SessionList({
               className="session-open"
               onClick={() => onOpen(session.id)}
               aria-current={active}
-              title={session.name || "Untitled"}
+              title={
+                account.is_staff
+                  ? sessionTitle(session, { staff: true })
+                  : session.name || "Untitled"
+              }
               draggable={!theirs}
               onDragStart={(event) => {
                 setDragging(session.id);
@@ -541,13 +551,10 @@ export function SessionList({
                 setDropOn(null);
               }}
             >
-              <span className="session-name">{sessionTitle(session)}</span>
-              {chips.map((one) => (
-                <Fragment key={one.id}>
-                  {" "}
-                  <StatusChip status={one} />
-                </Fragment>
-              ))}
+              <span className="session-name">
+                {sessionTitle(session, { staff: account.is_staff })}
+              </span>
+              <LastStatus picked={chips} />
               {/* The space keeps the words apart in the row's name; flex layout hides it. */}
               {session.waiting && (
                 <>
@@ -657,14 +664,9 @@ export function SessionList({
               </span>
               <FolderIcon size={15} />
               <span className="folder-name">{folder.name}</span>
-              {staffStatuses
-                .filter((one) => folder.staff_statuses?.includes(one.id))
-                .map((one) => (
-                  <Fragment key={one.id}>
-                    {" "}
-                    <StatusChip status={one} />
-                  </Fragment>
-                ))}
+              <LastStatus
+                picked={staffStatuses.filter((one) => folder.staff_statuses?.includes(one.id))}
+              />
               <span className="folder-count">{total}</span>
             </button>
             <button
@@ -727,19 +729,32 @@ export function SessionList({
 
   function menuChoices(key: string): MenuChoice[] {
     if (key === ACCOUNT_MENU) {
+      const group = (
+        heading: string,
+        items: [label: string, onPick: (() => void) | undefined][],
+      ): MenuChoice[] => {
+        const given = items.flatMap(([label, onPick]): MenuChoice[] =>
+          onPick ? [{ kind: "item", label, onPick }] : [],
+        );
+        return given.length > 0 ? [{ kind: "heading", label: heading }, ...given] : [];
+      };
+      const forStaff = [
+        ...group("Shops", [
+          [toSendCount ? `To send · ${toSendCount}` : "To send", onToSend],
+          ["Activity", onActivity],
+          ["Free ads and cards", onPeople],
+        ]),
+        ...group("Setup", [
+          ["How I write to shops", onWriting],
+          ["Offer wording", onOffer],
+          [notRead > 0 ? `Connections · ${notRead} not read` : "Connections", onConnections],
+          ["Invite or reset password", onInvite],
+        ]),
+        ...group("Developer", [["Dev notes", onDevNotes]]),
+      ];
       return [
-        ...(onInvite ? [{ kind: "item" as const, label: "Invite someone", onPick: onInvite }] : []),
-        ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
-        ...(onActivity ? [{ kind: "item" as const, label: "Activity", onPick: onActivity }] : []),
-        ...(onOffer ? [{ kind: "item" as const, label: "Offer", onPick: onOffer }] : []),
-        ...(onToSend ? [{ kind: "item" as const, label: "To send", onPick: onToSend }] : []),
-        ...(onConnections
-          ? [{ kind: "item" as const, label: "Connections", onPick: onConnections }]
-          : []),
-        ...(onWriting
-          ? [{ kind: "item" as const, label: "How I write to shops", onPick: onWriting }]
-          : []),
-        ...(onDevNotes ? [{ kind: "item" as const, label: "Dev notes", onPick: onDevNotes }] : []),
+        ...forStaff,
+        ...(forStaff.length > 0 ? [{ kind: "separator" as const }] : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
     }
@@ -987,6 +1002,25 @@ export function SessionList({
         </div>
 
         {meter}
+        {onToSend && (
+          <div className="staff-row">
+            <button type="button" className="staff-row-button tap-area" onClick={onToSend}>
+              To send
+              {/* The space keeps the words apart in the button's name. */}
+              {toSendCount ? (
+                <>
+                  {" "}
+                  <span className="staff-row-count">{toSendCount}</span>
+                </>
+              ) : null}
+            </button>
+            {onActivity && (
+              <button type="button" className="staff-row-button tap-area" onClick={onActivity}>
+                Activity
+              </button>
+            )}
+          </div>
+        )}
         <div className="account-row">
           <span className="account-email" title={account.email}>
             {account.email}
@@ -1032,6 +1066,29 @@ export function SessionList({
   );
 }
 
+/** Staff's statuses on a chat's or folder's row: the last one in their own order in full, and
+ * before it how many more there are. The space keeps the words apart in the row's name. */
+function LastStatus({ picked }: { picked: StaffStatus[] }) {
+  const last = picked.at(-1);
+  if (last === undefined) return null;
+  return (
+    <>
+      {picked.length > 1 && (
+        <>
+          {" "}
+          <span
+            className="session-more-statuses"
+            title={picked.map((status) => status.name).join(", ")}
+          >
+            +{picked.length - 1}
+          </span>
+        </>
+      )}{" "}
+      <StatusChip status={last} />
+    </>
+  );
+}
+
 /** The menu key of the account menu at the foot of the sidebar. */
 const ACCOUNT_MENU = "account";
 
@@ -1057,86 +1114,6 @@ function readOpenFolders(): Set<string> {
     return new Set(Array.isArray(kept) ? kept.map(String) : []);
   } catch {
     return new Set();
-  }
-}
-
-/** What a session is called on screen. The server names it after the first thing the owner
- * typed, which is usually the product's link, and links all look alike, so a name that
- * starts with one shows the product the link names and the shop. The idea can follow either
- * the link or the product name. Any other name shows as it is. */
-export function sessionTitleParts(session: Session): { main: string; site?: string } {
-  if (session.name === "") return { main: "Untitled" };
-  const [first] = session.name.split(" ");
-  if (!/^(https?:\/\/|www\.)/i.test(first)) return { main: session.name };
-  let link: URL;
-  try {
-    link = new URL(/^www\./i.test(first) ? `https://${first}` : first);
-  } catch {
-    return { main: session.name };
-  }
-  // Keep the shop as typed, including Unicode, with any credentials and port left out.
-  const authority = first.replace(/^https?:\/\//i, "").split(/[/?#\\]/)[0];
-  const host = authority.slice(authority.lastIndexOf("@") + 1);
-  const site = host.startsWith("[")
-    ? host.slice(0, host.indexOf("]") + 1)
-    : host.split(":")[0].replace(/^www\./i, "");
-  const product = productIn(link.pathname);
-  const ideaStart = session.name.indexOf(" · ", first.length);
-  const idea = ideaStart === -1 ? "" : session.name.slice(ideaStart);
-  return product ? { main: product + idea, site } : { main: site + idea };
-}
-
-export function sessionTitle(session: Session): string {
-  const { main, site } = sessionTitleParts(session);
-  return site ? `${main} · ${site}` : main;
-}
-
-/** Path parts that say where a product is, not which. */
-const NOT_A_PRODUCT = new Set([
-  "products",
-  "product",
-  "p",
-  "dp",
-  "gp",
-  "ip",
-  "item",
-  "items",
-  "itm",
-  "listing",
-  "ref",
-  "shop",
-]);
-
-/** A code, not a name: "B07X4Q2ABC", "A-87654321", "123456789". */
-const CODE = /^[a-z]{0,3}[-_]?\d[\da-z]*$/i;
-
-/** The product a link's path names, in words: its last part that is a name, as
- * "/products/mens-tree-runners" or "/Bamboo-Toothbrush/dp/B07X4Q2ABC". A word the server
- * cut short ("…") is left out. Null for none. */
-function productIn(path: string): string | null {
-  const names = path
-    .split("/")
-    .map((part) => decoded(part).replace(/\.html?$/i, ""))
-    .filter(
-      (part) =>
-        /[a-z]/i.test(part) &&
-        !part.includes("=") &&
-        !CODE.test(part) &&
-        !NOT_A_PRODUCT.has(part.toLowerCase()),
-    )
-    .map((part) => part.split(/[-_ ]+/).filter((word) => word !== "" && !word.endsWith("…")))
-    .filter((words) => words.length > 0);
-  const named = names.at(-1);
-  if (named === undefined) return null;
-  return named.map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
-}
-
-/** A path part as typed, its %-escapes read; one with a broken escape is kept as it is. */
-function decoded(part: string): string {
-  try {
-    return decodeURIComponent(part);
-  } catch {
-    return part;
   }
 }
 

@@ -70,6 +70,7 @@ import {
   useStaffNote,
 } from "./StaffNotes";
 import { ShopEmailLine, ShopPill, useChatShop } from "./ChatShop";
+import { UNTITLED } from "./sessionTitle";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon } from "./icons";
 
 const POLL_EVERY_MS = 2000;
@@ -107,6 +108,10 @@ export function Chat({
   onStaffStatusesChanged,
   onToSend,
   onOpenChat,
+  onActivity,
+  back,
+  startWith = "",
+  onTyped,
   spot = null,
 }: {
   sessionId: string | null;
@@ -155,10 +160,21 @@ export function Chat({
   /** Staff only: opens To send. */
   onToSend?: () => void;
   onOpenChat?: (sessionId: string) => void;
+  /** Staff only: opens Activity on a shop's account. */
+  onActivity?: (person: number) => void;
+  /** Staff only: the way back to the page this chat was opened from. */
+  back?: { to: string; onPress: () => void };
+  /** Words already in the message box of a new chat, not sent. */
+  startWith?: string;
+  /** What the message box holds, each time it changes. */
+  onTyped?: (words: string) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(startWith);
+  useEffect(() => {
+    onTyped?.(draft);
+  });
   // The ads panel on the right: whether it is open, the ad whose tab is chosen, and the
   // scene the app last asked the owner to look at.
   const [adsOpen, setAdsOpen] = useState(false);
@@ -171,8 +187,9 @@ export function Chat({
   } | null>(null);
   // Staff's private notes on this chat (#1749): open or shut carries from chat to chat.
   const notesShown = staff && sessionId !== null;
-  // The shop this chat's ads are for, once staff set "Ready to send" on it (ticket #2020).
-  const shop = useChatShop(notesShown && fixStatuses.length > 0 ? sessionId : null);
+  // The shop this chat is about, and where its email stands once staff set "Ready to send" on
+  // it (ticket #2020).
+  const shop = useChatShop(notesShown ? sessionId : null, fixStatuses.length > 0);
   const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst());
   const note = useStaffNote(notesShown ? sessionId : null);
   // Staff's dev notes on this chat's ads (spec #1974), and the spot a link opened.
@@ -1034,8 +1051,20 @@ export function Chat({
             <SidebarIcon />
           </button>
         )}
+        {back && (
+          <button
+            type="button"
+            className="chat-back tap-area"
+            aria-label={`Back to ${back.to}`}
+            onClick={back.onPress}
+          >
+            ←<span className="chat-back-to"> Back to {back.to}</span>
+          </button>
+        )}
         <span className="chat-title">
-          {title ?? (sessionId ? "Untitled" : "New chat")}
+          {/* A chat named with only its shop's thread link goes by the shop's name. */}
+          {(title === UNTITLED && shop.about && !shop.about.own ? shop.about.shop : title) ??
+            (sessionId ? UNTITLED : "New chat")}
           {titleSite && <span className="chat-title-site"> · {titleSite}</span>}
         </span>
         {shop.chat && <ShopPill shop={shop.chat} onPick={shop.pick} />}
@@ -1073,14 +1102,14 @@ export function Chat({
           </button>
         )}
       </header>
-      {shop.chat && (
-        <ShopEmailLine
-          shop={shop.chat}
-          problem={shop.problem}
-          onToSend={onToSend}
-          onOpenChat={onOpenChat}
-        />
-      )}
+      <ShopEmailLine
+        shop={shop.chat}
+        about={shop.about}
+        problem={shop.problem}
+        onToSend={onToSend}
+        onOpenChat={onOpenChat}
+        onActivity={onActivity}
+      />
       {copyNote !== null && (
         <div className="copy-note" role="status">
           <CopyIcon size={14} />

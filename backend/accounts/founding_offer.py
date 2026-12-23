@@ -715,7 +715,7 @@ def mail_staff_card_added(card: Card) -> None:
         lines=[
             f"{email}{waiting} added a card for the founding offer {what}.",
             f"Cards on file: {spots_taken()} of {current().spots} spots.",
-            f"See them on People: {people}",
+            f"See them on Free ads and cards: {people}",
         ],
     )
 
@@ -1036,7 +1036,7 @@ def mail_staff_charged(done: list[Charged]) -> None:
             + ", ".join(one.email for one in missed)
             + ". Their cards are still on file: press Charge the cards again."
         )
-    lines.append(f"See them on People: {settings.PUBLIC_APP_URL.rstrip('/')}/people")
+    lines.append(f"See them on Free ads and cards: {settings.PUBLIC_APP_URL.rstrip('/')}/people")
     send_to_staff(
         subject=f"Charge the cards: {len(paid)} paid, {len(failed)} failed, ${dollars}",
         lines=lines,
