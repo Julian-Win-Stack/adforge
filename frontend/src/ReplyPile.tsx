@@ -19,11 +19,14 @@ export function ReplyPile({
   shop,
   reply,
   neverWrite,
+  bare = false,
   onMoved,
 }: {
   shop: string;
   reply: { id: number; pile: Pile };
   neverWrite: boolean;
+  /** Without "Their reply" before it, where the place says so. */
+  bare?: boolean;
   onMoved: () => void;
 }) {
   // Shown as moved until the list says so too.
@@ -61,7 +64,7 @@ export function ReplyPile({
   ];
   return (
     <div className="reply-pile">
-      <span>Their reply</span>
+      {!bare && <span>Their reply</span>}
       <button
         type="button"
         className="reply-pile-name tap-area"

@@ -97,8 +97,8 @@ def record(
 ) -> None:
     """One row the server records itself, now: a sign-in or sign-out of `user`, a shared
     link opened, a sign-up or invite link or a shop's own link opened. With `user_agent`,
-    the row keeps the device and browser; with `viewer`, a shared link's row keeps who opened
-    it (spec #1971).
+    the row keeps the device and browser; with `viewer`, the row of a shared link or a
+    shop's own link keeps who opened it (spec #1971).
     A link's rows have no account; staff's own are left out."""
     if not settings.ACTIVITY_RECORDING:
         return
@@ -229,6 +229,7 @@ def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now
     width_px = int(width) if width is not None and 0 < width < 100_000 else None
     replay = _text(report.get("replay"), ADDRESS_LIMIT)
     replay = replay if _on_replay_site(replay) else ""
+    viewer = viewer_id(report.get("viewer"))
     visit = Visit(
         user=user,
         page=page,
@@ -238,12 +239,20 @@ def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now
         browser=devices.browser(user_agent),
         width=width_px,
         replay=replay,
+        viewer=viewer,
     )
     Visit.objects.bulk_create(
         [visit],
         update_conflicts=True,
         unique_fields=["user", "page", "ended_at"],
-        update_fields=["last_seen_at", "device", "browser", "width", *(["replay"] * bool(replay))],
+        update_fields=[
+            "last_seen_at",
+            "device",
+            "browser",
+            "width",
+            *(["replay"] * bool(replay)),
+            *(["viewer"] * bool(viewer)),
+        ],
     )
 
 

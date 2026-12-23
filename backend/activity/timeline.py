@@ -158,7 +158,7 @@ class Person:
     def as_json(self) -> dict[str, Any]:
         return {
             "id": self.user.pk,
-            "email": _email(self.user),
+            "email": email_of(self.user),
             "joined_at": self.user.date_joined,
             "joined_by": self.joined_by,
             "last_seen_at": self.last_seen_at,
@@ -171,7 +171,7 @@ class Person:
             "steps": [step.as_json() for step in self.steps],
             "stopped_at": self.stopped_at,
             "shop": (
-                _shop_json(self.shop_link, self.shop_link.thread, self.reply, self.letter)
+                shop_json(self.shop_link, self.shop_link.thread, self.reply, self.letter)
                 if self.shop_link
                 else None
             ),
@@ -183,7 +183,7 @@ def _stopped_at(steps: list[Step]) -> str | None:
     return reached[-1] if reached else None
 
 
-def _shop_json(
+def shop_json(
     link: ShopLink | None,
     thread: OutreachThread | None,
     reply: OutreachMessage | None,
@@ -217,7 +217,7 @@ def _shop_json(
     }
 
 
-def _shop_links() -> QuerySet[ShopLink]:
+def shop_links() -> QuerySet[ShopLink]:
     return ShopLink.objects.select_related("thread__mailbox")
 
 
@@ -230,7 +230,7 @@ def _replies(links: Iterable[ShopLink]) -> dict[int, OutreachMessage]:
     return {link.pk: by_thread[link.thread_id] for link in listed if link.thread_id in by_thread}
 
 
-def _letters(threads: Iterable[OutreachThread | None]) -> dict[int | None, OutreachMessage]:
+def letters_of(threads: Iterable[OutreachThread | None]) -> dict[int | None, OutreachMessage]:
     """The newest letter each shop answered a follow-up with, by its thread's id."""
     lettered = OutreachMessage.objects.filter(
         thread__in=[thread for thread in threads if thread]
@@ -250,7 +250,7 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
     never sent a link and answered a follow-up with a letter: they have no steps."""
     # A link only a draft on To send holds has not reached the shop.
     held = Q(sent_at=None, opened_at=None)
-    rows = _links_not_started(_shop_links().filter(account=None).exclude(held), began)
+    rows = links_not_started(shop_links().filter(account=None).exclude(held), began)
     lettered = list(
         OutreachThread.objects.filter(
             Exists(OutreachMessage.objects.filter(thread=OuterRef("pk")).exclude(letter="")),
@@ -258,10 +258,10 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
         ).select_related("mailbox")
     )
     by_thread = sorting.shown_replies(lettered, no_first=True)
-    letters = _letters(lettered)
+    letters = letters_of(lettered)
     for thread in lettered:
         letter = letters[thread.pk]
-        shop = _shop_json(None, thread, by_thread.get(thread.pk), letter)
+        shop = shop_json(None, thread, by_thread.get(thread.pk), letter)
         rows.append(
             _no_account(thread.shop_email, letter.at, [], shop)
             | {"link": None, "thread": thread.pk}
@@ -269,43 +269,21 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
     return rows
 
 
-def _links_not_started(found: Iterable[ShopLink], began: datetime) -> list[dict[str, Any]]:
+def links_not_started(found: Iterable[ShopLink], began: datetime) -> list[dict[str, Any]]:
     """The rows of these links, which made no account yet."""
     rows = []
     links = list(found)
     replies = _replies(links)
-    letters = _letters([link.thread for link in links])
+    letters = letters_of([link.thread for link in links])
     for link in links:
         facts = _Facts()
         _saw_link(facts, link)
         steps = _steps(facts.first, began, SHOP_LINK_STEPS)
-        shop = _shop_json(link, link.thread, replies.get(link.pk), letters.get(link.thread_id))
+        shop = shop_json(link, link.thread, replies.get(link.pk), letters.get(link.thread_id))
         rows.append(
             _no_account(link.email, link.opened_at, steps, shop) | {"link": link.pk, "thread": None}
         )
     return rows
-
-
-def of_thread(thread: OutreachThread) -> dict[str, Any] | None:
-    """The shop Julian wrote to in this thread, as People lists it: its account, else its own
-    link. None when it has neither, or a link that has not reached it. An address another shop
-    typed on its own link proves nothing, so that link and its account are never taken."""
-    links = list(_shop_links().filter(thread=thread))
-    accounts = User.objects.none()
-    if email := thread.shop_email:
-        same = Q(email__iexact=email, email_typed=False) | Q(thread__shop_email__iexact=email)
-        links += _shop_links().filter(same).exclude(thread=thread).order_by("pk")
-        accounts = (
-            shops()
-            .filter(Q(username__iexact=email) | Q(email__iexact=email))
-            .exclude(shop_link__email_typed=True)
-        )
-    account = next((link.account for link in links if link.account), None)
-    account = account or accounts.order_by("pk").first()
-    if account is not None:
-        return people([account])[0].as_json()
-    reached = [link for link in links if link.sent_at or link.opened_at]
-    return next(iter(_links_not_started(reached[:1], recorded_from())), None)
 
 
 def _no_account(
@@ -427,9 +405,9 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
             "pk", "sign_up__link__one_use"
         )
     )
-    links = {link.account_id: link for link in _shop_links().filter(account__in=ids)}
+    links = {link.account_id: link for link in shop_links().filter(account__in=ids)}
     replies = _replies(links.values())
-    letters = _letters([link.thread for link in links.values()])
+    letters = letters_of([link.thread for link in links.values()])
 
     began = recorded_from()
     found = []
@@ -1142,7 +1120,7 @@ def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
 
 
 def shared_words(row: Row, *, to_the_end: bool = False) -> str:
-    """What happened on a shared link, as the Links tab says it: "opened", "played to 0:22 of
+    """What happened on a shared link, as the Activity page says it: "opened", "played to 0:22 of
     0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
     it never started", "the video wouldn't load", "saw the question"."""
     match row.kind:
@@ -1199,7 +1177,7 @@ def _cut(text: str | None) -> str:
     return (text or "")[:TEXT_LIMIT]
 
 
-def _email(user: User) -> str:
+def email_of(user: User) -> str:
     return user.email or user.username
 
 
@@ -1386,8 +1364,8 @@ def _shared(
     )
     return {
         "session": {"id": str(chat.pk), "name": chat.name},
-        "owner_email": _email(chat.owner) if chat.owner else "",
-        "made_by_email": _email(link.made_by) if link.made_by else "",
+        "owner_email": email_of(chat.owner) if chat.owner else "",
+        "made_by_email": email_of(link.made_by) if link.made_by else "",
         "video": video_name(link.attachment.ad, link.attachment.scene).capitalize(),
         "made_at": link.made_at,
         "stopped_at": link.stopped_at,

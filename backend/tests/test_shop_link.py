@@ -85,7 +85,8 @@ def test_make_my_ad_makes_the_account_and_session_and_a_later_open_lands_in_it(
 ) -> None:
     link = a_link(thread=a_thread())
     phone = APIClient()
-    opened = post(phone, link, "open").json()
+    opened = post(phone, link, "open", viewer="the-shop").json()
+    assert Row.objects.get(kind=Row.Kind.LINK_OPENED).viewer == "the-shop"
     assert opened == {
         "state": "ready",
         "shop": "Copperline",

@@ -131,6 +131,7 @@ class OpenShopLink(_ShopLinkView):
                 Row.Kind.LINK_OPENED,
                 shop_link=link,
                 user_agent=request.headers.get("User-Agent", ""),
+                viewer=viewer,
             )
         if link.account is None:
             return Response(_page(link))

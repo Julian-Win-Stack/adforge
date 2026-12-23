@@ -157,6 +157,7 @@ const brandMarks = new Set([
   ".usage-meter-link", // See pricing on the free-ads meter
   ".usage-meter-fill", // the free-ads meter's bar
   '.activity-step[data-stopped="true"]', // where a person stopped, on staff's Activity page
+  '.shops-track-step[data-stopped="true"]', // the same step, in a shop's row there
   ".activity-row-links a", // links on staff's Activity page
   ".activity-table a",
   ".plan-card-shots-toggle.plan-card-make-too", // the words of Make this idea too on an answered Ideas card
@@ -512,9 +513,9 @@ test("the Mark a fix video fills the free height only at phone width", () => {
   expect(mediaSetting(".mark-fix-empty", "height")).toEqual(["(max-width: 720px)"]);
 });
 
-test("the Activity panel may shrink below its tables' width, so the Links tables scroll inside it", () => {
+test("the Activity panel may shrink below its tables' width, so its tables scroll inside it", () => {
   // The panel sits in the centring grid of .dialog-backdrop; without this its smallest
-  // width is the widest table's, and the Links tab runs off the right of the screen.
+  // width is the widest table's, and a tab with one runs off the right of the screen.
   const found: string[] = [];
   parse(readFileSync(resolve("src/styles.css"), "utf8")).walkRules(".activity-dialog", (rule) => {
     rule.walkDecls("min-width", (decl) => {

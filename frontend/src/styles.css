@@ -7991,14 +7991,15 @@ button.watch-question-choice:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
-/* Staff's Activity page (spec #1766): the people with their steps, one person's timeline
-   beside them, and the links. On a narrow screen the picked person takes the list's place. */
+/* Staff's Activity page (spec #1766): the shops, with one shop or its account's timeline
+   beside them, and the sign-up links. On a narrow screen the picked one takes the list's
+   place. */
 .activity-dialog {
   display: flex;
   flex-direction: column;
   width: min(1180px, 100%);
   /* In the backdrop's centring grid the panel's smallest width would be its widest
-     table's; 0 keeps it on screen and lets the Links tables scroll inside. */
+     table's; 0 keeps it on screen and lets its tables scroll inside. */
   min-width: 0;
   height: min(88vh, 900px);
 }
@@ -8060,43 +8061,10 @@ button.watch-question-choice:hover:not(:disabled) {
   font-size: var(--font-size-13);
 }
 
-/* A shared link's row staff marked This was me: kept, greyed, counted nowhere. */
-.activity-mine {
-  color: var(--text-3);
-  opacity: 0.6;
-}
-
-.activity-mine-button {
-  margin-left: 4px;
-  font-size: var(--font-size-13);
-}
-
 .activity-error {
   margin: 8px 0 0;
   color: var(--warn);
   font-size: var(--font-size-13);
-}
-
-.activity-people-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.activity-person {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 10px 8px;
-  border-top: 1px solid var(--border);
-  border-radius: var(--radius-8);
-  text-align: left;
-}
-
-/* Open thread sits over the row's top right corner, beside the button it can't be inside. */
-.activity-person-item {
-  position: relative;
 }
 
 .activity-thread {
@@ -8111,40 +8079,11 @@ button.watch-question-choice:hover:not(:disabled) {
   color: var(--accent);
 }
 
-.activity-person-item .activity-thread {
-  position: absolute;
-  top: 10px;
-  right: 8px;
-}
-
-.activity-person-line[data-shop] {
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  padding-right: 110px;
-}
-
 .activity-shop-name {
   color: var(--text);
   font-size: var(--font-size-15);
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-
-.activity-not-started {
-  color: var(--text-3);
-  font-size: var(--font-size-13);
-}
-
-button.activity-person:hover,
-.activity-person[aria-current="true"] {
-  background: var(--surface-2);
-}
-
-.activity-person-line {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-width: 0;
 }
 
 .activity-email {
@@ -8223,7 +8162,6 @@ button.activity-person:hover,
 }
 
 .activity-waiting h3,
-.activity-links h3,
 .activity-timeline-email {
   margin: 16px 0 6px;
   color: var(--text);
@@ -8267,7 +8205,6 @@ button.activity-person:hover,
 }
 
 .activity-back {
-  display: none;
   align-self: flex-start;
 }
 
@@ -8374,11 +8311,6 @@ button.activity-person:hover,
   white-space: nowrap;
 }
 
-.activity-table .activity-answer {
-  min-width: 150px;
-  white-space: normal;
-}
-
 .activity-table-row {
   cursor: pointer;
 }
@@ -8420,10 +8352,6 @@ button.activity-person:hover,
     border-left: 0;
   }
 
-  .activity-back {
-    display: inline-block;
-  }
-
   .activity-row {
     grid-template-columns: 76px minmax(0, 1fr) auto;
   }
@@ -8433,86 +8361,507 @@ button.activity-person:hover,
   }
 }
 
-/* Activity's Feedback tab: each answer with its ways to the thread and the chat, and all there
-   is about the person beside the list. */
-.feedback-count {
-  margin: 0 0 4px;
-  color: var(--text);
-  font-size: var(--font-size-15);
+/* Activity's Shops: the numbers to press, the search, and one row per shop. The list is as
+   wide as the page, or half of it beside an open shop, so its rows go by its own width. */
+.activity-people {
+  container: shops / inline-size;
 }
 
-.feedback-answer {
-  margin: 0;
-  color: var(--text);
-  font-size: var(--font-size-14);
-}
-
-.feedback-text {
+.shops-quiet,
+.shops-warn {
   margin: 0;
   color: var(--text-2);
-  font-size: var(--font-size-14);
+  font-size: var(--font-size-13);
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
-.feedback-ways {
+.shops-warn {
+  color: var(--warn);
+}
+
+.shops-numbers-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0;
-  /* On top, room for the links' tap areas, which must not cover the row's own button. */
-  padding: 6px 8px 12px;
+  gap: 2px 10px;
+  align-items: baseline;
+  margin: 4px 0 8px;
   color: var(--text-3);
   font-size: var(--font-size-13);
 }
 
-/* Under the row, not over its corner: the row has two of them. */
-.activity-person-item .feedback-ways .activity-thread {
-  position: relative;
-  top: auto;
-  right: auto;
+.shops-numbers-head strong {
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  font-weight: 600;
 }
 
-.feedback-person {
+.shops-numbers {
   display: flex;
-  flex: 1;
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+}
+
+.shops-tiles {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shops-tiles li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* The way from one number to the next. */
+ol.shops-tiles li + li::before {
+  content: "›" / "";
+  color: var(--text-3);
+}
+
+.shops-tile {
+  position: relative;
+  display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  align-self: stretch;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+  white-space: nowrap;
 }
 
-.feedback-person > * {
-  flex-shrink: 0;
+[data-apart="true"] .shops-tile {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: none;
 }
 
-.feedback-person > .feedback-ways {
+.shops-tile:hover,
+.shops-tile[data-lit="true"] {
+  background: var(--surface-3);
+}
+
+.shops-tile[data-lit="true"] {
+  border-color: var(--border-focus);
+}
+
+.shops-tile-press {
+  display: flex;
+  flex-direction: column;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  text-align: left;
+}
+
+/* The whole tile answers, under the two smaller numbers in it. */
+.shops-tile-press::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-12);
+}
+
+.shops-tile-press strong {
+  color: var(--text);
+  font-size: var(--font-size-20);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.shops-tile-parts {
+  position: relative;
+  display: flex;
+  gap: 6px;
+}
+
+.shops-tile-part {
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sidebar);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+}
+
+.shops-tile-part:hover,
+.shops-tile-part strong {
+  color: var(--text);
+}
+
+.shops-tile-part[aria-pressed="true"] {
+  background: var(--main-button);
+  color: var(--main-button-ink);
+}
+
+.shops-tile-part[aria-pressed="true"] strong {
+  color: inherit;
+}
+
+.shops-finder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.shops-search {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.shops-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shops-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--border);
+}
+
+.shops-row:hover,
+.shops-row[data-picked="true"] {
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+}
+
+.shops-row-press {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px 20px;
+  padding: 10px 8px;
+  text-align: left;
+}
+
+/* The whole row opens the shop. */
+.shops-row-press::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.shops-row-part {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Room for the time in the corner. */
+.shops-row .activity-shop-name {
+  padding-right: 80px;
+}
+
+.shops-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  align-items: center;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.shops-line[data-quiet="true"] {
+  color: var(--text-2);
+}
+
+.shops-row-side {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  /* Presses between its controls still open the shop. */
+  pointer-events: none;
+  padding: 0 8px 10px;
+}
+
+.shops-row-side > :not(.shops-row-when) {
+  position: relative;
+  pointer-events: auto;
+}
+
+.shops-row-side:not(:has(> :not(.shops-row-when))) {
   padding: 0;
 }
 
-.feedback-person h3 {
+.shops-row-side .reply-pile,
+.shop-panel .reply-pile {
+  padding: 0;
+}
+
+.shops-row-when {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.shops-track {
+  display: flex;
+  gap: 3px;
+  max-width: 260px;
+  margin-top: 6px;
+}
+
+.shops-track-step {
+  flex: 1;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.shops-track-step[data-state="reached"] {
+  background: var(--text-2);
+}
+
+.shops-track-step[data-state="unknown"] {
+  background: var(--text-3);
+  opacity: 0.6;
+}
+
+.shops-track-step[data-stopped="true"] {
+  background: var(--accent);
+}
+
+@container shops (min-width: 760px) {
+  .shops-row {
+    grid-template-columns: minmax(0, 1fr) 125px;
+  }
+
+  .shops-row-press {
+    grid-template-columns: minmax(0, 31fr) minmax(0, 34fr) minmax(0, 22fr);
+  }
+
+  .shops-row .activity-shop-name {
+    padding-right: 0;
+  }
+
+  .shops-row-side {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 3px;
+    align-items: flex-end;
+    padding: 8px;
+  }
+
+  .shops-row-side:not(:has(> :not(.shops-row-when))) {
+    padding: 12px 8px;
+  }
+
+  .shops-row-side .reply-pile {
+    justify-content: flex-end;
+  }
+
+  .shops-row-when {
+    position: static;
+  }
+}
+
+.watch-bar {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 72px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.shops-row:hover .watch-bar,
+.shops-row[data-picked="true"] .watch-bar,
+.shops-row:hover .shops-track-step[data-state="unreached"],
+.shops-row[data-picked="true"] .shops-track-step[data-state="unreached"] {
+  background: var(--border-strong);
+}
+
+.watch-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--text-2);
+}
+
+.shops-notes {
+  margin-top: 16px;
+}
+
+/* One shop opened: its videos with every person who opened them, then the app. */
+.shop-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shop-panel > * {
+  flex-shrink: 0;
+}
+
+.shop-panel h3 {
   margin: 0;
 }
 
-.feedback-person h4 {
+.shop-panel h4 {
   margin: 12px 0 0;
   color: var(--text-3);
   font-size: var(--font-size-13);
   font-weight: 600;
 }
 
-.feedback-person .activity-row-links,
-.feedback-person .activity-quiet {
+.shop-panel .activity-row-links {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  overflow-wrap: anywhere;
+}
+
+.shop-panel .activity-quiet {
   margin: 0;
 }
 
-.feedback-video {
-  align-self: flex-start;
-  max-width: 100%;
-  max-height: 360px;
+.shop-thread {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+}
+
+.shop-video {
+  padding: 12px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
+  background: var(--bg-sidebar);
+}
+
+.shop-video-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.shop-video-head video {
+  flex-shrink: 0;
+  width: 120px;
+  max-height: 214px;
+  border-radius: var(--radius-8);
   background: var(--bg);
 }
 
-.feedback-list {
+.shop-video-words {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shop-video p,
+.shop-person p {
+  margin: 0;
+}
+
+.shop-video p {
+  font-size: var(--font-size-14);
+  overflow-wrap: anywhere;
+}
+
+.shop-video .shops-quiet {
+  font-size: var(--font-size-13);
+}
+
+.shop-unfold {
+  font-size: var(--font-size-13);
+}
+
+.shop-person {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.shop-person-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.shop-person-who {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--tone-soft);
+  color: var(--tone);
+  font-size: var(--font-size-12);
+}
+
+.shop-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shop-steps li {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 92px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-8);
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.shop-steps li[data-state="reached"] {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.shop-steps li[data-warn="true"] {
+  color: var(--warn);
+}
+
+.shop-step-label {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-weight: 400;
+}
+
+.shop-step-said {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.shop-step-said .watch-bar {
+  width: 48px;
+}
+
+.shop-rows,
+.shop-cant-know {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -8520,21 +8869,34 @@ button.activity-person:hover,
   padding: 0;
   color: var(--text-2);
   font-size: var(--font-size-13);
+}
+
+.shop-rows {
   list-style: none;
 }
 
-.feedback-list li {
+.shop-rows li {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 10px;
+  align-items: baseline;
 }
 
-.feedback-list time {
+.shop-rows time {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 
-.feedback-timeline {
+.shop-rows .text-button {
+  font-size: var(--font-size-13);
+}
+
+.shop-cant-know {
+  padding-left: 18px;
+  color: var(--text-3);
+}
+
+.shop-timeline {
   align-self: flex-start;
 }
 
@@ -8982,20 +9344,6 @@ button.shop-words-chip {
   padding: 0 8px 10px;
   color: var(--text-3);
   font-size: var(--font-size-12);
-}
-
-/* The answer a shop picked by letter in a follow-up email. */
-.activity-letter {
-  margin: 0;
-  padding: 0 8px 10px;
-  color: var(--text-2);
-  font-size: var(--font-size-12);
-  overflow-wrap: anywhere;
-}
-
-.activity-letter strong {
-  color: var(--text);
-  font-weight: 600;
 }
 
 .reply-pile-name {
@@ -10083,14 +10431,20 @@ button.shop-words-chip {
     --tap-room-x: 6px;
   }
 
-  .feedback-ways {
-    --tap-room-x: 8px;
-    --tap-room-y: 6px;
+  /* The two numbers inside the Watched tile sit 6px apart, under the tile's own button. */
+  .shops-tile-parts {
+    --tap-room-x: 3px;
   }
 
-  /* The video is right above. */
-  .feedback-person .activity-row-links {
-    --tap-room-y: 8px;
+  /* A shop's pile and Open thread sit 14px apart, with its row's own button above. */
+  .shops-row-side,
+  .shop-thread {
+    --tap-room-x: 7px;
+    --tap-room-y: 3px;
+  }
+
+  .shop-rows {
+    --tap-room-y: 4px;
   }
 
   /* Its row's own button is right above. */

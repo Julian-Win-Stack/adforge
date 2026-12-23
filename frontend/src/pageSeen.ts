@@ -60,8 +60,9 @@ type Recording = {
   /** The app's recording pings and sends visits; a shared page sends only plays, downloads,
    * presses of the round play button, videos that failed to load and its question seen. */
   app: boolean;
-  /** A shared page's viewer id, sent with every call (spec #1971). */
-  viewer?: string;
+  /** This browser's viewer id, sent with every call: a shared page's says who watched (spec
+   * #1971), the app's which account the same browser uses. */
+  viewer: string;
   page: string;
   queue: Queued[];
   timer: ReturnType<typeof setTimeout> | null;
@@ -169,10 +170,10 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
     visible: shown,
     width: window.innerWidth,
     session: openChat,
+    viewer: now.viewer,
     rows: taken.map(({ row, at }) => ({ ...row, ago_ms: Math.max(0, sentAt - at) })),
   };
   if (replay !== null) body.replay = replay;
-  if (now.viewer) body.viewer = now.viewer;
   const token = csrfToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token !== null) headers["X-CSRFToken"] = token;
@@ -476,6 +477,7 @@ function begin(address: string, app: boolean): Recording {
   const now: Recording = {
     address,
     app,
+    viewer: viewerId(),
     page: pageId(),
     queue: [],
     timer: null,
@@ -537,13 +539,12 @@ export function startRecording(): () => void {
   }
 }
 
-/** Starts recording on a shared video's page: plays, downloads, presses of the round play
- * button (once per video per page load) and a video that fails to load, each with the
- * browser's viewer id. Returns a way to stop. */
+/** Starts recording on a shared video's page: plays, presses of the round play button (once
+ * per video per page load) and a video that fails to load, each with the browser's viewer id.
+ * Downloads come through `sharedVideoTaken`. Returns a way to stop. */
 export function startSharedRecording(token: string): () => void {
   try {
     const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, false);
-    now.viewer = viewerId();
     const pressed = new Set<string>();
     listen(now, "error", onVideoError);
     listen(
@@ -553,24 +554,11 @@ export function startSharedRecording(token: string): () => void {
         const target = event.target;
         if (!(target instanceof Element)) return;
         const button = target.closest('button[aria-label="Play video"]');
-        if (button) {
-          const video = button.closest(".play-through-frame")?.querySelector("video");
-          const address = video ? ownVideo(video) : null;
-          if (address === null || pressed.has(address)) return;
-          pressed.add(address);
-          queue({ kind: "pressed", video: address });
-          return;
-        }
-        const link = target.closest("a[download]");
-        if (!link) return;
-        queue({
-          kind: "click",
-          name: cut(controlName(link), NAME_LIMIT),
-          role: "link",
-          area: cut(areaOf(link), NAME_LIMIT),
-          control: true,
-          download: link.getAttribute("href") ?? "",
-        });
+        const video = button?.closest(".play-through-frame")?.querySelector("video");
+        const address = video ? ownVideo(video) : null;
+        if (address === null || pressed.has(address)) return;
+        pressed.add(address);
+        queue({ kind: "pressed", video: address });
       }),
     );
     return () => stopIf(now);
@@ -629,6 +617,17 @@ export function offerSeen(where: OfferPlace) {
     if (offersSeen.has(key)) return;
     offersSeen.add(key);
     queue({ kind: "offer_seen", where });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
+/** The shared video at `address` was handed over: the browser took its download link, or the
+ * phone's share menu finished with it. Never for a share menu that was only closed. */
+export function sharedVideoTaken(address: string) {
+  try {
+    if (!recording || recording.app) return;
+    queue({ kind: "click", name: "Download", role: "link", control: true, download: address });
   } catch {
     // Recording never breaks the app.
   }

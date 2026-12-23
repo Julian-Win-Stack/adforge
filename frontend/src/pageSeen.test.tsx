@@ -8,6 +8,7 @@ import { OfferBox } from "./OfferBox";
 import {
   forgetForTests,
   setReplay,
+  sharedVideoTaken,
   showChat,
   startRecording,
   startSharedRecording,
@@ -22,6 +23,7 @@ type SeenBody = {
   width: number;
   session: string | null;
   replay?: string;
+  viewer: string;
   rows: Record<string, unknown>[];
 };
 
@@ -97,6 +99,8 @@ test("a click on a button sends its name, role and area", async () => {
     }),
   ]);
   expect(sent[0].url).toBe("/api/seen/");
+  // The same id a shared video's page sends, so staff see who watched and then came in.
+  expect(sent[0].body.viewer).toBe(window.localStorage.getItem("adforge.watcher"));
 });
 
 test("a press on plain words sends them with control false", async () => {
@@ -585,12 +589,14 @@ test("a shared video's page sends only its plays and downloads, to the link's ad
   });
   expect(sent).toEqual([]);
 
+  // A tap alone isn't a download: the phone's share menu can still be closed.
   const link = screen.getByText("Download");
   link.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(link);
   fireEvent.click(screen.getByText("Play"));
   fireEvent.input(document.body);
   fakeVideo(screen.getByLabelText("Shared video"), 19)(0, "play");
-  fireEvent.click(link);
+  sharedVideoTaken("/shared/code-1/video.mp4");
   await flush();
 
   expect(sent.map((call) => call.url)).toEqual(["/api/shared/code-1/seen/"]);

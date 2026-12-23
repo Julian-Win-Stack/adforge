@@ -5,6 +5,7 @@ changes what the person sees. The read endpoints are staff's, and the machine ke
 
 from django.conf import settings
 from django.contrib.auth import get_user
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from rest_framework import permissions, status
@@ -20,11 +21,11 @@ from chat.sharing import working_link
 
 from . import (
     answer_mail,
-    feedback,
     fix_pointer,
     post_question,
     recording,
     shared_question,
+    shops,
     staff_looks,
     timeline,
     touches,
@@ -153,25 +154,28 @@ class Links(APIView):
         return Response(timeline.links(settings.PUBLIC_APP_URL or request.build_absolute_uri("/")))
 
 
-class Feedback(APIView):
-    """GET /api/activity/feedback/: every answer to the question under a shared video, newest
-    first, and how many people watched one to the end (activity/feedback.py)."""
+class Shops(APIView):
+    """GET /api/activity/shops/: every shop with what it did with the videos it was sent, and
+    how many shops got to each step (activity/shops.py)."""
 
     permission_classes = [permissions.IsAdminUser]
 
     def get(self, request: Request) -> Response:
-        return Response(feedback.everything())
+        return Response(shops.everything())
 
 
-class FeedbackAnswer(APIView):
-    """GET /api/activity/feedback/<id>/: one answer with all there is about who gave it."""
+class OneShop(APIView):
+    """GET /api/activity/shops/one/?key=: everything about one shop of that list. The key
+    "account:<user id>" finds the shop whose account it is."""
 
     permission_classes = [permissions.IsAdminUser]
 
-    def get(self, request: Request, answer_id: int) -> Response:
-        answer = get_object_or_404(feedback.answers(), pk=answer_id)
+    def get(self, request: Request) -> Response:
         base_url = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
-        return Response(feedback.one(answer, base_url))
+        found = shops.one(request.query_params.get("key", ""), base_url)
+        if found is None:
+            raise Http404
+        return Response(found)
 
 
 class Mine(APIView):
