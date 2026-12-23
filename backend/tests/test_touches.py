@@ -1,7 +1,9 @@
 """Who used the app in the last 5 minutes (activity/touches.py), which deploy/deploy.sh waits
 out: signed-in people, staff included, and visitors on public pages."""
 
+import re
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from django.contrib.auth.models import User
@@ -88,3 +90,17 @@ def test_touches_older_than_a_day_are_removed() -> None:
     touches.touched(None, "new", now=NOW)
 
     assert [one.who for one in Touch.objects.all()] == ["page:new"]
+
+
+def test_the_deploy_scripts_own_question_counts_people(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The Python inside deploy.sh, which its own tests answer with a fake docker."""
+    script = (Path(__file__).resolve().parents[2] / "deploy/deploy.sh").read_text()
+    [asked] = re.findall(r'shell --no-imports -c "\n(.*?)\n" \| tail', script, re.DOTALL)
+    touches.touched(None, "visitor")
+
+    exec(asked, {})
+
+    said = capsys.readouterr().out
+    assert said.startswith("1 0 producers and 0 steps are working; 1 person used the app")

@@ -60,6 +60,8 @@ idle() {
 # One more check_every of waiting, or gives up once the wait is over.
 wait_more() {
   if ((waited >= wait_minutes * 60)); then
+    # A save made for a restart that never came is no use, and would push out a real one.
+    [[ -z "$file" ]] || rm -f "$file"
     if [[ $asked == 0 ]]; then
       # Not "busy": waiting on a broken backend would hold back the fix for it.
       echo "Still couldn't ask the backend what is running after ${wait_minutes} minutes; nothing was restarted. FORCE=1 deploys anyway." >&2
@@ -87,8 +89,6 @@ save_database() {
     exit 1
   fi
   echo "Saved the database to $file"
-  # shellcheck disable=SC2012 # our own file names, no odd characters
-  ls -1t "$backups"/before-deploy-*.sql.gz | tail -n +6 | xargs -r rm --
 }
 
 check_migrations() {
@@ -103,7 +103,11 @@ check_migrations() {
 clean_up() {
   # After the restart, so a failure here never fails a deploy that already went live: the
   # next deploy tries again. Each build leaves the previous app copy nameless ("dangling");
-  # images a container still uses are never removed.
+  # images a container still uses are never removed. The same goes for the old saves.
+  # shellcheck disable=SC2012 # our own file names, no odd characters
+  if [[ -n "$file" ]] && ! ls -1t "$backups"/before-deploy-*.sql.gz | tail -n +6 | xargs -r rm --; then
+    echo "Couldn't remove old database saves; the deploy itself went fine." >&2
+  fi
   if ! docker image prune -f; then
     echo "Couldn't remove old app copies; the deploy itself went fine." >&2
   fi

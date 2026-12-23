@@ -177,11 +177,25 @@ def test_someone_back_while_the_database_is_saved_makes_it_wait_again(tmp_path: 
     assert len(list(backups.glob("before-deploy-*.sql.gz"))) == 1
 
 
+def _five_old_saves(tmp_path: Path) -> list[str]:
+    backups = tmp_path / "home/deploy-backups"
+    backups.mkdir(parents=True)
+    names = [f"before-deploy-2026010{day}-0000.sql.gz" for day in range(1, 6)]
+    for at, name in enumerate(names, start=1):
+        (backups / name).write_text("old")
+        os.utime(backups / name, (at * 1000, at * 1000))
+    return names
+
+
 def test_someone_back_at_every_save_still_ends_the_wait(tmp_path: Path) -> None:
     """The wait's limit counts the whole deploy, not each round."""
-    result, steps, _ = _deploy(tmp_path, busy=[0, 1] * 20, DEPLOY_WAIT_MINUTES="1")
+    old = _five_old_saves(tmp_path)
+
+    result, steps, backups = _deploy(tmp_path, busy=[0, 1] * 20, DEPLOY_WAIT_MINUTES="1")
 
     assert result.returncode == 75
+    # Its own saves are gone, and they pushed out none of the real deploys'.
+    assert sorted(p.name for p in backups.iterdir()) == old
     assert "up" not in steps
     assert steps.count("sleep") == 2
 

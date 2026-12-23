@@ -1,6 +1,6 @@
 import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { startTouches, touched } from "./lastTouch";
+import { startTouches } from "./lastTouch";
 
 // The page saying someone is using it, so a deploy waits (deploy/deploy.sh).
 
@@ -76,13 +76,37 @@ test("a moving mouse counts, one resting on a changing page does not", () => {
   expect(sent).toHaveLength(1);
 });
 
-test("an upload under way counts", () => {
-  touched();
-  expect(sent).toHaveLength(1);
+test("a click whose call failed is told again until it gets through", async () => {
+  let up = false;
+  let calls = 0;
+  vi.stubGlobal("fetch", async () => {
+    calls += 1;
+    return new Response(null, { status: up ? 204 : 502 });
+  });
+  fireEvent.pointerDown(document.body);
+  await vi.advanceTimersByTimeAsync(21_000);
+  expect(calls).toBe(2);
+  up = true;
+  await vi.advanceTimersByTimeAsync(60 * 60_000);
+  expect(calls).toBe(3);
 });
 
-test("a call that fails breaks nothing", async () => {
-  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("offline")));
+test("a click that can't be told is given up on after 5 minutes", async () => {
+  const calls = vi.fn(() => Promise.reject(new TypeError("offline")));
+  vi.stubGlobal("fetch", calls);
   fireEvent.keyDown(document.body);
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(6 * 60_000);
+  const made = calls.mock.calls.length;
+  expect(made).toBeGreaterThan(10);
+  await vi.advanceTimersByTimeAsync(60 * 60_000);
+  expect(calls.mock.calls.length).toBe(made);
+});
+
+test("the app's page starts watching as it loads", async () => {
+  stop();
+  vi.doMock("./App", () => ({ App: () => null }));
+  document.body.innerHTML = '<div id="root"></div>';
+  await import("./main");
+  fireEvent.pointerDown(document.body);
+  expect(sent).toHaveLength(1);
 });

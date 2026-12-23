@@ -10,6 +10,7 @@
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
 import { onCallFailed } from "./api";
+import { pageId } from "./lastTouch";
 
 type Row = Record<string, unknown> & { kind: string };
 type Queued = { row: Row; at: number };
@@ -93,14 +94,6 @@ function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) 
 
 function cut(words: string | null | undefined, limit: number): string {
   return (words ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
-}
-
-function pageId(): string {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  }
 }
 
 /** Where the watch page keeps its viewer id: no privacy-blocker words in the name. */

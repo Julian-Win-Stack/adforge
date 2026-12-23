@@ -186,10 +186,15 @@ The Caddyfile has PostHog's US hosts written in (`us-assets.i.posthog.com`,
   stops the deploy); check both again, and go back to waiting if someone or an ad started
   during the save; then restart on the built images. `FORCE=1` skips the wait.
 - "Used the app" is a click, tap, scroll, key or mouse move on any page, by anyone: staff, shops
-  and visitors on public pages (`frontend/src/lastTouch.ts`, `backend/activity/touches.py`). A
+  and visitors on public pages; not the website at the shops' own domain (`frontend/src/lastTouch.ts`, `backend/activity/touches.py`). A
   tab open and untouched doesn't count. A tab still on a build from before this rule tells
-  nothing until it reloads. A backend from before it can't say who is there, so replacing one
-  takes `FORCE=1`.
+  nothing until it reloads.
+- Coming from a commit from before this rule (its first deploy, or after a rollback),
+  `deploy.sh <branch>` runs the old script to its end: it waits for ads but looks at no people,
+  so check by hand that nobody is there. If that deploy gives up (exit 75), the next try runs
+  the new script against the old backend, which can't say who is there, and exits 76: check
+  by hand that no ad is being made and nobody is there, then use `FORCE=1`.
+- `FORCE=1` can't pass a deploy that is already waiting: stop that one first.
 - While the backend restarts (about 13 s), Caddy holds `/api`, `/shared` and the sign-in check
   in front of `/media` for up to 30 s until it answers, instead of failing them with 502.
 - Caddy writes one line per `/media` request (status, bytes, time, protocol, byte range;

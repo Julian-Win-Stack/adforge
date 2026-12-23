@@ -2,9 +2,11 @@
  * minutes (backend/activity/touches.py). It runs on every page, for everyone: staff, shops and
  * visitors with no account. Only real input counts (a click, tap, scroll, key or moving mouse),
  * so a tab left open and untouched says nothing. It sends no more than that, and a failure in
- * here is swallowed. */
+ * here breaks nothing: the call is made again, for as long as the touch still matters. */
 
 const EVERY_MS = 20_000;
+/** How long after a touch a deploy still waits for it, as in backend/activity/touches.py. */
+const MATTERS_MS = 5 * 60_000;
 /** `scroll` is left out on purpose: the chat scrolls itself as an answer comes in. */
 const INPUTS = ["pointerdown", "keydown", "input", "wheel", "touchmove"] as const;
 
@@ -12,8 +14,10 @@ let page: string | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Touched again since the last call, so another goes out when the 20 s are over. */
 let waiting = false;
+let last = 0;
 
-function pageId(): string {
+/** A random id, plain enough for the server to keep. */
+export function pageId(): string {
   try {
     return crypto.randomUUID();
   } catch {
@@ -30,20 +34,39 @@ function tell() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ page }),
     keepalive: true,
-  }).catch(() => undefined);
+  }).then(
+    (response) => {
+      if (!response.ok) untold();
+    },
+    () => untold(),
+  );
+}
+
+/** The call failed, so the next one is due even if the person does nothing more. */
+function untold() {
+  if (Date.now() - last >= MATTERS_MS) return;
+  waiting = true;
+  if (timer === null) rest();
+}
+
+function rest() {
+  timer = setTimeout(() => {
+    timer = null;
+    if (!waiting) return;
+    tell();
+    rest();
+  }, EVERY_MS);
 }
 
 /** The person did something: told at once, then at most every 20 s while it goes on. */
 export function touched() {
+  last = Date.now();
   if (timer !== null) {
     waiting = true;
     return;
   }
   tell();
-  timer = setTimeout(() => {
-    timer = null;
-    if (waiting) touched();
-  }, EVERY_MS);
+  rest();
 }
 
 /** Starts watching for input on the whole page. Returns a way to stop. */
