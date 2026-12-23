@@ -31,7 +31,7 @@ import {
   type StaffStatus,
   type DevNoteSpot,
 } from "./api";
-import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd, type PanelJump } from "./AdsPanel";
+import { AdsPanel, type EarlierAsk, type PanelAd, type PanelJump } from "./AdsPanel";
 import { useChatDevNotes } from "./DevNotes";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
 import { OtherIdeas, changeIdeaText, ideasLeft, makeIdeaText, type IdeaAsks } from "./PlanCard";
@@ -69,6 +69,8 @@ import {
   rememberNotesOpen,
   useStaffNote,
 } from "./StaffNotes";
+import { NARROW, ONE_PANEL, screenIs, useScreenIs } from "./screenRoom";
+import { isTouchScreen } from "./touchScreen";
 import { ShopEmailLine, ShopPill, useChatShop } from "./ChatShop";
 import { UNTITLED } from "./sessionTitle";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon } from "./icons";
@@ -86,6 +88,7 @@ export function Chat({
   title,
   titleSite,
   sidebarOpen,
+  onRightPanel,
   onShowSidebar,
   onSent,
   onTitleChanged,
@@ -118,6 +121,8 @@ export function Chat({
   title: string | null;
   titleSite?: string;
   sidebarOpen: boolean;
+  /** Whether the ads or the staff notes show beside the chat. */
+  onRightPanel?: (open: boolean) => void;
   onShowSidebar: () => void;
   onSent: (sent: Sent) => void;
   onTitleChanged?: (sessionId: string, name: string) => void;
@@ -170,6 +175,7 @@ export function Chat({
   onTyped?: (words: string) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
   const [draft, setDraft] = useState(startWith);
   useEffect(() => {
@@ -190,10 +196,33 @@ export function Chat({
   // The shop this chat is about, and where its email stands once staff set "Ready to send" on
   // it (ticket #2020).
   const shop = useChatShop(notesShown ? sessionId : null, fixStatuses.length > 0);
-  const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst());
+  const [notesOpen, setNotesOpen] = useState(() => notesOpenAtFirst() && !screenIs(NARROW));
   const note = useStaffNote(notesShown ? sessionId : null);
   // Staff's dev notes on this chat's ads (spec #1974), and the spot a link opened.
   const devNotes = useChatDevNotes(notesShown ? sessionId : null);
+  // Zooming in can leave room for the chat alone: a panel open beside it is put away, not laid
+  // over it, and comes back when there is room again. A touch screen gets here by being turned,
+  // so its open panel stays in front of the owner.
+  const narrow = useScreenIs(NARROW);
+  const onePanel = useScreenIs(ONE_PANEL);
+  const [wasNarrow, setWasNarrow] = useState(narrow);
+  const [putAway, setPutAway] = useState(() => ({
+    ads: false,
+    notes: notesOpenAtFirst() && !notesOpen,
+  }));
+  // A fullscreen video widens the page only until it is left.
+  if (narrow !== wasNarrow && document.fullscreenElement == null) {
+    setWasNarrow(narrow);
+    if (!narrow) {
+      if (putAway.ads) setAdsOpen(true);
+      if (putAway.notes) setNotesOpen(true);
+      setPutAway({ ads: false, notes: false });
+    } else if (!isTouchScreen()) {
+      setPutAway({ ads: adsOpen, notes: notesOpen });
+      setAdsOpen(false);
+      setNotesOpen(false);
+    }
+  }
   const [panelJump, setPanelJump] = useState<PanelJump | null>(null);
   // Closed by the owner: a later finished ad doesn't open it again.
   const adsClosed = useRef(false);
@@ -272,8 +301,29 @@ export function Chat({
   function openAds(ad: number, scene: number | null = null, clip: number | null = null) {
     setChosenAd(ad);
     setAdsOpen(true);
-    if (isNarrow()) showNotes(false);
+    makeWayForAds();
     if (scene !== null) setSceneAsk({ ad, scene, clip, request: ++requests.current });
+  }
+
+  /** The app opens the ads panel by itself. Zoomed in to where the panel would cover the chat,
+   * it waits for the pill, or for room beside the chat. */
+  function bringAds(ad: number, scene: number | null = null) {
+    if (!screenIs(NARROW) || isTouchScreen()) {
+      openAds(ad, scene);
+      return;
+    }
+    setChosenAd(ad);
+    if (scene !== null) setSceneAsk({ ad, scene, clip: null, request: ++requests.current });
+    if (!adsOpen) setPutAway((away) => ({ ...away, ads: true }));
+  }
+
+  /** The ads are opening where the notes may have no room beside them. The notes come back
+   * once they do: only the owner's own press shuts them for good. */
+  function makeWayForAds() {
+    if (!notesOpen || !screenIs(NARROW)) return;
+    note.saveNow();
+    setNotesOpen(false);
+    setPutAway((away) => ({ ...away, notes: true }));
   }
 
   /** A dev-note link's spot: the ad's tab, its video of that version playing from the
@@ -297,15 +347,16 @@ export function Chat({
     }
     setChosenAd(ad);
     setAdsOpen(true);
-    if (isNarrow()) showNotes(false);
+    makeWayForAds();
     setPanelJump({ ad, version, scene, request });
     if (current !== null) setSceneAsk({ ad, scene: current, clip: null, request });
   }
 
-  /** On a narrow screen only one right panel shows: opening one shuts the other. */
+  /** Where only one right panel fits, opening one shuts the other. */
   function showNotes(open: boolean) {
     if (!open) note.saveNow();
-    else if (isNarrow()) setAdsOpen(false);
+    else if (screenIs(ONE_PANEL)) setAdsOpen(false);
+    setPutAway((away) => ({ ...away, notes: false }));
     setNotesOpen(open);
     rememberNotesOpen(open);
   }
@@ -346,16 +397,19 @@ export function Chat({
       return;
     }
     if (opening) {
+      // On a phone, and where the notes already have the one place, the panel stays shut.
+      const stayShut =
+        (screenIs(NARROW) && isTouchScreen()) || (notesShown && notesOpen && screenIs(ONE_PANEL));
       if (asked && scene !== undefined) {
         // The ad gets its tab and the "Your ads" button even when the panel stays shut.
         setChosenAd(messageAd(asked));
         setSceneAsk({ ad: messageAd(asked), scene, clip: null, request: ++requests.current });
-        if (!isNarrow()) setAdsOpen(true);
-      } else if (finished.length > 0 && !isNarrow()) openAds(finished.at(-1)!);
+        if (!stayShut) bringAds(messageAd(asked), scene);
+      } else if (finished.length > 0 && !stayShut) bringAds(finished.at(-1)!);
       return;
     }
-    if (finished.length > 0 && !adsOpen && !adsClosed.current) openAds(finished.at(-1)!);
-    if (asked && scene !== undefined) openAds(messageAd(asked), scene);
+    if (finished.length > 0 && !adsOpen && !adsClosed.current) bringAds(finished.at(-1)!);
+    if (asked && scene !== undefined) bringAds(messageAd(asked), scene);
   });
 
   useEffect(() => {
@@ -416,6 +470,7 @@ export function Chat({
           polled.messages.filter(({ seq }) => seq > seen),
           seen === 0,
         );
+        setLoaded(true);
         setPaused(polled.paused);
         setFreeAds((before) => (sameLimit(before, polled.freeAds) ? before : polled.freeAds));
         setDropped((before) => (sameNumbers(before, polled.dropped) ? before : polled.dropped));
@@ -867,13 +922,23 @@ export function Chat({
     panelAds.find(({ ad }) => ad === chosenAd) ??
     panelAds.find(({ ad }) => ad === lastFinished) ??
     panelAds.at(-1);
+  const adsShown = adsOpen && shownAd !== undefined;
+  // Both open with room for one: the ads show, and the notes come back after them.
+  const notesPanelShown = notesShown && notesOpen && !(onePanel && adsShown);
+  // Told once the chat's messages are in, so going from chat to chat doesn't unfold the list
+  // for the moment before the next chat's ads show.
+  const rightPanel = adsShown || notesPanelShown;
+  const tellRightPanel = useEffectEvent((open: boolean) => onRightPanel?.(open));
+  useEffect(() => {
+    if (sessionId === null || loaded) tellRightPanel(rightPanel);
+  }, [sessionId, loaded, rightPanel]);
   const postQuestion = usePostQuestion({
     sessionId,
     asks: !staff && !someoneElses,
     videos: new Map(
       [...videos].map(([ad, made]) => [ad, made.map((one) => one.attachment.url)] as const),
     ),
-    shown: adsOpen && shownAd ? shownAd.ad : null,
+    shown: adsShown && shownAd ? shownAd.ad : null,
     onWatched: onAdWatched,
   });
   const fixPointer = useFixPointer({
@@ -1080,21 +1145,22 @@ export function Chat({
         )}
         {notesShown && (
           <NotesButton
-            open={notesOpen}
+            open={notesPanelShown}
             noted={note.text.trim() !== ""}
             panelId={notesPanelId}
-            onToggle={() => showNotes(!notesOpen)}
+            onToggle={() => showNotes(!notesPanelShown)}
           />
         )}
         {panelAds.length > 0 && (
           <button
             type="button"
             className="results-panel-pill tap-area"
-            aria-expanded={adsOpen}
-            aria-controls={adsOpen ? panelId : undefined}
+            aria-expanded={adsShown}
+            aria-controls={adsShown ? panelId : undefined}
             onClick={() => {
               if (adsOpen) adsClosed.current = true;
-              else if (isNarrow()) showNotes(false);
+              else makeWayForAds();
+              setPutAway((away) => ({ ...away, ads: false }));
               setAdsOpen(!adsOpen);
             }}
           >
@@ -1288,7 +1354,7 @@ export function Chat({
             />
           </div>
         </div>
-        {adsOpen && shownAd && (
+        {adsShown && (
           <AdsPanel
             id={panelId}
             sessionId={sessionId}
@@ -1297,6 +1363,7 @@ export function Chat({
             onChoose={setChosenAd}
             onClose={() => {
               adsClosed.current = true;
+              setPutAway((away) => ({ ...away, ads: false }));
               setAdsOpen(false);
             }}
             ask={sceneAsk}
@@ -1309,7 +1376,7 @@ export function Chat({
             jump={panelJump}
           />
         )}
-        {notesShown && notesOpen && (
+        {notesPanelShown && (
           <NotesPanel id={notesPanelId} note={note} onClose={() => showNotes(false)} />
         )}
       </div>

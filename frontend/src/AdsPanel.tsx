@@ -25,6 +25,7 @@ import type { FixPointer } from "./fixPointer";
 import { FIX_POINTER_AREA, FixPointerBubble } from "./FixPointerBubble";
 import { DevNoteBox, madeOnLine, spotKey, type ChatDevNotes } from "./DevNotes";
 import { CodeIcon } from "./icons";
+import { NARROW, screenIs } from "./screenRoom";
 
 /** A dev-note link opened the chat at one spot (spec #1974): the ad's video of `version`
  * plays from `scene` (as that video numbers it). Each link opened is a new request. */
@@ -54,14 +55,6 @@ export type PanelAd = {
 
 /** The owner asked from the chat for an ad's earlier versions; each press is a new request. */
 export type EarlierAsk = { ad: number; request: number };
-
-/** Below this width the panel covers the chat instead of sitting beside it (styles.css says
- * the same). */
-export const NARROW_PANEL = "(max-width: 1099.98px)";
-
-export function isNarrow(): boolean {
-  return window.matchMedia?.(NARROW_PANEL).matches ?? false;
-}
 
 /** The right side of a chat: this chat's ads (spec #1006). One tab per ad when there are
  * several. A finished ad shows its newest video, Download, its earlier videos, and a bar with
@@ -129,11 +122,12 @@ export function AdsPanel({
       data-area="Your ads panel"
       style={drag ? ({ "--results-panel-drag": `${drag.by}px` } as CSSProperties) : undefined}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && isNarrow()) onClose();
+        if (event.key === "Escape" && screenIs(NARROW)) onClose();
       }}
       onPointerDown={(event) => {
         const target = event.target as HTMLElement;
-        if (!isNarrow() || !event.isPrimary || target.closest("video, textarea, input")) return;
+        if (!screenIs(NARROW) || !event.isPrimary || target.closest("video, textarea, input"))
+          return;
         setDrag({ pointer: event.pointerId, x: event.clientX, y: event.clientY, by: 0 });
       }}
       onPointerMove={(event) => {

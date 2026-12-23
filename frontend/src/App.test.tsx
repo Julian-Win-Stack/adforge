@@ -2781,8 +2781,9 @@ test("on a phone a chat can be duplicated inside its folder without hovering or 
   const backend = fakeBackend();
   const folder = backend.folder("Round 1");
   backend.existing("Mug ad", [["user", "Make me a mug ad"]], folder);
-  vi.stubGlobal("innerWidth", 390);
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(hover: none)" }));
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(hover: none)" || query.includes("max-width"),
+  }));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   await renderApp();
   await user.click(screen.getByRole("button", { name: "Show chats" }));

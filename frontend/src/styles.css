@@ -6298,11 +6298,9 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-color: var(--border-strong);
 }
 
-/* Not enough room beside the chat: the cards become a strip above the thread that scrolls
-   sideways, and folds away to one line. */
-/* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
-   from the right, and follows a swipe back to the right. */
-@media (max-width: 1099.98px) {
+/* Not enough room beside the chat (screenRoom.ts, NARROW): the ads panel covers it as a full
+   screen that slides in from the right, and follows a swipe back to the right. */
+@media (max-width: 720px) {
   .notes-panel {
     position: fixed;
     inset: 0;
@@ -6497,43 +6495,42 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   display: none;
 }
 
+/* The sidebar floats over the chat where it has no room beside it (App.tsx says when), so the
+   chat gets the whole width. */
+.app.sidebar-floats {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sidebar-floats .sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  width: 272px;
+  transform: translateX(-100%);
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sidebar-floats .sidebar-inner {
+  width: 272px;
+}
+
+.sidebar-floats .sidebar-resize {
+  display: none;
+}
+
+.sidebar-floats.sidebar-open .sidebar {
+  transform: none;
+}
+
+.sidebar-floats.sidebar-open .backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: rgba(0, 0, 0, 0.5);
+}
+
 @media (max-width: 720px) {
-  /* The sidebar floats over the chat here, so the chat gets the whole width. */
-  .app,
-  .app.sidebar-open,
-  .app.sidebar-closed {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .sidebar {
-    position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 30;
-    width: 272px;
-    transform: translateX(-100%);
-    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  .sidebar-inner {
-    width: 272px;
-  }
-
-  .sidebar-resize {
-    display: none;
-  }
-
-  .app.sidebar-open .sidebar {
-    transform: none;
-  }
-
-  .app.sidebar-open .backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 25;
-    background: rgba(0, 0, 0, 0.5);
-  }
-
   .thread-inner {
     width: min(680px, 100% - 32px);
   }
