@@ -387,6 +387,8 @@ def test_a_shop_shows_on_activity_before_it_has_an_account() -> None:
             "url": "https://app.instantly.example/thread-1",
             "wrote_to": EMAIL,
             "from": "Instantly",
+            "reply": None,
+            "never_write": False,
         },
     }
 

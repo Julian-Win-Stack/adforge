@@ -21,7 +21,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.dateparse import parse_datetime
 
-from .errors import NotSent
+from .errors import MailboxDown, NotSent
 from .models import EmailToRetry, Mailbox, OutreachMessage, OutreachThread
 from .shop_names import shop_domain, shop_name
 
@@ -36,6 +36,8 @@ _SENDERS = {
     3: OutreachMessage.Sender.JULIAN,
 }
 _PAGE = 50
+# What a list is asked for: enough to tell which emails we don't have.
+_FACTS = "id,thread_id,timestamp_created,ue_type,ai_interest_value"
 # Listing emails is held to 20 calls a minute for the whole Instantly account (their docs,
 # Dec 22 2026). A new thread takes one, so a check opens at most this many and the next check
 # goes on from there: only the very first check, with every old reply, needs more than one.
@@ -48,7 +50,7 @@ WEBHOOK_PATH = "/api/outreach/instantly-replies/"
 WEBHOOK_HEADER = "X-AdForge-Secret"
 
 
-class InstantlyError(Exception):
+class InstantlyError(MailboxDown):
     """Instantly didn't do what was asked. Its words are ours and never hold the key."""
 
 
@@ -158,11 +160,7 @@ def check(mailbox: Mailbox) -> None:
     # "manual" is every email but a campaign's own: received ones and ones written by hand
     # (seen on the real account, Dec 22 2026; their docs don't say). Without the bodies, which
     # Instantly may ration by the day: only an email we don't have yet is read whole.
-    params: dict[str, Any] = {
-        "email_type": "manual",
-        "sort_order": "asc",
-        "fields": "id,thread_id,timestamp_created,ue_type,ai_interest_value",
-    }
+    params: dict[str, Any] = {"email_type": "manual", "sort_order": "asc", "fields": _FACTS}
     if mailbox.read_up_to:
         since = mailbox.read_up_to - _LOOK_BACK
         params["min_timestamp_created"] = since.astimezone(UTC).isoformat()
@@ -201,6 +199,17 @@ def _take_in_listed(mailbox: Mailbox, listed: dict[str, Any]) -> bool:
         return False
     take_in_email(mailbox, email_id)
     return opens
+
+
+def refresh(thread: OutreachThread) -> None:
+    """Take in whatever this thread holds in Instantly that we don't have yet. InstantlyError
+    when we still don't have all of it after that."""
+    for page in _pages("emails", search=f"thread:{thread.external_id}", fields=_FACTS):
+        for listed in page:
+            _take_in_listed(thread.mailbox, listed)
+            sent = listed.get("ue_type") in _SENDERS
+            if sent and not thread.messages.filter(external_id=listed["id"]).exists():
+                raise InstantlyError("An email of the thread couldn't be read.")
 
 
 def take_in_email(mailbox: Mailbox, email_id: str) -> None:
@@ -290,7 +299,10 @@ def _keep(thread: OutreachThread, email: dict[str, Any]) -> bool:
     )
     if not is_new and whole and message.text != text:
         message.text = text
-        message.save(update_fields=["text"])
+        if message.pile == OutreachThread.Pile.OTHER:
+            # Sorted on a part of its words. A no found there stays one.
+            message.pile = OutreachThread.Pile.NOT_SORTED
+        message.save(update_fields=["text", "pile"])
     return whole
 
 
@@ -378,11 +390,12 @@ _BLOCKS = ["p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4"]
 # --- Answering ---
 
 
-def reply(thread: OutreachThread, text: str) -> OutreachMessage:
-    """Send this text as Julian's reply in this thread, from the inbox the thread is in.
+def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) -> OutreachMessage:
+    """Send this text as Julian's reply to the email `to`, the shop's newest without one, from
+    the inbox the thread is in.
     Never tried twice by itself: a second try could be a second email."""
     # Never one of Julian's: the answer goes to whoever wrote the email it answers.
-    answered = thread.messages.filter(sender=OutreachMessage.Sender.SHOP).last()
+    answered = to or thread.messages.filter(sender=OutreachMessage.Sender.SHOP).last()
     if answered is None:
         raise NotSent("This thread has no email of the shop's to answer.", may_have_gone=False)
     subject = thread.subject

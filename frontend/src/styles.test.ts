@@ -32,7 +32,10 @@ const textBoxes = [
     (type) => `input[type="${type}"]`,
   ),
 ];
-const touchTextBoxSelectors = new Set(textBoxes.flatMap((box) => [box, `${box}::placeholder`]));
+const touchTextBoxSelectors = new Set([
+  ...textBoxes.flatMap((box) => [box, `${box}::placeholder`]),
+  ".shop-words-shown", // the words drawn under a see-through text box, letter on letter
+]);
 
 /** Whether a declaration sits in the one touch-screen text-box rule. */
 function inTouchTextBoxRule(parent: Container | undefined): boolean {
@@ -58,6 +61,8 @@ const circles = new Set([
   ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".offer-box-tick", // a row of the founding offer
   ".activity-on-now-dot", // someone on the app now, on staff's Activity page
+  ".shop-writing-number", // the box's number, on staff's "How I write to shops"
+  ".switch-track::before", // a switch's knob
   ".connections-dot", // whether a mailbox works, on staff's Connections page
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
@@ -122,6 +127,7 @@ const brandMarks = new Set([
   ".gate-link:hover",
   ".activity-thread", // Open thread, the link to a shop's emails on Activity
   ".activity-thread:hover",
+  ".shop-words-chip", // what AdForge fills in, in the words of the automatic reply
   ".hero-accent",
   ".plan-card-summary-check", // the tick on a folded Ideas card
   '.scene-bar-part[aria-pressed="true"]', // the open scene

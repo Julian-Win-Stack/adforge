@@ -33,8 +33,9 @@ Words that mean something special in this app, or are easily mixed up. How thing
 
 - **Outreach thread**: one email conversation with one shop, in Instantly or Gmail.
 - **Mailbox**: Instantly as a whole, or one Gmail account.
-- **Pile**: what a shop's reply was sorted into: clear yes, no, machine reply, or anything else. Not Instantly's own interest label.
+- **Pile**: what a shop's reply was sorted into: clear yes, no, machine reply, or anything else. A thread's pile comes from the shop's newest email that is not a machine reply. Not Instantly's own interest label.
 - **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off. Not an invite.
+- **Automatic reply**: the only email AdForge sends to a shop by itself: Julian's words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
 - **Draft**: an email that goes out only when Julian presses Send. The kind "video owed" has no text; it reminds him to make the video.
 - **Writing rules**: Julian's words per kind of email. The automatic reply's are sent word for word; the others guide the model that drafts.
 

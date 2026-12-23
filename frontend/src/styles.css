@@ -770,7 +770,8 @@ button:disabled {
 /* A menu opened from a button: it floats over everything, under its button. */
 .menu {
   position: fixed;
-  z-index: 60;
+  /* Over a dialog (70), which can have a menu of its own. */
+  z-index: 75;
   min-width: 180px;
   max-width: 260px;
   max-height: min(360px, calc(100vh - 16px));
@@ -8148,8 +8149,10 @@ button.activity-person:hover,
 }
 
 @media (max-width: 720px) {
+  /* Of the window: 100% of the backdrop's row is as tall as the list, which then never
+     scrolls. */
   .activity-dialog {
-    height: 100%;
+    height: calc(100dvh - 32px);
   }
 
   .activity-body[data-picked="true"] {
@@ -8296,6 +8299,277 @@ button.activity-person:hover,
     grid-row: 1;
     grid-column: 2;
   }
+}
+
+/* Staff's "How I write to shops" (ticket #2019): its title and Save stay in view while the
+   boxes scroll. */
+.shop-writing {
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, 100%);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+}
+
+.shop-writing:focus {
+  outline: none;
+}
+
+.shop-writing-head {
+  gap: 12px;
+  margin: 0;
+  padding: 16px 20px 12px;
+}
+
+.shop-writing-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.shop-writing-said {
+  margin: 0;
+  padding: 0 20px 12px;
+  color: var(--ok);
+  font-size: var(--font-size-14);
+}
+
+.shop-writing-said[data-error] {
+  color: var(--warn);
+}
+
+.shop-writing-body {
+  overflow-y: auto;
+  padding: 14px 20px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.shop-writing-about {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.shop-writing-switch {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+}
+
+.shop-writing-switch-name {
+  margin: 0 0 3px;
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+.switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: center;
+  min-width: 70px;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
+.switch[aria-checked="true"] {
+  color: var(--ok);
+}
+
+.switch-track {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  transition: background 120ms;
+}
+
+.switch-track::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-2);
+  content: "";
+  transition: transform 120ms;
+}
+
+.switch[aria-checked="true"] .switch-track {
+  background: var(--ok-soft);
+}
+
+.switch[aria-checked="true"] .switch-track::before {
+  background: var(--ok);
+  transform: translateX(16px);
+}
+
+.shop-writing-boxes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.shop-writing-boxes section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+}
+
+.shop-writing-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.shop-writing-title h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+.shop-writing-number {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-12);
+  font-weight: 700;
+}
+
+.shop-writing-mark {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--tone-soft);
+  color: var(--tone);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+/* The words drawn under a see-through text box of the same size, so it grows with them. */
+.shop-words {
+  position: relative;
+  flex: 1;
+  min-height: 190px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+}
+
+.shop-words:focus-within {
+  border-color: var(--border-focus);
+}
+
+.shop-words-shown,
+.shop-words textarea {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  font-family: inherit;
+  font-size: var(--font-size-14);
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.shop-words-shown {
+  color: var(--text);
+}
+
+.shop-words textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+  resize: none;
+}
+
+.shop-words-chip {
+  border-radius: var(--radius-6);
+  background: var(--accent-pill);
+  color: var(--accent-text);
+}
+
+/* The square brackets keep their room, so each letter stays under the text box's own. */
+.shop-words-chip i {
+  color: transparent;
+  font-style: normal;
+}
+
+button.shop-words-chip {
+  border-radius: var(--radius-pill);
+  margin-right: 6px;
+  padding: 1px 7px;
+  font-size: var(--font-size-13);
+}
+
+@media (max-width: 720px) {
+  .shop-writing-boxes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shop-writing-title {
+    flex-wrap: wrap;
+  }
+
+  /* The name keeps its line; the mark goes under it. */
+  .shop-writing-title h3 {
+    flex-basis: calc(100% - 32px);
+  }
+
+  .shop-writing-mark {
+    margin-left: 32px;
+  }
+}
+
+/* What a shop's reply was sorted into, under its row on staff's Activity page. */
+.reply-pile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  padding: 0 8px 10px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.reply-pile-name {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--tone-soft);
+  color: var(--tone);
+  font-size: var(--font-size-12);
+  font-weight: 600;
 }
 
 /* ---------- Founding offer (spec #1544) ---------- */
@@ -8923,6 +9197,12 @@ button.activity-person:hover,
     --tap-room-x: 6px;
   }
 
+  /* Its row's own button is right above. */
+  .reply-pile {
+    --tap-room-y: 10px;
+    padding-top: 10px;
+  }
+
   /* The fix status, the notes icon and Your ads sit 8px apart. */
   .chat-top {
     --tap-room-x: 4px;
@@ -8975,6 +9255,7 @@ button.activity-person:hover,
    On touch screens every text box and its placeholder is 16 px, whatever its own rule says,
    so a new box gets it too. The one use of --font-size-16 (docs/app-style.md rule 1). */
 @media (pointer: coarse) {
+  .shop-words-shown,
   textarea,
   textarea::placeholder,
   input:not([type]),

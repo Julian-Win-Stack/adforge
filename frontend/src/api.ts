@@ -611,7 +611,7 @@ export class LinkExpired extends Error {}
 
 /** The server's `detail` for a refusal that comes with one (a 403 or a mail that couldn't
  * be sent), else its status. */
-async function detailOf(response: Response): Promise<string> {
+export async function detailOf(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === "string") return body.detail;
@@ -1250,7 +1250,7 @@ async function refused(response: Response): Promise<never> {
   throw new ApiError(reasons.join(" ") || serverSaid);
 }
 
-function jsonRequest(method: "POST" | "PUT" | "PATCH", body: unknown): RequestInit {
+export function jsonRequest(method: "POST" | "PUT" | "PATCH", body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
