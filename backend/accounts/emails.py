@@ -9,7 +9,7 @@ from html import escape
 
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.contrib.auth.tokens import default_token_generator
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import signing
 from django.core.cache import cache
 from django.core.mail import EmailMultiAlternatives, send_mail
@@ -89,15 +89,30 @@ def pending_of_confirm_token(token: str) -> PendingSignUp | None:
     return PendingSignUp.objects.filter(pk=pk).first()
 
 
+class _PasswordLinks(PasswordResetTokenGenerator):
+    """Django's reset tokens, but a first password's one outlives a sign-in: a shop's own link
+    (ADR 0055) signs in at every open, which would end the link we mailed."""
+
+    key_salt = PasswordResetTokenGenerator.key_salt
+
+    def _make_hash_value(self, user: User, timestamp: int) -> str:
+        if user.has_usable_password():
+            return super()._make_hash_value(user, timestamp)
+        return f"{user.pk}{user.password}first{timestamp}{user.email}"
+
+
+password_links = _PasswordLinks()
+
+
 def user_of_reset_link(uid: str, token: str) -> User | None:
     """The account a reset link is for, while it works: within PASSWORD_RESET_TIMEOUT and
-    until the password changes or the person signs in."""
+    until the password changes or, once the account has one, the person signs in."""
     try:
         pk = force_str(urlsafe_base64_decode(uid))
     except ValueError:
         return None
     user = User.objects.filter(pk=pk, is_active=True).first() if pk.isdigit() else None
-    if user is None or not default_token_generator.check_token(user, token):
+    if user is None or not password_links.check_token(user, token):
         return None
     return user
 
@@ -118,7 +133,7 @@ def send_confirm_email(base: str, pending: PendingSignUp, *, new: bool = False) 
 
 def send_reset_email(base: str, user: User) -> None:
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    link = f"{base.rstrip('/')}/reset/{uid}/{default_token_generator.make_token(user)}"
+    link = f"{base.rstrip('/')}/reset/{uid}/{password_links.make_token(user)}"
     first = not user.has_usable_password()  # A shop's own link's account (ADR 0055).
     _send(
         "reset",

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, mailPasswordLink, setFirstPassword, type Account } from "./api";
+import { MIN_PASSWORD } from "./password";
 import { CloseIcon } from "./icons";
-
-const MIN_PASSWORD = 8;
 
 /** What the window says once it is done. */
 type Done = { kind: "saved" } | { kind: "mailed"; to: string };

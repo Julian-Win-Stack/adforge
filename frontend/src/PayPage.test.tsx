@@ -115,7 +115,7 @@ test("back from Stripe with an account, the page offers Open AdForge", async () 
     Response.json({ state: "account", email: "me@shop.test", line: "Your card is saved." });
   render(<PayPage />);
   expect((await screen.findByRole("link", { name: "Open AdForge" })).getAttribute("href")).toBe(
-    "/",
+    "/?card=saved",
   );
   expect(screen.queryByLabelText("Password")).toBeNull();
 });

@@ -487,7 +487,7 @@ class SetPassword(APIView):
             user.set_password(password)
             user.save(update_fields=["password"])
             # The sign-in is kept under the same cookie and saved together with the password: an
-            # open chat asks every second or two, and a new cookie would sign it out meanwhile.
+            # open chat asks every second or two, and a new cookie would often sign it out.
             request.session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
             request.session.save()
         return Response(account_body(user))

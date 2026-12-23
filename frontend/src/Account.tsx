@@ -20,12 +20,12 @@ import {
   type InviteLink,
   type PasswordLink,
 } from "./api";
+import { MIN_PASSWORD } from "./password";
 import { CloseIcon, SparkIcon } from "./icons";
 
 const EXPIRED = "This invite link has expired or was already used. Ask for a new one.";
 const LINK_EXPIRED_SIGN_IN = "This link has expired. Sign in to get a new one.";
 const RESET_EXPIRED = "This link has expired. Ask for a new one.";
-const MIN_PASSWORD = 8;
 
 function said(error: unknown): string {
   return error instanceof ApiError ? error.message : "Couldn't reach the server. Try again.";
