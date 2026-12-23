@@ -11,7 +11,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **Can't do:** Side-by-side versions. Offer Make a copy after completion.
 - **Can't do:** Follow a reference ad by link alone. Attach a video file within the watch limit of 3 minutes. For a video link, the Producer asks for the attachment. It picks the music mood without hearing the reference music. It follows the shot structure with straight cuts. Transitions, split screens and speed changes are unavailable. The video model receives none of the reference footage. The cut detector can miss a slow cross-fade or split a shot at a flash or very fast movement.
 
-- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the product whose page was read for the ad. A comparison can advise on other products, and a new product needs a new chat.
+- **Can't do:** Compare more than five product links at once. Ask which links to compare. Every ad in a chat uses the chat's product. A second item can be joined to it, from its product page or from the owner's photos of it, when the owner wants the two shown together. A comparison can advise on other products, and a different product on its own needs a new chat.
 
 - **Can't do:** Change the product's size with the named part fix. If its size is wrong, redraw the shot at the right size. When no real photo shows the part, change the shot to keep it out of view.
 
@@ -26,6 +26,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   join. If the Producer takes scenes out and fewer than half the saved video-scene count play,
   the join goes ahead and its answer names the shortfall. Text-only scenes and the end card
   do not count toward that number.
+
+- **A joined page or item** ([ADR 0059](adr/0059-two-products-shown-together-are-one-product-with-two-pieces.md)) is built and tested only for two clothing items worn together by one person. It can't be taken out of a chat again: the owner starts a new chat. Sizes, options and the shop's price come from the first page only. A shot that shows the pieces without a person wearing them is drawn from its one photo. Whether a product is tiny is measured on the first item only.
 
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
 

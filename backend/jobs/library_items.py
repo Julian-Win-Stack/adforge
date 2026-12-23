@@ -14,6 +14,9 @@ of the job:
 - `add_owner_photo(job, original, file, shows)`: one photo the shop owner sent, as `file`
   (the clean picture drawn from it, or the photo itself), labelled by the labelling call.
   None when the call fails, which is said in the chat: the caller goes on without an item.
+- `add_joined_photo(job, file, shows, name=..., product_text=...)`: a photo of a second page
+  joined to the product (jobs.joined_pages), as a real photo of the product with no colour
+  or option.
 - `add_customer_photo(job, file, source_url)`: a buyer's photo from the page, labelled from
   the file and stored with its own source. Its saved verdict forbids it on screen.
 - `label_photo(job, key, source, shows, named=...)`: the labelling call alone, for a photo
@@ -84,6 +87,8 @@ logger = logging.getLogger(__name__)
 
 # What a product photo is kept to show, as the labelling call is told it.
 THE_PRODUCT = "the product the advert is for"
+# A joined page's photo names its piece, as the product is two pieces.
+JOINED_LABEL = "The {name}: {label}"
 CUSTOMER_PHOTO_ORIGIN = "a customer's photo on the shop's page"
 CUSTOMER_PHOTO_RECEIPT = "customer_photo:{file}"
 # The labelling call is given at most this much of the product's own text off its page.
@@ -221,6 +226,54 @@ def add_owner_photo(job: Job, original: str, file: str, shows: str) -> LibraryEn
         return add_to_library(
             job, file, label, source, pixel_note=photo_quality.pixel_note(job, file)
         )
+
+
+def add_joined_photo(
+    job: Job, file: str, shows: str, *, name: str, product_text: str
+) -> LibraryEntry | None:
+    """Put a joined page's photo `file` into `job`'s library as a real photo of the product
+    (its piece `name`), and give back its item: the one already there, as when the owner's photo
+    was first added as the product's own, is taken over. It carries no
+    colour and no option: those lists are the chat's own page's, so by them no step may drop,
+    hide or repaint this photo. None when the labelling call can't label it, which is said."""
+    source = OwnerPhoto(original=file)
+    with one_at_a_time(LIBRARY_LOCK, str(job.product_id)):
+        if (had := in_the_library(job, source, file)) is not None:
+            taken = had.model_copy(update=_of_piece(had.label, name))
+            job.product.library.filter(number=had.number).update(
+                **{field: getattr(taken, field) for field in PictureLabel.model_fields}
+            )
+            return taken
+        label = label_photo(
+            job,
+            file,
+            file,
+            shows,
+            named=f"a photo of the {name}",
+            product_text=product_text,
+            then="Joining its page again tries it again.",
+        )
+        if label is None:
+            return None
+        return add_to_library(
+            job,
+            file,
+            label.model_copy(update=_of_piece(label.label, name)),
+            source,
+            pixel_note=photo_quality.pixel_note(job, file),
+        )
+
+
+def _of_piece(label: str, name: str) -> dict[str, object]:
+    """The label fields of a photo that shows the joined piece `name`."""
+    start = JOINED_LABEL.format(name=name, label="")
+    return {
+        "colour": "none",
+        "option": "",
+        # The listing's size is read from the chat's own page alone.
+        "states_measurement": False,
+        "label": label if label.startswith(start) else f"{start}{label}",
+    }
 
 
 def add_customer_photo(job: Job, file: str, source_url: str) -> LibraryEntry | None:

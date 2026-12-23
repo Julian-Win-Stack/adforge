@@ -120,6 +120,7 @@ from .current_limits import current_limits
 from .dropped_ads import BringBackAd, DropAd
 from .end_card_tool import ChangeEndCard
 from .hard_limits import hard_limits
+from .join_product_page import JoinProductPage
 from .look_check import CheckProductLook, FixProductPart
 from .loop import Agent
 from .loop import Failed as Failed
@@ -289,6 +290,7 @@ PRODUCER = Agent(
     tools=[
         ReadPage,
         OneAgentCompareProductPages,
+        JoinProductPage,
         UsePhotos,
         SeePage,
         CorrectProductCard,

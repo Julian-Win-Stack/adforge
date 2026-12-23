@@ -473,6 +473,8 @@ class SentPicture(PictureRef):
     """A picture sent: Image `image` of the clip's call."""
 
     image: int
+    # The piece of a joined product (jobs.joined_pages) this real photo shows.
+    piece: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class LeftOut(PictureRef):

@@ -25,6 +25,7 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs import (
+    joined_pages,
     library_items,
     notices,
     photo_quality,
@@ -280,6 +281,7 @@ def _candidates(
         photo
         for photo in photos
         if photo.number != named
+        and joined_pages.same_piece(job.product, photo.number, named)
         and (side == "none" or photo.side in (side, "none"))
         and not real_pictures.picture_reference_why(scene, photo)
         and (mark := product_edges.saved_mark(job, photo)) is not None

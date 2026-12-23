@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Literal
 
@@ -18,7 +18,7 @@ from gateway.gateway import call_model, charged_to
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
-from . import job_locks, notices, page
+from . import job_locks, joined_pages, notices, page
 from .models import Job, Product
 from .threads import closing_its_connection
 from .tiny_product import size_line
@@ -51,6 +51,12 @@ available. Label an estimate as such when its scale can be inferred from a visib
 leave the size empty when the information is insufficient. Describe physical behaviour that
 can be supported by the page or the pictured product. Leave any unsupported field empty.
 Only describe the product the page offers."""
+# Added only for a product with a joined page (jobs.joined_pages).
+JOINED_INSTRUCTIONS = """
+
+A second page was joined to this one: the shop owner sells the products of the pages together
+as one product made of these pieces. Cover every piece in each fact. The name names all the
+pieces, joined with "and"; the size and the behaviour say which piece each fact belongs to."""
 
 _reading = ThreadPoolExecutor(max_workers=4, thread_name_prefix="product-card")
 
@@ -201,7 +207,11 @@ class _Source:
         text = product.page_text_full
         if not text and not product.product_card_status:
             text = product.page_text
-        return cls.checked(product, text, product.product_card_screenshot)
+        source = cls.checked(product, text, product.product_card_screenshot)
+        if joined := joined_pages.added_words(product):
+            digest = sha256((text + joined).encode()).hexdigest()
+            return replace(source, text=source.text + joined, digest=digest)
+        return source
 
 
 def _screenshot(product: Product, *, pasted: bool) -> str:
@@ -351,7 +361,8 @@ def _read(job: Job, product: Product, source: _Source) -> ProductCard | None:
         return call_model(
             job=job,
             purpose=PURPOSE,
-            instructions=INSTRUCTIONS,
+            instructions=INSTRUCTIONS
+            + (JOINED_INSTRUCTIONS if joined_pages.pages_of(product) else ""),
             handoff=handoff,
             output=ProductCard,
             images=images,
@@ -383,14 +394,53 @@ def _adopt(job: Job, source: _Source, read: ProductCard | Exception) -> None:
                 kept, notices.PRODUCT_CARD_FAILED, f"{detail} {read}", Message.Level.PROBLEM
             )
             return
-        corrected = kept.product_card_corrected_lines
-        fields = ["product_card_status"]
-        for line, (field, limit) in _LINE_FIELDS.items():
-            if line not in corrected:
-                setattr(kept, field, getattr(read, line)[:limit])
-                fields.append(field)
-        if "real_size" not in corrected:
-            kept.real_size_estimated = bool(read.real_size and read.estimated)
-            fields.append("real_size_estimated")
-        kept.product_card_status = READY
-        kept.save(update_fields=fields)
+        _keep_read(kept, read)
+
+
+def _keep_read(kept: Product, read: ProductCard) -> None:
+    """Save every line of `read` the owner hasn't corrected."""
+    corrected = kept.product_card_corrected_lines
+    fields = ["product_card_status"]
+    for line, (field, limit) in _LINE_FIELDS.items():
+        if line not in corrected:
+            setattr(kept, field, getattr(read, line)[:limit])
+            fields.append(field)
+    if "real_size" not in corrected:
+        kept.real_size_estimated = bool(read.real_size and read.estimated)
+        fields.append("real_size_estimated")
+    kept.product_card_status = READY
+    kept.save(update_fields=fields)
+
+
+def write_for_every_piece(job: Job) -> bool:
+    """Write the card again from the page and the pages joined to it, over a finished card,
+    keeping every line the owner corrected. When the write fails the card stays as it was,
+    its name joined from the pieces' names, with a notice; whether it was written."""
+    with job_locks.one_at_a_time(job_locks.PRODUCT_CARD_LOCK, str(job.product_id)):
+        product = Product.objects.get(pk=job.product_id)
+        read: ProductCard | None
+        why = "The chat was deleted."
+        try:
+            read = _read(job, product, _Source.accepted(product))
+        except Exception as error:
+            # Optional, as the first write is: the joined ad goes on with the card it has.
+            logger.exception("Job %s: the joined Product card couldn't be written", job.pk)
+            read, why = None, str(error)
+        with transaction.atomic():
+            kept = Product.objects.select_for_update().get(pk=product.pk)
+            if read is not None:
+                _keep_read(kept, read)
+                return True
+            if "name" not in kept.product_card_corrected_lines:
+                names = [piece.name for piece in joined_pages.pieces_of(kept)]
+                kept.product_name = " and ".join(names)[:200]
+            if kept.product_card_status == PENDING:
+                kept.product_card_status = FAILED
+            kept.save(update_fields=["product_name", "product_card_status"])
+            notices.post_notice(
+                kept,
+                notices.PRODUCT_CARD_FAILED,
+                f"The Product card couldn't be written again for the joined page. {why}",
+                Message.Level.PROBLEM,
+            )
+            return False

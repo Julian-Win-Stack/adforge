@@ -8,7 +8,8 @@ from typing import Any
 
 from django.conf import settings
 from django.db import connection, transaction
-from pydantic import Field
+from django.db.models import Q
+from pydantic import BaseModel, Field
 
 from adforge import file_store, monitoring
 from adforge.retry import OutsideServiceDown, with_retries
@@ -18,7 +19,7 @@ from jobs import firecrawl, notices, page, page_source, page_text, picker_grids,
 from jobs.models import Product
 
 from .loop import Refused, Tool, ToolResult
-from .models import COMPARE_PRODUCT_PAGES, ToolCall
+from .models import COMPARE_PRODUCT_PAGES, JOIN_PRODUCT_PAGE, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ MOST_LINKS = 5
 MOST_PHOTOS_PER_LINK = 8
 
 
-class _ReadInterrupted(Exception):
+class ReadInterrupted(Exception):
     """This comparison requested the page before the worker stopped and has no reply."""
 
 
@@ -67,7 +68,10 @@ class CompareProductPages(Tool):
             text += " Use the comparison to answer their question."
         else:
             text += (
-                " If all links failed, ask for working links. Otherwise pick a product from "
+                " If all links failed, ask for working links. If the owner wants these shown "
+                "together in one ad, don't ask them to choose: read_page the first link, then "
+                f"{JOIN_PRODUCT_PAGE} for the other with photos from its sheet above, before "
+                "the Ideas card. Otherwise pick a product from "
                 "what you could read using the prices, offers, stock, reviews and photos. "
                 "If the owner asked you to choose, say your pick and why in a short reply and "
                 "call read_page for that link in the same turn. Keep any questions for the "
@@ -93,11 +97,11 @@ def _compare(call: ToolCall, number: int, link: str) -> ToolResult:
         OutsideServiceDown,
         page.PageUnreadable,
         ValueError,
-        _ReadInterrupted,
+        ReadInterrupted,
     ) as error:
         kind = (
             notices.COMPARISON_PAGE_READ_INTERRUPTED
-            if isinstance(error, _ReadInterrupted)
+            if isinstance(error, ReadInterrupted)
             else notices.COMPARISON_PAGE_UNREADABLE
         )
         _report(call, kind, f"Page {number} {link}: {error}")
@@ -106,7 +110,23 @@ def _compare(call: ToolCall, number: int, link: str) -> ToolResult:
         connection.close()
 
 
+class PageRead(BaseModel):
+    """What a page read for a comparison or a join says, saved beside its raw answer."""
+
+    name: str
+    text: str
+    stock: list[str] = Field(default_factory=list)
+    rating: str = ""
+    reviews: list[str] = Field(default_factory=list)
+    photo_urls: list[str] = Field(default_factory=list)
+
+
 def _read(call: ToolCall, number: int, link: str) -> ToolResult:
+    return told(call, number, link, read_words(call, number, link))
+
+
+def read_words(call: ToolCall, number: int, link: str) -> PageRead:
+    """Fetch and filter the page, keeping what it says for a later join of the same link."""
     page.product_link(link)
     with_retries(lambda: page.check_where_it_points(link))
     download = firecrawl.as_download(_page_answer(call, number, link), link)
@@ -122,20 +142,34 @@ def _read(call: ToolCall, number: int, link: str) -> ToolResult:
     if filtered.review_limit_notice:
         logger.info("Comparison %s, page %s: %s", call.pk, number, filtered.review_limit_notice)
 
-    sheets = _photo_sheets(call, number, link, parsed.photo_urls)
+    facts = filtered.selling_facts
+    read = PageRead(
+        name=parsed.name,
+        text=filtered.text,
+        stock=facts.get("stock") or [],
+        rating=facts.get("rating") or "",
+        reviews=filtered.reviews,
+        photo_urls=parsed.photo_urls[:MOST_PHOTOS_PER_LINK],
+    )
+    file_store.keep_as(f"{_page_path(call, number)}-read.json", read.model_dump_json().encode())
+    return read
+
+
+def told(call: ToolCall, number: int, link: str, read: PageRead) -> ToolResult:
+    """The page as the Producer reads it: its words, facts and numbered photo sheets."""
+    sheets = _photo_sheets(call, number, link, read.photo_urls)
     text = [
         f"Page {number}: {link}",
-        f"Product: {parsed.name or '(name unavailable)'}",
+        f"Product: {read.name or '(name unavailable)'}",
         "Page text:",
-        page.for_model(filtered.text) or "(no text)",
+        page.for_model(read.text) or "(no text)",
     ]
-    facts = filtered.selling_facts
-    if stock := facts.get("stock"):
-        text += ["Stock:", *stock]
-    if rating := facts.get("rating"):
-        text += [f"Rating: {rating}"]
-    if filtered.reviews:
-        text += ["Reviews and shopper Q&A:", *filtered.reviews]
+    if read.stock:
+        text += ["Stock:", *read.stock]
+    if read.rating:
+        text += [f"Rating: {read.rating}"]
+    if read.reviews:
+        text += ["Reviews and shopper Q&A:", *read.reviews]
     text += [f"Photo sheets: {len(sheets)}." if sheets else "No declared photos could be shown."]
     return ToolResult("\n".join(text), sheets)
 
@@ -154,7 +188,7 @@ def _page_answer(call: ToolCall, number: int, link: str) -> dict[str, Any]:
                 raise page.PageUnreadable(failure["reason"])
             raise firecrawl.FirecrawlFailed(failure["reason"])
         if file_store.exists(f"{prefix}-requested"):
-            raise _ReadInterrupted(
+            raise ReadInterrupted(
                 "The page request was interrupted before its answer was saved. "
                 "A new comparison can try this link again."
             )
@@ -198,6 +232,23 @@ def kept_page(session: Session, link: str) -> str | None:
             key = f"{_page_path(compared, number)}.json"
             if chosen == link and _saved_json(key) is not None:
                 return key
+    return None
+
+
+def kept_read(session: Session, link: str, *, before: ToolCall) -> PageRead | None:
+    """What this exact link's page said when a finished call before `before` last showed it in
+    this chat, to compare it or to join it."""
+    calls = session.tool_calls.filter(
+        Q(tool=COMPARE_PRODUCT_PAGES, arguments__links__contains=[link])
+        | Q(tool=JOIN_PRODUCT_PAGE, arguments__link=link),
+        answer="made",
+        pk__lt=before.pk,
+    ).order_by("-pk")
+    for call in calls:
+        links = call.arguments.get("links") or [link]
+        for number, each in enumerate(links, 1):
+            if each == link and (saved := _saved_json(f"{_page_path(call, number)}-read.json")):
+                return PageRead.model_validate(saved)
     return None
 
 

@@ -653,9 +653,11 @@ def test_once_a_page_has_been_read_a_link_to_another_page_is_refused(
 
     assert results_of("read_page")[1] == (
         f"Refused: this ad is for the product at {page_read}, whose page has already been "
-        f"read, and {other} is another product's page. One ad is for one product: tell the "
-        'shop owner "start a new ad for that" in plain words, with the chat\'s "New session" '
-        "button, and go on with this ad. Nothing was done."
+        f"read, and {other} is another product's page, and this chat's page can't be "
+        "replaced. If the shop owner wants that product shown together with this one in the same "
+        "ad, join it with join_product_page. If they want an ad for it alone, tell them to start "
+        'a new ad for that with the chat\'s "New session" button, and go on with this ad. '
+        "Nothing was done."
     )
     assert Job.objects.get().product.product_url == page_read
     assert paid_for(including_card=False) == [

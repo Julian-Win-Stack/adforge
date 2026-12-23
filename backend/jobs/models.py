@@ -44,6 +44,14 @@ class Product(models.Model):
         blank=True,
         help_text="Buyers' reviews and shoppers' questions and answers from the product page.",
     )
+    joined_pages = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="Second product pages joined to this product, shown with it as one product: "
+        "each page's link, name, words and the library numbers of its kept photos "
+        "(jobs.joined_pages).",
+    )
     selling_facts = models.JSONField(
         default=dict,
         blank=True,

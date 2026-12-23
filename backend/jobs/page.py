@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import SplitResult, urljoin, urlparse
+from urllib.parse import SplitResult, parse_qsl, urlencode, urljoin, urlparse, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -60,6 +60,27 @@ _TRACKING = frozenset({"fbclid", "gclid", "msclkid", "srsltid", "ref", "_pos", "
 
 def is_tracking(parameter: str) -> bool:
     return parameter.lower() in _TRACKING or parameter.lower().startswith(_TRACKING_PREFIXES)
+
+
+def same_product(link: str, other: str) -> bool:
+    """Whether two links are to the same product's page: the same address, whatever its
+    scheme, a leading "www.", a trailing slash, a place on the page (#...) or the
+    parameters that only track where a visitor came from. Any other difference, a parameter
+    that picks the product among them, is another product."""
+    return _product_address(link) == _product_address(other)
+
+
+def _product_address(link: str) -> tuple[str, str, str]:
+    parts = urlsplit(link.strip())
+    host = site_of(parts)
+    if parts.port is not None:
+        host = f"{host}:{parts.port}"
+    query = sorted(
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not is_tracking(key)
+    )
+    return host, parts.path.rstrip("/") or "/", urlencode(query)
 
 
 # Some shops turn away requests that don't look like they come from a browser.

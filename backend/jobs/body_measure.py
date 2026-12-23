@@ -25,7 +25,7 @@ from gateway.gateway import call_model
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
-from . import notices, product_card
+from . import joined_pages, notices, product_card
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
 from .library import CustomerPhoto, LibraryEntry
 from .models import Job, Product
@@ -235,7 +235,11 @@ def scale_of(measured: Measured, width: int, height: int) -> BodyScale | str:
 
 def measure(job: Job, picture_key: str, *, resume_size: bool = False) -> Measured:
     """One vision call on the picture at `picture_key`, paid once for the same picture."""
-    handoff = _Handoff(product_name=product_card.card_of(job).name)
+    pieces = joined_pages.pieces_of(job.product)
+    # The saved size is the chat's own page's product's, so of a joined product that one piece
+    # is measured.
+    name = pieces[0].name if pieces else product_card.card_of(job).name
+    handoff = _Handoff(product_name=name)
     image = Image("The picture", picture_key)
     if resume_size:
         # A deferred product-size read must not re-send an interrupted or failed attempt.

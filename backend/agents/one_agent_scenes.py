@@ -23,6 +23,7 @@ from jobs import (
     as_the_product,
     cut_and_send,
     draw_around,
+    joined_pages,
     library_items,
     notices,
     owner_parts,
@@ -1007,6 +1008,18 @@ class DrawScenePicture(AdTool):
                     whole_shop_model=picked.whole_shop_model if picked else False,
                 ),
             )
+        over = len(picks) + len(carried) + int(replacement is not None) - room
+        if check_limit and over > 0 and (pieces := joined_pages.pieces_of(scene.job.product)):
+            # Every piece keeps one real photo before any piece sends a second.
+            added = [pick for pick in reversed(picks) if pick.as_product]
+            left = joined_pages.to_drop(
+                pieces,
+                {item.number for item in as_the_product.real_photos(scene.job)},
+                [pick.item for pick in picks if not pick.as_product],
+                [pick.item for pick in added],
+                over,
+            )
+            picks = [pick for pick in picks if pick not in [added[at] for at in left]]
         if check_limit and len(picks) + len(carried) + int(replacement is not None) > room:
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "

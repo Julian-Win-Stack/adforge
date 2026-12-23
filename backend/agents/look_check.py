@@ -30,6 +30,7 @@ from jobs import (
     as_the_product,
     cut_and_send,
     draw_around,
+    joined_pages,
     library_items,
     notices,
     part_photos,
@@ -51,6 +52,7 @@ from .scene_agent import (
     lifecycle,
     new_place_photo,
     part_fix,
+    pieces,
     product_flags,
     product_redraw,
     small_in_frame,
@@ -119,6 +121,8 @@ PHOTO_BOX = (
 )
 PART_BLANK = "Give part: the name of the product part that looks wrong."
 WHAT_BLANK = "Give what: what must be true of that part."
+# Of a joined product (jobs.joined_pages), whose picture's check failed no item.
+WHICH_PIECE = "This product is {pieces}. Give the full name of the one that looks wrong in {box}."
 PART_TINY = f'This product is tiny. Choose "{PRODUCT_ONLY}" to fix its look.'
 PART_REAL = (
     "This starting picture does not show a drawn product. Choose a real picture that shows "
@@ -257,7 +261,7 @@ def hand_over(scene: Scene, shown: Enlarged) -> tuple[str, list[Image]]:
     pictures: list[Image] = []
     shot = one_photo(shown.picture) if shown.picture is not None else None
     if shot is not None:
-        references = [(shot.source.library_number, shot.source.file)]
+        references = [(photo.library_number, photo.file) for photo in shot.checked_with]
     else:
         chosen = as_the_product.chosen(
             job, job.product_photos, colour=cut_and_send.planned_colour(scene)
@@ -304,16 +308,38 @@ def enlarged(scene: Scene) -> Enlarged:
     picture = product_look.current_starting_picture(scene.pk)
     if not guides or picture is None:
         return Enlarged(picture, [])
+    every = joined_pages.pieces_of(job.product)
+    zooms: list[Image] = []
     try:
-        box = product_redraw.find(
-            job, picture.file, [guide.file for guide in guides], product_redraw.DRAWN
-        )
-        if box is None:
-            return Enlarged(picture, [])
-        zoomed = file_store.save(
-            f"look-check/{job.pk}/scene-{scene.number}-{picture.pk}-zoom.png",
-            product_guides.enlarge(product_guides.open_picture(picture.file), box),
-        )
+        for at, piece in enumerate(every or [None]):
+            own = [
+                guide
+                for guide in guides
+                if piece is None or joined_pages.piece_with(every, guide.photo) == piece
+            ]
+            if not own:
+                continue
+            box = product_redraw.find(
+                job,
+                picture.file,
+                [guide.file for guide in own],
+                product_redraw.DRAWN,
+                piece=piece.name if piece is not None else "",
+            )
+            if box is None:
+                continue
+            zoomed = file_store.save(
+                f"look-check/{job.pk}/scene-{scene.number}-{picture.pk}-zoom"
+                f"{f'-{at}' if at else ''}.png",
+                product_guides.enlarge(product_guides.open_picture(picture.file), box),
+            )
+            zooms.append(
+                Image(
+                    label=f"Scene {scene.number}, starting picture, enlarged on the "
+                    f"{piece.name if piece is not None else 'product'}",
+                    key=zoomed,
+                )
+            )
     except Exception as error:
         logger.warning("Job %s: the starting picture wasn't enlarged: %s", job.pk, error)
         notices.post_notice(
@@ -325,6 +351,8 @@ def enlarged(scene: Scene) -> Enlarged:
             scene=scene.number,
         )
         return Enlarged(picture, [])
+    if not zooms:
+        return Enlarged(picture, [])
     return Enlarged(
         picture,
         [
@@ -335,10 +363,7 @@ def enlarged(scene: Scene) -> Enlarged:
                 )
                 for guide in guides
             ),
-            Image(
-                label=f"Scene {scene.number}, starting picture, enlarged on the product",
-                key=zoomed,
-            ),
+            *zooms,
         ],
     )
 
@@ -410,6 +435,10 @@ class CheckProductLook(AdTool):
                     product_flags.refuse_another_drawing(
                         call, scene, product_flags.drawing_limit(scene)
                     )
+                if joined_pages.pieces_of(scene.job.product) and not pieces.meant(
+                    scene, self._words(changes), starting_to_fix.ruling if starting_to_fix else None
+                ):
+                    raise Refused(_which_piece(scene.job, "picture_change"))
             part_target = (
                 PartTarget(
                     product_look.current_starting_picture(scene.pk),
@@ -504,6 +533,11 @@ class CheckProductLook(AdTool):
             call.save(update_fields=["result", "answer", "pictures"])
         return ToolResult(call.result, shown)
 
+    def _words(self, changes: dict[str, str]) -> str:
+        """What must change in the product, for its redraw; blank when nothing was said."""
+        looks = "; ".join(f"{name}: {text}" for name, text in changes.items())
+        return " ".join(filter(None, [self.picture_change.strip(), looks]))
+
     def _fix_product(
         self, scene: Scene, old: ProducedItem | None, changes: dict[str, str]
     ) -> Fixed | str:
@@ -515,21 +549,12 @@ class CheckProductLook(AdTool):
         if drawn_from(old) is None:
             return NOT_DRAWN.format(scene=scene.number)
         colour = cut_and_send.planned_colour(scene)
-        words = (
-            " ".join(
-                filter(
-                    None,
-                    [
-                        self.picture_change.strip(),
-                        "; ".join(f"{name}: {text}" for name, text in changes.items()),
-                    ],
-                )
-            )
-            or EXACT
-        )
+        words = self._words(changes)
+        of = pieces.meant(scene, words, old.ruling)
+        words = words or EXACT
         start_step = old.step
         shot = one_photo(old)
-        photos = [shot.source] if shot else evidence_photos(old)
+        photos = shot.checked_with if shot else evidence_photos(old)
 
         def checked_start(key: str) -> dict[str, Any]:
             return check(
@@ -541,16 +566,18 @@ class CheckProductLook(AdTool):
                 starting=scene,
                 making="starting picture",
                 drawn=shot is not None,
+                redrawn_from=old.file,
             )
 
-        start = product_redraw.redraw_product(
-            job,
+        start = pieces.redraw_asked(
+            scene,
             old.file,
             dict(old.ruling or {}),
+            photos,
+            of=of,
             recheck=checked_start,
             colour=colour or "",
             words=words,
-            scene=scene.number,
             source=shot.source if shot else None,
         )
         if start.record is None or "skipped" in start.record:
@@ -566,7 +593,7 @@ class CheckProductLook(AdTool):
             end_step = end.step
             end_source = end.made_from or old
             end_shot = one_photo(end_source)
-            end_photos = [end_shot.source] if end_shot else evidence_photos(end_source)
+            end_photos = end_shot.checked_with if end_shot else evidence_photos(end_source)
             passed = (
                 start.file
                 if end_shot is None and (start.ruling or {}).get("status") == "passed"
@@ -583,16 +610,18 @@ class CheckProductLook(AdTool):
                     for_owner=False,
                     passed_start=passed,
                     drawn=end_shot is not None,
+                    redrawn_from=end.file,
                 )
 
-            end_fixed = product_redraw.redraw_product(
-                job,
+            end_fixed = pieces.redraw_asked(
+                scene,
                 end.file,
                 dict(end.ruling or {}),
+                end_photos,
+                of=of,
                 recheck=checked_end,
                 colour=colour or "",
                 words=words,
-                scene=scene.number,
                 source=end_shot.source if end_shot else None,
             )
         return Fixed(old, start, end, end_fixed)
@@ -801,20 +830,18 @@ def _repair_reference(
     named: NamedRepairPhoto | None,
     *,
     retry_call: int,
+    piece: joined_pages.Piece | None = None,
 ) -> tuple[SelectedPhoto | None, str]:
-    attached = (
-        owner is not None
-        and owner.session_id == job.session_id
-        and owner.role == Message.Role.USER
-        and owner.attachments.filter(kind=Attachment.Kind.PICTURE).exists()
-    )
+    """The photo the part is redrawn from, and whose choice it was. Of a joined product the
+    part is on `piece`; None there offers the photos of every piece."""
+    attached = _attached(job, owner)
     saved_item = None
     saved_source = None
     if not attached:
         if named is not None:
             return named.photo, NAMED_SOURCE
-        if saved := one_photo(old):
-            saved_source = saved.source
+        saved_source = _shot_source(job, old, piece)
+        if saved_source is not None:
             number = saved_source.library_number
             if number is None or not part_photos.has_customer_fallback(job, number):
                 return saved_source, SHOT_SOURCE
@@ -826,7 +853,7 @@ def _repair_reference(
             saved_item = entry(row).model_copy(update={"file": saved_source.file})
 
     item = part_photos.pick_or_raise(
-        job, old.file, part, owner, retry_call=retry_call, saved=saved_item
+        job, old.file, part, owner, retry_call=retry_call, saved=saved_item, piece=piece
     )
     source = OWNER_SOURCE if attached else PICKED_SOURCE
     if item is None:
@@ -847,6 +874,38 @@ def _repair_reference(
         ),
         CUSTOMER_SOURCE if customer else source,
     )
+
+
+def _attached(job: Job, owner: Message | None) -> bool:
+    return (
+        owner is not None
+        and owner.session_id == job.session_id
+        and owner.role == Message.Role.USER
+        and owner.attachments.filter(kind=Attachment.Kind.PICTURE).exists()
+    )
+
+
+def _shot_source(
+    job: Job, old: ProducedItem, piece: joined_pages.Piece | None
+) -> SelectedPhoto | None:
+    """The one photo the shot was drawn from; of a joined product, its photo of `piece`."""
+    shot = one_photo(old)
+    every = joined_pages.pieces_of(job.product)
+    if shot is None or not every:
+        return shot.source if shot is not None else None
+    return next(
+        (
+            photo
+            for photo in shot.checked_with
+            if joined_pages.piece_with(every, photo.library_number) == piece
+        ),
+        None,
+    )
+
+
+def _which_piece(job: Job, box: str) -> str:
+    names = joined_pages.names_of(joined_pages.pieces_of(job.product))
+    return WHICH_PIECE.format(pieces=names, box=box)
 
 
 class PartTargetChanged(Refused):
@@ -915,11 +974,25 @@ def _repair_locked(
     edits = call.model_calls.filter(handoff__details__owner_part_repair__isnull=False)
     if edits.exclude(handoff__details__owner_part_repair__target__contains=repair_target).exists():
         raise PartTargetChanged(PART_STALE)
+    every = joined_pages.pieces_of(scene.job.product)
+    piece: joined_pages.Piece | None = None
+    if every and named is None:
+        # Named in the words, else the one the check failed; two or none leaves it to the photo.
+        meant = pieces.meant(scene, f"{part} {what}", old.ruling)
+        piece = meant[0] if len(meant) == 1 else None
+        if piece is None and _attached(scene.job, owner_message):
+            return _part_wait(call, scene, lines, target, _which_piece(scene.job, "part"))
     try:
         preflight(require_eligible=True)
         with nullcontext() if owner_message is not None else charged_to(None):
             photo, source = _repair_reference(
-                scene.job, old, part.strip(), owner_message, named, retry_call=call.pk
+                scene.job,
+                old,
+                part.strip(),
+                owner_message,
+                named,
+                retry_call=call.pk,
+                piece=piece,
             )
     except part_photos.PickUnavailable:
         return _part_wait(call, scene, lines, target, PART_PICK_UNAVAILABLE)
@@ -937,6 +1010,11 @@ def _repair_locked(
                         call, scene, lines, target, why, notices.PART_FIX_PHOTO_UNAVAILABLE
                     )
                 photo = prepared
+        if every and piece is None:
+            piece = joined_pages.piece_with(every, photo.library_number)
+        if piece is not None and source == OWNER_SOURCE:
+            # The owner's photo is on no page, so its number names no item.
+            photo = photo.model_copy(update={"piece": piece.name})
         repair_target["photo"] = photo.file
         if edits.exclude(handoff__details__owner_part_repair__target=repair_target).exists():
             raise PartTargetChanged(PART_STALE)
@@ -950,20 +1028,30 @@ def _repair_locked(
                 photo_number=photo.library_number,
                 scene=scene.number,
                 edit=RepairEdits(call, repair_target),
+                alone=joined_pages.alone(every, piece) if piece is not None else None,
             )
         if not fixed.key:
             # The repair engine already recorded why the attempt failed.
             return _part_wait(call, scene, lines, target, PART_INCOMPLETE)
         preflight(require_eligible=True)
+        shot = one_photo(old)
+        # A joined product's other pieces are still checked, each from its own photo.
+        evidence = shot.checked_with if shot is not None else evidence_photos(old)
+        beside = [
+            other.photos[0].model_copy(update={"piece": other.name})
+            for other in pieces.every(scene, evidence if every else [])
+            if other.piece != piece
+        ]
         ruling = check(
             scene.job,
             fixed.key,
-            [photo],
+            [photo, *beside],
             scene_step=old.step,
             starting=scene,
             colour=cut_and_send.planned_colour(scene),
             making="starting picture",
-            drawn=source == NAMED_SOURCE or one_photo(old) is not None,
+            drawn=source == NAMED_SOURCE or shot is not None,
+            redrawn_from=old.file,
         )
     with transaction.atomic():
         scene = current_scene()
@@ -999,7 +1087,7 @@ def _repair_locked(
             made_from=old.made_from,
             extra_sent={
                 "part_fix": repair_record,
-                "photos": [photo_record],
+                "photos": [photo_record, *(e.model_dump(exclude_none=True) for e in beside)],
                 "product_flag_started_at": target.started_at,
             },
         )

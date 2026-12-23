@@ -6,9 +6,9 @@ model mixes every picture marked as the product, so a redrawn copy drags it away
 the real one."""
 
 from collections.abc import Iterable, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from . import library_items, notices, side_photos
+from . import joined_pages, library_items, notices, side_photos
 from .library import (
     CustomerPhoto,
     GraphicCut,
@@ -23,6 +23,11 @@ from .models import Job
 # When none of the planned product photos is real, this many of the ad's real photos go.
 MOST_UNPLANNED = 3
 LINE = "The ad's product, a real photo of it. Match its design, colours and lettering."
+# The same for a joined product: every photo says which piece it shows, none the lesser one.
+PIECE_LINE = (
+    "The ad's product is {names} together. This is a real photo of the {name}. Match its design, "
+    "colours and lettering."
+)
 # How the code-change lines `chosen` gives start: photos that all show a face, and photos
 # none of which shows the scene's colour.
 ALL_FACES = "Every real photo of the product shows a face"
@@ -39,9 +44,17 @@ class Chosen:
     photos: list[LibraryEntry]
     changes: list[str]
     draw_in: str = ""
+    # The pieces of a joined product (jobs.joined_pages); empty for any other.
+    pieces: list[joined_pages.Piece] = field(default_factory=list)
 
     def line(self, item: LibraryEntry) -> str:
         """What the picture model is told about the real photo `item`."""
+        if self.pieces:
+            piece = joined_pages.piece_with(self.pieces, item.number)
+            told = PIECE_LINE.format(names=joined_pages.names_of(self.pieces), name=piece.name)
+            if self.draw_in and piece == self.pieces[0]:
+                told += f" Draw the {piece.name} in {self.draw_in}."
+            return told
         if not self.draw_in:
             return LINE
         return (
@@ -63,8 +76,61 @@ def chosen(
     before). Only the faceless ones when any is faceless; of those, only the ones in `colour`
     (the scene's planned colour) or in no one colour when any is. None is ever repainted: when
     none shows `colour`, they go as they are, marked to draw the product in `colour`. Each
-    goes in the form `sent_as` gives."""
+    goes in the form `sent_as` gives. Of a joined product each piece's photos are chosen this
+    way on their own, and a piece the plan names no photo of goes with its best one."""
     real = [item for item in real_photos(job) if item.number not in leave_out]
+    planned = list(planned)
+    pieces = joined_pages.pieces_of(job.product)
+    if not pieces:
+        return _chosen(job, real, planned, leave_out, colour)
+    parts = []
+    for own in joined_pages.by_piece(pieces, real):
+        named = [item.number for item in own if item.number in planned]
+        if not named and own:
+            named = [_best(job, own, planned).number]
+        parts.append(_chosen(job, own, named, leave_out, colour))
+    return Chosen(
+        [item for part in parts for item in part.photos],
+        [line for part in parts for line in part.changes],
+        parts[0].draw_in,
+        pieces,
+    )
+
+
+@dataclass(frozen=True)
+class PiecePhoto:
+    piece: joined_pages.Piece
+    item: LibraryEntry
+
+    @property
+    def name(self) -> str:
+        return self.piece.name
+
+
+def piece_photos(
+    job: Job, planned: Iterable[int], *, leave_out: Set[int] = frozenset()
+) -> list[PiecePhoto]:
+    """One real photo of each piece of a joined product, the chat's own page's first: one the
+    plan names when it names one, a faceless one first. Empty when no page was joined."""
+    pieces = joined_pages.pieces_of(job.product)
+    if not pieces:
+        return []
+    wanted = list(planned)
+    real = [item for item in real_photos(job) if item.number not in leave_out]
+    return [
+        PiecePhoto(piece, _best(job, own, wanted))
+        for piece, own in zip(pieces, joined_pages.by_piece(pieces, real), strict=True)
+        if own
+    ]
+
+
+def _best(job: Job, photos: list[LibraryEntry], planned: list[int]) -> LibraryEntry:
+    return min(photos, key=lambda item: (item.number not in planned, has_face(job, item)))
+
+
+def _chosen(
+    job: Job, real: list[LibraryEntry], planned: list[int], leave_out: Set[int], colour: str
+) -> Chosen:
     by_number = {item.number: item for item in real}
     wanted = [number for number in dict.fromkeys(planned) if number not in leave_out]
     photos = [by_number[number] for number in wanted if number in by_number]

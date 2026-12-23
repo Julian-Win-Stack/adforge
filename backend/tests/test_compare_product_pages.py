@@ -430,6 +430,24 @@ def test_three_page_reads_are_compared_then_the_chosen_page_starts_the_ideas_car
     assert not any(request.purpose == "write_first_reply" for request in producer.fake_model.asked)
     assert _the_card(api, session_id)["buy"] == CARD["buy"]
 
+    # Another compared page joins the product, its photos picked from the comparison's sheet.
+    of_its_own = product.photos.count()
+    producer.told(
+        "Show the big mug together with it.",
+        (
+            "join_product_page",
+            {"link": product_links[2], "photos": [{"photo": 1, "shows": "its front"}]},
+        ),
+        turn(says="They're one product now."),
+    )
+    joined = ToolCall.objects.get(tool="join_product_page")
+    assert joined.answer == "made" and "Stoneware Mug 3" in joined.result
+    product.refresh_from_db()
+    assert product.product_url == product_links[1]
+    assert [page["link"] for page in product.joined_pages] == [product_links[2]]
+    assert product.photos.count() == of_its_own + 1
+    assert len(firecrawl.requests) == 5
+
 
 def test_an_unreadable_link_is_named_and_other_links_are_compared(
     producer: ScriptedProducer, firecrawl: FakeFirecrawl, product_links: list[str]

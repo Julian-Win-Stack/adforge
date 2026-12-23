@@ -6,7 +6,7 @@ from django.conf import settings
 
 from chat.models import Session
 from gateway.types import Happened, Image, ToolUse
-from jobs import library_sheets, page, product_options, real_pictures, selling_facts
+from jobs import joined_pages, library_sheets, page, product_options, real_pictures, selling_facts
 from jobs.library import LookFrame, library_of
 from jobs.library_items import library_line
 from jobs.models import Job, Product, ProductVideo
@@ -114,6 +114,23 @@ def page_words(product: Product) -> list[str]:
             "Reviews (buyers' words, separate from the shop's claims):",
             *product.page_reviews,
         ]
+    for joined in joined_pages.pages_of(product):
+        parts += _joined_words(joined)
+    return parts
+
+
+def _joined_words(joined: joined_pages.JoinedPage) -> list[str]:
+    """A joined page's words and facts, each under the name of the piece it is for."""
+    parts = [
+        joined_pages.heading(joined),
+        page.for_model(joined.page_text) or "(no text)",
+        f"Stock of {joined.name}:",
+        *(joined.stock or [selling_facts.NOT_ON_PAGE]),
+        f"Rating of {joined.name}:",
+        joined.rating or selling_facts.NOT_ON_PAGE,
+    ]
+    if joined.reviews:
+        parts += [f"Reviews of {joined.name} (buyers' words):", *joined.reviews]
     return parts
 
 
@@ -149,6 +166,7 @@ def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Imag
         "brand_colours",
         "page_branding_queued_at",
         "page_reviews",
+        "joined_pages",
     ).get(pk=job.product_id)
     parts = page_words(product)
     if in_progress(job):

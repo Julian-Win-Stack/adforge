@@ -19,6 +19,7 @@ from adforge import file_store
 from chat.models import Message
 from jobs import (
     cut_and_send,
+    joined_pages,
     library_items,
     notices,
     product_options,
@@ -269,6 +270,7 @@ def check_lines(
     agent's line, with a developer notice naming the scene and what was being made."""
     library, recoloured = _library(job)
     _post_gone(job, photos, library, scene=scene, making=making, told="the picture check")
+    pieces = joined_pages.pieces_of(job.product)
     lines: list[str] = []
     for photo in photos:
         item = library.get(photo.library_number) if photo.library_number is not None else None
@@ -285,8 +287,14 @@ def check_lines(
                 f"{photo.line} (The page photo shows: {_label(item)}, side: {_side(item)}"
                 + (f"; sent recoloured to {sent.colour}" if sent is not None else "")
                 + ".)"
+                + (_piece_line(pieces, item.number) if pieces else "")
             )
     return lines
+
+
+def _piece_line(pieces: list[joined_pages.Piece], number: int) -> str:
+    """Which piece of a joined product a photo shows; the picture may show the others too."""
+    return f" This photo is of the {joined_pages.piece_with(pieces, number).name}."
 
 
 def judge_labels(
@@ -298,6 +306,7 @@ def judge_labels(
     words, with a developer notice naming the scene."""
     library, recoloured = _library(job)
     _post_gone(job, photos, library, scene=scene, making="clip", told="the clip judge")
+    pieces = joined_pages.pieces_of(job.product)
     labels: list[str] = []
     for photo in photos:
         asked = _AGENTS_NUMBER.sub("", photo.line, count=1)
@@ -311,7 +320,9 @@ def judge_labels(
             labels.append(
                 f"The page photo shows: {_label(item)} (side: {_side(item)})"
                 + (f"; sent recoloured to {sent.colour}" if sent is not None else "")
-                + f". What the agent asked for: {asked}"
+                + "."
+                + (_piece_line(pieces, item.number) if pieces else "")
+                + f" What the agent asked for: {asked}"
             )
     return labels
 
