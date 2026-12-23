@@ -13,12 +13,13 @@ from pytest_django import Settings
 
 from accounts import emails
 from accounts.auth import MACHINE_USERNAME
-from activity import tasks
+from activity import tasks, timeline
 from activity.models import Mailed, Visit
 from chat.ads_wait import ads_wait
-from chat.models import Session
+from chat.models import Attachment, Message, Session, SharedVideo
 from jobs import notices
 from jobs.models import Job, ProducedItem, Product
+from outreach.models import ShopLink
 
 pytestmark = pytest.mark.django_db
 
@@ -77,10 +78,48 @@ def picked(session: Session, minutes: float, *, count: int = 1) -> list[Job]:
     ]
 
 
-def finished(job: Job, minutes: float) -> None:
+def finished(job: Job, minutes: float, *, shown: float | None = None) -> None:
+    """A finished video of `job` at `minutes`, which the chat shows then or at `shown`."""
+    made(job, minutes)
+    show(job, minutes if shown is None else shown)
+
+
+def show(job: Job, minutes: float) -> None:
+    """The agent shows the ad's newest finished video in the chat."""
+    video = job.produced.order_by("-version").first()
+    assert video is not None
+    assert job.session is not None
+    newest = job.session.messages.order_by("-seq").first()
+    message = Message.objects.create(
+        session=job.session, seq=newest.seq + 1 if newest else 1, role=Message.Role.AGENT
+    )
+    Message.objects.filter(pk=message.pk).update(created_at=at(minutes))
+    Attachment.objects.create(
+        message=message,
+        position=1,
+        kind=Attachment.Kind.VIDEO,
+        file=video.file,
+        ad=job.number,
+    )
+
+
+def watch(job: Job) -> str:
+    """The one watch link of the ad's newest shown video."""
+    link = SharedVideo.objects.filter(
+        attachment__message__session=job.session, attachment__ad=job.number
+    ).latest("pk")
+    return f"https://app.example.com/watch/{link.token}"
+
+
+def made(job: Job, minutes: float) -> None:
     version = ProducedItem.objects.filter(job=job, kind=ProducedItem.Kind.FINISHED_AD).count() + 1
-    made = ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.FINISHED_AD, version=version)
-    ProducedItem.objects.filter(pk=made.pk).update(created_at=at(minutes))
+    video = ProducedItem.objects.create(
+        job=job,
+        kind=ProducedItem.Kind.FINISHED_AD,
+        version=version,
+        file=f"{job.pk}/ad-{version}.mp4",
+    )
+    ProducedItem.objects.filter(pk=video.pk).update(created_at=at(minutes))
 
 
 def on_the_app(user: User, since: float, seen: float) -> Visit:
@@ -106,16 +145,17 @@ def test_one_ad_sends_one_email_with_its_words_and_link() -> None:
     assert sent.to == ["shop@example.com"]
     assert sent.subject == "Your video ad is ready"
     link = f"https://app.example.com/chats/{session.pk}"
+    video = watch(ad)
     assert sent.body == (
         "Your video ad for Mug is ready.\n\n"
-        f"Watch your ad: {link}\n\n"
-        "Want something changed? Tell the agent in the chat.\n"
+        f"Watch your ad: {video}\n\n"
+        f"Want something changed? Tell the agent in the chat: {link}\n"
     )
     [(html, kind)] = sent.alternatives  # type: ignore[attr-defined]
     assert kind == "text/html"
-    assert f'href="{link}"' in html
+    assert f'<a href="{video}"' in html
     assert ">Watch your ad</a>" in html
-    assert "Want something changed? Tell the agent in the chat." in html
+    assert f'Want something changed? <a href="{link}">Tell the agent in the chat</a>.' in html
     assert run(13) == []
 
 
@@ -131,8 +171,87 @@ def test_three_ads_send_once_only_when_the_last_is_finished() -> None:
     [sent] = run(23.5)
 
     assert sent.subject == "Your 3 video ads are ready"
-    assert sent.body.startswith("Your 3 video ads for Mug are ready.\n\nWatch your ads: ")
+    assert sent.body.startswith(
+        "Your 3 video ads for Mug are ready.\n\n"
+        f"Watch ad 1: {watch(first)}\nWatch ad 2: {watch(second)}\nWatch ad 3: {watch(third)}\n\n"
+    )
     assert run(24) == []
+
+
+def test_the_email_waits_until_the_chat_shows_the_video() -> None:
+    shipped()
+    [ad] = picked(chat(owner()), 0)
+    made(ad, 10)
+    assert run(11) == []
+    made(ad, 85)  # The agent made it again before showing any.
+    assert run(86) == []
+
+    show(ad, 87)
+    [sent] = run(87.5)
+    assert watch(ad) in sent.body
+
+
+def test_an_owner_who_left_before_the_chat_showed_the_video_is_emailed() -> None:
+    shipped()
+    user = owner()
+    [ad] = picked(chat(user), 0)
+    visit = on_the_app(user, 9, 10.5)
+    made(ad, 10)
+    assert run(11) == []
+
+    Visit.objects.filter(pk=visit.pk).update(ended_at=at(11.5), last_seen_at=at(11.5))
+    show(ad, 12)
+    assert len(run(12.5)) == 1
+
+
+def test_the_app_making_the_link_is_not_the_shop_sharing_its_ad() -> None:
+    shipped()
+    user = owner()
+    session = chat(user)
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+    run(11)
+
+    assert SharedVideo.objects.get().made_by is None
+    (person,) = timeline.people([user])
+    assert {step.key: step.at for step in person.steps}["took_it"] is None
+
+
+def test_a_link_the_video_already_has_is_used() -> None:
+    shipped()
+    user = owner()
+    [ad] = picked(chat(user), 0)
+    finished(ad, 10)
+    had = SharedVideo.objects.create(attachment=Attachment.objects.get(), made_by=user)
+
+    [sent] = run(11)
+    assert f"/watch/{had.token}\n" in sent.body
+    assert SharedVideo.objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "carried"),
+    [
+        ({}, True),
+        ({"email_typed": True}, False),  # Maybe a stranger's: it would sign them in.
+        ({"switched_off_at": START}, False),
+        ({"email": "before@example.com"}, False),
+    ],
+)
+def test_the_chat_is_opened_by_the_shops_own_link(change: dict[str, Any], carried: bool) -> None:
+    shipped()
+    user = owner()
+    link = ShopLink.objects.create(
+        **{"shop_name": "Mug shop", "email": user.email, "account": user, **change}
+    )
+    session = chat(user)
+    [ad] = picked(session, 0)
+    finished(ad, 10)
+
+    [sent] = run(11)
+    way_back = f"start/{link.token}" if carried else f"chats/{session.pk}"
+    assert sent.body.endswith(f"Tell the agent in the chat: https://app.example.com/{way_back}\n")
+    assert ("/start/" in sent.body) is carried
 
 
 def test_a_second_round_sends_its_own_and_a_remade_ad_sends_nothing() -> None:

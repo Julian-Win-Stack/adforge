@@ -63,11 +63,45 @@ def shared_videos(session: Session, made_by: User | None) -> list[SharedVideo]:
             )
             if shown is None:
                 continue
-            working = shown.shared_links.filter(stopped_at__isnull=True).first()
-            if working is None:
-                working = SharedVideo.objects.create(attachment=shown, made_by=made_by)
-        links.append(working)
+            links.append(_working_link(shown, made_by))
     return links
+
+
+def newest_shown(session: Session, ads: Iterable[uuid.UUID]) -> dict[uuid.UUID, Attachment]:
+    """For each of these ads, the newest of its finished videos that the chat has shown, with
+    its message. An ad whose finished videos the chat has not shown yet is left out."""
+    ad_of = dict(
+        ProducedItem.objects.filter(
+            job__in=list(ads), kind=ProducedItem.Kind.FINISHED_AD, scene__isnull=True
+        )
+        .exclude(file="")
+        .values_list("file", "job_id")
+    )
+    shown = (
+        Attachment.objects.filter(
+            message__session=session,
+            message__role=Message.Role.AGENT,
+            kind=Attachment.Kind.VIDEO,
+            file__in=list(ad_of),
+        )
+        .select_related("message")
+        .order_by("message__seq", "position")
+    )
+    # Ordered oldest first, so the last one seen per ad is its newest.
+    return {ad_of[video.file]: video for video in shown}
+
+
+def link_made_by_app(video: Attachment) -> SharedVideo:
+    """The video's working share link, made now if it has none. No maker is saved on one the
+    app makes, so it never counts as the shop sharing its ad."""
+    with transaction.atomic():
+        return _working_link(Attachment.objects.select_for_update().get(pk=video.pk), None)
+
+
+def _working_link(shown: Attachment, made_by: User | None) -> SharedVideo:
+    """Call it with the attachment locked, so two calls can't make two links."""
+    working = shown.shared_links.filter(stopped_at__isnull=True).first()
+    return working or SharedVideo.objects.create(attachment=shown, made_by=made_by)
 
 
 @api_view(["POST"])
