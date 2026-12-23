@@ -119,6 +119,8 @@ export type DraftRow = Row & {
   edited: boolean;
   /** Why it can't be sent as it stands; blank when it can. */
   problem: string;
+  /** Says that its ad is being changed, so it can't be sent now; blank otherwise. */
+  being_changed: string;
   sending: boolean;
   /** Why the last Send didn't work; blank otherwise. */
   send_problem: string;

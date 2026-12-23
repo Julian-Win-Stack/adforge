@@ -34,6 +34,7 @@ const draft = (over: Partial<DraftRow> = {}): DraftRow => ({
   writing: false,
   edited: false,
   problem: "",
+  being_changed: "",
   sending: false,
   send_problem: "",
   may_have_gone: false,
@@ -182,6 +183,14 @@ test("a draft with a wrong link has a plain line and no Send", async () => {
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Write it again" }));
   expect(sent[0].path).toBe("/api/outreach/drafts/7/write-again/");
+});
+
+test("Send is locked while the ad is being changed", async () => {
+  rows = [draft({ being_changed: "This ad is being changed." })];
+  shown();
+  await screen.findByText("This ad is being changed.");
+  const locked = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name }).disabled;
+  expect(["Send", "Edit", "Skip"].map(locked)).toEqual([true, false, false]);
 });
 
 test("one press picks the chats whose ads go in: both, one of them, or none", async () => {
