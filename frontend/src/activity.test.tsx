@@ -628,6 +628,42 @@ test("the Links tab lists sign-up links and shared videos, and a row unfolds its
   expect(links.getByText(/phone · Safari/).textContent).toBe("Dec 15, 9:49:00 PM · phone · Safari");
 });
 
+test.each([
+  [1, true, "1"],
+  [0, false, "?"],
+  [1, false, "1 or more"],
+])("Saw question: %s seen, known %s, reads %s", async (saw, known, words) => {
+  const video = LINKS.shared_videos[0];
+  const step = { key: "saw_question", label: "Saw the question", at: null, took_seconds: null };
+  fakeBackend({ staff: true });
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/api/activity/links/"
+      ? Promise.resolve(
+          Response.json({
+            sign_up_links: [],
+            shared_videos: [
+              {
+                ...video,
+                saw_question: saw,
+                people_steps: [{ person: "Person 1", steps: [{ ...step, known }] }],
+              },
+            ],
+          }),
+        )
+      : answer(url, init),
+  );
+  const user = setup();
+  window.history.replaceState(null, "", "/activity");
+  render(<App />);
+  await user.click(await screen.findByRole("tab", { name: "Links" }));
+  const table = within(await screen.findByRole("table", { name: "Shared videos" }));
+  const at = table
+    .getAllByRole("columnheader")
+    .findIndex((one) => one.textContent === "Saw question");
+  expect(table.getAllByRole("cell")[at].textContent).toBe(words);
+});
+
 test("This was me greys a shared link's row as yours, and Undo brings it back", async () => {
   const backend = fakeBackend({ staff: true });
   const user = setup();

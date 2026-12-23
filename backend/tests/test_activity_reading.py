@@ -1031,6 +1031,8 @@ def test_a_link_that_asks_says_how_far_each_viewer_got() -> None:
             row(None, Row.Kind.SHARED_PLAY, start + 1, play=viewer, details=to_the_end, **shared)
         if viewer in ("saw", "julian"):
             row(None, Row.Kind.SHARED_ASKED, start + 2, **shared)
+        if viewer == "early":  # Back since: they may have seen it the first time.
+            row(None, Row.Kind.SHARED_OPENED, 55, **shared)
 
     def reached() -> tuple[int, list[tuple[str, str]]]:
         (video,) = timeline.links("https://a.test/")["shared_videos"]
@@ -1042,6 +1044,9 @@ def test_a_link_that_asks_says_how_far_each_viewer_got() -> None:
     assert reached() == (1, [("Person 1", "xx?-"), ("Person 2", "xxx-"), ("Person 3", "x---")])
     SharedAnswer.objects.create(shared_video=link, viewer="early", answer="yes")
     assert reached() == (2, [("Person 1", "xxxx"), ("Person 2", "xxx-"), ("Person 3", "x---")])
+
+    (video,) = timeline.links("https://a.test/")["shared_videos"]
+    assert "saw the question" in [one["what"] for one in video["seen"]]
 
     # A shop's own link asks nothing.
     Session.objects.update(owner=shop())

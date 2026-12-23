@@ -1242,8 +1242,8 @@ def links(base_url: str, *, now: datetime | None = None) -> dict[str, Any]:
             base_url,
             numbers,
             viewers,
-            began,
-            asked_from,
+            began=began,
+            asked_from=asked_from,
         )
         for shared in SharedVideo.objects.filter(
             attachment__message__session__deleted_at__isnull=True
@@ -1290,8 +1290,8 @@ def _viewer_steps(
 ) -> list[tuple[dict[str, Any], bool]]:
     """Each viewer of one link that asks its question, in their order, with the first time they
     opened it, watched to the end, saw the question and answered, and whether they saw it.
-    An answer means they saw it. Before `asked_from` that was not recorded, so a viewer from
-    then with no answer reads as not known."""
+    An answer means they saw it. Before `asked_from` that was not recorded, so a viewer who
+    came before it, even one who came back since, reads as not known."""
     answered = {one.viewer: one.answered_at for one in answers}
     by_viewer: dict[str, list[Row]] = defaultdict(list)
     for one in sorted(counted, key=lambda row: row.at):
@@ -1301,9 +1301,11 @@ def _viewer_steps(
     for viewer, rows in sorted(by_viewer.items(), key=lambda item: numbers[chat, item[0]]):
 
         def first(kind: Row.Kind, *, ended: bool = False, rows: list[Row] = rows) -> Any:
-            fits = (one.at for one in rows if one.kind == kind)
-            if ended:
-                fits = (one.at for one in rows if one.kind == kind and one.details.get("ended"))
+            fits = (
+                one.at
+                for one in rows
+                if one.kind == kind and (one.details.get("ended") or not ended)
+            )
             return next(fits, None)
 
         answer = answered.get(viewer)
@@ -1318,7 +1320,7 @@ def _viewer_steps(
                 "Saw the question",
                 saw,
                 None,
-                saw is not None or rows[-1].at >= asked_from,
+                saw is not None or rows[0].at >= asked_from,
             ),
             Step("answered", "Answered", answer, None, True),
         ]
@@ -1337,6 +1339,7 @@ def _shared(
     base_url: str,
     numbers: dict[tuple[uuid.UUID | None, str], int],
     viewers: set[str],
+    *,
     began: datetime,
     asked_from: datetime,
 ) -> dict[str, Any]:

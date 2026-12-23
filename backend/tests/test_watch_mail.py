@@ -141,6 +141,13 @@ def test_a_press_with_no_play_is_listed_as_never_started_and_one_with_a_play_as_
     assert "Ad 2, the video wouldn't load" in body
 
 
+def test_the_question_seen_mails_nothing() -> None:
+    shipped()
+    seen(link(chat(), 1), Row.Kind.SHARED_ASKED, 0)
+
+    assert run(30) == []
+
+
 def test_a_long_sitting_mails_after_10_minutes_and_a_later_play_makes_a_new_email() -> None:
     shipped()
     session = chat()

@@ -133,12 +133,13 @@ test.each([
 
 test("the question half on screen is reported once, not under an iPhone's full screen", async () => {
   const watched = new Set<() => void>();
+  let ratio = 0.5;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       show: () => void;
       constructor(tell: (entries: unknown[]) => void) {
-        this.show = () => tell([{ isIntersecting: true, intersectionRatio: 0.5 }]);
+        this.show = () => tell([{ isIntersecting: true, intersectionRatio: ratio }]);
       }
       observe() {
         watched.add(this.show);
@@ -161,6 +162,11 @@ test("the question half on screen is reported once, not under an iPhone's full s
   expect(reported()).toBe(0);
 
   page.fire("webkitendfullscreen");
+  ratio = 0.4;
+  onScreen();
+  page.wait(6000);
+  expect(reported()).toBe(0);
+  ratio = 0.5;
   onScreen();
   onScreen();
   page.wait(6000);

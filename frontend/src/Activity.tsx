@@ -12,6 +12,7 @@ import {
   type ActivityShop,
   type ActivityStep,
   type SharedLinkRow,
+  type SharedVideoActivity,
 } from "./activityApi";
 import { CloseIcon } from "./icons";
 import { ReplyPile } from "./ReplyPile";
@@ -739,6 +740,16 @@ function TimelineRow({
   );
 }
 
+/** How many saw the question under a video. Viewers from before that was recorded may have. */
+function sawQuestion({ saw_question: saw, people_steps: people }: SharedVideoActivity): string {
+  if (saw === null) return "";
+  const unsure = people.some(({ steps }) =>
+    steps.some((step) => step.key === "saw_question" && !step.known),
+  );
+  if (!unsure) return String(saw);
+  return saw === 0 ? "?" : `${saw} or more`;
+}
+
 function LinksTab() {
   const [links, setLinks] = useState<ActivityLinks | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -905,7 +916,7 @@ function LinksTab() {
                       `${clock(video.furthest)}${video.length !== null ? ` of ${clock(video.length)}` : ""}`}
                   </td>
                   <td>{video.downloads}</td>
-                  <td>{video.saw_question}</td>
+                  <td>{sawQuestion(video)}</td>
                   <td className="activity-answer">
                     {video.answers[0]?.answer}
                     {video.answers.length > 1 && (
