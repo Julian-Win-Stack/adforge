@@ -62,6 +62,7 @@ const circles = new Set([
   ".offer-box-tick", // a row of the founding offer
   ".activity-on-now-dot", // someone on the app now, on staff's Activity page
   ".shop-writing-number", // the box's number, on staff's "How I write to shops"
+  ".to-send-play", // the play mark on a finished ad, on staff's To send
   ".switch-track::before", // a switch's knob
   ".connections-dot", // whether a mailbox works, on staff's Connections page
   ".page-panel-dot", // page-reading status
@@ -128,6 +129,8 @@ const brandMarks = new Set([
   ".activity-thread", // Open thread, the link to a shop's emails on Activity
   ".activity-thread:hover",
   ".shop-words-chip", // what AdForge fills in, in the words of the automatic reply
+  ".to-send-link", // a link in a draft, on staff's To send
+  ".to-send-problem", // the left edge of what keeps a draft from going out
   ".hero-accent",
   ".plan-card-summary-check", // the tick on a folded Ideas card
   '.scene-bar-part[aria-pressed="true"]', // the open scene

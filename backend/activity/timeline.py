@@ -215,7 +215,7 @@ def _replies(links: Iterable[ShopLink]) -> dict[int, OutreachMessage]:
 
 
 def _saw_link(facts: _Facts, link: ShopLink) -> None:
-    facts.saw("link_sent", link.made_at)
+    facts.saw("link_sent", link.sent_at)
     facts.saw("link_opened", link.opened_at)
     facts.saw("started", link.started_at)
 
@@ -224,7 +224,9 @@ def not_started(began: datetime) -> list[dict[str, Any]]:
     """The shops with a link and no account yet, as `Person.as_json` gives a person: they have
     no account id, and were last seen when the link was first opened."""
     rows = []
-    links = list(_shop_links().filter(account=None))
+    # A link only a draft on To send holds has not reached the shop.
+    held = Q(sent_at=None, opened_at=None)
+    links = list(_shop_links().filter(account=None).exclude(held))
     replies = _replies(links)
     for link in links:
         facts = _Facts()

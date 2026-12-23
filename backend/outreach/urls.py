@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api, connections, instantly
+from . import api, connections, instantly, to_send_api
 
 urlpatterns = [
     path("outreach/connections/", connections.Connections.as_view()),
@@ -12,6 +12,13 @@ urlpatterns = [
     path("shop-links/<str:token>/product/", api.ShopLinkProduct.as_view()),
     path("shop-links/<str:token>/start/", api.StartFromShopLink.as_view()),
     path("outreach/writing/", api.Writing.as_view()),
+    path("outreach/to-send/", to_send_api.ToSend.as_view()),
+    path("outreach/drafts/write-again/", to_send_api.WriteAllAgain.as_view()),
+    path("outreach/drafts/<int:draft_id>/", to_send_api.DraftText.as_view()),
+    path("outreach/drafts/<int:draft_id>/<str:button>/", to_send_api.DraftButton.as_view()),
+    path("outreach/threads/<int:thread_id>/pick/", to_send_api.PickChats.as_view()),
+    path("outreach/shops/", to_send_api.ShopChoices.as_view()),
+    path("outreach/chats/<uuid:session_id>/", to_send_api.ChatShop.as_view()),
     path("outreach/automatic-reply/", api.AutomaticReply.as_view()),
     path("outreach/messages/<int:message_id>/pile/", api.MessagePile.as_view()),
 ]

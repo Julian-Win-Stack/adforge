@@ -264,6 +264,7 @@ export function FixStatusPill({
   picked,
   statuses,
   onChange,
+  onSaved,
   onStatusesChanged,
 }: {
   sessionId: string;
@@ -271,6 +272,8 @@ export function FixStatusPill({
   picked: number[];
   statuses: StaffStatus[];
   onChange: (picked: number[]) => void;
+  /** The server has the ticks. */
+  onSaved?: () => void;
   onStatusesChanged: (change: StatusesChange) => void;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -295,6 +298,7 @@ export function FixStatusPill({
         await saveStaffNote(sessionId, { statuses: sending });
         savedPicks.current = sending;
       }
+      onSaved?.();
     } catch {
       wanted.current = savedPicks.current;
       onChange(savedPicks.current);

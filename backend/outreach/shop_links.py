@@ -48,18 +48,30 @@ class AlreadyStarted(Exception):
     """The link's ad was already started, so its product can't change."""
 
 
-def for_thread(thread: OutreachThread) -> ShopLink:
+def for_thread(thread: OutreachThread, *, sent: bool = True) -> ShopLink:
     """The thread's shop link, made now if it has none. Its product search is not started
-    here."""
-    link, _ = ShopLink.objects.get_or_create(
+    here. With `sent` off it only counts as sent once an email with it goes (went_out)."""
+    link, made = ShopLink.objects.get_or_create(
         thread=thread,
         defaults={
             "shop_name": thread.shop_name or thread.website or thread.shop_email.partition("@")[2],
             "email": thread.shop_email,
             "product_name": thread.product_name,
+            "sent_at": timezone.now() if sent else None,
         },
     )
+    if sent and not made and link.sent_at is None:
+        link.sent_at = timezone.now()
+        link.save(update_fields=["sent_at"])
     return link
+
+
+def went_out(thread: OutreachThread, text: str) -> None:
+    """An email with this text went to the shop: its link counts as sent if it was in it."""
+    link = ShopLink.objects.filter(thread=thread, sent_at=None).first()
+    if link is not None and link.token in text:
+        link.sent_at = timezone.now()
+        link.save(update_fields=["sent_at"])
 
 
 def address(base: str, link: ShopLink) -> str:

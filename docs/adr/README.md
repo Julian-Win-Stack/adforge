@@ -56,6 +56,7 @@ so you can follow how the design changed.
 | [0054](0054-find-a-shops-product-page-by-web-search.md) | Dec 22 | A shop's product page is found by AI web search, checked by code, with the shop's own list as backup | |
 | [0055](0055-a-shops-own-link-opens-its-account-without-a-password.md) | Dec 22 | A shop's own link signs any browser into the one account it made, with no password, and into no other | |
 | [0056](0056-one-automatic-email-only-and-code-decides-if-it-goes.md) | Dec 22 | The reply to a clear yes is the only email sent to a shop without Julian, and code, not the model, decides if it goes | |
+| [0057](0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md) | Dec 22 | Every other email waits as a draft for Julian; a model writes the words, code puts in the links, and Julian picks between chats | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

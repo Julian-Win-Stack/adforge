@@ -42,7 +42,6 @@ class OutreachThreadAdmin(admin.ModelAdmin[OutreachThread]):
     list_display = ["__str__", "shop_email", "mailbox", "pile", "never_write", "auto_replied_at"]
     list_filter = ["pile", "never_write", "mailbox"]
     search_fields = ["shop_name", "shop_email", "website"]
-    raw_id_fields = ["session"]
     actions = ["make_shop_link"]
 
     @admin.action(description="Make the shop's own link")
@@ -119,7 +118,7 @@ class DraftAdmin(admin.ModelAdmin[Draft]):
     list_filter = ["kind", "state"]
     list_select_related = ["thread"]
     search_fields = ["thread__shop_name", "thread__shop_email"]
-    raw_id_fields = ["thread"]
+    raw_id_fields = ["thread", "sessions", "last_message"]
 
 
 @admin.register(WritingRules)

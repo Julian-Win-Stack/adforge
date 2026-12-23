@@ -16,6 +16,7 @@ import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
 import { ShopWritingDialog, writingInPath } from "./ShopWriting";
+import { ToSendDialog, toSendInPath } from "./ToSend";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
   listFolders,
@@ -142,6 +143,7 @@ function AccountApp() {
   const [activityLink] = useState(activityInPath);
   const [connectionsLink] = useState(connectionsInPath);
   const [writingLink] = useState(writingInPath);
+  const [toSendLink] = useState(toSendInPath);
   const [devNotesLink] = useState(devNotesInPath);
   // A dev note's Go to chat link: `/chats/<id>?ad=N&version=V&scene=S` (spec #1974).
   const [spotLink] = useState(() => {
@@ -193,6 +195,7 @@ function AccountApp() {
         activityInPath() !== null ||
         connectionsInPath() ||
         writingInPath() ||
+        toSendInPath() ||
         devNotesInPath() !== null ||
         backFromCardPage() !== null)
     ) {
@@ -272,6 +275,7 @@ function AccountApp() {
             activityLink={activityLink}
             connectionsLink={connectionsLink}
             writingLink={writingLink}
+            toSendLink={toSendLink}
             devNotesLink={devNotesLink}
             spotLink={spotLink}
             backFromCard={backFromCard}
@@ -296,6 +300,7 @@ function Workspace({
   activityLink = null,
   connectionsLink = false,
   writingLink = false,
+  toSendLink = false,
   devNotesLink = null,
   spotLink = null,
   backFromCard = null,
@@ -318,6 +323,8 @@ function Workspace({
   connectionsLink?: boolean;
   /** The page was opened at `/writing`: staff see "How I write to shops" at once. */
   writingLink?: boolean;
+  /** The page was opened at `/to-send`: staff see To send at once. */
+  toSendLink?: boolean;
   /** The page was opened at `/dev-notes` or `/dev-notes/<id>`: staff see it at once. */
   devNotesLink?: { note: number | null } | null;
   /** The page was opened at a chat's spot from a dev note: staff see that spot. */
@@ -340,6 +347,7 @@ function Workspace({
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
   const [seeingConnections, setSeeingConnections] = useState(account.is_staff && connectionsLink);
   const [seeingWriting, setSeeingWriting] = useState(account.is_staff && writingLink);
+  const [seeingToSend, setSeeingToSend] = useState(account.is_staff && toSendLink);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
   );
@@ -438,6 +446,21 @@ function Workspace({
           )
         : [session, ...all],
     );
+  }
+
+  /** After a Send the server marks the shop's chats "Already sent". Nothing shows when the
+   * list can't be had: the next load brings it. */
+  function refreshStatuses() {
+    listSessions()
+      .then((found) => {
+        const statuses = new Map(found.map((one) => [one.id, one.staff_statuses]));
+        setSessions((all) =>
+          all.map((one) =>
+            statuses.has(one.id) ? { ...one, staff_statuses: statuses.get(one.id) } : one,
+          ),
+        );
+      })
+      .catch(() => {});
   }
 
   /** A folder made goes in the list; a renamed one keeps its place. */
@@ -564,6 +587,13 @@ function Workspace({
         />
       )}
       {seeingConnections && <ConnectionsDialog onClose={() => setSeeingConnections(false)} />}
+      {seeingToSend && (
+        <ToSendDialog
+          onClose={() => setSeeingToSend(false)}
+          onOpenChat={go}
+          onSent={refreshStatuses}
+        />
+      )}
       {seeingWriting && <ShopWritingDialog onClose={() => setSeeingWriting(false)} />}
       {seeingDevNotes &&
         (seeingDevNotes.note === null ? (
@@ -604,6 +634,7 @@ function Workspace({
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
         onActivity={account.is_staff ? () => setSeeingActivity({ person: null }) : undefined}
+        onToSend={account.is_staff ? () => setSeeingToSend(true) : undefined}
         onConnections={account.is_staff ? () => setSeeingConnections(true) : undefined}
         onWriting={account.is_staff ? () => setSeeingWriting(true) : undefined}
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
@@ -692,6 +723,8 @@ function Workspace({
           );
         }}
         onStaffStatusesChanged={statusesChanged}
+        onToSend={() => setSeeingToSend(true)}
+        onOpenChat={go}
         backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
         onSetPassword={setPassword}

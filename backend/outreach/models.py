@@ -134,14 +134,6 @@ class OutreachThread(models.Model):
     auto_replied_at = models.DateTimeField(
         null=True, blank=True, help_text="When the automatic reply went. Blank: it never did."
     )
-    session = models.ForeignKey(
-        "chat.Session",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="outreach_threads",
-        help_text="The session the shop's video is made in.",
-    )
 
     class Meta:
         constraints = [
@@ -263,6 +255,12 @@ class ShopLink(models.Model):
     product_photo = models.URLField(max_length=2000, blank=True)
     product_search = models.CharField(max_length=10, choices=Search.choices, default=Search.LOOKING)
     made_at = models.DateTimeField(default=timezone.now)
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=timezone.now,
+        help_text="When the shop got it. Blank: only a draft holds it, and that is not sent yet.",
+    )
     opened_at = models.DateTimeField(
         null=True, blank=True, help_text="When the shop first opened it."
     )
@@ -291,9 +289,40 @@ class ShopLink(models.Model):
         return self.email_typed and self.account is not None and self.account.has_usable_password()
 
 
+class ShopChat(models.Model):
+    """What staff decided about one chat they made for a shop. Which shop a chat is for is
+    otherwise worked out each time (chats.py), so most chats have no row here."""
+
+    class LeftOut(models.TextChoices):
+        NOT_PICKED = "not_picked", "Another chat was picked"
+        SKIPPED = "skipped", "Its email was skipped"
+
+    session = models.OneToOneField(
+        "chat.Session", on_delete=models.CASCADE, related_name="shop_chat"
+    )
+    thread = models.ForeignKey(
+        OutreachThread,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The shop staff picked by hand. Blank: worked out from the chat.",
+    )
+    left_out = models.CharField(
+        max_length=10,
+        choices=LeftOut.choices,
+        blank=True,
+        help_text="Why the chat's ads are left out of the shop's email, until Ready to send is "
+        "taken off and put back. Blank: they are not.",
+    )
+
+    def __str__(self) -> str:
+        return str(self.session)
+
+
 class Draft(models.Model):
-    """An email to a shop that waits on To send until Julian presses Send. A video owed has
-    no text: it reminds him to make the shop's video."""
+    """An email to a shop that waits on To send until Julian presses Send (drafts.py). A video
+    owed has no text: it reminds him to make the shop's video."""
 
     class Kind(models.TextChoices):
         VIDEO_READY = "video_ready", "Video ready"
@@ -312,6 +341,55 @@ class Draft(models.Model):
     state = models.CharField(max_length=10, choices=State.choices, default=State.WAITING)
     made_at = models.DateTimeField(default=timezone.now)
     sent_at = models.DateTimeField(null=True, blank=True)
+    sessions = models.ManyToManyField(
+        "chat.Session",
+        blank=True,
+        related_name="shop_drafts",
+        help_text="Video ready only: the chats whose finished ads are in it.",
+    )
+    videos = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Video ready only: each ad's video in it, as {file, link}, in the email's "
+        "order. The link is blank until the email is written.",
+    )
+    picked = models.BooleanField(
+        default=False, help_text="Julian picked its chats, from more than one ready."
+    )
+    write_due_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Since when it waits to be written, or written again. Blank: it is written.",
+    )
+    last_message = models.ForeignKey(
+        OutreachMessage,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The thread's newest email when it was written, or skipped.",
+    )
+    edited_at = models.DateTimeField(
+        null=True, blank=True, help_text="When Julian last changed the text. Blank: he didn't."
+    )
+    problem = models.CharField(
+        max_length=300, blank=True, help_text="Why the written text can't be sent as it is."
+    )
+    send_began_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When Send was pressed. Kept while nobody knows if the email went.",
+    )
+    send_problem = models.CharField(
+        max_length=300, blank=True, help_text="Why the last Send failed, or may have."
+    )
+    sends = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="What each Send that went, or may have, sent, as {text, at}. The text above "
+        "can be changed after one.",
+    )
 
     class Meta:
         constraints = [

@@ -92,7 +92,7 @@ def _send(message: OutreachMessage) -> ShopLink | None:
             answer_due_since=None
         )
     had_link = ShopLink.objects.filter(thread=thread).exists()
-    link = shop_links.for_thread(thread)
+    link = shop_links.for_thread(thread, sent=False)
     text = writing.filled(
         _words(),
         their_link=shop_links.address(settings.PUBLIC_APP_URL, link),
@@ -107,8 +107,10 @@ def _send(message: OutreachMessage) -> ShopLink | None:
                 link.delete()  # Nobody got it, and Activity would say "Link sent".
             _try_later(message, str(error))
             return None
+        shop_links.went_out(thread, text)
         _may_not_have_gone(message)
         return link
+    shop_links.went_out(thread, text)
     _done(message)
     return link
 

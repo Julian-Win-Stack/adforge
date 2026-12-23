@@ -5401,6 +5401,103 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-left: 0;
 }
 
+/* The shop the chat's ads are for, beside its status (ticket #2020). */
+.chat-shop {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+  max-width: 220px;
+  margin-left: auto;
+  padding: 3px 8px 3px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+}
+
+.chat-shop:hover,
+.chat-shop[aria-expanded="true"] {
+  background: var(--surface-2);
+}
+
+.chat-shop > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-shop > svg {
+  flex-shrink: 0;
+}
+
+.chat-shop + .chat-fix-status {
+  margin-left: 0;
+}
+
+.chat-shop-line {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  justify-content: flex-end;
+  margin: -6px 16px 6px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.menu.shop-picker {
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100vw - 16px));
+  max-width: none;
+  overflow: hidden;
+}
+
+.shop-picker input {
+  flex-shrink: 0;
+  margin: 4px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  outline: none;
+  background: var(--bg);
+  font-size: var(--font-size-13);
+}
+
+.shop-picker input:focus {
+  border-color: var(--border-focus);
+}
+
+.shop-picker-list {
+  overflow-y: auto;
+}
+
+.shop-picker ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shop-picker p {
+  margin: 0;
+}
+
+.shop-picker p[role] {
+  padding: 8px 10px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.shop-picker small {
+  display: block;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  text-overflow: ellipsis;
+}
+
 .menu-item[data-tone] {
   color: var(--tone);
 }
@@ -8637,6 +8734,358 @@ button.shop-words-chip {
   color: var(--tone);
   font-size: var(--font-size-12);
   font-weight: 600;
+}
+
+/* Staff's To send page (ticket #2020), in the same frame as "How I write to shops": one row
+   per email, with the shop on the left, the email in the middle and its buttons on the right. */
+.text-button.outlined {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.text-button.outlined:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.text-button.outlined:disabled {
+  color: var(--text-3);
+}
+
+.shop-writing-again {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 16px;
+}
+
+.shop-writing-again p {
+  flex: 1 1 260px;
+}
+
+.to-send-empty {
+  margin: 0;
+  padding: 40px 0 32px;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  text-align: center;
+}
+
+.to-send-rows {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.to-send-row {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) 160px;
+  gap: 20px;
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+
+.to-send-row:last-child {
+  padding-bottom: 0;
+}
+
+.to-send-shop {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.to-send-shop h3 {
+  margin: 0;
+  font-size: var(--font-size-15);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.to-send-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+/* A quiet button that reads as a link. */
+.to-send-more {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.to-send-more:hover {
+  color: var(--text);
+}
+
+.to-send-email {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.to-send-said,
+.to-send-ask,
+.to-send-problem {
+  margin: 0;
+  font-size: var(--font-size-13);
+  overflow-wrap: anywhere;
+}
+
+.to-send-said {
+  color: var(--text-2);
+  white-space: pre-line;
+}
+
+.to-send-said strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.to-send-said .to-send-more {
+  margin-left: 8px;
+}
+
+.to-send-ask {
+  font-size: var(--font-size-14);
+}
+
+.to-send-problem {
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--radius-8) var(--radius-8) 0;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.to-send-email .reply-pile {
+  padding: 0;
+}
+
+.to-send-draft {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-8);
+  background: var(--bg);
+  font-size: var(--font-size-14);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.to-send-draft[data-writing] {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 120px;
+  justify-content: center;
+  color: var(--text-2);
+}
+
+.to-send-link {
+  color: var(--accent-text);
+}
+
+.to-send-words {
+  flex: none;
+  min-height: 0;
+}
+
+.to-send-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.to-send-buttons .text-button {
+  padding: 8px 12px;
+}
+
+.to-send-buttons p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.to-send-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.to-send-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+}
+
+.to-send-card[data-on] {
+  border-color: var(--border-focus);
+}
+
+.to-send-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.to-send-card-head label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.to-send-card-head input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--main-button);
+}
+
+.to-send-videos {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-content: flex-start;
+  align-items: flex-start;
+}
+
+/* Three fit side by side. */
+.to-send-video {
+  position: relative;
+  width: calc((100% - 16px) / 3);
+  max-width: 110px;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: var(--radius-8);
+  background: var(--bg);
+}
+
+/* One playing is big enough to judge. */
+.to-send-video:has(video[controls]) {
+  width: 100%;
+  max-width: 260px;
+}
+
+.to-send-video video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.to-send-video > button {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.to-send-play {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--video-control-ground);
+  color: #fff;
+}
+
+.to-send-video > button:hover .to-send-play {
+  background: var(--bg);
+}
+
+.to-send-video-name {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-6);
+  background: var(--video-control-ground);
+  color: #fff;
+  font-size: var(--font-size-12);
+}
+
+@media (max-width: 720px) {
+  .to-send-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .to-send-shop {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .to-send-shop .shop-writing-mark {
+    margin-left: 0;
+  }
+
+  .to-send-chat {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+
+  .to-send-buttons {
+    flex-flow: row wrap;
+  }
+
+  .to-send-buttons .text-button {
+    flex: 1;
+    white-space: nowrap;
+  }
+
+  .to-send-buttons p {
+    flex-basis: 100%;
+  }
+
+  /* The shop goes on a line of its own under the chat's title. */
+  .chat-top:has(.chat-shop) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 10px 6px;
+  }
+
+  .chat-top:has(.chat-shop) .chat-title {
+    flex: 1 1 0;
+  }
+
+  .chat-top .chat-shop {
+    order: 1;
+    max-width: 100%;
+    margin-left: 0;
+  }
+
+  .chat-shop-line {
+    justify-content: flex-start;
+    margin-top: 0;
+  }
 }
 
 /* ---------- Founding offer (spec #1544) ---------- */

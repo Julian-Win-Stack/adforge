@@ -84,6 +84,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "find_product_page": "gpt-5.6-terra",
     # Which pile a shop's email goes in (outreach/sorting.py).
     "sort_shop_reply": "gpt-6-luna",
+    # An email to a shop, written for Julian to send (outreach/draft_writing.py).
+    "write_shop_email": "gpt-5.6-terra",
     # Whether a scene agent's new action still matches the ad's other scenes (Julian, Nov 8
     # 2026): text only, on the planner's model.
     "check_scene_cohesion": "gpt-6.2-sol",

@@ -28,7 +28,7 @@ from chat.api import NotSent
 from chat.models import Session
 from jobs.product_page_finder import NotOpened, product_at
 
-from . import shop_links, sorting, writing
+from . import drafts, shop_links, sorting, writing
 from .models import (
     OutreachMessage,
     OutreachSettings,
@@ -199,6 +199,8 @@ class Writing(APIView):
                 "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
                 "automatic_reply_on": OutreachSettings.current().automatic_reply_on_since
                 is not None,
+                "drafts_waiting": drafts.written().count(),
+                "drafts_edited": drafts.written().filter(edited_at__isnull=False).count(),
             }
         )
 
@@ -252,4 +254,6 @@ class MessagePile(APIView):
         if pile not in OutreachThread.Pile.values or pile == OutreachThread.Pile.NOT_SORTED:
             return Response({"detail": "Give one of the four piles."}, status=400)
         sorting.move(message, OutreachThread.Pile(pile))
+        # To send asks for its rows right after this.
+        drafts.keep_thread(message.thread_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
