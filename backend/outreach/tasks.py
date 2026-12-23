@@ -14,7 +14,6 @@ from . import (
     mailboxes,
     shop_links,
     sorting,
-    waiting_mail,
 )
 from .models import OutreachMessage, OutreachThread, ShopLink
 
@@ -115,15 +114,6 @@ def keep_drafts() -> None:
     newest = drafts.due().order_by("-write_due_since", "-pk")
     for pk in newest.values_list("pk", flat=True)[:_WRITTEN_AT_ONCE]:
         write_draft.apply_async((pk,), expires=_UNTIL_NEXT_CHECK)
-
-
-@shared_task
-def mail_waiting_drafts() -> None:
-    """Every minute (adforge/settings.py:CELERY_BEAT_SCHEDULE): tell staff of new rows on To
-    send (waiting_mail.py)."""
-    with try_one_at_a_time(_DRAFTS_LOCK, "mail") as ours:
-        if ours:
-            waiting_mail.send_due()
 
 
 @shared_task

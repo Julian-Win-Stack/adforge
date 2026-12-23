@@ -127,6 +127,9 @@ REPLAY_SITE = os.environ.get("REPLAY_SITE", "https://us.posthog.com")
 # and the page loads none of PostHog's code. The page's calls go to /relay on the app's own
 # address, which deploy/Caddyfile passes on to PostHog (US region).
 POSTHOG_KEY = os.environ.get("POSTHOG_KEY", "")
+# The one address every email to staff goes to (accounts/emails.py). Unset, each goes to every
+# active staff account.
+STAFF_ALERTS_TO = os.environ.get("STAFF_ALERTS_TO", "").strip()
 # Emails to staff when a shop signs up, gets its first ad, or comes back (spec #1766,
 # activity/staff_mail.py). Off ("0"), none go.
 ACTIVITY_ALERTS = os.environ.get("ACTIVITY_ALERTS", "1") != "0"
@@ -354,12 +357,6 @@ CELERY_BEAT_SCHEDULE = {
         "task": "outreach.tasks.retry_emails",
         "schedule": 600.0,
         "options": {"expires": 600},
-    },
-    # One email to staff when new drafts wait on To send (ticket #2021).
-    "mail-waiting-drafts": {
-        "task": "outreach.tasks.mail_waiting_drafts",
-        "schedule": 60.0,
-        "options": {"expires": 60},
     },
     "keep-instantly-telling-us": {
         "task": "outreach.tasks.keep_instantly_telling_us",

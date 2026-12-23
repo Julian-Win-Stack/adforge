@@ -12,7 +12,9 @@ from django.contrib.auth.models import User
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import signing
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives, send_mail
+from django.core.validators import validate_email
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -144,14 +146,29 @@ def send_reset_email(base: str, user: User) -> None:
     )
 
 
-def send_to_staff(*, subject: str, lines: list[str]) -> None:
-    """Emails every active staff account that has an email. Outside the daily limits above:
-    these are rare, and the app owner must get them. A failure is logged, not raised."""
-    staff = list(
+def _staff_addresses() -> list[str]:
+    """Who gets the emails to staff: STAFF_ALERTS_TO alone when it is set, so a person with
+    several staff accounts gets one copy, else every active staff account with an email."""
+    if settings.STAFF_ALERTS_TO:
+        try:
+            validate_email(settings.STAFF_ALERTS_TO)
+        except ValidationError:
+            # Alerts are marked as sent before they go, so a typo here must not lose them.
+            logger.error("STAFF_ALERTS_TO isn't one email address; mailing the staff accounts")
+        else:
+            return [settings.STAFF_ALERTS_TO]
+    return list(
         User.objects.filter(is_staff=True, is_active=True)
         .exclude(email="")
+        .order_by("pk")
         .values_list("email", flat=True)
     )
+
+
+def send_to_staff(*, subject: str, lines: list[str]) -> None:
+    """Emails staff (_staff_addresses). Outside the daily limits above: the app owner must
+    get these. A failure is logged, not raised."""
+    staff = _staff_addresses()
     if not staff:
         return
     text = "\n\n".join(lines) + "\n"
@@ -231,18 +248,13 @@ def _send(
 
 
 def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person, chat_left: int) -> None:
-    """Tells every active staff account with an email, one email each, that a shop asked
+    """Tells staff (_staff_addresses), one email each, that a shop asked
     for more ads, with Reply-To the shop. Not held to the daily limits: an account has one
     open ask at a time, and staff must hear of every one; each is still counted against
     DAILY_LIMIT, so the confirm emails stay under Resend's daily cap. `chat_left` is what
     the shop can still start in the chat it asked from. Raises CouldNotSend when any
     could not be sent."""
-    to = list(
-        User.objects.filter(is_staff=True, is_active=True)
-        .exclude(email="")
-        .order_by("pk")
-        .values_list("email", flat=True)
-    )
+    to = _staff_addresses()
     if not to:
         logger.error("No staff account has an email; an ask for more ads went to no one")
         return

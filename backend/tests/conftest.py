@@ -623,6 +623,8 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     # A developer's own Bedrock key would send every Claude test to Bedrock.
     settings.CLAUDE_BEDROCK_API_KEY = ""
     settings.CLIP_POLL_SECONDS = 0
+    # A developer's own address would take every staff email in the tests.
+    settings.STAFF_ALERTS_TO = ""
     # Account pacing is exercised with real waits in test_service_limits.
     settings.OPENAI_PICTURES_PER_MINUTE = 600_000
     settings.FIRECRAWL_REQUESTS_PER_MINUTE = 600_000
