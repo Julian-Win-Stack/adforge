@@ -14,6 +14,7 @@ import { NewVersionBar } from "./NewVersionBar";
 import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
+import { NARROW, TIGHT, useScreenIs } from "./screenRoom";
 import { SessionList } from "./SessionList";
 import { sessionTitle, sessionTitleParts } from "./sessionTitle";
 import { linksToShop } from "./shopPage";
@@ -421,7 +422,18 @@ function Workspace({
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
-  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
+  // Where the chat list has no room beside the chat (a phone, or zoomed in with a right panel
+  // open), it folds away and opens over the chat. `listDocked` keeps what the owner chose for
+  // the roomy layout, so zooming back out brings the list back.
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const narrow = useScreenIs(NARROW);
+  const tight = useScreenIs(TIGHT);
+  const listFloats = narrow || (tight && rightPanelOpen);
+  const [listDocked, setListDocked] = useState(true);
+  const [listOver, setListOver] = useState(false);
+  if (listOver && !listFloats) setListOver(false);
+  const sidebarOpen = listFloats ? listOver : listDocked;
+  const setSidebarOpen = listFloats ? setListOver : setListDocked;
   const [sidebarWidth, setSidebarWidth] = useState(272);
   const [sidebarDrag, setSidebarDrag] = useState<{
     pointerId: number;
@@ -520,7 +532,7 @@ function Workspace({
     setSessions((all) => all.filter((one) => !ids.has(one.id)));
     setOpenId((current) => (current !== null && ids.has(current) ? null : current));
     if (openId !== null && ids.has(openId)) setCameFrom(null);
-    if (openId !== null && ids.has(openId) && isNarrow()) setSidebarOpen(false);
+    if (openId !== null && ids.has(openId)) setListOver(false);
   }
 
   async function forgetFolder(folderId: string, withSessions: boolean) {
@@ -531,7 +543,7 @@ function Workspace({
         setSessions(visible);
         setOpenId((current) => (current !== null && !ids.has(current) ? null : current));
         if (openId !== null && !ids.has(openId)) setCameFrom(null);
-        if (openId !== null && !ids.has(openId) && isNarrow()) setSidebarOpen(false);
+        if (openId !== null && !ids.has(openId)) setListOver(false);
       } catch {
         setError("The folder was deleted, but your chats couldn't be refreshed.");
       }
@@ -587,7 +599,7 @@ function Workspace({
             : APP_TITLE;
   }, [openWaiting, readyAds]);
 
-  /** On a phone the sidebar covers the chat, so picking a session puts it away. */
+  /** A list lying over the chat is put away once a session is picked. */
   function go(sessionId: string | null) {
     setChatSpot(null);
     setCameFrom(null);
@@ -595,7 +607,7 @@ function Workspace({
     // New chat, pressed while on a new chat, keeps what is typed there.
     if (sessionId !== null || openId !== null) setStartWith(null);
     setOpenId(sessionId);
-    if (isNarrow()) setSidebarOpen(false);
+    setListOver(false);
   }
 
   /** A staff page opens a chat, whose top bar then has the way back to that page. */
@@ -649,7 +661,7 @@ function Workspace({
     setCameFrom(null);
     setChatSpot((before) => ({ ...to, request: (before?.request ?? 0) + 1 }));
     setOpenId(to.chat);
-    if (isNarrow()) setSidebarOpen(false);
+    setListOver(false);
   }
   const typedIn = openId === null ? startWith : null;
   const spotHere = chatSpot !== null && chatSpot.chat === openId ? chatSpot : null;
@@ -664,9 +676,16 @@ function Workspace({
 
   return (
     <div
-      className={`app ${sidebarOpen ? "sidebar-open" : "sidebar-closed"}`}
+      className={`app ${sidebarOpen ? "sidebar-open" : "sidebar-closed"}${listFloats ? " sidebar-floats" : ""}`}
       data-resizing={sidebarDrag !== null || undefined}
-      style={{ "--session-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+      style={
+        {
+          // A list dragged wide still leaves 420px for the chat beside a 340px right panel.
+          "--session-sidebar-width": rightPanelOpen
+            ? `min(${sidebarWidth}px, 100vw - 760px)`
+            : `${sidebarWidth}px`,
+        } as CSSProperties
+      }
     >
       {(error ?? signOutError ?? startNote) && (
         <p role="alert" className="notice info app-error">
@@ -889,6 +908,7 @@ function Workspace({
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}
         onShowSidebar={() => setSidebarOpen(true)}
+        onRightPanel={setRightPanelOpen}
         onTitleChanged={(id, name) => {
           setSessions((all) => {
             const found = all.find((session) => session.id === id);
@@ -941,8 +961,3 @@ const APP_TITLE = "AdForge";
 const WAITING_TITLE = "Waiting for you · AdForge";
 const AD_READY_TITLE = "Your ad is ready · AdForge";
 const ADS_READY_TITLE = "Your ads are ready · AdForge";
-
-/** A phone-sized window, where the sidebar can't sit beside the chat. */
-function isNarrow() {
-  return window.innerWidth <= 720;
-}
