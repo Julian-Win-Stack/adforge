@@ -3,9 +3,10 @@ import json
 import mimetypes
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import asdict
-from functools import partial
+from functools import partial, wraps
 from typing import Any, NamedTuple, cast
 from urllib.parse import quote
 
@@ -17,7 +18,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Max, Q, Subquery
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import serializers, status
+from rest_framework import permissions, serializers, status
 from rest_framework.decorators import api_view
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -57,6 +58,7 @@ from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 from jobs.product_videos import NEVER_ENDING_BYTES
 from jobs.tasks import shrink_owner_video
+from outreach.models import AutomaticAd
 
 from . import (
     ads_wait,
@@ -570,6 +572,22 @@ def _too_many_chats_refusal(session: Session, actor: User) -> Response | None:
     except ad_limit.TooManyChats as refused:
         return Response(refused.response_body(), status=status.HTTP_409_CONFLICT)
     return None
+
+
+def staff_take_over(view: Callable[..., Response]) -> Callable[..., Response]:
+    """Whatever staff write or press here, AdForge stops answering the chat for them if it was
+    (outreach/automatic_ads.py). Marked before the view does its work, so the two never cross."""
+
+    @wraps(view)
+    def marked(request: Request, session_id: uuid.UUID, *args: Any, **kwargs: Any) -> Response:
+        user = signed_in(request)
+        if user.is_staff and request.method not in permissions.SAFE_METHODS:
+            AutomaticAd.objects.filter(
+                session__in=sessions_visible_to(user).filter(pk=session_id), taken_over_at=None
+            ).update(taken_over_at=timezone.now())
+        return view(request, session_id, *args, **kwargs)
+
+    return marked
 
 
 def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
@@ -1118,6 +1136,7 @@ class PollSerializer(serializers.Serializer[None]):
 
 
 @api_view(["GET", "POST"])
+@staff_take_over
 def session_messages(request: Request, session_id: str) -> Response:
     """Send a message, or ask for the messages numbered above `?after=`. The page passes
     the last number it has seen, so a poll only gets what it hasn't shown yet."""
@@ -1262,6 +1281,7 @@ class PlanCardChangesSerializer(PlanCardDraftSerializer):
 
 
 @api_view(["PUT"])
+@staff_take_over
 def plan_card_draft(request: Request, session_id: str, card_id: int) -> Response:
     """Keep what the owner has done on an open Ideas card before their chat message is sent,
     so a card that replaces it keeps their answers. Posts nothing, wakes nobody, starts
@@ -1293,6 +1313,7 @@ def plan_card_draft(request: Request, session_id: str, card_id: int) -> Response
 
 
 @api_view(["POST"])
+@staff_take_over
 def change_plan_card(request: Request, session_id: str, card_id: int) -> Response:
     """Send the owner's notes on named ideas of an open Ideas card as their message. The
     Producer rewrites only those ideas; nothing is made. A closed card is refused."""
@@ -1359,6 +1380,7 @@ class EditMessageSerializer(serializers.Serializer[None]):
 
 
 @api_view(["PATCH", "DELETE"])
+@staff_take_over
 def session_message(request: Request, session_id: str, seq: int) -> Response:
     with transaction.atomic():
         locked = _session_for_view(request, session_id, lock=True)
@@ -1410,6 +1432,7 @@ SEND_A_NEW_MESSAGE = (
 
 
 @api_view(["POST"])
+@staff_take_over
 def send_message_now(request: Request, session_id: str, seq: int) -> Response:
     """Send now on a waiting message: the producer reads it at once (agents/send_now.py).
     Its turn in flight is cut; work being made keeps running. During a pause it lets the
@@ -1572,17 +1595,39 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
 
 
 class NotSent(Exception):
-    """A new chat's first message was refused; the message says why."""
+    """What was sent for a chat's owner was refused; the message says why."""
 
 
-def start_session(owner: User, text: str) -> Session:
+def start_session(
+    owner: User, text: str, *, name: str = "", folder: Folder | None = None
+) -> Session:
     """A new session of `owner` whose first message is `text`, sent exactly as if they had
-    typed it. Call it in a transaction, which NotSent should undo."""
-    session = Session.objects.create(owner=owner)
-    sent = _send(session, SendSerializer(data={"text": text}), owner)
+    typed it. Without a `name` it gets one as any other does. Call it in a transaction, which
+    NotSent should undo."""
+    session = Session(owner=owner, folder=folder)
+    if name:
+        session.name, session.name_source = name, Session.NameSource.FIXED
+    session.save()
+    say(session, owner, text)
+    return session
+
+
+def say(session: Session, owner: User, text: str) -> None:
+    """Send `text` in the owner's session, exactly as if they had typed it, or NotSent."""
+    _went(_send(session, SendSerializer(data={"text": text}), owner))
+
+
+def answer_with_the_picks(session: Session, owner: User, card: PlanCard) -> None:
+    """Answer the session's Ideas card with the agent's own picks, exactly as if its owner had
+    pressed it, or NotSent. Before it, plan_card.prepare_for_answer outside a transaction."""
+    answering = PlanCardAnswerSerializer(data={"use_picks": True})
+    answering.is_valid(raise_exception=True)
+    _went(_answer(session, card, answering, owner))
+
+
+def _went(sent: Response) -> None:
     if sent.status_code != status.HTTP_201_CREATED:
         raise NotSent(str(sent.data.get("detail", "")))
-    return session
 
 
 def _checked_passages(session: Session, selected: list[PassageInput]) -> list[Passage]:
@@ -1683,6 +1728,7 @@ def _scenes_noted(
 
 
 @api_view(["POST"])
+@staff_take_over
 def pause_session(request: Request, session_id: str) -> Response:
     """The pause button: cut the producer's turn in flight and start nothing new until the
     shop owner writes. Steps waiting for the worker are cancelled, steps it took finish and
@@ -1903,6 +1949,7 @@ def _ad_number(request: Request) -> int:
 
 
 @api_view(["POST"])
+@staff_take_over
 def use_version(request: Request, session_id: str, scene: int) -> Response:
     """A tap of "Use this in the ad" on a scene's card: the version is swapped in by code, for
     nothing, the producer is told and woken, and the ad is assembled again once one was shown
@@ -1957,6 +2004,7 @@ class CheckClipSerializer(serializers.Serializer[None]):
 
 
 @api_view(["POST"])
+@staff_take_over
 def check_clip(request: Request, session_id: str, scene: int) -> Response:
     """Record an optional owner check; a wrong clip goes through the ordinary producer note."""
     session = _session_for_view(request, session_id)
@@ -2053,6 +2101,7 @@ class PlanCardAnswerSerializer(serializers.Serializer[None]):
 
 
 @api_view(["POST", "DELETE"])
+@staff_take_over
 def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Response:
     """Link an owner's library photo to an open Ideas card, or clear its link."""
     from jobs.library_items import add_owner_photo
@@ -2104,6 +2153,7 @@ def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Respo
 
 
 @api_view(["POST"])
+@staff_take_over
 def answer_plan_card(request: Request, session_id: str, card_id: int) -> Response:
     """Answer the session's plan card: keeps the shop owner's choices, posts their message
     saying what was chosen, and starts the producer on it. A card answered or replaced
@@ -2114,14 +2164,20 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
     answering = PlanCardAnswerSerializer(data=request.data)
     answering.is_valid(raise_exception=True)
-    choices = None if answering.validated_data["use_picks"] else answering.validated_data["choices"]
     plan_card.prepare_for_answer(found)
+    return _answer(found, card, answering, signed_in(request))
+
+
+def _answer(
+    found: Session, card: PlanCard, answering: PlanCardAnswerSerializer, actor: User
+) -> Response:
+    choices = None if answering.validated_data["use_picks"] else answering.validated_data["choices"]
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        found = _session_for_view(request, session_id)
+        found = get_object_or_404(Session, pk=found.pk, deleted_at__isnull=True)
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
-        if (refused := _too_many_chats_refusal(found, signed_in(request))) is not None:
+        if (refused := _too_many_chats_refusal(found, actor)) is not None:
             return refused
         try:
             message = plan_card.answer(
@@ -2156,7 +2212,7 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     return Response(
         {
             "session": SessionSerializer(found).data,
-            "message": MessageSerializer(message, context={"request": request}).data,
+            "message": MessageSerializer(message, context={"staff": actor.is_staff}).data,
         },
         status=status.HTTP_201_CREATED,
     )

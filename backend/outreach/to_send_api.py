@@ -5,7 +5,8 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Max, Q
+from django.db.models import Max, Q, QuerySet
+from django.db.models.functions import Lower
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, serializers, status
@@ -20,7 +21,15 @@ from chat.models import Session
 from jobs.models import ProducedItem
 
 from . import chats, connections, drafts, silence, sorting, tasks
-from .models import Draft, Mailbox, OutreachMessage, OutreachThread, ShopChat, ShopLink
+from .models import (
+    AutomaticAd,
+    Draft,
+    Mailbox,
+    OutreachMessage,
+    OutreachThread,
+    ShopChat,
+    ShopLink,
+)
 from .newest_words import newest_words
 
 # How many shops the picker lists at once; typing narrows them.
@@ -84,7 +93,7 @@ def _draft_rows() -> list[dict[str, Any]]:
         ).select_related("job")
     }
     pages = silence.product_pages(
-        [draft.thread for draft in waiting if draft.kind == Draft.Kind.VIDEO_OWED]
+        [draft.thread for draft in waiting if draft.kind in Draft.WORDLESS]
     )
     changing = drafts.being_changed(waiting)
     rows = []
@@ -98,7 +107,7 @@ def _draft_rows() -> list[dict[str, Any]]:
                     [(one.job.number, one.file, one.created_at) for one in items if one],
                 )
             )
-        if draft.kind == Draft.Kind.VIDEO_OWED and (begun := _begun(draft.thread)):
+        if draft.kind in Draft.WORDLESS and (begun := _begun(draft)):
             found.append(_chat(begun, []))
         rows.append(
             {
@@ -133,11 +142,12 @@ def _known(draft: Draft) -> dict[str, str] | None:
     return None
 
 
-def _begun(thread: OutreachThread) -> Session | None:
-    """The chat this shop's ad was started in after its yes, so the row leads there and not to
-    a second ad."""
-    shops = silence.same_shop(thread)
-    since = silence.first_yes_at(shops)
+def _begun(draft: Draft) -> Session | None:
+    """The chat this shop's ad was started in after its yes, or after its product was not found,
+    so the row leads there and not to a second ad."""
+    shops = silence.same_shop(draft.thread)
+    no_page = draft.kind == Draft.Kind.NO_PAGE
+    since = draft.made_at if no_page else silence.first_yes_at(shops)
     return chats.picked_for(shops, since) if since else None
 
 
@@ -165,6 +175,41 @@ def _pick_rows() -> list[dict[str, Any]]:
     ]
 
 
+# The kinds of an automatic ad's rows. One being made is nothing to do for Julian.
+_BEING_MADE, _NEEDS_YOU = "being_made", "needs_you"
+
+
+def _automatic_ads() -> QuerySet[AutomaticAd]:
+    """The ads AdForge makes by itself that have a row: not a shop's that said no since."""
+    emails = OutreachThread.objects.filter(never_write=True).values(email=Lower("shop_email"))
+    return AutomaticAd.under_way().exclude(shop_email__in=emails)
+
+
+def _automatic_ad_rows() -> list[dict[str, Any]]:
+    ads = list(
+        _automatic_ads().select_related("thread__mailbox", "session").order_by("-started_at")
+    )
+    replies = sorting.shown_replies([ad.thread for ad in ads])
+    return [
+        {
+            **_shop(ad.thread),
+            "id": f"automatic-{ad.pk}",
+            "kind": _NEEDS_YOU if ad.needs else _BEING_MADE,
+            "said": _said(replies.get(ad.thread_id)),
+            "reason": ad.needs,
+            "chats": [_chat(ad.session, [])],
+        }
+        for ad in ads
+        if ad.session is not None
+    ]
+
+
+def _place(row: dict[str, Any]) -> int:
+    if _is_ready_video(row):
+        return 0
+    return 2 if row["kind"] == _BEING_MADE else 1
+
+
 def _is_ready_video(row: dict[str, Any]) -> bool:
     """Also while it is sent, and when a Send failed: the row stays where he pressed."""
     is_video = row["kind"] == Draft.Kind.VIDEO_READY
@@ -173,23 +218,27 @@ def _is_ready_video(row: dict[str, Any]) -> bool:
 
 class ToSend(_StaffView):
     """GET /api/outreach/to-send/: every row. The video emails Julian can send now come first,
-    together (his ask, Dec 22 2026), then the questions for him, then the rest."""
+    together (his ask, Dec 22 2026), then the questions for him, then the rest. The ads that
+    AdForge is making by itself, which need nothing from him, come last."""
 
     def get(self, request: Request) -> Response:
-        rows = [*_pick_rows(), *_draft_rows()]
-        return Response({"rows": sorted(rows, key=lambda row: not _is_ready_video(row))})
+        rows = [*_pick_rows(), *_automatic_ad_rows(), *_draft_rows()]
+        return Response({"rows": sorted(rows, key=_place)})
 
 
 class Summary(_StaffView):
-    """GET /api/outreach/summary/: how many rows To send has, and the mailboxes that are not
-    read. Staff's page asks every minute, so it calls nothing outside. A deploy doesn't wait
-    for it: only a click, scroll, tap or key counts as someone using the app
-    (activity/touches.py)."""
+    """GET /api/outreach/summary/: how many rows of To send wait for Julian, and the
+    mailboxes that are not read. Staff's page asks every minute, so it calls nothing outside. A
+    deploy doesn't wait for it: only a click, scroll, tap or key counts as someone using the
+    app (activity/touches.py)."""
 
     def get(self, request: Request) -> Response:
         waiting = Draft.objects.filter(state=Draft.State.WAITING).count()
         asked = len(drafts.to_ask(chats.Shops()))
-        return Response({"to_send": waiting + asked, "not_read": connections.not_read()})
+        needs_him = _automatic_ads().exclude(needs="").count()
+        return Response(
+            {"to_send": waiting + asked + needs_him, "not_read": connections.not_read()}
+        )
 
 
 class DraftText(_StaffView):

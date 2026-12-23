@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { CloseIcon } from "./icons";
 import {
   getWriting,
   saveWriting,
+  switchAdByItself,
   switchAutomaticReply,
   writeAllAgain,
   type Boxes,
@@ -47,11 +48,11 @@ const FILLED_IN = ["their link", "product"];
 const PLACEHOLDER = /(\[(?:their link|product)\])/gi;
 
 /** Staff only (ticket #2019): the words and rules for each kind of email to a shop, live on
- * Save, and the automatic reply's switch. */
+ * Save, and the switches of what AdForge does by itself. */
 export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
   const [saved, setSaved] = useState<Boxes | null>(null);
   const [boxes, setBoxes] = useState<Boxes | null>(null);
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState({ reply: false, ad: false });
   /** The drafts on To send, and how many of them are in staff's own words. */
   const [drafts, setDrafts] = useState({ waiting: 0, edited: 0 });
   const [busy, setBusy] = useState<"saving" | "switching" | "writing" | null>(null);
@@ -71,7 +72,7 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
         if (stale) return;
         setSaved(found.boxes);
         setBoxes(found.boxes);
-        setOn(found.automatic_reply_on);
+        setOn({ reply: found.automatic_reply_on, ad: found.ad_by_itself_on });
         setDrafts({ waiting: found.drafts_waiting, edited: found.drafts_edited });
       })
       .catch((e: unknown) => {
@@ -129,13 +130,13 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function flip() {
+  async function flip(which: "reply" | "ad") {
     if (busy) return;
     setBusy("switching");
     setSaid(null);
     try {
-      await switchAutomaticReply(!on);
-      setOn(!on);
+      await (which === "reply" ? switchAutomaticReply : switchAdByItself)(!on[which]);
+      setOn({ ...on, [which]: !on[which] });
     } catch (e) {
       setSaid({ error: true, words: inWords(e, "Couldn't change the switch. Try again.") });
     } finally {
@@ -208,28 +209,18 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
           </p>
           {boxes ? (
             <>
-              <div className="shop-writing-switch">
-                <div>
-                  <p id="automatic-reply-switch" className="shop-writing-switch-name">
-                    Automatic reply
-                  </p>
-                  <p className="shop-writing-about">
-                    A shop that clearly says yes gets the words of box 1 at once, one time. No other
-                    email goes out by itself.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={on}
-                  aria-labelledby="automatic-reply-switch"
-                  className="switch tap-area"
-                  onClick={() => void flip()}
-                >
-                  <span className="switch-track" aria-hidden="true" />
-                  {on ? "On" : "Off"}
-                </button>
-              </div>
+              <Switch
+                name="Automatic reply"
+                about="A shop that clearly says yes gets the words of box 1 at once, one time. No other email goes out by itself."
+                on={on.reply}
+                onFlip={() => void flip("reply")}
+              />
+              <Switch
+                name="Make the ad by itself"
+                about="A shop that wants its video and hasn't started its own ad after 10 minutes gets 1 ad made for it. It waits on To send until you press Send."
+                on={on.ad}
+                onFlip={() => void flip("ad")}
+              />
               {drafts.waiting > 0 && (
                 <div className="shop-writing-again">
                   <p className="shop-writing-about">
@@ -284,6 +275,41 @@ export function ShopWritingDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function Switch({
+  name,
+  about,
+  on,
+  onFlip,
+}: {
+  name: string;
+  about: string;
+  on: boolean;
+  onFlip: () => void;
+}) {
+  const heading = useId();
+  return (
+    <div className="shop-writing-switch">
+      <div>
+        <p id={heading} className="shop-writing-switch-name">
+          {name}
+        </p>
+        <p className="shop-writing-about">{about}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-labelledby={heading}
+        className="switch tap-area"
+        onClick={onFlip}
+      >
+        <span className="switch-track" aria-hidden="true" />
+        {on ? "On" : "Off"}
+      </button>
     </div>
   );
 }

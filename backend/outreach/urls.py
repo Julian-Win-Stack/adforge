@@ -22,5 +22,6 @@ urlpatterns = [
     path("outreach/shops/", to_send_api.ShopChoices.as_view()),
     path("outreach/chats/<uuid:session_id>/", to_send_api.ChatShop.as_view()),
     path("outreach/automatic-reply/", api.AutomaticReply.as_view()),
+    path("outreach/ad-by-itself/", api.AdByItself.as_view()),
     path("outreach/messages/<int:message_id>/pile/", api.MessagePile.as_view()),
 ]

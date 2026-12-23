@@ -110,16 +110,31 @@ def ready_sessions() -> QuerySet[Session]:
     return Session.objects.filter(staff_note__in=waiting, deleted_at__isnull=True)
 
 
+def mark_ready(session: Session) -> None:
+    """The chat's ads are finished and wait to be sent to its shop, unless staff gave the chat
+    a status: then that stays, alone."""
+    with transaction.atomic():
+        note, _ = StaffNote.objects.get_or_create(session=session)
+        if note.statuses.exists():
+            return
+        note.statuses.add(_status(READY_TO_SEND, StaffStatus.Tone.BLUE))
+        outreach_chats.ready_changed(session)
+
+
+def _status(name: str, tone: StaffStatus.Tone) -> StaffStatus:
+    """The status with this name, made again if staff removed it."""
+    found = StaffStatus.objects.filter(name__iexact=name).first()
+    if found is not None:
+        return found
+    last = StaffStatus.objects.aggregate(last=Max("position"))["last"] or 0
+    return StaffStatus.objects.create(name=name, tone=tone, position=last + 1)
+
+
 def mark_sent(session: Session, by: User | None) -> None:
     """The chat's ads went to the shop: Ready to send becomes Already sent, and its other
     statuses stay."""
     with transaction.atomic():
-        sent = StaffStatus.objects.filter(name__iexact=ALREADY_SENT).first()
-        if sent is None:  # Staff removed it.
-            last = StaffStatus.objects.aggregate(last=Max("position"))["last"] or 0
-            sent = StaffStatus.objects.create(
-                name=ALREADY_SENT, tone=StaffStatus.Tone.VIOLET, position=last + 1
-            )
+        sent = _status(ALREADY_SENT, StaffStatus.Tone.VIOLET)
         note, _ = StaffNote.objects.update_or_create(session=session, defaults={"updated_by": by})
         note.statuses.remove(*StaffStatus.objects.filter(name__iexact=READY_TO_SEND))
         note.statuses.add(sent)

@@ -34,7 +34,9 @@ Julian emails shops an offer: he made a video ad of one of their products, and i
 yes and I'll send it over." You get the shop's reply. The newest message is at the top; older \
 emails may be quoted below it.
 
-Answer with exactly one word.
+Give two answers.
+
+First, `pile`, exactly one word:
 
 yes: a person at the shop plainly accepts and wants the video sent. Nothing else is needed from \
 Julian first: no question he must answer, no condition, no other address or form he is told to \
@@ -60,7 +62,20 @@ offer, the reply is never "yes".
 for more information is "other".
 - A yes that also says they may try or look at the tool later, or that they will judge the \
 quality, is still "yes": it asks nothing of Julian.
-- In doubt between yes and other, answer other. In doubt between no and other, answer other."""
+- In doubt between yes and other, answer other. In doubt between no and other, answer other.
+
+Second, `wants_video`, true or false: does a person at the shop want to see or get the video \
+Julian offers? It never changes the first answer: a yes that also offers or asks Julian something \
+is "other" there, and true here.
+
+- true for every "yes". Also true for an "other" where they accept the offer, say they are \
+interested, or ask to see it or to be sent more about it, whatever else they add: a question, a \
+condition, a product to use, an offer of their own.
+- false for every "no" and "machine". Also false when they only ask who Julian is or how it works; \
+when they only tell him to write to another address or team, or to fill in a form; when they only \
+thank him politely, or say they will pass his message on or think about it; and when the quoted \
+older emails show that Julian already sent a video or wrote again after his first offer.
+- In doubt, answer false."""
 
 
 class ShopReply(Handoff):
@@ -70,20 +85,25 @@ class ShopReply(Handoff):
 
 class ReplyPile(BaseModel):
     pile: Literal["yes", "no", "machine", "other"]
+    wants_video: bool
 
 
 def sort(message: OutreachMessage) -> None:
     """Put a shop's email that is not sorted yet in its pile. A clear yes is then due for the
-    automatic reply (automatic_reply.py). One that only gives the letter of an answer needs no
-    model: it is anything else, and gets no draft (drafts.py)."""
+    automatic reply (automatic_reply.py), and any that wants the video for the shop's ad
+    (automatic_ads.py). One that only gives the letter of an answer needs no model: it is
+    anything else, and gets no draft (drafts.py)."""
     letter = letters.keep(message)
-    pile = Pile.OTHER if letter is not None and not letter.more else _asked(message)
-    due = timezone.now() if pile == Pile.YES else None
+    only_a_letter = letter is not None and not letter.more
+    pile, wants_video = (Pile.OTHER, False) if only_a_letter else _asked(message)
+    now = timezone.now()
     with transaction.atomic():
         thread = OutreachThread.objects.select_for_update().get(pk=message.thread_id)
         # Staff may have put it in a pile while the model was asked: theirs stays.
         if OutreachMessage.objects.filter(pk=message.pk, pile=Pile.NOT_SORTED).update(
-            pile=pile, answer_due_since=due
+            pile=pile,
+            answer_due_since=now if pile == Pile.YES else None,
+            ad_due_since=now if wants_video else None,
         ):
             thread.never_write = thread.never_write or pile == Pile.NO
             _save(thread)
@@ -114,14 +134,17 @@ def leave_to_julian(message: OutreachMessage) -> None:
 
 def move(message: OutreachMessage, pile: Pile, *, only_from: Pile | None = None) -> None:
     """Put a shop's email in another pile, as staff do. Moving to clear yes sends nothing.
-    Moving a wrong no lifts the never-write mark, unless another email of the thread is a no."""
+    Moving a wrong no lifts the never-write mark, unless another email of the thread is a no.
+    It never makes the shop's ad due (automatic_ads.py), but a no or a machine's ends that."""
     with transaction.atomic():
         thread = OutreachThread.objects.select_for_update().get(pk=message.thread_id)
         message.refresh_from_db()
         if only_from and message.pile != only_from:
             return
         was, message.pile, message.answer_due_since = message.pile, pile, None
-        message.save(update_fields=["pile", "answer_due_since"])
+        if pile in (Pile.NO, Pile.MACHINE):
+            message.ad_due_since = None
+        message.save(update_fields=["pile", "answer_due_since", "ad_due_since"])
         if pile == Pile.NO:
             thread.never_write = True
         elif was == Pile.NO:
@@ -152,8 +175,9 @@ def shown_replies(
     return {reply.thread_id: reply for reply in replies}
 
 
-def _asked(message: OutreachMessage) -> Pile:
-    """The model's answer; a failed or refused call is anything else, which waits for Julian."""
+def _asked(message: OutreachMessage) -> tuple[Pile, bool]:
+    """The model's pile, and whether the shop wants the video. A clear yes always does, a no or
+    a machine never. A failed or refused call is anything else, which waits for Julian."""
     try:
         answer = call_model(
             job=None,
@@ -167,5 +191,6 @@ def _asked(message: OutreachMessage) -> Pile:
     except Exception as error:
         monitoring.failed("sort_shop_reply_failed", type(error).__name__)
         logger.warning("Outreach message %s couldn't be sorted", message.pk, exc_info=True)
-        return Pile.OTHER
-    return Pile(answer.pile)
+        return Pile.OTHER, False
+    pile = Pile(answer.pile)
+    return pile, pile == Pile.YES or (pile == Pile.OTHER and answer.wants_video)

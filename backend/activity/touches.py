@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import AnonymousUser, User
+from django.core.cache import cache
 from django.utils import timezone
 
 from .models import Touch
@@ -15,6 +16,9 @@ from .recording import viewer_id
 # How long after a person's last touch the app counts as in use.
 USING = timedelta(minutes=5)
 KEPT = timedelta(days=1)
+# Longer than the time between two of a waiting deploy's asks (deploy.sh:check_every).
+DEPLOY_WAITS = timedelta(minutes=3)
+_DEPLOY_WAITS = "a-deploy-waits"
 MOST_NAMED = 5
 
 
@@ -47,6 +51,16 @@ def lately(*, now: datetime | None = None) -> tuple[int, str]:
         named.append(f"{len(people) - MOST_NAMED} more")
     count = "1 person" if len(people) == 1 else f"{len(people)} people"
     return len(people), f"{count} used the app in the last 5 minutes ({', '.join(named)})"
+
+
+def deploy_asks() -> None:
+    """A deploy just asked who is here, so it waits to restart: AdForge starts no ad by itself
+    for a while (outreach/automatic_ads.py), or it could wait forever."""
+    cache.set(_DEPLOY_WAITS, True, timeout=DEPLOY_WAITS.total_seconds())
+
+
+def deploy_waits() -> bool:
+    return bool(cache.get(_DEPLOY_WAITS))
 
 
 def _ago(gone: timedelta) -> str:

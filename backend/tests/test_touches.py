@@ -104,3 +104,6 @@ def test_the_deploy_scripts_own_question_counts_people(
 
     said = capsys.readouterr().out
     assert said.startswith("1 0 producers and 0 steps are working; 1 person used the app")
+    # And AdForge starts no ad by itself while the deploy waits.
+    assert touches.deploy_waits()
+    cache.clear()

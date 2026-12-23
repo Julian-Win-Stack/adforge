@@ -22,6 +22,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from accounts.api import ThrottlePostsOnly, account_body, check_csrf
+from accounts.auth import signed_in
 from activity import recording, staff_looks
 from activity.models import Row
 from chat.api import NotSent
@@ -207,7 +208,7 @@ class StartFromShopLink(_ShopLinkView):
 
 class Writing(APIView):
     """GET and PUT /api/outreach/writing/: the four boxes of "How I write to shops" and the
-    automatic reply's switch. PUT {"boxes": {kind: text}} saves the boxes it names, all or
+    two switches. PUT {"boxes": {kind: text}} saves the boxes it names, all or
     none, and is refused when the automatic reply would lose the shop's link."""
 
     permission_classes = [permissions.IsAdminUser]
@@ -218,6 +219,7 @@ class Writing(APIView):
                 "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
                 "automatic_reply_on": OutreachSettings.current().automatic_reply_on_since
                 is not None,
+                "ad_by_itself_on": OutreachSettings.current().automatic_ads_on_since is not None,
                 "drafts_waiting": drafts.written().count(),
                 "drafts_edited": drafts.written().filter(edited_at__isnull=False).count(),
             }
@@ -249,14 +251,36 @@ class AutomaticReply(APIView):
     permission_classes = [permissions.IsAdminUser]
 
     def post(self, request: Request) -> Response:
-        on = request.data.get("on") if isinstance(request.data, dict) else None
-        if not isinstance(on, bool):
-            return Response({"detail": "Give true or false."}, status=400)
+        on = _on_or_off(request)
         row = OutreachSettings.current()
         if on != (row.automatic_reply_on_since is not None):
             row.automatic_reply_on_since = timezone.now() if on else None
             row.save(update_fields=["automatic_reply_on_since"])
         return Response({"on": on})
+
+
+class AdByItself(APIView):
+    """POST /api/outreach/ad-by-itself/ {"on": true|false}: the switch of making the ad by
+    itself (automatic_ads.py), for the whole app. The ads are made in the chats of whoever turns
+    it on."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        on = _on_or_off(request)
+        row = OutreachSettings.current()
+        if on != (row.automatic_ads_on_since is not None):
+            row.automatic_ads_on_since = timezone.now() if on else None
+            row.automatic_ads_by = signed_in(request) if on else None
+            row.save(update_fields=["automatic_ads_on_since", "automatic_ads_by"])
+        return Response({"on": on})
+
+
+def _on_or_off(request: Request) -> bool:
+    on = request.data.get("on") if isinstance(request.data, dict) else None
+    if not isinstance(on, bool):
+        raise serializers.ValidationError({"detail": "Give true or false."})
+    return on
 
 
 class MessagePile(APIView):

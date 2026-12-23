@@ -20,6 +20,7 @@ import {
   unskipDraft,
   unskipPick,
   writeDraftAgain,
+  type ByItselfRow,
   type DraftRow,
   type OwedPage,
   type OwedRow,
@@ -43,7 +44,19 @@ const REASONS: Record<ToSendRow["kind"], { words: string; tone: string }> = {
   unclear_reply: { words: "Reply needs you", tone: "grey" },
   follow_up: { words: "No answer for 3 days", tone: "pink" },
   video_owed: { words: "Video owed", tone: "amber" },
+  no_page: { words: "No product page found", tone: "amber" },
+  needs_you: { words: "Its ad needs you", tone: "amber" },
+  being_made: { words: "Its ad is being made", tone: "blue" },
 };
+
+/* By kind: the server gives every draft's row the same fields. */
+function isOwed(row: ToSendRow): row is OwedRow {
+  return row.kind === "video_owed" || row.kind === "no_page";
+}
+
+function isMadeByItself(row: ToSendRow): row is ByItselfRow {
+  return row.kind === "being_made" || row.kind === "needs_you";
+}
 
 export function toSendInPath(): boolean {
   return /^\/to-send\/?$/.test(window.location.pathname);
@@ -219,7 +232,7 @@ export function ToSendDialog({
                     onSkipped={setSkipped}
                     onOpenChat={openChat}
                   />
-                ) : row.kind === "video_owed" ? (
+                ) : isOwed(row) ? (
                   <VideoOwed
                     key={row.id}
                     row={row}
@@ -228,6 +241,8 @@ export function ToSendDialog({
                     onStartAd={(page) => leaveFor(() => onStartAd(page, row.thread))}
                     onOpenChat={openChat}
                   />
+                ) : isMadeByItself(row) ? (
+                  <MadeByItself key={row.id} row={row} onActed={acted} onOpenChat={openChat} />
                 ) : (
                   <DraftToSend
                     key={row.id}
@@ -256,7 +271,7 @@ function inWords(error: unknown, otherwise: string): string {
 type Skipped = { key: string; words: string; undo: () => Promise<void> };
 
 function skippedDraft(row: DraftRow | OwedRow): Skipped {
-  const what = row.kind === "video_owed" ? "the video owed" : "the email";
+  const what = isOwed(row) ? "the video owed" : "the email";
   return {
     key: `${row.id} ${Date.now()}`,
     words: `Skipped ${what} to ${row.shop}.`,
@@ -366,7 +381,7 @@ function ToSendRowFrame({
       </div>
       <div className="to-send-buttons">
         {buttons}
-        {row.kind !== "video_owed" && <p>goes out on {row.goes_out_on}</p>}
+        {!isOwed(row) && !isMadeByItself(row) && <p>goes out on {row.goes_out_on}</p>}
       </div>
     </li>
   );
@@ -594,7 +609,41 @@ function DraftToSend({
   );
 }
 
-/** A shop that was promised a video: there is no email until its ad is made. */
+/** An ad AdForge makes by itself: there is no email until it is finished. */
+function MadeByItself({
+  row,
+  onActed,
+  onOpenChat,
+}: {
+  row: ByItselfRow;
+  onActed: () => Promise<void>;
+  onOpenChat: (sessionId: string) => void;
+}) {
+  const needsYou = row.kind === "needs_you";
+  return (
+    <ToSendRowFrame
+      row={row}
+      onActed={onActed}
+      buttons={row.chats.map((chat) => (
+        <button
+          key={chat.session}
+          type="button"
+          className={`text-button ${needsYou ? "primary" : "outlined"} tap-area`}
+          onClick={() => onOpenChat(chat.session)}
+        >
+          Open its chat
+        </button>
+      ))}
+    >
+      <p className="to-send-draft to-send-owed">
+        {needsYou ? `${row.reason} ` : ""}The draft appears here when the ad is finished.
+      </p>
+    </ToSendRowFrame>
+  );
+}
+
+/** A shop that was promised a video, or whose product wasn't found to make its ad by itself:
+ * there is no email until its ad is made. */
 function VideoOwed({
   row,
   onActed,
@@ -666,7 +715,9 @@ function VideoOwed({
       <p className="to-send-draft to-send-owed">
         {begun
           ? "Its ad is being made. Set its chat to “Ready to send” when it's good, and the draft appears here."
-          : "No draft yet. You promised this shop a video. Make its ad, set “Ready to send”, and the draft appears here."}
+          : row.kind === "no_page"
+            ? "AdForge couldn't find its product's page, so it made no ad. Make its ad, set “Ready to send”, and the draft appears here."
+            : "No draft yet. You promised this shop a video. Make its ad, set “Ready to send”, and the draft appears here."}
       </p>
       {failed && (
         <p role="alert" className="to-send-problem">

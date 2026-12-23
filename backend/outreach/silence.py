@@ -17,7 +17,7 @@ from activity.models import Row, SharedAnswer
 from chat.models import SharedVideo
 
 from . import chats, letters
-from .models import Draft, OutreachMessage, OutreachThread, ShopLink
+from .models import AutomaticAd, Draft, OutreachMessage, OutreachThread, ShopLink
 from .newest_words import newest_words
 
 FOLLOWS_UP_AFTER = timedelta(days=3)
@@ -31,6 +31,9 @@ Kind = Draft.Kind
 State = Draft.State
 Sender = OutreachMessage.Sender
 Pile = OutreachThread.Pile
+
+# The rows whose Skip says that the shop gets no video.
+_NO_VIDEO = (*Draft.WORDLESS, Kind.VIDEO_READY)
 
 # How a video got to a shop: our shared link, or before there were any a file on Google Drive.
 _VIDEO = r"/watch/[\w-]+|drive\.google\.com/[^\s?#>)]+|[^\s/]+\.mp4"
@@ -104,6 +107,18 @@ def unanswered_video(thread: OutreachThread) -> OutreachMessage | None:
         shared_video__in=chats.links_in([newest_words(video.text), *earlier])
     ).exclude(viewer__in=staff_looks.staff_viewers())
     return None if answered.exists() else video
+
+
+def video_was_emailed(threads: QuerySet[OutreachThread]) -> bool:
+    """Whether Julian ever sent a video in these threads."""
+    return OutreachMessage.objects.filter(
+        thread__in=threads, sender=Sender.JULIAN, text__iregex=_VIDEO
+    ).exists()
+
+
+def made_its_own(threads: QuerySet[OutreachThread]) -> bool:
+    """Whether the shop of these threads started its own ad from its link."""
+    return ShopLink.objects.filter(thread__in=threads, started_at__isnull=False).exists()
 
 
 def _videos_in(texts: Iterable[str]) -> set[str]:
@@ -223,7 +238,7 @@ def waits_since(draft: Draft) -> datetime | None:
     of_shop = same_shop(draft.thread) if draft.kind == Kind.VIDEO_READY else [draft.thread]
     skipped = Draft.objects.filter(thread__in=of_shop, state=State.SKIPPED)
     answers_done = dict(skipped.values_list("thread").annotate(Max("last_message__at")))
-    no_video = skipped.filter(kind__in=[Kind.VIDEO_OWED, Kind.VIDEO_READY])
+    no_video = skipped.filter(kind__in=_NO_VIDEO)
     videos_done = no_video.aggregate(at=Max("last_message__at"))["at"]
     own_ad = ShopLink.objects.filter(thread__in=of_shop).aggregate(at=Max("started_at"))["at"]
     unanswered: datetime | None = None
@@ -278,7 +293,7 @@ def _maybe_owed() -> QuerySet[OutreachThread, int]:
         thread=OuterRef("pk"), sender=Sender.JULIAN, text__iregex=_VIDEO
     )
     decided = Draft.objects.filter(thread=OuterRef("pk"), state=State.SKIPPED).filter(
-        kind__in=[Kind.VIDEO_OWED, Kind.VIDEO_READY]
+        kind__in=_NO_VIDEO
     )
     return (
         OutreachThread.objects.filter(~Exists(sent), ~Exists(decided), never_write=False)
@@ -306,21 +321,22 @@ def first_yes_at(threads: QuerySet[OutreachThread]) -> datetime | None:
     return first or threads.aggregate(at=Min("auto_replied_at"))["at"]
 
 
-def is_owed(thread: OutreachThread) -> bool:
-    """Whether the shop said yes 2 days ago and still waits for its video: none was emailed, it
-    didn't make one with its own link, and Julian didn't skip it."""
+def is_owed(thread: OutreachThread, known: chats.Shops) -> bool:
+    """Whether the shop said yes 2 days ago and still waits for its video: none was emailed or
+    is being made by itself, it didn't make one with its own link, and Julian didn't skip it."""
     shops = same_shop(thread)
     since = thread.auto_replied_at or said_yes_at(thread)
     if since is None or since > timezone.now() - OWED_AFTER:
         return False
-    if OutreachMessage.objects.filter(
-        thread__in=shops, sender=Sender.JULIAN, text__iregex=_VIDEO
-    ).exists():
+    if video_was_emailed(shops):
         return False
-    if ShopLink.objects.filter(thread__in=shops, started_at__isnull=False).exists():
+    if made_its_own(shops):
         return False
+    under_way = AutomaticAd.under_way()
+    if under_way.exists() and under_way.filter(thread__in=known.same_shop(thread)).exists():
+        return False  # Its own row says how that ad stands.
     of_shop = Draft.objects.filter(thread__in=shops)
-    decided = Q(state=State.SKIPPED, kind__in=[Kind.VIDEO_OWED, Kind.VIDEO_READY])
+    decided = Q(state=State.SKIPPED, kind__in=_NO_VIDEO)
     if of_shop.filter(decided | Q(state=State.SENT, kind=Kind.VIDEO_READY)).exists():
         return False
     # Two threads with one shop still owe it one video.

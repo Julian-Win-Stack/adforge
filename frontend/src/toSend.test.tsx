@@ -52,6 +52,8 @@ const draft = (over: Partial<DraftRow> = {}): DraftRow => ({
   sending: false,
   send_problem: "",
   may_have_gone: false,
+  // The server gives a page to every draft's row, null for one with an email.
+  ...{ page: null },
   ...over,
 });
 
@@ -407,6 +409,32 @@ test("a shop whose ad was started leads to its chat, not to a second ad", async 
   expect(screen.queryByRole("button", { name: "Start its ad" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Open its chat" }));
   expect(onOpenChat).toHaveBeenCalledWith("begun");
+});
+
+test("an ad made by itself leads to its chat, and says why it needs you", async () => {
+  rows = [
+    { ...pick(["stuck"]), id: "automatic-1", kind: "needs_you", reason: "Its chat is paused." },
+    { ...pick(["going"]), id: "automatic-2", kind: "being_made", reason: "" },
+  ];
+  const { user, onOpenChat } = shown();
+  expect(await screen.findByText("Its ad needs you")).toBeTruthy();
+  expect(screen.getByText(/^Its chat is paused\./)).toBeTruthy();
+  expect(screen.getByText("Its ad is being made")).toBeTruthy();
+  for (const name of ["Send", "Skip"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByText(/goes out on/)).toBeNull();
+  await user.click(screen.getAllByRole("button", { name: "Open its chat" })[0]);
+  expect(onOpenChat).toHaveBeenCalledWith("stuck");
+});
+
+test("a shop whose product wasn't found has Start its ad", async () => {
+  const page = { url: "https://birch.example", words: "Open its site", shared: false };
+  // The server gives this row an email's fields too, all blank.
+  rows = [{ ...draft({ text: "" }), chats: [], kind: "no_page", draft: 8, page }];
+  shown();
+  expect(await screen.findByText("No product page found")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Start its ad" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open its site" })).toBeTruthy();
+  expect(screen.queryByText(/goes out on/)).toBeNull();
 });
 
 test("the last Skip can be undone, or says why not", async () => {

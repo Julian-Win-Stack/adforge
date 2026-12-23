@@ -10,6 +10,7 @@ from datetime import datetime
 from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q, QuerySet
 
@@ -69,6 +70,15 @@ class Shops:
         product = getattr(session, "product", None)
         return Match(tuple(sorted(self._selling_on(product.product_url if product else ""))))
 
+    def same_shop(self, thread: OutreachThread) -> set[int]:
+        """This thread and every other with its shop: written to at the same address, or with
+        the same site of its own."""
+        written_to = OutreachThread.objects.filter(shop_email__iexact=thread.shop_email)
+        sites = _own_sites(thread.website, thread.shop_email)
+        return {thread.pk, *written_to.values_list("pk", flat=True)}.union(
+            *(self._by_site.get(site, set()) for site in sites)
+        )
+
     def _named(self, words: str) -> set[int] | None:
         """The threads whose links are in these words; None when they hold no such link."""
         instantly = [unquote(one) for one in _INSTANTLY.findall(words)]
@@ -100,6 +110,15 @@ def _own_sites(website: str, email: str) -> set[str]:
     return {site for site in sites if site and not is_shared_site(site)}
 
 
+def is_own_page(thread: OutreachThread, page: str) -> bool:
+    """Whether this page is on a site that is the thread's shop's alone."""
+    site = _site(page)
+    return any(
+        site == own or site.endswith(f".{own}")
+        for own in _own_sites(thread.website, thread.shop_email)
+    )
+
+
 def _site(address: str) -> str:
     try:
         return site_of(urlsplit(address if "://" in address else f"https://{address}"))
@@ -113,6 +132,38 @@ def made_by_staff() -> QuerySet[Session]:
     return Session.objects.filter(
         Q(owner__is_staff=True) | Q(owner=None), deleted_at=None
     ).select_related("owner", "shop_chat", "staff_note", "product")
+
+
+def for_shop(threads: Iterable[OutreachThread], shops: Shops) -> Session | None:
+    """A chat staff made that is for the shop of these threads, or may be, whatever its status."""
+    listed = list(threads)
+    ids = {thread.pk for thread in listed}
+    likely = made_by_staff().filter(_may_be_for(listed))
+    return next((one for one in likely if ids.intersection(shops.of(one).threads)), None)
+
+
+def of_shops_own(threads: Iterable[OutreachThread]) -> Session | None:
+    """A chat on the site of these threads' shop that an account of a shop made: it signed up
+    without its own link. Also a chat it deleted since."""
+    listed = list(threads)
+    on_site = Q()
+    for thread in listed:
+        on_site |= _on_its_site(thread)
+    if not on_site:
+        return None
+    found = (
+        Session.objects.filter(on_site, owner__in=User.objects.filter(is_staff=False))
+        .select_related("product")
+        .order_by("-created_at")
+    )
+    return next(
+        (
+            one
+            for one in found
+            if any(is_own_page(thread, one.product.product_url) for thread in listed)
+        ),
+        None,
+    )
 
 
 @dataclass(frozen=True)
@@ -144,14 +195,6 @@ class Chat:
 
 def of_thread(thread: OutreachThread, shops: Shops) -> list[Chat]:
     """The thread's chats, newest first."""
-    may_be = Q(shop_chat__thread=thread)
-    for site in _own_sites(thread.website, thread.shop_email):
-        may_be |= Q(product__product_url__icontains=site)
-    own_id = thread.external_id
-    if thread.mailbox.kind == Mailbox.Kind.GMAIL and own_id.isdecimal():
-        own_id = f"{int(own_id):016x}"
-    for written in {own_id, quote(own_id, safe="")}:
-        may_be |= Q(name__icontains=written) | Q(staff_note__text__icontains=written)
     # A second thread with the shop can come in later, and the chat then fits both. Its email
     # that already waits, maybe with Julian's own words, stays where it is.
     drafted = set(
@@ -165,9 +208,32 @@ def of_thread(thread: OutreachThread, shops: Shops) -> list[Chat]:
         return match.thread == thread.pk or (session.pk in drafted and thread.pk in match.threads)
 
     sessions = [
-        one for one in made_by_staff().filter(may_be).order_by("-created_at", "pk") if is_its(one)
+        one
+        for one in made_by_staff().filter(_may_be_for([thread])).order_by("-created_at", "pk")
+        if is_its(one)
     ]
     return _with_videos(sessions, thread)
+
+
+def _may_be_for(threads: Iterable[OutreachThread]) -> Q:
+    """A wide net for the chats of these threads. `Shops.of` decides."""
+    may_be = Q(pk__in=[])
+    for thread in threads:
+        may_be |= Q(shop_chat__thread=thread) | _on_its_site(thread)
+        own_id = thread.external_id
+        if thread.mailbox.kind == Mailbox.Kind.GMAIL and own_id.isdecimal():
+            own_id = f"{int(own_id):016x}"
+        for written in {own_id, quote(own_id, safe="")}:
+            may_be |= Q(name__icontains=written) | Q(staff_note__text__icontains=written)
+    return may_be
+
+
+def _on_its_site(thread: OutreachThread) -> Q:
+    """A wide net again: the chats whose product page may be on the shop's own site."""
+    on_site = Q()
+    for site in _own_sites(thread.website, thread.shop_email):
+        on_site |= Q(product__product_url__icontains=site)
+    return on_site
 
 
 def _with_videos(sessions: list[Session], thread: OutreachThread | None) -> list[Chat]:

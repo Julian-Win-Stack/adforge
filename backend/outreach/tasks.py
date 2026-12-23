@@ -7,6 +7,7 @@ from celery import shared_task
 from jobs.job_locks import try_one_at_a_time
 
 from . import (
+    automatic_ads,
     automatic_reply,
     draft_writing,
     drafts,
@@ -30,6 +31,9 @@ _DRAFTS_LOCK = 2020
 _WRITE_LOCK = 20201
 # "One search for a link's product at a time": it costs money, and two drafts can ask for it.
 _SEARCH_LOCK = 20202
+# "One look at the ads to start by themselves at a time", and the same for each one under way.
+_START_ADS_LOCK = 20203
+_LOOK_AFTER_LOCK = 20204
 # The worker makes the ads too, so many drafts at once wait for each other, not the ads for them.
 _WRITTEN_AT_ONCE = 5
 
@@ -136,6 +140,25 @@ def find_shop_link_product(link_id: int) -> None:
         link = looking.select_related("thread").filter(pk=link_id).first()
         if link is not None:
             shop_links.find_product(link)
+
+
+@shared_task
+def make_ads_by_itself() -> None:
+    """Every 15 seconds (adforge/settings.py:CELERY_BEAT_SCHEDULE): look after the ads AdForge
+    is making by itself, and start the ones that are due (automatic_ads.py)."""
+    for pk in automatic_ads.unfinished().values_list("pk", flat=True):
+        look_after_automatic_ad.apply_async((pk,), expires=15)
+    with try_one_at_a_time(_START_ADS_LOCK, "all") as ours:
+        to_search = automatic_ads.start_due() if ours else []
+    for link_id in to_search:
+        find_shop_link_product.apply_async((link_id,), expires=15)
+
+
+@shared_task
+def look_after_automatic_ad(ad_id: int) -> None:
+    with try_one_at_a_time(_LOOK_AFTER_LOCK, str(ad_id)) as ours:
+        if ours:
+            automatic_ads.look_after(ad_id)
 
 
 @shared_task
