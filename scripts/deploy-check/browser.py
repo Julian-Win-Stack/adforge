@@ -57,6 +57,8 @@ class Tab:
         self.opening = True
         # Its page is gone for good, so a new tab has to take its place.
         self.lost = False
+        # It reloaded itself, as an open tab does for a new version.
+        self.reloaded = False
         self.open_requests: dict[Request, float] = {}
         # Only the chat needs a sign-in; a shared video's viewer has none.
         headers = {"Authorization": f"Bearer {machine.key}"} if part == "chat tab" else {}
@@ -140,10 +142,11 @@ class Tab:
         # A reload that failed shows the browser's own error page, at another address.
         ours = self.page.url.startswith(self.machine.address)
         if self.part == "chat tab" and ours and not self.opening:
+            self.reloaded = True
             self.record.note("tab_reloaded", self.part, "the tab reloaded itself")
 
     def open(self) -> None:
-        self.opening = True
+        self.opening, self.reloaded = True, False
         try:
             self.page.goto(self.address, wait_until="domcontentloaded", timeout=OPEN_TIMEOUT_MS)
         except Error:
@@ -234,6 +237,11 @@ def browse(
                     chat.close()
                     clock.wait_for_timeout(OPEN_AGAIN_MS)
                     chat = opened("chat tab", f"/chats/{chat_id}")
+                elif chat.reloaded:
+                    # The app comes back on its start page (frontend/src/App.tsx keeps no open
+                    # chat over a reload), where nothing would be asked about the chat.
+                    clock.wait_for_timeout(OPEN_AGAIN_MS)
+                    chat.open()
                 clock.wait_for_timeout(LOOK_EVERY_MS)
             if not shared.is_open():
                 clock.wait_for_timeout(OPEN_AGAIN_MS)

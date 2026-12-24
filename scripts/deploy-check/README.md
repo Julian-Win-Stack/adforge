@@ -48,7 +48,7 @@ A failure is:
 - an upload that didn't arrive whole;
 - a browser tab that crashed (a new one takes its place), or a browser that stopped answering, which is counted when you stop the robot.
 
-Errors in the browser's console are listed and not counted. A tab that hasn't moved to the new version is said in words and not counted.
+Errors in the browser's console are listed and not counted. A tab that hasn't moved to the new version is said in words and not counted. Nor is it counted that the app comes back on its start page when an open tab moves, not in the chat it was in (seen Dec 24 2026): the robot opens the chat again.
 
 ## What it does
 

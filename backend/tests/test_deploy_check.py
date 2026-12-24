@@ -575,6 +575,9 @@ def test_a_chat_tab_that_reloads_itself_is_seen(
     tab = tabs("chat tab")
     tab.page.evaluate("location.reload()")
     tab.page.wait_for_timeout(300)
+    assert tab.reloaded
+    tab.open()
+    assert not tab.reloaded
     tab.close()
     assert [line["kind"] for line in kept.close()["lines"]].count("tab_reloaded") == 1
 
