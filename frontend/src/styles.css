@@ -7196,6 +7196,46 @@ button.watch-question-choice:hover:not(:disabled) {
   gap: 12px;
 }
 
+/* A viewer's own words can be long. */
+.watch-question-said {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* The row for words with no pick (ticket #2072): an answer row's shape that is typed in. */
+.watch-question-own {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+}
+
+.watch-question-own:focus-within {
+  border-color: var(--border-focus);
+}
+
+.watch-question-own-text {
+  width: 100%;
+  min-height: 42px;
+  padding: 11px 14px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  line-height: 20px;
+}
+
+/* The top margin keeps its touch area off the words. */
+.watch-question-own .post-question-send {
+  margin: 6px 10px 10px;
+}
+
 .watch-question-change {
   flex: none;
   color: var(--text);

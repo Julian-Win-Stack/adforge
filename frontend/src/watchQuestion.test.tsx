@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { SharedQuestion } from "./api";
+import type { SharedAnswerPick, SharedQuestion } from "./api";
 import { forgetForTests } from "./pageSeen";
 import { WatchPage } from "./WatchPage";
 
@@ -10,6 +10,7 @@ import { WatchPage } from "./WatchPage";
 const UNANSWERED: SharedQuestion = {
   answer: null,
   text_sent: false,
+  own_words: "",
   shop_link: null,
   link_in_email: false,
   seen_before: false,
@@ -44,7 +45,12 @@ async function open(question?: SharedQuestion) {
       if (refuse) return new Response(null, { status: 500 });
       const said = JSON.parse(String(init?.body)) as Record<string, string>;
       posts.push(said);
-      kept = { ...kept!, answer: said.answer as "yes", text_sent: "text" in said };
+      kept = {
+        ...kept!,
+        answer: said.answer as SharedAnswerPick,
+        text_sent: "text" in said,
+        own_words: said.answer === "own_words" ? said.text : "",
+      };
       return Response.json(kept);
     }
     if (url === "/api/shared/code/seen/")
@@ -288,10 +294,9 @@ test.each([
   ["no_video_ads", ASKED, null],
 ] as const)("after %s, a later visit shows the state after it", async (answer, says, button) => {
   await open({
+    ...UNANSWERED,
     answer,
-    text_sent: false,
     shop_link: "/start/abc",
-    link_in_email: false,
     seen_before: true,
   });
 
@@ -336,6 +341,72 @@ test("Change brings the four answers back: the same one keeps it, another replac
   expect(screen.getByLabelText("What should change? (optional)")).toBeTruthy();
 });
 
+const ownWords = () =>
+  screen.queryByRole("textbox", { name: "Or tell me in your own words" }) as HTMLTextAreaElement;
+const send = () => screen.queryByRole("button", { name: "Send" }) as HTMLButtonElement;
+
+test("words go with no tap, show back, and Change brings them back to edit", async () => {
+  const page = await open({ ...UNANSWERED, shop_link: "/start/abc" });
+  page.play();
+  page.end();
+  expect(ownWords().placeholder).toBe("Or tell me in your own words…");
+  expect(send()).toBeNull();
+
+  fireEvent.focus(ownWords());
+  expect(send().disabled).toBe(true);
+  fireEvent.change(ownWords(), { target: { value: " \n" } });
+  expect(send().disabled).toBe(true);
+  expect(screen.getByRole("button", { name: "Yes, I'd post it" })).toBeTruthy();
+  fireEvent.change(ownWords(), { target: { value: "The music is too loud" } });
+  fireEvent.click(send());
+
+  expect(await screen.findByText("You said: “The music is too loud”")).toBeTruthy();
+  expect(posts).toMatchObject([{ answer: "own_words", text: "The music is too loud" }]);
+  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("link", { name: "Change it free in AdForge" })).toBeTruthy();
+
+  // The same words again are no new answer.
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(ownWords().value).toBe("The music is too loud");
+  fireEvent.click(send());
+  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(posts).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.change(ownWords(), { target: { value: "Too dark" } });
+  fireEvent.click(send());
+  expect(await screen.findByText("You said: “Too dark”")).toBeTruthy();
+  expect(posts[1]).toMatchObject({ answer: "own_words", text: "Too dark" });
+});
+
+test("words from an earlier visit are in the row on Change, and a tap replaces them", async () => {
+  await open({
+    ...UNANSWERED,
+    answer: "own_words",
+    text_sent: true,
+    own_words: "Too loud",
+    seen_before: true,
+  });
+  expect(screen.getByText("You said: “Too loud”")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(ownWords().value).toBe("Too loud");
+  fireEvent.click(screen.getByRole("button", { name: "Yes, I'd post it" }));
+  expect(await screen.findByText("It's yours. Post it anywhere.")).toBeTruthy();
+  expect(posts).toMatchObject([{ answer: "yes" }]);
+});
+
+test("words that couldn't be sent stay in the row", async () => {
+  await open({ ...UNANSWERED, seen_before: true });
+  refuse = true;
+  fireEvent.focus(ownWords());
+  fireEvent.change(ownWords(), { target: { value: "Too loud" } });
+  fireEvent.click(send());
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(ownWords().value).toBe("Too loud");
+});
+
 test("a link with no question stays as it was when paused or over", async () => {
   const page = await open();
   page.play();
@@ -349,13 +420,13 @@ test("a link with no question stays as it was when paused or over", async () => 
 // Once a shop has started, its link signs in anyone who opens it, and videos get forwarded.
 test.each([
   ["yes", "To make another ad free, open your own link in Julian's email."],
+  ["own_words", "To change it free, open your own link in Julian's email."],
   ["product_wrong", "To fix it free, open your own link in Julian's email."],
   ["no_video_ads", null],
 ] as const)("after %s, a viewer not given the link is told where it is", async (answer, line) => {
   await open({
+    ...UNANSWERED,
     answer,
-    text_sent: false,
-    shop_link: null,
     link_in_email: true,
     seen_before: true,
   });
