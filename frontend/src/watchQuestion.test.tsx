@@ -49,7 +49,7 @@ async function open(question?: SharedQuestion) {
         ...kept!,
         answer: said.answer as SharedAnswerPick,
         text_sent: "text" in said,
-        own_words: said.answer === "own_words" ? said.text : "",
+        own_words: said.text ?? "",
       };
       return Response.json(kept);
     }
@@ -83,7 +83,10 @@ async function open(question?: SharedQuestion) {
     fire,
     wait,
     play: () => act(() => void video.play()),
-    pause() {
+    /** Paused after playing to `at` of its 10 seconds. */
+    pause(at = 8) {
+      video.currentTime = at;
+      fire("timeupdate");
       paused = true;
       fire("pause");
     },
@@ -98,7 +101,18 @@ async function open(question?: SharedQuestion) {
 }
 
 const heading = () => screen.queryByRole("heading")?.textContent ?? null;
-const ASKED = "Julian here. I made this for you. Is it good enough to post?";
+const ASKED = "Is it good enough to post?";
+/** The quiet lines above and under the question, as shown. */
+const around = () =>
+  [...document.querySelectorAll(".question-line")].map((line) => line.textContent);
+const FIRST = [
+  "Julian here. I built this alone and made this for you.",
+  "Be as harsh as you like. I truly want to understand you guys.",
+];
+const AGAIN = [
+  "Julian here again. Your answer would mean a lot to me.",
+  "One tap is enough, even a harsh one.",
+];
 
 test("the question shows when the video ends, and Watch again plays it from the start", async () => {
   const page = await open(UNANSWERED);
@@ -196,14 +210,68 @@ test("an answer from an earlier visit is not a question seen", async () => {
 test("a pause shows the question, and a press on the picture carries on from there", async () => {
   const page = await open(UNANSWERED);
   page.play();
-  page.video.currentTime = 4;
   page.pause();
   page.wait();
   expect(heading()).toBe(ASKED);
 
   fireEvent.click(page.video);
-  expect(page.video.currentTime).toBe(4);
+  expect(page.video.currentTime).toBe(8);
   expect(heading()).toBeNull();
+});
+
+test("a pause before three quarters leaves the video as it is, a later one asks", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.pause(7.4);
+  page.wait(2000);
+  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
+  expect(screen.queryByRole("button", { name: /watch/i })).toBeNull();
+
+  // Looking for a place while paused is not a pause there.
+  page.video.currentTime = 9;
+  page.fire("seeked");
+  page.wait();
+  expect(heading()).toBeNull();
+  Object.defineProperty(page.video, "ended", { value: true, configurable: true });
+  page.video.currentTime = 10;
+  page.fire("seeked");
+  page.wait();
+  expect(heading()).toBeNull();
+  Reflect.deleteProperty(page.video, "ended");
+
+  page.play();
+  page.pause(7.6);
+  page.wait();
+  expect(heading()).toBe(ASKED);
+
+  // On every watch: an early pause does nothing the second time either.
+  page.wait();
+  page.play();
+  page.pause(3);
+  page.wait();
+  expect(heading()).toBeNull();
+  page.play();
+  page.pause(7.6);
+  page.wait();
+  expect(around()).toEqual(AGAIN);
+});
+
+test("after a pause the button is Keep watching, and it carries on from there", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.pause();
+  page.wait();
+  expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Keep watching" }));
+  expect(page.video.currentTime).toBe(8);
+  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
+
+  page.end();
+  expect(screen.queryByRole("button", { name: "Keep watching" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Watch again" })).toBeTruthy();
 });
 
 test("dragging the video's time bar never brings the question up", async () => {
@@ -321,6 +389,32 @@ test("someone who watched before is asked at once, beside the round play button"
   expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
   page.play();
   expect(heading()).toBeNull();
+  page.pause(2);
+  page.wait(1000);
+  expect(heading()).toBeNull();
+});
+
+test("a video that stops to load and plays on is not watched again", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.pause();
+  // The page asks for an instant only, as when the video itself plays on after a stop.
+  page.wait(410);
+  page.play();
+  page.end();
+  expect(around()).toEqual(FIRST);
+});
+
+test("after the end, moved back without playing, the button is Keep watching", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.end();
+  expect(screen.getByRole("button", { name: "Watch again" })).toBeTruthy();
+
+  Object.defineProperty(page.video, "ended", { value: false });
+  page.video.currentTime = 8;
+  page.fire("seeked");
+  expect(screen.getByRole("button", { name: "Keep watching" })).toBeTruthy();
 });
 
 test("Change brings the four answers back: the same one keeps it, another replaces it", async () => {
@@ -380,7 +474,7 @@ test("words go with no tap, show back, and Change brings them back to edit", asy
   expect(posts[1]).toMatchObject({ answer: "own_words", text: "Too dark" });
 });
 
-test("words from an earlier visit are in the row on Change, and a tap replaces them", async () => {
+test("words from an earlier visit are in the row on Change, and go with a tap", async () => {
   await open({
     ...UNANSWERED,
     answer: "own_words",
@@ -394,7 +488,35 @@ test("words from an earlier visit are in the row on Change, and a tap replaces t
   expect(ownWords().value).toBe("Too loud");
   fireEvent.click(screen.getByRole("button", { name: "Yes, I'd post it" }));
   expect(await screen.findByText("It's yours. Post it anywhere.")).toBeTruthy();
-  expect(posts).toMatchObject([{ answer: "yes" }]);
+  expect(posts).toMatchObject([{ answer: "yes", text: "Too loud" }]);
+});
+
+test("a tap sends the words in the row with it, and Change brings them back", async () => {
+  await open({ ...UNANSWERED, seen_before: true });
+  fireEvent.change(ownWords(), { target: { value: "The clasp is too big" } });
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, the product looks wrong" }));
+  expect(await screen.findByText("You said: Not yet, the product looks wrong")).toBeTruthy();
+  expect(posts).toMatchObject([{ answer: "product_wrong", text: "The clasp is too big" }]);
+  expect(screen.getByText("“The clasp is too big”")).toBeTruthy();
+  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+
+  // Another answer takes the same words along; the same answer and words are nothing new.
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(ownWords().value).toBe("The clasp is too big");
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, the product looks wrong" }));
+  expect(posts).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, it's not my style" }));
+  expect(await screen.findByText("You said: Not yet, it's not my style")).toBeTruthy();
+  expect(posts[1]).toMatchObject({ answer: "not_my_style", text: "The clasp is too big" });
+
+  // Emptied, the row sends none.
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.change(ownWords(), { target: { value: " " } });
+  fireEvent.click(screen.getByRole("button", { name: "Yes, I'd post it" }));
+  expect(await screen.findByText("It's yours. Post it anywhere.")).toBeTruthy();
+  expect(posts[2]).not.toHaveProperty("text");
 });
 
 test("words that couldn't be sent stay in the row", async () => {
@@ -405,6 +527,46 @@ test("words that couldn't be sent stay in the row", async () => {
   fireEvent.click(send());
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(ownWords().value).toBe("Too loud");
+});
+
+test("watching again with no answer changes the words around the question, for good", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.pause();
+  page.wait();
+  expect(heading()).toBe(ASKED);
+  expect(around()).toEqual(FIRST);
+  expect(screen.getByRole("region", { name: ASKED })).toBeTruthy();
+  page.wait();
+
+  page.play();
+  page.end();
+  expect(heading()).toBe(ASKED);
+  expect(around()).toEqual(AGAIN);
+  page.play();
+  page.end();
+  expect(around()).toEqual(AGAIN);
+});
+
+test("a viewer who played on an earlier visit gets the second words at once", async () => {
+  await open({ ...UNANSWERED, seen_before: true });
+  expect(around()).toEqual(AGAIN);
+});
+
+test("once answered, only the question stays, watched again or being changed", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.end();
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, it's not my style" }));
+  await screen.findByText("You said: Not yet, it's not my style");
+  expect(heading()).toBe(ASKED);
+  expect(around()).toEqual([]);
+
+  page.play();
+  page.end();
+  expect(around()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(around()).toEqual([]);
 });
 
 test("a link with no question stays as it was when paused or over", async () => {

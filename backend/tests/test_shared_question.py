@@ -120,7 +120,9 @@ def test_a_viewer_is_asked_answers_and_later_sees_their_answer(
         answered(shared, {"answer": "product_wrong", "text": "The clasp is too big."})
     kept = SharedAnswer.objects.get()
     assert (kept.shared_video, kept.viewer, kept.text) == (shared, VIEWER, "The clasp is too big.")
-    assert opened(shared) == says("product_wrong", sent=True, seen=True)
+    assert opened(shared) == says(
+        "product_wrong", sent=True, seen=True, own_words="The clasp is too big."
+    )
     assert queued == [kept.pk]
 
 
@@ -165,7 +167,7 @@ def test_staff_see_what_a_shop_sees_and_nothing_of_theirs_is_kept(
     assert (status, state) == (200, says("yes", seen=True) | button)
     assert own.sent_at is None  # The shop hasn't been given it.
     _, state = answered(shared, {"answer": "product_wrong", "text": "Too big."})
-    assert state == says("product_wrong", sent=True, seen=True) | button
+    assert state == says("product_wrong", sent=True, seen=True, own_words="Too big.") | button
     _, state = answered(shared, {"answer": "no_video_ads", "text": " "})
     assert state == says("no_video_ads", seen=True)
     _, state = answered(shared, {"answer": "own_words", "text": " Too loud. "})
@@ -203,8 +205,10 @@ def test_a_different_answer_replaces_the_first_and_takes_text_again(julian: User
     shared = link(julian)
     kept, new = shared_question.save(shared, VIEWER, WRONG, "\x00" + "x" * 2100)
     assert (new, kept.text) == (True, "x" * shared_question.TEXT_LIMIT)
-    kept, new = shared_question.save(shared, VIEWER, WRONG, "Again")
+    kept, new = shared_question.save(shared, VIEWER, WRONG, "x" * 2100)
     assert (new, kept.text) == (False, "x" * shared_question.TEXT_LIMIT)
+    kept, new = shared_question.save(shared, VIEWER, WRONG, "Again")
+    assert (new, kept.text) == (True, "Again")
 
     kept, new = shared_question.save(shared, VIEWER, SharedAnswer.Answer.NOT_MY_STYLE)
     assert (new, kept.answer, kept.text_sent_at) == (True, "not_my_style", None)
@@ -293,6 +297,20 @@ def test_a_tap_replaces_words_with_no_pick_and_clears_them(julian: User) -> None
 
     assert (new, kept.answer, kept.text, kept.text_sent_at) == (True, WRONG, "", None)
     assert opened(shared) == says("product_wrong", seen=True)
+
+
+def test_a_tap_with_words_keeps_and_mails_both(julian: User) -> None:
+    shared = link(julian)
+    shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+
+    kept, new = shared_question.save(shared, VIEWER, WRONG, "Too loud.")
+    answer_mail.send(kept.pk)
+
+    assert (new, kept.answer, kept.text) == (True, WRONG, "Too loud.")
+    assert opened(shared) == says("product_wrong", sent=True, seen=True, own_words="Too loud.")
+    (only,) = mail.outbox
+    assert only.subject == "Cuban link bracelet answered: Not yet, the product looks wrong"
+    assert "“Too loud.”" in only.body
 
 
 def test_words_with_no_pick_lead_to_the_shops_own_link(julian: User) -> None:

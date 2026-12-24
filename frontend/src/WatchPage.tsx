@@ -7,14 +7,8 @@ import {
   type SharedQuestion,
 } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
-import { WatchAgainIcon } from "./icons";
-import {
-  playStartsOver,
-  questionSeen,
-  sharedVideoTaken,
-  startSharedRecording,
-  viewerId,
-} from "./pageSeen";
+import { PlayIcon, WatchAgainIcon } from "./icons";
+import { questionSeen, sharedVideoTaken, startSharedRecording, viewerId } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { useHalfOnScreen } from "./useHalfOnScreen";
 import { usePlayThrough } from "./usePlayThrough";
@@ -34,15 +28,28 @@ export function watchCode(): string | null {
   }
 }
 
+/** The question was on the page once it stayed this long: a video that stopped to load rests
+ * for an instant as it plays on. */
+const SHOWN_MS = 300;
+
 /** The page a shared link opens (spec #1330), for anyone holding it: no account, no
  * sign-in, nothing else of the app. The video plays from the exact file the app keeps, and
  * Download saves that file. On a link staff made for a shop, the video steps back when it is
- * paused or ends, and one question shows under it (ticket #2015). */
+ * paused late or ends, and one question shows under it (ticket #2015). */
 export function WatchPage({ code }: { code: string }) {
   // undefined while asking, null when the link no longer works.
   const [link, setLink] = useState<OpenedLink | null | undefined>(undefined);
   const [question, setQuestion] = useState<SharedQuestion | null>(null);
   const [resting, setResting] = useState(false);
+  // The question was on the page, and the video has played since.
+  const [again, setAgain] = useState(false);
+  useEffect(() => {
+    if (!resting) return;
+    const since = Date.now();
+    return () => {
+      if (Date.now() - since >= SHOWN_MS) setAgain(true);
+    };
+  }, [resting]);
   const [failed, setFailed] = useState(false);
   // The iPhone's own full-screen player is over the page.
   const [covered, setCovered] = useState(false);
@@ -106,7 +113,11 @@ export function WatchPage({ code }: { code: string }) {
           {question && (
             // Kept while the video plays again, so words not sent yet stay.
             <div ref={place} className="watch-question-place" hidden={!resting}>
-              <WatchQuestion question={question} save={save} />
+              <WatchQuestion
+                question={question}
+                again={again || (link.question?.seen_before ?? false)}
+                save={save}
+              />
             </div>
           )}
         </>
@@ -122,14 +133,23 @@ function leavePhoneFullscreen(video: PhoneVideo) {
     video.webkitExitFullscreen?.();
 }
 
+/** A pause asks only this far into the video or later (ticket #2074): by then the viewer has
+ * seen all but its end. */
+const ASKS_FROM = 3 / 4;
+
+function isLate(video: HTMLVideoElement): boolean {
+  return video.currentTime >= video.duration * ASKS_FROM;
+}
+
 type PhoneVideo = HTMLVideoElement & {
   webkitDisplayingFullscreen?: boolean;
   webkitExitFullscreen?: () => void;
 };
 
 /** The shared video: its first picture shows at once while it loads, and once pressed it plays
- * only when it can play through without stopping (spec #1413). On a page that asks, once paused
- * or over it shrinks with Watch again on it; a press on the picture carries on instead. */
+ * only when it can play through without stopping (spec #1413). On a page that asks, it shrinks
+ * on a pause late in it, with Keep watching on it, which a press on the picture does too, and
+ * once over, with Watch again. */
 function SharedVideo({
   url,
   asks,
@@ -162,13 +182,15 @@ function SharedVideo({
   const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
   const paused = useResting(player, src ?? "");
+  const [ended, setEnded] = useState(false);
+  const [pausedLate, setPausedLate] = useState(false);
   // Not while a start waits to load, or under a full-screen video.
-  const stopped = look.started ? paused : atOnce;
+  const stopped = look.started ? paused && (ended || pausedLate) : atOnce;
   const resting = asks && stopped && !look.pending && !look.fullscreen;
   const watched = resting && look.started;
   useEffect(() => onResting(resting), [resting, onResting]);
 
-  // Watch again goes from under the keyboard, so its place moves to the video's controls.
+  // The button on the video goes from under the keyboard, so its place moves to the video's controls.
   const carriedOn = useRef(false);
   useEffect(() => {
     if (resting || !carriedOn.current) return;
@@ -176,20 +198,17 @@ function SharedVideo({
     player.current?.focus({ preventScroll: true });
   }, [resting]);
 
-  function carryOn(fromStart: boolean) {
+  /** Plays on from where it stopped, or from the start once it ended. */
+  function carryOn() {
     const video = player.current;
     if (!video) return;
-    if (fromStart) {
-      if (!video.ended) playStartsOver(video);
-      video.currentTime = 0;
-    }
+    if (ended) video.currentTime = 0;
     carriedOn.current = true;
     void video.play()?.catch(() => undefined);
   }
 
   // Not once it ended: then nobody pressed anything to stop it.
-  const [ended, setEnded] = useState(false);
-  useSecondPress(watched && !ended, () => carryOn(false));
+  useSecondPress(watched && !ended, carryOn);
 
   // The controls go when the video shrinks; a viewer on the keyboard stays on the video.
   const keyed = useRef(false);
@@ -202,7 +221,7 @@ function SharedVideo({
     keyed.current = true;
     if (!watched || (event.key !== " " && event.key !== "Enter")) return;
     event.preventDefault();
-    carryOn(false);
+    carryOn();
   }
 
   return (
@@ -219,20 +238,28 @@ function SharedVideo({
         onKeyDown={onKey}
         onPointerMove={() => (keyed.current = false)}
         onPlay={() => setEnded(false)}
+        onPause={(event) => setPausedLate(isLate(event.currentTarget))}
+        onSeeked={({ currentTarget: video }) => {
+          // Dragged to its end while paused, it hasn't played to its end.
+          if (!video.ended) setEnded(false);
+          // Moved late while paused, they are still looking for a place: nothing asks then.
+          if (!isLate(video)) setPausedLate(false);
+        }}
         onEnded={(event) => {
           setEnded(true);
           // The question is on the page, behind the full-screen video.
           if (asks) leavePhoneFullscreen(event.currentTarget);
         }}
-        onClick={watched ? () => carryOn(false) : undefined}
+        onClick={watched ? carryOn : undefined}
         playsInline
         preload="auto"
         aria-label="Shared video"
       />
       <PlayThroughButton look={look} />
       {watched && (
-        <button type="button" className="watch-again tap-area" onClick={() => carryOn(true)}>
-          <WatchAgainIcon size={16} /> Watch again
+        <button type="button" className="watch-again tap-area" onClick={carryOn}>
+          {ended ? <WatchAgainIcon size={16} /> : <PlayIcon size={14} />}
+          {ended ? "Watch again" : "Keep watching"}
         </button>
       )}
     </div>

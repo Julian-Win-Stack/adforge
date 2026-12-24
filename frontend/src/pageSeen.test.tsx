@@ -325,6 +325,7 @@ test("play, pause and ended send one play id with the furthest second", async ()
   expect(new Set(played.map((row) => row.play)).size).toBe(1);
   expect(played[0]).toMatchObject({
     video: "/media/sessions/s1/ad.mp4",
+    from: 0,
     furthest: 0,
     length: 19,
     ended: false,

@@ -116,8 +116,9 @@ def _page(
     return {
         "answer": answer,
         "text_sent": text_sent,
-        # Words sent with no pick, which the page shows back and lets them edit.
-        "own_words": text if answer == SharedAnswer.Answer.OWN_WORDS else "",
+        # The words they sent, with a pick or without one: the page shows them back, and
+        # Change puts them in the row to edit.
+        "own_words": text,
         "shop_link": shop_link,
         "link_in_email": link_in_email,
         "seen_before": seen_before,
@@ -139,9 +140,9 @@ def save(
     link: SharedVideo, viewer: str, answer: SharedAnswer.Answer, text: str | None = None
 ) -> tuple[SharedAnswer, bool]:
     """Keeps the viewer's tap, and with `text` what they sent under it. A different answer
-    replaces the earlier one and its text, and takes text again; under one answer the first
-    text stands, but different words of their own are a new answer. Gives
-    the answer kept and whether anything new was."""
+    replaces the earlier one and its text, keeping only text that comes with it; under one
+    answer, different text replaces the earlier text. Gives the answer kept and
+    whether anything new was."""
     words = _clean(text)
     with transaction.atomic():
         _, new = SharedAnswer.objects.get_or_create(
@@ -155,10 +156,10 @@ def save(
             kept.text = kept.mailed_text = ""
             kept.text_sent_at = None
             new = True
-        if answer == SharedAnswer.Answer.OWN_WORDS and words != kept.text:
-            kept.answered_at = timezone.now()
-            kept.text_sent_at = None
-        if words and kept.text_sent_at is None:
+        if words and words != kept.text:
+            if answer == SharedAnswer.Answer.OWN_WORDS:
+                # The words are the answer.
+                kept.answered_at = timezone.now()
             kept.text = words
             kept.text_sent_at = timezone.now()
             new = True
