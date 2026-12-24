@@ -8,7 +8,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (read
   serves `/media` and the built page. At the website's own domain it serves the website
   (`website/`), whose Log in buttons go to the app at that domain's `app.` name.
 - The API is also open on the machine itself at `http://127.0.0.1:8000`, without the lock,
-  for scripts run there. Every call still needs an account (see Accounts): scripts send the
+  for scripts run there. It goes through Caddy too, so it works through a deploy. Every call still needs an account (see Accounts): scripts send the
   machine key.
 - Media, the database and Redis live in Docker volumes on the machine's disk.
 - Every night (11:17 UTC) beat deletes clip snapshots older than 7 days: the `clip_frame*.jpg` / `clip_frames*.jpg` stills cut from filmed clips for the clip judge and the Producer (`jobs.tasks.delete_old_clip_snapshots`, #1751). Whoever needs one again cuts it anew from its clip. No other ad file (drawn pictures, clips, finished ads, shop photos and pages) is ever deleted.
@@ -22,7 +22,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (read
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
 | `web.Dockerfile`, `publish-page.sh` | The built page and the website, and the script that puts them where Caddy serves them (the `page` service, which runs once in each deploy) |
 | `Caddyfile` | Caddy's rules. `web`, the door, is Caddy's own image and keeps running through a deploy |
-| `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts everything but the door |
+| `deploy.sh` | Puts new code on the machine, side by side with the old version or on the quiet path (see Deploying) |
 | `quiet-deploys.txt`, `quiet-lines.sh` | Changes that can't run beside the previous version, one line each, and the command that prints the lines two commits don't share |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
@@ -50,6 +50,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # OPENAI_PICTURES_PER_MINUTE=220   pictures this machine asks OpenAI for a minute; set 30 on the prototype box, which shares the live machine's 250 (docs/rate-limits.md)
 # STAFF_ALERTS_TO=<email>   the one address every email to staff goes to; unset, each goes to every active staff account, one Resend email apiece
 # STUCK_ALERTS=1   emails staff when a shop gets stuck (spec #1830; docs/how-it-works.md "Stuck alerts"); 0 sends none
+# DEPLOY_SIDE_BY_SIDE=app   deploys start the new app beside the old one, so people using the app never hold one back (see Deploying); unset, every deploy waits for a quiet app
 # MACHINE_NAME=live   names this machine on each finished video's stamp and on dev notes (spec #1974); default LANGFUSE_ENVIRONMENT. deploy.sh adds the commit and branch it built (GIT_COMMIT, GIT_BRANCH), so staff see "Made on <machine> · <branch> · <commit> · <time>" under each ad
 # READY_EMAILS=1   emails a shop owner when the ads they picked are ready (spec #1787); 0 sends none. Needs PUBLIC_APP_URL for the link, else off
 # SCREEN_RECORDINGS=0   records no shop owner's screen (see Screen recordings below); on by default
@@ -170,17 +171,76 @@ say what `backend/accounts/starting_terms.md` says.
   worker processes) and give their memory back after. Before the first live deploy of a build
   that uses it, check the live machine's memory against this with ads running.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
-- What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
-  fetch and check out the branch; build the new images while the old ones keep running; stop
-  if the new code's migrations are missing or clash (`makemigrations --check`) or Caddy refuses
-  the new `Caddyfile`; while ads are
-  being made or anyone has used the app in the last 5 minutes, check every 30 s (printing how
-  many) until neither, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75, says what
-  or who it waited for and restarts nothing, or exits 76 if the backend couldn't say); save the database to
-  `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
-  stops the deploy); check both again, and go back to waiting if someone or an ad started
-  during the save; then restart on the built images, publish the page once the new backend has
-  started, and have Caddy reload its rules. `FORCE=1` skips the wait.
+- What `deploy.sh` does is under Deploying, below.
+- Caddy writes one line per `/media` request (status, bytes, time, protocol, byte range;
+  cookies redacted) to `/data/logs/media.log` in the `caddydata` volume, rolled at 20 MiB, 3 kept.
+- A changed `deploy/.env` (a new `SITE_ADDRESS` or `WEBSITE_ADDRESS`, say) takes effect only
+  when `deploy.sh` restarts the services; `caddy reload` keeps the old values.
+- Never start a second worker, and never restart the worker while ads are being made: a
+  worker that starts marks every running step dead (`agents/tasks.py`,
+  `carry_on_after_the_worker_starts`). A machine reboot restarts the worker too.
+- Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
+  deploying user's `~/deploy-backups`): into an empty database,
+  `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.
+
+## Deploying
+
+`deploy.sh` leaves at once (exit 75) if another deploy is running. Then it fetches and checks out
+the branch, builds the new images while the old ones keep running, and stops if the new code's
+migrations are missing or clash (`makemigrations --check`) or Caddy refuses the new `Caddyfile`.
+Then it takes one of two paths and prints which and why.
+
+**Quiet path** (stop the old version, start the new one):
+
+1. While ads are being made or anyone has used the app in the last 5 minutes, check every 30 s
+   (printing how many) until neither, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits
+   75, says what or who it waited for and restarts nothing, or exits 76 if the backend couldn't
+   say).
+2. Save the database to `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept;
+   a failed save stops the deploy). Check both again, and go back to waiting if someone or an ad
+   started during the save.
+3. Restart on the built images: the old containers stop, the `migrate` service applies the
+   database changes, the new ones start, the page is published, and Caddy reloads its rules.
+   Caddy holds `/api`, `/shared` and the sign-in check in front of `/media` for up to 30 s until
+   the backend answers (about 13 s), instead of failing them with 502. An upload in progress is cut.
+
+**Side by side** (nobody on the app notices), on a machine whose `deploy/.env` says
+`DEPLOY_SIDE_BY_SIDE=app`:
+
+1. Wait while an ad is being made, and while a backend from the last deploy is still finishing.
+   People are not waited for. Same limit and exit codes. Save the database, check again.
+2. Apply the database changes, while the old backend serves. A table that is in use is waited for
+   3 s at a time.
+3. Start the new backend beside the old one. If it doesn't answer a request that reads the
+   database within 120 s, it is removed, nothing else is touched, the old one keeps serving and
+   the deploy fails. The database changes stay: the old code runs with them.
+4. Restart the worker, beat and mail. Before the visitors move, because a worker throws away a
+   task it doesn't know, and only new code queues new tasks.
+5. Point the door at the new backend: its name goes into `/etc/caddy/backend` (the `caddyrules`
+   volume), which Caddy reads for every request. The old one is told to stop: it finishes the
+   requests it has, for up to 30 minutes, and is removed. The deploy doesn't wait for that. A
+   reboot doesn't bring it back.
+6. Publish the page and have Caddy reload its rules.
+
+A machine that says `app` still takes the quiet path when:
+
+- a waiting database change is not safe beside the running code (`manage.py check_database_changes`);
+- the commits between the running version and the new one add or remove a line in
+  `quiet-deploys.txt`;
+- the door, Postgres or Redis changed (definition, image, their values in `.env`, a replaced
+  `gate.caddy`), or a service was added or removed;
+- it can't tell which backend or commit runs now, as after a deploy that was cut off halfway.
+
+`FORCE=1` skips the waits on either path, and doesn't change the path.
+
+The first deploy that brings this layout to a machine takes the quiet path and restarts the door,
+so add the `DEPLOY_SIDE_BY_SIDE` line after it. To switch back, remove the line: the next deploy
+takes the quiet path. So does going back to a commit from before this layout.
+
+While an old backend is still finishing, two containers run for the `backend` service, and
+`docker compose exec backend` picks the old one. Use the name in
+`docker compose -f deploy/compose.yml exec web cat /etc/caddy/backend` when it matters which.
+
 - **The door (`web`) keeps running through a deploy**, so page loads, videos and downloads go on.
   The page and the website go into a folder on the `page` volume and take over in one step
   (`publish-page.sh`). The `/assets/` files of earlier pages stay 7 days after their page is
@@ -204,25 +264,13 @@ say what `backend/accounts/starting_terms.md` says.
   the new script against the old backend, which can't say who is there, and exits 76: check
   by hand that no ad is being made and nobody is there, then use `FORCE=1`.
 - `FORCE=1` can't pass a deploy that is already waiting: stop that one first.
-- While the backend restarts (about 13 s), Caddy holds `/api`, `/shared` and the sign-in check
-  in front of `/media` for up to 30 s until it answers, instead of failing them with 502.
-- Caddy writes one line per `/media` request (status, bytes, time, protocol, byte range;
-  cookies redacted) to `/data/logs/media.log` in the `caddydata` volume, rolled at 20 MiB, 3 kept.
-- A changed `deploy/.env` (a new `SITE_ADDRESS` or `WEBSITE_ADDRESS`, say) takes effect only
-  when `deploy.sh` restarts the services; `caddy reload` keeps the old values.
-- Never start a second worker, and never restart the worker while ads are being made: a
-  worker that starts marks every running step dead (`agents/tasks.py`,
-  `carry_on_after_the_worker_starts`). A machine reboot restarts the worker too.
-- Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
-  deploying user's `~/deploy-backups`): into an empty database,
-  `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.
 
 ## Deploying by itself
 
 A machine can follow one branch: every 20 s `deploy/follow.sh` asks GitHub where the branch
 is, and when it has moved, runs `deploy.sh <branch>`. A push is live about a minute later,
 with no one asked. Then it checks the app: the API answers, and 20 s later every service still
-runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads and people using the app (here up to 30 min;
+runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads and, on the quiet path, people using the app (here up to 30 min;
 if it is still in use then, the next check tries again). A commit whose deploy failed is left
 alone until the branch moves again.
 

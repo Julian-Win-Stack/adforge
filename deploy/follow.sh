@@ -5,8 +5,8 @@
 #   follow.sh       deploy the followed branch if it moved
 #   follow.sh now   deploy it now, killing whatever is running (FORCE=1), even a commit that
 #                   failed before
-# deploy.sh still builds first and waits until no ad is being made and nobody has used
-# the app for 5 minutes, here up to DEPLOY_WAIT_MINUTES (default 30); if it is in use then, the next check tries again.
+# deploy.sh still builds first and waits until no ad is being made and, on its quiet path,
+# nobody has used the app for 5 minutes, here up to DEPLOY_WAIT_MINUTES (default 30); if it is in use then, the next check tries again.
 # A commit whose deploy failed is left alone until the branch moves again.
 # The followed branch is the first line of $FOLLOW_BRANCH_FILE; an empty file pauses it.
 set -uo pipefail

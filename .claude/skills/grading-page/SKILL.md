@@ -48,10 +48,10 @@ All of this runs on the Azure VM (`docs/azure.md`), from a folder outside the re
 1. **Set the round.** In the copied scripts, replace the round 8 names with this round's: `R8`/`R7` and `r8`/`r7` in `extract.py`, `build.py` and `page.js`; the "Round 8"/"Round 7" titles; the `r8-drafts`/`r8-view` storage keys. Then check for one-off reruns, like round 7's `n04 … (picker fix)` session and its `-picker-fix` folder, and for the hardcoded "17.8 MB" note in `build.py`. Set `LANGFUSE_SESSIONS_URL` to the Langfuse project's address ending in `/sessions/`.
 2. **Export the records.** From `/srv/adforge`:
    ```
-   docker cp ~/runs/<round>/ads.json adforge-backend-1:/tmp/r8-ads.json
+   docker compose -f deploy/compose.yml cp ~/runs/<round>/ads.json backend:/tmp/r8-ads.json
    docker compose -f deploy/compose.yml exec -T backend python manage.py shell < extract.py
-   docker cp adforge-backend-1:/tmp/r8-data.json data.json
-   docker cp adforge-backend-1:/tmp/r8-files.json files.json
+   docker compose -f deploy/compose.yml cp backend:/tmp/r8-data.json data.json
+   docker compose -f deploy/compose.yml cp backend:/tmp/r8-files.json files.json
    ```
    Pipe the script in with `<`. Look for its `OK` line among the app's start-up lines.
 3. **The prior round's grades:** `ArtifactData` list, collection `grades`, `query.limit` 200, `out_dir` `r7grades`. `build.py` reads `r7grades/grades/<doc id>.json`. Also save them to `/mnt/project-files/runs/<prior round>/julian-grades/` if they aren't there yet.
@@ -64,8 +64,8 @@ All of this runs on the Azure VM (`docs/azure.md`), from a folder outside the re
 5. **Build:** `python3 build.py test`. It writes `grading.html`, `test.html` (local media paths) and `need.json`.
 6. **Media out of the container.** Put `need.json`'s assets and files in `list.txt`, then:
    ```
-   docker cp list.txt adforge-backend-1:/tmp/r8-list.txt
-   docker exec adforge-backend-1 sh -c 'cd /app/media && tar cf - -T /tmp/r8-list.txt' | tar xf - -C media --one-top-level=raw
+   docker compose -f deploy/compose.yml cp list.txt backend:/tmp/r8-list.txt
+   docker compose -f deploy/compose.yml exec -T backend sh -c 'cd /app/media && tar cf - -T /tmp/r8-list.txt' | tar xf - -C media --one-top-level=raw
    ```
    Copy each file to `media/<hashed name>`, and each `files` key also to `m/<hashed name>`. The hashed name is the first 14 hex characters of the key's SHA-1 plus its lowercase extension. Use real copies, because uploads refuse hard links. Then delete `media/raw`.
 7. **Fit the limits, in bundles** (see "Media on the host"). Budget the media from `files.json` before uploading:

@@ -1,5 +1,5 @@
 """Run deploy/deploy.sh with a fake docker: it builds, waits, saves, checks again, then
-restarts."""
+restarts, or switches side by side when the machine says so."""
 
 import fcntl
 import os
@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -19,6 +20,46 @@ ROOT = Path(__file__).resolve().parents[2]
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
 args=" $* "
+# The backend's containers (backend_copies in deploy.sh), one a line: id, running, restart
+# policy, name.
+copies=$(dirname "$CALLS")/copies
+if [[ "$args" == " ps -aq "* ]]; then
+  cut -d' ' -f1 "$copies" 2>/dev/null; exit 0
+elif [[ "$args" == " inspect -f {{.Id}} "* ]]; then
+  cat "$copies"; exit 0
+elif [[ "$args" == *" inspect -f {{range .Config.Env}}"* ]]; then
+  echo "GIT_COMMIT=${RUNNING_COMMIT:-}"; exit 0
+elif [[ "$args" == *" inspect -f {{index .Config.Labels "* ]]; then
+  echo "hash-1 sha256:1 caddy:1"; exit 0
+elif [[ "$args" == " image inspect "* ]]; then
+  echo "${CADDY_IMAGE:-sha256:1}"; exit 0
+elif [[ "$args" == *" inspect -f {{.Name}} "* ]]; then
+  echo "/adforge-backend-1"; exit 0
+elif [[ "$args" == " update --restart=no "* ]]; then
+  sed -i "s/^$3 true unless-stopped/$3 true no/" "$copies"; exit 0
+elif [[ "$args" == " rm "* ]]; then
+  sed -i "/^${@: -1} /d" "$copies"; exit 0
+elif [[ "$args" == *" config --hash "* ]]; then
+  printf 'backend new\nweb %s\n' "${WEB_HASH:-hash-1}"; exit 0
+elif [[ "$args" == *" ps -q web "* ]]; then
+  echo web-id; exit 0
+elif [[ "$args" == *" --scale backend=2 "* ]]; then
+  echo "new-id true unless-stopped /adforge-backend-2" >> "$copies"
+elif [[ "$args" == *" exec -T web wget "* ]]; then
+  exit "${NEW_IS_BROKEN:-0}"
+elif [[ "$args" == *" /etc/caddy/backend _ adforge-backend-2 " ]]; then
+  exit "${POINTING_FAILS:-0}"
+elif [[ "$args" == *" check_database_changes "* ]]; then
+  echo "Pictures are drawn on a-host" >&2
+  [[ -z "${UNSAFE:-}" ]] || { echo "$UNSAFE"; exit 1; }
+  exit 0
+elif [[ "$args" == *" lock_timeout=3s migrate "* ]]; then
+  # Refuses the first LOCKED times with what Postgres says, or for good.
+  (($(grep -c "lock_timeout" "$CALLS") <= ${LOCKED:-0})) && {
+    echo "canceling statement due to lock timeout" >&2; exit 1; }
+  [[ "${BAD_CHANGE:-0}" == 1 ]] && { echo "column x already exists" >&2; exit 1; }
+  exit 0
+fi
 [[ "$args" == *" up -d "* ]] && echo "${GIT_COMMIT-unset}|${GIT_BRANCH-unset}" > "$CODE"
 if [[ "$args" == *" ps --status running "* ]]; then
   printf 'backend\ndb\n'
@@ -27,6 +68,8 @@ elif [[ "$args" == *" exec -T backend "* ]]; then
   count=$(head -n 1 "$BUSY_COUNTS" 2>/dev/null)
   sed -i 1d "$BUSY_COUNTS" 2>/dev/null
   count=${count:-0}
+  # Someone is on the app, for a check that asks about people.
+  [[ "${PEOPLE:-0}" == 1 && "$args" == *"touches.lately()"* ]] && count=$((count + 1))
   echo "Imported nothing"
   echo "$count $count producers and 0 steps are working; 0 people used the app"
 elif [[ "$args" == *" run --rm --no-deps -T backend "* ]]; then
@@ -52,8 +95,11 @@ fi
 exit 0
 """
 
+# A copy told to stop before this deploy is done after one wait.
 FAKE_SLEEP = """#!/usr/bin/env bash
 echo "sleep $*" >> "$CALLS"
+sed -i "/^before-id true no/d" "$(dirname "$CALLS")/copies" 2>/dev/null
+exit 0
 """
 
 
@@ -444,6 +490,203 @@ def test_a_commit_from_before_the_page_folder_still_deploys(tmp_path: Path) -> N
     assert _door(tmp_path) == ["up"]
 
 
+def _side_by_side(value: str = "app", copies: str = "") -> Callable[[list[str]], None]:
+    """A machine that says so in deploy/.env, with one backend serving."""
+
+    def setup(git: list[str]) -> None:
+        repo = Path(git[-1])
+        _with_a_page(git)
+        shutil.copy(ROOT / "deploy/quiet-lines.sh", repo / "deploy/quiet-lines.sh")
+        (repo / "deploy/quiet-deploys.txt").write_text("# a note\n")
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-qm", "running"], check=True)
+        subprocess.run([*git, "tag", "running"], check=True)
+        (repo / "deploy/.env").write_text(f"KEY=1\nDEPLOY_SIDE_BY_SIDE={value}\n")
+        (repo.parent / "copies").write_text(
+            copies or "old-id true unless-stopped /adforge-backend-1\n"
+        )
+
+    return setup
+
+
+def _switch(tmp_path: Path) -> list[str]:
+    """What a deploy did to the app, in order."""
+    names = [
+        (" lock_timeout=3s migrate", "database changes"),
+        (" --scale backend=2 backend", "new backend"),
+        (" exec -T web wget ", "ask the new backend"),
+        (" up -d --no-deps worker beat mail", "worker, beat and mail"),
+        (" /etc/caddy/backend _ adforge-backend-2", "door to the new backend"),
+        (" update --restart=no old-id", "old never starts again"),
+        (" kill --signal TERM old-id", "old told to stop"),
+        (" run --rm --no-deps -T page beside", "page"),
+        (" rm -f new-id", "new backend removed"),
+        (" rm -f before-id", "earlier backend removed"),
+        (" up -d --remove-orphans", "quiet switch"),
+    ]
+    calls = (tmp_path / "calls.txt").read_text().splitlines()
+    return [name for call in calls for words, name in names if words in call]
+
+
+SIDE_BY_SIDE = [
+    "database changes",
+    "new backend",
+    "ask the new backend",
+    "worker, beat and mail",
+    "door to the new backend",
+    "old never starts again",
+    "old told to stop",
+    "page",
+]
+
+
+def test_side_by_side_moves_the_visitors_once_the_new_backend_and_worker_run(
+    tmp_path: Path,
+) -> None:
+    """With someone on the app all along: only the ad being made is waited for."""
+    result, steps, _ = _deploy(
+        tmp_path, busy=[1, 0, 0], setup=_side_by_side(), PEOPLE="1", RUNNING_COMMIT="running"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _switch(tmp_path) == SIDE_BY_SIDE
+    assert steps[: steps.index("dump") + 2].count("check") == 3
+    assert "Side by side" in result.stdout
+    assert _door(tmp_path)[-1] == "reload the door"
+
+
+@pytest.mark.parametrize(
+    ("value", "env", "reason"),
+    [
+        ("", {}, "DEPLOY_SIDE_BY_SIDE in deploy/.env doesn't include app"),
+        ("worker", {}, "DEPLOY_SIDE_BY_SIDE in deploy/.env doesn't include app"),
+        ("app", {"UNSAFE": "Not safe: x.0002: drops a column"}, "x.0002: drops a column"),
+        ("app", {"WEB_HASH": "hash-2"}, "web has another definition"),
+        ("app", {"CADDY_IMAGE": "sha256:2"}, "web has another image"),
+        ("app", {"DOORS_LOCK": "old lock"}, "deploy/gate.caddy was replaced"),
+        ("app", {"RUNNING_COMMIT": ""}, "can't tell which commit runs now"),
+        ("app", {"RUNNING_COMMIT": "gone"}, "can't tell what deploy/quiet-deploys.txt says"),
+    ],
+)
+def test_each_quiet_reason_takes_the_quiet_path_and_is_printed(
+    tmp_path: Path, value: str, env: dict[str, Any], reason: str
+) -> None:
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=_side_by_side(value), **{"RUNNING_COMMIT": "running", **env}
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _switch(tmp_path) == ["quiet switch"]
+    assert f"  {reason}" in result.stdout or f": {reason}" in result.stdout
+    assert "a-host" not in result.stdout + result.stderr
+
+
+def test_an_added_quiet_line_takes_the_quiet_path_and_is_printed(tmp_path: Path) -> None:
+    def setup(git: list[str]) -> None:
+        _side_by_side()(git)
+        (Path(git[-1]) / "deploy/quiet-deploys.txt").write_text("# a note\nMove x: old misreads\n")
+        subprocess.run([*git, "commit", "-qam", "new"], check=True)
+
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=setup, RUNNING_COMMIT="running")
+
+    assert _switch(tmp_path) == ["quiet switch"]
+    assert "deploy/quiet-deploys.txt: Move x: old misreads" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "copies",
+    ["old-id false unless-stopped /a\n", "a true always /a\nb true always /b\n"],
+    ids=["none runs", "two, neither told to stop"],
+)
+def test_not_knowing_which_backend_serves_takes_the_quiet_path(tmp_path: Path, copies: str) -> None:
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=_side_by_side(copies=copies), RUNNING_COMMIT="running"
+    )
+
+    assert _switch(tmp_path) == ["quiet switch"]
+    assert "can't tell which backend serves now" in result.stdout
+
+
+def test_a_new_backend_that_never_answers_is_removed_and_nothing_else_is_touched(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side(),
+        RUNNING_COMMIT="running",
+        NEW_IS_BROKEN="1",
+        NEW_BACKEND_SECONDS="0",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path) == [*SIDE_BY_SIDE[:3], "new backend removed"]
+    assert (tmp_path / "copies").read_text().startswith("old-id true unless-stopped")
+    assert "the old one keeps serving" in result.stderr
+
+
+def test_a_door_that_cannot_be_pointed_keeps_the_old_backend_alone(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=_side_by_side(), RUNNING_COMMIT="running", POINTING_FAILS="1"
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path) == [*SIDE_BY_SIDE[:5], "new backend removed"]
+    assert (tmp_path / "copies").read_text().startswith("old-id true unless-stopped")
+
+
+def test_a_database_change_that_fails_leaves_the_old_version_serving(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=_side_by_side(), RUNNING_COMMIT="running", BAD_CHANGE="1"
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path) == ["database changes"]
+    assert "column x already exists" in result.stderr
+
+
+def test_a_database_change_whose_table_is_in_use_is_tried_again(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=_side_by_side(), RUNNING_COMMIT="running", LOCKED="1"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _switch(tmp_path) == ["database changes", *SIDE_BY_SIDE]
+
+
+STILL_FINISHING = (
+    "before-id true no /adforge-backend-1\nold-id true unless-stopped /adforge-backend-3\n"
+)
+
+
+def test_a_backend_still_finishing_from_the_last_deploy_is_waited_for(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side(copies=STILL_FINISHING),
+        RUNNING_COMMIT="running",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert steps[3:7] == ["check", "sleep", "check", "dump"]
+    assert _switch(tmp_path) == SIDE_BY_SIDE
+    assert "still finishing its requests" in result.stdout
+
+
+def test_force_waits_for_nothing_and_stays_side_by_side(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(
+        tmp_path,
+        busy=[3],
+        setup=_side_by_side(copies=STILL_FINISHING),
+        RUNNING_COMMIT="running",
+        FORCE="1",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "check" not in steps
+    assert _switch(tmp_path) == ["earlier backend removed", *SIDE_BY_SIDE]
+
+
 def _services() -> dict[str, dict[str, object]]:
     services = yaml.safe_load((ROOT / "deploy/compose.yml").read_text())["services"]
     assert isinstance(services, dict)
@@ -460,8 +703,23 @@ def test_a_page_only_deploy_leaves_nothing_of_the_door_changed() -> None:
     assert "build" not in web
     assert re.fullmatch(r"caddy:\d+\.\d+\.\d+", str(web["image"]))
     assert "GIT_COMMIT" not in str(web)
+    # The scripts' address on the machine is the door's too, and only the machine's.
+    assert "127.0.0.1:8000:8001" in str(web["ports"])
+    assert "ports" not in services["backend"]
     assert page["depends_on"] == ["backend"]
     assert web["depends_on"] == {
         "backend": {"condition": "service_started"},
         "page": {"condition": "service_completed_successfully"},
     }
+
+
+def test_every_up_applies_the_database_changes_before_the_new_code_starts() -> None:
+    """The quiet path, a new machine and the deploy that brings this layout (which still runs
+    the old deploy.sh) have nothing else that does."""
+    services = _services()
+
+    assert services["migrate"]["command"] == "python manage.py migrate"
+    for name in ("backend", "worker", "beat", "mail"):
+        needs = services[name]["depends_on"]
+        assert isinstance(needs, dict)
+        assert needs["migrate"] == {"condition": "service_completed_successfully"}

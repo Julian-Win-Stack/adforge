@@ -24,11 +24,15 @@
 	# to the backend as it arrives; adding `request_body max_size` or `timeouts read_body` here
 	# would cut those uploads off.
 	#
-	# During a deploy the backend restarts for about 13 seconds. Each place that reaches it
+	# {file./etc/caddy/backend} is the backend's name, read from that file for every request. A
+	# side-by-side deploy writes the new backend's name there (deploy/deploy.sh), so every request
+	# from then on goes to the new one, and the old one only finishes what it already has.
+	#
+	# On the quiet path the backend restarts for about 13 seconds. Each place that reaches it
 	# waits up to 30 s for it to listen again instead of answering 502 at once. Caddy resends
 	# only a request it could not connect for, or a GET, so a POST is never sent twice.
 	handle /api/* {
-		reverse_proxy backend:8000 {
+		reverse_proxy {file./etc/caddy/backend}:8000 {
 			lb_try_duration 30s
 			lb_try_interval 250ms
 		}
@@ -37,7 +41,7 @@
 	# The photos, pictures and clips the app saves, read straight from the media volume,
 	# only for someone signed in (or a script holding the machine key).
 	handle /media/* {
-		forward_auth backend:8000 {
+		forward_auth {file./etc/caddy/backend}:8000 {
 			uri /api/auth/check/
 			lb_try_duration 30s
 			lb_try_interval 250ms
@@ -52,7 +56,7 @@
 	# can name a file: the header is read from the response, never from the request.
 	handle /shared/* {
 		header X-Robots-Tag noindex
-		reverse_proxy backend:8000 {
+		reverse_proxy {file./etc/caddy/backend}:8000 {
 			lb_try_duration 30s
 			lb_try_interval 250ms
 			@named header X-Shared-File *
@@ -98,4 +102,14 @@
 	root * /srv/page/current/website
 	file_server
 	encode zstd gzip
+}
+
+# The API for scripts on the machine itself, without the lock. deploy/compose.yml opens it at
+# 127.0.0.1:8000 only. Another port than the backend's, so a door that lost the backend's name
+# can't call itself.
+http://:8001 {
+	reverse_proxy {file./etc/caddy/backend}:8000 {
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
 }

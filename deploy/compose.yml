@@ -30,6 +30,17 @@ x-backend: &backend
     redis:
       condition: service_started
 
+# What runs all the time: on a database that has the new code's changes.
+x-app: &app
+  <<: *backend
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+    migrate:
+      condition: service_completed_successfully
+
 # The door's Caddy: a fixed version, so only a change here (which restarts the door) moves it.
 x-caddy: &caddy caddy:2.11.9
 
@@ -63,26 +74,34 @@ services:
     volumes:
       - redisdata:/data
 
-  backend:
+  # Runs once in every `up`, then exits: applies the new code's database changes, after the old
+  # containers stopped and before the new ones start. A side-by-side deploy runs it by itself,
+  # while the old backend still serves (deploy/deploy.sh).
+  migrate:
     <<: *backend
+    command: python manage.py migrate
+    restart: "no"
+
+  # One container, or two during a side-by-side deploy, so it opens no port of its own on the
+  # machine: everyone goes through the door (`web`).
+  backend:
+    <<: *app
     # --timeout is how long a worker may go without checking in, not how long a request may
     # take: with --threads the worker checks in while a thread still reads a 2 GB chat video
     # sent over many minutes (spec #1612). An upload is read to a temporary file, never whole
     # into memory.
+    # --graceful-timeout: told to stop, it takes nothing new and gives the requests it has 30
+    # minutes. Only a side-by-side deploy lets it: Docker's own stop (the quiet path, a reboot)
+    # still kills it after 10 seconds, so an upload never keeps the app down.
     command: >-
-      sh -c "python manage.py migrate
-      && gunicorn adforge.wsgi:application --bind 0.0.0.0:8000
-      --workers 3 --threads 8 --timeout 300 --access-logfile -"
-    # Only this machine can call the API directly, for scripts run on it. Everyone else goes
-    # through Caddy and its lock.
-    ports:
-      - "127.0.0.1:8000:8000"
+      gunicorn adforge.wsgi:application --bind 0.0.0.0:8000
+      --workers 3 --threads 8 --timeout 300 --graceful-timeout 1800 --access-logfile -
 
   # ONE worker, always: when a worker starts, every step still running is marked dead
   # (agents/tasks.py, carry_on_after_the_worker_starts). A second worker, or a restart while
-  # steps run, kills live work. deploy/deploy.sh refuses to restart it while anything runs.
+  # steps run, kills live work. deploy/deploy.sh waits until no ad is being made before it restarts it.
   worker:
-    <<: *backend
+    <<: *app
     security_opt:
       - seccomp=${PWD}/backend/chromium-seccomp.json
     command: >-
@@ -94,13 +113,13 @@ services:
 
   # Runs the tasks that repeat on a schedule, such as starting dead producers again.
   beat:
-    <<: *backend
+    <<: *app
     command: celery -A adforge beat --loglevel=info --schedule /tmp/celerybeat-schedule
 
   # Keeps a connection open to each Gmail account connected on staff's Connections page, to
   # take in a shop's reply as it arrives (outreach/gmail_follower.py). A restart loses nothing.
   mail:
-    <<: *backend
+    <<: *app
     command: python manage.py follow_gmail
 
   # Runs once in every `up`, then exits: puts the built page, the website and deploy/Caddyfile
@@ -132,6 +151,9 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      # The API without the lock, for scripts run on this machine and nobody else
+      # (deploy/Caddyfile).
+      - "127.0.0.1:8000:8001"
     volumes:
       # The lock (deploy/README.md). Lives only on the machine, never committed.
       - ./gate.caddy:/etc/caddy/gate.caddy:ro

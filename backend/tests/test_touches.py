@@ -92,18 +92,26 @@ def test_touches_older_than_a_day_are_removed() -> None:
     assert [one.who for one in Touch.objects.all()] == ["page:new"]
 
 
-def test_the_deploy_scripts_own_question_counts_people(
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize(
+    ("path", "answer"),
+    [
+        ("quiet", "1 0 producers and 0 steps are working; 1 person used the app"),
+        ("beside", "0 0 producers and 0 steps are working; nobody using the app is waited for"),
+    ],
+)
+def test_the_deploy_scripts_own_question_counts_people_on_the_quiet_path_only(
+    capsys: pytest.CaptureFixture[str], path: str, answer: str
 ) -> None:
     """The Python inside deploy.sh, which its own tests answer with a fake docker."""
     script = (Path(__file__).resolve().parents[2] / "deploy/deploy.sh").read_text()
     [asked] = re.findall(r'shell --no-imports -c "\n(.*?)\n" \| tail', script, re.DOTALL)
+    quiet, beside = re.findall(r'people="(people, who = .*)"', script)
     touches.touched(None, "visitor")
 
-    exec(asked, {})
+    exec(asked.replace("$people", quiet if path == "quiet" else beside), {})
 
     said = capsys.readouterr().out
-    assert said.startswith("1 0 producers and 0 steps are working; 1 person used the app")
+    assert said.startswith(answer)
     # And AdForge starts no ad by itself while the deploy waits.
     assert touches.deploy_waits()
     cache.clear()
