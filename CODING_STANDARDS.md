@@ -18,3 +18,18 @@ Tests must not assert sentences or phrases inside a prompt. Test branch logic by
 constant's name and wiring by checking that job, owner, page or library data reaches the
 prompt. `backend/tests/test_frozen_rules.py` is the one place proven rules are pinned;
 those rules change only on Julian's say.
+
+## Database changes and tasks: the code already running must keep working
+
+A deploy can start the new version while the old one still serves, on one database and one task
+queue.
+
+- **Write a database change so the code already running keeps working:** add tables and columns. A
+  new required column keeps its default in the database (`db_default`) or is nullable.
+- **A change that drops, renames or tightens is allowed.** It deploys on the quiet path, which
+  waits for a quiet app, so prefer adding.
+- **A Celery task only gains optional arguments,** and is deleted in a later PR than the one that
+  stops queueing it.
+- **A change that can't follow this** adds its line to `deploy/quiet-deploys.txt`.
+
+`manage.py check_database_changes` says which waiting database changes are safe, and why not.

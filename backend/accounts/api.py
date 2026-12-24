@@ -50,17 +50,9 @@ def account_body(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
         "ad_limit": None if limit is None else limit.as_json(),
         # Whether the page reports what this account does (spec #1766).
         "records_activity": records,
+        # Whether the page records this account's screen too (activity/screens.py).
+        "records_screen": records and settings.SCREEN_RECORDINGS,
     }
-    # Screen replay (ticket #1772): only for an account that is recorded, on a machine with a
-    # PostHog key. The page sends PostHog's calls to /relay, which Caddy passes on, and builds
-    # replay addresses on REPLAY_SITE; the person is known to PostHog by account id.
-    if records and settings.POSTHOG_KEY:
-        account["replay"] = {
-            "key": settings.POSTHOG_KEY,
-            "host": "/relay",
-            "ui": settings.REPLAY_SITE,
-            "id": str(user.pk),
-        }
     # How a shop's own link's account sets its first password; left out for every other one.
     if (set_password := first_password.way(user)) is not None:
         account["set_password"] = set_password

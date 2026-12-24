@@ -1,4 +1,5 @@
 // Staff's Activity page (spec #1766, "Read API"): who did what in the app, and when.
+import type { eventWithTime } from "@rrweb/types";
 import { ApiError, apiFetch } from "./api";
 import type { Pile } from "./outreachApi";
 
@@ -228,6 +229,27 @@ export async function personActivity(
   if (page.limit) query.set("limit", String(page.limit));
   const asked = query.size > 0 ? `?${query.toString()}` : "";
   return answer<PersonActivity>(await apiFetch(`/api/activity/${id}/${asked}`));
+}
+
+/** Parts of a recording fetched at once. */
+const PARTS_AT_ONCE = 6;
+
+/** Every event of one screen recording, a page load of the app (screenKeeper.ts). */
+export async function recordingEvents(id: number, page: string): Promise<eventWithTime[]> {
+  const base = `/api/activity/${id}/recordings/${encodeURIComponent(page)}/`;
+  const { parts } = await answer<{ parts: { number: number }[] }>(await apiFetch(base));
+  const events: eventWithTime[][] = [];
+  let next = 0;
+  const work = async () => {
+    while (next < parts.length) {
+      const place = next++;
+      events[place] = await answer<eventWithTime[]>(
+        await apiFetch(`${base}${parts[place].number}/`),
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: PARTS_AT_ONCE }, work));
+  return events.flat();
 }
 
 /** Sign-up links, with their opens. */

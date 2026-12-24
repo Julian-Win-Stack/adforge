@@ -41,7 +41,7 @@ from outreach import sorting
 from outreach.models import Mailbox, OutreachMessage, OutreachThread, ShopLink
 
 from . import shared_question, staff_looks
-from .models import PostAnswer, Row, SharedAnswer, Visit
+from .models import PostAnswer, Row, ScreenPart, SharedAnswer, Visit
 
 # A visit with no call for this long is read as ended at its last call.
 LIVE = timedelta(seconds=90)
@@ -922,10 +922,15 @@ def _recorded_lines(user: User, visits: list[Visit]) -> list[_Line]:
     visitors did with the shared links of the person's chats."""
     now = timezone.now()
     lines = []
+    with_recording = set(
+        ScreenPart.objects.filter(user=user).order_by().values_list("page", flat=True).distinct()
+    )
     for one in visits:
         details: dict[str, Any] = {"device": one.device, "browser": one.browser, "width": one.width}
         if one.replay:
             details["replay"] = one.replay
+        if one.page in with_recording:
+            details["recording"] = one.page
         lines.append(
             _Line(
                 one.started_at,

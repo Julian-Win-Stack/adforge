@@ -7,7 +7,6 @@ import { LimitStop } from "./FreeAdsStop";
 import { OfferBox } from "./OfferBox";
 import {
   forgetForTests,
-  setReplay,
   sharedVideoTaken,
   showChat,
   startRecording,
@@ -22,7 +21,6 @@ type SeenBody = {
   visible: boolean;
   width: number;
   session: string | null;
-  replay?: string;
   viewer: string;
   rows: Record<string, unknown>[];
 };
@@ -555,21 +553,6 @@ test("a failed send keeps its rows for the next", async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(rows(sent)).toEqual([expect.objectContaining({ name: "Pause" })]);
-});
-
-test("the replay address, once set, rides on every call", async () => {
-  const sent = serve();
-  stop = startRecording();
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
-  });
-  setReplay("https://us.posthog.com/replay/abc");
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(30_000);
-  });
-
-  expect(sent[0].body).not.toHaveProperty("replay");
-  expect(sent[1].body.replay).toBe("https://us.posthog.com/replay/abc");
 });
 
 test("a shared video's page sends only its plays and downloads, to the link's address", async () => {

@@ -20,8 +20,10 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (read
 | `compose.yml` | The services. Run from the repo root: `docker compose -f deploy/compose.yml ...` |
 | `backend.Dockerfile` | `backend/Dockerfile` plus gunicorn and `cloud_settings.py` |
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
-| `web.Dockerfile`, `Caddyfile` | The built page, the website and Caddy |
-| `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts |
+| `web.Dockerfile`, `publish-page.sh` | The built page and the website, and the script that puts them where Caddy serves them (the `page` service, which runs once in each deploy) |
+| `Caddyfile` | Caddy's rules. `web`, the door, is Caddy's own image and keeps running through a deploy |
+| `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts everything but the door |
+| `quiet-deploys.txt`, `quiet-lines.sh` | Changes that can't run beside the previous version, one line each, and the command that prints the lines two commits don't share |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
 
@@ -50,9 +52,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # STUCK_ALERTS=1   emails staff when a shop gets stuck (spec #1830; docs/how-it-works.md "Stuck alerts"); 0 sends none
 # MACHINE_NAME=live   names this machine on each finished video's stamp and on dev notes (spec #1974); default LANGFUSE_ENVIRONMENT. deploy.sh adds the commit and branch it built (GIT_COMMIT, GIT_BRANCH), so staff see "Made on <machine> · <branch> · <commit> · <time>" under each ad
 # READY_EMAILS=1   emails a shop owner when the ads they picked are ready (spec #1787); 0 sends none. Needs PUBLIC_APP_URL for the link, else off
-# POSTHOG_KEY=<PostHog project key, phc_...>   screen replay of shops' visits (see Screen replay below); unset, replay is off
-# REPLAY_SITE=https://us.posthog.com   where replays are watched; a visit keeps a replay address only on it
-# POSTHOG_HOST=https://us.i.posthog.com   where the page's PostHog calls go; Caddy has the US hosts written in (see below)
+# SCREEN_RECORDINGS=0   records no shop owner's screen (see Screen recordings below); on by default
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once. Each scene step
 #                                holds one for its whole run, and a 3-ad chat peaks at 16-24.
 #                                An idle slot uses ~0.23 GB, a busy one up to the line below,
@@ -61,7 +61,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 ```
 
 `deploy/gate.caddy`: the lock. Make the hash with
-`docker compose -f deploy/compose.yml exec web caddy hash-password`, then:
+`docker run --rm -it caddy:2 caddy hash-password`, then:
 
 ```
 basic_auth {
@@ -131,26 +131,19 @@ file once, without the shop on the page, and emails staff what came of it. A pre
 the worker is stopped waits in the queue; a card Stripe didn't answer for stays on file, so
 press again. Pressing twice never charges a card twice.
 
-### Screen replay
+### Screen recordings
 
-Staff can watch a recording of a shop's screen during a visit (ticket #1772), on PostHog's
-site, from the visit's "Watch replay" link on the Activity page. It stays **off until
-`POSTHOG_KEY` is set** in `deploy/.env`: with no key the page loads none of PostHog's code
-and sends nothing to `/relay`. Staff and a shared video's page are never recorded, and every
-text box is masked in the browser.
+Staff watch a shop's screen from opening the app to leaving it, from the visit's "Watch
+recording" link on the Activity page. The page sends it to the app's own server a few seconds
+at a time (`frontend/src/screenKeeper.ts`, `backend/activity/screens.py`), so it holds the
+videos the shop played and works with an ad blocker on. Quiet waits play in full; time with
+the tab hidden is cut. Staff and a shared video's page are never recorded, and every text box
+is masked in the browser. Recordings are kept in the database for 30 days, at most 300 MB a
+day from one account, and database backups leave them out, so none outlives that.
+`SCREEN_RECORDINGS=0` turns it off.
 
-1. Make a PostHog project (US region) and copy its project key (`phc_...`).
-2. Put it in `deploy/.env` as `POSTHOG_KEY`. Leave `REPLAY_SITE` and `POSTHOG_HOST` at their
-   US defaults.
-3. Deploy. The backend reads the key from `deploy/.env` (compose's `env_file`); Caddy passes
-   the page's calls from `/relay/...` on to PostHog (`deploy/Caddyfile`).
-4. Save the new Terms on the live machine: the Terms text on the Offer page (`/offer`, staff)
-   is the live one, so add section 10.2 from `backend/accounts/starting_terms.md` there and
-   press Save, which keeps it as a new Terms version.
-
-The Caddyfile has PostHog's US hosts written in (`us-assets.i.posthog.com`,
-`us.i.posthog.com`); an EU project needs them changed there, and `REPLAY_SITE` set to
-`https://eu.posthog.com`.
+The Terms text on the Offer page (`/offer`, staff) is the live one: section 10.2 there must
+say what `backend/accounts/starting_terms.md` says.
 
 ### Turning it on
 
@@ -179,13 +172,28 @@ The Caddyfile has PostHog's US hosts written in (`us-assets.i.posthog.com`,
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
 - What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
   fetch and check out the branch; build the new images while the old ones keep running; stop
-  if the new code's migrations are missing or clash (`makemigrations --check`); while ads are
+  if the new code's migrations are missing or clash (`makemigrations --check`) or Caddy refuses
+  the new `Caddyfile`; while ads are
   being made or anyone has used the app in the last 5 minutes, check every 30 s (printing how
   many) until neither, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75, says what
   or who it waited for and restarts nothing, or exits 76 if the backend couldn't say); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
   stops the deploy); check both again, and go back to waiting if someone or an ad started
-  during the save; then restart on the built images. `FORCE=1` skips the wait.
+  during the save; then restart on the built images, publish the page once the new backend has
+  started, and have Caddy reload its rules. `FORCE=1` skips the wait.
+- **The door (`web`) keeps running through a deploy**, so page loads, videos and downloads go on.
+  The page and the website go into a folder on the `page` volume and take over in one step
+  (`publish-page.sh`). The `/assets/` files of earlier pages stay 7 days after their page is
+  replaced, for tabs opened before. The rules Caddy runs are the last `Caddyfile` that passed
+  its check, in the `caddyrules` volume. Compose restarts the door only when its own definition
+  in `compose.yml` changes: a new Caddy version there, say, or a changed address in `.env`.
+  It also restarts, for a few seconds, in the first deploy that brings this layout to a machine
+  and when going back to a commit from before it.
+- Only `deploy.sh` has Caddy reload. By hand, a changed `Caddyfile` takes
+  `docker compose -f deploy/compose.yml up -d --build` (it is built into the `page` image), then
+  `docker compose -f deploy/compose.yml exec web caddy reload --config /etc/caddy/Caddyfile`.
+- Change `gate.caddy` in place. A running door doesn't see a file put in its place (`sed -i`,
+  `mv`, some editors); the next deploy notices and restarts the door for it.
 - "Used the app" is a click, tap, scroll, key or mouse move on any page, by anyone: staff, shops
   and visitors on public pages; not the website at the shops' own domain (`frontend/src/lastTouch.ts`, `backend/activity/touches.py`). A
   tab open and untouched doesn't count. A tab still on a build from before this rule tells

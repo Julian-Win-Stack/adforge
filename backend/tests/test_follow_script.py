@@ -14,6 +14,7 @@ FAKE_DEPLOY = r"""#!/usr/bin/env bash
 echo "$1 FORCE=${FORCE:-0}" >> "$CALLS"
 cd "$(dirname "$0")/.."
 git fetch -q origin "$1" && git checkout -q --detach FETCH_HEAD
+[[ -z "${DOOR_RESTARTS:-}" ]] || echo "$DOOR_RESTARTS" > "$CALLS.door"
 [[ "${FAKE_EXIT:-0}" == 75 ]] && echo "Still in use after 30 minutes: 1 person used the app." >&2
 exit "${FAKE_EXIT:-0}"
 """
@@ -31,6 +32,9 @@ if [[ "$args" == *" ps --status running --services "* ]]; then
   printf '%s\n' ${FAKE_RUNNING:-backend worker beat mail web db redis}
 elif [[ "$args" == *" ps -q "* ]]; then
   printf 'c1\nc2\n'
+elif [[ "$1" == inspect && "$args" == *"{{.Id}}"* ]]; then
+  # The door, which lives on through deploys: its restart count so far.
+  echo "door1 $(cat "$CALLS.door" 2>/dev/null || echo 0)"
 elif [[ "$1" == inspect ]]; then
   printf '/adforge-backend-1 0\n/adforge-worker-1 %s\n' "${FAKE_RESTARTS:-0}"
 fi
@@ -248,3 +252,16 @@ def test_the_image_copies_every_file_the_beat_tracking_warm_up_imports() -> None
             assert not line.startswith(("from jobs", "import jobs", "from adforge")), line
 
     assert imported <= copied
+
+
+def test_a_door_that_crashed_before_this_deploy_is_not_blamed_on_it(tmp_path: Path) -> None:
+    """The door lives on through deploys, and Docker's count of its restarts with it."""
+    box = Box(tmp_path)
+    Path(f"{box.calls}.door").write_text("1")
+
+    box.check()
+    assert "NOT HEALTHY" not in box.log.read_text()
+
+    box.push("main", "second")
+    box.check(DOOR_RESTARTS="2")
+    assert "NOT HEALTHY: restarted since the deploy: /adforge-web-1" in box.log.read_text()

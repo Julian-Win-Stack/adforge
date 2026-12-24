@@ -1,7 +1,7 @@
 # The whole app on one cloud machine (deploy/README.md). The same services as the root
 # docker-compose.yml, served the way a public machine needs: gunicorn instead of runserver,
 # the built page and the media files served by Caddy, and nothing but Caddy reachable from
-# outside. Run from the repo root: docker compose -f deploy/compose.yml up -d
+# outside. deploy/deploy.sh runs it; by hand, run from the repo root: docker compose -f deploy/compose.yml up -d
 name: adforge
 
 x-backend: &backend
@@ -29,6 +29,15 @@ x-backend: &backend
       condition: service_healthy
     redis:
       condition: service_started
+
+# The door's Caddy: a fixed version, so only a change here (which restarts the door) moves it.
+x-caddy: &caddy caddy:2.11.9
+
+x-addresses: &addresses
+  SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env}
+  # The website's domain (deploy/Caddyfile). Unset: a local placeholder Caddy serves over
+  # plain http, so no certificate is asked for.
+  WEBSITE_ADDRESS: ${WEBSITE_ADDRESS:-http://website.localhost}
 
 services:
   db:
@@ -94,17 +103,31 @@ services:
     <<: *backend
     command: python manage.py follow_gmail
 
-  web:
+  # Runs once in every `up`, then exits: puts the built page, the website and deploy/Caddyfile
+  # into the folders the door reads (deploy/publish-page.sh). After the backend, so a new page
+  # never talks to an old one.
+  page:
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
-    image: adforge-web
+      args:
+        CADDY_IMAGE: *caddy
+    image: adforge-page
+    environment: *addresses
+    volumes:
+      - ./gate.caddy:/etc/caddy/gate.caddy:ro
+      - caddyrules:/etc/caddy
+      - page:/srv/page
+    depends_on:
+      - backend
+
+  # The door. It keeps running through a deploy: nothing here may change with the page, the
+  # website or the Caddyfile, or compose makes the container anew and cuts every page load, video
+  # and upload. A changed Caddyfile is applied by deploy.sh with `caddy reload`.
+  web:
+    image: *caddy
     restart: unless-stopped
-    environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env}
-      # The website's domain (deploy/Caddyfile). Unset: a local placeholder Caddy serves over
-      # plain http, so no certificate is asked for.
-      WEBSITE_ADDRESS: ${WEBSITE_ADDRESS:-http://website.localhost}
+    environment: *addresses
     ports:
       - "80:80"
       - "443:443"
@@ -112,15 +135,27 @@ services:
     volumes:
       # The lock (deploy/README.md). Lives only on the machine, never committed.
       - ./gate.caddy:/etc/caddy/gate.caddy:ro
+      # The rules in force: the last Caddyfile that passed its check, not the checked-out one, so
+      # a door that restarts by itself never starts on rules that were refused. (Binding the
+      # file itself would also go on showing the old one: git replaces a file it changes.)
+      - caddyrules:/etc/caddy
+      - page:/srv/page:ro
       - media:/srv/media:ro
       - caddydata:/data
       - caddyconfig:/config
     depends_on:
-      - backend
+      backend:
+        condition: service_started
+      # Every `up` waits for the page to be published. If that fails, the deploy fails and a
+      # running door goes on serving the old page.
+      page:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:
   redisdata:
   media:
+  page:
+  caddyrules:
   caddydata:
   caddyconfig:

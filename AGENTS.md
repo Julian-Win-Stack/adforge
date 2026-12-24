@@ -39,6 +39,7 @@ Julian, Dec 5 2026: no absolute rule and no refusal in code unless it is necessa
 
 - Local: `docker compose up` (Postgres, Redis, Django, one Celery worker, beat, Vite). Use `.env.example` for settings. Never commit `.env` or any key. Sentry's DSN (`SENTRY_DSN`) lives only in `.env`.
 - Azure (production and paid test runs): setup in `deploy/README.md`; getting on the VM, deploying and running ads there in `docs/azure.md`; run scripts in `scripts/ad-runs/`; API rate limits in `docs/rate-limits.md`.
+- Database changes and Celery tasks must keep the code already running working through a deploy: `CODING_STANDARDS.md`, "Database changes and tasks". What `manage.py check_database_changes` can't see (rewritten data, a changed or removed task) adds a line to `deploy/quiet-deploys.txt`.
 - **Reading a machine's data (chats, pictures, clips, status): over the app's HTTPS API, never through Azure run-command output** (Julian, Dec 11 2026: 4 KB a call, slow, and polling by run command jammed the test machine). Read the machine's key once with one run command, keep it out of chat and the repo, then use `bench_fetch` and `scripts/ad-runs/`: `docs/azure.md`, "Reading a test machine from elsewhere".
 
 ## Agent skills

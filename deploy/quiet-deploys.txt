@@ -1,0 +1,13 @@
+# Changes that can't run beside the previous version, one line each.
+#
+# A deploy may start the new version while the old one is still working. Its own check
+# (manage.py check_database_changes) finds the database changes the old code can't live with,
+# so those need no line here. Add a line, in the same PR, for what that check can't see:
+#   - a change to stored data that the old code would misread
+#   - a Celery task whose arguments changed, or a task removed while the old code still queues it
+#   - anything else that breaks when the old and the new version run at once
+# Say what breaks, in plain words: "PR title: why it can't run beside the previous version".
+#
+# A deploy that adds a line, or goes back to code without it, waits for a quiet app and prints
+# the line. Add new lines at the end. Never edit or remove an old one: that counts as a change.
+# A note like this one starts with "# "; a line may start with an issue number, like "#12 ...".
