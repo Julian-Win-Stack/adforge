@@ -3,12 +3,14 @@ restarts."""
 
 import fcntl
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,6 +32,14 @@ elif [[ "$args" == *" exec -T backend "* ]]; then
 elif [[ "$args" == *" run --rm --no-deps -T backend "* ]]; then
   [[ "${MIGRATIONS_MISSING:-0}" == 1 ]] && { echo "Migrations for 'chat':"; exit 1; }
   echo "No changes detected"
+elif [[ "$args" == *" page check "* ]]; then
+  [[ "${BAD_RULES:-0}" == 1 ]] && { echo "Error: unrecognized directive" >&2; exit 1; }
+elif [[ "$args" == *" exec -T web caddy reload "* ]]; then
+  # Refuses the first RELOAD_FAILS times.
+  (($(grep -c "caddy reload" "$CALLS") <= ${RELOAD_FAILS:-0})) && {
+    echo "Error: connection refused" >&2; exit 1; }
+elif [[ "$args" == *" exec -T web cat /etc/caddy/gate.caddy "* ]]; then
+  printf '%s' "${DOORS_LOCK-new lock}"
 elif [[ "$args" == *" exec -T db pg_dump "* ]]; then
   [[ "${DUMP_FAILS:-0}" == 1 ]] && { echo "pg_dump: connection refused" >&2; exit 1; }
   echo "-- a dump"
@@ -365,3 +375,93 @@ def test_a_given_branch_or_commit_names_its_branch(tmp_path: Path, given: str, b
 
     assert result.returncode == 0, result.stderr
     assert _code(tmp_path) == (seen[target], branch)
+
+
+def _with_a_page(git: list[str]) -> None:
+    """The commit deployed publishes its page into a folder (deploy/publish-page.sh)."""
+    (Path(git[-1]) / "deploy/publish-page.sh").touch()
+    (Path(git[-1]) / "deploy/gate.caddy").write_text("new lock")
+
+
+def _door(tmp_path: Path) -> list[str]:
+    """The calls about the door, and the restart they stand around."""
+    names = {
+        " run --rm --no-deps -T page check": "check the rules",
+        " up -d --remove-orphans": "up",
+        " restart web": "restart the door",
+        " exec -T web caddy reload --config /etc/caddy/Caddyfile": "reload the door",
+    }
+    calls = (tmp_path / "calls.txt").read_text().splitlines()
+    return [name for call in calls for words, name in names.items() if words in call]
+
+
+def test_the_doors_rules_are_checked_before_the_restart_and_reloaded_after(tmp_path: Path) -> None:
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_with_a_page)
+
+    assert result.returncode == 0, result.stderr
+    assert _door(tmp_path) == ["check the rules", "up", "reload the door"]
+
+
+def test_broken_rules_for_the_door_stop_it_before_the_wait(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(tmp_path, busy=[0], setup=_with_a_page, BAD_RULES="1")
+
+    assert result.returncode not in (0, 75)
+    assert steps == ["build", "migrations"]
+    assert _door(tmp_path) == ["check the rules"]
+    assert "deploy/Caddyfile" in result.stderr
+    assert "nothing was restarted" in result.stderr
+
+
+def test_a_door_that_does_not_take_its_rules_fails_the_deploy(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(tmp_path, busy=[0], setup=_with_a_page, RELOAD_FAILS="99")
+
+    assert result.returncode not in (0, 75)
+    assert "up" in steps
+    assert "door" in result.stderr
+
+
+def test_a_door_that_is_still_starting_gets_asked_again(tmp_path: Path) -> None:
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_with_a_page, RELOAD_FAILS="1")
+
+    assert result.returncode == 0, result.stderr
+    assert _door(tmp_path)[-2:] == ["reload the door", "reload the door"]
+
+
+def test_a_door_that_still_has_the_old_lock_is_restarted(tmp_path: Path) -> None:
+    """A lock file replaced by a new one (sed -i, some editors) never reaches a running door."""
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_with_a_page, DOORS_LOCK="old lock")
+
+    assert result.returncode == 0, result.stderr
+    assert _door(tmp_path) == ["check the rules", "up", "restart the door", "reload the door"]
+    assert "gate.caddy" in result.stdout
+
+
+def test_a_commit_from_before_the_page_folder_still_deploys(tmp_path: Path) -> None:
+    """Going back to an older commit runs this script on a compose file with no page service."""
+    result, _, _ = _deploy(tmp_path, busy=[0])
+
+    assert result.returncode == 0, result.stderr
+    assert _door(tmp_path) == ["up"]
+
+
+def _services() -> dict[str, dict[str, object]]:
+    services = yaml.safe_load((ROOT / "deploy/compose.yml").read_text())["services"]
+    assert isinstance(services, dict)
+    return services
+
+
+def test_a_page_only_deploy_leaves_nothing_of_the_door_changed() -> None:
+    """Compose recreates a service whose image or definition changed: the door's image is
+    Caddy's own at a fixed version, and nothing in it names the build. The page goes in after
+    the backend's step, and before a door that starts for the first time."""
+    services = _services()
+    web, page = services["web"], services["page"]
+
+    assert "build" not in web
+    assert re.fullmatch(r"caddy:\d+\.\d+\.\d+", str(web["image"]))
+    assert "GIT_COMMIT" not in str(web)
+    assert page["depends_on"] == ["backend"]
+    assert web["depends_on"] == {
+        "backend": {"condition": "service_started"},
+        "page": {"condition": "service_completed_successfully"},
+    }

@@ -313,7 +313,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: docker build -f deploy/web.Dockerfile .
+      # The door on the real page and rules, with no backend behind it.
+      - run: scripts/check-door.sh
 
   frontend:
     runs-on: ubuntu-latest

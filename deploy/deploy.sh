@@ -14,6 +14,8 @@
 # Exits 75 ("try again later", for deploy/follow.sh) when the app was still in use at the end of
 # the wait or another deploy is running, and 76 when the backend couldn't say what runs
 # or who is there.
+# The door (Caddy) isn't restarted by a new page, website or deploy/Caddyfile: the page goes into
+# a folder it serves (deploy/publish-page.sh), the rules are checked before the wait and reloaded.
 # Each deploy saves the database to ~/deploy-backups/before-deploy-<UTC time>.sql.gz and
 # keeps the last 5 (the deploying user can't write /srv; nightly saves are in backup.sh).
 # Once the new app runs, it removes the old app copies and trims Docker's build files to
@@ -103,6 +105,39 @@ check_migrations() {
   fi
 }
 
+# Whether this code publishes its page into a folder. Going back to an older commit, or a branch
+# off one, runs this script on a compose file without the page service.
+has_page() { [[ -f deploy/publish-page.sh ]]; }
+
+check_door_rules() {
+  if ! "${compose[@]}" run --rm --no-deps -T page check; then
+    echo "Caddy refuses the new rules in deploy/Caddyfile (its reason is above); nothing was restarted and the old rules stay." >&2
+    exit 1
+  fi
+}
+
+# Has the running door take the rules the page container just put in place. Always asked: the
+# same rules again change nothing, and a deploy cut off before this is made good by the next.
+reload_door() {
+  local try lock="$backups/.doors-lock"
+  # The lock is bound as a file, so a running door never sees one put in its place (sed -i, mv,
+  # some editors), only one changed in place.
+  mkdir -p "$backups"
+  if "${compose[@]}" exec -T web cat /etc/caddy/gate.caddy > "$lock" \
+    && [[ -r deploy/gate.caddy ]] && ! cmp -s deploy/gate.caddy "$lock"; then
+    echo "deploy/gate.caddy was replaced and the door still has the old one: restarting the door"
+    "${compose[@]}" restart web
+  fi
+  rm -f "$lock"
+  for try in {1..10}; do
+    # A door that `up` just started may need a moment to listen.
+    ((try == 1)) || sleep 1
+    if "${compose[@]}" exec -T web caddy reload --config /etc/caddy/Caddyfile; then return; fi
+  done
+  echo "The new version runs, but the door didn't take the new rules in deploy/Caddyfile and still serves by the old ones (Caddy's reason is above)." >&2
+  exit 1
+}
+
 clean_up() {
   # After the restart, so a failure here never fails a deploy that already went live: the
   # next deploy tries again. Each build leaves the previous app copy nameless ("dangling");
@@ -155,6 +190,7 @@ echo "Building $GIT_COMMIT${GIT_BRANCH:+ from $GIT_BRANCH}"
 
 "${compose[@]}" build
 check_migrations
+if has_page; then check_door_rules; fi
 
 # A failed ps stops here (set -e), rather than skipping the wait and the save.
 running=$("${compose[@]}" ps --status running --services)
@@ -169,7 +205,10 @@ while true; do
   wait_more
 done
 
+# Also publishes the page, after the backend (the page service in deploy/compose.yml). The door
+# itself keeps running unless its own definition changed.
 "${compose[@]}" up -d --remove-orphans
+if has_page; then reload_door; fi
 "${compose[@]}" ps
 clean_up
 echo "Running $(git rev-parse --short HEAD) $(git status --short | grep -q . && echo '(with local changes)')"

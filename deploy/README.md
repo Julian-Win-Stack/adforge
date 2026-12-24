@@ -20,8 +20,9 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (read
 | `compose.yml` | The services. Run from the repo root: `docker compose -f deploy/compose.yml ...` |
 | `backend.Dockerfile` | `backend/Dockerfile` plus gunicorn and `cloud_settings.py` |
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
-| `web.Dockerfile`, `Caddyfile` | The built page, the website and Caddy |
-| `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts |
+| `web.Dockerfile`, `publish-page.sh` | The built page and the website, and the script that puts them where Caddy serves them (the `page` service, which runs once in each deploy) |
+| `Caddyfile` | Caddy's rules. `web`, the door, is Caddy's own image and keeps running through a deploy |
+| `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts everything but the door |
 | `quiet-deploys.txt`, `quiet-lines.sh` | Changes that can't run beside the previous version, one line each, and the command that prints the lines two commits don't share |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
@@ -60,7 +61,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 ```
 
 `deploy/gate.caddy`: the lock. Make the hash with
-`docker compose -f deploy/compose.yml exec web caddy hash-password`, then:
+`docker run --rm -it caddy:2 caddy hash-password`, then:
 
 ```
 basic_auth {
@@ -171,13 +172,28 @@ say what `backend/accounts/starting_terms.md` says.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
 - What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
   fetch and check out the branch; build the new images while the old ones keep running; stop
-  if the new code's migrations are missing or clash (`makemigrations --check`); while ads are
+  if the new code's migrations are missing or clash (`makemigrations --check`) or Caddy refuses
+  the new `Caddyfile`; while ads are
   being made or anyone has used the app in the last 5 minutes, check every 30 s (printing how
   many) until neither, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75, says what
   or who it waited for and restarts nothing, or exits 76 if the backend couldn't say); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
   stops the deploy); check both again, and go back to waiting if someone or an ad started
-  during the save; then restart on the built images. `FORCE=1` skips the wait.
+  during the save; then restart on the built images, publish the page once the new backend has
+  started, and have Caddy reload its rules. `FORCE=1` skips the wait.
+- **The door (`web`) keeps running through a deploy**, so page loads, videos and downloads go on.
+  The page and the website go into a folder on the `page` volume and take over in one step
+  (`publish-page.sh`). The `/assets/` files of earlier pages stay 7 days after their page is
+  replaced, for tabs opened before. The rules Caddy runs are the last `Caddyfile` that passed
+  its check, in the `caddyrules` volume. Compose restarts the door only when its own definition
+  in `compose.yml` changes: a new Caddy version there, say, or a changed address in `.env`.
+  It also restarts, for a few seconds, in the first deploy that brings this layout to a machine
+  and when going back to a commit from before it.
+- Only `deploy.sh` has Caddy reload. By hand, a changed `Caddyfile` takes
+  `docker compose -f deploy/compose.yml up -d --build` (it is built into the `page` image), then
+  `docker compose -f deploy/compose.yml exec web caddy reload --config /etc/caddy/Caddyfile`.
+- Change `gate.caddy` in place. A running door doesn't see a file put in its place (`sed -i`,
+  `mv`, some editors); the next deploy notices and restarts the door for it.
 - "Used the app" is a click, tap, scroll, key or mouse move on any page, by anyone: staff, shops
   and visitors on public pages; not the website at the shops' own domain (`frontend/src/lastTouch.ts`, `backend/activity/touches.py`). A
   tab open and untouched doesn't count. A tab still on a build from before this rule tells
