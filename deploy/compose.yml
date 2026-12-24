@@ -13,7 +13,7 @@ x-backend: &backend
   # deploy/.env on the machine: the keys from .env.example plus the cloud settings in
   # deploy/README.md. Never committed.
   env_file: .env
-  environment:
+  environment: &settings
     DJANGO_SETTINGS_MODULE: adforge.cloud_settings
     DATABASE_URL: postgres://adforge:adforge@db:5432/adforge
     CELERY_BROKER_URL: redis://redis:6379/0
@@ -74,13 +74,32 @@ services:
     volumes:
       - redisdata:/data
 
-  # Runs once in every `up`, then exits: applies the new code's database changes, after the old
-  # containers stopped and before the new ones start. A side-by-side deploy runs it by itself,
-  # while the old backend still serves (deploy/deploy.sh).
+  # Applies the new code's database changes, then exits. deploy.sh runs it by itself, before any
+  # new container starts, so a change that fails leaves the old version on. It then sets MIGRATED,
+  # and this has nothing left to do in the `up` that follows. An `up` by hand, or by a deploy.sh
+  # from before this, does it here, with a few tries for a database that is slow to answer. The
+  # door comes first, so a change that fails never takes the page and the website down.
   migrate:
     <<: *backend
-    command: python manage.py migrate
+    environment:
+      <<: *settings
+      MIGRATED: ${MIGRATED:-}
+    command:
+      - sh
+      - -c
+      - |
+        [ -z "$$MIGRATED" ] || exit 0
+        for try in 1 2 3 4 5; do
+          python manage.py migrate && exit 0
+          sleep 3
+        done
+        exit 1
     restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
 
   # One container, or two during a side-by-side deploy, so it opens no port of its own on the
   # machine: everyone goes through the door (`web`).
@@ -123,8 +142,8 @@ services:
     command: python manage.py follow_gmail
 
   # Runs once in every `up`, then exits: puts the built page, the website and deploy/Caddyfile
-  # into the folders the door reads (deploy/publish-page.sh). After the backend, so a new page
-  # never talks to an old one.
+  # into the folders the door reads (deploy/publish-page.sh). By then `up` has removed the old
+  # backend, so a new page never talks to it.
   page:
     build:
       context: ..
@@ -137,8 +156,6 @@ services:
       - ./gate.caddy:/etc/caddy/gate.caddy:ro
       - caddyrules:/etc/caddy
       - page:/srv/page
-    depends_on:
-      - backend
 
   # The door. It keeps running through a deploy: nothing here may change with the page, the
   # website or the Caddyfile, or compose makes the container anew and cuts every page load, video
@@ -166,8 +183,6 @@ services:
       - caddydata:/data
       - caddyconfig:/config
     depends_on:
-      backend:
-        condition: service_started
       # Every `up` waits for the page to be published. If that fails, the deploy fails and a
       # running door goes on serving the old page.
       page:

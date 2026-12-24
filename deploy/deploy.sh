@@ -13,7 +13,9 @@
 # running, wait until no ad is being made, save the database (minutes, on the live machine) and
 # check again before they switch. The quiet path also waits until nobody has touched the app for
 # 5 minutes (backend/activity/touches.py), and so also checks that again after the save. Side by
-# side waits for no people; it then goes in this order:
+# side waits for no people.
+# On the quiet path a database change that fails starts the old containers again.
+# Side by side:
 #   1. apply the database changes, while the old backend serves
 #   2. start the new backend. One that doesn't answer within 120 s is removed: the old one keeps
 #      serving, nothing else was touched, and the deploy fails
@@ -44,7 +46,8 @@ waited=0 # seconds, over the whole deploy
 file=""  # this deploy's save of the database
 path=quiet
 current=""   # the backend container that serves now
-switching="" # set while a new backend stands beside it with no visitor yet
+switching="" # how far a side-by-side switch is: backend, worker, door; empty once it is over
+stopped=""   # the old containers the quiet path stopped, while they can still be started again
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
 
 busy() {
@@ -78,9 +81,13 @@ idle() {
   if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
     count=1 said="couldn't ask the backend what is running" asked=0
   fi
-  if [[ "$count" == 0 && -n "$(finishing_copies)" ]]; then
-    count=1 said="the backend from before the last deploy is still finishing its requests"
-  fi
+  local copy
+  for copy in $(finishing_copies); do
+    # Told again, in case it never heard (a deploy cut off there, a restart by hand). A second
+    # TERM cuts nothing.
+    docker kill --signal TERM "$copy" > /dev/null 2>&1 || true
+    count=$((count > 0 ? count : 1)) said="the backend from before the last deploy is still finishing its requests"
+  done
   echo "$said"
   [[ "$count" == 0 ]]
 }
@@ -97,6 +104,7 @@ backend_copies() {
   [[ -z "$ids" ]] || docker inspect \
     -f '{{.Id}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}} {{.Name}}' $ids 2> /dev/null || true
 }
+name_of() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
 finishing_copies() { backend_copies | awk '$2 == "true" && $3 == "no" { print $1 }'; }
 
 # Stopped copies would be started again by compose, and with FORCE=1 one still finishing goes too.
@@ -263,11 +271,16 @@ apply_database_changes() {
       return
     fi
     if ! grep -q "lock timeout" <<< "$out"; then break; fi
+    if ((try == 10)); then
+      rm -f "$file"
+      echo "A table a database change needs stays in use; nothing was restarted. Try again later." >&2
+      exit 75
+    fi
     echo "A table the database change needs is in use; trying again ($try)"
     sleep 5
   done
   tail -n 20 <<< "$out" >&2
-  echo "A database change failed (above); nothing was restarted and the old version keeps serving." >&2
+  echo "A database change failed (above); the new version was not started. The database may hold part of the changes; it was saved before them${file:+ to $file}." >&2
   exit 1
 }
 
@@ -291,7 +304,7 @@ drop_the_new_backend() {
   local id
   # Cut off while pointing the door, it may have moved already.
   if [[ $switching == door ]]; then
-    point_the_door_at "$(docker inspect -f '{{.Name}}' "$current" | tr -d /)" || {
+    point_the_door_at "$(name_of "$current")" || {
       echo "Couldn't tell the door which backend to ask, so both the old and the new one still run. Deploy again." >&2
       return 0
     }
@@ -299,7 +312,35 @@ drop_the_new_backend() {
   for id in $(backend_copies | awk -v old="$current" '$1 != old && $3 != "no" { print $1 }'); do
     docker rm -f "$id" > /dev/null || true
   done
-  echo "The new version was not switched on; the old one keeps serving." >&2
+  if [[ $switching == backend ]]; then
+    echo "The new version was not switched on; the old one keeps serving." >&2
+    return 0
+  fi
+  echo "The visitors stay on the old version. The worker, beat and mail already changed to the new one, which runs what the old one queues. Deploy again." >&2
+  # All of it again: an old worker on its way out still counts as running.
+  "${compose[@]}" up -d --no-deps worker beat mail || true
+  make_sure_they_run worker beat mail
+}
+
+# After an `up` that was cut off, the next one can leave containers made but not started, and
+# still say it went fine (seen with Compose 5.8.1); the one after that starts them.
+make_sure_they_run() {
+  local try service off up
+  for try in 1 2 3; do
+    off=""
+    up=$("${compose[@]}" ps --status running --services)
+    for service in "$@"; do
+      grep -qx "$service" <<< "$up" || off+=" $service"
+    done
+    if [[ -z "$off" ]]; then return; fi
+    if ((try < 3)); then
+      echo "Not running yet:$off; starting again"
+      # shellcheck disable=SC2086 # service names, no spaces
+      "${compose[@]}" up -d --no-deps $off || true
+    fi
+  done
+  echo "NOT RUNNING:$off. No ad is made without the worker. Deploy again, or see docker compose -f deploy/compose.yml logs." >&2
+  exit 1
 }
 
 # Told to stop, the backend takes nothing new, finishes what it has and exits, at the latest
@@ -316,9 +357,11 @@ retire() {
 }
 
 switch_side_by_side() {
-  local id name="" deadline
+  local id name="" deadline save
   apply_database_changes
   switching=backend
+  # After the quiet path the door asks for "backend", a name the new copy will share.
+  point_the_door_at "$(name_of "$current")"
   "${compose[@]}" up -d --no-deps --no-recreate --scale backend=2 backend
   read -r id name < <(backend_copies | awk -v old="$current" '$1 != old && $3 != "no" { print $1, substr($4, 2) }') || true
   deadline=$((SECONDS + new_backend_seconds))
@@ -330,7 +373,15 @@ switch_side_by_side() {
     fi
     sleep 2
   done
-  "${compose[@]}" up -d --no-deps worker beat mail
+  # Minutes can have passed since the last look. The save stays: the database has changed since.
+  if [[ $waits == 1 ]]; then
+    save=$file file=""
+    wait_until_idle
+    file=$save
+  fi
+  switching=worker
+  "${compose[@]}" up -d --no-deps worker beat mail || true
+  make_sure_they_run worker beat mail
   switching=door
   point_the_door_at "$name"
   switching=""
@@ -342,6 +393,37 @@ switch_side_by_side() {
     echo "The new app runs, but its page could not be published and the old page is still served (the reason is above)." >&2
     exit 1
   fi
+}
+
+# On the way out of a quiet switch that stopped before the new version was there.
+start_the_old_version_again() {
+  [[ -n "$stopped" ]] || return 0
+  # Stopped to the end first: a deploy cut off while they stop would start one still on its way
+  # out, which does nothing.
+  local id
+  for id in $stopped; do
+    { docker stop "$id" && docker start "$id"; } > /dev/null &
+  done
+  wait
+  echo "The old version was started again." >&2
+}
+
+switch_quietly() {
+  # Not on a machine's first start (`up` does it), nor going back to a commit from before the
+  # migrate service.
+  if grep -qx db <<< "$running" && "${compose[@]}" config --services | grep -x migrate > /dev/null; then
+    stopped=$("${compose[@]}" ps -q backend worker beat mail)
+    # Each gets its own time to stop, all at once.
+    # shellcheck disable=SC2086 # container ids, no spaces
+    [[ -z "$stopped" ]] || docker stop $stopped > /dev/null
+    apply_database_changes
+    stopped=""
+    export MIGRATED=1
+  fi
+  # Publishes the page too, and applies the database changes if that isn't done yet. The door
+  # itself keeps running unless its own definition changed.
+  "${compose[@]}" up -d --remove-orphans
+  if [[ -n "${MIGRATED:-}" ]]; then make_sure_they_run backend worker beat mail; fi
 }
 
 clean_up() {
@@ -423,14 +505,12 @@ while true; do
 done
 
 remove_old_copies
+trap 'exit 1' HUP INT TERM
 if [[ $path == quiet ]]; then
-  # Also applies the database changes before the backend starts, and publishes the page after it
-  # (the migrate and page services in deploy/compose.yml). The door itself keeps running unless
-  # its own definition changed.
-  "${compose[@]}" up -d --remove-orphans
+  trap start_the_old_version_again EXIT
+  switch_quietly
 else
   trap drop_the_new_backend EXIT
-  trap 'exit 1' HUP INT TERM
   switch_side_by_side
 fi
 if has_page; then reload_door; fi

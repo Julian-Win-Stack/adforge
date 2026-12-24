@@ -50,8 +50,9 @@ health_problem() {
     grep -qx "$service" <<< "$running" || { echo "$service isn't running"; return; }
   done
   # shellcheck disable=SC2046 # container ids, no spaces
-  restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}}' \
-    $("${compose[@]}" ps -q backend worker beat mail) | awk '$2 > 0 { print $1 }' | xargs)
+  # Not a backend the deploy told to stop ("no"), which may still be finishing its requests.
+  restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}} {{.HostConfig.RestartPolicy.Name}}' \
+    $("${compose[@]}" ps -q backend worker beat mail) | awk '$2 > 0 && $3 != "no" { print $1 }' | xargs)
   # The door lives on through deploys, so a restart from before this one is still counted.
   door_now=$(door)
   if [[ "$door_now" != "$1" && "${door_now##* }" =~ ^[1-9] ]]; then

@@ -200,7 +200,9 @@ Then it takes one of two paths and prints which and why.
    a failed save stops the deploy). Check both again, and go back to waiting if someone or an ad
    started during the save.
 3. Restart on the built images: the old containers stop, the `migrate` service applies the
-   database changes, the new ones start, the page is published, and Caddy reloads its rules.
+   database changes, the page is published, the new containers start, and Caddy reloads its
+   rules. If a database change fails, the old containers are started again and the deploy fails;
+   the database may hold part of the changes, and the message names the save from step 2.
    Caddy holds `/api`, `/shared` and the sign-in check in front of `/media` for up to 30 s until
    the backend answers (about 13 s), instead of failing them with 502. An upload in progress is cut.
 
@@ -214,7 +216,7 @@ Then it takes one of two paths and prints which and why.
 3. Start the new backend beside the old one. If it doesn't answer a request that reads the
    database within 120 s, it is removed, nothing else is touched, the old one keeps serving and
    the deploy fails. The database changes stay: the old code runs with them.
-4. Restart the worker, beat and mail. Before the visitors move, because a worker throws away a
+4. If an ad has started meanwhile, wait for it. Restart the worker, beat and mail. Before the visitors move, because a worker throws away a
    task it doesn't know, and only new code queues new tasks.
 5. Point the door at the new backend: its name goes into `/etc/caddy/backend` (the `caddyrules`
    volume), which Caddy reads for every request. The old one is told to stop: it finishes the
@@ -231,10 +233,21 @@ A machine that says `app` still takes the quiet path when:
   `gate.caddy`), or a service was added or removed;
 - it can't tell which backend or commit runs now, as after a deploy that was cut off halfway.
 
-`FORCE=1` skips the waits on either path, and doesn't change the path.
+`FORCE=1` skips the waits on either path, and doesn't change the path. Either path ends by
+checking that the worker, beat and mail run, and fails if they don't: deploy again.
 
 The first deploy that brings this layout to a machine takes the quiet path and restarts the door,
-so add the `DEPLOY_SIDE_BY_SIDE` line after it. To switch back, remove the line: the next deploy
+so add the `DEPLOY_SIDE_BY_SIDE` line after it. Start that deploy with the new `deploy.sh`, not
+the one checked out, so a database change that fails brings the old version back:
+
+```
+git fetch origin main && git checkout --detach FETCH_HEAD && deploy/deploy.sh "$(git rev-parse HEAD)"
+```
+
+Started by the old `deploy.sh`, a change that fails leaves the page and the website up but the API
+and the worker off, until a deploy that works (this one again, or the commit from before).
+
+To switch back, remove the line: the next deploy
 takes the quiet path. So does going back to a commit from before this layout.
 
 While an old backend is still finishing, two containers run for the `backend` service, and
