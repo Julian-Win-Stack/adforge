@@ -25,9 +25,15 @@ compose=(docker compose -f "$repo/deploy/compose.yml")
 mkdir -p "$state" "$(dirname "$log")"
 say() { echo "$(date -u +%FT%TZ) $*" >> "$log"; }
 
-# What is wrong with the app after a restart, or nothing.
+# The door's container and how often Docker has started it again.
+door() {
+  # shellcheck disable=SC2046 # container ids, no spaces
+  docker inspect -f '{{.Id}} {{.RestartCount}}' $("${compose[@]}" ps -q web) 2> /dev/null
+}
+
+# What is wrong with the app after a restart, or nothing. $1: the door before the deploy.
 health_problem() {
-  local waited=0 code running service restarted
+  local waited=0 code running service restarted door_now
   while true; do
     code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$health_url")
     [[ "$code" =~ ^(200|204|401)$ ]] && break
@@ -45,7 +51,12 @@ health_problem() {
   done
   # shellcheck disable=SC2046 # container ids, no spaces
   restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}}' \
-    $("${compose[@]}" ps -q backend worker beat mail web) | awk '$2 > 0 { print $1 }' | xargs)
+    $("${compose[@]}" ps -q backend worker beat mail) | awk '$2 > 0 { print $1 }' | xargs)
+  # The door lives on through deploys, so a restart from before this one is still counted.
+  door_now=$(door)
+  if [[ "$door_now" != "$1" && "${door_now##* }" =~ ^[1-9] ]]; then
+    restarted="${restarted:+$restarted }/adforge-web-1"
+  fi
   [[ -z "$restarted" ]] || echo "restarted since the deploy: $restarted"
 }
 
@@ -75,6 +86,7 @@ fi
 
 say "deploying $branch ${want:0:7}$([[ $force == 1 ]] && echo ' now')"
 out=$(mktemp)
+door_before=$(door)
 FORCE=$force DEPLOY_WAIT_MINUTES=${DEPLOY_WAIT_MINUTES:-30} \
   "$repo/deploy/deploy.sh" "$branch" > "$out" 2>&1
 code=$?
@@ -85,7 +97,7 @@ tail -n 5000 "$deploys_log" > "$deploys_log.new" && mv "$deploys_log.new" "$depl
 if [[ $code == 0 ]]; then
   git -C "$repo" rev-parse HEAD > "$state/deployed"
   rm -f "$state/failed"
-  problem=$(health_problem)
+  problem=$(health_problem "$door_before")
   if [[ -z "$problem" ]]; then
     say "live: $branch $(cut -c1-7 "$state/deployed"), app answers"
   else

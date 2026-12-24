@@ -1,7 +1,10 @@
-# The page and the door to the app: the frontend built once, served by Caddy, which also
-# passes /api on to Django, serves /media from the shared media volume, holds the lock
-# (deploy/README.md) and serves the website at its own domain. Built from the repo root
-# (deploy/compose.yml).
+# What the door serves, and nothing of the door itself: the frontend built once, the website,
+# Caddy's rules (deploy/Caddyfile) and the script that publishes them (deploy/publish-page.sh).
+# The `page` service in deploy/compose.yml, built from the repo root. The door (`web`) is Caddy's
+# own image, so a new page never restarts it.
+# CADDY_IMAGE comes from compose.yml, the door's own version, so the rules are checked by the
+# Caddy that will run them.
+ARG CADDY_IMAGE
 FROM node:24 AS page
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -11,9 +14,12 @@ COPY frontend/ .
 COPY backend/tests/fixtures/sent_list.json /app/backend/tests/fixtures/sent_list.json
 RUN npm run build
 
-FROM caddy:2
-COPY --from=page /app/frontend/dist /srv/site
+FROM ${CADDY_IMAGE}
+COPY --from=page /app/frontend/dist /srv/new/site
 # The website (website/, deploy/Caddyfile) with the app's own fonts.
-COPY website/ /srv/website/
-COPY frontend/src/fonts/inter.woff2 frontend/src/fonts/bricolage-grotesque.woff2 /srv/website/fonts/
-COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY website/ /srv/new/website/
+COPY frontend/src/fonts/inter.woff2 frontend/src/fonts/bricolage-grotesque.woff2 /srv/new/website/fonts/
+COPY deploy/Caddyfile /srv/new/Caddyfile
+COPY deploy/publish-page.sh /usr/local/bin/publish-page.sh
+ENTRYPOINT ["publish-page.sh"]
+CMD ["publish"]

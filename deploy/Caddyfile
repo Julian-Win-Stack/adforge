@@ -1,5 +1,7 @@
 # The only door into the app from outside. SITE_ADDRESS is the machine's name
-# (deploy/.env); Caddy gets it an https certificate by itself.
+# (deploy/.env); Caddy gets it an https certificate by itself. A deploy checks this file, puts
+# it in the running door's rules folder and has Caddy reload it (deploy/publish-page.sh,
+# deploy/deploy.sh), so a change here restarts nothing.
 {$SITE_ADDRESS} {
 	# The lock: a password box, or nothing when the firewall does the locking
 	# (deploy/README.md). Mounted from the machine, never committed.
@@ -62,6 +64,14 @@
 		}
 	}
 
+	# The page's built files, from this build and the last week's (deploy/publish-page.sh), so a
+	# tab opened before a deploy still finds its own. Their names carry their hash, so they stay
+	# cacheable. A missing one is a 404, never the page.
+	handle /assets/* {
+		root * /srv/page
+		file_server
+	}
+
 	# The page itself. Any other path is the page's own, so it gets index.html. A shared
 	# video's page (/watch/...) and a shop's own page (/start/...) are open to anyone with the link,
 	# so search engines skip them.
@@ -69,11 +79,9 @@
 		header /watch/* X-Robots-Tag noindex
 		header /start/* X-Robots-Tag noindex
 		# The page and /version.json are asked again on every load, so a reload after a deploy
-		# always gets the new page (issue #1581). Vite's files under /assets/ carry their hash
-		# in their name, so they stay cacheable.
-		@not_assets not path /assets/*
-		header @not_assets Cache-Control no-cache
-		root * /srv/site
+		# always gets the new page (issue #1581).
+		header Cache-Control no-cache
+		root * /srv/page/current/site
 		try_files {path} /index.html
 		file_server
 	}
@@ -87,7 +95,7 @@
 # With no website set, compose names an http-only local placeholder, so no certificate is asked for.
 {$WEBSITE_ADDRESS} {
 	redir /login https://app.{host}/ 302
-	root * /srv/website
+	root * /srv/page/current/website
 	file_server
 	encode zstd gzip
 }

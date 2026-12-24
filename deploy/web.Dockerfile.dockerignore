@@ -1,9 +1,10 @@
-# Only the frontend, the website, the frontend's shared test fixture and the Caddyfile enter
-# the build.
+# Only the frontend, the website, the frontend's shared test fixture, the Caddyfile and the
+# script that publishes them enter the build.
 *
 !frontend/
 !website/
 !backend/tests/fixtures/sent_list.json
 !deploy/Caddyfile
+!deploy/publish-page.sh
 frontend/node_modules/
 frontend/dist/
