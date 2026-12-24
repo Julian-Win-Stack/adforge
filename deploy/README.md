@@ -210,9 +210,10 @@ say what `backend/accounts/starting_terms.md` says.
   cookies redacted) to `/data/logs/media.log` in the `caddydata` volume, rolled at 20 MiB, 3 kept.
 - A changed `deploy/.env` (a new `SITE_ADDRESS` or `WEBSITE_ADDRESS`, say) takes effect only
   when `deploy.sh` restarts the services; `caddy reload` keeps the old values.
-- Never start a second worker, and never restart the worker while ads are being made: a
-  worker that starts marks every running step dead (`agents/tasks.py`,
-  `carry_on_after_the_worker_starts`). A machine reboot restarts the worker too.
+- Never restart the worker while ads are being made: a worker that starts alone takes every
+  running step for dead (`agents/tasks.py`, `carry_on_after_the_worker_starts`). A machine
+  reboot restarts the worker too. A second worker started beside a live one leaves its work
+  alone (`agents/live_workers.py`).
 - Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
   deploying user's `~/deploy-backups`): into an empty database,
   `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.

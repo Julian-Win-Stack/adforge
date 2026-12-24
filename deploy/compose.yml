@@ -78,9 +78,11 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
-  # ONE worker, always: when a worker starts, every step still running is marked dead
-  # (agents/tasks.py, carry_on_after_the_worker_starts). A second worker, or a restart while
-  # steps run, kills live work. deploy/deploy.sh refuses to restart it while anything runs.
+  # A worker that starts alone takes every step still marked running for dead, and resumes or
+  # fails it (agents/tasks.py, carry_on_after_the_worker_starts). One that starts while another
+  # is alive, or still finishing its tasks, leaves that work alone (agents/live_workers.py).
+  # A deploy still stops the old worker before it starts the new one, so deploy/deploy.sh
+  # refuses to restart it while anything runs.
   worker:
     <<: *backend
     security_opt:
