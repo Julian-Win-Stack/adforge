@@ -3,13 +3,16 @@ of them ("Read API"). The write addresses hold none of the words privacy blocker
 a shop running one would send nothing, and answer 204 whatever was stored: recording never
 changes what the person sees. The read endpoints are staff's, and the machine key's."""
 
+from typing import Any
+
 from django.conf import settings
 from django.contrib.auth import get_user
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from rest_framework import permissions, status
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import BaseParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -25,13 +28,14 @@ from . import (
     post_question,
     ready_mail,
     recording,
+    screens,
     shared_question,
     shops,
     staff_looks,
     timeline,
     touches,
 )
-from .models import FixPointerEnd, PostAnswer, Row, SharedAnswer
+from .models import FixPointerEnd, PostAnswer, Row, ScreenPart, SharedAnswer
 
 
 def _user_agent(request: Request) -> str:
@@ -47,6 +51,33 @@ class Seen(APIView):
 
     def post(self, request: Request) -> Response:
         recording.page_report(request.user, request.data, _user_agent(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class _Bytes(BaseParser):
+    """The body as it came, up to one byte past the biggest part: enough to know it is too big."""
+
+    media_type = "application/octet-stream"
+
+    def parse(
+        self, stream: Any, media_type: Any = None, parser_context: Any = None
+    ) -> dict[str, bytes]:
+        return {"bytes": stream.read(screens.BIGGEST_PART + 1)}
+
+
+class ScreenSeen(APIView):
+    """POST /api/seen/screen/?page=<page load>&number=<n>: the next few seconds of the screen
+    recording of the app's page, its events as JSON, gzipped where the browser can. Answers
+    204 whatever was kept (activity/screens.py:keep)."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "seen-screen"
+    parser_classes = [_Bytes]
+
+    def post(self, request: Request) -> Response:
+        page, number = (request.query_params.get(key, "") for key in ("page", "number"))
+        data = request.data.get("bytes", b"") if isinstance(request.data, dict) else b""
+        screens.keep(request.user, page, number, data)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -161,6 +192,33 @@ class PersonTimeline(APIView):
             raise ValidationError({"limit": "Give a whole number."})
         limit = int(asked_limit) if asked_limit else timeline.DEFAULT_LIMIT
         return Response(timeline.person_timeline(person, before=before, limit=limit))
+
+
+class Recording(APIView):
+    """GET /api/activity/<user id>/recordings/<page>/: the parts of one screen recording, in
+    order, each with its number and when it arrived."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request, user_id: int, page: str) -> Response:
+        parts = screens.parts(user_id, page)
+        if not parts:
+            raise Http404
+        return Response({"parts": parts})
+
+
+class RecordingPart(APIView):
+    """GET /api/activity/<user id>/recordings/<page>/<number>/: one part's events, as JSON."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request, user_id: int, page: str, number: int) -> HttpResponse:
+        part = get_object_or_404(ScreenPart, user_id=user_id, page=page, number=number)
+        return HttpResponse(
+            bytes(part.data),
+            content_type="application/json",
+            headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=3600"},
+        )
 
 
 class Links(APIView):

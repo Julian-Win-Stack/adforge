@@ -15,6 +15,7 @@ import {
   When,
 } from "./activityParts";
 import { ChatLink } from "./ChatLink";
+import { recordingAddress } from "./RecordingPage";
 import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
 
@@ -255,6 +256,7 @@ export function PersonTimeline({
             {shown.map((one, index) => (
               <TimelineRow
                 key={`${one.at} ${one.kind} ${index}`}
+                person={id}
                 row={one}
                 newDay={index === 0 || dayOf(shown[index - 1].at) !== dayOf(one.at)}
                 onOpenChat={onOpenChat}
@@ -273,16 +275,20 @@ export function PersonTimeline({
 }
 
 function TimelineRow({
+  person,
   row,
   newDay,
   onOpenChat,
 }: {
+  /** The account whose timeline it is. */
+  person: number;
   row: ActivityRow;
   newDay: boolean;
   onOpenChat: (sessionId: string) => void;
 }) {
   const gap = row.gap;
   const longGap = gap !== null && gap.seconds >= GAP_LINE_SECONDS;
+  const { recording } = row.details;
   const replay = row.kind === "visit_started" ? row.details.replay : undefined;
   const warn =
     row.kind === "failed_call" || row.kind === "video_failed" || row.kind === "problem_shown";
@@ -303,13 +309,23 @@ function TimelineRow({
         <div className="activity-row-words">
           <span className="activity-row-label">{row.label}</span>
           {row.text && <span className="activity-row-text">{row.text}</span>}
-          {(session || typeof replay === "string") && (
+          {(session || typeof recording === "string" || typeof replay === "string") && (
             <span className="activity-row-links">
               {session && (
                 <ChatLink id={session.id} onOpen={onOpenChat}>
                   {sessionTitle(session, { staff: true })}
                   {session.hidden && " (deleted)"}
                 </ChatLink>
+              )}
+              {typeof recording === "string" && (
+                <a
+                  className="tap-area"
+                  href={recordingAddress({ person, page: recording, at: row.at })}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Watch recording
+                </a>
               )}
               {typeof replay === "string" && (
                 <a className="tap-area" href={replay} target="_blank" rel="noreferrer">

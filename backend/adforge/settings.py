@@ -108,6 +108,8 @@ REST_FRAMEWORK = {
         # The page's activity reports (activity/api.py): per account, and per IP address on a
         # shared video's page.
         "seen": "120/min",
+        # Parts of a screen recording (activity/screens.py), per account: one every 5 s a tab.
+        "seen-screen": "120/min",
         "shared-seen": "60/min",
         # Someone is using a page (activity/api.py:Touched), per IP address: 3 a minute a tab.
         "touch": "60/min",
@@ -119,14 +121,11 @@ REST_FRAMEWORK = {
     },
 }
 # Recording what shop owners do (spec #1766, activity/recording.py). Off ("0"), nothing new
-# is stored and the page is told not to record. A visit's screen replay address is kept only
-# when it is on REPLAY_SITE, the PostHog app replays are watched at.
+# is stored and the page is told not to record.
 ACTIVITY_RECORDING = os.environ.get("ACTIVITY_RECORDING", "1") != "0"
-REPLAY_SITE = os.environ.get("REPLAY_SITE", "https://us.posthog.com")
-# Screen replay through PostHog (ticket #1772): its public project key. Unset, replay is off
-# and the page loads none of PostHog's code. The page's calls go to /relay on the app's own
-# address, which deploy/Caddyfile passes on to PostHog (US region).
-POSTHOG_KEY = os.environ.get("POSTHOG_KEY", "")
+# Recording shop owners' screens while they use the app (activity/screens.py), for staff to
+# watch on Activity. "0" records none; it is also off with ACTIVITY_RECORDING.
+SCREEN_RECORDINGS = os.environ.get("SCREEN_RECORDINGS", "1") != "0"
 # The one address every email to staff goes to (accounts/emails.py). Unset, each goes to every
 # active staff account.
 STAFF_ALERTS_TO = os.environ.get("STAFF_ALERTS_TO", "").strip()
@@ -395,6 +394,11 @@ CELERY_BEAT_SCHEDULE = {
     "delete-old-sent-pictures": {
         "task": "jobs.tasks.delete_old_sent_pictures",
         "schedule": crontab(hour=11, minute=27),
+    },
+    # Screen recordings older than 30 days, at 3:37 AM Pacific.
+    "delete-old-screen-recordings": {
+        "task": "activity.tasks.delete_old_screen_recordings",
+        "schedule": crontab(hour=11, minute=37),
     },
 }
 

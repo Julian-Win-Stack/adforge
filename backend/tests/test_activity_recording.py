@@ -275,19 +275,6 @@ def test_a_row_naming_someone_elses_chat_keeps_no_chat() -> None:
     assert list(Row.objects.order_by("at").values_list("session", flat=True)) == [None, own.pk]
 
 
-def test_a_replay_address_is_kept_only_on_the_replay_site(settings: Settings) -> None:
-    settings.REPLAY_SITE = "https://replays.test"
-    owner = signed_in_client()
-
-    ping(owner, replay="https://elsewhere.test/replay/1")
-    assert Visit.objects.get().replay == ""
-    ping(owner, replay="https://replays.test.evil.test/replay/1")
-    assert Visit.objects.get().replay == ""
-    ping(owner, replay="https://replays.test/replay/1")
-    ping(owner)
-    assert Visit.objects.get().replay == "https://replays.test/replay/1"
-
-
 def test_a_failing_write_still_answers_204_and_is_reported(
     monkeypatch: pytest.MonkeyPatch, failures: list[str]
 ) -> None:
@@ -456,24 +443,14 @@ def test_the_page_is_told_to_record_a_shop_but_not_staff_nor_when_off(
     assert told(signed_in_client()) is False
 
 
-def test_me_gives_screen_replay_only_to_a_shop_with_a_posthog_key(settings: Settings) -> None:
+def test_me_says_to_record_the_screen_of_a_shop_only(settings: Settings) -> None:
     shop = User.objects.create(username="shop@adforge.test", email="shop@adforge.test")
     staff = User.objects.create(username="staff@adforge.test", is_staff=True)
-    settings.REPLAY_SITE = "https://replays.test"
 
-    settings.POSTHOG_KEY = ""
-    assert "replay" not in account_body(shop)
-
-    settings.POSTHOG_KEY = "phc_test"
-    assert account_body(shop)["replay"] == {
-        "key": "phc_test",
-        "host": "/relay",
-        "ui": "https://replays.test",
-        "id": str(shop.pk),
-    }
-    assert "replay" not in account_body(staff)
-    settings.ACTIVITY_RECORDING = False
-    assert "replay" not in account_body(shop)
+    assert account_body(shop)["records_screen"] is True
+    assert account_body(staff)["records_screen"] is False
+    settings.SCREEN_RECORDINGS = False
+    assert account_body(shop)["records_screen"] is False
 
 
 # --- People and plays that never started on shared links (spec #1971, ticket #1972) -------

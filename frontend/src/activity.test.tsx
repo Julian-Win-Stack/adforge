@@ -99,7 +99,7 @@ const CHAT = { id: "session-1", name: "Double Knot Ring", hidden: false };
 /** The shop's newest rows: a visit, a click, a pick, gaps of each kind. */
 const NEWEST: ActivityRow[] = [
   row("2026-12-15T21:50:00Z", "visit_started", "Opened the app on a phone in Safari", {
-    details: { replay: "https://replay.example/r/1" },
+    details: { replay: "https://replay.example/r/1", recording: "load-1" },
   }),
   row("2026-12-15T21:50:12Z", "click", "Pressed “New chat” in Chat list", {
     text: "New chat",
@@ -566,7 +566,7 @@ test("the steps strip shows the time a reached step took, grey unreached ones an
   expect(chip("Came back").getAttribute("data-state")).toBe("unreached");
 });
 
-test("a person's timeline shows seconds, day headings, the gap lines and the replay link", async () => {
+test("a person's timeline shows seconds, day headings, the gap lines and the links to watch", async () => {
   fakeBackend({ staff: true });
   const { timeline } = await shopTimeline();
 
@@ -584,6 +584,9 @@ test("a person's timeline shows seconds, day headings, the gap lines and the rep
   expect(timeline.getByText("20 min")).toBeTruthy();
   expect(timeline.getByRole("link", { name: "Watch replay" }).getAttribute("href")).toBe(
     "https://replay.example/r/1",
+  );
+  expect(timeline.getByRole("link", { name: "Watch recording" }).getAttribute("href")).toMatch(
+    /^\/activity\/\d+\/recordings\/load-1\?at=2026-12-15T/,
   );
   expect(timeline.getByText("Ad 1: “Sisters with matching knot rings”")).toBeTruthy();
 });

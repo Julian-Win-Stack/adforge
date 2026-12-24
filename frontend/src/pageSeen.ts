@@ -75,7 +75,6 @@ type Recording = {
 let recording: Recording | null = null;
 /** The open chat, kept even while nothing records so a recording starts knowing it. */
 let openChat: string | null = null;
-let replay: string | null = null;
 /** Offer boxes already reported this page load: `where` and chat. */
 const offersSeen = new Set<string>();
 /** Chats whose out-of-ads stop box was already reported this page load. */
@@ -123,7 +122,7 @@ function visible(): boolean {
   return document.visibilityState !== "hidden";
 }
 
-function csrfToken(): string | null {
+export function csrfToken(): string | null {
   for (const part of document.cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
     if (name === "csrftoken") return decodeURIComponent(value.join("="));
@@ -173,7 +172,6 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
     viewer: now.viewer,
     rows: taken.map(({ row, at }) => ({ ...row, ago_ms: Math.max(0, sentAt - at) })),
   };
-  if (replay !== null) body.replay = replay;
   const token = csrfToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token !== null) headers["X-CSRFToken"] = token;
@@ -598,10 +596,9 @@ export function showChat(sessionId: string | null) {
   }
 }
 
-/** The address of this visit's screen replay (ticket #1772), sent as `replay` in every call
- * from now on; null leaves it out again. */
-export function setReplay(address: string | null) {
-  replay = address;
+/** The page load the app's recording is under, or null while nothing records the app. */
+export function pageRecorded(): string | null {
+  return recording?.app ? recording.page : null;
 }
 
 /** Where a shop can see the founding offer's box: the out-of-ads stop, the Pricing window
@@ -661,7 +658,6 @@ export function outOfAdsSeen() {
 export function forgetForTests() {
   stopRecording();
   openChat = null;
-  replay = null;
   offersSeen.clear();
   stopsSeen.clear();
   questionsSeen.clear();
