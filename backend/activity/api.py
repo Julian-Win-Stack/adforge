@@ -135,9 +135,10 @@ class EmailedVideo(APIView):
 
 class SharedQuestion(APIView):
     """POST /api/shared/<token>/answer/ {"viewer", "answer", "text"?}: a viewer's answer to
-    "Is it good enough to post?" under a shared video, or the text they sent after it, with no
-    sign-in (activity/shared_question.py). Answers what is kept. A link that asks nothing is
-    not found. Staff see what a shop would, and nothing they answer is kept or emailed."""
+    "Is it good enough to post?" under a shared video, or the text they sent after it or
+    instead of picking one ("own_words"), with no sign-in (activity/shared_question.py). Answers
+    what is kept. A link that asks nothing is not found. Staff see what a shop would,
+    and nothing they answer is kept or emailed."""
 
     authentication_classes: list[type] = []
     permission_classes = [permissions.AllowAny]
@@ -152,8 +153,10 @@ class SharedQuestion(APIView):
         if not viewer:
             raise ValidationError({"viewer": "Give the viewer's id."})
         if answer not in SharedAnswer.Answer.values:
-            raise ValidationError({"answer": "Give one of the four answers."})
+            raise ValidationError({"answer": "Give one of the answers."})
         if text is not None and not isinstance(text, str):
+            raise ValidationError({"text": "Give words."})
+        if shared_question.says_nothing(answer, text):
             raise ValidationError({"text": "Give words."})
         if not shared_question.asks(link):
             return Response({"detail": "Nothing is asked here."}, status=404)
