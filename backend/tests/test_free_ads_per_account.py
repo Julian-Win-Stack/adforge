@@ -20,6 +20,8 @@ from chat.models import Session
 from jobs.models import Job
 from outreach.models import ShopLink
 
+from .conftest import owners_back
+
 pytestmark = pytest.mark.django_db
 
 
@@ -214,6 +216,8 @@ def test_choosing_more_ideas_than_left_asks_which() -> None:
 @pytest.mark.django_db(transaction=True)
 def test_the_migration_keeps_3_plus_added_for_present_accounts() -> None:
     executor = MigrationExecutor(connection)
+    # Left older, the database fails whichever test this worker runs next.
+    latest = executor.loader.graph.leaf_nodes()
     before = [("accounts", "0011_offer_box_rows")]
     after = [("accounts", "0013_free_ads_only")]
     try:
@@ -240,6 +244,5 @@ def test_the_migration_keeps_3_plus_added_for_present_accounts() -> None:
         }
         assert Mail.objects.get(user_id=raised.pk).for_free_ads == 6
     finally:
-        # Back to every migration, so later tests on this database see today's tables.
-        latest = MigrationExecutor(connection)
-        latest.migrate(latest.loader.graph.leaf_nodes())
+        MigrationExecutor(connection).migrate(latest)
+    owners_back()
