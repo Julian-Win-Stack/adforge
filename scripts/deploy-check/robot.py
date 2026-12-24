@@ -12,14 +12,18 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
 import parts
-from machine import Machine, Refused, address_of
+from machine import Machine, Refused, address_of, key_of
 from record import Record, in_words, mark
+
+# A page may take a minute to open (browser.py, OPEN_TIMEOUT_MS), and both tabs then close.
+BROWSER_ENDS_WITHIN = 90
 
 
 def options(given: list[str]) -> argparse.Namespace:
@@ -44,15 +48,18 @@ def options(given: list[str]) -> argparse.Namespace:
 
 def look_up(machine: Machine, chat_id: str, read_only: bool) -> dict[str, Any]:
     """The chat's newest finished video and a working shared link's code, after making sure the
-    chat is no shop's: a watched link is counted, and shows, as the shop's own."""
+    chat is no shop's, nor one staff made for a shop: an opened link shows as that shop's."""
     found = machine.send("setup", "GET", f"/api/sessions/{quote(chat_id, safe='')}/")
     everyone = machine.send("setup", "GET", "/api/activity/", may_be_slow=True)
-    if found is None or everyone is None:
+    made_for = machine.send("setup", "GET", f"/api/outreach/chats/{quote(chat_id, safe='')}/")
+    if found is None or everyone is None or made_for is None:
         raise Refused(f"Couldn't read chat {chat_id} and the machine's accounts with this key.")
     chat = found.json()
     shops = {str(person["email"]).lower() for person in everyone.json()["people"]}
     if chat["owner_email"] and chat["owner_email"].lower() in shops:
         raise Refused("That chat is a shop's. Give a staff test chat.")
+    if made_for.json()["about"] or made_for.json()["chat"]:
+        raise Refused("That chat was made for a shop. Give a chat made only for testing.")
     videos = [
         (message["seq"], file)
         for message in chat["messages"]
@@ -132,19 +139,34 @@ def run(asked: argparse.Namespace, key: str, stopping: parts.Stopping) -> dict[s
         work["browser"] = lambda: browse(machine, record, asked.chat, chat["code"], stopping)
 
     threads = [
-        threading.Thread(target=_keep_going, args=(record, name, does, stopping), name=name)
+        # A stuck browser mustn't keep the robot from ending, so no thread does.
+        threading.Thread(
+            target=_keep_going, args=(record, name, does, stopping), name=name, daemon=True
+        )
         for name, does in work.items()
     ]
     for thread in threads:
         thread.start()
     print(f"Playing a user on {address}. Ctrl-C stops it.", flush=True)
     for thread in threads:
-        # Woken each second, so that Ctrl-C is heard.
-        while thread.is_alive():
-            thread.join(1)
+        _wait_for(thread, record, stopping)
     if own:
         parts.hide_chat(machine, own)
     return record.close()
+
+
+def _wait_for(thread: threading.Thread, record: Record, stopping: parts.Stopping) -> None:
+    """Until a part has ended. A tab that crashes or freezes while it is asked something never
+    answers (seen with Playwright 1.56), so the browser gets a limit once the robot stops."""
+    stopped = 0.0
+    while thread.is_alive():
+        # Woken each second, so that Ctrl-C is heard.
+        thread.join(1)
+        if stopping.soon.is_set():
+            stopped = stopped or time.monotonic()
+            if thread.name == "browser" and time.monotonic() - stopped > BROWSER_ENDS_WITHIN:
+                record.failed("browser", "the browser stopped answering")
+                return
 
 
 def _keep_going(
@@ -157,6 +179,7 @@ def _keep_going(
             return
         except parts.CutOff:
             record.note("cut_off", name, "an upload was cut off by the second stop (not counted)")
+            return
         except Exception as error:
             record.failed(name, f"the robot itself broke: {type(error).__name__}: {error}"[:500])
             stopping.soon.wait(parts.TRY_AGAIN)
@@ -168,9 +191,9 @@ def main(given: list[str]) -> int:
         if asked.mark is not None:
             mark(asked.run_dir, asked.mark)
             return 0
-        key = os.environ.get("ADFORGE_MACHINE_KEY", "")
-        if not (key and asked.api and asked.chat):
-            raise Refused("Set ADFORGE_MACHINE_KEY, and give --chat and --api (or ADFORGE_API).")
+        key = key_of(os.environ.get("ADFORGE_MACHINE_KEY", ""))
+        if not (asked.api and asked.chat):
+            raise Refused("Give --chat and --api (or ADFORGE_API).")
         stopping = parts.Stopping()
 
         def stop(*_: object) -> None:

@@ -39,6 +39,22 @@ def address_of(given: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def key_of(given: str) -> str:
+    """The key as it goes in a header. A bad one is refused here, unshown: Python's own error
+    for it prints it."""
+    key = given.strip()
+    if not key or not key.isascii() or not key.isprintable():
+        raise Refused("ADFORGE_MACHINE_KEY is missing, or holds characters no key has.")
+    return key
+
+
+def proxy_for(address: str) -> str:
+    """The proxy this computer uses to reach the machine, or blank for none."""
+    if urllib.request.proxy_bypass(urlsplit(address).hostname or ""):
+        return ""
+    return urllib.request.getproxies().get("https", "")
+
+
 class Machine:
     def __init__(self, address: str, key: str, record: Record | None = None) -> None:
         self.address = address
@@ -97,8 +113,8 @@ class Machine:
         if parts.scheme == "http":
             return http.client.HTTPConnection(host, port or 80, timeout=GIVE_UP_SECONDS)
         secure = ssl.create_default_context()
-        proxy = urllib.request.getproxies().get("https")
-        if not proxy or urllib.request.proxy_bypass(host):
+        proxy = proxy_for(self.address)
+        if not proxy:
             return http.client.HTTPSConnection(
                 host, port or 443, timeout=GIVE_UP_SECONDS, context=secure
             )

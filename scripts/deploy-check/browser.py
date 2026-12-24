@@ -1,17 +1,23 @@
 """What the robot does in a real browser (Playwright): keeps a chat open in one tab, and in
 another opens a shared video's page, watches it to its end and opens it again."""
 
-import os
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
-from machine import Machine
+from machine import Machine, proxy_for
 from parts import Stopping
-from playwright.sync_api import Browser, Error, Page, Playwright, Request, Route, sync_playwright
-from record import LONGEST_STALL_SECONDS, Record, why_failed
+from playwright.sync_api import (
+    Browser,
+    Error,
+    Page,
+    Playwright,
+    Request,
+    Response,
+    Route,
+    sync_playwright,
+)
+from record import LONGEST_STALL_SECONDS, SLOWEST_SECONDS, Record, why_failed
 
 LOOK_EVERY_MS = 500
 OPEN_AGAIN_MS = 2000
@@ -49,6 +55,8 @@ class Tab:
         self.part = part
         self.address = machine.address + path
         self.opening = True
+        # Its page is gone for good, so a new tab has to take its place.
+        self.lost = False
         self.open_requests: dict[Request, float] = {}
         # Only the chat needs a sign-in; a shared video's viewer has none.
         headers = {"Authorization": f"Bearer {machine.key}"} if part == "chat tab" else {}
@@ -57,8 +65,10 @@ class Tab:
         self.context.route("**/*", self._only_reads)
         self.page: Page = self.context.new_page()
         self.page.on("request", self._asked)
+        self.page.on("response", self._answered)
         self.page.on("requestfinished", self._finished)
         self.page.on("requestfailed", self._dropped)
+        self.page.on("crash", self._crashed)
         self.page.on("console", self._console)
         self.page.on("pageerror", lambda error: record.note("console", part, str(error)[:300]))
         self.page.on("domcontentloaded", self._loaded)
@@ -84,6 +94,13 @@ class Tab:
         if self._ours(request):
             self.open_requests[request] = time.monotonic()
 
+    def _answered(self, response: Response) -> None:
+        """A bad status is kept as it comes: a player may drop the request right after it."""
+        if response.status >= 400:
+            began = self.open_requests.pop(response.request, None)
+            if began is not None:
+                self._keep(response.request, response.status, time.monotonic() - began)
+
     def _finished(self, request: Request) -> None:
         began = self.open_requests.pop(request, None)
         if began is None:
@@ -98,14 +115,22 @@ class Tab:
 
     def _dropped(self, request: Request) -> None:
         began = self.open_requests.pop(request, None)
-        if began is None or request.failure == DROPPED:
+        if began is None:
             return
-        self._keep(request, None, time.monotonic() - began, f"no answer ({request.failure})")
+        waited = time.monotonic() - began
+        if request.failure != DROPPED:
+            self._keep(request, None, waited, f"no answer ({request.failure})")
+        elif waited > SLOWEST_SECONDS and request.resource_type != "media":
+            self._keep(request, None, waited, f"no answer in {waited:.0f} s, then dropped")
 
     def _keep(self, request: Request, status: int | None, seconds: float, error: str = "") -> None:
         why = why_failed(status, seconds, error, expected=range(200, 400))
         path = request.url.removeprefix(self.machine.address)
         self.record.request(self.part, request.method, path, status, seconds, why)
+
+    def _crashed(self, _: Page) -> None:
+        self.lost = True
+        self.record.failed(self.part, "the tab crashed")
 
     def _console(self, message: Any) -> None:
         if message.type == "error":
@@ -122,27 +147,30 @@ class Tab:
         try:
             self.page.goto(self.address, wait_until="domcontentloaded", timeout=OPEN_TIMEOUT_MS)
         except Error:
-            # Its request is recorded as failed; `is_open` finds no page and it is opened again.
-            pass
+            # Its request is recorded as failed. Asking such a page anything can wait forever.
+            self.lost = True
         self.opening = False
 
     def is_open(self) -> bool:
         """Whether the app's page is in the tab, not the browser's own error page."""
+        if self.lost:
+            return False
         try:
             return bool(self.page.evaluate("Boolean(document.querySelector('#root'))"))
         except Error:
-            # Asked in the middle of a reload.
-            return True
+            # Asked in the middle of a reload, or of a crash that `_crashed` hears of.
+            return not self.lost
 
-    def look_for_stuck_requests(self) -> None:
+    def look_for_stuck_requests(self, longest: float = OPEN_TIMEOUT_MS / 1000) -> None:
         """A request with no end at all would never be recorded."""
         for request, began in list(self.open_requests.items()):
             waited = time.monotonic() - began
-            if waited > OPEN_TIMEOUT_MS / 1000 and request.resource_type != "media":
+            if waited > longest and request.resource_type != "media":
                 del self.open_requests[request]
                 self._keep(request, None, waited, f"no answer in {waited:.0f} s")
 
     def close(self) -> None:
+        self.look_for_stuck_requests(SLOWEST_SECONDS)
         self.context.close()
 
 
@@ -154,8 +182,12 @@ class Watching:
         self.moved = time.monotonic()
         self.told = False
 
-    def look(self, tab: Tab) -> bool:
-        """Whether it ended. A stop past LONGEST_STALL_SECONDS is recorded once."""
+    def is_over(self, tab: Tab) -> bool:
+        """Whether a new viewer should come: the video ended, or stands still with nothing
+        more on its way (the page's own error message, say, which never tries again). A stop
+        past LONGEST_STALL_SECONDS is recorded once."""
+        if tab.lost:
+            return True
         try:
             seen = tab.page.evaluate(_WHERE_THE_VIDEO_IS)
         except Error:
@@ -171,7 +203,8 @@ class Watching:
             tab.record.failed(
                 tab.part, f"the video stood still for over {LONGEST_STALL_SECONDS:g} s, {where}"
             )
-        return False
+        stood = now - self.moved
+        return self.told and (not tab.open_requests or stood > OPEN_TIMEOUT_MS / 1000)
 
 
 def browse(
@@ -179,38 +212,43 @@ def browse(
 ) -> None:
     with sync_playwright() as playwright:
         browser = launch(playwright, machine)
-        chat = Tab(browser, machine, record, "chat tab", f"/chats/{chat_id}")
-        chat.open()
+
+        # Every wait is this empty page's: while Playwright waits, the tabs' requests go on.
+        clock = browser.new_page()
+
+        def opened(part: str, path: str) -> Tab:
+            tab = Tab(browser, machine, record, part, path)
+            tab.open()
+            return tab
+
+        chat = opened("chat tab", f"/chats/{chat_id}")
         while not stopping.soon.is_set():
             # A new viewer each time: the page plays a video it has saved from the browser's
             # own store, with no request at all.
-            shared = Tab(browser, machine, record, "video tab", f"/watch/{link_code}")
-            shared.open()
+            shared = opened("video tab", f"/watch/{link_code}")
             watching = Watching()
-            while not stopping.soon.is_set() and not watching.look(shared):
+            while not stopping.soon.is_set() and shared.is_open() and not watching.is_over(shared):
                 chat.look_for_stuck_requests()
                 shared.look_for_stuck_requests()
-                for tab in (chat, shared):
-                    if not tab.is_open():
-                        tab.page.wait_for_timeout(OPEN_AGAIN_MS)
-                        tab.open()
-                shared.page.wait_for_timeout(LOOK_EVERY_MS)
+                if not chat.is_open():
+                    chat.close()
+                    clock.wait_for_timeout(OPEN_AGAIN_MS)
+                    chat = opened("chat tab", f"/chats/{chat_id}")
+                clock.wait_for_timeout(LOOK_EVERY_MS)
+            if not shared.is_open():
+                clock.wait_for_timeout(OPEN_AGAIN_MS)
             shared.close()
         chat.close()
         browser.close()
 
 
 def launch(playwright: Playwright, machine: Machine) -> Browser:
+    proxy = proxy_for(machine.address)
     return playwright.chromium.launch(
         executable_path=CLOUD_BROWSER if Path(CLOUD_BROWSER).exists() else None,
         args=["--autoplay-policy=no-user-gesture-required"],
-        proxy=_proxy(machine),
+        proxy={"server": proxy} if proxy else None,
+        # Ctrl-C in a terminal reaches the browser too: the robot closes it, once it is done.
+        handle_sigint=False,
+        handle_sigterm=False,
     )
-
-
-def _proxy(machine: Machine) -> Any:
-    proxy = urllib.request.getproxies().get("https")
-    host = urlsplit(machine.address).hostname or ""
-    if not proxy or urllib.request.proxy_bypass(host):
-        return None
-    return {"server": proxy, "bypass": os.environ.get("NO_PROXY", "")}

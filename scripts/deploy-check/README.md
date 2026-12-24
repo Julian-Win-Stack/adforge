@@ -6,7 +6,7 @@ It runs from a laptop or a cloud coding container with only the machine's addres
 
 ## Run it around a deploy
 
-1. Pick a **staff test chat with a finished video**. The robot refuses a shop's chat: its video's views would count as the shop's.
+1. Pick a **staff chat made only for testing, with a finished video**. The robot opens its video about 3 times a minute, and those opens would count as a shop's. It refuses a chat a shop owns and one staff made for a shop. It can't tell when a chat fits two shops, or when its link was emailed to a shop from elsewhere, so never pick one that was sent to anybody.
 2. Start it, with a new run folder outside the repo:
 
    ```sh
@@ -31,6 +31,8 @@ It runs from a laptop or a cloud coding container with only the machine's addres
 | `--upload-mb 300 --upload-seconds 180` | The size of each upload and how long it takes |
 | `--no-browser` | Leaves the two browser tabs out |
 
+**On the live machine** it uses a staff test chat only (spec #2062), and never `--touch`. Without `--read-only` it writes only to an empty chat of its own, and that is the mode for the first live deploy of each ship, because only it proves an upload survives the switch. Add `--read-only` for any other look at live.
+
 ## Read the result
 
 It prints one line for each failure as it happens, and at the end: requests made, failures, the slowest request, when the open tab moved to a new version, and every failure with its time among your marks. All times are UTC. `<run-dir>/result.json` holds the same and every single request; `<run-dir>/record.jsonl` is written as it goes, so a killed robot leaves it.
@@ -43,7 +45,8 @@ A failure is:
 - any 5xx, and any other answer than the expected one (a 4xx, a video piece of the wrong bytes, the page in place of a file);
 - a request over 5 s (`SLOWEST_SECONDS` in `record.py`), the upload excepted;
 - a video that stands still for over 5 s (`LONGEST_STALL_SECONDS`);
-- an upload that didn't arrive whole.
+- an upload that didn't arrive whole;
+- a browser tab that crashed (a new one takes its place), or a browser that stopped answering, which is counted when you stop the robot.
 
 Errors in the browser's console are listed and not counted. A tab that hasn't moved to the new version is said in words and not counted.
 
