@@ -327,6 +327,13 @@ function fakeBackend() {
       charge = { ...found, running: false, launched_at: null };
       chargeRun = run;
     },
+    /** A chat deleted elsewhere. */
+    forget(name: string) {
+      sessions.splice(
+        sessions.findIndex((one) => one.name === name),
+        1,
+      );
+    },
     session(name: string, owner: string) {
       sessions.unshift({ id: `session-${sessions.length + 1}`, name, created_at: NOW, owner });
     },
@@ -401,6 +408,8 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  sessionStorage.clear();
   document.cookie = "csrftoken=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
 });
 
@@ -1465,4 +1474,161 @@ test("People has no Charge the cards while the offer is off", async () => {
     expect(backend.requests.some((r) => r.url === "/api/auth/people/charge/")).toBe(true),
   );
   expect(dialog.queryByRole("button", { name: /charge/i })).toBeNull();
+});
+
+// The app reloads itself for a new version (issue #2077), and the chat that was open is open again.
+
+/** Has the open tab reload itself for the next version, then loads the page as that reload
+ * does: what the page held is gone and the tab's session storage is kept. */
+async function updateAndReload(backend: ReturnType<typeof fakeBackend>) {
+  await updateServed(backend);
+  loadAgain();
+}
+
+async function updateServed(backend: ReturnType<typeof fakeBackend>) {
+  backend.answerOnce("GET /version.json", 200, { version: "next" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await screen.findByText("A new version is ready.");
+}
+
+/** The update, held back by typed words, goes ahead. */
+async function updateGoesAhead() {
+  await waitFor(() => expect(sessionStorage.getItem("adforge.reloadedFor")).toBe("next"));
+  loadAgain();
+}
+
+function loadAgain() {
+  cleanup();
+  render(<App />);
+}
+
+/** The app of a shop with two chats, or of staff, with the chat "Pearl studs" open. */
+async function withAChatOpen(email = "aryi@shop.example") {
+  vi.stubEnv("PROD", true);
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.session("Pearl studs", "aryi@shop.example");
+  backend.session("Pearl hoops", "aryi@shop.example");
+  backend.signIn(email);
+  const user = setup();
+  render(<App />);
+  await user.click(await (await shownSidebar()).findByRole("button", { name: /Pearl studs/ }));
+  return { backend, user };
+}
+
+test("a shop's open chat is open again after the app updates itself", async () => {
+  const { backend } = await withAChatOpen();
+
+  await updateAndReload(backend);
+
+  await waitFor(() => expect(chatTitle()).toBe("Pearl studs"));
+  expect(window.location.pathname).toBe("/");
+});
+
+test("the chat is opened again once: the next load of the tab opens as usual", async () => {
+  const { backend } = await withAChatOpen("julian@adforge.example");
+  await updateAndReload(backend);
+  await waitFor(() => expect(chatTitle()).toBe("Pearl studs"));
+
+  loadAgain();
+
+  await (await shownSidebar()).findByRole("button", { name: /Pearl studs/ });
+  expect(chatTitle()).toBe("New chat");
+});
+
+test("someone else signing in after the update starts on a new chat", async () => {
+  const { backend, user } = await withAChatOpen();
+  backend.endSession();
+  await updateAndReload(backend);
+
+  // Staff may open every chat, so only the rule keeps this one closed.
+  await signInWith(user, "julian@adforge.example", "staff-password");
+
+  await (await shownSidebar()).findByRole("button", { name: /Pearl studs/ });
+  expect(chatTitle()).toBe("New chat");
+});
+
+test("the same person signing in after the update is back in their chat", async () => {
+  const { backend, user } = await withAChatOpen();
+  backend.endSession();
+  await updateAndReload(backend);
+
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+
+  await waitFor(() => expect(chatTitle()).toBe("Pearl studs"));
+});
+
+test("a chat gone since the update leaves the app on a new chat", async () => {
+  const { backend } = await withAChatOpen();
+  backend.forget("Pearl studs");
+
+  await updateAndReload(backend);
+
+  await (await shownSidebar()).findByRole("button", { name: "Pearl hoops" });
+  const requests = backend.requests.length;
+  await vi.advanceTimersByTimeAsync(10_000);
+  const since = backend.requests.slice(requests).map((one) => one.url);
+  expect(since.filter((url) => url.startsWith("/api/sessions/session-1/"))).toEqual([]);
+  expect(chatTitle()).toBe("New chat");
+});
+
+test("a chat's link opened in the tab after the update wins over the chat left open", async () => {
+  const { backend } = await withAChatOpen();
+  window.history.replaceState(null, "", "/chats/session-2");
+
+  await updateAndReload(backend);
+
+  await waitFor(() => expect(chatTitle()).toBe("Pearl hoops"));
+});
+
+test("after an update with no chat open, the app opens on a new chat", async () => {
+  const { backend, user } = await withAChatOpen();
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+
+  await updateAndReload(backend);
+
+  await (await shownSidebar()).findByRole("button", { name: "Pearl studs" });
+  expect(chatTitle()).toBe("New chat");
+});
+
+test("a refresh by hand opens on a new chat, not the chat that was open", async () => {
+  await withAChatOpen();
+
+  loadAgain();
+
+  await (await shownSidebar()).findByRole("button", { name: "Pearl studs" });
+  expect(chatTitle()).toBe("New chat");
+});
+
+test("the first message of a new chat, sent with an update waiting, comes back in that chat", async () => {
+  const { backend, user } = await withAChatOpen();
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  const usual = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method !== "POST" || !url.startsWith("/api/sessions/")) return usual(url, init);
+    const session = { id: "session-3", name: "My ring", created_at: NOW };
+    if (url === "/api/sessions/") {
+      backend.session("My ring", "aryi@shop.example");
+      return Response.json(session);
+    }
+    const message = { seq: 1, role: "user", text: "My ring", created_at: NOW, attachments: [] };
+    return Response.json({ session, message });
+  });
+  await user.type(screen.getByLabelText("Message"), "My ring");
+  await updateServed(backend);
+  await user.keyboard("{Enter}");
+  await updateGoesAhead();
+
+  await waitFor(() => expect(chatTitle()).toBe("My ring"));
+});
+
+test("leaving a draft for another chat, with an update waiting, comes back in the other chat", async () => {
+  const { backend, user } = await withAChatOpen();
+  await user.type(screen.getByLabelText("Message"), "Make them sparkle");
+  await updateServed(backend);
+  await user.click(sidebar().getByRole("button", { name: "Pearl hoops" }));
+  await updateGoesAhead();
+
+  await waitFor(() => expect(chatTitle()).toBe("Pearl hoops"));
 });

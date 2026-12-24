@@ -3,7 +3,7 @@
 // file every few minutes and whenever it is shown again; when the served version differs, it
 // reloads by itself at a safe moment: no send or upload on its way, no video playing, and
 // nothing typed, picked or marked that hasn't been sent. Until then a small bar offers a Reload button.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 declare const __APP_VERSION__: string;
 
@@ -17,6 +17,12 @@ export const CHECK_EVERY_MS = 5 * 60 * 1000;
  * still on an older version (a deploy half done) doesn't reload again for the same one. */
 const RELOADED_FOR = "adforge.reloadedFor";
 
+/** The chat open when the tab reloaded itself, kept across that reload in this tab only. */
+const CHAT_LEFT = "adforge.chatLeft";
+
+type OpenChat = { chat: string; email: string };
+
+let openChat: OpenChat | null = null;
 let sending = 0;
 const holds = new Set<symbol>();
 const listeners = new Set<() => void>();
@@ -70,6 +76,34 @@ export function useUnsentWork(unsent: boolean) {
   }, [unsent]);
 }
 
+/** Tells which chat is open, and in whose app, for `reloadFor` to leave for the page it loads.
+ * A layout effect, so it is known before the last chat's message box lets go of its typed words
+ * (`useUnsentWork`): that alone can start the reload. */
+export function useOpenChat(chat: string | null, email: string | undefined) {
+  useLayoutEffect(() => {
+    if (chat === null || email === undefined) return;
+    openChat = { chat, email };
+    return () => {
+      openChat = null;
+    };
+  }, [chat, email]);
+}
+
+/** The chat left open when this tab reloaded itself for a new version, for `email` to have
+ * again, or null. It is given once: whoever asks first, it is forgotten, so nobody gets another
+ * person's chat and the tab's next load opens as usual. */
+export function takeChatLeft(email: string): string | null {
+  try {
+    const left = sessionStorage.getItem(CHAT_LEFT);
+    sessionStorage.removeItem(CHAT_LEFT);
+    if (left === null) return null;
+    const { chat, email: whose } = JSON.parse(left) as OpenChat;
+    return whose === email ? chat : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The version the server serves now, or null when it couldn't be read (a restart during a
  * deploy): that check is skipped and the next one tries again. */
 export async function servedVersion(): Promise<string | null> {
@@ -99,12 +133,15 @@ function reloadPage() {
   window.location.reload();
 }
 
-/** Reloads the tab, the same address and so the same chat, noting the version it went for. */
+/** Reloads the tab, noting the version it went for and the chat that is open. The address
+ * says nothing about the chat, so the page that loads opens it from that note
+ * (`takeChatLeft`). A reload the person does themselves leaves no note. */
 export function reloadFor(version: string, reload: () => void = reloadPage) {
   try {
     sessionStorage.setItem(RELOADED_FOR, version);
+    if (openChat !== null) sessionStorage.setItem(CHAT_LEFT, JSON.stringify(openChat));
   } catch {
-    // No session storage: the tab still reloads; only the loop guard is lost.
+    // No session storage: the tab still reloads; only the loop guard and the chat are lost.
   }
   reload();
 }
