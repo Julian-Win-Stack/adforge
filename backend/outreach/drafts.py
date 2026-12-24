@@ -26,9 +26,16 @@ from chat.models import Session
 from chat.session_copy import running_steps
 from chat.sharing import watch_link
 
-from . import chats, letters, mailboxes, shop_links, silence, sorting
+from . import chats, letters, mailboxes, shop_links, silence, sorting, writing
 from .errors import MailboxDown, NotSent
-from .models import Draft, OutreachMessage, OutreachThread, ShopChat
+from .models import (
+    Draft,
+    OutreachMessage,
+    OutreachThread,
+    ShopChat,
+    ShopNote,
+    WritingRules,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +54,7 @@ BEING_CHANGED = "This ad is being changed."
 ADS_CHANGED = "The ads changed since you edited this."
 SAID_NO = "This shop said no, so it gets no email."
 NEWER_WAITS = "This shop has a newer email waiting."
+EMAIL_WAITS = "Its email waits on To send."
 WROTE_SINCE = "An email went to this shop since you edited this."
 
 
@@ -105,6 +113,8 @@ def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
             _keep_video(thread, waiting.get(Kind.VIDEO_READY), shops)
         if Kind.UNCLEAR_REPLY not in held:
             _keep_reply(thread, waiting.get(Kind.UNCLEAR_REPLY))
+        if asked := waiting.get(Kind.ASKED_FOR):
+            _keep_words(asked)
         if Kind.FOLLOW_UP not in held:
             _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP))
         _keep_no_page(thread, waiting.get(Kind.NO_PAGE), shops)
@@ -163,7 +173,14 @@ def _keep_video(thread: OutreachThread, draft: Draft | None, shops: chats.Shops)
     files = [video.file for one in counting for video in one.videos]
     if files != [video["file"] for video in draft.videos]:
         _new_videos(draft, counting, files)
-    elif not draft.edited_at:
+    else:
+        _keep_words(draft)
+
+
+def _keep_words(draft: Draft) -> None:
+    """Have it written again when the thread moved on. Julian's own words stay, and wait for him
+    to look when another email went to the shop."""
+    if not draft.edited_at:
         _again_if_it_no_longer_fits(draft)
     elif not draft.problem and _julian_wrote_since(draft):
         draft.problem = WROTE_SINCE
@@ -297,6 +314,9 @@ def _keep_reply(thread: OutreachThread, draft: Draft | None) -> None:
         and not thread.messages.filter(sender=Sender.JULIAN, at__gt=reply.at).exists()
         and not letters.is_only_a_letter(reply)
     )
+    # An email Julian asked for is written from the whole thread, so it answers this too.
+    if _is_asked_for_instead(thread, draft):
+        wanted = False
     if not wanted or reply is None:
         if draft:
             draft.delete()
@@ -319,7 +339,7 @@ def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
     if draft and being_read(silence.same_shop(thread)):
         return
     video = silence.unanswered_video(thread)
-    if video is None or _waits(thread, Kind.VIDEO_READY):
+    if video is None or _waits(thread, Kind.VIDEO_READY) or _is_asked_for_instead(thread, draft):
         if draft:
             draft.delete()
     elif draft is None:
@@ -367,6 +387,12 @@ def _is_asked_about(thread: OutreachThread, shops: chats.Shops) -> bool:
     )
 
 
+def _is_asked_for_instead(thread: OutreachThread, draft: Draft | None) -> bool:
+    """Whether an email Julian asked for takes this draft's place. His own words are never lost
+    to it."""
+    return _waits(thread, Kind.ASKED_FOR) and not (draft and draft.edited_at)
+
+
 def _waits(thread: OutreachThread, *kinds: Draft.Kind) -> bool:
     """Whether the shop has such a row, in this thread or another one with it."""
     return Draft.objects.filter(
@@ -395,11 +421,26 @@ def _again_if_it_no_longer_fits(draft: Draft) -> None:
         _write_again(draft)
 
 
-def _write_again(draft: Draft) -> None:
+def _write_again(draft: Draft, *, afresh: bool = False, for_note: bool = False) -> None:
+    """Have it written again: `for_note` from the text as it stands, else `afresh`. One already
+    waiting to be written stays the way it was to be, unless it must be afresh. Words Julian
+    changed still count as his after a note."""
+    if afresh or draft.write_due_since is None:
+        draft.changes_text = for_note and bool(draft.text)
+        if not draft.changes_text:
+            draft.edited_at = None
     draft.write_due_since = timezone.now()
-    draft.edited_at = None
     _clear_problems(draft)
-    draft.save(update_fields=["write_due_since", "edited_at", "problem", "send_problem", "videos"])
+    draft.save(
+        update_fields=[
+            "changes_text",
+            "write_due_since",
+            "edited_at",
+            "problem",
+            "send_problem",
+            "videos",
+        ]
+    )
 
 
 def _clear_problems(draft: Draft) -> None:
@@ -486,9 +527,10 @@ def edit(draft_id: int, text: str, *, shown: str, problem: str = "") -> None:
                 "Copy your words, then press Cancel to see the new one."
             )
         draft.text = text
-        draft.edited_at = timezone.now()
+        draft.edited_at = draft.written_at = timezone.now()
         _clear_problems(draft)
         draft.last_message = newest_message(draft.thread)
+        draft.written_late = silence.is_late(draft)
         draft.save()
 
 
@@ -526,6 +568,10 @@ def unskip(draft_id: int) -> None:
             raise Refused(NEWER_WAITS)
         draft.state = State.WAITING
         draft.save(update_fields=["state"])
+        if draft.kind not in Draft.WORDLESS and not (draft.edited_at or draft.write_due_since):
+            rules = writing.writing_rules(WritingRules.Kind(draft.kind))
+            if draft.written_at and draft.written_at < rules.changed_at:
+                _write_again(draft)
         chats.take_back(draft.sessions.values_list("pk", flat=True))
 
 
@@ -542,24 +588,88 @@ def unskip_pick(thread_id: int, shown: Iterable[UUID]) -> None:
         chats.take_back(offered & its)
 
 
-def written() -> QuerySet[Draft]:
-    """The waiting drafts a model writes, but the ones a Send holds: under way, or nobody
-    knows if it went."""
-    return Draft.objects.filter(state=State.WAITING, send_began_at=None).exclude(
-        kind__in=Draft.WORDLESS
-    )
-
-
 def write_again(draft_id: int) -> None:
     """Have this draft written afresh, with the rules as they are now."""
     with transaction.atomic():
-        _write_again(_waiting_email(draft_id))
+        _write_again(_waiting_email(draft_id), afresh=True)
 
 
-def write_all_again() -> None:
-    for draft_id in written().values_list("pk", flat=True):
-        with suppress(Refused):  # It was sent or skipped this moment.
-            write_again(draft_id)
+def add_note(draft_id: int, text: str, by: User) -> None:
+    """Julian told AdForge something about this draft's shop: keep it, and have the draft
+    changed by it."""
+    text = _note_words(text)
+    with transaction.atomic():
+        draft = _to_note_on(draft_id)
+        ShopNote.objects.create(thread=draft.thread, text=text, by=by)
+        _write_again(draft, for_note=True)
+
+
+def remove_note(draft_id: int, note_id: int) -> None:
+    """Take a note of this draft's shop away, and have the draft written without it."""
+    with transaction.atomic():
+        draft = _to_note_on(draft_id)
+        of_shop = ShopNote.objects.filter(thread__in=silence.same_shop(draft.thread))
+        if not of_shop.filter(pk=note_id).delete()[0]:
+            raise Refused("This note was removed already.")
+        _write_again(draft, afresh=True)
+
+
+def ask_for(thread_id: int, text: str, by: User) -> None:
+    """Julian says what an email to this shop should do: it is written, and waits on To send."""
+    text = _note_words(text)
+    with transaction.atomic():
+        thread = _locked(thread_id)
+        if thread is None:
+            raise OutreachThread.DoesNotExist
+        if said_no(thread):
+            raise Refused(SAID_NO)
+        if email_waits(thread):
+            raise Refused(EMAIL_WAITS)
+        now = timezone.now()
+        ShopNote.objects.create(thread=thread, text=text, by=by, at=now)
+        Draft.objects.create(thread=thread, kind=Kind.ASKED_FOR, made_at=now, write_due_since=now)
+
+
+def email_waits(thread: OutreachThread) -> bool:
+    """Whether an email to this shop waits on To send, in this thread or another with it."""
+    return _waits(thread, *(kind for kind in Kind if kind not in Draft.WORDLESS))
+
+
+def _to_note_on(draft_id: int) -> Draft:
+    draft = _waiting_email(draft_id)
+    if draft.send_began_at:
+        raise Refused("This email may have gone already. Look in the thread first.")
+    return draft
+
+
+def _note_words(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\x00", "").strip()
+    if not text:
+        raise Refused("The note is empty.")
+    return text
+
+
+def write_kinds_again(kinds: Iterable[str]) -> tuple[int, int]:
+    """The rules for these kinds of email changed: have their waiting drafts written again, but
+    the ones Julian edited, and the ones a Send holds: under way, or nobody knows if it went.
+    Says how many are written again, and how many he edited were left."""
+    again = left = 0
+    with transaction.atomic():
+        found = Draft.objects.filter(state=State.WAITING, kind__in=kinds).exclude(
+            kind__in=Draft.WORDLESS
+        )
+        # Always in the same order, so that two at once never wait for each other.
+        for draft_id in found.order_by("thread_id", "pk").values_list("pk", flat=True):
+            with suppress(Refused):  # It was sent or skipped this moment.
+                draft = _waiting_email(draft_id)
+                if draft.send_began_at:
+                    continue
+                if draft.edited_at:
+                    left += 1
+                else:
+                    _write_again(draft, afresh=True)
+                    again += 1
+    return again, left
 
 
 def send(draft_id: int, shown: str, by: User, *, again: bool = False) -> None:

@@ -82,7 +82,7 @@ The Service, including its software, design, text and trade marks, is owned by A
 
 10.1 The Service relies on third-party providers, including providers of artificial intelligence models, hosting, email and payment processing. Your Content may be sent to those providers to the extent needed to provide the Service. AdForge is not responsible for third-party services that it does not control.
 
-10.2 We record how the app is used, including screen recordings of your visits, to fix problems and improve AdForge. A service provider, PostHog, stores these recordings for us. Text boxes are hidden in the recordings.
+10.2 We record how the app is used, including screen recordings of your visits, to fix problems and improve AdForge. We store these recordings ourselves and delete them after 30 days. Text boxes are hidden in the recordings.
 
 ## 11. Suspension and termination
 

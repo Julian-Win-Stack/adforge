@@ -40,16 +40,19 @@ export async function movePile(messageId: number, pile: Pile): Promise<void> {
 }
 
 /** One box of "How I write to shops" per kind of email. */
-export type WritingKind = "automatic_reply" | "video_ready" | "follow_up" | "unclear_reply";
+export type WritingKind =
+  "automatic_reply" | "video_ready" | "follow_up" | "unclear_reply" | "asked_for";
 export type Boxes = Record<WritingKind, string>;
 export type Writing = {
   boxes: Boxes;
   automatic_reply_on: boolean;
   ad_by_itself_on: boolean;
-  /** How many drafts wait on To send, and how many of them staff put in their own words. */
-  drafts_waiting: number;
-  drafts_edited: number;
+  /** An email to a shop that waited longer says sorry. */
+  late_after_hours: number;
 };
+/** A Save's answer: how many waiting drafts are written again with the new words, and how many
+ * were left because staff changed them. */
+export type SavedWriting = Writing & { written_again: number; left_edited: number };
 
 export async function getWriting(): Promise<Writing> {
   const response = await apiFetch("/api/outreach/writing/");
@@ -57,10 +60,14 @@ export async function getWriting(): Promise<Writing> {
   return (await response.json()) as Writing;
 }
 
-/** Saves the boxes given; they are live at once. Refused, with why in plain words, when the
- * automatic reply lost the shop's link. */
-export async function saveWriting(boxes: Partial<Boxes>): Promise<Writing> {
-  return (await (await send("PUT", "/api/outreach/writing/", { boxes })).json()) as Writing;
+/** Saves what is given; it is live at once. Refused, with why in plain words, when the automatic
+ * reply lost the shop's link or the hours are no whole number from 1 to 720. */
+export async function saveWriting(changes: {
+  boxes?: Partial<Boxes>;
+  /** As typed when it is no number, for the server to say what is wrong. */
+  late_after_hours?: number | string;
+}): Promise<SavedWriting> {
+  return (await (await send("PUT", "/api/outreach/writing/", changes)).json()) as SavedWriting;
 }
 
 export async function switchAutomaticReply(on: boolean): Promise<void> {
@@ -114,14 +121,24 @@ type Row = ShopThread & {
 /** A shop with several chats ready: whose ads go in its email is staff's pick. */
 export type PickRow = Row & { kind: "pick" };
 
+/** `older`: typed for an email that went out since, and now only background. */
+export type ShopNote = { id: number; text: string; at: string; older: boolean };
+
 /** An email that waits for Send. */
 export type DraftRow = Row & {
-  kind: "video_ready" | "unclear_reply" | "follow_up";
+  kind: "video_ready" | "unclear_reply" | "follow_up" | "asked_for";
   draft: number;
   text: string;
   /** AdForge is writing it now. */
   writing: boolean;
   edited: boolean;
+  /** How long the shop has waited for it, "31 hours"; null when it waits for nothing. */
+  waited: string | null;
+  /** What changed since staff put it in their own words, a line each. It can be sent all the
+   * same. */
+  old_words: string[];
+  /** What staff told AdForge about the shop, oldest first. */
+  notes: ShopNote[];
   /** Why it can't be sent as it stands; blank when it can. */
   problem: string;
   /** Says that its ad is being changed, so it can't be sent now; blank otherwise. */
@@ -193,9 +210,21 @@ export async function writeDraftAgain(draft: number): Promise<void> {
   await send("POST", `/api/outreach/drafts/${draft}/write-again/`, {});
 }
 
-/** Every waiting draft, with the rules as saved. */
-export async function writeAllAgain(): Promise<void> {
-  await send("POST", "/api/outreach/drafts/write-again/", {});
+/** Tells AdForge something about the draft's shop, and has the draft changed by it. */
+export async function addNote(draft: number, text: string): Promise<void> {
+  await send("POST", `/api/outreach/drafts/${draft}/notes/`, { text });
+}
+
+/** Takes a note away, and has the draft written again without it. */
+export async function removeNote(draft: number, note: number): Promise<void> {
+  const path = `/api/outreach/drafts/${draft}/notes/${note}/`;
+  const response = await apiFetch(path, { method: "DELETE" });
+  if (!response.ok) throw new ApiError(await detailOf(response));
+}
+
+/** Has an email written to a shop that does what `text` says. It waits on To send. */
+export async function askForEmail(thread: number, text: string): Promise<void> {
+  await send("POST", `/api/outreach/threads/${thread}/ask/`, { text });
 }
 
 /** Whose ads go in the shop's email, of the chats the page showed. None: no email. */

@@ -35,10 +35,12 @@ const INSIDE_WATCHED: [ShopGroup, string][] = [
 export function ShopsTab({
   start,
   onOpenChat,
+  onToSend,
 }: {
   /** The shop, and the account's timeline, to open on. */
   start: ActivityLink;
   onOpenChat: (sessionId: string, at: ActivityLink) => void;
+  onToSend: () => void;
 }) {
   const [list, setList] = useState<ShopList | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +136,7 @@ export function ShopsTab({
               onBack={() => setPicked(null)}
               onOpenChat={openChat}
               onOpenTimeline={setTimeline}
+              onToSend={onToSend}
               onChanged={askAgain}
             />
           )

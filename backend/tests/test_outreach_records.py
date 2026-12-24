@@ -124,7 +124,7 @@ def test_staff_see_every_record_in_the_admin_and_never_the_app_password(
 
 
 @pytest.mark.django_db
-def test_a_new_box_starts_with_the_four_boxes_and_the_approved_automatic_reply() -> None:
+def test_a_new_box_starts_with_its_boxes_and_the_approved_automatic_reply() -> None:
     """What the migration saved, with no box read through writing_rules() first."""
     assert dict(WritingRules.objects.values_list("kind", "text")) == {
         WritingRules.Kind.AUTOMATIC_REPLY: (
@@ -138,6 +138,7 @@ def test_a_new_box_starts_with_the_four_boxes_and_the_approved_automatic_reply()
         WritingRules.Kind.VIDEO_READY: writing.VIDEO_READY,
         WritingRules.Kind.FOLLOW_UP: writing.FOLLOW_UP,
         WritingRules.Kind.UNCLEAR_REPLY: writing.UNCLEAR_REPLY,
+        WritingRules.Kind.ASKED_FOR: writing.ASKED_FOR,
     }
 
 

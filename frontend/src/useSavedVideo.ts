@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { copyAddress } from "./copyAddresses";
 import { isSavedVideo, openSavedVideo, saveWatchedVideo } from "./savedVideos";
 
 /** Whether the video has loaded from its start to its end. */
@@ -36,7 +37,7 @@ export function useSavedVideo(
     let made: string | null = null;
     void openSavedVideo(plain, { touch: save }).then((blob) => {
       if (gone) return;
-      made = blob ? URL.createObjectURL(blob) : null;
+      made = blob ? copyAddress(blob, plain) : null;
       setCopy({ of: plain, src: made ?? plain, lost: !blob });
     });
     return () => {

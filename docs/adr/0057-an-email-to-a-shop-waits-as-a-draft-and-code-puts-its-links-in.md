@@ -2,6 +2,8 @@
 
 Approved by Julian on Dec 22, 2026. [Spec #2012](https://github.com/Julian-Win-Stack/adforge/issues/2012) · [ticket #2020](https://github.com/Julian-Win-Stack/adforge/issues/2020)
 
+Two points changed on Dec 23, 2026: what the writer sees, and Julian's last 10 emails. See [ADR 0060](0060-julian-steers-a-draft-with-a-note-per-shop.md).
+
 ## What we saw
 
 After making a shop's ads Julian looked up its email thread, shared each video, copied the links and

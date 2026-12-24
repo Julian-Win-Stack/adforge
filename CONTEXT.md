@@ -38,10 +38,12 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off. Not an invite.
 - **Automatic reply**: the only email AdForge sends to a shop by itself: Julian's words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
 - **Draft**: an email that goes out only when Julian presses Send. The kind "video owed" has no text; it reminds him to make the video.
+- **Note**: what Julian told AdForge about one shop, on its draft's row or when he asked for an email. An instruction for the email it was typed for, only background for later ones ([ADR 0060](docs/adr/0060-julian-steers-a-draft-with-a-note-per-shop.md)). Not a staff note on a session.
+- **An email you asked for**: a draft Julian had written from a shop's panel on Activity, when nothing else waited for that shop.
 - **Letter**: the answer a shop picks in a follow-up email by replying with one letter.
 - **Automatic ad**: the one ad AdForge makes by itself for a shop that wants its video and hasn't started its own after 10 minutes, in a session of staff's ([ADR 0058](docs/adr/0058-one-ad-by-itself-for-a-shop-that-wants-its-video.md)).
 - **Ready to send**: the status staff set on a session, or AdForge on an automatic ad's, so that its shop's draft is written. After Send it is **Already sent**.
-- **Writing rules**: Julian's words per kind of email. The automatic reply's are sent word for word; the others guide the model that drafts.
+- **Writing rules**: Julian's words per kind of email. The automatic reply's are sent word for word; the others guide the model that drafts, and a change to one has its waiting drafts written again.
 
 ### The agents
 

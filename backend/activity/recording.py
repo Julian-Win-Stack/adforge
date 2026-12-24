@@ -104,7 +104,7 @@ def record(
         return
     if user is not None and not records(user):
         return
-    with _never_breaks(kind):
+    with never_breaks(kind):
         row = Row(
             user=user if isinstance(user, User) else None,
             kind=kind,
@@ -137,7 +137,7 @@ def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_age
     if not records(user) or not isinstance(report, Mapping):
         return
     assert isinstance(user, User)
-    with _never_breaks("seen"):
+    with never_breaks("seen"):
         now = timezone.now()
         page = _text(report.get("page"), ID_LIMIT)
         if page:
@@ -160,7 +160,7 @@ def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> No
     browser (spec #1971)."""
     if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
         return
-    with _never_breaks("shared_seen"):
+    with never_breaks("shared_seen"):
         now = timezone.now()
         page = _text(report.get("page"), ID_LIMIT)
         viewer = viewer_id(report.get("viewer"))
@@ -184,7 +184,7 @@ def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> No
 
 
 @contextmanager
-def _never_breaks(what: str) -> Iterator[None]:
+def never_breaks(what: str) -> Iterator[None]:
     try:
         with transaction.atomic():
             yield
@@ -227,8 +227,6 @@ def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now
     open_visit.filter(last_seen_at__lt=now - timeline.LIVE).update(ended_at=F("last_seen_at"))
     width = _number(report.get("width"))
     width_px = int(width) if width is not None and 0 < width < 100_000 else None
-    replay = _text(report.get("replay"), ADDRESS_LIMIT)
-    replay = replay if _on_replay_site(replay) else ""
     viewer = viewer_id(report.get("viewer"))
     visit = Visit(
         user=user,
@@ -238,7 +236,6 @@ def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now
         device=devices.device(user_agent, width_px),
         browser=devices.browser(user_agent),
         width=width_px,
-        replay=replay,
         viewer=viewer,
     )
     Visit.objects.bulk_create(
@@ -250,7 +247,6 @@ def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now
             "device",
             "browser",
             "width",
-            *(["replay"] * bool(replay)),
             *(["viewer"] * bool(viewer)),
         ],
     )
@@ -451,13 +447,6 @@ def _insert(rows: list[Row]) -> None:
     sql = f'INSERT INTO "activity_row" ({columns}) VALUES {", ".join([one] * len(rows))}'
     with connection.cursor() as cursor:
         cursor.execute(sql + _PLAY_AGAIN, values)
-
-
-def _on_replay_site(address: str) -> bool:
-    """Whether a replay address is on REPLAY_SITE itself, not a host that only starts the
-    same (https://us.posthog.com.evil.test)."""
-    site = settings.REPLAY_SITE.rstrip("/")
-    return bool(site) and (address == site or address.startswith(site + "/"))
 
 
 def _place(row: Row, videos: _OwnVideos | None) -> None:

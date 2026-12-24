@@ -13,7 +13,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "posthog-js": "^1.464.2",
+    "@rrweb/record": "2.4.0",
+    "@rrweb/replay": "2.4.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },

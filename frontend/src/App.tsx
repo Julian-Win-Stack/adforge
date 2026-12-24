@@ -7,13 +7,15 @@ import {
   type SetStateAction,
 } from "react";
 import { showChat, startRecording } from "./pageSeen";
-import { startReplay } from "./screenReplay";
+import { keepScreen } from "./screenKeeper";
+import { RecordingPage, recordingInPath } from "./RecordingPage";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { NewVersionBar } from "./NewVersionBar";
 import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
+import { NARROW, TIGHT, useScreenIs } from "./screenRoom";
 import { SessionList } from "./SessionList";
 import { sessionTitle, sessionTitleParts } from "./sessionTitle";
 import { linksToShop } from "./shopPage";
@@ -24,7 +26,7 @@ import { SetPasswordDialog } from "./SetPassword";
 import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
-import { ShopWritingDialog, writingInPath } from "./ShopWriting";
+import { ShopWritingDialog, writingInPath, type AddedRule } from "./ShopWriting";
 import { ToSendDialog, toSendInPath } from "./ToSend";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
@@ -156,6 +158,7 @@ function AccountApp() {
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [activityLink] = useState(activityInPath);
+  const [recordingLink] = useState(recordingInPath);
   const [connectionsLink] = useState(connectionsInPath);
   const [writingLink] = useState(writingInPath);
   const [toSendLink] = useState(toSendInPath);
@@ -195,15 +198,15 @@ function AccountApp() {
   }, []);
 
   // The page records what a shop does (spec #1766), never what staff do, and not on a link's
-  // page: its address holds the link's secret, and screen replay sends addresses.
+  // page: its address holds the link's secret, and a screen recording keeps addresses.
   const records = opened === null && account?.records_activity === true && !account.is_staff;
   useEffect(() => {
     showChat(openId);
   }, [openId]);
   useEffect(() => (records ? startRecording() : undefined), [records]);
-  // Screen replay (ticket #1772), when the server gives this shop one.
-  const replayed = records && account.replay ? account : null;
-  useEffect(() => (replayed ? startReplay(replayed) : undefined), [replayed]);
+  // The shop's screen too, under the same page load, so after startRecording.
+  const keepsScreen = records && account.records_screen === true;
+  useEffect(() => (keepsScreen ? keepScreen() : undefined), [keepsScreen]);
 
   // A link from an email has done its work once the app shows: the address goes back to /.
   useEffect(() => {
@@ -270,6 +273,7 @@ function AccountApp() {
   if (opened?.kind === "reset") {
     return <ResetPage uid={opened.uid} token={opened.token} onSignedIn={signedIn} />;
   }
+  if (recordingLink !== null && account?.is_staff) return <RecordingPage link={recordingLink} />;
   // The app shown, or kept hidden under the sign-in page after the session ended.
   const workspace = account ?? kept;
   return (
@@ -368,6 +372,8 @@ function Workspace({
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
   const [seeingConnections, setSeeingConnections] = useState(account.is_staff && connectionsLink);
   const [seeingWriting, setSeeingWriting] = useState(account.is_staff && writingLink);
+  /** A note about one shop on its way to the rules for every shop. */
+  const [addedRule, setAddedRule] = useState<AddedRule | null>(null);
   const [seeingToSend, setSeeingToSend] = useState(account.is_staff && toSendLink);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
@@ -419,7 +425,18 @@ function Workspace({
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
-  const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
+  // Where the chat list has no room beside the chat (a phone, or zoomed in with a right panel
+  // open), it folds away and opens over the chat. `listDocked` keeps what the owner chose for
+  // the roomy layout, so zooming back out brings the list back.
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const narrow = useScreenIs(NARROW);
+  const tight = useScreenIs(TIGHT);
+  const listFloats = narrow || (tight && rightPanelOpen);
+  const [listDocked, setListDocked] = useState(true);
+  const [listOver, setListOver] = useState(false);
+  if (listOver && !listFloats) setListOver(false);
+  const sidebarOpen = listFloats ? listOver : listDocked;
+  const setSidebarOpen = listFloats ? setListOver : setListDocked;
   const [sidebarWidth, setSidebarWidth] = useState(272);
   const [sidebarDrag, setSidebarDrag] = useState<{
     pointerId: number;
@@ -518,7 +535,7 @@ function Workspace({
     setSessions((all) => all.filter((one) => !ids.has(one.id)));
     setOpenId((current) => (current !== null && ids.has(current) ? null : current));
     if (openId !== null && ids.has(openId)) setCameFrom(null);
-    if (openId !== null && ids.has(openId) && isNarrow()) setSidebarOpen(false);
+    if (openId !== null && ids.has(openId)) setListOver(false);
   }
 
   async function forgetFolder(folderId: string, withSessions: boolean) {
@@ -529,7 +546,7 @@ function Workspace({
         setSessions(visible);
         setOpenId((current) => (current !== null && !ids.has(current) ? null : current));
         if (openId !== null && !ids.has(openId)) setCameFrom(null);
-        if (openId !== null && !ids.has(openId) && isNarrow()) setSidebarOpen(false);
+        if (openId !== null && !ids.has(openId)) setListOver(false);
       } catch {
         setError("The folder was deleted, but your chats couldn't be refreshed.");
       }
@@ -585,7 +602,7 @@ function Workspace({
             : APP_TITLE;
   }, [openWaiting, readyAds]);
 
-  /** On a phone the sidebar covers the chat, so picking a session puts it away. */
+  /** A list lying over the chat is put away once a session is picked. */
   function go(sessionId: string | null) {
     setChatSpot(null);
     setCameFrom(null);
@@ -593,7 +610,7 @@ function Workspace({
     // New chat, pressed while on a new chat, keeps what is typed there.
     if (sessionId !== null || openId !== null) setStartWith(null);
     setOpenId(sessionId);
-    if (isNarrow()) setSidebarOpen(false);
+    setListOver(false);
   }
 
   /** A staff page opens a chat, whose top bar then has the way back to that page. */
@@ -647,7 +664,7 @@ function Workspace({
     setCameFrom(null);
     setChatSpot((before) => ({ ...to, request: (before?.request ?? 0) + 1 }));
     setOpenId(to.chat);
-    if (isNarrow()) setSidebarOpen(false);
+    setListOver(false);
   }
   const typedIn = openId === null ? startWith : null;
   const spotHere = chatSpot !== null && chatSpot.chat === openId ? chatSpot : null;
@@ -662,9 +679,16 @@ function Workspace({
 
   return (
     <div
-      className={`app ${sidebarOpen ? "sidebar-open" : "sidebar-closed"}`}
+      className={`app ${sidebarOpen ? "sidebar-open" : "sidebar-closed"}${listFloats ? " sidebar-floats" : ""}`}
       data-resizing={sidebarDrag !== null || undefined}
-      style={{ "--session-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
+      style={
+        {
+          // A list dragged wide still leaves 420px for the chat beside a 340px right panel.
+          "--session-sidebar-width": rightPanelOpen
+            ? `min(${sidebarWidth}px, 100vw - 760px)`
+            : `${sidebarWidth}px`,
+        } as CSSProperties
+      }
     >
       {(error ?? signOutError ?? startNote) && (
         <p role="alert" className="notice info app-error">
@@ -687,6 +711,7 @@ function Workspace({
           start={seeingActivity}
           onClose={() => setSeeingActivity(null)}
           onOpenChat={(id, at) => goFrom({ page: "activity", at }, id)}
+          onToSend={() => setSeeingToSend(true)}
         />
       )}
       {seeingConnections && (
@@ -708,9 +733,21 @@ function Workspace({
           onOpenChat={(id) => goFrom({ page: "to-send" }, id)}
           onSent={refreshStatuses}
           onStartAd={startAd}
+          onUseForEvery={(kind, text) => {
+            setAddedRule({ kind, text });
+            setSeeingWriting(true);
+          }}
         />
       )}
-      {seeingWriting && <ShopWritingDialog onClose={() => setSeeingWriting(false)} />}
+      {seeingWriting && (
+        <ShopWritingDialog
+          add={addedRule}
+          onClose={() => {
+            setSeeingWriting(false);
+            setAddedRule(null);
+          }}
+        />
+      )}
       {seeingDevNotes &&
         (seeingDevNotes.note === null ? (
           <DevNotesList
@@ -874,6 +911,7 @@ function Workspace({
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}
         onShowSidebar={() => setSidebarOpen(true)}
+        onRightPanel={setRightPanelOpen}
         onTitleChanged={(id, name) => {
           setSessions((all) => {
             const found = all.find((session) => session.id === id);
@@ -926,8 +964,3 @@ const APP_TITLE = "AdForge";
 const WAITING_TITLE = "Waiting for you · AdForge";
 const AD_READY_TITLE = "Your ad is ready · AdForge";
 const ADS_READY_TITLE = "Your ads are ready · AdForge";
-
-/** A phone-sized window, where the sidebar can't sit beside the chat. */
-function isNarrow() {
-  return window.innerWidth <= 720;
-}

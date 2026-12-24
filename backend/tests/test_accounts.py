@@ -75,12 +75,14 @@ def test_an_invite_link_makes_an_account_once_and_signs_the_person_in() -> None:
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
     assert newcomer.get("/api/auth/me/").json() == {
         "email": "aryi@shop.test",
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
     assert newcomer.get("/api/sessions/").status_code == 200
 
@@ -98,6 +100,7 @@ def test_an_invite_link_makes_an_account_once_and_signs_the_person_in() -> None:
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
 
 
@@ -196,6 +199,7 @@ def test_many_people_sign_up_through_the_one_shared_link() -> None:
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
 
     second, status_code, body = sign_up(token, "aryi@shop.test")
@@ -206,6 +210,7 @@ def test_many_people_sign_up_through_the_one_shared_link() -> None:
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
 
     hers = new_chat(first)
@@ -271,6 +276,7 @@ def test_a_one_person_link_makes_one_account_and_is_then_used_up() -> None:
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
     assert SignUp.objects.get(user__username="hilla@shop.test").link.token == token
 
@@ -368,7 +374,13 @@ def test_an_emailed_link_ignores_a_sent_email() -> None:
     _, status_code, body = sign_up(invite.token, "someone@else.test")
     assert (status_code, body) == (
         200,
-        {"email": "aryi@shop.test", "is_staff": False, "ad_limit": None, "records_activity": True},
+        {
+            "email": "aryi@shop.test",
+            "is_staff": False,
+            "ad_limit": None,
+            "records_activity": True,
+            "records_screen": True,
+        },
     )
     assert not User.objects.filter(username="someone@else.test").exists()
 
@@ -567,6 +579,7 @@ def test_the_machine_key_acts_as_staff_and_a_wrong_or_unset_key_is_refused(
         "is_staff": True,
         "ad_limit": None,
         "records_activity": False,
+        "records_screen": False,
     }
     assert [chat["id"] for chat in script.get("/api/sessions/").json()] == [theirs]
     assert script.get("/api/auth/check/").status_code == 204
@@ -624,6 +637,7 @@ def test_the_invite_command_prints_a_link_that_makes_a_staff_account(
         "is_staff": True,
         "ad_limit": None,
         "records_activity": False,
+        "records_screen": False,
     }
 
 
@@ -697,6 +711,7 @@ def test_a_shared_link_sign_up_makes_no_account_until_its_email_is_confirmed() -
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
     assert browser.get("/api/auth/me/").status_code == 200
     assert browser.get("/api/sessions/").status_code == 200
@@ -849,6 +864,7 @@ def test_forgot_password_mails_a_link_that_sets_a_new_password_once() -> None:
         "is_staff": False,
         "ad_limit": None,
         "records_activity": True,
+        "records_screen": True,
     }
     assert browser.get("/api/auth/me/").status_code == 200
     assert User.objects.get(username="aryi@shop.test").check_password("a brand new password")

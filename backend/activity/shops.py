@@ -17,7 +17,7 @@ from adforge import file_store
 from chat.models import Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, ProducedItem, Product
-from outreach import chats, sorting
+from outreach import chats, drafts, sorting
 from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 
 from . import answer_mail, shared_question, staff_looks, stuck_alerts, timeline
@@ -708,6 +708,7 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
             )["thread"]
             for thread in shop.threads
         ],
+        "ask": _ask(shop),
         "made_chats": [_chat(one) for one in _newest_first(shop.chats.values())],
         "own_chats": [_chat(one) for one in shop.own_chats],
         "emailed_at": min(emailed, default=None),
@@ -720,6 +721,20 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
         "no_person": None if steps else _why_no_person(shop),
         "cant_know": _cant_know(shop, people, found.began),
     }
+
+
+def _ask(shop: _Shop) -> dict[str, Any] | None:
+    """Whether staff can have an email written to the shop here, and in which thread: the one
+    its row's Open thread opens. None when Julian never wrote to it by email."""
+    thread = shop.thread()
+    if thread is None:
+        return None
+    if any(drafts.said_no(one) for one in shop.threads):
+        state = "said_no"
+    else:
+        waits = any(drafts.email_waits(one) for one in shop.threads)
+        state = "waiting" if waits else "ask"
+    return {"state": state, "thread": thread.pk}
 
 
 def _newest_sent_first(video: _Video) -> tuple[float, int, int, int]:

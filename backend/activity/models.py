@@ -31,7 +31,10 @@ class Visit(models.Model):
         "for 90 s is read as ended at its last_seen_at.",
     )
     replay = models.URLField(
-        max_length=500, blank=True, help_text="The address of this visit's screen replay."
+        max_length=500,
+        blank=True,
+        help_text="The PostHog address of this visit's screen replay, on visits before the app "
+        "kept its own recordings (ScreenPart).",
     )
     device = models.CharField(max_length=10, choices=Device.choices)
     browser = models.CharField(max_length=10)
@@ -60,6 +63,29 @@ class Visit(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user_id} {self.started_at:%Y-%m-%d %H:%M:%S}"
+
+
+class ScreenPart(models.Model):
+    """A few seconds of the screen recording of one page load of the app, as the page sent
+    it (activity/screens.py): what was on the shop's screen, with every text box masked. Its
+    parts in order of `number` are the whole recording, from opening the app to leaving it."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    page = models.CharField(max_length=64, help_text="The page load it recorded (Visit.page).")
+    number = models.PositiveIntegerField(help_text="Its place in the recording, from 0.")
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+    data = models.BinaryField(help_text="rrweb's events, as gzipped JSON.")
+    size = models.PositiveIntegerField(help_text="Bytes of `data`.")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "page", "number"], name="one_screen_part_per_number"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} {self.page} {self.number}"
 
 
 class Row(models.Model):

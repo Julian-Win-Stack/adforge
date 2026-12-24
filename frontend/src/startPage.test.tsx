@@ -5,11 +5,11 @@ import { App } from "./App";
 import { suggestedEmail } from "./emailTypo";
 import { PRODUCT_POLL_MS } from "./StartPage";
 
-/** The addresses screen replay was started at. */
-const replayStartedAt: string[] = [];
-vi.mock("./screenReplay", () => ({
-  startReplay: () => {
-    replayStartedAt.push(window.location.pathname);
+/** The addresses the screen recording was started at. */
+const keptFrom: string[] = [];
+vi.mock("./screenKeeper", () => ({
+  keepScreen: () => {
+    keptFrom.push(window.location.pathname);
     return () => undefined;
   },
 }));
@@ -239,16 +239,16 @@ test("a switched-off link shows a plain page", async () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
-test("screen replay starts only once the link's secret has left the address", async () => {
+test("the screen is recorded only once the link's secret has left the address", async () => {
   const shop = {
     ...ACCOUNT,
     records_activity: true,
-    replay: { key: "k", host: "/relay", ui: "https://replay.example", id: "1" },
+    records_screen: true,
   };
   fakeBackend({ open: { body: { state: "in", account: shop, session: "chat-1" } } }, shop);
   render(<App />);
-  await waitFor(() => expect(replayStartedAt.length).toBeGreaterThan(0));
-  expect(replayStartedAt).toEqual(["/"]);
+  await waitFor(() => expect(keptFrom.length).toBeGreaterThan(0));
+  expect(keptFrom).toEqual(["/"]);
 });
 
 test.each([

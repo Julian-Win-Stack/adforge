@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ReplyPile } from "./ReplyPile";
+import { ShopWritingDialog, withRule } from "./ShopWriting";
 import type { Writing } from "./outreachApi";
 
 const LINK_MISSING = "The link is missing: put [their link] in the text.";
@@ -11,6 +12,7 @@ let writing: Writing;
 let staff: boolean;
 let sent: { method: string; path: string; body: unknown }[];
 let refuse: string | null;
+let reached: { written_again: number; left_edited: number };
 
 beforeEach(() => {
   writing = {
@@ -19,15 +21,16 @@ beforeEach(() => {
       video_ready: "Rules",
       follow_up: "",
       unclear_reply: "",
+      asked_for: "- Keep it short.",
     },
     automatic_reply_on: false,
     ad_by_itself_on: false,
-    drafts_waiting: 0,
-    drafts_edited: 0,
+    late_after_hours: 24,
   };
   staff = true;
   sent = [];
   refuse = null;
+  reached = { written_again: 0, left_edited: 0 };
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (url: string | URL | Request, options?: RequestInit) => {
@@ -37,11 +40,19 @@ beforeEach(() => {
     }
     if (!path.includes("/api/outreach/")) return Response.json([]);
     if (options?.method) {
-      const body = JSON.parse(String(options.body)) as { boxes?: Partial<Writing["boxes"]> };
+      const body = JSON.parse(String(options.body)) as {
+        boxes?: Partial<Writing["boxes"]>;
+        late_after_hours?: number;
+      };
       sent.push({ method: options.method, path, body });
       if (refuse) return Response.json({ detail: refuse }, { status: 400 });
-      writing = { ...writing, boxes: { ...writing.boxes, ...body.boxes } };
+      writing = {
+        ...writing,
+        boxes: { ...writing.boxes, ...body.boxes },
+        late_after_hours: body.late_after_hours ?? writing.late_after_hours,
+      };
       if (path.endsWith("/pile/")) return new Response(null, { status: 204 });
+      return Response.json({ ...writing, ...reached });
     }
     return Response.json(writing);
   });
@@ -180,23 +191,67 @@ test("staff move a reply to another pile; Escape closes only the menu", async ()
   expect(pile.textContent).toBe("Clear yes");
 });
 
-test("the waiting drafts are written again on a press, with a question first for changed ones", async () => {
+test.each([
+  [0, 0, "Saved. It is live."],
+  [1, 0, "Saved. 1 waiting draft is being written again."],
+  [
+    6,
+    2,
+    "Saved. 6 waiting drafts are being written again. 2 you edited yourself were left as they were.",
+  ],
+  [0, 1, "Saved. 1 waiting draft you edited yourself was left as it was."],
+])("Save says which waiting drafts it reached: %d again, %d left", async (again, left, words) => {
   const user = userEvent.setup();
-  writing = { ...writing, drafts_waiting: 3, drafts_edited: 1 };
-  const asked = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
   const { dialog, box } = await opened();
-  const again = await dialog.findByRole<HTMLButtonElement>("button", {
-    name: "Write again the 3 drafts that are waiting",
-  });
-
-  await user.click(again);
-  expect(sent).toEqual([]);
-  await user.click(again);
-  await dialog.findByText("Writing them again. They wait on To send.");
-  expect(sent.map((one) => one.path)).toEqual(["/api/outreach/drafts/write-again/"]);
-
-  // Written with the saved rules, so not while there are unsaved ones.
+  reached = { written_again: again, left_edited: left };
   await user.type(box, " more");
-  expect(again.disabled).toBe(true);
-  asked.mockRestore();
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await dialog.findByText(words);
+});
+
+test("the hours are saved alone, and words that are no number go to the server to refuse", async () => {
+  const user = userEvent.setup();
+  const { dialog } = await opened();
+  const hours = dialog.getByRole<HTMLInputElement>("textbox", { name: /Hours a shop may wait/ });
+  expect(hours.value).toBe("24");
+  await user.clear(hours);
+  await user.type(hours, "36");
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await dialog.findByText("Saved. It is live.");
+  await user.type(hours, "h");
+  refuse = "Give the hours as a whole number.";
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await dialog.findByText(refuse);
+  expect(hours.value).toBe("36h");
+  expect(sent.map((one) => one.body)).toEqual([
+    { late_after_hours: 36 },
+    { late_after_hours: "36h" },
+  ]);
+});
+
+test("a rule brought from one shop is in its box, not saved, with the cursor there", async () => {
+  const user = userEvent.setup();
+  render(
+    <ShopWritingDialog
+      add={{ kind: "asked_for", text: "Never offer a call." }}
+      onClose={vi.fn()}
+    />,
+  );
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "An email you ask for",
+  });
+  expect(box.value).toBe("- Keep it short.\n- Never offer a call.");
+  expect(document.activeElement).toBe(box);
+  expect(sent).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Saved. It is live.");
+  expect(sent[0].body).toEqual({ boxes: { asked_for: box.value } });
+});
+
+test.each([
+  ["", "Be kind", "- Be kind"],
+  ["- One\n", "- Two\n  lines", "- One\n- Two lines"],
+  ["- One\n\nExample:\nHi Tom", "Two", "- One\n- Two\n\nExample:\nHi Tom"],
+])("a new rule goes after the last one, before the example", (words, rule, now) => {
+  expect(withRule(words, rule)).toBe(now);
 });

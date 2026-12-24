@@ -20,6 +20,8 @@ import {
   When,
 } from "./activityParts";
 import { ChatLink } from "./ChatLink";
+import { NoteBox } from "./NoteBox";
+import { askForEmail } from "./outreachApi";
 import { ReplyPile } from "./ReplyPile";
 import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
@@ -32,6 +34,7 @@ export function ShopPanel({
   onBack,
   onOpenChat,
   onOpenTimeline,
+  onToSend,
   onChanged,
 }: {
   shopKey: string;
@@ -39,6 +42,7 @@ export function ShopPanel({
   onOpenChat: (sessionId: string) => void;
   /** Shows all an account did in the app, in this panel's place. */
   onOpenTimeline: (account: number) => void;
+  onToSend: () => void;
   /** Something here changes the list too. */
   onChanged: () => void;
 }) {
@@ -98,6 +102,9 @@ export function ShopPanel({
       ) : (
         <div className="activity-rows shop-panel">
           <Head found={found} onOpenChat={onOpenChat} onMoved={changed} />
+          {found.ask && (
+            <WriteToIt shop={found.name} ask={found.ask} onToSend={onToSend} onAsked={changed} />
+          )}
           <Videos found={found} onMark={mark} />
           <OwnLinks videos={found.own_videos} />
           <InTheApp found={found} onOpenTimeline={onOpenTimeline} />
@@ -170,6 +177,61 @@ function Head({
               Open their own chat “{sessionTitle(chat, { staff: true })}”
             </Chat>
           ))}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Has an email written to the shop from staff's words, or says why there is no box for it. */
+function WriteToIt({
+  shop,
+  ask,
+  onToSend,
+  onAsked,
+}: {
+  shop: string;
+  ask: NonNullable<WholeShop["ask"]>;
+  onToSend: () => void;
+  onAsked: () => void;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+
+  async function send(text: string): Promise<boolean> {
+    setFailed(null);
+    try {
+      await askForEmail(ask.thread, text);
+    } catch (e) {
+      setFailed(e instanceof ApiError ? e.message : "That didn't work. Try again.");
+      return false;
+    }
+    onAsked();
+    return true;
+  }
+
+  return (
+    <>
+      <h4>{ask.state === "ask" ? "What should this email do?" : "Write to it"}</h4>
+      {ask.state === "ask" ? (
+        <NoteBox
+          label={`What should this email to ${shop} do?`}
+          hint="e.g. “ask what looked wrong, offer a new ad”"
+          button="Write it"
+          onSend={send}
+        />
+      ) : ask.state === "waiting" ? (
+        <p className="shops-quiet">
+          Its email waits on To send.{" "}
+          <button type="button" className="to-send-more tap-area" onClick={onToSend}>
+            Open To send
+          </button>
+        </p>
+      ) : (
+        <p className="shops-quiet">This shop said no, so it gets no email.</p>
+      )}
+      {failed && (
+        <p role="alert" className="activity-error">
+          {failed}
         </p>
       )}
     </>

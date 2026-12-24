@@ -4,7 +4,7 @@ from datetime import datetime
 
 from celery import shared_task
 
-from . import answer_mail, health, ready_mail, staff_mail, stuck_alerts, watch_mail
+from . import answer_mail, health, ready_mail, screens, staff_mail, stuck_alerts, watch_mail
 
 
 @shared_task
@@ -49,3 +49,10 @@ def check_in() -> None:
     health page (activity/health.py). A stopped worker, a stopped beat or a jammed queue
     leaves it old."""
     health.checked_in()
+
+
+@shared_task
+def delete_old_screen_recordings() -> int:
+    """Every night (adforge/settings.py:CELERY_BEAT_SCHEDULE): screen recordings past
+    `screens.KEPT_DAYS`; how many parts went."""
+    return screens.delete_old()

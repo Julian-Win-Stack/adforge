@@ -47,6 +47,9 @@ const draft = (over: Partial<DraftRow> = {}): DraftRow => ({
   text: `Hi Tom,\n\nHere it is:\n${LINK}`,
   writing: false,
   edited: false,
+  waited: null,
+  old_words: [],
+  notes: [],
   problem: "",
   being_changed: "",
   sending: false,
@@ -119,7 +122,7 @@ beforeEach(() => {
     if (asked) return Response.json({ chat: null, about: about[asked[1]] ?? null });
     if (!path.includes("/api/outreach/")) return Response.json([]);
     if (options?.method) {
-      sent.push({ method: options.method, path, body: JSON.parse(String(options.body)) });
+      sent.push({ method: options.method, path, body: JSON.parse(String(options.body ?? null)) });
       if (refuse) return Response.json({ detail: refuse }, { status: 409 });
       return new Response(null, { status: 204 });
     }
@@ -140,6 +143,7 @@ function shown(notRead: string[] = []) {
     onOpenChat: vi.fn(),
     onSent: vi.fn(),
     onStartAd: vi.fn(),
+    onUseForEvery: vi.fn(),
   };
   render(<ToSendDialog {...done} notRead={notRead} />);
   return { ...done, user: userEvent.setup() };
@@ -231,7 +235,7 @@ test("a draft with a wrong link has a plain line and no Send", async () => {
   const { user } = shown();
   await screen.findByText("The link is missing.");
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Write it again" }));
+  await user.click(screen.getByRole("button", { name: "Write again" }));
   expect(sent[0].path).toBe("/api/outreach/drafts/7/write-again/");
 });
 
@@ -563,4 +567,76 @@ test("a chat no shop fits says so, and a shop is found and picked", async () => 
   await waitFor(() => expect(screen.queryByRole("button", { name: /Oakridge/ })).toBeNull());
   await user.click(screen.getByRole("button", { name: /Fern/ }));
   expect(picked).toHaveBeenCalledWith(5);
+});
+
+const note = { id: 3, text: "He sells only oak.", at: "2026-12-20T18:00:00Z", older: false };
+const noteBox = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: /^Tell AdForge/ });
+
+test("what staff tell AdForge goes with Enter, and stays in the box when that failed", async () => {
+  const { user } = shown();
+  const box = await noteBox();
+  refuse = "This email is on its way.";
+  await user.type(box, "Say sorry{Shift>}{Enter}{/Shift}twice{Enter}");
+  expect((await screen.findByRole("alert")).textContent).toBe(refuse);
+  expect(box.value).toBe("Say sorry\ntwice");
+
+  refuse = null;
+  rows = [draft({ writing: true, notes: [{ ...note, text: "Say sorry" }] })];
+  await user.click(screen.getByRole("button", { name: "Tell AdForge" }));
+  await screen.findByText("You told AdForge:");
+  expect(box.value).toBe("");
+  expect(sent[1]).toEqual({
+    method: "POST",
+    path: "/api/outreach/drafts/7/notes/",
+    body: { text: "Say sorry\ntwice" },
+  });
+});
+
+test("closing with a typed note asks first", async () => {
+  const { user, onClose } = shown();
+  vi.spyOn(window, "confirm").mockReturnValue(false);
+  await user.type(await noteBox(), "x");
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("Write again and Remove ask before they write over staff's own words", async () => {
+  rows = [draft({ edited: true, notes: [note] })];
+  const { user } = shown();
+  const asked = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await user.click(await screen.findByRole("button", { name: "Write again" }));
+  await user.click(screen.getByRole("button", { name: "Remove" }));
+  expect(sent).toEqual([]);
+  asked.mockReturnValue(true);
+  await user.click(screen.getByRole("button", { name: "Write again" }));
+  await user.click(screen.getByRole("button", { name: "Remove" }));
+  expect(sent.map((one) => `${one.method} ${one.path}`)).toEqual([
+    "POST /api/outreach/drafts/7/write-again/",
+    "DELETE /api/outreach/drafts/7/notes/3/",
+  ]);
+});
+
+test("a row says how long the shop waited and what changed since, and can still be sent", async () => {
+  rows = [
+    draft({
+      kind: "asked_for",
+      waited: "31 hours",
+      old_words: ["Written before you changed your rules."],
+      notes: [{ ...note, older: true }],
+    }),
+  ];
+  shown();
+  await screen.findByText("An email you asked for");
+  expect(screen.getByText("Waited 31 hours")).toBeTruthy();
+  expect(screen.getByText("Written before you changed your rules.")).toBeTruthy();
+  expect(screen.getByRole("listitem", { name: "" }).textContent).toMatch(/^Told AdForge Dec 20: /);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+});
+
+test("a note becomes a rule for every shop on How I write to shops", async () => {
+  rows = [draft({ notes: [note] })];
+  const { user, onUseForEvery, onClose } = shown();
+  await user.click(await screen.findByRole("button", { name: "Use for every shop" }));
+  expect(onUseForEvery).toHaveBeenCalledWith("video_ready", note.text);
+  expect(onClose).toHaveBeenCalledOnce();
 });

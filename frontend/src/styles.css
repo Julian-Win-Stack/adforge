@@ -6299,11 +6299,9 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-color: var(--border-strong);
 }
 
-/* Not enough room beside the chat: the cards become a strip above the thread that scrolls
-   sideways, and folds away to one line. */
-/* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
-   from the right, and follows a swipe back to the right. */
-@media (max-width: 1099.98px) {
+/* Not enough room beside the chat (screenRoom.ts, NARROW): the ads panel covers it as a full
+   screen that slides in from the right, and follows a swipe back to the right. */
+@media (max-width: 720px) {
   .notes-panel {
     position: fixed;
     inset: 0;
@@ -6498,43 +6496,42 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   display: none;
 }
 
+/* The sidebar floats over the chat where it has no room beside it (App.tsx says when), so the
+   chat gets the whole width. */
+.app.sidebar-floats {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sidebar-floats .sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 30;
+  width: 272px;
+  transform: translateX(-100%);
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.sidebar-floats .sidebar-inner {
+  width: 272px;
+}
+
+.sidebar-floats .sidebar-resize {
+  display: none;
+}
+
+.sidebar-floats.sidebar-open .sidebar {
+  transform: none;
+}
+
+.sidebar-floats.sidebar-open .backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: rgba(0, 0, 0, 0.5);
+}
+
 @media (max-width: 720px) {
-  /* The sidebar floats over the chat here, so the chat gets the whole width. */
-  .app,
-  .app.sidebar-open,
-  .app.sidebar-closed {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .sidebar {
-    position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 30;
-    width: 272px;
-    transform: translateX(-100%);
-    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  .sidebar-inner {
-    width: 272px;
-  }
-
-  .sidebar-resize {
-    display: none;
-  }
-
-  .app.sidebar-open .sidebar {
-    transform: none;
-  }
-
-  .app.sidebar-open .backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 25;
-    background: rgba(0, 0, 0, 0.5);
-  }
-
   .thread-inner {
     width: min(680px, 100% - 32px);
   }
@@ -9198,6 +9195,41 @@ ol.shops-tiles li + li::before {
   transform: translateX(16px);
 }
 
+/* The hours after which an email to a shop says sorry. */
+.shop-writing-hours {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 16px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+.shop-writing-hours-end {
+  white-space: nowrap;
+}
+
+.shop-writing-hours input {
+  width: 64px;
+  margin-right: 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-14);
+  text-align: center;
+}
+
+.shop-writing-hours input:focus {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
 .shop-writing-boxes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -9375,19 +9407,6 @@ button.shop-words-chip {
   color: var(--text-3);
 }
 
-.shop-writing-again {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0 0 16px;
-}
-
-.shop-writing-again p {
-  flex: 1 1 260px;
-}
-
 .to-send-empty {
   margin: 0;
   padding: 40px 0 32px;
@@ -9505,6 +9524,79 @@ button.shop-words-chip {
   border-radius: 0 var(--radius-8) var(--radius-8) 0;
   background: var(--surface-2);
   color: var(--text);
+}
+
+/* What staff told AdForge about a shop, on its row. One for an earlier email is greyed. */
+.to-send-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.to-send-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: baseline;
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--radius-8) var(--radius-8) 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.to-send-note[data-older] {
+  border-left-color: var(--border-strong);
+  background: none;
+  color: var(--text-3);
+}
+
+.to-send-note p {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.to-send-note:not([data-older]) p span {
+  color: var(--text);
+}
+
+/* Where staff tell AdForge what an email to one shop should say. */
+.shop-note-box {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.shop-note-box .shop-words {
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-12);
+}
+
+.shop-note-box .shop-words-shown,
+.shop-note-box textarea {
+  padding: 8px 12px;
+}
+
+/* The hint is drawn as the words are, so the box is as tall as it. */
+.shop-words-shown[data-hint] {
+  color: var(--text-3);
+}
+
+.shop-words textarea::placeholder {
+  color: transparent;
+}
+
+.shop-note-box .text-button {
+  flex-shrink: 0;
+  padding: 9px 14px;
 }
 
 .to-send-email .reply-pile {
@@ -10852,5 +10944,118 @@ button.shop-words-chip {
 
   .dev-notes-row + .dev-note-copy {
     margin-left: 58px;
+  }
+}
+
+/* Staff's player of a shop's screen recording: a page of its own (RecordingPage.tsx). */
+.recording-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100dvh;
+  padding: 16px;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.recording-back {
+  align-self: flex-start;
+  color: var(--text-2);
+}
+
+.recording-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+}
+
+.recording-stage .replayer-wrapper {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+
+.recording-stage iframe {
+  border: 0;
+  background: var(--bg);
+}
+
+.recording-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.recording-controls input {
+  flex: 1;
+  min-width: 0;
+}
+
+.recording-play {
+  min-width: 80px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+}
+
+.recording-play:hover {
+  background: var(--main-button-hover);
+}
+
+.recording-controls select {
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.recording-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-when {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.recording-stretches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 20vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  list-style: none;
+}
+
+.recording-stretches button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--text);
+}
+
+.recording-stretches button[aria-current] {
+  background: var(--surface-2);
+}
+
+@media (pointer: coarse) {
+  .recording-stretches {
+    --tap-room-y: 2px;
+  }
+
+  .recording-controls select {
+    min-height: 44px;
   }
 }

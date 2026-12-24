@@ -646,8 +646,10 @@ test("a note the app suggests opens the panel on its scene, filled in", async ()
   expect(within(opened()).queryByText("Suggested")).toBeNull();
 });
 
-test("on a narrow screen the panel waits for the pill, covers the chat, and closes with ✕ or a swipe right", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width") }));
+test("on a phone the panel waits for the pill, covers the chat, and closes with ✕ or a swipe right", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width") || query === "(pointer: coarse)",
+  }));
   const making = madeAd();
   const finished = making.pop()!;
   const { user } = await session(madeAd());
