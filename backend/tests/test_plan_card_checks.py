@@ -139,9 +139,8 @@ def test_the_ideas_card_saves_the_length_step_before_the_agents_questions(ad: Jo
         "seconds": [None, 15, 30],
         "tradeoffs": [
             "",
-            "More people watch to the end, and the price shows sooner. Best for one clear moment.",
-            "The moment gets room to breathe. It takes longer to make, "
-            "and more clips means more chances of a flaw.",
+            "Gets one message across. More people watch to the end.",
+            "Viewers get time to feel something, and the ad can say more.",
         ],
         "pick": 0,
     }
@@ -321,7 +320,7 @@ def test_the_card_accepts_harmless_slips_and_names_every_fix(
         _first_idea(shots=[shots_for(15)[0], {**shots_for(15)[1], "seconds": 16}]),
         [at_length(IDEAS[0], 12), *IDEAS[1:]],
         [*IDEAS[:2], at_length(IDEAS[2], 33)],
-        _first_idea(length_reason=" "),
+        _first_idea(longer_adds=" "),
         _first_idea(who_is_on_screen=" "),
         _first_idea(feeling=" "),
     ],
@@ -331,7 +330,7 @@ def test_the_card_accepts_harmless_slips_and_names_every_fix(
         "long shot",
         "12 seconds",
         "33 seconds",
-        "blank length reason",
+        "blank longer version",
         "blank people",
         "blank feeling",
     ],
@@ -343,6 +342,70 @@ def test_the_card_shows_choices_about_taste_without_a_notice(
 
     assert _owner_view(ad)["state"] == "open"
     assert not _kinds(ad, "plan_card_adjusted")
+
+
+@pytest.mark.parametrize("box", [None, " ", "None."])
+def test_an_idea_with_nothing_written_for_30_seconds_gives_the_page_no_sentence(
+    box: str | None, ad: Job
+) -> None:
+    _assert_shown_without_changes(_shown(ad, {**CARD, "ideas": _first_idea(longer_adds=box)}))
+
+    assert "longer_adds" not in _owner_view(ad)["questions"][0]["choices"][0]
+
+
+def test_a_card_call_from_before_the_30_second_box_still_shows(ad: Job) -> None:
+    old = {**IDEAS[0], "length_reason": "One moment is enough."}
+    del old["longer_adds"]
+
+    _assert_shown_without_changes(_shown(ad, {**CARD, "ideas": [old]}))
+
+    [idea] = _owner_view(ad)["questions"][0]["choices"]
+    assert not {"longer_adds", "length_reason"} & idea.keys()
+
+
+ADDS = [f"You would also see moment {number}." for number in (1, 2)]
+
+
+@pytest.mark.parametrize(
+    ("own_seconds", "answer", "given"),
+    [
+        (15, {"plan": [0], "length": 2}, ADDS[:1]),
+        (22, {"plan": [0], "length": 2}, ADDS[:1]),
+        (15, {"plan": [0], "target_seconds": 28}, ADDS[:1]),
+        (15, {"plan": [0, 1], "ads": [1, 2], "length": 2}, ADDS),
+        (15, {"plan": [0]}, []),
+        (15, {"plan": [0], "length": 1}, []),
+        (15, {"plan": [0], "target_seconds": 20}, []),
+        (23, {"plan": [0], "length": 2}, []),
+        (22, {"plan": [0], "target_seconds": 25}, []),
+    ],
+    ids=[
+        "30 tapped",
+        "30 tapped on a 22-second idea",
+        "28 typed",
+        "two ideas at 30",
+        "own length kept",
+        "15 tapped",
+        "20 typed",
+        "an idea already about 30",
+        "3 seconds more than the idea needs",
+    ],
+)
+def test_the_picked_idea_carries_what_30_seconds_adds_only_when_it_became_longer(
+    own_seconds: int, answer: dict[str, Any], given: list[str], ad: Job
+) -> None:
+    ideas = [
+        {**at_length(idea, own_seconds), "longer_adds": adds}
+        for idea, adds in zip(IDEAS, ADDS, strict=False)
+    ]
+    _shown(ad, {**CARD, "ideas": ideas})
+    card = PlanCard.objects.get(session=ad.session)
+    card.answer = answer
+
+    told = plan_card.for_producer(card)
+
+    assert [adds for adds in ADDS if adds in told] == given
+    assert told.count(plan_card.LONGER_NEXT) == len(given)
 
 
 @pytest.mark.parametrize(
@@ -416,7 +479,7 @@ OWNER_SEES = {
     "different_from_video",
     "facts",
     "kind",
-    "length_reason",
+    "longer_adds",
     "opens",
     "seconds",
     "sells",

@@ -52,10 +52,12 @@ const LENGTH_ALLOWANCE_SECONDS = 3;
 /** How a step offering the length the idea needs shows its choices for an idea of `seconds`.
  * The idea's own length takes the place of the set length it is about, so the owner sees
  * "About 15 seconds" and "About 30 seconds" and no 15 beside a 14-second idea: from 12 to 22
- * seconds is about 15, from 23 to 33 about 30. An idea further out shows its own seconds
+ * seconds is about 15, from 23 to 33 about 30 (the server's
+ * pace.set_length_near). An idea further out shows its own seconds
  * beside every set length. `stand` is the set length's index the idea's own length replaces,
- * or -1. */
-function lengthStep(question: LengthQuestion, seconds: number) {
+ * or -1. `adds` (what 30 seconds adds to the one ad this card makes) goes under "About 30
+ * seconds" only while the idea's own length shows as "About 15 seconds". */
+function lengthStep(question: LengthQuestion, seconds: number, adds?: string) {
   const set = question.seconds.flatMap((length, index) =>
     length === null ? [] : [{ length, index }],
   );
@@ -77,6 +79,8 @@ function lengthStep(question: LengthQuestion, seconds: number) {
     tradeoffs: question.tradeoffs.map((tradeoff, index) =>
       question.seconds[index] === null ? (near ? question.tradeoffs[near.index] : "") : tradeoff,
     ),
+    adds:
+      adds && near?.length === 15 ? { index: question.seconds.indexOf(30), text: adds } : undefined,
     order: shown
       .filter(({ index }) => index !== near?.index)
       .sort((one, other) => one.seconds - other.seconds)
@@ -434,8 +438,26 @@ export function PlanCardView({
   const pickedLength =
     length?.seconds.findIndex((seconds) => seconds === lengthIdea?.seconds) ?? -1;
   const lengthPick = needed || pickedLength < 0 ? length?.pick : pickedLength;
+  // Under the free ad limit each ticked idea uses one ad, and so do the owner's own words.
+  const counting = modern && !readOnly && limit !== null ? limit : null;
+  // A paused account's card is stopped up front. With no ad left the owner may still tick
+  // ideas, and the stop box drops only when they press Make (ticket #1988).
+  const atStop = counting?.paused === true;
+  const noneLeft = counting !== null && !atStop && counting.left === 0;
+  const oneChoice = counting !== null && !atStop && counting.left === 1;
+  const ideaCounts = modern && idea.trim() !== "" && (!oneChoice || ideaChosen);
+  // The idea's sentence about 30 seconds is true only of that idea made alone, as written.
+  const oneIdeaAsWritten = answered
+    ? savedIdeas.length === 1 && !savedIdea
+    : selectedIdeas.length === 1 && !ideaCounts;
   const lengthView =
-    length && needed && lengthIdea ? lengthStep(length, lengthIdea.seconds) : undefined;
+    length && needed && lengthIdea
+      ? lengthStep(
+          length,
+          lengthIdea.seconds,
+          oneIdeaAsWritten ? lengthIdea.longer_adds : undefined,
+        )
+      : undefined;
   // A tap on the set length the idea's own length replaces shows as the idea's own length,
   // and is sent as it: no length, so the idea keeps its own.
   const { length: tapped, ...notTapped } = chosen;
@@ -516,14 +538,6 @@ export function PlanCardView({
   // Only a card with a rewritten idea folds the others; a whole new card shows all in full.
   const folding = rewritten;
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
-  // Under the free ad limit each ticked idea uses one ad, and so do the owner's own words.
-  const counting = modern && !readOnly && limit !== null ? limit : null;
-  // A paused account's card is stopped up front. With no ad left the owner may still tick
-  // ideas, and the stop box drops only when they press Make (ticket #1988).
-  const atStop = counting?.paused === true;
-  const noneLeft = counting !== null && !atStop && counting.left === 0;
-  const oneChoice = counting !== null && !atStop && counting.left === 1;
-  const ideaCounts = modern && idea.trim() !== "" && (!oneChoice || ideaChosen);
   const wanted = selectedIdeas.length + (ideaCounts ? 1 : 0);
   const full = counting !== null && counting.left >= 2 && wanted >= counting.left;
   const overLimit = counting !== null && counting.left >= 1 && wanted > counting.left;
@@ -1426,9 +1440,9 @@ function Question({
   chosen: number | undefined;
   pick: number;
   why?: string;
-  /** A length step's words and line for each choice in place of the saved ones, and the
-   * indexes of the choices shown, in the order shown. */
-  shown?: { labels: string[]; tradeoffs: string[]; order: number[] };
+  /** A length step's words and line for each choice in place of the saved ones, what one
+   * choice adds to this ad, and the indexes of the choices shown, in the order shown. */
+  shown?: Omit<ReturnType<typeof lengthStep>, "stand">;
   readOnly: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
@@ -1461,6 +1475,8 @@ function Question({
           const recommendationId =
             question.key === "length" && index === pick ? `${name}-pick-${index}` : undefined;
           const tradeoffId = tradeoff ? `${name}-tradeoff-${index}` : undefined;
+          const adds = shown?.adds?.index === index ? shown.adds.text : undefined;
+          const addsId = adds ? `${name}-adds-${index}` : undefined;
           const reasonId = index === pick && why ? `${name}-reason-${index}` : undefined;
           const content = (
             <>
@@ -1490,6 +1506,11 @@ function Question({
                   {tradeoff}
                 </span>
               )}
+              {adds && (
+                <span id={addsId} className="plan-card-opens">
+                  <span className="plan-card-adds-label">In this ad:</span> {adds}
+                </span>
+              )}
               {reasonId && (
                 <span id={reasonId} className="plan-card-why">
                   {why}
@@ -1510,7 +1531,8 @@ function Question({
               data-picked={picked}
               aria-label={choice}
               aria-describedby={
-                [recommendationId, tradeoffId, reasonId].filter(Boolean).join(" ") || undefined
+                [recommendationId, tradeoffId, addsId, reasonId].filter(Boolean).join(" ") ||
+                undefined
               }
               aria-checked={picked}
               disabled={disabled}

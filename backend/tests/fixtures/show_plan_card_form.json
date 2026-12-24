@@ -99,7 +99,7 @@
           "title": "Shots",
           "type": "array"
         },
-        "length_reason": {
+        "longer_adds": {
           "anyOf": [
             {
               "type": "string"
@@ -109,8 +109,8 @@
             }
           ],
           "default": null,
-          "description": "In one plain sentence for the owner, say why the idea needs this length, from what its shots must show at real speed.",
-          "title": "Length Reason"
+          "description": "For the shop owner, who may choose about 30 seconds instead of this idea's own length: one short plain sentence, about 15 words, on what a 30-second version of this ad would also show, beyond the shots above. The owner reads it under that choice, after the words 'In this ad:', and when they choose it the plan gives what you name here its own shots, so name moments a camera could film, not a mood or a slower pace. When a longer version would only repeat what is there, as product shots with no story often do, say that, and that short is better. Example for an invented scarf: 'You would also see her get home, still warm, and hang it by the door.' Leave it blank when the owner gave a length before the card, which then doesn't ask it, or when this idea runs about 30 seconds itself.",
+          "title": "Longer Adds"
         },
         "who_is_on_screen": {
           "anyOf": [

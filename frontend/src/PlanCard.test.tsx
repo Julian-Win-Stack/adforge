@@ -302,6 +302,63 @@ test(
   },
 );
 
+const NEW_LENGTH = {
+  ...NEEDED_LENGTH,
+  tradeoffs: [
+    "",
+    "Gets one message across. More people watch to the end.",
+    "Viewers get time to feel something, and the ad can say more.",
+  ],
+};
+const ADDS = "You would also see the basket shared at dinner.";
+
+function addsCard(seconds: number, extra: Partial<PlanCard> = {}): PlanCard {
+  const choices = [seconds, 15].map((length, index) => ({
+    ...idea(`Idea ${index + 1}`, "Gift", length),
+    longer_adds: ADDS,
+  }));
+  return {
+    ...IDEAS,
+    questions: [{ key: "plan", asks: "Which idea?", choices, pick: 0 }, NEW_LENGTH],
+    ...extra,
+  };
+}
+
+test.each([
+  ["one idea ticked", 15, {}, true],
+  ["one idea of 22 seconds ticked", 22, {}, true],
+  ["two ideas ticked", 15, { ticked: [0, 1], own_ticks: true }, false],
+  ["the owner's own idea beside the tick", 15, { ticked: [0], own_idea: "Add my dog" }, false],
+  ["an idea that is about 30 itself", 23, {}, false],
+  ["an idea too short to be about 15", 8, {}, false],
+])("About 30 says what it adds to this ad only when true: %s", async (_, seconds, extra, says) => {
+  await session([LINK, said("agent", "", { plan_card: addsCard(seconds, extra) })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  await userEvent.click(next());
+
+  const long = card.getByRole("radio", { name: "About 30 seconds" });
+  expect(within(long).getByText(NEW_LENGTH.tradeoffs[2])).toBeTruthy();
+  expect(long.textContent?.includes(`In this ad: ${ADDS}`)).toBe(says);
+  expect(card.queryAllByText("In this ad:")).toHaveLength(says ? 1 : 0);
+});
+
+test.each([
+  ["one idea", { plan: [0], length: 2 }, 1],
+  ["two ideas", { plan: [0, 1], length: 2 }, 0],
+  ["one idea and the owner's own", { plan: [0], idea: "Add my dog", length: 2 }, 0],
+])(
+  "an answered card opened again says what 30 adds only for one idea: %s",
+  async (_, answer, shown) => {
+    const plan_card = addsCard(15, { state: "answered", answer });
+    await session([LINK, said("agent", "", { plan_card })]);
+    await userEvent.click(screen.getByRole("button", { name: /You chose/ }));
+    await userEvent.click(next());
+
+    expect(screen.getByText(NEW_LENGTH.tradeoffs[2])).toBeTruthy();
+    expect(screen.queryAllByText("In this ad:")).toHaveLength(shown);
+  },
+);
+
 test("a tapped length stays while the ideas change and is sent by its index", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
   const card = within(screen.getByRole("form", { name: "Ideas card" }));

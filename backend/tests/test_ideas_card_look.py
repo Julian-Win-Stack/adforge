@@ -45,7 +45,7 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
             }
             for number, shows in enumerate(shots, start=1)
         ],
-        "length_reason": "Three actions at real speed.",
+        "longer_adds": "You would also see it used again the next day.",
         "who_is_on_screen": "A father and his daughter.",
         "key_moment": "",
         "face_on_screen": "face_in_view",

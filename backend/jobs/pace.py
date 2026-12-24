@@ -46,6 +46,16 @@ def own_ad_seconds(cuts: float) -> int:
     return math.floor(cuts + END_CARD_SECONDS + 0.5)
 
 
+def set_length_near(seconds: int) -> int | None:
+    """The set length (about 15 or about 30) the owner reads an ad of `seconds` as, or None for
+    one further out. The page words the length step the same way (PlanCard.tsx:lengthStep)."""
+    if not (
+        SHORTEST_AD - LENGTH_ALLOWANCE_SECONDS <= seconds <= LONGEST_AD + LENGTH_ALLOWANCE_SECONDS
+    ):
+        return None
+    return min(SHORTEST_AD, LONGEST_AD, key=lambda length: abs(length - seconds))
+
+
 def length_problem(seconds: float, said: str) -> str | None:
     """What to change when an ad the owner gave no length for is outside 15 to 30 seconds."""
     if seconds < SHORTEST_AD:
