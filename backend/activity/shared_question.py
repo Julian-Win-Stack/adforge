@@ -1,7 +1,8 @@
 """The question under a shared video (ticket #2015): "Julian here. I made this for you. Is it
 good enough to post?". It is asked of whoever opens a link made from a staff account's session,
 staff included, though nothing staff answer is kept. Each viewer's answer is kept against the
-link, with what they type under it; they may change it later. Staff hear of it by email
+link, with what they type under it, or only their own words with no pick (ticket #2072); they
+may change it later. Staff hear of it by email
 (activity/answer_mail.py)."""
 
 from typing import Any
@@ -30,6 +31,7 @@ _LEAD_ON = (
     SharedAnswer.Answer.YES,
     SharedAnswer.Answer.PRODUCT_WRONG,
     SharedAnswer.Answer.NOT_MY_STYLE,
+    SharedAnswer.Answer.OWN_WORDS,
 )
 
 
@@ -70,6 +72,7 @@ def state(
     return _page(
         kept.answer if kept else None,
         text_sent=kept is not None and kept.text_sent_at is not None,
+        text=kept.text if kept else "",
         shop_link=address,
         link_in_email=in_email,
         seen_before=kept is not None
@@ -94,6 +97,7 @@ def staff_state(
     return _page(
         answer,
         text_sent=bool(_clean(text)),
+        text=_clean(text),
         shop_link=address,
         link_in_email=in_email,
         seen_before=answer is not None,
@@ -104,6 +108,7 @@ def _page(
     answer: str | None,
     *,
     text_sent: bool,
+    text: str,
     shop_link: str | None,
     link_in_email: bool,
     seen_before: bool,
@@ -111,6 +116,8 @@ def _page(
     return {
         "answer": answer,
         "text_sent": text_sent,
+        # Words sent with no pick, which the page shows back and lets them edit.
+        "own_words": text if answer == SharedAnswer.Answer.OWN_WORDS else "",
         "shop_link": shop_link,
         "link_in_email": link_in_email,
         "seen_before": seen_before,
@@ -123,12 +130,18 @@ def _clean(text: str | None) -> str:
     return words.strip()[:TEXT_LIMIT]
 
 
+def says_nothing(answer: str, text: str | None) -> bool:
+    """Whether this is an answer in the viewer's own words with no words in it."""
+    return answer == SharedAnswer.Answer.OWN_WORDS and not _clean(text)
+
+
 def save(
     link: SharedVideo, viewer: str, answer: SharedAnswer.Answer, text: str | None = None
 ) -> tuple[SharedAnswer, bool]:
     """Keeps the viewer's tap, and with `text` what they sent under it. A different answer
     replaces the earlier one and its text, and takes text again; under one answer the first
-    text stands. Gives the answer kept and whether anything new was."""
+    text stands, but different words of their own are a new answer. Gives
+    the answer kept and whether anything new was."""
     words = _clean(text)
     with transaction.atomic():
         _, new = SharedAnswer.objects.get_or_create(
@@ -142,6 +155,9 @@ def save(
             kept.text = kept.mailed_text = ""
             kept.text_sent_at = None
             new = True
+        if answer == SharedAnswer.Answer.OWN_WORDS and words != kept.text:
+            kept.answered_at = timezone.now()
+            kept.text_sent_at = None
         if words and kept.text_sent_at is None:
             kept.text = words
             kept.text_sent_at = timezone.now()

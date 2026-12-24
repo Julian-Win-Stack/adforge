@@ -297,13 +297,15 @@ class PostAnswer(models.Model):
 class SharedAnswer(models.Model):
     """What one viewer of a shared video answered to "Is it good enough to post?" (ticket
     #2015), asked on links made from a staff account's session. One per link and viewer; a
-    different pick later replaces the answer. Only staff read it."""
+    different pick later replaces the answer. Words sent with no pick (ticket #2072) are an
+    answer of their own, always with `text`. Only staff read it."""
 
     class Answer(models.TextChoices):
         YES = "yes", "Yes, I'd post it"
         PRODUCT_WRONG = "product_wrong", "Not yet, the product looks wrong"
         NOT_MY_STYLE = "not_my_style", "Not yet, it's not my style"
         NO_VIDEO_ADS = "no_video_ads", "I don't need video ads"
+        OWN_WORDS = "own_words", "In their own words"
 
     shared_video = models.ForeignKey(
         "chat.SharedVideo", on_delete=models.CASCADE, related_name="answers"
