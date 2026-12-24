@@ -1107,8 +1107,10 @@ export async function stopSharing(
   if (!response.ok) await refused(response);
 }
 
-/** The four answers to the question under a shared video (ticket #2015). */
-export type SharedAnswerPick = "yes" | "product_wrong" | "not_my_style" | "no_video_ads";
+/** The answers to the question under a shared video (ticket #2015): one of four picks, or
+ * `own_words`, words sent with no pick (ticket #2072). */
+export type SharedAnswerPick =
+  "yes" | "product_wrong" | "not_my_style" | "no_video_ads" | "own_words";
 
 /** What this viewer answered under a shared video so far. `shop_link` is the shop's own link,
  * when it has one. `seen_before`: this viewer played the video, or answered, on an earlier
@@ -1116,6 +1118,8 @@ export type SharedAnswerPick = "yes" | "product_wrong" | "not_my_style" | "no_vi
 export type SharedQuestion = {
   answer: SharedAnswerPick | null;
   text_sent: boolean;
+  /** The words of an `own_words` answer, else empty. */
+  own_words: string;
   /** The shop's own link, only for a viewer it may be given to. */
   shop_link: string | null;
   /** The shop has a link that this viewer isn't given: they open it from Julian's email. */

@@ -43,7 +43,7 @@ From a laptop or a cloud coding container, read a test machine over the app's ow
 - **Test chats:** `watch.py`, `status.py`, `answer.py` and `ad_warnings.py` in `scripts/ad-runs/` with `ADFORGE_API=https://<SITE_ADDRESS>/api` and `ADFORGE_MACHINE_KEY` set. `run.py` and `start_chat.py` run on the machine.
 - **Run commands** only for what the API can't do: deploys, logs, the branch a machine follows, and reading the machine key once. Never pull data through their output, and never poll with them: one every minute or so jammed the test machine on Dec 11 2026 until it was restarted.
 
-**The rule** (Julian, Dec 11 2026): read a machine's key once with one run command, then read its data over HTTPS. The key of a machine that serves shop owners is used only to read, and is never written to chat, the repo or a saved secret. Only a test machine's key may be saved (for example as a cloud environment's secret).
+**The rule** (Julian, Dec 11 2026): read a machine's key once with one run command, then read its data over HTTPS. The key of a machine that serves shop owners is used only to read, and is never written to chat, the repo or a saved secret. Only a test machine's key may be saved (for example as a cloud environment's secret). One exception to "only to read" (spec #2062): the robot user, run around a live deploy on Julian's word, writes to an empty staff chat it makes itself and to nothing of a shop's (`scripts/deploy-check/README.md`).
 
 ## Deploying
 
@@ -56,6 +56,7 @@ cd /srv/adforge && deploy/deploy.sh <branch-or-commit>
   - **Side by side**, with `DEPLOY_SIDE_BY_SIDE=app` in `deploy/.env`: waits only while an ad is being made, saves the database, starts the new app beside the old one and moves the visitors over once it answers. Uploads finish on the old one, for up to 30 minutes. A new app that doesn't answer is removed and the old one keeps serving. A database change the running code can't live with, a line added to `deploy/quiet-deploys.txt` or a changed door, Postgres or Redis still takes the quiet path. The first deploy that brings this to a machine must take the quiet path too: add the line after it.
 - Caddy, the door, keeps running on both: a new page, website or `deploy/Caddyfile` cuts no page load or video. A `Caddyfile` that Caddy refuses stops the deploy before the wait.
 - A run command that starts it must allow for the build plus the wait. An agent session on the VM (whose shell commands time out after about 10 min) starts it in the background (`nohup deploy/deploy.sh main > ~/deploy.log 2>&1 &`, or its tool's background mode) and reads the log; it never uses `FORCE=1` just because the wait is long.
+- To count what a person on the app would notice of a deploy, run the robot user around it: `scripts/deploy-check/README.md`.
 - A machine can instead follow a branch and deploy each push by itself, about a minute later (`deploy/README.md`, "Deploying by itself").
 - `FORCE=1` skips the wait, on either path. Check nothing is running and nobody is using the app first: a restart kills running steps.
 - With no argument it builds what is checked out, local changes included (how a local-only test patch goes on).

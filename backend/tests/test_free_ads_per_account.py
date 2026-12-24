@@ -20,6 +20,8 @@ from chat.models import Session
 from jobs.models import Job
 from outreach.models import ShopLink
 
+from .conftest import owners_back
+
 pytestmark = pytest.mark.django_db
 
 
@@ -214,27 +216,33 @@ def test_choosing_more_ideas_than_left_asks_which() -> None:
 @pytest.mark.django_db(transaction=True)
 def test_the_migration_keeps_3_plus_added_for_present_accounts() -> None:
     executor = MigrationExecutor(connection)
+    # Left older, the database fails whichever test this worker runs next.
+    latest = executor.loader.graph.leaf_nodes()
     before = [("accounts", "0011_offer_box_rows")]
     after = [("accounts", "0013_free_ads_only")]
-    executor.migrate(before)
-    old = executor.loader.project_state(before).apps
-    OldUser = old.get_model("auth", "User")
-    OldAllowance = old.get_model("accounts", "AdAllowance")
-    OldMail = old.get_model("accounts", "MoneyStopMail")
-    OldUser.objects.create(username="plain@shop.test")
-    raised = OldUser.objects.create(username="raised@shop.test")
-    OldUser.objects.create(username="staff@adforge.test", is_staff=True)
-    OldAllowance.objects.create(user=raised, added=3)
-    OldMail.objects.create(user=raised, for_added=3)
+    try:
+        executor.migrate(before)
+        old = executor.loader.project_state(before).apps
+        OldUser = old.get_model("auth", "User")
+        OldAllowance = old.get_model("accounts", "AdAllowance")
+        OldMail = old.get_model("accounts", "MoneyStopMail")
+        OldUser.objects.create(username="plain@shop.test")
+        raised = OldUser.objects.create(username="raised@shop.test")
+        OldUser.objects.create(username="staff@adforge.test", is_staff=True)
+        OldAllowance.objects.create(user=raised, added=3)
+        OldMail.objects.create(user=raised, for_added=3)
 
-    executor = MigrationExecutor(connection)
-    executor.migrate(after)
-    new = executor.loader.project_state(after).apps
-    Allowance = new.get_model("accounts", "AdAllowance")
-    Mail = new.get_model("accounts", "MoneyStopMail")
+        executor = MigrationExecutor(connection)
+        executor.migrate(after)
+        new = executor.loader.project_state(after).apps
+        Allowance = new.get_model("accounts", "AdAllowance")
+        Mail = new.get_model("accounts", "MoneyStopMail")
 
-    assert dict(Allowance.objects.values_list("user__username", "free_ads")) == {
-        "plain@shop.test": 3,
-        "raised@shop.test": 6,
-    }
-    assert Mail.objects.get(user_id=raised.pk).for_free_ads == 6
+        assert dict(Allowance.objects.values_list("user__username", "free_ads")) == {
+            "plain@shop.test": 3,
+            "raised@shop.test": 6,
+        }
+        assert Mail.objects.get(user_id=raised.pk).for_free_ads == 6
+    finally:
+        MigrationExecutor(connection).migrate(latest)
+    owners_back()

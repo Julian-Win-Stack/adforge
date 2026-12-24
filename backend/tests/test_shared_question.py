@@ -26,6 +26,7 @@ pytestmark = pytest.mark.django_db
 VIEWER = "4b0c6f0e-7d1a-4f0e-9a51-2f7c3e1d9a10"
 STAFF_ADDRESS = "203.0.113.7"
 WRONG = SharedAnswer.Answer.PRODUCT_WRONG
+OWN_WORDS = SharedAnswer.Answer.OWN_WORDS
 
 
 @pytest.fixture(autouse=True)
@@ -47,10 +48,13 @@ def queued(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return asked
 
 
-def says(answer: str | None, *, sent: bool = False, seen: bool = False) -> dict[str, object]:
+def says(
+    answer: str | None, *, sent: bool = False, seen: bool = False, own_words: str = ""
+) -> dict[str, object]:
     return {
         "answer": answer,
         "text_sent": sent,
+        "own_words": own_words,
         "shop_link": None,
         "link_in_email": False,
         "seen_before": seen,
@@ -164,6 +168,8 @@ def test_staff_see_what_a_shop_sees_and_nothing_of_theirs_is_kept(
     assert state == says("product_wrong", sent=True, seen=True) | button
     _, state = answered(shared, {"answer": "no_video_ads", "text": " "})
     assert state == says("no_video_ads", seen=True)
+    _, state = answered(shared, {"answer": "own_words", "text": " Too loud. "})
+    assert state == says("own_words", sent=True, seen=True, own_words="Too loud.") | button
 
     assert opened(shared, address=STAFF_ADDRESS) == says(None)  # Asked afresh each time.
     assert not SharedAnswer.objects.exists()
@@ -180,7 +186,14 @@ def test_a_stopped_link_takes_no_answer(julian: User) -> None:
 
 @pytest.mark.parametrize(
     "said",
-    [{"answer": "maybe"}, {}, {"answer": "yes", "viewer": ""}, {"answer": "yes", "text": 3}],
+    [
+        {"answer": "maybe"},
+        {},
+        {"answer": "yes", "viewer": ""},
+        {"answer": "yes", "text": 3},
+        {"answer": "own_words"},
+        {"answer": "own_words", "text": " \x00\n"},
+    ],
 )
 def test_an_answer_that_is_not_one_is_refused(julian: User, said: dict[str, object]) -> None:
     assert answered(link(julian), said)[0] == 400
@@ -238,6 +251,58 @@ def test_a_changed_answer_drops_the_old_words_and_takes_the_same_ones_again(juli
     shared_question.save(shared, VIEWER, SharedAnswer.Answer.NOT_MY_STYLE, "Too big.")
     answer_mail.send(kept.pk)
     assert "“Too big.”" in mail.outbox[2].body
+
+
+def test_words_with_no_pick_are_kept_shown_back_and_mailed(julian: User) -> None:
+    shared = link(julian)
+
+    status, state = answered(shared, {"answer": "own_words", "text": " The music is too loud. "})
+
+    assert (status, state) == (
+        200,
+        says("own_words", sent=True, seen=True, own_words="The music is too loud."),
+    )
+    assert opened(shared) == state
+    answer_mail.send(SharedAnswer.objects.get().pk)
+    assert mail.outbox[0].subject == "Cuban link bracelet answered: In their own words"
+    assert "“The music is too loud.”" in mail.outbox[0].body
+
+
+def test_new_words_replace_the_earlier_ones_and_are_mailed_again(julian: User) -> None:
+    shared = link(julian)
+    first, _ = shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+    answer_mail.send(first.pk)
+
+    _, new = shared_question.save(shared, VIEWER, OWN_WORDS, " Too loud. ")
+    answer_mail.send(first.pk)
+    assert (new, len(mail.outbox)) == (False, 1)
+
+    kept, new = shared_question.save(shared, VIEWER, OWN_WORDS, "Too dark.")
+    answer_mail.send(kept.pk)
+    assert (new, kept.pk, kept.text) == (True, first.pk, "Too dark.")
+    assert kept.answered_at > first.answered_at
+    assert len(mail.outbox) == 2
+    assert "“Too dark.”" in mail.outbox[1].body
+
+
+def test_a_tap_replaces_words_with_no_pick_and_clears_them(julian: User) -> None:
+    shared = link(julian)
+    shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+
+    kept, new = shared_question.save(shared, VIEWER, WRONG)
+
+    assert (new, kept.answer, kept.text, kept.text_sent_at) == (True, WRONG, "", None)
+    assert opened(shared) == says("product_wrong", seen=True)
+
+
+def test_words_with_no_pick_lead_to_the_shops_own_link(julian: User) -> None:
+    shared, thread = shops_video(julian)
+    shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+
+    address, _ = leads_to(shared, AnonymousUser())
+
+    own = ShopLink.objects.get(thread=thread)
+    assert address == f"https://app.example.com/start/{own.token}"
 
 
 def test_half_an_emoji_in_the_text_is_dropped(julian: User) -> None:

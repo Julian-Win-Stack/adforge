@@ -11,8 +11,9 @@ const ANSWERS: readonly (readonly [SharedAnswerPick, string])[] = [
 ];
 
 /** The question under a shared video (ticket #2015): one tap answers it, then an optional box
- * for words, or what a shop can do next. Change brings the four answers back. `save` keeps the answer (with `text`, the words) and
- * rejects when it couldn't. */
+ * for words, or what a shop can do next. A row under the four answers takes words with no tap
+ * (ticket #2072). Change brings them all back. `save` keeps the answer (with `text`, the words)
+ * and rejects when it couldn't. */
 export function WatchQuestion({
   question,
   save,
@@ -27,7 +28,16 @@ export function WatchQuestion({
   const [failed, setFailed] = useState(false);
   const [changing, setChanging] = useState(false);
   const box = useRef<HTMLElement>(null);
-  const { answer, text_sent: sent, shop_link: shopLink, link_in_email: inEmail } = question;
+  const {
+    answer,
+    text_sent: sent,
+    own_words: sentWords,
+    shop_link: shopLink,
+    link_in_email: inEmail,
+  } = question;
+  const [ownWords, setOwnWords] = useState(sentWords);
+  // Stays open once pressed: closing it on blur would move the answers from under a tap.
+  const [opened, setOpened] = useState(false);
 
   // The control just pressed goes, so the keyboard's place moves to the box, not to the top of
   // the page.
@@ -41,8 +51,10 @@ export function WatchQuestion({
 
   function keep(picked: SharedAnswerPick, words?: string) {
     if (busy) return;
-    if (picked === answer && words === undefined) {
+    const same = words === undefined || (picked === "own_words" && words.trim() === sentWords);
+    if (picked === answer && same) {
       setChanging(false);
+      setOpened(false);
       setFailed(false);
       return;
     }
@@ -51,6 +63,7 @@ export function WatchQuestion({
     save(picked, words)
       .then(() => {
         setChanging(false);
+        setOpened(false);
         if (words !== undefined) setText("");
       })
       .catch(() => setFailed(true))
@@ -59,8 +72,12 @@ export function WatchQuestion({
 
   const picking = answer === null || changing;
   const happy = answer === "yes" && !picking;
-  const fixable = !picking && (answer === "product_wrong" || answer === "not_my_style");
-  const chosen = ANSWERS.find(([one]) => one === answer)?.[1];
+  const own = answer === "own_words";
+  const fixable = !picking && (answer === "product_wrong" || answer === "not_my_style" || own);
+  // Their own words may mean yes or no, so what follows them doesn't say "fix".
+  const next = own ? "Change it free" : "Fix it free";
+  const chosen = own ? `“${sentWords}”` : ANSWERS.find(([one]) => one === answer)?.[1];
+  const ownOpen = opened || ownWords.trim() !== "";
   return (
     <section
       ref={box}
@@ -84,9 +101,39 @@ export function WatchQuestion({
             {words}
           </button>
         ))}
+      {picking && (
+        <form
+          className="watch-question-own"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (ownWords.trim()) keep("own_words", ownWords);
+          }}
+        >
+          <textarea
+            className="watch-question-own-text"
+            aria-label="Or tell me in your own words"
+            placeholder="Or tell me in your own words…"
+            rows={ownOpen ? 3 : 1}
+            maxLength={2000}
+            readOnly={busy}
+            value={ownWords}
+            onFocus={() => setOpened(true)}
+            onChange={(event) => setOwnWords(event.target.value)}
+          />
+          {ownOpen && (
+            <button
+              type="submit"
+              className="post-question-send tap-area"
+              disabled={busy || !ownWords.trim()}
+            >
+              Send
+            </button>
+          )}
+        </form>
+      )}
       {!picking && (
         <p className="watch-question-choice watch-question-chosen">
-          <span>You said: {chosen}</span>
+          <span className="watch-question-said">You said: {chosen}</span>
           <button
             type="button"
             className="watch-question-change tap-area"
@@ -147,12 +194,13 @@ export function WatchQuestion({
           className={`${happy ? "watch-download" : "watch-question-fix"} watch-question-next tap-area`}
           href={shopLink}
         >
-          {happy ? "Make another ad free" : "Fix it free in AdForge"}
+          {happy ? "Make another ad free" : `${next} in AdForge`}
         </a>
       )}
       {shopLink === null && inEmail && (happy || fixable) && (
         <p className="watch-question-quiet">
-          To {happy ? "make another ad free" : "fix it free"}, open your own link in Julian's email.
+          To {happy ? "make another ad free" : next.toLowerCase()}, open your own link in Julian's
+          email.
         </p>
       )}
     </section>
