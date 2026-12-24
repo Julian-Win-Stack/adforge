@@ -9,9 +9,11 @@ import signal
 import socket
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from pytest_httpserver import HTTPServer
@@ -531,7 +533,7 @@ def test_a_tabs_bad_and_slow_requests_are_failures(
     shows(
         httpserver,
         """
-        fetch("/bad"); fetch("/slow"); fetch("/held");
+        fetch("/bad"); fetch("/slow").then((answer) => answer.text()); fetch("/held");
         const dropping = new AbortController();
         fetch("/dropped", { signal: dropping.signal }).catch(() => {});
         setTimeout(() => dropping.abort(), 600);
@@ -540,7 +542,10 @@ def test_a_tabs_bad_and_slow_requests_are_failures(
     httpserver.expect_request("/bad").respond_with_data("", 502)
     httpserver.expect_request(re.compile("/(slow|held|dropped)")).respond_with_handler(slow)
     tab = tabs()
-    tab.page.wait_for_timeout(1000)
+    until = time.monotonic() + 10
+    while {urlsplit(request.url).path for request in tab.open_requests} != {"/held"}:
+        assert time.monotonic() < until
+        tab.page.wait_for_timeout(100)
     tab.close()
     done.set()
 

@@ -60,6 +60,8 @@ class Tab:
         # It reloaded itself, as an open tab does for a new version.
         self.reloaded = False
         self.open_requests: dict[Request, float] = {}
+        # What those whose answer has begun were answered with.
+        self.statuses: dict[Request, int] = {}
         # Only the chat needs a sign-in; a shared video's viewer has none.
         headers = {"Authorization": f"Bearer {machine.key}"} if part == "chat tab" else {}
         self.context = browser.new_context(extra_http_headers=headers)
@@ -102,9 +104,12 @@ class Tab:
             began = self.open_requests.pop(response.request, None)
             if began is not None:
                 self._keep(response.request, response.status, time.monotonic() - began)
+        elif response.request in self.open_requests:
+            self.statuses[response.request] = response.status
 
     def _finished(self, request: Request) -> None:
         began = self.open_requests.pop(request, None)
+        self.statuses.pop(request, None)
         if began is None:
             return
         response = request.response()
@@ -117,13 +122,16 @@ class Tab:
 
     def _dropped(self, request: Request) -> None:
         began = self.open_requests.pop(request, None)
+        status = self.statuses.pop(request, None)
         if began is None:
             return
         waited = time.monotonic() - began
         if request.failure != DROPPED:
             self._keep(request, None, waited, f"no answer ({request.failure})")
         elif waited > SLOWEST_SECONDS and request.resource_type != "media":
-            self._keep(request, None, waited, f"no answer in {waited:.0f} s, then dropped")
+            # An answer the page dropped before its end did come: it "took" that long.
+            error = "" if status else f"no answer in {waited:.0f} s, then dropped"
+            self._keep(request, status, waited, error)
 
     def _keep(self, request: Request, status: int | None, seconds: float, error: str = "") -> None:
         why = why_failed(status, seconds, error, expected=range(200, 400))
