@@ -1,8 +1,19 @@
 import { useId, useState } from "react";
 import { CloseIcon } from "./icons";
 import type { PostBox, PostQuestion } from "./postQuestion";
+import { QuestionLine, type AskWords } from "./QuestionLine";
 
 const QUESTION = "Would you post this ad?";
+
+/** What Julian says around the question on an account's first ad (ticket #2074). */
+const FIRST_ASK: AskWords = {
+  lead: ["Julian here. I'm building AdForge alone."],
+  under: ["Be as harsh as you like.", "I truly want to understand you guys."],
+};
+const ASKED_AGAIN: AskWords = {
+  lead: ["I read every answer myself.", "Yours would really help me."],
+  under: ["One tap is enough, even if it's a no."],
+};
 
 /** The Post question under an ad's video (ticket #1774): Yes or Not yet, saved at once, then
  * an optional why and Send; or the X, which closes it for good. Only staff read the answer. */
@@ -28,6 +39,7 @@ export function PostQuestionBox({ box, question }: { box: PostBox; question: Pos
       : box.answer === "not_yet"
         ? "What is stopping you?"
         : null;
+  const around = !box.first || box.answer !== null ? null : box.again ? ASKED_AGAIN : FIRST_ASK;
   return (
     <div
       className="post-question"
@@ -36,7 +48,12 @@ export function PostQuestionBox({ box, question }: { box: PostBox; question: Pos
       data-area="Post question"
     >
       <div className="post-question-head">
-        <h3 id={headingId}>{QUESTION}</h3>
+        <div className="post-question-ask">
+          {around && <QuestionLine words={around.lead} />}
+          <h3 id={headingId} data-first={box.first || undefined}>
+            {QUESTION}
+          </h3>
+        </div>
         <button
           type="button"
           className="icon-button post-question-close tap-area"
@@ -47,6 +64,7 @@ export function PostQuestionBox({ box, question }: { box: PostBox; question: Pos
           <CloseIcon size={12} />
         </button>
       </div>
+      {around && <QuestionLine words={around.under} />}
       <div className="post-question-choices">
         {(
           [

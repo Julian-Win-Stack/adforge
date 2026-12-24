@@ -5268,7 +5268,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .post-question-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
@@ -5277,6 +5277,30 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin: 0;
   color: var(--text);
   font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+/* On a shop's first ad the question sits between two quiet lines (ticket #2074). */
+.post-question-head h3[data-first] {
+  font-size: var(--font-size-15);
+}
+
+.post-question-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.question-line {
+  margin: 0;
+  color: var(--text-2);
+  text-wrap: pretty;
+  font-size: var(--font-size-13);
+  line-height: 1.45;
+}
+
+.question-line strong {
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -7126,12 +7150,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   top: 50%;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 13px;
+  gap: 5px;
+  padding: 8px 10px;
   border-radius: var(--radius-pill);
   background: var(--video-control-ground);
   color: var(--text);
-  font-size: var(--font-size-14);
+  font-size: var(--font-size-13);
   font-weight: 600;
   white-space: nowrap;
   transform: translate(-50%, -50%);
@@ -7157,11 +7181,20 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .watch-question-title {
-  margin: 0 0 2px;
+  margin: 0;
   text-wrap: pretty;
-  font-size: var(--font-size-15);
+  font-size: var(--font-size-17);
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.35;
+}
+
+.watch-question .question-line {
+  font-size: var(--font-size-14);
+}
+
+/* The last thing said before the answers. */
+.watch-question-title + .question-line {
+  margin-bottom: 4px;
 }
 
 .watch-question-choice {

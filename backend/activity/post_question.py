@@ -5,6 +5,7 @@ asked about, saving the answer, and which answers are due to be mailed to staff.
 Only staff read the answers: nothing here writes a chat message or reaches the Producer."""
 
 import uuid
+from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -63,8 +64,10 @@ def _askable(user: User | AnonymousUser, session: Session) -> list[Job]:
     )
 
 
-def _watched(user: User, session: Session, numbers: Sequence[int]) -> set[int]:
-    """The ads whose finished video a recorded play took to half its length or its end."""
+def _watches(user: User, session: Session, numbers: Sequence[int]) -> Counter[int]:
+    """The ads whose finished video a recorded play took to half its length or its end, with
+    how many of those plays began before half. One that began later only carries on a play
+    already counted: Mark a fix opens its own player where the owner stopped."""
     plays = Row.objects.filter(
         user=user,
         session=session,
@@ -72,11 +75,11 @@ def _watched(user: User, session: Session, numbers: Sequence[int]) -> set[int]:
         details__what=ProducedItem.Kind.FINISHED_AD,
         details__ad__in=list(numbers),
     ).values_list("details", flat=True)
-    seen = set()
+    seen = Counter[int]()
     for said in plays:
         length = said.get("length") or 0
         if said.get("ended") or (length > 0 and (said.get("furthest") or 0) >= length / 2):
-            seen.add(said["ad"])
+            seen[said["ad"]] += (said.get("from") or 0) < length / 2 or length == 0
     return seen
 
 
@@ -92,19 +95,29 @@ def watched_ads(user: User | AnonymousUser, session: Session) -> list[int]:
         .values_list("number", flat=True)
         .distinct()
     )
-    return sorted(_watched(user, session, numbers)) if numbers else []
+    return sorted(_watches(user, session, numbers)) if numbers else []
 
 
 def offered(user: User | AnonymousUser, session: Session) -> list[dict[str, Any]]:
     """GET /api/sessions/<id>/post-question/: the chat's ads still to be asked about for
-    the signed-in owner, and whether a recorded play already reached half. Staff and other
-    accounts get none."""
+    the signed-in owner, whether a recorded play already reached half, and whether a second
+    one did. `first` is the account's first ad, which is asked in Julian's words (ticket
+    #2074). Staff and other accounts get none."""
     jobs = _askable(user, session)
     if not jobs:
         return []
     assert isinstance(user, User)
-    seen = _watched(user, session, [job.number for job in jobs])
-    return [{"ad": job.number, "watched": job.number in seen} for job in jobs]
+    seen = _watches(user, session, [job.number for job in jobs])
+    first = _first_ads(user)[0]
+    return [
+        {
+            "ad": job.number,
+            "watched": job.number in seen,
+            "first": job.pk == first,
+            "watched_again": seen[job.number] > 1,
+        }
+        for job in jobs
+    ]
 
 
 def save(

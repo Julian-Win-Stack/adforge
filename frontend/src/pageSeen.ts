@@ -331,7 +331,7 @@ const onInput = swallow((event: Event) => {
 
 // --- Plays ---------------------------------------------------------------------------------
 
-type Play = { id: string; video: string; furthest: number };
+type Play = { id: string; video: string; from: number; furthest: number };
 const plays = new Map<HTMLVideoElement, Play>();
 
 /** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). A
@@ -363,6 +363,7 @@ function reportPlay(video: HTMLVideoElement, play: Play, ended: boolean) {
     kind: "play",
     play: play.id,
     video: play.video,
+    from: seconds(play.from),
     furthest: seconds(ended && Number.isFinite(video.duration) ? video.duration : play.furthest),
     length: seconds(video.duration),
     ended,
@@ -381,7 +382,8 @@ const onMedia = swallow((event: Event) => {
     if (play) return;
     const address = ownVideo(video);
     if (address === null) return;
-    play = { id: pageId(), video: address, furthest: video.currentTime || 0 };
+    const from = video.currentTime || 0;
+    play = { id: pageId(), video: address, from, furthest: from };
     plays.set(video, play);
     reportPlay(video, play, false);
     return;
@@ -389,14 +391,6 @@ const onMedia = swallow((event: Event) => {
   if (!play) return;
   reportPlay(video, play, event.type === "ended");
   if (event.type === "ended") plays.delete(video);
-});
-
-/** Watch again on a video not at its end: the play so far is over, and the next one is another. */
-export const playStartsOver = swallow((video: HTMLVideoElement) => {
-  const play = plays.get(video);
-  if (!play) return;
-  reportPlay(video, play, false);
-  plays.delete(video);
 });
 
 /** One of our videos failed to load (spec #1830): once per address per page load. An error
