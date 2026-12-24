@@ -7,7 +7,8 @@ import {
   type SetStateAction,
 } from "react";
 import { showChat, startRecording } from "./pageSeen";
-import { startReplay } from "./screenReplay";
+import { keepScreen } from "./screenKeeper";
+import { RecordingPage, recordingInPath } from "./RecordingPage";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { NewVersionBar } from "./NewVersionBar";
@@ -157,6 +158,7 @@ function AccountApp() {
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [activityLink] = useState(activityInPath);
+  const [recordingLink] = useState(recordingInPath);
   const [connectionsLink] = useState(connectionsInPath);
   const [writingLink] = useState(writingInPath);
   const [toSendLink] = useState(toSendInPath);
@@ -196,15 +198,15 @@ function AccountApp() {
   }, []);
 
   // The page records what a shop does (spec #1766), never what staff do, and not on a link's
-  // page: its address holds the link's secret, and screen replay sends addresses.
+  // page: its address holds the link's secret, and a screen recording keeps addresses.
   const records = opened === null && account?.records_activity === true && !account.is_staff;
   useEffect(() => {
     showChat(openId);
   }, [openId]);
   useEffect(() => (records ? startRecording() : undefined), [records]);
-  // Screen replay (ticket #1772), when the server gives this shop one.
-  const replayed = records && account.replay ? account : null;
-  useEffect(() => (replayed ? startReplay(replayed) : undefined), [replayed]);
+  // The shop's screen too, under the same page load, so after startRecording.
+  const keepsScreen = records && account.records_screen === true;
+  useEffect(() => (keepsScreen ? keepScreen() : undefined), [keepsScreen]);
 
   // A link from an email has done its work once the app shows: the address goes back to /.
   useEffect(() => {
@@ -271,6 +273,7 @@ function AccountApp() {
   if (opened?.kind === "reset") {
     return <ResetPage uid={opened.uid} token={opened.token} onSignedIn={signedIn} />;
   }
+  if (recordingLink !== null && account?.is_staff) return <RecordingPage link={recordingLink} />;
   // The app shown, or kept hidden under the sign-in page after the session ended.
   const workspace = account ?? kept;
   return (

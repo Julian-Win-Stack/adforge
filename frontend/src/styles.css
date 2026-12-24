@@ -10945,3 +10945,116 @@ button.shop-words-chip {
     margin-left: 58px;
   }
 }
+
+/* Staff's player of a shop's screen recording: a page of its own (RecordingPage.tsx). */
+.recording-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100dvh;
+  padding: 16px;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.recording-back {
+  align-self: flex-start;
+  color: var(--text-2);
+}
+
+.recording-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+}
+
+.recording-stage .replayer-wrapper {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+
+.recording-stage iframe {
+  border: 0;
+  background: var(--bg);
+}
+
+.recording-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.recording-controls input {
+  flex: 1;
+  min-width: 0;
+}
+
+.recording-play {
+  min-width: 80px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+}
+
+.recording-play:hover {
+  background: var(--main-button-hover);
+}
+
+.recording-controls select {
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.recording-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-when {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.recording-stretches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 20vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  list-style: none;
+}
+
+.recording-stretches button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--text);
+}
+
+.recording-stretches button[aria-current] {
+  background: var(--surface-2);
+}
+
+@media (pointer: coarse) {
+  .recording-stretches {
+    --tap-room-y: 2px;
+  }
+
+  .recording-controls select {
+    min-height: 44px;
+  }
+}

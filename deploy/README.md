@@ -50,9 +50,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # STUCK_ALERTS=1   emails staff when a shop gets stuck (spec #1830; docs/how-it-works.md "Stuck alerts"); 0 sends none
 # MACHINE_NAME=live   names this machine on each finished video's stamp and on dev notes (spec #1974); default LANGFUSE_ENVIRONMENT. deploy.sh adds the commit and branch it built (GIT_COMMIT, GIT_BRANCH), so staff see "Made on <machine> · <branch> · <commit> · <time>" under each ad
 # READY_EMAILS=1   emails a shop owner when the ads they picked are ready (spec #1787); 0 sends none. Needs PUBLIC_APP_URL for the link, else off
-# POSTHOG_KEY=<PostHog project key, phc_...>   screen replay of shops' visits (see Screen replay below); unset, replay is off
-# REPLAY_SITE=https://us.posthog.com   where replays are watched; a visit keeps a replay address only on it
-# POSTHOG_HOST=https://us.i.posthog.com   where the page's PostHog calls go; Caddy has the US hosts written in (see below)
+# SCREEN_RECORDINGS=0   records no shop owner's screen (see Screen recordings below); on by default
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once. Each scene step
 #                                holds one for its whole run, and a 3-ad chat peaks at 16-24.
 #                                An idle slot uses ~0.23 GB, a busy one up to the line below,
@@ -131,26 +129,19 @@ file once, without the shop on the page, and emails staff what came of it. A pre
 the worker is stopped waits in the queue; a card Stripe didn't answer for stays on file, so
 press again. Pressing twice never charges a card twice.
 
-### Screen replay
+### Screen recordings
 
-Staff can watch a recording of a shop's screen during a visit (ticket #1772), on PostHog's
-site, from the visit's "Watch replay" link on the Activity page. It stays **off until
-`POSTHOG_KEY` is set** in `deploy/.env`: with no key the page loads none of PostHog's code
-and sends nothing to `/relay`. Staff and a shared video's page are never recorded, and every
-text box is masked in the browser.
+Staff watch a shop's screen from opening the app to leaving it, from the visit's "Watch
+recording" link on the Activity page. The page sends it to the app's own server a few seconds
+at a time (`frontend/src/screenKeeper.ts`, `backend/activity/screens.py`), so it holds the
+videos the shop played and works with an ad blocker on. Quiet waits play in full; time with
+the tab hidden is cut. Staff and a shared video's page are never recorded, and every text box
+is masked in the browser. Recordings are kept in the database for 30 days, at most 300 MB a
+day from one account, and database backups leave them out, so none outlives that.
+`SCREEN_RECORDINGS=0` turns it off.
 
-1. Make a PostHog project (US region) and copy its project key (`phc_...`).
-2. Put it in `deploy/.env` as `POSTHOG_KEY`. Leave `REPLAY_SITE` and `POSTHOG_HOST` at their
-   US defaults.
-3. Deploy. The backend reads the key from `deploy/.env` (compose's `env_file`); Caddy passes
-   the page's calls from `/relay/...` on to PostHog (`deploy/Caddyfile`).
-4. Save the new Terms on the live machine: the Terms text on the Offer page (`/offer`, staff)
-   is the live one, so add section 10.2 from `backend/accounts/starting_terms.md` there and
-   press Save, which keeps it as a new Terms version.
-
-The Caddyfile has PostHog's US hosts written in (`us-assets.i.posthog.com`,
-`us.i.posthog.com`); an EU project needs them changed there, and `REPLAY_SITE` set to
-`https://eu.posthog.com`.
+The Terms text on the Offer page (`/offer`, staff) is the live one: section 10.2 there must
+say what `backend/accounts/starting_terms.md` says.
 
 ### Turning it on
 

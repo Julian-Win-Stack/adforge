@@ -6,6 +6,7 @@ urlpatterns = [
     path("health/", health.health),
     path("touch/", api.Touched.as_view()),
     path("seen/", api.Seen.as_view()),
+    path("seen/screen/", api.ScreenSeen.as_view()),
     path("shared/<str:token>/seen/", api.SharedSeen.as_view()),
     path("shared/<str:token>/answer/", api.SharedQuestion.as_view()),
     path("sessions/<uuid:session_id>/emailed-video/", api.EmailedVideo.as_view()),
@@ -16,5 +17,7 @@ urlpatterns = [
     path("activity/shops/", api.Shops.as_view()),
     path("activity/shops/one/", api.OneShop.as_view()),
     path("activity/<int:user_id>/", api.PersonTimeline.as_view()),
+    path("activity/<int:user_id>/recordings/<str:page>/", api.Recording.as_view()),
+    path("activity/<int:user_id>/recordings/<str:page>/<int:number>/", api.RecordingPart.as_view()),
     path("activity/rows/<int:row_id>/mine/", api.Mine.as_view()),
 ]

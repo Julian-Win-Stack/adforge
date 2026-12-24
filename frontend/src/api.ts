@@ -478,7 +478,7 @@ function callFailed(method: string, url: string, response: Response | null) {
 }
 
 /** The CSRF token Django put in the `csrftoken` cookie, or null before it has. */
-function csrfToken(): string | null {
+export function csrfToken(): string | null {
   for (const part of document.cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
     if (name === "csrftoken") return decodeURIComponent(value.join("="));
@@ -580,10 +580,8 @@ export type Account = {
   set_password?: "here" | "by_email";
   /** The page records what this account does (spec #1766): never for staff. */
   records_activity?: boolean;
-  /** Screen replay through PostHog (ticket #1772): only for a recorded shop on a machine with
-   * a PostHog key. `host` is where the library's calls go, `ui` where replays are watched,
-   * `id` the account's id. */
-  replay?: { key: string; host: string; ui: string; id: string };
+  /** The page records this account's screen too (screenKeeper.ts): never for staff. */
+  records_screen?: boolean;
 };
 
 /** The account as the server sent it, its limit read as a chat's is. */

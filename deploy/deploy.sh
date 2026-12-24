@@ -86,7 +86,7 @@ save_database() {
   # A second save in one deploy takes the place of its first, so older deploys' saves stay.
   [[ -z "$file" ]] || rm -f "$file"
   file="$backups/before-deploy-$(date -u +%Y%m%d-%H%M%S).sql.gz"
-  if ! "${compose[@]}" exec -T db pg_dump -U adforge adforge | gzip > "$file"; then
+  if ! "${compose[@]}" exec -T db pg_dump -U adforge --exclude-table-data=activity_screenpart adforge | gzip > "$file"; then
     rm -f "$file"
     echo "Couldn't save the database; nothing was restarted." >&2
     exit 1
