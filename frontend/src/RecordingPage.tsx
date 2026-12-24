@@ -80,6 +80,7 @@ export function RecordingPage({ link }: { link: RecordingLink }) {
 function Player({ events, stretches, start }: Loaded) {
   const stage = useRef<HTMLDivElement>(null);
   const player = useRef<Replayer | null>(null);
+  const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [now, setNow] = useState(start);
   const [speed, setSpeed] = useState(1);
@@ -105,6 +106,7 @@ function Player({ events, stretches, start }: Loaded) {
       made.on("finish", () => setPlaying(false));
       made.pause(start);
       player.current = made;
+      setReady(true);
       room.observe(root);
       fit();
     });
@@ -140,6 +142,7 @@ function Player({ events, stretches, start }: Loaded) {
         <button
           type="button"
           className="recording-play tap-area"
+          disabled={!ready}
           onClick={() => go(!playing && now >= total ? 0 : now, !playing)}
         >
           {playing ? "Pause" : "Play"}
@@ -147,6 +150,7 @@ function Player({ events, stretches, start }: Loaded) {
         <input
           type="range"
           aria-label="Place in the recording"
+          disabled={!ready}
           min={0}
           max={total}
           value={now}
@@ -157,6 +161,7 @@ function Player({ events, stretches, start }: Loaded) {
         </span>
         <select
           aria-label="Speed"
+          disabled={!ready}
           value={speed}
           onChange={(event) => {
             const to = Number(event.target.value);
@@ -183,6 +188,7 @@ function Player({ events, stretches, start }: Loaded) {
                 type="button"
                 className="tap-area"
                 aria-current={one === stretch || undefined}
+                disabled={!ready}
                 onClick={() => go(one.at, playing)}
               >
                 {dateTime(new Date(one.began).toISOString())}

@@ -478,7 +478,7 @@ function callFailed(method: string, url: string, response: Response | null) {
 }
 
 /** The CSRF token Django put in the `csrftoken` cookie, or null before it has. */
-function csrfToken(): string | null {
+export function csrfToken(): string | null {
   for (const part of document.cookie.split(";")) {
     const [name, ...value] = part.trim().split("=");
     if (name === "csrftoken") return decodeURIComponent(value.join("="));

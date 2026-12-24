@@ -9,7 +9,7 @@
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
-import { onCallFailed } from "./api";
+import { csrfToken, onCallFailed } from "./api";
 import { pageId } from "./lastTouch";
 
 type Row = Record<string, unknown> & { kind: string };
@@ -120,14 +120,6 @@ export function viewerId(): string {
 
 function visible(): boolean {
   return document.visibilityState !== "hidden";
-}
-
-export function csrfToken(): string | null {
-  for (const part of document.cookie.split(";")) {
-    const [name, ...value] = part.trim().split("=");
-    if (name === "csrftoken") return decodeURIComponent(value.join("="));
-  }
-  return null;
 }
 
 /** Puts a row in the queue, sent within 5 s. A play's later report takes the place of its

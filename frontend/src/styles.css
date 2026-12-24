@@ -11006,6 +11006,15 @@ button.shop-words-chip {
   background: var(--main-button-hover);
 }
 
+.recording-controls select {
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-8);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+}
+
 .recording-time {
   font-variant-numeric: tabular-nums;
 }
@@ -11038,4 +11047,14 @@ button.shop-words-chip {
 
 .recording-stretches button[aria-current] {
   background: var(--surface-2);
+}
+
+@media (pointer: coarse) {
+  .recording-stretches {
+    --tap-room-y: 2px;
+  }
+
+  .recording-controls select {
+    min-height: 44px;
+  }
 }

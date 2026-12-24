@@ -137,7 +137,8 @@ at a time (`frontend/src/screenKeeper.ts`, `backend/activity/screens.py`), so it
 videos the shop played and works with an ad blocker on. Quiet waits play in full; time with
 the tab hidden is cut. Staff and a shared video's page are never recorded, and every text box
 is masked in the browser. Recordings are kept in the database for 30 days, at most 300 MB a
-day from one account. `SCREEN_RECORDINGS=0` turns it off.
+day from one account, and database backups leave them out, so none outlives that.
+`SCREEN_RECORDINGS=0` turns it off.
 
 The Terms text on the Offer page (`/offer`, staff) is the live one: section 10.2 there must
 say what `backend/accounts/starting_terms.md` says.

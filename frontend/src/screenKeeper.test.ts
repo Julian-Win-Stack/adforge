@@ -10,7 +10,11 @@ let emit: ((event: unknown) => void) | null = null;
 const record = vi.hoisted(() => vi.fn());
 vi.mock("@rrweb/record", () => ({ record }));
 
-type Sent = { number: number; page: string; events: { type: number; data: unknown }[] };
+type Sent = {
+  number: number;
+  page: string;
+  events: { type: number; data: unknown; timestamp: number }[];
+};
 let sent: Sent[] = [];
 let answers: (() => Response)[] = [];
 let hidden = false;
@@ -112,13 +116,57 @@ test("leaving the tab sends the rest and says so; coming back carries on from a 
   expect(sent.map((one) => one.number)).toEqual([0, 1, 2]);
 });
 
-test("a computer that slept was away", async () => {
+test("a computer that slept was away from the last thing on the page, whatever wakes it", async () => {
   await keep();
-  vi.setSystemTime(Date.now() + 60 * 60_000);
+  await wait(5_000);
+  await wait(2_000);
+  happens("click");
+  const slept = Date.now();
+  vi.setSystemTime(slept + 60 * 60_000);
+  // The page changes before the clock's next tick.
+  happens("woken");
+  await wait(5_000);
+  await vi.waitFor(() => expect(said().length).toBe(4));
+
+  expect(said()).toEqual(["picture", "click", AWAY, "picture"]);
+  expect(sent.flatMap((one) => one.events)[2].timestamp).toBe(slept);
+});
+
+test("a big change goes at once, not at the next tick", async () => {
+  await keep();
+  happens("x".repeat(50_000));
+  await vi.waitFor(() => expect(sent.length).toBe(2));
+});
+
+test("the last call that failed on leaving goes again, under its own number", async () => {
+  await keep();
+  answers = [() => new Response(null, { status: 502 })];
+  happens("click");
+  hide(true);
   await wait(5_000);
   await vi.waitFor(() => expect(sent.length).toBe(2));
 
-  expect(said()).toEqual(["picture", AWAY, "picture"]);
+  expect(said()).toEqual(["picture", "click", AWAY]);
+  expect(sent.map((one) => one.number)).toEqual([0, 1]);
+});
+
+test("a last part too big for a closing page's call is sent as any other", async () => {
+  await keep();
+  answers = [() => new Response(null, { status: 502 })];
+  happens("x".repeat(70_000));
+  hide(true);
+  await wait(5_000);
+  await vi.waitFor(() => expect(said().length).toBe(3));
+});
+
+test("with no server for long, it starts again from a new picture", async () => {
+  await keep();
+  answers = Array.from({ length: 3 }, () => () => new Response(null, { status: 502 }));
+  happens("x".repeat(20_000_001));
+  await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(2));
+  await wait(10_000);
+  await vi.waitFor(() => expect(sent.length).toBe(2));
+  expect(said()).toEqual(["picture", "picture"]);
 });
 
 test("a part the server could not take goes again, before anything newer", async () => {
@@ -127,8 +175,6 @@ test("a part the server could not take goes again, before anything newer", async
   happens("one");
   await wait(5_000);
   happens("two");
-  await wait(5_000);
-  await vi.waitFor(() => expect(sent.length).toBe(2));
   await wait(5_000);
   await vi.waitFor(() => expect(sent.length).toBe(3));
 
