@@ -23,6 +23,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (read
 | `web.Dockerfile`, `publish-page.sh` | The built page and the website, and the script that puts them where Caddy serves them (the `page` service, which runs once in each deploy) |
 | `Caddyfile` | Caddy's rules. `web`, the door, is Caddy's own image and keeps running through a deploy |
 | `deploy.sh` | Builds new code, waits until no ad is being made and nobody has used the app for 5 minutes, saves the database, restarts everything but the door |
+| `quiet-deploys.txt`, `quiet-lines.sh` | Changes that can't run beside the previous version, one line each, and the command that prints the lines two commits don't share |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
 
