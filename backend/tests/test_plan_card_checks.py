@@ -183,14 +183,13 @@ def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(ad: Jo
     assert _saved(ad)["questions"][0]["choices"][1]["different_from_video"] == difference
 
 
-def test_the_card_shows_a_different_idea_count_and_advises_building_on_a_want(ad: Job) -> None:
+def test_the_card_shows_a_different_idea_count_and_carries_the_ideas_guidance(ad: Job) -> None:
     _assert_shown_without_changes(_shown(ad, {**CARD, "ideas": IDEAS[:2]}))
 
     assert len(_owner_view(ad)["questions"][0]["choices"]) == 2
     for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
         description = tool.model_json_schema()["properties"]["ideas"]["description"]
         assert description == plan_card.IDEAS_GUIDANCE
-        assert "want box" in description and "different reason" not in description
 
 
 @pytest.mark.parametrize(
