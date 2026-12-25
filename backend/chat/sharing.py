@@ -128,12 +128,12 @@ def shared(request: Request, token: str) -> Response:
 @require_safe
 def shared_file(request: HttpRequest, token: str) -> HttpResponse | FileResponse:
     """The shared video itself, with no sign-in: the exact file the app keeps, or its preview
-    copy, waited for while it is made (activity/shared_download.py:plays_preview)."""
+    copy (activity/shared_download.py:plays_preview), 503 until that is made."""
     link = working_link(token)
     key = link.attachment.file
     if shared_download.plays_preview(link, get_user(request)):
-        key = preview_copy.key_for(key)
-        if not preview_copy.wait_for(key):
+        key = preview_copy.settle_key(key)
+        if not preview_copy.ready(key):
             return HttpResponse(status=503)
     if settings.SHARED_FILES_SENT_BY_CADDY:
         named = HttpResponse()

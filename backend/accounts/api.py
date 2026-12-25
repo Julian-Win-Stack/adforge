@@ -157,12 +157,13 @@ class Me(APIView):
 class Check(APIView):
     """For Caddy's forward_auth in front of /media/: 204 for anyone signed in, else 401.
     While the preview mark is on, 403 for a finished ad's clean file to an account that may not
-    download it (spec #2083). A preview copy still being made is waited for."""
+    download it (spec #2083). 503 while a preview copy is still being made; the player then
+    asks again."""
 
     def get(self, request: Request) -> Response:
         key = _media_key(request.headers.get("X-Forwarded-Uri", ""))
         if preview_copy.is_preview(key):
-            if not preview_copy.wait_for(key):
+            if not preview_copy.ready(key):
                 return Response(status=status.HTTP_503_SERVICE_UNAVAILABLE)
         elif (
             key.endswith(".mp4")

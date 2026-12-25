@@ -6,15 +6,15 @@ The copy belongs to the video file, not to one version of the ad: a version show
 chat's copy name the same clean file, so they share its preview copy. Its own name says nothing
 about the clean file's.
 
-A copy's address is settled before the copy is made (`key_for`), so a page can be given it at
-once: whoever then asks for the file waits for it (`wait_for`), and never gets the clean one."""
+A copy's address is settled before the copy is made (`settle_key`), so a page can be given it at
+once: whoever asks for the file before then is told to ask again (`ready`), and never gets the clean
+one."""
 
 import functools
 import logging
 import math
 import subprocess
 import tempfile
-import time
 import uuid
 from functools import partial
 from pathlib import Path
@@ -66,17 +66,15 @@ class NotMade(Exception):
 # copies in a folder of this name inside its own.
 _FOLDER = "previews/"
 
-# How long a viewer waits for a copy being made: one takes about 12 seconds once a worker is free.
-_WAIT_SECONDS = 120.0
-_LOOK_EVERY_SECONDS = 0.5
-# While a copy is being asked for, or has just failed, viewers don't ask again this soon.
+# A missing copy is asked for once in this long, and after a failure not again this soon.
 _ASKED_FOR_SECONDS = 60
 _FAILED_FOR_SECONDS = 600
 
 
-def key_for(file: str) -> str:
+def settle_key(file: str) -> str:
     """The key the preview copy of the finished ad video `file` has, or will have once made:
-    the same for every version whose video is this file."""
+    the same for every version whose video is this file. Settled, and saved on them, the first
+    time it is asked for."""
     versions = ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, file=file)
     named = versions.exclude(preview_file="").order_by("pk").values_list("preview_file", flat=True)
     key = named.first() or f"{_FOLDER}{uuid.uuid4()}.mp4"
@@ -95,32 +93,25 @@ def is_preview(key: str) -> bool:
     return f"/{_FOLDER}" in f"/{key}"
 
 
-def wait_for(key: str) -> bool:
-    """Whether the preview copy at `key` is there to send, once it is: a missing one is asked
-    for and waited for. False when it can't be made, or not soon enough."""
+def ready(key: str) -> bool:
+    """Whether the preview copy at `key` is there to send. A missing one is asked for, and the
+    answer is False at once: the player asks again (frontend/src/previewCopy.ts), so nobody
+    holds a web thread while it is made."""
     if file_store.exists(key):
         return True
     ad = ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, preview_file=key).first()
-    if ad is None:
-        return False
-    failed = _failed(key)
-    if cache.get(failed) is None and cache.add(f"preview-asked:{key}", True, _ASKED_FOR_SECONDS):
+    if ad is not None and cache.add(_asked(key), True, _ASKED_FOR_SECONDS):
         _queue(ad.pk)
-    until = time.monotonic() + _WAIT_SECONDS
-    while not file_store.exists(key):
-        if cache.get(failed) is not None or time.monotonic() > until:
-            return False
-        time.sleep(_LOOK_EVERY_SECONDS)
-    return True
+    return file_store.exists(key)
 
 
-def _failed(key: str) -> str:
-    return f"preview-failed:{key}"
+def _asked(key: str) -> str:
+    return f"preview-asked:{key}"
 
 
 def kept(ad: ProducedItem) -> str | None:
     """The file-store key of the finished ad's preview copy, or None while it has none."""
-    key = key_for(ad.file)
+    key = settle_key(ad.file)
     return key if file_store.exists(key) else None
 
 
@@ -128,7 +119,7 @@ def made(ad: ProducedItem) -> str:
     """The key of the finished ad's preview copy, made now when it is missing. Callers asking
     for the same video at once wait for the one that makes it. Raises NotMade."""
     with one_at_a_time(PREVIEW_COPY_LOCK, ad.file):
-        key = key_for(ad.file)
+        key = settle_key(ad.file)
         if file_store.exists(key):
             return key
         try:
@@ -163,7 +154,7 @@ def make_preview_copy(ad_id: int) -> None:
     try:
         made(ad)
     except NotMade as failed:
-        cache.set(_failed(key_for(ad.file)), True, _FAILED_FOR_SECONDS)
+        cache.set(_asked(settle_key(ad.file)), True, _FAILED_FOR_SECONDS)
         _tell(ad, str(failed))
 
 

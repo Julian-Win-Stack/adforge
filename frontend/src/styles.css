@@ -9242,20 +9242,29 @@ ol.shops-tiles li + li::before {
 }
 
 .shop-writing-switch {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
   margin: 16px 0;
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-12);
 }
 
-.shop-writing-switch-name {
+.switch-row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.switch-row-name {
   margin: 0 0 3px;
   font-size: var(--font-size-15);
   font-weight: 600;
+}
+
+.switch-row-about {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .switch {
@@ -10176,19 +10185,6 @@ button.shop-words-chip {
   color: var(--text);
   font-size: var(--font-size-14);
   font-weight: 600;
-}
-
-.offer-form-switch {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.offer-form-switch-name {
-  margin: 0 0 3px;
-  color: var(--text-2);
-  font-size: var(--font-size-14);
 }
 
 .offer-form-numbers {

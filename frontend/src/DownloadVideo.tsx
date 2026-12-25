@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import { DownloadLock } from "./downloadLock";
+import { isPreviewCopy } from "./previewCopy";
 import { isTouchScreen } from "./touchScreen";
 
 /** The name a download link gives a video: the last part of its address. */
@@ -36,16 +37,19 @@ type DownloadVideoProps = {
  * when its video changes, so the old file goes with the old control.
  *
  * For an account that may not download (`DownloadLock`), it looks the same but holds no address
- * and fetches nothing: a press opens the offer. */
+ * and fetches nothing: a press opens the offer. Once it may, a preview copy's address is still not
+ * handed over: the clean one is on its way (`Chat.tsx`). */
 export function DownloadVideo(props: DownloadVideoProps) {
   const openOffer = useContext(DownloadLock);
-  if (openOffer === null) return <OpenDownload {...props} />;
+  const waiting = openOffer === null && isPreviewCopy(props.url);
+  if (openOffer === null && !waiting) return <OpenDownload {...props} />;
   return (
     <button
       type="button"
       className={props.className}
       aria-label={props.label}
-      onClick={() => openOffer()}
+      aria-disabled={waiting ? "true" : undefined}
+      onClick={() => openOffer?.()}
     >
       Download
     </button>

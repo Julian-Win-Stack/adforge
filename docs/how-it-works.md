@@ -323,7 +323,8 @@ The founding offer shows in three places: the stop box, the usage meter's **See 
 - A locked account is given the preview copy's address wherever the chat gives a finished ad's (`backend/chat/api.py:AttachmentSerializer.get_url`). Staff and shops with a card get the clean ad.
 - `/api/auth/check/`, which Caddy asks before it sends any `/media/` file, refuses a finished ad's clean file to a locked account. Scene clips, pictures and uploads carry no mark and are served to anyone signed in.
 - A shared link plays the preview copy unless the shop behind it has a card (`backend/activity/shared_download.py:plays_preview`).
-- A copy that is missing is made when a player asks for it. The player shows its usual loading look until the file is there (about 12 seconds of work; 503 after 2 minutes, or when the copy can't be made). The clean file is never sent instead.
+- A copy that is missing is made when a player asks for it. Until the file is there (about 12 seconds of work) the server answers 503 at once, and the player asks again by itself and keeps its usual loading look (`frontend/src/previewCopy.ts`); a press gets its play button back after 3 minutes. The clean file is never sent instead.
+- When an open chat's account turns from locked to open or back, the page asks for all its messages again, so Download and the players get the other file without a reload (`frontend/src/Chat.tsx`).
 
 A page left open across a change of the switch keeps the address it has until it is loaded again. The Producer, the pictures of marked fixes and every download use the clean file.
 

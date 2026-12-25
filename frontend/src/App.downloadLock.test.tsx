@@ -41,6 +41,13 @@ const ad = (url: string) => ({
 });
 const clip = { ...ad("/media/clip.mp4"), scene: 1, finished_ad: false };
 
+/** A file as the server gives it with the preview mark on: a finished ad is its preview copy while
+ * the account may not download. */
+const shownTo = (limit: FreeAdsLimit | null) => (file: typeof clip | ReturnType<typeof ad>) =>
+  file.finished_ad && limit?.download_open === false
+    ? { ...file, url: file.url.replace("/media/", "/media/previews/") }
+    : file;
+
 /** The app open on a chat with two versions of an ad and a scene clip. The card check answers
  * `afterCheck`, as do the polls from then on. */
 async function openChat({
@@ -91,7 +98,9 @@ async function openChat({
     if (pathname === "/api/sessions/session-1/messages/") {
       const after = Number(searchParams.get("after") ?? 0);
       return Response.json(
-        messages.filter((one) => one.seq > after),
+        messages
+          .filter((one) => one.seq > after)
+          .map((one) => ({ ...one, attachments: one.attachments.map(shownTo(now)) })),
         now ? { headers: { "X-Ad-Limit": JSON.stringify(now) } } : {},
       );
     }
@@ -197,7 +206,12 @@ test("back from Stripe with the card saved, Download works without a reload", as
   window.history.replaceState(null, "", "/chats/session-1?card=saved");
   await openChat({ afterCheck: OPEN });
 
-  expect(await panel().findByRole("link", { name: "Download" })).toBeTruthy();
+  // The clean video's, though the chat first came with the preview copy's address.
+  const download = await panel().findByRole("link", { name: "Download" });
+  expect(download.getAttribute("href")).toBe("/media/ad-2.mp4");
+  expect(panel().getByLabelText("Your ad's video").getAttribute("data-video")).toBe(
+    "/media/ad-2.mp4",
+  );
   expect(panel().queryByRole("button", { name: "Download" })).toBeNull();
 });
 

@@ -224,30 +224,35 @@ def test_a_copy_that_cant_be_saved_whole_leaves_no_file(monkeypatch: pytest.Monk
     assert preview_files() == []
 
 
-def test_whoever_asks_for_a_missing_copy_waits_until_it_is_made() -> None:
+def test_whoever_asks_for_a_missing_copy_is_told_to_ask_again_and_it_is_made_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ad = saved_ad()
-    key = preview_copy.key_for(ad.file)
+    key = preview_copy.settle_key(ad.file)
     assert preview_copy.is_preview(key)
-    assert not file_store.exists(key)
+    queued: list[int] = []
+    monkeypatch.setattr(preview_copy, "_queue", queued.append)
 
-    assert preview_copy.wait_for(key)
+    # The worker hasn't got to it yet, however many viewers ask.
+    assert not preview_copy.ready(key)
+    assert not preview_copy.ready(key)
+    assert queued == [ad.pk]
 
-    assert file_store.exists(key)
+    preview_copy.make_preview_copy(ad.pk)
+
+    assert preview_copy.ready(key)
     assert preview_copy.made(ad) == key
 
 
-def test_a_copy_that_cant_be_made_is_not_waited_for_again_and_again(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    key = preview_copy.key_for(saved_ad(b"not a video").file)
-    monkeypatch.setattr(time, "sleep", lambda _: pytest.fail("waited"))
+def test_a_copy_that_cant_be_made_is_not_tried_for_every_viewer() -> None:
+    key = preview_copy.settle_key(saved_ad(b"not a video").file)
 
-    assert not preview_copy.wait_for(key)
-    assert not preview_copy.wait_for(key)
+    assert not preview_copy.ready(key)
+    assert not preview_copy.ready(key)
 
     # Told to the developer once, however many viewers ask.
     assert len(warnings_for_ad(Job.objects.get())) == 1
-    assert not preview_copy.wait_for("previews/nobody.mp4")
+    assert not preview_copy.ready("previews/nobody.mp4")
 
 
 def test_a_queue_that_is_down_leaves_a_notice(

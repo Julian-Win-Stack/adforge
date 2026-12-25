@@ -218,7 +218,7 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         finished = self._finished_ad(attachment)
         if finished is None or not self._sees_preview():
             return file_store.url(attachment.file)
-        return file_store.url(finished.preview_file or preview_copy.key_for(attachment.file))
+        return file_store.url(finished.preview_file or preview_copy.settle_key(attachment.file))
 
     def _viewer(self) -> AbstractBaseUser | AnonymousUser | None:
         """Who the answer goes to."""
@@ -1216,6 +1216,9 @@ def session_messages(request: Request, session_id: str) -> Response:
         )
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
+    # Before the messages: a card saved between the two must not say "open" beside the preview
+    # copies' addresses, or the page would never ask for the clean ones (`Chat.tsx`).
+    limit = ad_limit.state(found)
     shown = MessageSerializer(newer, many=True, context={"request": request}).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
     # Read the mark afterwards so the reply can't come with a mark from before it.
@@ -1237,7 +1240,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
     poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
-    if (limit := ad_limit.state(found)) is not None:
+    if limit is not None:
         poll_headers[AD_LIMIT_HEADER] = json.dumps(limit.as_json())
     if (wait := ads_wait.ads_wait(found) or owner_wait.for_poll(found)) is not None:
         poll_headers[OWNER_WAIT_HEADER] = json.dumps(wait)
