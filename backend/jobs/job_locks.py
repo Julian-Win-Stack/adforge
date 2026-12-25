@@ -58,6 +58,8 @@ SHOT_SIDE_CHECK_LOCK = 31
 OWNER_PART_REPAIR_LOCK = 34
 # One source-photo question for exactly these images and words, shared by a product's ads.
 SHOT_PHOTO_QUESTION_LOCK = 1936
+# A finished ad video's preview copy (jobs.preview_copy): made once per clean file.
+PREVIEW_COPY_LOCK = 2086
 
 
 @contextmanager

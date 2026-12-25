@@ -99,6 +99,16 @@ docker compose -f deploy/compose.yml exec -T backend python manage.py label_vide
 
 It prints each file it relabelled and a count; a video a phone already plays is left as it is, so running it again changes nothing.
 
+## Preview copies of finished ads
+
+Every finished ad keeps a copy with "AdForge preview" across its picture (`jobs/preview_copy.py`), made in the background when the ad is joined. Make the missing ones, newest ad first:
+
+```bash
+docker compose -f deploy/compose.yml exec -T backend python manage.py make_preview_copies
+```
+
+It takes about 10 to 15 seconds an ad, prints each file and a count, and can be stopped and run again: a copy already made is kept.
+
 ## Moving chats between deployments
 
 Two commands move chats (sessions) with every row and file they hold from one deployment to another, as from the prototype box to the live app. Only on the owner's word. The rows keep their session ids; a chat already on the receiving side is skipped, so a retry adds nothing.

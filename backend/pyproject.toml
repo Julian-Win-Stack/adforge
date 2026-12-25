@@ -100,6 +100,7 @@ markers = [
     "real_ffmpeg: run ffmpeg every time, never replaying an earlier run",
     "real_words_page: draw a words page with Chromium and run ffmpeg without replay",
     "without_end_card_rules: historical marker for fixtures written before planner removal",
+    "real_preview_mark: draw \"AdForge preview\" over a finished ad, never the plain stand-in copy",
     "real_sharpening: run the real sharpening model; skipped where its weights file is missing",
     "real_cut_out: run the real cut-out model; skipped where its weights file is missing",
     "slow: commits to the database or draws a words page; the fast run is -m \"not slow\"",

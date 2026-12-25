@@ -2051,6 +2051,15 @@ class ProducedItem(models.Model):
         help_text="For a starting picture or clip brought back by going back, the scene "
         "version gone back to. Blank otherwise.",
     )
+    preview_file = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        db_default="",
+        help_text='For a finished ad, the file-store key of its copy with "AdForge preview" '
+        "across the picture (jobs/preview_copy.py). Blank until it is made, and for any other "
+        "item.",
+    )
     made_on = models.JSONField(
         null=True,
         blank=True,

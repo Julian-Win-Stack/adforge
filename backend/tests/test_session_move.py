@@ -140,6 +140,8 @@ def test_a_moved_chat_opens_as_it_was_with_every_file(
     links = file_links(before)
     assert any(link.endswith(".mp4") for link in links)
     files_before = bytes_behind(links)
+    # The ad the Producer joined got its preview copy, though nothing shows it to anyone.
+    marked = file_store.read(ProducedItem.objects.get(pk=made_card_ad.pk).preview_file)
     rows_before = {
         model._meta.label: len(pks) for model, pks in session_copy.rows_of(session).items()
     }
@@ -163,6 +165,8 @@ def test_a_moved_chat_opens_as_it_was_with_every_file(
     assert {
         as_before_the_move(link): data for link, data in bytes_behind(file_links(after)).items()
     } == files_before
+    moved_ad = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert file_store.read(moved_ad.preview_file) == marked
     assert Product.objects.get(session=moved).page_branding_queued_at is None
     assert {
         model._meta.label: len(pks) for model, pks in session_copy.rows_of(moved).items()

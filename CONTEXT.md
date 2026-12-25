@@ -73,6 +73,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Clip**: a scene's filmed video. The **cut window** is the part of it that plays in the ad.
 - **Caption** and **Overlay**: spoken words along the bottom; planned text along the top, in older edits. Newer ads put on-screen text on the **words page**, the Producer's HTML.
 - **Finished ad**: clips and only-text scenes joined with captions, words page, music and end card. Each changed edit is a new version.
+- **Preview copy**: a finished ad's second video file, the same but for "AdForge preview" in see-through words across the whole picture. It belongs to the ad's video file, so versions and chat copies that share the file share it.
 - **End card**: the last seconds, drawn by the app from saved facts. A part changes only on the owner's words. Not the spoken call to action.
 
 ### Pictures and the product

@@ -91,6 +91,7 @@ from . import (
     photo_urls,
     photos,
     picker_grids,
+    preview_copy,
     product_card,
     product_look,
     product_options,
@@ -5289,6 +5290,7 @@ def assemble_ad(
         audio_mastering_attempted=True,
         made_on=made_on_now(),
     )
+    preview_copy.make_later(made)
     if page is None and job.scenes.exclude(on_screen="").exists():
         post_notice(
             job,
