@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { SharedAnswerPick, SharedQuestion } from "./api";
+import type { SharedAnswerPick, SharedDownload, SharedQuestion } from "./api";
 import { forgetForTests } from "./pageSeen";
 import { WatchPage } from "./WatchPage";
 
@@ -36,14 +36,14 @@ afterEach(() => {
 });
 
 /** The page opened, its video loaded whole, with the server keeping the answers. */
-async function open(question?: SharedQuestion) {
+async function open(question?: SharedQuestion, download: SharedDownload = { state: "open" }) {
   let kept = question;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/shared/code/?"))
       return Response.json({
         video: "/shared/code/video.mp4",
         question: kept,
-        download: { state: "open" },
+        download,
       });
     if (url === "/api/shared/code/answer/") {
       if (refuse) return new Response(null, { status: 500 });
@@ -601,4 +601,10 @@ test.each([
     line ?? undefined,
   );
   expect(screen.queryByRole("link", { name: /free/ })).toBeNull();
+});
+
+test("a happy viewer who can't download is thanked, not told to post it", async () => {
+  await open({ ...UNANSWERED, answer: "yes", seen_before: true }, { state: "none" });
+  expect(screen.getByRole("heading", { name: "Thank you for your feedback!" })).toBeTruthy();
+  expect(screen.queryByText("It's yours. Post it anywhere.")).toBeNull();
 });

@@ -10,18 +10,20 @@ import { lockedDownloadPressed, sharedVideoTaken, viewerId } from "./pageSeen";
 export function SharedDownload({
   code,
   video,
-  download: given,
+  download,
+  onChanged,
 }: {
   code: string;
   video: string;
   download: DownloadState;
+  /** The server gave another answer since the page opened. */
+  onChanged: (download: DownloadState) => void;
 }) {
-  const [download, setDownload] = useState(given);
   // Back from a card page left unfinished, the box is there again.
-  const [asking, setAsking] = useState(given.card !== undefined);
+  const [asking, setAsking] = useState(download.card !== undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(
-    given.card === "unknown" ? "Couldn't check your card. Reload the page in a minute." : null,
+    download.card === "unknown" ? "Couldn't check your card. Reload the page in a minute." : null,
   );
 
   // The pressed Download goes, so the keyboard's place moves to the box.
@@ -52,7 +54,7 @@ export function SharedDownload({
       }
       // No card is asked for any more: one was added meanwhile, or the link was stopped.
       const now = await openSharedLink(code, viewerId());
-      if (now) setDownload(now.download);
+      if (now) onChanged(now.download);
       else setError("This link doesn't work anymore. Ask whoever sent it for a new one.");
     } catch {
       setError("Couldn't open the card page. Try again in a minute.");

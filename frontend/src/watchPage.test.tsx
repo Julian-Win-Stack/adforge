@@ -213,3 +213,17 @@ test("when the card can't be checked the page says to reload, and a reload check
   expect((await screen.findByRole("alert")).textContent).toContain("Reload the page");
   expect(window.location.search).toBe("?card=tok");
 });
+
+test("when no card is asked for any more, Add your card opens Download", async () => {
+  open("code-1", 200, ASK);
+  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  vi.stubGlobal("fetch", async (url: string) =>
+    url.endsWith("/card/")
+      ? new Response(null, { status: 404 })
+      : Response.json({ video: "/shared/code-1/video.mp4", download: { state: "open" } }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add your card" }));
+
+  expect(await screen.findByRole("link", { name: "Download" })).toBeTruthy();
+  expect(rightClickOpens()).toBe(true);
+});

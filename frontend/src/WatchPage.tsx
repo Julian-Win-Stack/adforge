@@ -109,12 +109,18 @@ export function WatchPage({ code }: { code: string }) {
             onResting={setResting}
             onCovered={setCovered}
           />
-          <SharedDownload code={code} video={link.video} download={link.download} />
+          <SharedDownload
+            code={code}
+            video={link.video}
+            download={link.download}
+            onChanged={(download) => setLink({ ...link, download })}
+          />
           {question && (
             // Kept while the video plays again, so words not sent yet stay.
             <div ref={place} className="watch-question-place" hidden={!resting}>
               <WatchQuestion
                 question={question}
+                downloads={link.download.state === "open"}
                 again={again || (link.question?.seen_before ?? false)}
                 save={save}
               />

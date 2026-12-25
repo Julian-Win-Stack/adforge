@@ -26,10 +26,13 @@ const ANSWERS: readonly (readonly [SharedAnswerPick, string])[] = [
  * keeps the answer (with `text`, the words) and rejects when it couldn't. */
 export function WatchQuestion({
   question,
+  downloads,
   again,
   save,
 }: {
   question: SharedQuestion;
+  /** The page gives the file, so a happy viewer can be told to post it. */
+  downloads: boolean;
   /** They watched again without answering (ticket #2074): the words around it are others. */
   again: boolean;
   save: (answer: SharedAnswerPick, text?: string) => Promise<void>;
@@ -101,7 +104,11 @@ export function WatchQuestion({
     >
       {around && <QuestionLine words={around.lead} />}
       <h1 id={headingId} className="watch-question-title">
-        {happy ? "It's yours. Post it anywhere." : QUESTION}
+        {!happy
+          ? QUESTION
+          : downloads
+            ? "It's yours. Post it anywhere."
+            : "Thank you for your feedback!"}
       </h1>
       {around && <QuestionLine words={around.under} />}
       {picking &&
