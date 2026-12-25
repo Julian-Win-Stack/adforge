@@ -1,6 +1,7 @@
 """Sharing a video by link (spec #1330). The shop owner shares a video the Producer made in
-their chat; anyone holding the link, with no account, can watch and download that one file.
-The link's random code is the only thing that opens it, and it opens nothing else."""
+their chat; anyone holding the link, with no account, can watch that one file. Whether its page
+offers Download too is activity/shared_download.py's. The link's random code is the only thing
+that opens it, and it opens nothing else."""
 
 import mimetypes
 
@@ -17,7 +18,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from accounts.auth import signed_in
-from activity import recording, shared_question, staff_looks
+from activity import recording, shared_download, shared_question, staff_looks
 from activity.models import Row
 from adforge import file_store
 
@@ -85,15 +86,21 @@ def working_link(token: str) -> SharedVideo:
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def shared(request: Request, token: str) -> Response:
-    """What the watch page needs, with no sign-in: where the video is and, on a link from a
+    """What the watch page needs, with no sign-in: where the video is, `download`, whether the
+    page offers it (activity/shared_download.py), and, on a link from a
     staff account's session, `question`: what this viewer answered under it so far, if
     anything (activity/shared_question.py). Staff are asked too, afresh each time.
+    Back from the card page (`?card=<its token>`), what it saved is kept first.
     It is the page's one call, so it is also where an open of the link is recorded, with
     the viewer id the page sends as `?viewer=` (spec #1971). Staff's own looks are not
     recorded (activity/staff_looks.py)."""
     link = working_link(token)
     viewer = recording.viewer_id(request.query_params.get("viewer"))
-    page: dict[str, object] = {"video": video_address(token)}
+    account = get_user(request._request)
+    card_page = request.query_params.get("card")
+    back = shared_download.back_from_card_page(card_page) if card_page else {}
+    download = shared_download.state(link, account) | back
+    page: dict[str, object] = {"video": video_address(token), "download": download}
     staff = staff_looks.is_staff_look(request._request, viewer)
     if not staff:
         recording.record(
@@ -103,7 +110,6 @@ def shared(request: Request, token: str) -> Response:
             viewer=viewer,
         )
     if shared_question.asks(link):
-        account = get_user(request._request)
         page["question"] = (
             shared_question.staff_state(link, account)
             if staff

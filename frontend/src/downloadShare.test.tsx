@@ -123,7 +123,7 @@ async function watchPage(videos: ReturnType<typeof videoServer>, seen: string[] 
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === "/api/shared/code-1/seen/") seen.push(init!.body as string);
     if (url.split("?")[0] === "/api/shared/code-1/")
-      return Response.json({ video: "/shared/code-1/v.mp4" });
+      return Response.json({ video: "/shared/code-1/v.mp4", download: { state: "open" } });
     if (url.startsWith("/shared/")) return videos.serve(url);
     return new Response(null, { status: 401 });
   });

@@ -141,7 +141,9 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
 }
 
 async function sharedVideo() {
-  vi.stubGlobal("fetch", async () => Response.json({ video: "/shared/c/video.mp4" }));
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ video: "/shared/c/video.mp4", download: { state: "open" } }),
+  );
   // Fake timers from the start: the video is watched from the moment it shows.
   vi.useFakeTimers();
   render(<WatchPage code="c" />);

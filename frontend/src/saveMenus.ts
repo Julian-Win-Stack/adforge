@@ -1,15 +1,18 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, VideoHTMLAttributes } from "react";
 
-/** The props that keep a video's file out of the browser's own save menus while its download
- * is locked: no Download in the player's menu and no right-click menu (spec #2083). Added to
- * any `controlsList` the player already has. */
+function swallow(event: MouseEvent) {
+  event.preventDefault();
+}
+
+/** What a `<video>` whose download is locked is given (spec #2083): the browser's own Download
+ * and its right-click menu are off. `controlsList` is what the player sets already. */
 export function saveMenusOff(
   locked: boolean,
   controlsList?: string,
-): { controlsList?: string; onContextMenu?: (event: MouseEvent) => void } {
+): Pick<VideoHTMLAttributes<HTMLVideoElement>, "controlsList" | "onContextMenu"> {
   if (!locked) return { controlsList };
   return {
-    controlsList: controlsList ? `${controlsList} nodownload` : "nodownload",
-    onContextMenu: (event) => event.preventDefault(),
+    controlsList: [controlsList, "nodownload"].filter(Boolean).join(" "),
+    onContextMenu: swallow,
   };
 }

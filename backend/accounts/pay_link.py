@@ -8,7 +8,7 @@ the done page keeps what the page saved and, while no account has the email, mak
 one password.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -43,6 +43,7 @@ def box_for(email: str, signed_in: User | None = None) -> tuple[Payer, dict[str,
     waiting card, none while one waits). `signed_in` is the email's account when this
     browser is signed in to it: it pays as in the app, also with an email only typed on a
     shop's own link (ADR 0055)."""
+    email = email.strip().lower()
     account = signed_in or founding_offer.account_with(email)
     if account is not None:
         return Payer.of(account), founding_offer.offer_for(account)
@@ -67,12 +68,29 @@ class Opened:
 def open_for(email: str, site: str, signed_in: User | None = None) -> Opened | None:
     """Opens the Stripe page `email` is offered, or None when it is offered nothing (a card
     on file or paid, staff, or a card waiting)."""
+    token, base = new_token(), site.rstrip("/")
+    back = Return(f"{base}/pay?done={token}", founding_offer.pay_link(email, site=base), token)
+    return _open(email, back, token, signed_in)
+
+
+def open_from(
+    email: str, page: str, account: User | None = None, *, shown_as: str = ""
+) -> Opened | None:
+    """open_for, coming back to `page` with the token as `?card=`, finished or left. `account`
+    pays when it is given; `shown_as` is then the email its Stripe page shows instead of the
+    account's own, for a browser not signed in to it."""
+    token = new_token()
+    back = f"{page}?card={token}"
+    return _open(email, Return(back, back, token), token, account, shown_as)
+
+
+def _open(
+    email: str, back: Return, token: str, signed_in: User | None, shown_as: str = ""
+) -> Opened | None:
     payer, box = box_for(email, signed_in)
     if box is None:
         return None
-    token = new_token()
-    base = site.rstrip("/")
-    back = Return(f"{base}/pay?done={token}", founding_offer.pay_link(email, site=base), token)
+    payer = replace(payer, shown_as=shown_as)
     if box["kind"] == "card":  # The kinds: "card", "pay" or "retry".
         return Opened(founding_offer._open_card(payer, None, back), token)
     return Opened(founding_offer._open_pay(payer, box["kind"], None, back), token)
@@ -111,6 +129,14 @@ def _kept_card(page: CardPage) -> Card | None:
         # Not finished, failed, or removed by staff since: nothing kept to show or to give.
         return None
     return card
+
+
+def keep(token: str) -> str | None:
+    """Keeps what the page opened with this token saved or paid, and answers the line that
+    says so, or None while it isn't finished or the token names none."""
+    page = _page(token)
+    card = _kept_card(page) if page else None
+    return _line(card) if card else None
 
 
 def done(token: str, browser: str | None) -> Done | None:
