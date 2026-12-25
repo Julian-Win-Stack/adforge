@@ -14,9 +14,9 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 
 Julian, Dec 5 2026: no absolute rule and no refusal in code unless it is necessary. 
 
-## The offer is unlimited
+## The offer: 30 ads before launch, unlimited after
 
-Julian, Dec 25 2026: shops are offered **unlimited** video ads, so write "unlimited" in anything a shop reads. The 30 ads a month in the code (`ads_a_month`) is an internal safety stop, not the offer: keep it, and he raises it by hand for a shop that reaches it. The two are meant to differ.
+Julian, Dec 25 2026: a shop that saves its card before launch gets **30 ads a month** until launch. From launch the offer is **unlimited**, so write "unlimited" for that month in anything a shop reads. The code keeps counting 30 (`ads_a_month`) after launch too, as an internal safety stop: keep it, and he raises it by hand for a shop that reaches it.
 
 ## Coding standards
 
