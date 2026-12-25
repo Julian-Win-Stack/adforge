@@ -107,10 +107,10 @@ def test_a_music_only_ad_keeps_one_stretch_of_music_and_fades_under_its_card(
     assert loudness(rendered, "music", between=(card - 0.5, card)) == pytest.approx(playing, abs=1)
     opening_card = loudness(rendered, "music", between=(card + 0.25, card + 0.5))
     middle_card = loudness(rendered, "music", between=(card + 1.0, card + 1.25))
-    closing_card = loudness(rendered, "music", between=(end - 0.1, end))
-    assert playing - 3 < opening_card < playing - 0.25
+    closing_card = loudness(rendered, "music", between=(end - 0.35, end))
+    assert playing - 6 < opening_card < playing - 0.25
     assert opening_card > middle_card > closing_card
-    assert closing_card < playing - 18
+    assert closing_card < playing - 40
 
     assert ad.music_ending is None
     assert not recorded(api, producer.session_id, kind="music_ending_not_found")
