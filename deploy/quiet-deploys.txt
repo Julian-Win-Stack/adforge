@@ -13,3 +13,4 @@
 # A note like this one starts with "# "; a line may start with an issue number, like "#12 ...".
 #2072 Let a shared video's viewer answer in their own words: the previous version's Activity page and answer emails fail on the new kind of answer.
 #2066 Let a new worker start beside a live one without touching its work: a worker from the previous version doesn't say it is alive, so a new one starting beside it would take its work for dead and pay for it twice.
+#2069 Switch the worker side by side when the machine says so: a worker from the previous version, told to stop taking tasks by a deploy that then fails, can't be told to take them again for good.

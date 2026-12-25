@@ -98,7 +98,7 @@ test("Go to chat opens the chat the note is in and closes the page", async () =>
   render(<App />);
   const page = within(await screen.findByRole("dialog", { name: "Dev note" }, SLOW));
 
-  // Found before `act`, which holds back the render that shows it.
+  // Found before act: React draws nothing inside it until it ends, so a slow answer never shows.
   const go = await page.findByRole("button", { name: "Go to chat" }, SLOW);
   await act(async () => fireEvent.click(go));
 
