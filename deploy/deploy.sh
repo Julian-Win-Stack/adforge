@@ -18,7 +18,13 @@
 #   app               ads
 #   app,worker        neither
 #   all               a backend or worker still finishing since the last deploy
-# On the quiet path a database change that fails starts the old containers again.
+# On the quiet path the backend is away only between two steps, and a request waits at the door
+# meanwhile (up to 90 s, deploy/Caddyfile):
+#   1. stop the worker, beat and mail, while the old backend still answers. Tasks it queues wait
+#   2. have the door hold every request, stop the backend, apply the database changes, start the
+#      new backend, and let the requests through once it answers
+#   3. publish the page and start the worker, beat and mail
+# A database change that fails starts the old containers again, the backend first.
 # Side by side:
 #   1. apply the database changes, while the old backend serves
 #   2. start the new backend. One that doesn't answer within 120 s is removed: the old one keeps
@@ -63,7 +69,12 @@ workers=0         # 1: the worker switches side by side too
 # the old ones), tasks (the old worker may have stopped taking them), worker (the new one takes
 # them), door; empty once it is over.
 switching=""
-stopped=""   # the old containers the quiet path stopped, while they can still be started again
+# The old containers the quiet path stopped, while they can still be started again.
+stopped_backend=""
+stopped_others=""
+door_shut=""    # 1 while the quiet path has the door send requests nowhere, so they wait there
+starting_new="" # 1 while the quiet path starts the new version, until all of it runs
+unanswered=""   # 1 when the quiet path's new backend didn't answer in time
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
 # Nobody waits meanwhile: the old worker goes on. A worker of 80 processes took 61 s to answer
 # (Dec 25 2026).
@@ -344,6 +355,21 @@ point_the_door_at() {
     'echo "$1" > /etc/caddy/backend.new && mv /etc/caddy/backend.new /etc/caddy/backend' _ "$1"
 }
 
+# Every request waits at the door from here. A backend told to stop cuts off some of those that
+# still reach it, and Caddy can't send a write again: that was a 502 (Dec 25 2026).
+shut_the_door() {
+  door_shut=1
+  # Nothing listens there, so Caddy keeps trying. A door that is off holds nobody.
+  point_the_door_at 127.0.0.1 || true
+  # A request that read the old name just before still has to get there.
+  sleep 2
+}
+# By the service's name: there is one backend, and the new copy need not get the old one's name.
+open_the_door() {
+  point_the_door_at backend || true
+  door_shut=""
+}
+
 # Has the worker in container $1 do a Celery command. True once it says it did.
 tell_worker() {
   local id=$1 said
@@ -436,7 +462,8 @@ make_sure_they_run() {
     for service in "$@"; do
       grep -qx "$service" <<< "$up" || off+=" $service"
     done
-    if [[ -z "$off" ]]; then return; fi
+    # On the way out a bare `return` gives the status the script is ending with.
+    if [[ -z "$off" ]]; then return 0; fi
     if ((try < 3)); then
       echo "Not running yet:$off; starting again"
       # shellcheck disable=SC2086 # service names, no spaces
@@ -555,35 +582,76 @@ switch_side_by_side() {
   fi
 }
 
-# On the way out of a quiet switch that stopped before the new version was there.
-start_the_old_version_again() {
-  [[ -n "$stopped" ]] || return 0
-  # Stopped to the end first: a deploy cut off while they stop would start one still on its way
-  # out, which does nothing.
-  local id
-  for id in $stopped; do
-    { docker stop "$id" && docker start "$id"; } > /dev/null &
+# On the way out of a quiet switch that stopped halfway: one version runs, whole.
+finish_the_quiet_switch() {
+  if [[ -n "$starting_new" ]]; then
+    # Not the old containers: the database has changed.
+    echo "Cut off while the new version was starting; starting all of it." >&2
+    "${compose[@]}" up -d --no-deps backend worker beat mail || true
+    [[ -z "$door_shut" ]] || open_the_door
+    make_sure_they_run backend worker beat mail
+    echo "The new version runs, but its page may be the old one. Deploy again." >&2
+    return
+  fi
+  [[ -n "$stopped_backend$stopped_others" ]] || return 0
+  local ids id
+  # The backend first: the worker may still take minutes to stop.
+  for ids in "$stopped_backend" "$stopped_others"; do
+    for id in $ids; do
+      # Stopped to the end first: a deploy cut off while they stop would start one still on its
+      # way out, which does nothing.
+      { docker stop "$id" && docker start "$id"; } > /dev/null &
+    done
+    wait
+    [[ -z "$door_shut" ]] || open_the_door
   done
-  wait
   echo "The old version was started again." >&2
 }
 
 switch_quietly() {
+  local deadline
   # Not on a machine's first start (`up` does it), nor going back to a commit from before the
   # migrate service.
   if grep -qx db <<< "$running" && "${compose[@]}" config --services | grep -x migrate > /dev/null; then
-    stopped=$("${compose[@]}" ps -q backend worker beat mail)
+    echo "Stopping the worker, beat and mail"
+    stopped_others=$("${compose[@]}" ps -q worker beat mail)
     # Each gets its own time to stop, all at once.
     # shellcheck disable=SC2086 # container ids, no spaces
-    [[ -z "$stopped" ]] || docker stop $stopped > /dev/null
+    [[ -z "$stopped_others" ]] || docker stop $stopped_others > /dev/null
+    echo "Stopping the backend; requests wait at the door from here"
+    stopped_backend=$("${compose[@]}" ps -q backend)
+    shut_the_door
+    # shellcheck disable=SC2086 # container ids, no spaces
+    [[ -z "$stopped_backend" ]] || docker stop $stopped_backend > /dev/null
+    # A changed Postgres or Redis is replaced here, not under the new backend by the last `up`.
+    "${compose[@]}" up -d --no-deps --wait db redis
+    echo "Applying the database changes"
     apply_database_changes
-    stopped=""
+    starting_new=1 stopped_backend="" stopped_others=""
     export MIGRATED=1
+    echo "Starting the new backend"
+    # By itself, because in the `up` below it waits for the page to be published. That `up` also
+    # tries again if this fails.
+    # The others load the same code, so started now they would slow it down. One that never
+    # answers doesn't keep them off. It is asked through the door, so not when that is off.
+    if "${compose[@]}" up -d --no-deps backend && grep -qx web <<< "$running"; then
+      deadline=$((SECONDS + new_backend_seconds))
+      until answers backend; do
+        if ((SECONDS >= deadline)); then
+          unanswered=1
+          break
+        fi
+        sleep 1
+      done
+    fi
+    open_the_door
+    echo "Starting the rest"
   fi
-  # Publishes the page too, and applies the database changes if that isn't done yet. The door
-  # itself keeps running unless its own definition changed.
+  # Publishes the page and starts the rest, and applies the database changes if that isn't done
+  # yet. The door itself keeps running unless its own definition changed.
   "${compose[@]}" up -d --remove-orphans
   if [[ -n "${MIGRATED:-}" ]]; then make_sure_they_run backend worker beat mail; fi
+  starting_new=""
 }
 
 clean_up() {
@@ -636,7 +704,11 @@ fi
 export GIT_COMMIT GIT_BRANCH
 echo "Building $GIT_COMMIT${GIT_BRANCH:+ from $GIT_BRANCH}"
 
-"${compose[@]}" build
+# One service for each image. Five share the backend's, and a plain `build` unpacks it once for each
+# at the same moment: after a dependency change that filled the 19 GB a machine had free (Dec 25 2026).
+page_service=page
+has_page || page_service=web
+"${compose[@]}" build backend "$page_service"
 check_migrations
 if has_page; then check_door_rules; fi
 
@@ -670,13 +742,18 @@ done
 remove_old_copies
 trap 'exit 1' HUP INT TERM
 if [[ $path == quiet ]]; then
-  trap start_the_old_version_again EXIT
+  trap finish_the_quiet_switch EXIT
   switch_quietly
 else
   trap drop_the_new_version EXIT
   switch_side_by_side
 fi
 if has_page; then reload_door; fi
+if [[ -n "$unanswered" ]] && ! answers backend; then
+  "${compose[@]}" logs --tail 80 backend >&2 || true
+  echo "The new version was started, but its backend doesn't answer (its last lines are above)." >&2
+  exit 1
+fi
 "${compose[@]}" ps
 clean_up
 echo "Running $(git rev-parse --short HEAD) $(git status --short | grep -q . && echo '(with local changes)')"

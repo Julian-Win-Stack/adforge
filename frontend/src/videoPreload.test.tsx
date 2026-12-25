@@ -239,6 +239,8 @@ test("a scene's clip with no picture loads its first frame only near the screen"
   render(<Panel videos={[]} />);
   const card = within(screen.getByRole("article", { name: "Scene 1" }));
   const thumb = (await card.findByRole("button", { name: /^v1,/ })).querySelector("video")!;
+  // Found as soon as it is on the page, which can be before React starts watching it.
+  await act(async () => {});
   expect(thumb.getAttribute("preload")).toBe("none");
   // The clip is drawn a moment before its watch on the screen starts.
   await waitFor(() => expect(observer.watches(thumb)).toBe(true));

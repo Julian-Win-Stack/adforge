@@ -22,8 +22,8 @@ import parts
 from machine import Machine, Refused, address_of, key_of
 from record import Record, in_words, mark
 
-# A page may take a minute to open (browser.py, OPEN_TIMEOUT_MS), and both tabs then close.
-BROWSER_ENDS_WITHIN = 90
+# A page may take two minutes to open (browser.py, OPEN_TIMEOUT_MS), and both tabs then close.
+BROWSER_ENDS_WITHIN = 150
 
 
 def options(given: list[str]) -> argparse.Namespace:
