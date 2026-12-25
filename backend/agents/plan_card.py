@@ -84,6 +84,16 @@ SHOOTING_NOTE = (
     "words, each beside the person whose words they are. Look at every starting picture and "
     "every clip for its list, and make it again when something on the list is missing."
 )
+STORY_SHOTS_NOTE = (
+    "Carry these into the plan and the pictures. Each shot keeps its part of the story and "
+    "changes what its line says it changes. Where a shot names "
+    "what someone does because of the change, write that action into the scene step by step, "
+    "long enough to fill its seconds, and put whoever does it and the thing they do it with in "
+    "its starting picture. When the story "
+    "moves to another place, write each place into its own shot's picture request, with what "
+    "makes it look different from the other one and the camera far enough back to see where we "
+    "are."
+)
 SHOOTING_NOTE_SHORT = (
     "Keep the story readable when it is filmed: each shot's must-be-seen list goes into its "
     "picture request, large and in the foreground; words on a phone, card, note or sign go on "
@@ -160,7 +170,20 @@ class Idea(BaseModel):
         return value
 
 
+StoryShape = Literal["two pictures", "built", "product shots"]
+ShotPart = Literal[
+    "before", "setup", "why it matters", "the change", "proof", "the after", "product shot"
+]
+
+
 class Shot(BaseModel):
+    part: ShotPart | None = Field(
+        default=None,
+        description="Hidden from the owner. Which part of the idea's story_shape this shot is. "
+        "'two pictures' has before, the change, the after; 'built' has setup, why it matters, the "
+        "change, proof, the after. The change may take two shots. Every shot of a product-shot "
+        "idea is 'product shot'.",
+    )
     shows: str = Field(
         description="One short line for the shop owner, about 12 words: who does what. The "
         "owner has never made an ad and reads it to picture the shot. Name an "
@@ -173,14 +196,40 @@ class Shot(BaseModel):
         description="Hidden from the owner. Where the product is in this shot: worn (on whom, "
         "where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why "
         "the shot is worth its seconds without it. In a story, every shot from the product's "
-        "first one on has someone using or wearing it: name who, and what they do with it. A "
+        "first one on has someone using or wearing it: name who, and what they do with it. "
+        "Carrying the product somewhere, or putting it down, is not using it. A "
         "product on a surface that nobody is using belongs to a product-shot idea."
+    )
+    different_at_end: str = Field(
+        default="",
+        description="Hidden from the owner. One line: what is different when this shot ends from "
+        "when it began. The situation, what the person has or feels, or what the viewer knows "
+        "that they did not. This is about the story, not the camera. Carrying a thing from one "
+        "place to another, or putting it down, changes nothing for the viewer and is not worth a "
+        "shot of its own: show the thing already doing its work in the new place. When there is "
+        "nothing to write here, cut the shot or join it to its neighbour, and give its seconds "
+        "to the last shot. In a product-shot idea: what the viewer has now seen of the product.",
+    )
+    done_because: str = Field(
+        default="",
+        description="Hidden from the owner. For two shots of a story, the one where things "
+        "change and the last one: the next real thing a person or an animal DOES that the change "
+        "makes possible. The feeling shows through it, so it is an action with a start and an "
+        "end that fills its seconds, not a look, a smile, a held face or a nod. A second person "
+        "or an animal in the shot does something too (reaches in, sits down, takes the other "
+        "end); nobody "
+        "only watches, and nobody is put in the shot only to react. Say what the eyes are on: "
+        "what the hands are doing, or another thing inside the frame. A reflection in a mirror "
+        "the camera faces, or the path ahead while the camera backs away along it, films as a "
+        "look at the lens. 'none' on every other shot and in a product-shot idea.",
     )
     differs_from_before: str = Field(
         description="Hidden from the owner. What a viewer sees change from the shot before: "
         "the view, the distance, the setting, or something entering the frame. 'first shot' "
         "for the first one. Two shots of the same thing from the same view read as one shot "
-        "filmed twice."
+        "filmed twice. When the story moves to another place, say what makes the two places look "
+        "clearly different (the walls, the furniture, the light) and that each is shown from far "
+        "enough back to see where we are."
     )
     # Off the form: a shot gets its picture when the picked idea is planned. Kept so older
     # saved calls and cards that carry them still load.
@@ -306,9 +355,46 @@ class _ReasonFirst(BaseModel):
         "come, there is no story yet: go back to the change box. The shop owner does not see "
         "this box."
     )
+    two_pictures_test: str = Field(
+        default="",
+        description="Put only the before and the after of the change box side by side, with no "
+        "words and no explaining. Write what a stranger who sees just those two pictures would "
+        "say. Do they want the product already? Or do they ask 'so what?' of the problem, or "
+        "'why this one, at this price?' of the product? A plain outfit, then the same outfit "
+        "finished by the product, needs no explaining. A practical product, or a price that "
+        "needs a reason, usually gets one of the two questions. The answer decides story_shape. "
+        "'product shots, no story' for a product-shot idea. The shop owner does not see this box.",
+    )
+    story_shape: StoryShape | None = Field(
+        default=None,
+        description="From the test above. 'two pictures': the stranger wants it from the two "
+        "pictures alone. Its parts are the before, the change, and the after held. 'built': the "
+        "stranger would ask one of the two questions. Its parts are the setup, why it matters, "
+        "the change, the proof, and the after held. 'product shots': an idea with no story. The "
+        "shape decides which shots the idea has, and the shots decide its length. The shop "
+        "owner does not see this box.",
+    )
+    why_it_matters: str = Field(
+        default="",
+        description="For a 'built' story: what the viewer sees, in a shot of its own, that makes "
+        "the problem matter. Either it costs this person something they care about, or it keeps "
+        "happening. It happens in the frame; it is not only said in a line on screen. Example "
+        "for an invented scarf: 'The wind takes her loose scarf again, and this time it lands in "
+        "the puddle at the bus stop.' 'none' for the other shapes. The shop owner does not see "
+        "this box.",
+    )
+    proof: str = Field(
+        default="",
+        description="For a 'built' story: what the viewer sees, in a shot of its own and with no "
+        "voice, that shows why this product is worth it. One of three: a demonstration of it "
+        "working, a fact from the page shown on screen, or a close look at how it is made. The "
+        "product is in use in that shot, and everything it says comes from the page. 'none' for "
+        "the other shapes. The shop owner does not see this box.",
+    )
     story: str = Field(
         description="The whole ad in your own words, as long as it needs, written from the "
-        "boxes above: the hook in the first second, the turn, and the payoff, where the "
+        "boxes above: the hook in the first second, each part of its story_shape in order, and "
+        "the payoff, where the "
         "product makes the ending happen. Describe who is in it, where it takes place, what "
         "happens moment by moment, what each person does, what the viewer understands and "
         "feels, and why the story could not end this way without this product. The boxes "
@@ -373,15 +459,20 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "shot, long enough for its action at real speed and for the viewer to take it in. "
         "Don't start from a length: the app adds the end card to the shots, and that total is "
         "the idea's length. The end card is not a shot. Usually two or more shots, each one "
-        "moment. Every added shot leaves the others less time. A story's last shot is the "
+        "moment. A story's last shot is the "
         "payoff: what the opening promised, the buyer having what they wanted, with the product "
         "worn or working and visible as the cause. It runs about 3 to 4 seconds, the last half "
-        f"second settled. A {pace.SHORTEST_AD}-second story holds one person, one question and "
-        "one change: a setup of about 3 seconds in one shot, the turn in about 4 over one or two "
-        "shots, a payoff of about 3. When it feels crowded, cut a beat before adding seconds. "
-        "About 20 seconds are for a story that needs a jump in time, the product being used as a "
-        "step of its own before the payoff, a second person whose reaction is the payoff, or a "
-        f"turn that needs building up to. A product-shot idea sits near {pace.SHORTEST_AD}, and "
+        "second settled. A story has the parts of its story_shape, each in its own shot. 'two "
+        "pictures': the before in about 3 to 4 seconds, the change in about 4 over one or two "
+        "shots, the after held for about 4. That is about 11.5 seconds of shots, "
+        f"{pace.SHORTEST_AD} with the end card. 'built': the setup in about 3, why it matters in "
+        "about 3, the change in about 4 over one or two shots, the proof in about 3, the after "
+        "held for about 4. That is about 17 seconds of shots, 20 with the end card, and 22 at "
+        "most. A story holds one person, one question and one change in either shape. Every shot "
+        "changes something: one whose different_at_end box has nothing to say is cut or joined "
+        "to its neighbour, and its seconds go to the last shot. When the story moves to another "
+        "place, the two places look clearly different, and each is shown from far enough back "
+        f"to see where we are. A product-shot idea sits near {pace.SHORTEST_AD}, and "
         f"past {pace.LONGEST_AD} viewers leave. When the owner gave a length, make the shots "
         "and end card add up to within "
         f"{pace.LENGTH_ALLOWANCE_SECONDS} seconds of it."
@@ -389,7 +480,7 @@ class OneAgentIdea(Idea, _ReasonFirst):
     length_reason: str | None = Field(
         default=None,
         description="In one plain sentence for the owner, say why the idea needs this length, "
-        "from what its shots must show at real speed.",
+        "from the parts of the story its shots have to show.",
     )
     who_is_on_screen: str | None = Field(
         default=None,
@@ -400,7 +491,10 @@ class OneAgentIdea(Idea, _ReasonFirst):
         description="What happens on screen at the moment the feeling lands, and who does it. "
         "Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a "
         "hug, tears, a hand to the chest, a big smile), is where the video model looks most "
-        "fake. So an ad shows emotion as little as its story needs, usually here, kept small. "
+        "fake. So the feeling shows through what someone does next: at "
+        "the moment things change, and again in the last shot, a person or an animal does the "
+        "next real thing the change makes possible (the shots' done_because boxes). No smile, "
+        "no held look, nobody only watching. "
         "In the other shots people are busy with something of their own that the product is "
         "part of: getting ready, cooking, packing, wearing it on the way out. "
         "When the owner asks for more feeling or for a gesture, their words decide."
@@ -1589,6 +1683,10 @@ _NOT_SHOWN = {
     "sentence",
     "first_frame",
     "swap",
+    "two_pictures_test",
+    "story_shape",
+    "why_it_matters",
+    "proof",
     "story",
     "feeling",
     "who_in_it",
@@ -2369,6 +2467,12 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
+    if shape := idea.get("story_shape"):
+        detail += f" The story's shape: {shape}."
+    if matters := _written(idea.get("why_it_matters")):
+        detail += f" Why it matters, in a shot of its own: {matters}."
+    if proof := _written(idea.get("proof")):
+        detail += f" The proof, in a shot of its own: {proof}."
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
@@ -2378,6 +2482,11 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         )
         if any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
+        if any(
+            _written(shot.get("different_at_end")) or _written(shot.get("done_because"))
+            for shot in shots
+        ):
+            detail += f" {STORY_SHOTS_NOTE}"
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if moment := idea.get("key_moment"):
@@ -2400,8 +2509,15 @@ def _written(box: Any) -> str:
 
 
 def _shot_story_lines(shot: dict[str, Any]) -> str:
-    """The shot's line on screen and must-be-seen list, as written on the idea."""
+    """The shot's part, change, action after it, line on screen and must-be-seen list, as written on
+    the idea."""
     said = ""
+    if part := _written(shot.get("part")):
+        said += f" (part: {part})"
+    if different := _written(shot.get("different_at_end")):
+        said += f" (different when it ends: {different})"
+    if done := _written(shot.get("done_because")):
+        said += f" (done because of the change: {done})"
     if line := _written(shot.get("line_on_screen")):
         said += f" (line on screen: {line})"
     if seen := _written(shot.get("must_be_seen")):
