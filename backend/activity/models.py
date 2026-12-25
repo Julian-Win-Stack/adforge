@@ -41,7 +41,6 @@ class Visit(models.Model):
     width = models.PositiveIntegerField(null=True, blank=True, help_text="Screen width in CSS px.")
     proof_a = models.CharField(max_length=20, null=True)
     proof_b = models.CharField(max_length=20, null=True)
-    proof_c = models.CharField(max_length=20, null=True)
     viewer = models.CharField(
         max_length=64,
         blank=True,
