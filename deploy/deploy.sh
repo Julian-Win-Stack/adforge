@@ -55,6 +55,8 @@ switching="" # how far a side-by-side switch is: backend, worker, door; empty on
 # The old containers the quiet path stopped, while they can still be started again.
 stopped_backend=""
 stopped_others=""
+starting_new="" # 1 while the quiet path starts the new version, until all of it runs
+unanswered=""   # 1 when the quiet path's new backend didn't answer in time
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
 
 busy() {
@@ -339,7 +341,8 @@ make_sure_they_run() {
     for service in "$@"; do
       grep -qx "$service" <<< "$up" || off+=" $service"
     done
-    if [[ -z "$off" ]]; then return; fi
+    # On the way out a bare `return` gives the status the script is ending with.
+    if [[ -z "$off" ]]; then return 0; fi
     if ((try < 3)); then
       echo "Not running yet:$off; starting again"
       # shellcheck disable=SC2086 # service names, no spaces
@@ -402,8 +405,16 @@ switch_side_by_side() {
   fi
 }
 
-# On the way out of a quiet switch that stopped before the new version was there.
-start_the_old_version_again() {
+# On the way out of a quiet switch that stopped halfway: one version runs, whole.
+finish_the_quiet_switch() {
+  if [[ -n "$starting_new" ]]; then
+    # Not the old containers: the database has changed.
+    echo "Cut off while the new version was starting; starting all of it." >&2
+    "${compose[@]}" up -d --no-deps backend worker beat mail || true
+    make_sure_they_run backend worker beat mail
+    echo "The new version runs, but its page may be the old one. Deploy again." >&2
+    return
+  fi
   [[ -n "$stopped_backend$stopped_others" ]] || return 0
   local ids id
   # The backend first: the worker may still take minutes to stop.
@@ -435,24 +446,34 @@ switch_quietly() {
     stopped_backend=$("${compose[@]}" ps -q backend)
     # shellcheck disable=SC2086 # container ids, no spaces
     [[ -z "$stopped_backend" ]] || docker stop $stopped_backend > /dev/null
+    # A changed Postgres or Redis is replaced here, not under the new backend by the last `up`.
+    "${compose[@]}" up -d --no-deps --wait db redis
     echo "Applying the database changes"
     apply_database_changes
-    stopped_backend="" stopped_others=""
+    starting_new=1 stopped_backend="" stopped_others=""
     export MIGRATED=1
     echo "Starting the new backend"
     # By itself, because in the `up` below it waits for the page to be published. That `up` also
     # tries again if this fails.
-    "${compose[@]}" up -d --no-deps backend || true
     # The others load the same code, so started now they would slow it down. One that never
-    # answers doesn't keep them off.
-    deadline=$((SECONDS + new_backend_seconds))
-    until answers backend || ((SECONDS >= deadline)); do sleep 1; done
+    # answers doesn't keep them off. It is asked through the door, so not when that is off.
+    if "${compose[@]}" up -d --no-deps backend && grep -qx web <<< "$running"; then
+      deadline=$((SECONDS + new_backend_seconds))
+      until answers backend; do
+        if ((SECONDS >= deadline)); then
+          unanswered=1
+          break
+        fi
+        sleep 1
+      done
+    fi
     echo "Starting the rest"
   fi
   # Publishes the page and starts the rest, and applies the database changes if that isn't done
   # yet. The door itself keeps running unless its own definition changed.
   "${compose[@]}" up -d --remove-orphans
   if [[ -n "${MIGRATED:-}" ]]; then make_sure_they_run backend worker beat mail; fi
+  starting_new=""
 }
 
 clean_up() {
@@ -536,13 +557,18 @@ done
 remove_old_copies
 trap 'exit 1' HUP INT TERM
 if [[ $path == quiet ]]; then
-  trap start_the_old_version_again EXIT
+  trap finish_the_quiet_switch EXIT
   switch_quietly
 else
   trap drop_the_new_backend EXIT
   switch_side_by_side
 fi
 if has_page; then reload_door; fi
+if [[ -n "$unanswered" ]] && ! answers backend; then
+  "${compose[@]}" logs --tail 80 backend >&2 || true
+  echo "The new version was started, but its backend doesn't answer (its last lines are above)." >&2
+  exit 1
+fi
 "${compose[@]}" ps
 clean_up
 echo "Running $(git rev-parse --short HEAD) $(git status --short | grep -q . && echo '(with local changes)')"

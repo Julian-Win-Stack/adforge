@@ -46,7 +46,13 @@ elif [[ "$args" == *" ps -q web "* ]]; then
 elif [[ "$args" == *" --scale backend=2 "* ]]; then
   echo "new-id true unless-stopped /adforge-backend-2" >> "$copies"
 elif [[ "$args" == *" exec -T web wget "* ]]; then
+  # Doesn't answer the first SLOW_START times.
+  (($(grep -c "exec -T web wget" "$CALLS") <= ${SLOW_START:-0})) && exit 1
   exit "${NEW_IS_BROKEN:-0}"
+elif [[ "$args" == *" up -d --no-deps backend " && "${BACKEND_UP_FAILS:-0}" == 1 ]]; then
+  exit 1
+elif [[ "$args" == *" up -d --remove-orphans "* && "${LAST_UP_FAILS:-0}" == 1 ]]; then
+  exit 1
 elif [[ "$args" == *" /etc/caddy/backend _ adforge-backend-2 " ]]; then
   exit "${POINTING_FAILS:-0}"
 elif [[ "$args" == *" check_database_changes "* ]]; then
@@ -62,7 +68,7 @@ elif [[ "$args" == *" lock_timeout=3s migrate "* ]]; then
 fi
 [[ "$args" == *" up -d "* ]] && echo "${GIT_COMMIT-unset}|${GIT_BRANCH-unset}" > "$CODE"
 if [[ "$args" == *" ps --status running "* ]]; then
-  printf 'backend\ndb\nbeat\nmail\n'
+  printf 'backend\ndb\nbeat\nmail\nweb\n'
   # The worker isn't there for the first WORKER_OFF looks after an `up`.
   if grep -q " up -d " "$CALLS"; then
     echo look >> "$copies.looks"
@@ -189,6 +195,7 @@ def _step(call: str) -> str:
         (" exec -T backend ", "check"),
         (" exec -T db pg_dump ", "dump"),
         (" up -d --build", "up --build"),
+        (" up -d --no-deps --wait db redis", ""),
         (" up -d --no-deps backend", "backend up"),
         (" up -d", "up"),
     ]:
@@ -548,13 +555,15 @@ def _switch(tmp_path: Path) -> list[str]:
         (" start worker-id", "old worker started"),
         (" start beat-id", "old beat started"),
         (" /etc/caddy/backend _ backend", "door to the only backend"),
-        (" up -d --no-deps backend", "new backend"),
+        (" up -d --no-deps --wait db redis", "Postgres and Redis"),
+        (" up -d --no-deps backend worker beat mail", "all of the new version"),
+        (" up -d --no-deps backend\n", "new backend"),
         (" rm -f new-id", "new backend removed"),
         (" rm -f before-id", "earlier backend removed"),
         (" up -d --remove-orphans", "quiet switch"),
     ]
     calls = (tmp_path / "calls.txt").read_text().splitlines()
-    return [name for call in calls for words, name in names if words in call]
+    return [name for call in calls for words, name in names if words in call + "\n"]
 
 
 # The backend is away only between its stop and its start.
@@ -562,6 +571,7 @@ QUIET = [
     "old worker, beat and mail stopped",
     "door to the only backend",
     "old backend stopped",
+    "Postgres and Redis",
     "database changes",
     "new backend",
     "ask the new backend",
@@ -735,8 +745,8 @@ def test_a_database_change_that_fails_on_the_quiet_path_starts_the_old_version_a
 
     assert result.returncode not in (0, 75, 76)
     did = _switch(tmp_path)
-    assert did[:6] == [*QUIET[:4], "old backend stopped", "old backend started"]
-    assert {"old worker started", "old beat started"} <= set(did[6:])
+    assert did[:7] == [*QUIET[:5], "old backend stopped", "old backend started"]
+    assert {"old worker started", "old beat started"} <= set(did[7:])
     assert "The old version was started again" in result.stderr
 
 
@@ -751,8 +761,37 @@ def test_a_new_backend_that_never_answers_on_the_quiet_path_keeps_nothing_off(
         NEW_BACKEND_SECONDS="0",
     )
 
+    assert result.returncode not in (0, 75, 76)
+    # Asked once more at the end, for one that was only slow.
+    assert _switch(tmp_path) == [*QUIET, "ask the new backend"]
+    assert _door(tmp_path)[-1] == "reload the door"
+    assert "its backend doesn't answer" in result.stderr
+
+
+def test_the_rest_starts_once_the_new_backend_answers(tmp_path: Path) -> None:
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_side_by_side(""), SLOW_START="2")
+
     assert result.returncode == 0, result.stderr
-    assert _switch(tmp_path) == QUIET
+    assert _switch(tmp_path) == [*QUIET[:-1], *["ask the new backend"] * 2, "quiet switch"]
+
+
+def test_a_new_backend_that_was_not_started_is_not_waited_for(tmp_path: Path) -> None:
+    """The `up` of everything starts it."""
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_side_by_side(""), BACKEND_UP_FAILS="1")
+
+    assert result.returncode == 0, result.stderr
+    assert _switch(tmp_path) == [step for step in QUIET if step != "ask the new backend"]
+
+
+def test_a_quiet_switch_cut_off_after_the_database_changed_starts_all_of_the_new_version(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_side_by_side(""), LAST_UP_FAILS="1")
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path) == [*QUIET, "all of the new version"]
+    assert "Cut off while the new version was starting" in result.stderr
+    assert "The new version runs, but its page may be the old one" in result.stderr
 
 
 def test_a_quiet_switch_cut_off_while_the_worker_stops_leaves_the_backend_alone(

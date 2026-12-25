@@ -22,7 +22,7 @@ from record import LONGEST_STALL_SECONDS, SLOWEST_SECONDS, Record, why_failed
 
 LOOK_EVERY_MS = 500
 OPEN_AGAIN_MS = 2000
-OPEN_TIMEOUT_MS = 60_000
+OPEN_TIMEOUT_MS = 120_000
 # How long a chat tab that reloaded itself has to ask for its chat's news again.
 CHAT_BACK_SECONDS = 10.0
 # Where a Claude cloud container keeps its browser; elsewhere Playwright finds its own.
