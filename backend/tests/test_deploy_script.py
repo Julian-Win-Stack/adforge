@@ -52,9 +52,20 @@ elif [[ "$args" == " rm "* ]]; then
 elif [[ "$args" == *" cancel_consumer celery " ]]; then
   [[ "${WORKER_DEAF:-0}" == 1 ]] && { echo "Error: No nodes replied"; exit 69; }
   echo "->  celery@old-worker: OK"; exit 0
+elif [[ "$args" == " exec new-worker "*" take_tasks_again " ]]; then
+  [[ "${NEW_WORKER_DEAF:-0}" == 1 ]] && { echo "Error: No nodes replied"; exit 69; }
+  # The deploy is cut off right here: this runs in a $( ) of it, so not its parent but the script.
+  [[ "${CUT_OFF_AT:-}" == taking ]] && pkill -TERM -o -f "$(dirname "$CALLS")/repo/deploy/deploy.sh"
+  echo "->  celery@new-worker: OK"; exit 0
+elif [[ "$args" == " exec new-worker celery "*" active_queues " ]]; then
+  # The queues it reads: none until it is told to.
+  echo "->  celery@new-worker: OK"
+  if [[ "${NEW_WORKER_DEAF:-0}" == 0 ]] && grep -q "exec new-worker .* take_tasks_again" "$CALLS"
+  then echo "    * {'name': 'celery', 'exchange': {}}"; else echo "    - empty -"; fi
+  exit 0
 elif [[ "$args" == *" take_tasks_again " ]]; then
   # Doesn't hear the first UNDO_FAILS times.
-  (($(grep -c "take_tasks_again" "$CALLS") <= ${UNDO_FAILS:-0})) && exit 69
+  (($(grep -c "exec old-worker .* take_tasks_again" "$CALLS") <= ${UNDO_FAILS:-0})) && exit 69
   echo "->  celery@old-worker: OK"; exit 0
 elif [[ "$args" == " exec old-worker celery "*" ping " ]]; then
   exit "${WORKER_JAMMED:-0}"
@@ -64,7 +75,11 @@ elif [[ "$args" == " exec new-worker celery "*" ping " ]]; then
   # Answers from the NEW_WORKER_ANSWERS-th time on.
   (($(grep -c "exec new-worker .* ping$" "$CALLS") >= ${NEW_WORKER_ANSWERS:-1})); exit
 elif [[ "$args" == *" --scale worker=2 "* ]]; then
-  echo "new-worker true unless-stopped /adforge-worker-2" >> "$workers"
+  echo "new-worker false unless-stopped /adforge-worker-2" >> "$workers"; exit 0
+elif [[ "$args" == " cp "* ]]; then
+  cp "$2" "$(dirname "$CALLS")/told-to-wait"; exit 0
+elif [[ "$args" == " start new-worker " ]]; then
+  sed -i "s/^new-worker false/new-worker true/" "$workers"; exit 0
 elif [[ "$args" == *" config --hash "* ]]; then
   printf 'backend new\nweb %s\n' "${WEB_HASH:-hash-1}"; exit 0
 elif [[ "$args" == *" ps -q web "* ]]; then
@@ -565,12 +580,17 @@ def _switch(tmp_path: Path) -> list[str]:
         (" /etc/caddy/backend _ adforge-backend-1", "door to the old backend"),
         (" kill --signal TERM before-id", "earlier backend told to stop again"),
         (" stop a b", "old version stopped"),
-        (" start ", "an old container started"),
+        (" start a", "an old container started"),
+        (" start b", "an old container started"),
         (" rm -f new-id", "new backend removed"),
         (" rm -f before-id", "earlier backend removed"),
         (" exec old-worker celery -A adforge control -t 10 -d celery@old-worker cancel", "pause"),
-        (" --scale worker=2 worker", "new worker"),
-        (" exec new-worker celery -A adforge inspect ", "ask the new worker"),
+        (" up --no-start --no-deps --no-recreate --scale worker=2 worker", "new worker"),
+        (" new-worker:/tmp/take-no-tasks-yet", "new worker's mark to wait"),
+        (" start new-worker", "new worker started"),
+        (" -d celery@new-worker ping", "ask the new worker"),
+        (" -d celery@new-worker take_tasks_again", "new worker told to take tasks"),
+        (" -d celery@new-worker active_queues", "see whether the new worker takes tasks"),
         (" update --restart=no old-worker", "old worker never starts again"),
         (" kill --signal TERM old-worker", "old worker told to stop"),
         (" up -d --no-deps beat mail", "beat and mail"),
@@ -853,9 +873,13 @@ def test_force_waits_for_nothing_and_stays_side_by_side(tmp_path: Path) -> None:
 
 WORKER_TOO = [
     *SIDE_BY_SIDE[:4],
-    "pause",
     "new worker",
+    "new worker's mark to wait",
+    "new worker started",
     "ask the new worker",
+    "pause",
+    "new worker told to take tasks",
+    "see whether the new worker takes tasks",
     "old worker never starts again",
     "old worker told to stop",
     "beat and mail",
@@ -883,6 +907,9 @@ def test_with_the_worker_side_by_side_nothing_is_waited_for(tmp_path: Path) -> N
         "ask the new worker",
         *WORKER_TOO[answered:],
     ]
+    # The new one holds back in this run of the machine only.
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text()
+    assert (tmp_path / "told-to-wait").read_text() == boot
     # Compose would remove one of the two workers if an `up` named the service again.
     calls = tmp_path / "calls.txt"
     assert calls.read_text().count(" worker\n") == 1
@@ -896,7 +923,7 @@ def test_with_the_worker_side_by_side_nothing_is_waited_for(tmp_path: Path) -> N
         time.sleep(0.05)
 
 
-def test_a_new_worker_that_never_starts_leaves_the_old_version_as_it_was(tmp_path: Path) -> None:
+def test_a_new_worker_that_never_answers_leaves_the_old_one_untouched(tmp_path: Path) -> None:
     result, _, _ = _deploy(
         tmp_path,
         busy=[0],
@@ -904,17 +931,14 @@ def test_a_new_worker_that_never_starts_leaves_the_old_version_as_it_was(tmp_pat
         RUNNING_COMMIT="running",
         NEW_WORKER_ANSWERS="99",
         NEW_WORKER_SECONDS="0",
-        UNDO_FAILS="1",
     )
 
     assert result.returncode not in (0, 75, 76)
-    # Asked once more before it goes: one that takes tasks by now is not killed.
+    # The old one was never told to stop taking tasks, so there is nothing to undo.
+    asked = WORKER_TOO.index("ask the new worker") + 1
     assert _switch(tmp_path) == [
-        *WORKER_TOO[:7],
-        "ask the new worker",
+        *WORKER_TOO[:asked],
         "new worker removed",
-        "resume",
-        "resume",
         "new backend removed",
     ]
     assert (tmp_path / "workers").read_text().startswith("old-worker true unless-stopped")
@@ -926,6 +950,7 @@ def test_a_new_worker_that_never_starts_leaves_the_old_version_as_it_was(tmp_pat
 def test_a_new_worker_that_started_but_does_not_answer_finishes_what_it_took(
     tmp_path: Path,
 ) -> None:
+    """One that crashed and started again takes tasks by itself."""
     result, _, _ = _deploy(
         tmp_path,
         busy=[0],
@@ -937,10 +962,36 @@ def test_a_new_worker_that_started_but_does_not_answer_finishes_what_it_took(
     )
 
     assert result.returncode not in (0, 75, 76)
-    assert _switch(tmp_path)[-2:] == ["resume", "new backend removed"]
+    assert _switch(tmp_path)[-2:] == ["ask the new worker", "new backend removed"]
     calls = (tmp_path / "calls.txt").read_text()
     assert "docker kill --signal TERM new-worker" in calls
     assert "rm -f new-worker" not in calls
+
+
+def test_a_new_worker_that_answers_but_takes_no_tasks_puts_the_old_one_back(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        NEW_WORKER_DEAF="1",
+        UNDO_FAILS="1",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    seen = "see whether the new worker takes tasks"
+    did = _switch(tmp_path)
+    assert did[: did.index(seen)] == WORKER_TOO[: WORKER_TOO.index(seen)]
+    assert [step for step in did[did.index(seen) :] if step != seen] == [
+        "new worker removed",
+        "resume",
+        "resume",
+        "new backend removed",
+    ]
+    assert (tmp_path / "workers").read_text().startswith("old-worker true unless-stopped")
+    assert "The new worker doesn't take tasks" in result.stderr
 
 
 def test_a_jammed_worker_takes_the_quiet_path(tmp_path: Path) -> None:
@@ -968,7 +1019,7 @@ def test_cut_off_while_it_retires_the_old_worker_it_still_tells_it_to_stop(tmp_p
     )
 
     assert result.returncode not in (0, 75, 76)
-    assert _switch(tmp_path)[7:] == [
+    assert _switch(tmp_path)[WORKER_TOO.index("old worker never starts again") :] == [
         "old worker never starts again",
         "old worker never starts again",
         "old worker told to stop",
@@ -987,24 +1038,29 @@ def test_an_old_worker_that_does_not_say_it_paused_takes_tasks_again(tmp_path: P
     )
 
     assert result.returncode not in (0, 75, 76)
-    assert _switch(tmp_path) == [*WORKER_TOO[:5], "resume", "new backend removed"]
+    assert _switch(tmp_path) == [
+        *WORKER_TOO[: WORKER_TOO.index("pause") + 1],
+        "see whether the new worker takes tasks",
+        "new worker removed",
+        "resume",
+        "new backend removed",
+    ]
 
 
-def test_a_new_worker_that_answers_on_the_way_out_keeps_the_tasks(tmp_path: Path) -> None:
+def test_cut_off_once_the_new_worker_takes_tasks_it_keeps_them(tmp_path: Path) -> None:
     """It may have an ad's work in hand by then, which removing it would cut off."""
     result, _, _ = _deploy(
         tmp_path,
         busy=[0],
         setup=_side_by_side("app,worker"),
         RUNNING_COMMIT="running",
-        NEW_WORKER_ANSWERS="2",
-        NEW_WORKER_SECONDS="0",
+        CUT_OFF_AT="taking",
     )
 
     assert result.returncode not in (0, 75, 76)
+    told = WORKER_TOO.index("new worker told to take tasks") + 1
     assert _switch(tmp_path) == [
-        *WORKER_TOO[:7],
-        *WORKER_TOO[6:9],
+        *WORKER_TOO[: told + 3],
         "new backend removed",
         "beat and mail",
     ]

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -253,3 +254,67 @@ def test_a_worker_told_to_take_tasks_again_still_does_after_it_reconnects() -> N
     # By this name deploy/deploy.sh reaches it in a running worker.
     assert "take_tasks_again" in Panel.data
     assert list(app.amqp.queues.consume_from) == ["celery"]
+
+
+# A real worker on a queue in memory, in a process of its own: Celery makes a test's worker the
+# current app. It prints which tasks ran before and after it was told to take them. Without
+# Django, which takes seconds to load and has no part in this.
+_WAITING_WORKER = """
+import os
+import sys
+import time
+from pathlib import Path
+from celery import Celery
+from celery.contrib.testing.worker import start_worker
+from django.conf import settings
+import adforge.celery
+
+adforge.celery.TAKE_NO_TASKS_YET = Path(sys.argv[1])
+del os.environ["DJANGO_SETTINGS_MODULE"]
+settings.configure()
+app = Celery(broker="memory://")
+app.conf.broker_transport_options = {"polling_interval": 0.01}
+done = []
+
+@app.task(ignore_result=True)
+def note():
+    done.append(1)
+
+def wait(seconds):
+    until = time.monotonic() + seconds
+    while not done and time.monotonic() < until:
+        time.sleep(0.02)
+    return "took it" if done else "left it"
+
+with start_worker(app, perform_ping_check=False):
+    note.delay()
+    print(wait(0.5))
+    app.control.broadcast("take_tasks_again")
+    print(wait(10), flush=True)
+    os._exit(0)
+"""
+
+
+def test_a_worker_takes_no_task_until_told_only_at_the_one_start_a_deploy_makes(
+    tmp_path: Path,
+) -> None:
+    mark = tmp_path / "mark"
+
+    def start() -> list[str]:
+        ran = subprocess.run(
+            [sys.executable, "-c", _WAITING_WORKER, str(mark)],
+            cwd=settings.BASE_DIR,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert ran.returncode == 0, ran.stderr
+        return ran.stdout.splitlines()
+
+    mark.write_text(Path("/proc/sys/kernel/random/boot_id").read_text())
+    assert start() == ["left it", "took it"]
+    # The same container started again, by a crash say.
+    assert start() == ["took it", "took it"]
+    # The machine rebooted before the worker had read its mark.
+    mark.write_text("another-boot\n")
+    assert start() == ["took it", "took it"]
