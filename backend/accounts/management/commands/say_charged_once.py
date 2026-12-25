@@ -43,6 +43,12 @@ PARAGRAPHS = {
     " one Monthly period beginning on that date. It does not renew. Sections 5.5 and 5.6 apply to"
     " that payment.",
 }
+# Words in other Terms paragraphs that count more than one charge, and what each becomes.
+ONE_CHARGE = {
+    "5.3": ("each Monthly Charge", "the Monthly Charge"),
+    "5.4": ("Each Monthly Charge", "The Monthly Charge"),
+    "5.7": ("the first Monthly Charge", "the Monthly Charge"),
+}
 SUBJECT_TO = "Downloading an Ad is subject to section 4.4."
 
 
@@ -103,16 +109,30 @@ def _put(terms: str, at: re.Match[str], text: str) -> str:
     return terms[: at.start()] + text + terms[at.end() :]
 
 
+def _with_one_charge(terms: str, number: str) -> str:
+    """The Terms with this paragraph speaking of one Monthly Charge, its other words as they are."""
+    many, one = ONE_CHARGE[number]
+    saved = _paragraph(terms, number)
+    found = saved[0].count(many)
+    if found == 0 and one in saved[0]:
+        return terms
+    if found != 1:
+        raise NotFound(f'Terms {number}: found "{many}" {found} times, not once.')
+    return _put(terms, saved, saved[0].replace(many, one))
+
+
 def with_new_paragraphs(terms: str) -> str:
-    """The Terms with 5.2, 5.5 and 5.8 replaced, 7.1 ending on where downloading is told, and 4.4
-    after 4.3. A paragraph still in the starting Terms' words stays: those say one payment with no
-    renewal already, under the name they give the charge. Refused when only some still do, since
-    the charge would go by two names."""
+    """The Terms with 5.2, 5.5 and 5.8 replaced, 5.3, 5.4 and 5.7 speaking of one charge, 7.1
+    ending on where downloading is told, and 4.4 after 4.3. Paragraphs still in the starting
+    Terms' words stay: those say one payment with no renewal already, under the name they give the
+    charge. Refused when only some still do, since the charge would go by two names."""
     starting = founding_offer.STARTING_TERMS.read_text()
     kept = [n for n in PARAGRAPHS if _paragraph(terms, n)[0] == _paragraph(starting, n)[0]]
     if not kept:
         for number, text in PARAGRAPHS.items():
             terms = _put(terms, _paragraph(terms, number), text)
+        for number in ONE_CHARGE:
+            terms = _with_one_charge(terms, number)
     elif len(kept) < len(PARAGRAPHS):
         raise NotFound(
             f"Terms: of {', '.join(PARAGRAPHS)}, only {', '.join(kept)} are as they"

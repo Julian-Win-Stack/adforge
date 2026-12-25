@@ -40,9 +40,15 @@ MONTHLY_TERMS = """# Terms
 5.2 Authorization to charge. {price} (the "Monthly Charge") on Launch Day and
 at the start of each later Monthly period, until you cancel.
 
+5.3 Launch Day. You get a receipt when each Monthly Charge is made.
+
+5.4 What it covers. Each Monthly Charge pays for one Monthly period.
+
 5.5 Renewal and cancelling. Your plan renews each Monthly period until you cancel.
 
 5.6 Refunds. Mine.
+
+5.7 Your card. Removed before the first Monthly Charge, you pay nothing.
 
 5.8 Accounts opened later. The price is charged each Monthly period. Sections 5.5 and 5.6 apply.
 
@@ -129,8 +135,11 @@ def test_apply_changes_only_the_charge_and_a_second_run_changes_nothing() -> Non
         "## 5. Fees",
         "5.1 The offer. Up to {ads} Ads.",
         new["5.2"],
+        "5.3 Launch Day. You get a receipt when the Monthly Charge is made.",
+        "5.4 What it covers. The Monthly Charge pays for one Monthly period.",
         new["5.5"],
         "5.6 Refunds. Mine.",
+        "5.7 Your card. Removed before the Monthly Charge, you pay nothing.",
         new["5.8"],
         "## 7. Output",
         "7.1 You own the Ads, my way. Downloading an Ad is subject to section 4.4.",
@@ -184,6 +193,7 @@ def test_a_new_machine_already_has_the_words() -> None:
         ({"terms": MONTHLY_TERMS.replace("5.5 Renewal", "Renewal")}, "0 paragraphs 5.5"),
         ({"terms": MONTHLY_TERMS + "\n\n5.8 Again."}, "2 paragraphs 5.8"),
         ({"terms": MONTHLY_TERMS + "\n\n4.4 Something else."}, "a paragraph 4.4 already"),
+        ({"terms": MONTHLY_TERMS.replace("each Monthly Charge", "it")}, "Terms 5.3: found"),
         ({"after_lines": "Our offer:\nFree | For now."}, "Lines after launch: found 0 rows"),
         (
             {"before_lines": "Offer:\n{price} a month | Yes.\nOr $200 a year | No."},
