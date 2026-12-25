@@ -13,3 +13,4 @@ application = get_wsgi_application()
 get_resolver().url_patterns  # noqa: B018
 # proof r1
 # proof t1
+# proof t3
