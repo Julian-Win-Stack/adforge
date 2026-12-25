@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "./api";
 import { CloseIcon } from "./icons";
 import {
@@ -10,6 +10,7 @@ import {
   type SavedWriting,
   type WritingKind,
 } from "./outreachApi";
+import { SwitchRow } from "./SwitchRow";
 
 export function writingInPath(): boolean {
   return /^\/writing\/?$/.test(window.location.pathname);
@@ -245,13 +246,15 @@ export function ShopWritingDialog({
           </p>
           {boxes ? (
             <>
-              <Switch
+              <SwitchRow
+                className="shop-writing-switch"
                 name="Automatic reply"
                 about="A shop that clearly says yes gets the words of box 1 at once, one time. No other email goes out by itself."
                 on={on.reply}
                 onFlip={() => void flip("reply")}
               />
-              <Switch
+              <SwitchRow
+                className="shop-writing-switch"
                 name="Make the ad by itself"
                 about="A shop that wants its video and hasn't started its own ad after 10 minutes gets 1 ad made for it. It waits on To send until you press Send."
                 on={on.ad}
@@ -308,41 +311,6 @@ export function ShopWritingDialog({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function Switch({
-  name,
-  about,
-  on,
-  onFlip,
-}: {
-  name: string;
-  about: string;
-  on: boolean;
-  onFlip: () => void;
-}) {
-  const heading = useId();
-  return (
-    <div className="shop-writing-switch">
-      <div>
-        <p id={heading} className="shop-writing-switch-name">
-          {name}
-        </p>
-        <p className="shop-writing-about">{about}</p>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-labelledby={heading}
-        className="switch tap-area"
-        onClick={onFlip}
-      >
-        <span className="switch-track" aria-hidden="true" />
-        {on ? "On" : "Off"}
-      </button>
     </div>
   );
 }

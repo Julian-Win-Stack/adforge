@@ -54,7 +54,7 @@ cd /srv/adforge && deploy/deploy.sh <branch-or-commit>
 - It builds first and prints which of two paths it takes and why (both in full: `deploy/README.md`, "Deploying"):
   - **Quiet path**, on every machine unless its `deploy/.env` says otherwise: waits while ads are being made or anyone has clicked, scrolled or typed in the app in the last 5 minutes (checking every 30 s, up to `DEPLOY_WAIT_MINUTES`, default 60; then it exits 75 and restarts nothing), saves the database to `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (last 5 kept), checks both again (back to waiting if either is so), and only then restarts. `/api` calls wait the seconds the backend takes to start, and an upload in progress is cut.
   - **Side by side**, with `DEPLOY_SIDE_BY_SIDE=app` in `deploy/.env`: waits only while an ad is being made, saves the database, starts the new app beside the old one and moves the visitors over once it answers. Uploads finish on the old one, for up to 30 minutes. A new app that doesn't answer is removed and the old one keeps serving. A database change the running code can't live with, a line added to `deploy/quiet-deploys.txt` or a changed door, Postgres or Redis still takes the quiet path. The first deploy that brings this to a machine must take the quiet path too: add the line after it.
-  - **The worker side by side too**, with `DEPLOY_SIDE_BY_SIDE=app,worker`: waits for neither ads nor people. A new worker starts beside the old one and takes every new task; the old one finishes the tasks it runs, for up to 30 minutes. A new worker that doesn't answer is removed and the old version goes on as before. Two workers then share the machine's memory and database connections.
+  - **The worker side by side too**, with `DEPLOY_SIDE_BY_SIDE=app,worker`: waits for neither ads nor people. A new worker starts beside the old one and, once it answers, takes every new task; the old one finishes the tasks it runs, for up to 30 minutes. Tasks wait a few seconds at most. A new worker that doesn't answer is removed and the old version goes on as before. Two workers then share the machine's memory and database connections.
 - Caddy, the door, keeps running on both: a new page, website or `deploy/Caddyfile` cuts no page load or video. A `Caddyfile` that Caddy refuses stops the deploy before the wait.
 - A run command that starts it must allow for the build plus the wait. An agent session on the VM (whose shell commands time out after about 10 min) starts it in the background (`nohup deploy/deploy.sh main > ~/deploy.log 2>&1 &`, or its tool's background mode) and reads the log; it never uses `FORCE=1` just because the wait is long.
 - To count what a person on the app would notice of a deploy, run the robot user around it: `scripts/deploy-check/README.md`.
@@ -109,6 +109,8 @@ docker compose -f deploy/compose.yml exec -T backend python manage.py make_previ
 ```
 
 It takes about 10 to 15 seconds an ad, prints each file and a count, and can be stopped and run again: a copy already made is kept.
+
+Run it before turning on the preview mark on the Offer page: until an older ad has its copy, whoever the mark is for waits for it to be made.
 
 ## Moving chats between deployments
 

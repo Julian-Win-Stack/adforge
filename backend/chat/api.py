@@ -11,7 +11,7 @@ from typing import Any, NamedTuple, cast
 from urllib.parse import quote
 
 from django.conf import settings
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import IntegrityError, transaction
@@ -24,7 +24,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
-from accounts import ad_limit
+from accounts import ad_limit, founding_offer
 from accounts.auth import signed_in
 from adforge import file_store
 from agents import (
@@ -45,7 +45,16 @@ from agents.tasks import (
     wake_producer,
 )
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
-from jobs import card_versions, notices, owner_checks, scene_pictures, stale, step_lines, work
+from jobs import (
+    card_versions,
+    notices,
+    owner_checks,
+    preview_copy,
+    scene_pictures,
+    stale,
+    step_lines,
+    work,
+)
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
 from jobs.models import (
     PlanCard,
@@ -152,6 +161,7 @@ class _FinishedAd(NamedTuple):
     version: int
     made_on: dict[str, str] | None
     created_at: datetime.datetime
+    preview_file: str
 
 
 def made_on_stamp(
@@ -203,7 +213,29 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         ]
 
     def get_url(self, attachment: Attachment) -> str:
-        return file_store.url(attachment.file)
+        """The file's address; for a finished ad, its preview copy's to a viewer who may not
+        have the clean one (spec #2083)."""
+        finished = self._finished_ad(attachment)
+        if finished is None or not self._sees_preview():
+            return file_store.url(attachment.file)
+        return file_store.url(finished.preview_file or preview_copy.settle_key(attachment.file))
+
+    def _viewer(self) -> AbstractBaseUser | AnonymousUser | None:
+        """Who the answer goes to."""
+        if "viewer" in self.context:
+            viewer: User = self.context["viewer"]
+            return viewer
+        user: AbstractBaseUser | AnonymousUser | None = getattr(
+            self.context.get("request"), "user", None
+        )
+        return user
+
+    def _sees_preview(self) -> bool:
+        """Asked once per answer, however many ads it shows."""
+        kept: dict[str, Any] = vars(self.root)
+        if "_preview" not in kept:
+            kept["_preview"] = founding_offer.sees_preview(self._viewer())
+        return bool(kept["_preview"])
 
     def to_representation(self, instance: Attachment) -> dict[str, Any]:
         data = super().to_representation(instance)
@@ -222,10 +254,7 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
 
     def _staff(self) -> bool:
         """Whether the answer goes to staff: only theirs say which code made a video."""
-        if "staff" in self.context:
-            return bool(self.context["staff"])
-        user = getattr(self.context.get("request"), "user", None)
-        return bool(getattr(user, "is_staff", False))
+        return bool(getattr(self._viewer(), "is_staff", False))
 
     def get_sent(self, attachment: Attachment) -> dict[str, object] | None:
         """What the clip a video shows was sent, for the scene's card; null for any other
@@ -292,17 +321,24 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         )
         if session_id not in kept:
             found: dict[str, list[_FinishedAd]] = {}
-            for file, number, cuts, seconds, version, made_on, created_at in (
+            for file, number, cuts, seconds, version, made_on, created_at, preview in (
                 ProducedItem.objects.filter(
                     kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
                 )
                 .order_by("version")
                 .values_list(
-                    "file", "job__number", "cuts", "seconds", "version", "made_on", "created_at"
+                    "file",
+                    "job__number",
+                    "cuts",
+                    "seconds",
+                    "version",
+                    "made_on",
+                    "created_at",
+                    "preview_file",
                 )
             ):
                 found.setdefault(file, []).append(
-                    _FinishedAd(number, cuts, seconds, version, made_on, created_at)
+                    _FinishedAd(number, cuts, seconds, version, made_on, created_at, preview)
                 )
             kept[session_id] = found
         return kept[session_id]
@@ -1180,6 +1216,9 @@ def session_messages(request: Request, session_id: str) -> Response:
         )
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
+    # Before the messages: a card saved between the two must not say "open" beside the preview
+    # copies' addresses, or the page would never ask for the clean ones (`Chat.tsx`).
+    limit = ad_limit.state(found)
     shown = MessageSerializer(newer, many=True, context={"request": request}).data
     # The Producer may have gathered a message and replied while this poll loaded its rows.
     # Read the mark afterwards so the reply can't come with a mark from before it.
@@ -1201,7 +1240,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
     poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
-    if (limit := ad_limit.state(found)) is not None:
+    if limit is not None:
         poll_headers[AD_LIMIT_HEADER] = json.dumps(limit.as_json())
     if (wait := ads_wait.ads_wait(found) or owner_wait.for_poll(found)) is not None:
         poll_headers[OWNER_WAIT_HEADER] = json.dumps(wait)
@@ -1588,7 +1627,7 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
     return Response(
         {
             "session": SessionSerializer(session).data,
-            "message": MessageSerializer(message, context={"staff": actor.is_staff}).data,
+            "message": MessageSerializer(message, context={"viewer": actor}).data,
         },
         status=status.HTTP_201_CREATED,
     )
@@ -2212,7 +2251,7 @@ def _answer(
     return Response(
         {
             "session": SessionSerializer(found).data,
-            "message": MessageSerializer(message, context={"staff": actor.is_staff}).data,
+            "message": MessageSerializer(message, context={"viewer": actor}).data,
         },
         status=status.HTTP_201_CREATED,
     )

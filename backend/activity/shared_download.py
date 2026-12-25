@@ -10,6 +10,7 @@ from django.db.models import QuerySet
 
 from accounts import ad_limit, founding_offer, pay_link, payments
 from chat.models import SharedVideo
+from jobs import preview_copy
 from outreach.models import OutreachThread
 
 from . import shared_question
@@ -35,6 +36,17 @@ def state(link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser) -> dict[s
     # An open doesn't count as sending the shop its link: it counts once it is opened.
     address, _ = shared_question.shop_link(link, viewer, sent=False)
     return {"state": "ask", "box": box, "shop_link": address}
+
+
+def plays_preview(link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser) -> bool:
+    """Whether the link plays the ad's preview copy: the preview mark is on, and the link's shop
+    has no card. A shop with one shares its own ad clean, though the page is watch only."""
+    if not founding_offer.preview_mark_on() or not preview_copy.is_clean_ad(link.attachment.file):
+        return False
+    if state(link, viewer)["state"] == "open":
+        return False
+    owner = link.attachment.message.session.owner
+    return owner is None or owner.is_staff or founding_offer.sees_preview(owner)
 
 
 def back_from_card_page(token: str) -> dict[str, Any]:

@@ -2,7 +2,9 @@
 behaviour 6-11, ticket #1493), asking for more ads and the staff People page (spec #1535),
 and the founding offer: its Offer and Terms pages and a shop's card (spec #1544)."""
 
+import posixpath
 from contextlib import suppress
+from urllib.parse import unquote
 
 from django.conf import settings
 from django.contrib import auth
@@ -28,6 +30,7 @@ from rest_framework.views import APIView
 from activity import recording
 from activity.models import Row
 from chat.models import Session
+from jobs import preview_copy
 
 from . import ad_limit, emails, first_password, founding_offer, pay_link, payments
 from .auth import signed_in
@@ -152,10 +155,30 @@ class Me(APIView):
 
 
 class Check(APIView):
-    """For Caddy's forward_auth in front of /media/: 204 for anyone signed in, else 401."""
+    """For Caddy's forward_auth in front of /media/: 204 for anyone signed in, else 401.
+    While the preview mark is on, 403 for a finished ad's clean file to an account that may not
+    download it (spec #2083). 503 while a preview copy is still being made; the player then
+    asks again."""
 
     def get(self, request: Request) -> Response:
+        key = _media_key(request.headers.get("X-Forwarded-Uri", ""))
+        if preview_copy.is_preview(key):
+            if not preview_copy.ready(key):
+                return Response(status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        elif (
+            key.endswith(".mp4")
+            and founding_offer.sees_preview(signed_in(request))
+            and preview_copy.is_clean_ad(key)
+        ):
+            return Response(status=status.HTTP_403_FORBIDDEN)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _media_key(uri: str) -> str:
+    """The file-store key of the /media/ address Caddy was asked for, or blank for any other.
+    Read as Caddy's file server reads it, so `/media//x/../ad.mp4` names ad.mp4 here too."""
+    path = "/" + posixpath.normpath(unquote(uri.split("?", 1)[0])).lstrip("/")
+    return path.removeprefix(settings.MEDIA_URL) if path.startswith(settings.MEDIA_URL) else ""
 
 
 class InviteSerializer(serializers.Serializer[None]):

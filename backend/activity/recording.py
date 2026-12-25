@@ -27,6 +27,7 @@ from accounts.auth import MACHINE_USERNAME
 from accounts.models import Invite, SignUpLink
 from adforge import monitoring
 from chat.models import Attachment, Session, SharedVideo
+from jobs import preview_copy
 from jobs.models import ProducedItem
 from outreach.models import ShopLink
 
@@ -349,6 +350,18 @@ class _OwnVideos:
         chats = {row.details["session"] for row in rows if row.details.get("session")}
         files = {_file_key(row.details["video"]) for row in rows if row.details.get("video")}
         files.discard("")
+        # A preview copy played is its finished ad played.
+        previews = [file for file in files if preview_copy.is_preview(file)]
+        clean_of: dict[str, str] = (
+            dict(
+                ProducedItem.objects.filter(
+                    job__session__owner=self.user, preview_file__in=previews
+                ).values_list("preview_file", "file")
+            )
+            if previews
+            else {}
+        )
+        files |= set(clean_of.values())
         if not chats and not files:
             return
         nothing = Value(None, output_field=IntegerField())
@@ -381,6 +394,9 @@ class _OwnVideos:
                 self.videos[file] = _Video(
                     chat, "own_video" if what == "user" else "video", number, scene
                 )
+        for preview, clean in clean_of.items():
+            if clean in self.videos:
+                self.videos[preview] = self.videos[clean]
 
 
 def _file_key(address: str) -> str:

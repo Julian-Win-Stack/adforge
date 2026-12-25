@@ -235,13 +235,19 @@ Then it takes one of two paths and prints which and why.
 `DEPLOY_SIDE_BY_SIDE=app,worker`. Two steps differ:
 
 - Step 1 waits for no ad, only for a backend or worker still finishing since the last deploy.
-- Step 4 doesn't stop the worker first. The old one stops taking tasks, a new one starts beside it,
-  and once that one answers the old one is told to stop: it finishes the tasks it runs, for up to
-  30 minutes, then Docker ends it. The deploy doesn't wait for that, and a reboot doesn't bring it
-  back. Tasks sent in between wait in the queue while the new worker starts (about a minute with 80 processes). The
-  next piece of each ad runs on the new worker. Then beat and mail restart.
-- A new worker that doesn't answer within 110 s is removed (one that did start finishes what it took first), the old one takes tasks again, the new
-  backend is removed, and the deploy fails with visitors and ads on the old version.
+- Step 4 doesn't stop the worker first. A new one starts beside it, taking no tasks: with 80
+  processes a start takes about a minute, and nobody waits for it. Once the new one answers, the
+  old one stops taking tasks and the new one is told to take them, so a task waits in the queue
+  for a few seconds at most. Then the old one is told to stop: it finishes the tasks it runs, for
+  up to 30 minutes, and Docker ends it. The deploy doesn't wait for that, and a reboot doesn't
+  bring it back. The next piece of each ad runs on the new worker. Then beat and mail restart.
+- A new worker that doesn't answer within 5 minutes is removed, and the old one never stopped taking
+  tasks. If the new one answers but doesn't take tasks, it is removed and the old one takes them
+  again. Either way the new backend is removed too, and the deploy fails with visitors and ads on
+  the old version.
+- Only that one start takes no tasks. A worker that starts again by itself (a crash, a reboot, also
+  in the middle of a switch) takes them without being told (`TAKE_NO_TASKS_YET` in
+  `backend/adforge/celery.py`).
 - A task sent with a delay that the old worker already holds (`countdown`: today the staff email about a shared
   video's answer and the summary of an idle chat) runs once the old worker is done.
 - Two workers need twice a worker's idle memory (about 0.23 GB for each of `WORKER_CONCURRENCY`)

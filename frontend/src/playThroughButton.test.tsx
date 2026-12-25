@@ -140,9 +140,9 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
   return self;
 }
 
-async function sharedVideo() {
+async function sharedVideo(address = "/shared/c/video.mp4") {
   vi.stubGlobal("fetch", async () =>
-    Response.json({ video: "/shared/c/video.mp4", download: { state: "open" } }),
+    Response.json({ video: address, download: { state: "open" } }),
   );
   // Fake timers from the start: the video is watched from the moment it shows.
   vi.useFakeTimers();
@@ -553,6 +553,38 @@ test("after a video played anyway and ended, a new press waits again", async () 
   video.press();
   expect(video.playing()).toBe(false);
   expect(button()).toBe("waiting");
+});
+
+test("a preview copy still being made keeps the waiting look, asked for again until it is there", async () => {
+  const video = await sharedVideo("/shared/c/video.mp4?copy=preview");
+  const element = screen.getByLabelText("Shared video") as HTMLVideoElement;
+  let ready: number = HTMLMediaElement.HAVE_NOTHING;
+  Object.defineProperty(element, "readyState", { get: () => ready });
+  const asked = vi.fn(() => void element.dispatchEvent(new Event("error")));
+  element.load = asked;
+  act(() => void element.dispatchEvent(new Event("error")));
+  video.press();
+
+  video.wait(12_000);
+  expect(asked.mock.calls.length).toBeGreaterThanOrEqual(3);
+  expect(button()).toBe("waiting");
+  expect(words()).toBe("Starting…");
+
+  // Made at last: the press still counts.
+  asked.mockImplementation(() => {});
+  ready = HTMLMediaElement.HAVE_CURRENT_DATA;
+  video.load(15);
+  expect(video.playing()).toBe(true);
+});
+
+test("a preview copy that never comes gives the play button back", async () => {
+  const video = await sharedVideo("/shared/c/video.mp4?copy=preview");
+  const element = screen.getByLabelText("Shared video") as HTMLVideoElement;
+  Object.defineProperty(element, "readyState", { get: () => HTMLMediaElement.HAVE_NOTHING });
+  video.press();
+  video.wait(181_000);
+  expect(button()).toBe("rest");
+  expect(video.playing()).toBe(false);
 });
 
 test("the button shrinks with a small player", () => {

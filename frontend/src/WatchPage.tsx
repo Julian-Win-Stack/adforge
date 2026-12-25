@@ -113,7 +113,7 @@ export function WatchPage({ code }: { code: string }) {
             code={code}
             video={link.video}
             download={link.download}
-            onChanged={(download) => setLink({ ...link, download })}
+            onChanged={setLink}
           />
           {question && (
             // Kept while the video plays again, so words not sent yet stay.

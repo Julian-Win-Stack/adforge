@@ -780,7 +780,7 @@ def test_the_fifth_box_starts_with_lines_he_approved_and_saves(client: APIClient
     lines = writing.ASKED_FOR.split("\n")
     assert client.get(WRITING).json()["boxes"]["asked_for"] == writing.ASKED_FOR
     approved = writing.UNCLEAR_REPLY.split("\n") + writing.VIDEO_READY.split("\n")
-    assert len(lines) == 4 and set(lines) <= set(approved)
+    assert len(lines) == 5 and set(lines) <= set(approved)
     assert saves(client, asked_for="Mine")["boxes"]["asked_for"] == "Mine"
 
 

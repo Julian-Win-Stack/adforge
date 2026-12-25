@@ -10,8 +10,9 @@ import {
 import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
 import { fillOffer, offerLines, type OfferNumbers } from "./offerText";
+import { SwitchRow } from "./SwitchRow";
 
-type TextField = Exclude<keyof OfferSettings, "ads_a_month" | "price" | "spots">;
+type TextField = Exclude<keyof OfferSettings, "ads_a_month" | "price" | "spots" | "preview_mark">;
 type Field = { name: TextField; label: string; rows?: number };
 
 /** The form's groups of text fields, in the order a shop meets them. */
@@ -219,6 +220,17 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
                   </label>
                 ))}
               </div>
+            </fieldset>
+            <fieldset className="offer-form-group">
+              <legend>Preview mark</legend>
+              <SwitchRow
+                name="Show the preview mark to people with no card"
+                about={
+                  'While on, their finished ads and the links you send them play with "AdForge preview" across the picture. Shops with a card always get the clean video.'
+                }
+                on={draft.preview_mark}
+                onFlip={() => change("preview_mark", !draft.preview_mark)}
+              />
             </fieldset>
             {GROUPS.map((group) => (
               <fieldset key={group.title} className="offer-form-group">

@@ -30,10 +30,13 @@
 #   2. start the new backend. One that doesn't answer within 120 s is removed: the old one keeps
 #      serving, nothing else was touched, and the deploy fails
 #   3. restart the worker, beat and mail, so no old worker ever takes a task the new code queued.
-#      With app,worker the old worker stops taking tasks, a new one starts beside it, and only
-#      once that one answers is the old one told to stop: it finishes its tasks, for up to 30
-#      minutes. A new one that doesn't answer within 110 s is removed, the old one takes tasks
-#      again and the deploy fails, with the visitors and ads on the old version
+#      With app,worker a new worker starts beside the old one, taking no tasks (starting takes it
+#      a minute). Once it answers, the old one stops taking tasks and the new one is told to take
+#      them, so a task waits a few seconds at most. Only then is the old one told to stop: it
+#      finishes its tasks, for up to 30 minutes. A new one that doesn't answer within 5 minutes
+#      is removed, and the old one never stopped taking tasks. One that answers but doesn't take
+#      them is removed too, and the old one takes them again. Either way the deploy fails, with
+#      the visitors and ads on the old version
 #   4. point the door at the new backend, then tell the old one to stop: it finishes the requests
 #      it has, for up to 30 minutes. The deploy doesn't wait for it; the next one does
 #   5. publish the page, which so never talks to an old backend
@@ -62,8 +65,9 @@ path=quiet
 current=""   # the backend container that serves now
 current_worker="" # the worker container that takes the tasks now
 workers=0         # 1: the worker switches side by side too
-# How far a side-by-side switch is: backend, tasks (the old worker may have stopped taking them),
-# worker (the new one takes them), door; empty once it is over.
+# How far a side-by-side switch is: backend (the new backend, then the new worker, start beside
+# the old ones), tasks (the old worker may have stopped taking them), worker (the new one takes
+# them), door; empty once it is over.
 switching=""
 # The old containers the quiet path stopped, while they can still be started again.
 stopped_backend=""
@@ -72,9 +76,9 @@ door_shut=""    # 1 while the quiet path has the door send requests nowhere, so 
 starting_new="" # 1 while the quiet path starts the new version, until all of it runs
 unanswered=""   # 1 when the quiet path's new backend didn't answer in time
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
-# No task runs meanwhile. The health page calls the worker late after 3 minutes, and up to one
-# passes between two of its check-ins. A worker of 80 processes took 61 s to answer (Dec 25 2026).
-new_worker_seconds=${NEW_WORKER_SECONDS:-110}
+# Nobody waits meanwhile: the old worker goes on. A worker of 80 processes took 61 s to answer
+# (Dec 25 2026).
+new_worker_seconds=${NEW_WORKER_SECONDS:-300}
 old_worker_seconds=${OLD_WORKER_SECONDS:-1800}
 
 busy() {
@@ -209,7 +213,7 @@ why_quiet() {
     return
   fi
   # A jammed one can't be told to stop taking tasks, and the quiet path replaces it.
-  if side_by_side_has worker && ! takes_tasks "$current_worker" && ! takes_tasks "$current_worker"; then
+  if side_by_side_has worker && ! worker_answers "$current_worker" && ! worker_answers "$current_worker"; then
     echo "the worker doesn't answer"
   fi
   # The worker is newer than the backend after a deploy that failed between the two.
@@ -377,9 +381,15 @@ tell_worker() {
   fi
 }
 
-# Whether the worker in container $1 is past its start and takes tasks: only then does it reply.
+# Asks the worker in container $1 for something.
+ask_worker() { docker exec "$1" celery -A adforge inspect -t 5 -d "celery@${1:0:12}" "$2" 2> /dev/null; }
+# Whether it is past its start: only then does it reply.
+worker_answers() { ask_worker "$1" ping > /dev/null; }
+# Whether it also reads the queue the tasks are in.
 takes_tasks() {
-  docker exec "$1" celery -A adforge inspect -t 5 -d "celery@${1:0:12}" ping > /dev/null 2>&1
+  local queues
+  queues=$(ask_worker "$1" active_queues) || true
+  grep -q "'name': 'celery'" <<< "$queues"
 }
 
 # On the way out: what was switched so far is finished or undone, so one version serves.
@@ -395,19 +405,22 @@ drop_the_new_version() {
       return 0
     }
   fi
-  if [[ $switching == tasks ]]; then
+  if [[ $workers == 1 && ( $switching == backend || $switching == tasks ) ]]; then
     read -r id _ < <(new_copy worker "$current_worker") || true
-    if [[ -n "$id" ]] && takes_tasks "$id"; then
-      # Cut off right after its start: it may have an ad's work in hand by now, so it stays.
+    if [[ $switching == tasks && -n "$id" ]] && takes_tasks "$id"; then
+      # Cut off right after it was told to: it may have an ad's work in hand by now, so it stays.
       switching=worker
     else
       if [[ -n "$id" ]] && grep -q " ready\.$" <<< "$(docker logs "$id" 2>&1)"; then
-        # Celery says so just before it takes its first task, which it may finish.
+        # Past its start. One that crashed and started again took tasks by itself, and may finish
+        # them; one that took none ends at once.
         retire "$id" "$old_worker_seconds" || true
       elif [[ -n "$id" ]]; then
         docker rm -f "$id" > /dev/null || true
       fi
-      for try in 1 2 3 4 5 6; do
+      # Told also when this deploy never paused it: an earlier one may have failed to undo its
+      # pause. Not when only the new backend had started.
+      for try in $([[ $switching == backend && -z "$id" ]] || echo 1 2 3 4 5 6); do
         if ((try == 6)); then
           echo "THE OLD WORKER TAKES NO TASKS, so no ad is made. Deploy again." >&2
         elif tell_worker "$current_worker" take_tasks_again; then
@@ -474,25 +487,49 @@ retire() {
   setsid bash -c 'docker stop -t "$2" "$1"; docker rm "$1"' _ "$1" "$2" < /dev/null > /dev/null 2>&1 9<&- &
 }
 
-# Moves the tasks to a new worker while the old one finishes those it runs. In between they wait
-# in the queue: an old worker throws away a task it doesn't know, so it must take none by then.
+# Moves the tasks to a new worker while the old one finishes those it runs. The new one starts
+# first, taking none, because its start takes long. The old one must have stopped taking tasks
+# before the new one takes its first: an old worker throws away a task it doesn't know.
 switch_worker() {
-  local id="" deadline
+  local id="" deadline try mark="$backups/.new-worker-waits"
+  "${compose[@]}" up --no-start --no-deps --no-recreate --scale worker=2 worker
+  read -r id _ < <(new_copy worker "$current_worker") || true
+  if [[ -z "$id" ]]; then
+    echo "The new worker's container could not be made." >&2
+    exit 1
+  fi
+  # For this one start (TAKE_NO_TASKS_YET in backend/adforge/celery.py): the worker removes it as
+  # it reads it. It names this boot, so a reboot before that doesn't leave the worker waiting.
+  mkdir -p "$backups"
+  cat /proc/sys/kernel/random/boot_id > "$mark"
+  docker cp "$mark" "$id:/tmp/take-no-tasks-yet"
+  rm -f "$mark"
+  docker start "$id" > /dev/null
+  deadline=$((SECONDS + new_worker_seconds))
+  until worker_answers "$id"; do
+    if ((SECONDS >= deadline)); then
+      docker logs --tail 80 "$id" >&2 || true
+      echo "The new worker didn't answer within $new_worker_seconds s (its last lines are above)." >&2
+      exit 1
+    fi
+    sleep 2
+  done
+  # From here to the new worker's take_tasks_again, tasks wait in the queue.
   switching=tasks
   if ! tell_worker "$current_worker" cancel_consumer celery; then
     echo "The old worker didn't say it stopped taking tasks (its answer is above)." >&2
     exit 1
   fi
-  "${compose[@]}" up -d --no-deps --no-recreate --scale worker=2 worker
-  read -r id _ < <(new_copy worker "$current_worker") || true
-  deadline=$((SECONDS + new_worker_seconds))
-  until [[ -n "$id" ]] && takes_tasks "$id"; do
-    if ((SECONDS >= deadline)); then
-      [[ -z "$id" ]] || docker logs --tail 80 "$id" >&2 || true
-      echo "The new worker didn't answer within $new_worker_seconds s (its last lines are above)." >&2
+  for try in 1 2 3; do
+    # What counts is whether it takes them, not whether its answer arrived.
+    tell_worker "$id" take_tasks_again || true
+    if takes_tasks "$id"; then break; fi
+    if ((try == 3)); then
+      docker logs --tail 80 "$id" >&2 || true
+      echo "The new worker doesn't take tasks (its last lines are above)." >&2
       exit 1
     fi
-    sleep 2
+    sleep 1
   done
   switching=worker
   retire "$current_worker" "$old_worker_seconds"

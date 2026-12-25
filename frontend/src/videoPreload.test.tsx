@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdsPanel, type PanelAd } from "./AdsPanel";
 import type { Attachment, CardVersion, Message } from "./api";
@@ -48,6 +48,7 @@ function stubObserver() {
   }
   vi.stubGlobal("IntersectionObserver", Watcher);
   return {
+    watches: (element: Element) => watchers.some((one) => one.elements.includes(element)),
     roots: () => watchers.map((watcher) => watcher.options?.root),
     show(element: Element, onScreen: boolean) {
       act(() => {
@@ -241,6 +242,8 @@ test("a scene's clip with no picture loads its first frame only near the screen"
   // Found as soon as it is on the page, which can be before React starts watching it.
   await act(async () => {});
   expect(thumb.getAttribute("preload")).toBe("none");
+  // The clip is drawn a moment before its watch on the screen starts.
+  await waitFor(() => expect(observer.watches(thumb)).toBe(true));
   observer.show(thumb, true);
   expect(thumb.getAttribute("preload")).toBe("metadata");
 });
