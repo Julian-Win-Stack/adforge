@@ -510,6 +510,9 @@ FACE_NOT_NOTED = _developer("face_not_noted")
 END_CARD_WITHOUT_PHOTO = _developer("end_card_without_photo")
 END_CARD_EXAMPLE_FALLBACK = _developer("end_card_example_fallback", failure=False)
 FINISHED_AD_FRAMES_UNAVAILABLE = _developer("finished_ad_frames_unavailable")
+# A finished ad has no copy with "AdForge preview" across it (jobs/preview_copy.py): the clean
+# ad is untouched.
+PREVIEW_COPY_NOT_MADE = _developer("preview_copy_not_made")
 MARKED_FIX_PICTURES_UNAVAILABLE = _developer("marked_fix_pictures_unavailable")
 MARKED_FIX_OWNER_PHOTO_UNREADABLE = _developer("marked_fix_owner_photo_unreadable")
 WORDS_PAGE_MISSING = _developer("words_page_missing")
