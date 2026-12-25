@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
+import { DownloadLock } from "./downloadLock";
 import { isTouchScreen } from "./touchScreen";
 
 /** The name a download link gives a video: the last part of its address. */
@@ -12,23 +13,7 @@ function sharesVideoFiles(name: string): boolean {
   return navigator.canShare({ files: [new File([], name, { type: "video/mp4" })] });
 }
 
-/** Download for a finished video (ticket #1680). On a touch screen whose browser can share
- * files, it opens the phone's own share menu holding the video, so the owner can tap Save
- * Video and find the ad in Photos. Everywhere else, and whenever sharing fails other than by
- * the owner closing the menu, it is the plain download link.
- *
- * Safari opens the share menu only inside the tap itself, so the file is fetched ahead when
- * `early` (the player beside it loads the same address, so the browser's cache usually
- * serves it), or else on the first tap. One control serves one address: give it a new `key`
- * when its video changes, so the old file goes with the old control. */
-export function DownloadVideo({
-  url,
-  fileName,
-  early,
-  className,
-  label,
-  onDownloaded,
-}: {
+type DownloadVideoProps = {
   url: string;
   /** The saved file's name; without it, the last part of the address, as the link names it. */
   fileName?: string;
@@ -38,7 +23,43 @@ export function DownloadVideo({
   /** The video was handed over: the browser took the download link, or the phone's share
    * menu finished with it. Never for a share menu the owner closed. */
   onDownloaded?: () => void;
-}) {
+};
+
+/** Download for a finished video (ticket #1680). On a touch screen whose browser can share
+ * files, it opens the phone's own share menu holding the video, so the owner can tap Save
+ * Video and find the ad in Photos. Everywhere else, and whenever sharing fails other than by
+ * the owner closing the menu, it is the plain download link.
+ *
+ * Safari opens the share menu only inside the tap itself, so the file is fetched ahead when
+ * `early` (the player beside it loads the same address, so the browser's cache usually
+ * serves it), or else on the first tap. One control serves one address: give it a new `key`
+ * when its video changes, so the old file goes with the old control.
+ *
+ * For an account that may not download (`DownloadLock`), it looks the same but holds no address
+ * and fetches nothing: a press opens the offer. */
+export function DownloadVideo(props: DownloadVideoProps) {
+  const openOffer = useContext(DownloadLock);
+  if (openOffer === null) return <OpenDownload {...props} />;
+  return (
+    <button
+      type="button"
+      className={props.className}
+      aria-label={props.label}
+      onClick={() => openOffer()}
+    >
+      Download
+    </button>
+  );
+}
+
+function OpenDownload({
+  url,
+  fileName,
+  early,
+  className,
+  label,
+  onDownloaded,
+}: DownloadVideoProps) {
   const name = fileName ?? lastPart(url);
   const [shares] = useState(() => sharesVideoFiles(name));
   const link = useRef<HTMLAnchorElement>(null);

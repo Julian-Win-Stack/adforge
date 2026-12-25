@@ -388,6 +388,9 @@ export type FreeAdsLimit = {
   /** The account's month of the founding offer (spec #1544), or null when it has none.
    * Absent while the offer is off. */
   month?: OfferMonth | null;
+  /** Whether the account may download its videos (spec #2083); locked only when the server
+   * says false. */
+  download_open?: boolean;
   /** The founding offer the stop box shows in place of "Ask for more ads", or null. */
   offer?: ShopOffer | null;
 };
@@ -1077,7 +1080,7 @@ function shareAddress(sessionId: string, message: number, position: number): str
   return `/api/sessions/${sessionId}/messages/${message}/attachments/${position}/share/`;
 }
 
-/** The link anyone can open, with no account, to watch and download a video the Producer
+/** The link anyone can open, with no account, to watch a video the Producer
  * made (spec #1330): the one that already works for it, or a new one. */
 export async function shareVideo(
   sessionId: string,
@@ -1127,17 +1130,42 @@ export type SharedQuestion = {
   seen_before: boolean;
 };
 
+/** Whether a shared video's page offers Download (spec #2083): not at all ("none": watch only),
+ * the file ("open"), or a press that asks for the shop's card ("ask"), with the offer box and
+ * the shop's own link when this viewer may have it. Back from the card page, `card` says how it
+ * ended ("unknown": Stripe couldn't be asked) and `line` that the card is saved. */
+export type SharedDownload = (
+  { state: "none" } | { state: "open" } | { state: "ask"; box: ShopOffer; shop_link: string | null }
+) & { card?: "saved" | "not_finished" | "unknown"; line?: string };
+
 /** `question` is there only when the page asks: a link from a staff account's session. Staff
  * are asked too, but nothing they answer is kept. */
-export type OpenedLink = { video: string; question?: SharedQuestion };
+export type OpenedLink = { video: string; download: SharedDownload; question?: SharedQuestion };
 
-/** A shared link's video and question, or null when the link was stopped or never was. Asked
- * with no sign-in: the watch page is for anyone holding the link. */
-export async function openSharedLink(code: string, viewer?: string): Promise<OpenedLink | null> {
-  const asked = viewer ? `?viewer=${encodeURIComponent(viewer)}` : "";
-  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/${asked}`);
+/** A shared link's video, Download and question, or null when the link was stopped or never was.
+ * Asked with no sign-in: the watch page is for anyone holding the link. `card` is the card page
+ * the viewer comes back from, whose card the server then keeps. */
+export async function openSharedLink(
+  code: string,
+  viewer: string,
+  card: string | null = null,
+): Promise<OpenedLink | null> {
+  const asked = new URLSearchParams({ viewer, ...(card && { card }) });
+  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/?${asked}`);
   if (response.status === 404) return null;
   return readJson<OpenedLink>(response);
+}
+
+/** Opens the card page for the shop a shared ad was sent to: its address, or null when the link
+ * asks for no card (any more). */
+export async function openSharedCardPage(code: string, viewer: string): Promise<string | null> {
+  if (csrfToken() === null) await fetch("/api/auth/me/");
+  const response = await apiFetch(
+    `/api/shared/${encodeURIComponent(code)}/card/`,
+    jsonRequest("POST", { viewer }),
+  );
+  if (response.status === 404) return null;
+  return (await readJson<{ url: string }>(response)).url;
 }
 
 /** The watch page's code of the video in a chat whose "ad is ready" email had the chat's address
@@ -1576,6 +1604,8 @@ export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
     // Older servers had 3 for every account and sent no number.
     free_ads: Number.isSafeInteger(limit.free_ads) ? (limit.free_ads as number) : 3,
   };
+  // Left out by servers from before the download lock.
+  if (typeof limit.download_open === "boolean") read.download_open = limit.download_open;
   // Sent only while the founding offer is on: then both keys come, each maybe null.
   if ("month" in limit || "offer" in limit) {
     read.month = offerMonthOf(limit.month);
@@ -2174,17 +2204,11 @@ export type PostQuestionAd = {
 };
 export type PostAnswerPick = "yes" | "not_yet";
 
-/** The chat's ads still to be asked about for its signed-in owner, and every finished ad of
- * the chat a recorded play of theirs took to half (`watched`); none for anyone else. */
-export async function readPostQuestion(
-  sessionId: string,
-): Promise<{ ads: PostQuestionAd[]; watched: number[] }> {
+/** The chat's ads still to be asked about for its signed-in owner; none for anyone else. */
+export async function readPostQuestion(sessionId: string): Promise<PostQuestionAd[]> {
   const response = await apiFetch(`/api/sessions/${sessionId}/post-question/`);
-  const said = await readJson<{ ads?: PostQuestionAd[]; watched?: number[] }>(response);
-  return {
-    ads: Array.isArray(said?.ads) ? said.ads : [],
-    watched: Array.isArray(said?.watched) ? said.watched : [],
-  };
+  const said = await readJson<{ ads?: PostQuestionAd[] }>(response);
+  return Array.isArray(said?.ads) ? said.ads : [];
 }
 
 /** Saves a pick (no `why`), a Send (`why`, blank allowed) or a close. Only staff read it. */

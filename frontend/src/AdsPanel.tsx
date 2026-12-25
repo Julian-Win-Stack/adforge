@@ -12,6 +12,7 @@ import { CloseIcon } from "./icons";
 import type { MarkFixSource } from "./MarkFixPanel";
 import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
+import { useSaveMenus } from "./downloadLock";
 import { DownloadVideo } from "./DownloadVideo";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
@@ -71,7 +72,6 @@ export function AdsPanel({
   onChoose,
   onClose,
   onMarkFix,
-  onDownloaded,
   ask,
   earlier,
   postQuestion = null,
@@ -87,8 +87,6 @@ export function AdsPanel({
   onChoose: (ad: number) => void;
   onClose: () => void;
   onMarkFix: (source: MarkFixSource, trigger: HTMLButtonElement) => void;
-  /** The owner downloaded a video of this ad, its newest or an earlier one. */
-  onDownloaded?: (ad: number) => void;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
   /** “Would you post this ad?” under the shown ad's video, for the chat's own shop owner. */
@@ -196,7 +194,6 @@ export function AdsPanel({
           sessionId={sessionId}
           entry={shown}
           onMarkFix={onMarkFix}
-          onDownloaded={onDownloaded}
           ask={ask?.ad === shown.ad ? ask : null}
           earlier={earlier?.ad === shown.ad ? earlier : null}
           postQuestion={postQuestion}
@@ -217,7 +214,6 @@ function EarlierVersion({
   devNoted = false,
   playing,
   onPlay,
-  onDownloaded,
 }: {
   sessionId: string | null;
   video: PanelAd["videos"][number];
@@ -226,7 +222,6 @@ function EarlierVersion({
   devNoted?: boolean;
   playing: boolean;
   onPlay: () => void;
-  onDownloaded?: () => void;
 }) {
   const share = useShare({
     sessionId: sessionId ?? "",
@@ -252,7 +247,6 @@ function EarlierVersion({
         url={video.attachment.url}
         early={false}
         label={`Download version ${number}`}
-        onDownloaded={onDownloaded}
       />
       {sessionId !== null && (
         <>
@@ -272,7 +266,6 @@ function AdView({
   ask,
   earlier,
   onMarkFix,
-  onDownloaded,
   postQuestion,
   fixPointer,
   devNotes,
@@ -280,7 +273,6 @@ function AdView({
 }: {
   sessionId: string | null;
   entry: PanelAd;
-  onDownloaded?: (ad: number) => void;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
   postQuestion: PostQuestion | null;
@@ -315,6 +307,7 @@ function AdView({
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
   const src = useSavedVideo(video, showing?.attachment.url ?? "", { save: true });
+  const saveMenus = useSaveMenus();
   const look = usePlayThrough(video, src ?? "");
   const picture = pictureLook(look);
   const isNewest = showing === newest;
@@ -391,6 +384,7 @@ function AdView({
               className={`results-panel-video ${picture.className}`}
               style={picture.style}
               controls={look.controls}
+              {...saveMenus}
               playsInline
               preload="auto"
               src={src}
@@ -419,7 +413,6 @@ function AdView({
               className="results-panel-download tap-area"
               url={newest.attachment.url}
               early
-              onDownloaded={() => onDownloaded?.(entry.ad)}
             />
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
@@ -483,7 +476,6 @@ function AdView({
                       )
                     }
                     playing={showing === one}
-                    onDownloaded={() => onDownloaded?.(entry.ad)}
                     onPlay={() => play(index)}
                   />
                 ))}

@@ -19,7 +19,7 @@ from pathlib import Path
 from django.conf import settings
 
 from adforge import file_store
-from adforge.media import VIDEO_FILE_ONLY, playback_audio_stream
+from adforge.media import VIDEO_FILE_ONLY, failure_detail, playback_audio_stream
 from chat.models import Message, Session
 from jobs import notices
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
@@ -78,7 +78,7 @@ def shrink(session: Session, key: str) -> None:
         _check(path, copy, size)
     except (subprocess.SubprocessError, OSError, _NotTheSame) as failed:
         copy.unlink(missing_ok=True)
-        _not_shrunk(session, key, _short(failed))
+        _not_shrunk(session, key, failure_detail(failed))
         return
     if copy.stat().st_size >= path.stat().st_size:
         # Already smaller than any copy: the original is kept.
@@ -176,9 +176,3 @@ def _check(path: Path, copy: Path, size: tuple[int, int]) -> None:
     before, after = file_duration(path), file_duration(copy)
     if before is None or after is None or abs(before - after) > _LENGTH_SLACK_SECONDS:
         raise _NotTheSame(f"the copy lasts {after} s, the original {before} s")
-
-
-def _short(failed: BaseException) -> str:
-    said = failed.stderr if isinstance(failed, subprocess.CalledProcessError) else None
-    detail = said.decode(errors="replace").strip() if isinstance(said, bytes) else str(failed)
-    return detail[-500:] or type(failed).__name__

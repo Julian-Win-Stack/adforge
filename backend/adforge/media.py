@@ -30,3 +30,10 @@ def playback_audio_stream(file: Path, *, timeout: int) -> int | None:
         return None
     track = next((stream for stream in streams if stream["disposition"]["default"]), streams[0])
     return int(track["index"])
+
+
+def failure_detail(failed: BaseException) -> str:
+    """Why an ffmpeg run failed, for a developer: the end of what it said, or the error itself."""
+    said = failed.stderr if isinstance(failed, subprocess.CalledProcessError) else None
+    detail = said.decode(errors="replace").strip() if isinstance(said, bytes) else str(failed)
+    return detail[-500:] or type(failed).__name__

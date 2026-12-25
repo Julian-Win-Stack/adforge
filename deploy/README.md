@@ -1,7 +1,7 @@
 # The cloud machine
 
 The whole app runs on one Azure machine with Docker Compose, the same services as on a Mac:
-Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, `mail` (reads the connected Gmail accounts), and Caddy in front.
+Postgres, Redis, Django (gunicorn), one Celery worker (two while a deploy switches it side by side), Celery beat, `mail` (reads the connected Gmail accounts), and Caddy in front.
 
 - Caddy is the only thing reachable from outside (ports 80 and 443). It gets the https
   certificate by itself, asks for the password (the lock), passes `/api` to Django, and
@@ -51,6 +51,7 @@ RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop
 # STAFF_ALERTS_TO=<email>   the one address every email to staff goes to; unset, each goes to every active staff account, one Resend email apiece
 # STUCK_ALERTS=1   emails staff when a shop gets stuck (spec #1830; docs/how-it-works.md "Stuck alerts"); 0 sends none
 # DEPLOY_SIDE_BY_SIDE=app   deploys start the new app beside the old one, so people using the app never hold one back (see Deploying); unset, every deploy waits for a quiet app
+#                           app,worker: the worker too, so ads being made never hold one back either. Two workers then run for up to 30 minutes: check the memory first
 # MACHINE_NAME=live   names this machine on each finished video's stamp and on dev notes (spec #1974); default LANGFUSE_ENVIRONMENT. deploy.sh adds the commit and branch it built (GIT_COMMIT, GIT_BRANCH), so staff see "Made on <machine> · <branch> · <commit> · <time>" under each ad
 # READY_EMAILS=1   emails a shop owner when the ads they picked are ready (spec #1787); 0 sends none. Needs PUBLIC_APP_URL for the link, else off
 # SCREEN_RECORDINGS=0   records no shop owner's screen (see Screen recordings below); on by default
@@ -176,10 +177,10 @@ say what `backend/accounts/starting_terms.md` says.
   cookies redacted) to `/data/logs/media.log` in the `caddydata` volume, rolled at 20 MiB, 3 kept.
 - A changed `deploy/.env` (a new `SITE_ADDRESS` or `WEBSITE_ADDRESS`, say) takes effect only
   when `deploy.sh` restarts the services; `caddy reload` keeps the old values.
-- Never restart the worker while ads are being made: a worker that starts alone takes every
-  running step for dead (`agents/tasks.py`, `carry_on_after_the_worker_starts`). A machine
+- Never restart the worker by hand while ads are being made (`docker compose restart worker`, or
+  `up` on a changed one): a worker that starts alone takes every running step for dead (`agents/tasks.py`, `carry_on_after_the_worker_starts`). A machine
   reboot restarts the worker too. A second worker started beside a live one leaves its work
-  alone (`agents/live_workers.py`).
+  alone (`agents/live_workers.py`), which is how a deploy with `app,worker` switches it.
 - Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
   deploying user's `~/deploy-backups`): into an empty database,
   `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.
@@ -220,22 +221,40 @@ Then it takes one of two paths and prints which and why.
 3. Start the new backend beside the old one. If it doesn't answer a request that reads the
    database within 120 s, it is removed, nothing else is touched, the old one keeps serving and
    the deploy fails. The database changes stay: the old code runs with them.
-4. If an ad has started meanwhile, wait for it. Restart the worker, beat and mail. Before the visitors move, because a worker throws away a
-   task it doesn't know, and only new code queues new tasks.
+4. If an ad has started meanwhile, wait for it. Restart the worker, beat and mail. Before the
+   visitors move, because a worker throws away a task it doesn't know, and only new code queues
+   new tasks.
 5. Point the door at the new backend: its name goes into `/etc/caddy/backend` (the `caddyrules`
    volume), which Caddy reads for every request. The old one is told to stop: it finishes the
    requests it has, for up to 30 minutes, and is removed. The deploy doesn't wait for that. A
    reboot doesn't bring it back.
 6. Publish the page and have Caddy reload its rules.
 
-A machine that says `app` still takes the quiet path when:
+**The worker side by side too** (ads go on through the deploy), with
+`DEPLOY_SIDE_BY_SIDE=app,worker`. Two steps differ:
+
+- Step 1 waits for no ad, only for a backend or worker still finishing since the last deploy.
+- Step 4 doesn't stop the worker first. The old one stops taking tasks, a new one starts beside it,
+  and once that one answers the old one is told to stop: it finishes the tasks it runs, for up to
+  30 minutes, then Docker ends it. The deploy doesn't wait for that, and a reboot doesn't bring it
+  back. Tasks sent in between wait in the queue while the new worker starts (about a minute with 80 processes). The
+  next piece of each ad runs on the new worker. Then beat and mail restart.
+- A new worker that doesn't answer within 110 s is removed (one that did start finishes what it took first), the old one takes tasks again, the new
+  backend is removed, and the deploy fails with visitors and ads on the old version.
+- A task sent with a delay that the old worker already holds (`countdown`: today the staff email about a shared
+  video's answer and the summary of an idle chat) runs once the old worker is done.
+- Two workers need twice a worker's idle memory (about 0.23 GB for each of `WORKER_CONCURRENCY`)
+  and database connections (at most 300 in all, `compose.yml`).
+
+A machine that says `app` or `app,worker` still takes the quiet path when:
 
 - a waiting database change is not safe beside the running code (`manage.py check_database_changes`);
 - the commits between the running version and the new one add or remove a line in
   `quiet-deploys.txt`;
 - the door, Postgres or Redis changed (definition, image, their values in `.env`, a replaced
   `gate.caddy`), or a service was added or removed;
-- it can't tell which backend or commit runs now, as after a deploy that was cut off halfway.
+- it can't tell which backend, worker or commit runs now, as after a deploy that was cut off halfway;
+- with `app,worker`, the worker is jammed and doesn't answer.
 
 `FORCE=1` skips the waits on either path, and doesn't change the path. Either path ends by
 checking that the worker, beat and mail run, and fails if they don't: deploy again.
@@ -251,12 +270,14 @@ git fetch origin main && git checkout --detach FETCH_HEAD && deploy/deploy.sh "$
 Started by the old `deploy.sh`, a change that fails leaves the page and the website up but the API
 and the worker off, until a deploy that works (this one again, or the commit from before).
 
-To switch back, remove the line: the next deploy
-takes the quiet path. So does going back to a commit from before this layout.
+To switch back, remove the line (or the `,worker`): the next deploy
+takes the quiet path (or waits for ads again). So does going back to a commit from before this layout.
 
 While an old backend is still finishing, two containers run for the `backend` service, and
 `docker compose exec backend` picks the old one. Use the name in
-`docker compose -f deploy/compose.yml exec web cat /etc/caddy/backend` when it matters which.
+`docker compose -f deploy/compose.yml exec web cat /etc/caddy/backend` when it matters which. The
+same goes for `worker`: the old one is the one `docker inspect -f '{{.HostConfig.RestartPolicy.Name}}'`
+says `no` for.
 
 - **The door (`web`) keeps running through a deploy**, so page loads, videos and downloads go on.
   The page and the website go into a folder on the `page` volume and take over in one step
@@ -287,7 +308,7 @@ While an old backend is still finishing, two containers run for the `backend` se
 A machine can follow one branch: every 20 s `deploy/follow.sh` asks GitHub where the branch
 is, and when it has moved, runs `deploy.sh <branch>`. A push is live about a minute later,
 with no one asked. Then it checks the app: the API answers, and 20 s later every service still
-runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads and, on the quiet path, people using the app (here up to 30 min;
+runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads (unless the machine switches its worker side by side) and, on the quiet path, people using the app (here up to 30 min;
 if it is still in use then, the next check tries again). A commit whose deploy failed is left
 alone until the branch moves again.
 

@@ -94,9 +94,7 @@ test("Share makes a link anyone can open, copies it, and Stop sharing ends it", 
   expect(link.value).toBe("https://app.example/watch/code-1");
   expect(link.readOnly).toBe(true);
   expect(await navigator.clipboard.readText()).toBe("https://app.example/watch/code-1");
-  expect(
-    panel().getByText("Link copied. Anyone with it can watch and download this video."),
-  ).toBeTruthy();
+  expect(panel().getByText("Link copied. Anyone with it can watch this video.")).toBeTruthy();
   expect(calls).toEqual([{ method: "POST", path: SHARE }]);
 
   await navigator.clipboard.writeText("something else");
@@ -152,9 +150,7 @@ test("when copying fails the link is there to copy by hand", async () => {
 
   const link = (await panel().findByLabelText("Link to share")) as HTMLInputElement;
   expect(link.value).toBe("https://app.example/watch/code-1");
-  expect(
-    panel().getByText("Anyone with this link can watch and download this video."),
-  ).toBeTruthy();
+  expect(panel().getByText("Anyone with this link can watch this video.")).toBeTruthy();
   expect(panel().queryByText(/Link copied/)).toBeNull();
 });
 

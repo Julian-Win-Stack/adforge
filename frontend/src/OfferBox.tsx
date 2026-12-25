@@ -20,6 +20,7 @@ export function OfferBox({
   busy = false,
   seenAs,
   beforeButton,
+  afterButton,
 }: {
   lines: string[];
   note?: string;
@@ -35,6 +36,8 @@ export function OfferBox({
   seenAs?: OfferPlace;
   /** Drawn just above the button: the pay link's email box (ticket #1989). */
   beforeButton?: ReactNode;
+  /** Drawn just under the button: a shared ad's other way on (ticket #2085). */
+  afterButton?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useHalfOnScreen(box, seenAs !== undefined, () => {
@@ -77,6 +80,7 @@ export function OfferBox({
         </button>
         {buttonNote.trim() && <span className="offer-box-button-note">{buttonNote}</span>}
       </div>
+      {afterButton}
       {smallPrint.trim() && (
         <p className="offer-box-small-print">
           {pieces.map((piece, index) => (

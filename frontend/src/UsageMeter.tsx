@@ -90,8 +90,8 @@ export function UsageMeter({ limit, onPricing }: { limit: FreeAdsLimit; onPricin
 }
 
 /** The Pricing window: the count, then the founding offer box with the server's own words.
- * It opens from the meter's See pricing, or by itself right after a shop downloads an ad it
- * has watched (`seenAs` says which, for the activity record).
+ * It opens from the meter's See pricing, or by a press on a locked Download (`seenAs` says
+ * which, for the activity record).
  * Its button opens Stripe's card page (`card`) or pay page (`pay`, `retry`) through
  * `onPress`, which leaves the page on success. */
 export function PricingWindow({

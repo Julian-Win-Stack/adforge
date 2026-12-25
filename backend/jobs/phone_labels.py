@@ -29,7 +29,7 @@ class RelabelFailed(Exception):
 
 def level_of(video: Path) -> int | None:
     """The H.264 level `video` says it needs, times ten; None for a file with no H.264."""
-    found = _probe(video)
+    found = probe(video)
     return found.level if found is not None else None
 
 
@@ -39,7 +39,7 @@ def relabel_for_phones(video: Path) -> bool:
     the header changes; every frame decodes to the same picture and the sound is copied.
     The file is swapped whole, at the same place, only once the copy holds the same streams,
     frames and length. False, untouched, for any other file."""
-    before = _probe(video)
+    before = probe(video)
     if before is None or before.level <= PHONE_LEVEL:
         return False
     # H.264 counts its time in fields, two to a frame.
@@ -60,7 +60,7 @@ def relabel_for_phones(video: Path) -> bool:
             raise RelabelFailed(f"ffmpeg took over {late.timeout:g} seconds") from late
         if ran.returncode != 0:
             raise RelabelFailed(ran.stderr.strip()[-2000:])
-        after = _probe(relabelled)
+        after = probe(relabelled)
         if after is None or after.level > PHONE_LEVEL:
             level = after.level if after is not None else None
             raise RelabelFailed(f"its new label is level {level}, still above {PHONE_LEVEL}")
@@ -83,8 +83,10 @@ def relabel_for_phones(video: Path) -> bool:
 
 
 @dataclass(frozen=True)
-class _Probed:
+class Probed:
     level: int
+    width: int
+    height: int
     frame_rate: Fraction
     # Each stream's kind, in order, such as ("video", "audio").
     streams: tuple[str, ...]
@@ -92,7 +94,7 @@ class _Probed:
     seconds: float
 
 
-def _probe(video: Path) -> _Probed | None:
+def probe(video: Path) -> Probed | None:
     """What ffprobe reads of an MP4 whose first picture is H.264; None for any other file."""
     probed = subprocess.run(
         [settings.FFPROBE, "-v", "error", "-show_streams", "-show_format", "-of", "json"]
@@ -109,8 +111,10 @@ def _probe(video: Path) -> _Probed | None:
     if not pictures or pictures[0].get("codec_name") != "h264" or "level" not in pictures[0]:
         return None
     picture = pictures[0]
-    return _Probed(
+    return Probed(
         level=int(picture["level"]),
+        width=int(picture["width"]),
+        height=int(picture["height"]),
         frame_rate=Fraction(picture["r_frame_rate"]),
         streams=tuple(stream.get("codec_type", "") for stream in streams),
         frames=str(picture.get("nb_frames", "")),

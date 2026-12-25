@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,13 +21,19 @@ ROOT = Path(__file__).resolve().parents[2]
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
 args=" $* "
-# The backend's containers (backend_copies in deploy.sh), one a line: id, running, restart
-# policy, name.
+# The backend's and the worker's containers (copies_of in deploy.sh), one a line: id, running,
+# restart policy, name.
 copies=$(dirname "$CALLS")/copies
-if [[ "$args" == " ps -aq "* ]]; then
-  cut -d' ' -f1 "$copies" 2>/dev/null; exit 0
+workers=$(dirname "$CALLS")/workers
+touch "$copies" "$workers"
+if [[ "$args" == " ps -aq "*"service=worker "* ]]; then
+  cut -d' ' -f1 "$workers"; exit 0
+elif [[ "$args" == " ps -aq "* ]]; then
+  cut -d' ' -f1 "$copies"; exit 0
 elif [[ "$args" == " inspect -f {{.Id}} "* ]]; then
-  cat "$copies"; exit 0
+  for id in "${@:4}"; do grep -h "^$id " "$copies" "$workers"; done; exit 0
+elif [[ "$args" == *" inspect -f {{range .Config.Env}}"*" old-worker " ]]; then
+  echo "GIT_COMMIT=${WORKER_COMMIT:-${RUNNING_COMMIT:-}}"; exit 0
 elif [[ "$args" == *" inspect -f {{range .Config.Env}}"* ]]; then
   echo "GIT_COMMIT=${RUNNING_COMMIT:-}"; exit 0
 elif [[ "$args" == *" inspect -f {{index .Config.Labels "* ]]; then
@@ -36,9 +43,28 @@ elif [[ "$args" == " image inspect "* ]]; then
 elif [[ "$args" == *" inspect -f {{.Name}} "* ]]; then
   echo "/adforge-backend-1"; exit 0
 elif [[ "$args" == " update --restart=no "* ]]; then
-  sed -i "s/^$3 true unless-stopped/$3 true no/" "$copies"; exit 0
+  sed -i "s/^$3 true unless-stopped/$3 true no/" "$copies" "$workers"
+  # The deploy is cut off right here, once.
+  [[ "$3" == "${CUT_OFF_AT:-}" && $(grep -c "restart=no $3" "$CALLS") == 1 ]] && kill -TERM "$PPID"
+  exit 0
 elif [[ "$args" == " rm "* ]]; then
-  sed -i "/^${@: -1} /d" "$copies"; exit 0
+  sed -i "/^${@: -1} /d" "$copies" "$workers"; exit 0
+elif [[ "$args" == *" cancel_consumer celery " ]]; then
+  [[ "${WORKER_DEAF:-0}" == 1 ]] && { echo "Error: No nodes replied"; exit 69; }
+  echo "->  celery@old-worker: OK"; exit 0
+elif [[ "$args" == *" take_tasks_again " ]]; then
+  # Doesn't hear the first UNDO_FAILS times.
+  (($(grep -c "take_tasks_again" "$CALLS") <= ${UNDO_FAILS:-0})) && exit 69
+  echo "->  celery@old-worker: OK"; exit 0
+elif [[ "$args" == " exec old-worker celery "*" ping " ]]; then
+  exit "${WORKER_JAMMED:-0}"
+elif [[ "$args" == " logs new-worker " ]]; then
+  echo "${NEW_WORKER_LOG:-}"; exit 0
+elif [[ "$args" == " exec new-worker celery "*" ping " ]]; then
+  # Answers from the NEW_WORKER_ANSWERS-th time on.
+  (($(grep -c "exec new-worker .* ping$" "$CALLS") >= ${NEW_WORKER_ANSWERS:-1})); exit
+elif [[ "$args" == *" --scale worker=2 "* ]]; then
+  echo "new-worker true unless-stopped /adforge-worker-2" >> "$workers"
 elif [[ "$args" == *" config --hash "* ]]; then
   printf 'backend new\nweb %s\n' "${WEB_HASH:-hash-1}"; exit 0
 elif [[ "$args" == *" ps -q web "* ]]; then
@@ -120,7 +146,7 @@ exit 0
 # A copy told to stop before this deploy is done after one wait.
 FAKE_SLEEP = """#!/usr/bin/env bash
 echo "sleep $*" >> "$CALLS"
-sed -i "/^before-id true no/d" "$(dirname "$CALLS")/copies" 2>/dev/null
+sed -i "/^before-[a-z]* true no/d" "$(dirname "$CALLS")"/{copies,workers} 2>/dev/null
 exit 0
 """
 
@@ -517,8 +543,10 @@ def test_a_commit_from_before_the_page_folder_still_deploys(tmp_path: Path) -> N
     assert _door(tmp_path) == ["up"]
 
 
-def _side_by_side(value: str = "app", copies: str = "") -> Callable[[list[str]], None]:
-    """A machine that says so in deploy/.env, with one backend serving."""
+def _side_by_side(
+    value: str = "app", copies: str = "", workers: str = ""
+) -> Callable[[list[str]], None]:
+    """A machine that says so in deploy/.env, with one backend serving and one worker."""
 
     def setup(git: list[str]) -> None:
         repo = Path(git[-1])
@@ -531,6 +559,9 @@ def _side_by_side(value: str = "app", copies: str = "") -> Callable[[list[str]],
         (repo / "deploy/.env").write_text(f"KEY=1\nDEPLOY_SIDE_BY_SIDE={value}\n")
         (repo.parent / "copies").write_text(
             copies or "old-id true unless-stopped /adforge-backend-1\n"
+        )
+        (repo.parent / "workers").write_text(
+            workers or "old-worker true unless-stopped /adforge-worker-1\n"
         )
 
     return setup
@@ -560,6 +591,16 @@ def _switch(tmp_path: Path) -> list[str]:
         (" up -d --no-deps backend\n", "new backend"),
         (" rm -f new-id", "new backend removed"),
         (" rm -f before-id", "earlier backend removed"),
+        (" exec old-worker celery -A adforge control -t 10 -d celery@old-worker cancel", "pause"),
+        (" --scale worker=2 worker", "new worker"),
+        (" exec new-worker celery -A adforge inspect ", "ask the new worker"),
+        (" update --restart=no old-worker", "old worker never starts again"),
+        (" kill --signal TERM old-worker", "old worker told to stop"),
+        (" up -d --no-deps beat mail", "beat and mail"),
+        (" exec old-worker celery -A adforge control -t 10 -d celery@old-worker take", "resume"),
+        (" kill --signal TERM before-worker", "earlier worker told to stop again"),
+        (" rm -f new-worker", "new worker removed"),
+        (" rm -f before-worker", "earlier worker removed"),
         (" up -d --remove-orphans", "quiet switch"),
     ]
     calls = (tmp_path / "calls.txt").read_text().splitlines()
@@ -895,6 +936,238 @@ def test_force_waits_for_nothing_and_stays_side_by_side(tmp_path: Path) -> None:
     assert _switch(tmp_path) == ["earlier backend removed", *SIDE_BY_SIDE]
 
 
+WORKER_TOO = [
+    *SIDE_BY_SIDE[:4],
+    "pause",
+    "new worker",
+    "ask the new worker",
+    "old worker never starts again",
+    "old worker told to stop",
+    "beat and mail",
+    *SIDE_BY_SIDE[5:],
+]
+
+
+def test_with_the_worker_side_by_side_nothing_is_waited_for(tmp_path: Path) -> None:
+    """Ads are being made and someone is on the app all along."""
+    result, steps, _ = _deploy(
+        tmp_path,
+        busy=[3] * 9,
+        setup=_side_by_side("app,worker"),
+        PEOPLE="1",
+        RUNNING_COMMIT="running",
+        NEW_WORKER_ANSWERS="2",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "check" not in steps
+    assert "dump" in steps
+    answered = WORKER_TOO.index("ask the new worker")
+    assert _switch(tmp_path) == [
+        *WORKER_TOO[:answered],
+        "ask the new worker",
+        *WORKER_TOO[answered:],
+    ]
+    # Compose would remove one of the two workers if an `up` named the service again.
+    calls = tmp_path / "calls.txt"
+    assert calls.read_text().count(" worker\n") == 1
+    # Docker ends an old worker or backend that isn't done after 30 minutes. The deploy doesn't
+    # wait for it.
+    until = time.monotonic() + 5
+    while not {"docker stop -t 1800 old-worker", "docker stop -t 1900 old-id"} <= set(
+        calls.read_text().splitlines()
+    ):
+        assert time.monotonic() < until
+        time.sleep(0.05)
+
+
+def test_a_new_worker_that_never_starts_leaves_the_old_version_as_it_was(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        NEW_WORKER_ANSWERS="99",
+        NEW_WORKER_SECONDS="0",
+        UNDO_FAILS="1",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    # Asked once more before it goes: one that takes tasks by now is not killed.
+    assert _switch(tmp_path) == [
+        *WORKER_TOO[:7],
+        "ask the new worker",
+        "new worker removed",
+        "resume",
+        "resume",
+        "new backend removed",
+    ]
+    assert (tmp_path / "workers").read_text().startswith("old-worker true unless-stopped")
+    assert (tmp_path / "copies").read_text().startswith("old-id true unless-stopped")
+    assert "The new worker didn't answer" in result.stderr
+    assert "the old one keeps serving" in result.stderr
+
+
+def test_a_new_worker_that_started_but_does_not_answer_finishes_what_it_took(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        NEW_WORKER_ANSWERS="99",
+        NEW_WORKER_SECONDS="0",
+        NEW_WORKER_LOG="[INFO/MainProcess] celery@new-worker ready.",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path)[-2:] == ["resume", "new backend removed"]
+    calls = (tmp_path / "calls.txt").read_text()
+    assert "docker kill --signal TERM new-worker" in calls
+    assert "rm -f new-worker" not in calls
+
+
+def test_a_jammed_worker_takes_the_quiet_path(tmp_path: Path) -> None:
+    """Else the deploy that brings its fix could never go through."""
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        WORKER_JAMMED="1",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _switch(tmp_path) == QUIET
+    assert "the worker doesn't answer" in result.stdout
+
+
+def test_cut_off_while_it_retires_the_old_worker_it_still_tells_it_to_stop(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        CUT_OFF_AT="old-worker",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path)[7:] == [
+        "old worker never starts again",
+        "old worker never starts again",
+        "old worker told to stop",
+        "new backend removed",
+        "beat and mail",
+    ]
+
+
+def test_an_old_worker_that_does_not_say_it_paused_takes_tasks_again(tmp_path: Path) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        WORKER_DEAF="1",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path) == [*WORKER_TOO[:5], "resume", "new backend removed"]
+
+
+def test_a_new_worker_that_answers_on_the_way_out_keeps_the_tasks(tmp_path: Path) -> None:
+    """It may have an ad's work in hand by then, which removing it would cut off."""
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side("app,worker"),
+        RUNNING_COMMIT="running",
+        NEW_WORKER_ANSWERS="2",
+        NEW_WORKER_SECONDS="0",
+    )
+
+    assert result.returncode not in (0, 75, 76)
+    assert _switch(tmp_path) == [
+        *WORKER_TOO[:7],
+        *WORKER_TOO[6:9],
+        "new backend removed",
+        "beat and mail",
+    ]
+    assert "already changed to the new one" in result.stderr
+
+
+def test_a_worker_still_finishing_from_the_last_deploy_is_waited_for(tmp_path: Path) -> None:
+    finishing = (
+        "before-worker true no /adforge-worker-1\nold-worker true always /adforge-worker-2\n"
+    )
+
+    result, steps, _ = _deploy(
+        tmp_path,
+        busy=[3] * 9,
+        setup=_side_by_side("app,worker", workers=finishing),
+        RUNNING_COMMIT="running",
+    )
+
+    # Never asks about ads, before or after the save.
+    assert steps[3:5] == ["sleep", "dump"]
+    assert "check" not in steps
+    assert _switch(tmp_path)[:2] == ["earlier worker told to stop again", "database changes"]
+    assert "the worker from before the last deploy is still finishing its tasks" in result.stdout
+
+
+def test_force_removes_a_worker_still_finishing(tmp_path: Path) -> None:
+    finishing = (
+        "before-worker true no /adforge-worker-1\nold-worker true always /adforge-worker-2\n"
+    )
+
+    result, steps, _ = _deploy(
+        tmp_path,
+        busy=[3] * 9,
+        setup=_side_by_side("app,worker", workers=finishing),
+        RUNNING_COMMIT="running",
+        FORCE="1",
+    )
+
+    assert steps[3] == "dump"
+    assert _switch(tmp_path)[:2] == ["earlier worker removed", "database changes"]
+
+
+def test_not_knowing_which_worker_takes_the_tasks_takes_the_quiet_path(tmp_path: Path) -> None:
+    two = "a true always /adforge-worker-1\nb true always /adforge-worker-2\n"
+
+    result, steps, _ = _deploy(
+        tmp_path,
+        busy=[1, 0, 0],
+        setup=_side_by_side("app,worker", workers=two),
+        RUNNING_COMMIT="running",
+    )
+
+    assert _switch(tmp_path) == QUIET
+    # The quiet path waits as ever.
+    assert steps[2:5] == ["check", "sleep", "check"]
+    assert "can't tell which worker takes the tasks now" in result.stdout
+
+
+def test_a_quiet_line_only_the_workers_commit_has_takes_the_quiet_path(tmp_path: Path) -> None:
+    """After a deploy that failed once the worker had changed, it runs newer code than the
+    backend: going back from there needs a quiet app too."""
+
+    def setup(git: list[str]) -> None:
+        _side_by_side("app,worker")(git)
+        lines = Path(git[-1]) / "deploy/quiet-deploys.txt"
+        lines.write_text("# a note\nMove x: old misreads\n")
+        subprocess.run([*git, "commit", "-qam", "newer"], check=True)
+        subprocess.run([*git, "tag", "newer"], check=True)
+        subprocess.run([*git, "checkout", "-q", "running"], check=True)
+
+    result, _, _ = _deploy(
+        tmp_path, busy=[0], setup=setup, RUNNING_COMMIT="running", WORKER_COMMIT="newer"
+    )
+
+    assert _switch(tmp_path) == QUIET
+    assert "deploy/quiet-deploys.txt: Move x: old misreads" in result.stdout
+
+
 def _services() -> dict[str, dict[str, object]]:
     services = yaml.safe_load((ROOT / "deploy/compose.yml").read_text())["services"]
     assert isinstance(services, dict)
@@ -917,6 +1190,14 @@ def test_a_page_only_deploy_leaves_nothing_of_the_door_changed() -> None:
     # Not on the backend: a database change that fails must not take the page down.
     assert "depends_on" not in page
     assert web["depends_on"] == {"page": {"condition": "service_completed_successfully"}}
+
+
+def test_the_two_workers_of_a_switch_share_the_cut_out_models_lock() -> None:
+    """Each run of it takes 7 GB, and a lock in a container's own /tmp holds only there."""
+    worker = _services()["worker"]
+
+    assert "media:/app/media" in str(worker["volumes"])
+    assert "/app/media/" in str(worker["environment"]["CUT_OUT_LOCK"])  # type: ignore[index]
 
 
 def test_every_up_applies_the_database_changes_before_the_new_code_starts() -> None:

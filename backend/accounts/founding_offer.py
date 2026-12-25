@@ -327,6 +327,14 @@ def offer_for(user: User) -> dict[str, Any] | None:
     return _offer(list(Payer.of(user).cards()))
 
 
+def download_open(box: dict[str, Any] | None) -> bool:
+    """The one rule for who may download a video the Producer made (spec #2083): whoever is
+    offered no box, by `offer_for` for an account or `pay_link.box_for` for an email. So staff
+    and every shop with a card on file or a payment may, everyone may while the offer is off,
+    and whoever may not always has a box to open."""
+    return box is None or not is_on()
+
+
 def _offer(cards: list[Card]) -> dict[str, Any] | None:
     """The box offered to whoever has these cards, an account or an email waiting for one."""
     if any(card.paid_at is not None for card in cards):
@@ -389,6 +397,10 @@ class Payer:
 
     user: User | None
     email: str
+    # The email Stripe's page is given in place of `email`, when whoever opens it may be a
+    # stranger who mustn't read the account's own. Then no Stripe Customer is reused, since the
+    # page would show that one's email.
+    shown_as: str = ""
 
     @classmethod
     def of(cls, user: User) -> Payer:
@@ -421,8 +433,8 @@ def _open_card(payer: Payer, chat: Session | None, back: Return) -> str:
     tapped, settings_now, terms = timezone.now(), current(), current_terms()
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_card_page(
-        email=payer.email,
-        customer_id=_known_customer(payer.user, payer.email),
+        email=payer.shown_as or payer.email,
+        customer_id=None if payer.shown_as else _known_customer(payer.user, payer.email),
         success_url=back.success_url,
         cancel_url=back.cancel_url,
     )
@@ -578,8 +590,8 @@ def _open_pay(payer: Payer, kind: str, chat: Session | None, back: Return) -> st
     tapped = timezone.now()
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_pay_page(
-        email=payer.email,
-        customer_id=customer_id,
+        email=payer.shown_as or payer.email,
+        customer_id=None if payer.shown_as else customer_id,
         amount_dollars=price,
         success_url=back.success_url,
         cancel_url=back.cancel_url,

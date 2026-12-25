@@ -16,8 +16,8 @@ export type SharedVideoRef = { sessionId: string; message: number; position: num
 export type Share = ReturnType<typeof useShare>;
 
 const IDLE: ShareState = { at: "idle" };
-const COPIED_FIRST = "Link copied. Anyone with it can watch and download this video.";
-const NOT_COPIED = "Anyone with this link can watch and download this video.";
+const COPIED_FIRST = "Link copied. Anyone with it can watch this video.";
+const NOT_COPIED = "Anyone with this link can watch this video.";
 
 async function copied(link: string): Promise<boolean> {
   try {

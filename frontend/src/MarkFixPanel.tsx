@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import type { FixesRequest, FixVideo, SceneTime } from "./api";
+import { useSaveMenus } from "./downloadLock";
 import { clock } from "./FinishedAd";
 import { CloseIcon, ImageIcon, PlayIcon } from "./icons";
 import { MarkFixBoxes, MarkFixBoxMarks, MAX_MARK_FIX_BOXES, type MarkFixBox } from "./MarkFixBoxes";
@@ -55,6 +56,7 @@ export function MarkFixPanel({
   const photoPreviews = useRef(new Set<string>());
   const nextId = useRef(0);
   const sendingNow = useRef(false);
+  const saveMenus = useSaveMenus();
   const [at, setAt] = useState(source.initialTime ?? 0);
   const [duration, setDuration] = useState(source.sceneTimes.at(-1)?.end ?? 0);
   const [shape, setShape] = useState<string>();
@@ -295,6 +297,7 @@ export function MarkFixPanel({
               preload="auto"
               playsInline
               aria-label="Video to mark"
+              {...saveMenus}
               onLoadedMetadata={readMetadata}
               onTimeUpdate={readTime}
               onSeeking={() => setSeeking(true)}

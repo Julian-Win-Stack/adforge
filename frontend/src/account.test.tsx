@@ -1106,7 +1106,10 @@ test("the link in an ads-ready email opens the owner's own chat", async () => {
 test("signed out with no password, an older ads-ready email's link opens the video", async () => {
   const backend = fakeBackend();
   backend.answerOnce("POST /api/sessions/session-2/emailed-video/", 200, { code: "abc" });
-  backend.answerOnce("GET /api/shared/abc/", 200, { video: "/shared/abc/video.mp4" });
+  backend.answerOnce("GET /api/shared/abc/", 200, {
+    video: "/shared/abc/video.mp4",
+    download: { state: "none" },
+  });
   window.history.replaceState(null, "", "/chats/session-2");
   render(<App />);
 

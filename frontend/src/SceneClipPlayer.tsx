@@ -1,5 +1,6 @@
 import { useMemo, type RefObject } from "react";
 import type { Caption } from "./api";
+import { useSaveMenus } from "./downloadLock";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
@@ -25,6 +26,7 @@ export function SceneClipPlayer({
 }) {
   const track = useMemo(() => captionTrack(captions), [captions]);
   const src = useSavedVideo(video, poster ? url : `${url}#t=0.1`, { save: true });
+  const saveMenus = useSaveMenus("nofullscreen");
   const look = usePlayThrough(video, src ?? "");
   const picture = pictureLook(look);
 
@@ -43,7 +45,7 @@ export function SceneClipPlayer({
         className={picture.className}
         style={picture.style}
         controls={look.controls}
-        controlsList="nofullscreen"
+        {...saveMenus}
         playsInline
         autoPlay={autoPlay}
         preload="metadata"

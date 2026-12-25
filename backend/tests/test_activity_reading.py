@@ -705,7 +705,7 @@ def test_recorded_rows_read_as_plain_sentences() -> None:
     assert labels["download"] == ["Downloaded finished ad 1"]
     assert labels["offer_seen"] == [
         "Saw the founding offer in the out-of-ads stop",
-        "Saw the founding offer after a download",
+        "Saw the founding offer after pressing Download",
     ]
 
 

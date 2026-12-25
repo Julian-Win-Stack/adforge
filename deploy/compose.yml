@@ -18,6 +18,9 @@ x-backend: &backend
     DATABASE_URL: postgres://adforge:adforge@db:5432/adforge
     CELERY_BROKER_URL: redis://redis:6379/0
     MEDIA_ROOT: /app/media
+    # The cut-out model's one run at a time holds across the two workers of a side-by-side deploy:
+    # they share this folder, not their /tmp.
+    CUT_OUT_LOCK: /app/media/adforge-cut-out.lock
     # The code running, set by deploy/deploy.sh and kept on each finished video (spec #1974).
     # Blank when compose is run by hand.
     GIT_COMMIT: ${GIT_COMMIT:-}
@@ -119,8 +122,10 @@ services:
   # A worker that starts alone takes every step still marked running for dead, and resumes or
   # fails it (agents/tasks.py, carry_on_after_the_worker_starts). One that starts while another
   # is alive, or still finishing its tasks, leaves that work alone (agents/live_workers.py).
-  # A deploy still stops the old worker before it starts the new one, so deploy/deploy.sh
-  # waits until no ad is being made before it restarts it.
+  # One container, or two during a deploy with DEPLOY_SIDE_BY_SIDE=app,worker: the old one takes
+  # no new task and finishes those it runs, for up to 30 minutes, and the new one takes the rest.
+  # Any other deploy stops the old worker first, so deploy/deploy.sh then waits until no ad is
+  # being made. Two workers need the memory and database connections of both.
   worker:
     <<: *app
     security_opt:
@@ -129,7 +134,8 @@ services:
       celery -A adforge worker --loglevel=info
       --concurrency ${WORKER_CONCURRENCY:-48}
       --max-memory-per-child ${WORKER_MAX_MEMORY_KB:-1500000}
-    # Celery finishes what it's doing before it stops, up to this long.
+    # Celery finishes what it's doing before it stops, up to this long (a side-by-side deploy
+    # gives it 30 minutes itself).
     stop_grace_period: 10m
 
   # Runs the tasks that repeat on a schedule, such as starting dead producers again.

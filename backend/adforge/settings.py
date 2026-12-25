@@ -1,5 +1,6 @@
 import os
 import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -273,6 +274,11 @@ SHARPEN_THREADS = int(os.environ.get("SHARPEN_THREADS", "2"))
 # The cut-out model that finds the product's solid body in a shop photo (jobs/product_cut_out.py,
 # BiRefNet general lite, MIT). The backend image downloads its weights here.
 CUT_OUT_WEIGHTS = os.environ.get("CUT_OUT_WEIGHTS", "/opt/models/birefnet-general-lite.onnx")
+# Held during each of its runs, so the machine has one at a time. Workers in separate containers
+# need it in a folder they share (deploy/compose.yml).
+CUT_OUT_LOCK = os.environ.get("CUT_OUT_LOCK") or os.path.join(
+    tempfile.gettempdir(), "adforge-cut-out.lock"
+)
 
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0

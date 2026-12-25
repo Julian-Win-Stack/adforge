@@ -26,8 +26,8 @@ Rules
 - Give the video link.
 - Say how little it took: only the product link was pasted, the AI did the rest, about \
 2 minutes of my time.
-- Tell them they can do the same for any of their products, the first one is free, \
-with their link.
+- Tell them they can do the same for any of their products and can make their first ad \
+for free, with their link.
 - Short. No "I hope this finds you well".
 - Never name the tools the videos are made with.
 
@@ -39,14 +39,15 @@ Here's your video: [video link]
 All I did was paste your product link. The AI picked the idea, filmed it and added the music. \
 It took about 2 minutes of my time.
 
-You can do the same for any of your products. Your first one is free: [their link]
+You can do the same for any of your products. You can make your first ad for free: [their link]
 
 Julian"""
 
 UNCLEAR_REPLY = """\
 Rules
 - Answer their question first, plainly.
-- If they ask the price: the first ad is free, then $20 a month for unlimited use.
+- If they ask the price: you can make your first ad for free, then $20 a month for \
+unlimited use.
 - Never name the tools the videos are made with or say how they are made.
 - End with their link: [their link]"""
 
@@ -54,7 +55,8 @@ Rules
 ASKED_FOR = """\
 Rules
 - Short. No "I hope this finds you well".
-- If they ask the price: the first ad is free, then $20 a month for unlimited use.
+- If they ask the price: you can make your first ad for free, then $20 a month for \
+unlimited use.
 - Never name the tools the videos are made with or say how they are made."""
 
 # The answers are Julian's own words from the spec, with the one he was offered added.
@@ -105,8 +107,8 @@ def names_product(text: str) -> bool:
 
 
 def writing_rules(kind: WritingRules.Kind) -> WritingRules:
-    """The box for this kind of email. Each starts with its words (migrations 0001, 0007, 0009
-    and 0015); a database emptied since gets the starting text back on first read."""
+    """The box for this kind of email. Each starts with its words (migrations 0001, 0007, 0009,
+    0015 and 0016); a database emptied since gets the starting text back on first read."""
     rules, _ = WritingRules.objects.get_or_create(
         kind=kind, defaults={"text": STARTING.get(kind, "")}
     )

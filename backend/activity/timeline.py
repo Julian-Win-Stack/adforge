@@ -91,6 +91,8 @@ SHARED_KINDS = (
     Row.Kind.SHARED_PRESSED,
     Row.Kind.SHARED_FAILED,
     Row.Kind.SHARED_ASKED,
+    Row.Kind.SHARED_LOCKED,
+    Row.Kind.SHARED_CARD,
 )
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -1026,7 +1028,7 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             where = {
                 "stop": " in the out-of-ads stop",
                 "meter": " in the usage meter",
-                "download": " after a download",
+                "download": " after pressing Download",
             }.get(str(said.get("where")), "")
             return f"Saw the founding offer{where}", None
         case Row.Kind.SHARED_OPENED:
@@ -1045,6 +1047,14 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             return f"The shared {_shared_video(row)} wouldn't load for {person or 'someone'}", None
         case Row.Kind.SHARED_ASKED:
             return f"{who} saw the question under the shared {_shared_video(row)}", None
+        case Row.Kind.SHARED_LOCKED:
+            return (
+                f"{who} pressed Download on the shared {_shared_video(row)} and was asked for a"
+                " card",
+                None,
+            )
+        case Row.Kind.SHARED_CARD:
+            return f"{who} opened the card page from the shared {_shared_video(row)}", None
         case _:
             return row.kind.replace("_", " ").capitalize(), None
 
@@ -1131,7 +1141,8 @@ def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
 def shared_words(row: Row, *, to_the_end: bool = False) -> str:
     """What happened on a shared link, as the Activity page says it: "opened", "played to 0:22 of
     0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
-    it never started", "the video wouldn't load", "saw the question"."""
+    it never started", "the video wouldn't load", "saw the question", "pressed Download, asked
+    for a card", "opened the card page"."""
     match row.kind:
         case Row.Kind.SHARED_OPENED:
             return "opened"
@@ -1146,6 +1157,10 @@ def shared_words(row: Row, *, to_the_end: bool = False) -> str:
             return "the video wouldn't load"
         case Row.Kind.SHARED_ASKED:
             return "saw the question"
+        case Row.Kind.SHARED_LOCKED:
+            return "pressed Download, asked for a card"
+        case Row.Kind.SHARED_CARD:
+            return "opened the card page"
         case _:
             return row.kind.replace("_", " ")
 
