@@ -246,6 +246,7 @@ def test_it_builds_then_waits_for_running_ads_then_saves_the_database_then_resta
         "check",
         "dump",
         "check",
+        "sleep",
         "backend up",
         "up",
         "drop old app copies",
@@ -278,6 +279,7 @@ def test_someone_back_while_the_database_is_saved_makes_it_wait_again(tmp_path: 
         "check",
         "dump",
         "check",
+        "sleep",
         "backend up",
         "up",
     ]
@@ -316,6 +318,7 @@ def test_force_skips_the_wait_but_still_saves_the_database(tmp_path: Path) -> No
         "build",
         "migrations",
         "dump",
+        "sleep",
         "backend up",
         "up",
         "drop old app copies",
@@ -585,7 +588,8 @@ def _switch(tmp_path: Path) -> list[str]:
         (" start app-id", "old backend started"),
         (" start worker-id", "old worker started"),
         (" start beat-id", "old beat started"),
-        (" /etc/caddy/backend _ backend", "door to the only backend"),
+        (" /etc/caddy/backend _ 127.0.0.1", "door shut"),
+        (" /etc/caddy/backend _ backend", "door open"),
         (" up -d --no-deps --wait db redis", "Postgres and Redis"),
         (" up -d --no-deps backend worker beat mail", "all of the new version"),
         (" up -d --no-deps backend\n", "new backend"),
@@ -610,12 +614,13 @@ def _switch(tmp_path: Path) -> list[str]:
 # The backend is away only between its stop and its start.
 QUIET = [
     "old worker, beat and mail stopped",
-    "door to the only backend",
+    "door shut",
     "old backend stopped",
     "Postgres and Redis",
     "database changes",
     "new backend",
     "ask the new backend",
+    "door open",
     "quiet switch",
 ]
 SIDE_BY_SIDE = [
@@ -788,6 +793,7 @@ def test_a_database_change_that_fails_on_the_quiet_path_starts_the_old_version_a
     did = _switch(tmp_path)
     assert did[:7] == [*QUIET[:5], "old backend stopped", "old backend started"]
     assert {"old worker started", "old beat started"} <= set(did[7:])
+    assert did[7] == "door open"
     assert "The old version was started again" in result.stderr
 
 
@@ -813,7 +819,7 @@ def test_the_rest_starts_once_the_new_backend_answers(tmp_path: Path) -> None:
     result, _, _ = _deploy(tmp_path, busy=[0], setup=_side_by_side(""), SLOW_START="2")
 
     assert result.returncode == 0, result.stderr
-    assert _switch(tmp_path) == [*QUIET[:-1], *["ask the new backend"] * 2, "quiet switch"]
+    assert _switch(tmp_path) == [*QUIET[:-2], *["ask the new backend"] * 2, *QUIET[-2:]]
 
 
 def test_a_new_backend_that_was_not_started_is_not_waited_for(tmp_path: Path) -> None:
@@ -843,7 +849,7 @@ def test_a_quiet_switch_cut_off_while_the_worker_stops_leaves_the_backend_alone(
     assert result.returncode not in (0, 75, 76)
     did = _switch(tmp_path)
     assert {"old worker started", "old beat started"} <= set(did)
-    assert not {"old backend stopped", "old backend started", "new backend"} & set(did)
+    assert not {"old backend stopped", "old backend started", "door shut", "door open"} & set(did)
 
 
 def test_a_commit_from_before_the_migrate_service_applies_its_own_database_changes(

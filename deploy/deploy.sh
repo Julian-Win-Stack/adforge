@@ -21,7 +21,8 @@
 # On the quiet path the backend is away only between two steps, and a request waits at the door
 # meanwhile (up to 90 s, deploy/Caddyfile):
 #   1. stop the worker, beat and mail, while the old backend still answers. Tasks it queues wait
-#   2. stop the backend, apply the database changes, start the new backend and let it answer
+#   2. have the door hold every request, stop the backend, apply the database changes, start the
+#      new backend, and let the requests through once it answers
 #   3. publish the page and start the worker, beat and mail
 # A database change that fails starts the old containers again, the backend first.
 # Side by side:
@@ -67,6 +68,7 @@ switching=""
 # The old containers the quiet path stopped, while they can still be started again.
 stopped_backend=""
 stopped_others=""
+door_shut=""    # 1 while the quiet path has the door send requests nowhere, so they wait there
 starting_new="" # 1 while the quiet path starts the new version, until all of it runs
 unanswered=""   # 1 when the quiet path's new backend didn't answer in time
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
@@ -349,6 +351,21 @@ point_the_door_at() {
     'echo "$1" > /etc/caddy/backend.new && mv /etc/caddy/backend.new /etc/caddy/backend' _ "$1"
 }
 
+# Every request waits at the door from here. A backend told to stop cuts off some of those that
+# still reach it, and Caddy can't send a write again: that was a 502 (Dec 25 2026).
+shut_the_door() {
+  door_shut=1
+  # Nothing listens there, so Caddy keeps trying. A door that is off holds nobody.
+  point_the_door_at 127.0.0.1 || true
+  # A request that read the old name just before still has to get there.
+  sleep 2
+}
+# By the service's name: there is one backend, and the new copy need not get the old one's name.
+open_the_door() {
+  point_the_door_at backend || true
+  door_shut=""
+}
+
 # Has the worker in container $1 do a Celery command. True once it says it did.
 tell_worker() {
   local id=$1 said
@@ -534,6 +551,7 @@ finish_the_quiet_switch() {
     # Not the old containers: the database has changed.
     echo "Cut off while the new version was starting; starting all of it." >&2
     "${compose[@]}" up -d --no-deps backend worker beat mail || true
+    [[ -z "$door_shut" ]] || open_the_door
     make_sure_they_run backend worker beat mail
     echo "The new version runs, but its page may be the old one. Deploy again." >&2
     return
@@ -548,6 +566,7 @@ finish_the_quiet_switch() {
       { docker stop "$id" && docker start "$id"; } > /dev/null &
     done
     wait
+    [[ -z "$door_shut" ]] || open_the_door
   done
   echo "The old version was started again." >&2
 }
@@ -562,11 +581,9 @@ switch_quietly() {
     # Each gets its own time to stop, all at once.
     # shellcheck disable=SC2086 # container ids, no spaces
     [[ -z "$stopped_others" ]] || docker stop $stopped_others > /dev/null
-    # After a side-by-side deploy the door asks for the old copy by its own name, which the new
-    # one need not get. A door that is off reads the name when `up` starts it.
-    point_the_door_at backend || true
     echo "Stopping the backend; requests wait at the door from here"
     stopped_backend=$("${compose[@]}" ps -q backend)
+    shut_the_door
     # shellcheck disable=SC2086 # container ids, no spaces
     [[ -z "$stopped_backend" ]] || docker stop $stopped_backend > /dev/null
     # A changed Postgres or Redis is replaced here, not under the new backend by the last `up`.
@@ -590,6 +607,7 @@ switch_quietly() {
         sleep 1
       done
     fi
+    open_the_door
     echo "Starting the rest"
   fi
   # Publishes the page and starts the rest, and applies the database changes if that isn't done
