@@ -79,10 +79,14 @@ def test_a_stranger_opens_a_shared_ad_and_gets_its_exact_file() -> None:
     again = owner.post(share_address(chat, seq, 2))
     assert (again.status_code, again.json()) == (200, {"link": link})
 
-    # No account, no sign-in: the page learns only where the video is.
+    # No account, no sign-in: the page learns only where the video is and that, with no founding
+    # offer, it may be downloaded (tests/test_shared_download.py).
     page = APIClient().get(f"/api/shared/{token}/")
     assert page.status_code == 200
-    assert page.json() == {"video": f"/shared/{token}/video.mp4"}
+    assert page.json() == {
+        "video": f"/shared/{token}/video.mp4",
+        "download": {"state": "open"},
+    }
     assert downloaded(f"/shared/{token}/video.mp4") == AD
     assert APIClient().head(f"/shared/{token}/video.mp4").status_code == 200
 

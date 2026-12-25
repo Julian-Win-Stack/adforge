@@ -616,6 +616,16 @@ export function sharedVideoTaken(address: string) {
   }
 }
 
+/** A press of Download on a shared ad whose shop has no card, which asks for the card. */
+export function lockedDownloadPressed() {
+  try {
+    if (!recording || recording.app) return;
+    queue({ kind: "download_locked" });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
 /** The question under a shared video was at least half on screen: once per page load. */
 export function questionSeen() {
   try {

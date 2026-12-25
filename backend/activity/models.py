@@ -117,6 +117,10 @@ class Row(models.Model):
         SHARED_FAILED = "shared_failed"
         # The question under a shared video came on the viewer's screen before they answered.
         SHARED_ASKED = "shared_asked"
+        # On an ad staff sent to a shop with no card (ticket #2085): a press of Download, which
+        # asks for the card, and the card page opened from there.
+        SHARED_LOCKED = "shared_locked"
+        SHARED_CARD = "shared_card"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

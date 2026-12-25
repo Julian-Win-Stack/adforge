@@ -1127,17 +1127,42 @@ export type SharedQuestion = {
   seen_before: boolean;
 };
 
+/** Whether a shared video's page offers Download (spec #2083): not at all ("none": watch only),
+ * the file ("open"), or a press that asks for the shop's card ("ask"), with the offer box and
+ * the shop's own link when this viewer may have it. Back from the card page, `card` says how it
+ * ended ("unknown": Stripe couldn't be asked) and `line` that the card is saved. */
+export type SharedDownload = (
+  { state: "none" } | { state: "open" } | { state: "ask"; box: ShopOffer; shop_link: string | null }
+) & { card?: "saved" | "not_finished" | "unknown"; line?: string };
+
 /** `question` is there only when the page asks: a link from a staff account's session. Staff
  * are asked too, but nothing they answer is kept. */
-export type OpenedLink = { video: string; question?: SharedQuestion };
+export type OpenedLink = { video: string; download: SharedDownload; question?: SharedQuestion };
 
-/** A shared link's video and question, or null when the link was stopped or never was. Asked
- * with no sign-in: the watch page is for anyone holding the link. */
-export async function openSharedLink(code: string, viewer?: string): Promise<OpenedLink | null> {
-  const asked = viewer ? `?viewer=${encodeURIComponent(viewer)}` : "";
-  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/${asked}`);
+/** A shared link's video, Download and question, or null when the link was stopped or never was.
+ * Asked with no sign-in: the watch page is for anyone holding the link. `card` is the card page
+ * the viewer comes back from, whose card the server then keeps. */
+export async function openSharedLink(
+  code: string,
+  viewer: string,
+  card: string | null = null,
+): Promise<OpenedLink | null> {
+  const asked = new URLSearchParams({ viewer, ...(card && { card }) });
+  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/?${asked}`);
   if (response.status === 404) return null;
   return readJson<OpenedLink>(response);
+}
+
+/** Opens the card page for the shop a shared ad was sent to: its address, or null when the link
+ * asks for no card (any more). */
+export async function openSharedCardPage(code: string, viewer: string): Promise<string | null> {
+  if (csrfToken() === null) await fetch("/api/auth/me/");
+  const response = await apiFetch(
+    `/api/shared/${encodeURIComponent(code)}/card/`,
+    jsonRequest("POST", { viewer }),
+  );
+  if (response.status === 404) return null;
+  return (await readJson<{ url: string }>(response)).url;
 }
 
 /** The watch page's code of the video in a chat whose "ad is ready" email had the chat's address
