@@ -162,7 +162,7 @@
           "title": "Who Is On Screen"
         },
         "key_moment": {
-          "description": "What happens on screen at the moment the feeling lands, and who does it. Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a hug, tears, a hand to the chest, a big smile), is where the video model looks most fake. So the feeling shows through what someone does next: at the moment things change, and again in the last shot, a person or an animal does the next real thing the change makes possible (the shots' done_because boxes). No smile, no held look, nobody only watching. In the other shots people are busy with something of their own that the product is part of: getting ready, cooking, packing, wearing it on the way out. When the owner asks for more feeling or for a gesture, their words decide.",
+          "description": "What happens on screen at the moment the feeling lands, and who does it. Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a hug, tears, a hand to the chest, a big smile), is where the video model looks most fake. So an ad shows emotion as little as its story needs, and the feeling comes through what someone does next: at the moment things change, and again in the last shot, a person or an animal does the next real thing the change makes possible (the shots' done_because boxes). No smile, no held look, nobody only watching. In the other shots people are busy with something of their own that the product is part of: getting ready, cooking, packing, wearing it on the way out. When the owner asks for more feeling or for a gesture, their words decide.",
           "title": "Key Moment",
           "type": "string"
         },
