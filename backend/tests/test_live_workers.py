@@ -240,7 +240,8 @@ def test_the_same_container_starting_again_counts_as_alone(
 def test_a_worker_told_to_take_tasks_again_still_does_after_it_reconnects() -> None:
     """A deploy that fails undoes its pause. The queues a worker reads after its connection to
     Redis drops are `consume_from`, which Celery's own pause empties."""
-    app = Celery(broker="memory://")
+    # Not the current app, or every later test in this process would send its tasks to it.
+    app = Celery(broker="memory://", set_as_current=False)
     reads: list[str] = []
     consumer = SimpleNamespace(app=app, add_task_queue=reads.append, call_soon=lambda do: do())
     app.amqp.queues.deselect(["celery"])
