@@ -41,8 +41,14 @@ RUN uv pip install gunicorn==23.0.0
 # (about 18 s of every deploy).
 COPY backend/jobs/__init__.py backend/jobs/music_audio.py backend/jobs/beat_tracking.py jobs/
 RUN python -m jobs.beat_tracking
+
+# Python's compiled files, for everything installed. Without them every new container compiles all
+# it loads, and on a quiet deploy requests wait for that twice (the database changes, the new
+# backend). A package may hold a file that doesn't compile and is never loaded.
+RUN python -m compileall -q -j 0 .venv /usr/local/lib/python3.14 > /dev/null 2>&1 || true
 COPY backend/ .
 COPY deploy/cloud_settings.py adforge/cloud_settings.py
+RUN python -m compileall -q -j 0 -x '\.venv' .
 
 COPY docs/h3-limits.md docs/h3-limits.md
 COPY docs/limitations.md docs/limitations.md

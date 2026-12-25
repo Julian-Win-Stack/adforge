@@ -29,7 +29,8 @@ queue.
 - **A change that drops, renames or tightens is allowed.** It deploys on the quiet path, which
   waits for a quiet app, so prefer adding.
 - **A Celery task only gains optional arguments,** and is deleted in a later PR than the one that
-  stops queueing it.
+  stops queueing it. The quiet path doesn't replace this: there the old backend still queues tasks
+  while the worker stops, and the new worker gets them.
 - **A change that can't follow this** adds its line to `deploy/quiet-deploys.txt`.
 
 `manage.py check_database_changes` says which waiting database changes are safe, and why not.

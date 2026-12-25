@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 from record import Record, why_failed
 
-# Well past the 30 s the door holds a request during a deploy, so a slow answer is timed.
-GIVE_UP_SECONDS = 60
+# Well past the 90 s the door holds a request during a deploy, so a slow answer is timed.
+GIVE_UP_SECONDS = 120
 HERE = ("127.0.0.1", "localhost")
 
 
