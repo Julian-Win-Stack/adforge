@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote
 
 from django.conf import settings
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.core.cache import cache
 from django.db import connection, models, transaction
 from django.db.models import Q, Sum
@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 STARTING_TERMS = Path(__file__).parent / "starting_terms.md"
+
+SWITCHES = {"preview_mark": "Show the preview mark to people with no card"}
 
 NUMBERS = {"ads_a_month": "Ads a month", "price": "Price", "spots": "Spots"}
 
@@ -104,9 +106,9 @@ def fill(text: str, offer: OfferSettings, **more: str) -> str:
 
 
 def as_json(offer: OfferSettings) -> dict[str, Any]:
-    """What the Offer page edits: every number and text, the Terms included."""
+    """What the Offer page edits: every number, switch and text, the Terms included."""
     terms = current_terms()
-    settings: dict[str, Any] = {name: getattr(offer, name) for name in NUMBERS}
+    settings: dict[str, Any] = {name: getattr(offer, name) for name in (*NUMBERS, *SWITCHES)}
     settings |= {name: getattr(offer, name) for name in TEXTS if name != "terms"}
     settings["terms"] = terms.text
     return {
@@ -129,6 +131,12 @@ def _number(field: str, value: Any) -> int:
         raise Refused(field, f"{NUMBERS[field]} must be a whole number above 0.")
     if value > LARGEST_NUMBER:
         raise Refused(field, f"{NUMBERS[field]} must be {LARGEST_NUMBER:,} or less.")
+    return value
+
+
+def _switch(field: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise Refused(field, f"{SWITCHES[field]} must be on or off.")
     return value
 
 
@@ -165,11 +173,12 @@ STALE_TERMS = (
 
 
 def save(changes: dict[str, Any], by: User | None) -> OfferSettings:
-    """Keeps every number and text in `changes` (others stay as they are), or none of them
+    """Keeps every number, switch and text in `changes` (others stay as they are), or none of them
     when one is refused. A changed Terms text becomes a new version; with `terms_version`
     sent, it is refused when that is no longer the newest, so an old page can't undo a newer
     save."""
     numbers = {name: _number(name, changes[name]) for name in NUMBERS if name in changes}
+    switches = {name: _switch(name, changes[name]) for name in SWITCHES if name in changes}
     texts = {name: _text(name, changes[name]) for name in TEXTS if name in changes}
     terms = texts.pop("terms", None)
     with transaction.atomic():
@@ -181,7 +190,7 @@ def save(changes: dict[str, Any], by: User | None) -> OfferSettings:
             raise Refused("terms", STALE_TERMS)
         if any(getattr(offer, name) != value for name, value in numbers.items()):
             offer.numbers_changed_at = timezone.now()
-        for name, value in (numbers | texts).items():
+        for name, value in (numbers | switches | texts).items():
             setattr(offer, name, value)
         offer.save()
         if terms is not None and terms != newest.text:
@@ -333,6 +342,20 @@ def download_open(box: dict[str, Any] | None) -> bool:
     and every shop with a card on file or a payment may, everyone may while the offer is off,
     and whoever may not always has a box to open."""
     return box is None or not is_on()
+
+
+def preview_mark_on() -> bool:
+    """Whether anybody watches preview copies: the switch on the Offer page is on, and the
+    offer, without which nobody is locked."""
+    return is_on() and current().preview_mark
+
+
+def sees_preview(viewer: AbstractBaseUser | AnonymousUser | None) -> bool:
+    """Whether this viewer of the app gets a finished ad's preview copy and is refused its
+    clean file: the switch is on and they may not download it. Someone signed out never may."""
+    if not preview_mark_on():
+        return False
+    return not isinstance(viewer, User) or not download_open(offer_for(viewer))
 
 
 def _offer(cards: list[Card]) -> dict[str, Any] | None:

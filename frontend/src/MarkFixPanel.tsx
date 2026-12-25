@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import { createPortal } from "react-dom";
 import type { FixesRequest, FixVideo, SceneTime } from "./api";
 import { useSaveMenus } from "./downloadLock";
+import { useAskAgain } from "./previewCopy";
 import { clock } from "./FinishedAd";
 import { CloseIcon, ImageIcon, PlayIcon } from "./icons";
 import { MarkFixBoxes, MarkFixBoxMarks, MAX_MARK_FIX_BOXES, type MarkFixBox } from "./MarkFixBoxes";
@@ -57,6 +58,7 @@ export function MarkFixPanel({
   const nextId = useRef(0);
   const sendingNow = useRef(false);
   const saveMenus = useSaveMenus();
+  useAskAgain(player, source.url);
   const [at, setAt] = useState(source.initialTime ?? 0);
   const [duration, setDuration] = useState(source.sceneTimes.at(-1)?.end ?? 0);
   const [shape, setShape] = useState<string>();

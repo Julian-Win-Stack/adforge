@@ -228,7 +228,7 @@ test("when the card can't be checked the page says to reload, and a reload check
   expect(window.location.search).toBe("?card=tok");
 });
 
-test("when no card is asked for any more, Add your card opens Download", async () => {
+test("when no card is asked for any more, Add your card opens Download of the clean video", async () => {
   open("code-1", 200, ASK);
   fireEvent.click(await screen.findByRole("button", { name: "Download" }));
   vi.stubGlobal("fetch", async (url: string) =>
@@ -238,6 +238,7 @@ test("when no card is asked for any more, Add your card opens Download", async (
   );
   fireEvent.click(screen.getByRole("button", { name: "Add your card" }));
 
-  expect(await screen.findByRole("link", { name: "Download" })).toBeTruthy();
+  const download = await screen.findByRole("link", { name: "Download" });
+  expect(download.getAttribute("href")).toBe("/shared/code-1/video.mp4");
   expect(rightClickOpens()).toBe(true);
 });

@@ -3,6 +3,7 @@ import type { Attachment, Message } from "./api";
 import { useSaveMenus } from "./downloadLock";
 import type { LatestVersions } from "./latestVersions";
 import { usePreloadWhenNear } from "./nearScreen";
+import { useAskAgain } from "./previewCopy";
 import { useSavedVideo } from "./useSavedVideo";
 
 /** Where a finished ad's message is, the chat shows this small card instead of a player: a
@@ -32,6 +33,7 @@ export function AdReady({
   const src = useSavedVideo(firstFrame, picture ? "" : `${attachment.url}#t=0.1`, {
     save: false,
   });
+  useAskAgain(firstFrame, src ?? "");
   const saveMenus = useSaveMenus();
   const length = attachment.seconds ?? null;
   const said = earlier ? "Earlier version" : "Watch";

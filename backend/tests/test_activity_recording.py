@@ -195,6 +195,16 @@ def test_a_videos_address_resolves_to_finished_ad_n_of_its_chat() -> None:
     assert (row.details["what"], row.details["ad"]) == ("finished_ad", 2)
 
 
+def test_a_preview_copy_played_is_its_finished_ad_played() -> None:
+    chat = finished_ad(1, "ads/first.mp4")
+    ProducedItem.objects.update(preview_file="previews/marked.mp4")
+
+    row = stored(rows=[{**played(3.0), "video": "/media/previews/marked.mp4", "session": None}])
+
+    assert row.session == chat
+    assert (row.details["what"], row.details["ad"]) == ("finished_ad", 1)
+
+
 def test_a_video_the_owner_sent_is_their_own_video_in_its_chat() -> None:
     chat = Session.objects.create(owner=shop_owner())
     messages.add(

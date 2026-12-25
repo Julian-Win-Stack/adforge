@@ -255,6 +255,9 @@ export function Chat({
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
   const lastChange = useRef<number | null>(null);
+  // Whether the account could download when the shown messages were given: the server gives a
+  // finished ad's clean or preview address by it (spec #2083).
+  const downloadOpen = useRef<boolean | undefined>(undefined);
   const removed = useRef(new Set<number>());
   const planSeen = useRef(INITIAL_SCENE_PLAN);
   const [scenePlan, setScenePlan] = useState(INITIAL_SCENE_PLAN);
@@ -427,8 +430,10 @@ export function Chat({
         let polled = await getMessagesSince(id, seen, lastChange.current, trackedPictures);
         if (stopped) return;
         const beforePlan = planSeen.current;
-        if (!sameScenePlan(polled.scenePlan, beforePlan) && lastSeq.current > 0) {
-          // Replanning changes which scene old messages refer to. Refresh their cards.
+        const lockTurned = polled.freeAds?.download_open !== downloadOpen.current;
+        if ((!sameScenePlan(polled.scenePlan, beforePlan) || lockTurned) && lastSeq.current > 0) {
+          // Replanning changes which scene old messages refer to, and a card saved (or a charge
+          // that failed) which file their finished ads are. Refresh their cards.
           polled = await getMessagesSince(id, 0, lastChange.current, trackedPictures);
           if (stopped) return;
           const refreshed = polled.messages;
@@ -456,6 +461,7 @@ export function Chat({
         }
         if (polled.sessionName !== null) showTitle(id, polled.sessionName);
         lastChange.current = polled.change;
+        downloadOpen.current = polled.freeAds?.download_open;
         if (!sameScenePlan(polled.scenePlan, beforePlan)) {
           planSeen.current = polled.scenePlan;
           setScenePlan(polled.scenePlan);
@@ -576,6 +582,7 @@ export function Chat({
         // A month means the card or payment was kept, not only that Stripe's page was left.
         setAskPassword(Boolean(limit?.month));
         if (limit) setFreeAds(limit);
+        pollNow.current();
         cardChecked();
       })
       .catch(() => {

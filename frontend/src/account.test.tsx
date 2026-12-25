@@ -371,6 +371,7 @@ const STARTING_OFFER: OfferSettings = {
     "## 5. Founding Shop Offer, fees and payment",
     "A single payment of {price} on Launch Day.",
   ].join("\n\n"),
+  preview_mark: false,
 };
 
 function setup() {
@@ -1213,6 +1214,27 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
     },
   ]);
   expect(page.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+});
+
+test("staff turn the preview mark on with the offer's Save", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/offer");
+  const user = setup();
+  render(<App />);
+  const page = within(await screen.findByRole("main", { name: "Offer" }));
+  const mark = await page.findByRole("switch", {
+    name: "Show the preview mark to people with no card",
+  });
+  expect(mark.getAttribute("aria-checked")).toBe("false");
+
+  await user.click(mark);
+  await user.click(page.getByRole("button", { name: "Save" }));
+
+  expect(await page.findByText("Saved")).toBeTruthy();
+  expect(mark.getAttribute("aria-checked")).toBe("true");
+  expect(backend.offerSaves).toEqual([{ preview_mark: true, terms_version: 1 }]);
 });
 
 test("a refused offer save says why and marks the field", async () => {

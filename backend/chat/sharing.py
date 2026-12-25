@@ -21,6 +21,7 @@ from accounts.auth import signed_in
 from activity import recording, shared_download, shared_question, staff_looks
 from activity.models import Row
 from adforge import file_store
+from jobs import preview_copy
 
 from .models import Attachment, Message, SharedVideo, sessions_visible_to
 
@@ -34,8 +35,10 @@ def watch_link(base: str, shared: SharedVideo) -> str:
     return f"{base.rstrip('/')}/watch/{shared.token}"
 
 
-def video_address(token: str) -> str:
-    return f"/shared/{token}/video.mp4"
+def video_address(token: str, *, preview: bool = False) -> str:
+    """Where the link's video is. The preview copy has an address of its own only so that no
+    browser plays or saves one it kept for the other; what is sent, `shared_file` decides."""
+    return f"/shared/{token}/video.mp4{'?copy=preview' if preview else ''}"
 
 
 @api_view(["POST", "DELETE"])
@@ -100,7 +103,11 @@ def shared(request: Request, token: str) -> Response:
     card_page = request.query_params.get("card")
     back = shared_download.back_from_card_page(card_page) if card_page else {}
     download = shared_download.state(link, account) | back
-    page: dict[str, object] = {"video": video_address(token), "download": download}
+    preview = shared_download.plays_preview(link, account)
+    page: dict[str, object] = {
+        "video": video_address(token, preview=preview),
+        "download": download,
+    }
     staff = staff_looks.is_staff_look(request._request, viewer)
     if not staff:
         recording.record(
@@ -120,8 +127,14 @@ def shared(request: Request, token: str) -> Response:
 
 @require_safe
 def shared_file(request: HttpRequest, token: str) -> HttpResponse | FileResponse:
-    """The shared video itself, with no sign-in: the exact file the app keeps."""
-    key = working_link(token).attachment.file
+    """The shared video itself, with no sign-in: the exact file the app keeps, or its preview
+    copy (activity/shared_download.py:plays_preview), 503 until that is made."""
+    link = working_link(token)
+    key = link.attachment.file
+    if shared_download.plays_preview(link, get_user(request)):
+        key = preview_copy.settle_key(key)
+        if not preview_copy.ready(key):
+            return HttpResponse(status=503)
     if settings.SHARED_FILES_SENT_BY_CADDY:
         named = HttpResponse()
         named[SHARED_FILE_HEADER] = file_store.url(key)

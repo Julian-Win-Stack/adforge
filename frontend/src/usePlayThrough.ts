@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { playThrough } from "./playThrough";
+import { isPreviewCopy, useAskAgain } from "./previewCopy";
 
 /** How often a loading video checks how much has loaded. */
 const TICK_MS = 250;
@@ -9,6 +10,8 @@ const SPEED_WINDOW_MS = 2000;
 const SPEED_MIN_MS = 1000;
 /** A video that has not loaded anything more for this long plays anyway. */
 const STALL_MS = 4000;
+/** A press waits this long for a preview copy that isn't made yet; then the button is back. */
+const MADE_WITHIN_MS = 180_000;
 /** A video that runs dry while playing for longer than this waits again. */
 const DRY_MS = 300;
 /** A player whose browser paints no first picture shows its play button after this anyway
@@ -95,6 +98,7 @@ export function usePlayThrough(
   source: string,
 ): PlayThroughLook {
   const [state, setState] = useState<PlayThroughState>(AT_REST);
+  useAskAgain(video, source);
 
   useEffect(() => {
     const player = video.current;
@@ -182,7 +186,11 @@ export function usePlayThrough(
       const verdict = check();
       if (pending) {
         if (verdict.safe) return resume();
-        if (Date.now() - lastGrowth >= STALL_MS) {
+        if (isPreviewCopy(source) && player!.readyState === HTMLMediaElement.HAVE_NOTHING) {
+          if (Date.now() - pendingSince >= MADE_WITHIN_MS) return stop();
+          // The line isn't stalled: there is no file yet.
+          lastGrowth = Date.now();
+        } else if (Date.now() - lastGrowth >= STALL_MS) {
           letBrowser = true;
           return resume();
         }
@@ -316,7 +324,11 @@ export function usePlayThrough(
       const player = video.current;
       if (!player) return;
       if (state.pending) cancelPreparing(player);
-      else void player.play()?.catch(() => undefined);
+      else {
+        // A video that failed to load plays only once it is asked for again.
+        if (player.error) player.load();
+        void player.play()?.catch(() => undefined);
+      }
     },
   };
 }
