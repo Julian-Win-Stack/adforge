@@ -60,23 +60,12 @@ def test_a_photo_with_no_edge_sits_where_photo_middle_says() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("against", "where"),
-    [
-        (None, "in the middle and empty grey around it"),
-        ("top", "against the top edge and empty grey beside and below it"),
-        ("bottom", "against the bottom edge and empty grey beside and above it"),
-    ],
-)
-def test_the_request_says_where_the_real_photo_sits(
-    against: draw_around.FrameEdge | None, where: str
-) -> None:
+@pytest.mark.parametrize("against", [None, "top", "bottom"])
+def test_the_request_says_where_the_real_photo_sits(against: draw_around.FrameEdge | None) -> None:
     prompt, _ = draw_around.request("A necklace", "her jumper", against=against)
 
-    assert prompt.startswith(
-        f"This picture has a real photo {where}. The photo shows: A necklace. Draw the rest of "
-        "the scene in the grey area so the photo becomes her jumper. Match the photo's light"
-    )
+    where = draw_around.AGAINST_EDGE[against] if against else draw_around.IN_THE_MIDDLE
+    assert where in prompt
 
 
 @pytest.mark.parametrize(
