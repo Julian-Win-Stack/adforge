@@ -28,7 +28,9 @@ def people_scenes_in(answer: str) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    "closing", picture_rules.FILM_CLOSINGS, ids=["product", "product-and-people", "people"]
+    "closing",
+    picture_rules.FILM_CLOSINGS,
+    ids=["product", "product-and-people", "people", "saved-both", "saved-people"],
 )
 def test_the_film_guidance_is_split_from_the_answer_and_removed_for_a_reread(closing: str) -> None:
     answer = f"Picture ready.\n\n{closing}"

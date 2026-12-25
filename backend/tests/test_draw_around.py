@@ -167,7 +167,10 @@ def test_draw_around_redraws_a_small_copy_before_the_check(
     record = saved.sent["form"]["small_zoom"]
     assert record["reason"] == reason
     assert record["kept"] is (not reason)
-    assert saved.sent["code_changes"] == [draw_around.place_fact(placement, original.number)]
+    assert saved.sent["code_changes"] == [
+        draw_around.place_fact(placement, original.number),
+        draw_around.new_picture_fact(tuple(saved.sent["form"]["placed"])),
+    ]
     assert len(handoffs("find_drawn_product")) == len(boxes)
     assert recorded(api, producer.session_id, kind="draw_around_not_in_place")
     if reason in {"size", "size_unmeasured", "failed"}:
