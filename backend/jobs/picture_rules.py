@@ -216,7 +216,7 @@ BEFORE_FILM_FACT = (
     "right. So write actions this picture can carry. For anything else, first make a starting "
     "picture that shows it, from a photo that shows it."
 )
-# Sent until Dec 24 2026. Kept for saved chats.
+# Sent until #2104 shipped. Kept for saved chats.
 DEC24_PEOPLE_BEFORE_FILM = (
     "A person is in this shot. The video model fills time that has no action in it with a "
     "posed smile or a look at the lens. So the actions open with the person already doing "
@@ -272,7 +272,7 @@ FILM_CLOSINGS = (
 
 BEFORE_PICTURES_PREFIX = "Before you make the pictures. "
 BEFORE_PICTURES = "Before you make the pictures. From your plan's boxes:"
-# Sent until Dec 24 2026. Kept for saved chats.
+# Sent until #2104 shipped. Kept for saved chats.
 DEC24_PEOPLE_BEFORE_PICTURES = (
     "The video model continues whatever the starting picture shows, so a posed starting "
     "picture gives a posed clip. Describe the person caught in the middle of the planned "

@@ -2,6 +2,10 @@
 
 Julian approved this on Dec 17, 2026. This extends [ADR 0041](0041-give-model-facts-before-the-producer-writes.md). [Spec #1809](https://github.com/Julian-Win-Stack/adforge/issues/1809)
 
+Changed Dec 25, 2026 ([spec #2102](https://github.com/Julian-Win-Stack/adforge/issues/2102)): the
+film guidance no longer asks for an eye target at each beat. The eyes rest on what the hands
+do and go somewhere new only when the body does.
+
 Two shop owners said the people in their ads looked AI-made. In a hand count of the
 last film request per shot in 28 saved chats, 48 of 182 shots with people or hands
 asked for acting for the camera, including 16 of 28 gift-ad shots and 32 of 154
