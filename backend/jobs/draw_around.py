@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -16,6 +17,7 @@ from .models import Job
 PURPOSE = "draw_around_real_photo"
 HOW = "drawn_around"
 DEFAULT_WIDTH = 55
+type FrameEdge = Literal["top", "bottom"]
 
 METHOD_FACT = (
     "draw_around: code lays the whole real picture inside the tall frame and the picture model "
@@ -35,8 +37,24 @@ PERSON_FACT = (
     "replaces that person's head, face and hair, with this person's, and the body, product and "
     "place stay as photographed. In the shop's own picture the person stays as photographed."
 )
+NECK_FACT = (
+    "Above a picture that cuts a person off at the neck there is only their face. When the face "
+    "stays out of view, nothing true can be drawn above that edge, and the picture model fills "
+    "the space with more neck: a picture laid 151 px below the top of the 1920 px frame came "
+    "back with a neck more than twice as long."
+)
+AGAINST_FACT = (
+    "For draw_around: 'top' lays the picture against the top of the frame, so new picture is "
+    f"drawn only beside and below it; 'bottom' is the same at the bottom. {NECK_FACT} So lay "
+    "such a picture against the top. When set, photo_middle is not used."
+)
+IN_THE_MIDDLE = "in the middle and empty grey around it"
+AGAINST_EDGE: dict[FrameEdge, str] = {
+    "top": "against the top edge and empty grey beside and below it",
+    "bottom": "against the bottom edge and empty grey beside and above it",
+}
 REQUEST = (
-    "This picture has a real photo in the middle and empty grey around it. The photo shows: "
+    "This picture has a real photo {where}. The photo shows: "
     "{label} Draw the rest of the scene in the grey area so the photo becomes {around} Match "
     "the photo's light, colour, sharpness and grain so no edge shows where the photo ends. "
     "{inside} Keep every mark, logo and letter on the product exactly as in the photo. Add no "
@@ -108,15 +126,23 @@ def width_share(asked: int | None) -> int:
     return DEFAULT_WIDTH if asked is None else min(80, max(40, asked))
 
 
-def laid_box(size: tuple[int, int], width: int, middle: int | None) -> tuple[int, int, int, int]:
-    """Fit the entire photo within the requested width and the canvas height."""
+def laid_box(
+    size: tuple[int, int], width: int, middle: int | None, against: FrameEdge | None = None
+) -> tuple[int, int, int, int]:
+    """Fit the entire photo within the requested width and the canvas height, with no gap to
+    the frame edge it is laid against."""
     source_width, source_height = size
     scale = min(FRAME_WIDTH * width / 100 / source_width, FRAME_HEIGHT * 0.9 / source_height)
     w = max(1, round(source_width * scale))
     h = max(1, round(source_height * scale))
     left = (FRAME_WIDTH - w) // 2
-    centre = FRAME_HEIGHT * (50 if middle is None else middle) / 100
-    top = max(0, min(FRAME_HEIGHT - h, round(centre) - h // 2))
+    if against == "top":
+        top = 0
+    elif against == "bottom":
+        top = FRAME_HEIGHT - h
+    else:
+        centre = FRAME_HEIGHT * (50 if middle is None else middle) / 100
+        top = max(0, min(FRAME_HEIGHT - h, round(centre) - h // 2))
     return left, top, left + w, top + h
 
 
@@ -129,6 +155,7 @@ def request(
     replace_customer: bool = False,
     hidden_photo: bool = False,
     product_reference: str | None = None,
+    against: FrameEdge | None = None,
 ) -> tuple[str, list[str]]:
     """Build the edit words and ordered images after the canvas."""
     label = " ".join(label.split()) or "the shop's product"
@@ -168,7 +195,8 @@ def request(
             lines.append(PORTRAIT_NO_FACE.format(nth=nth))
         references.append(portrait)
     template = HIDDEN_REQUEST if hidden_photo else REQUEST
-    prompt = template.format(label=label, around=around, inside=inside)
+    where = AGAINST_EDGE[against] if against else IN_THE_MIDDLE
+    prompt = template.format(label=label, around=around, inside=inside, where=where)
     return " ".join([prompt, *lines]), references
 
 
@@ -250,6 +278,16 @@ def locate(
     centre = np.array(((left + right) / 2, (top + bottom) / 2))
     dx, dy = transform[:, :2] @ centre + transform[:, 2] - centre
     return Placement(scale, (float(dx), float(dy)))
+
+
+def new_picture_fact(box: tuple[int, int, int, int]) -> str:
+    """How much of the frame's height is new picture above and below the laid photo."""
+    _, top, _, bottom = box
+    above, below = (round(100 * gap / FRAME_HEIGHT) for gap in (top, FRAME_HEIGHT - bottom))
+    return (
+        f"New picture drawn above the laid photo: {above} percent of the frame's height; "
+        f"below it: {below} percent."
+    )
 
 
 def place_fact(placement: Placement | None, number: int) -> str:
