@@ -433,7 +433,14 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         SHOOTING_NOTE,
         SHOOTING_NOTE_SHORT,
     )
-    from jobs.picture_rules import BEFORE_IDEAS, ROUND_4_BEFORE_IDEAS
+    from jobs.picture_rules import (
+        BEFORE_IDEAS,
+        MAIN_BEFORE_IDEAS,
+        OLD_BEFORE_IDEAS,
+        PHOTOS_FIRST_BEFORE_IDEAS,
+        REASONS_BEFORE_IDEAS,
+        ROUND_4_BEFORE_IDEAS,
+    )
 
     assert ROUND_4_BEFORE_IDEAS == (
         "Before you write the ideas. The picture model and the video model know this product "
@@ -462,6 +469,59 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         "moment."
     )
     assert BEFORE_IDEAS == (
+        "Before you write the ideas. Use both the page and the pictures. Something you see in a"
+        " picture can be the start of a story.\n"
+        "Start from the want: why anyone wants this kind of thing, and what is better once they"
+        " have it. Every story is built on it, and what is special about this product is the "
+        "proof inside the story.\n"
+        "Write each story idea in the story playbook's order: the want, the buyer in one "
+        "moment, the one belief the ad changes, the change that shows it, the one sentence, "
+        "then the shots. Something changes between the first shot and the last, and the product"
+        " causes it: the story ends with the buyer having what they wanted, the product worn or"
+        " in use. A walk through the pictures is not a story.\n"
+        "A stranger watches the ad once, with the sound off. Within the first three seconds "
+        "they know who this is, what they want and what is in the way, and the first shot of a "
+        "story is that person in a clear action. The story playbook's Easy to follow list has "
+        "the rest.\n"
+        "What goes on the card depends on the product and on what the owner asked.\n"
+        "- When how the product looks is what sells it: one product-shot idea and two stories.\n"
+        "- When what the product does is what sells it: three stories.\n"
+        "- When the owner asked for product shots: three product-shot ideas.\n"
+        "A product-shot idea has no story: close shots of the product, the camera moving in on "
+        "what makes it worth buying, each shot with its own look. The story playbook's lines "
+        "about the first shot and the change are for stories, not for it.\n"
+        "Each story on the card is built on a big want from the card's want box: its own want "
+        "when the product has several, the same want with another person or moment when it has "
+        "one. A story is not built on a bare feature to make the three differ. Recommend the "
+        "story that would make a stranger want the product most, unless the owner asked for "
+        "product shots.\n"
+        "Do not choose pictures for the shots yet. You give each shot its picture when you plan"
+        " the idea the owner picks. The picture model and the video model know this product "
+        "only from the pictures they are given. A part or state of the product that none of "
+        "those pictures shows is invented by the model, and describing it in words does not "
+        "make it right. Two invented examples: a jar shown with its lid off when no photo shows"
+        " the jar open, and a watch turned over when no photo shows its back. The product as "
+        "the photos show it can go into any new situation, such as in a hand, on a table or "
+        "worn. So a story that needs a side, a part or a state of the product that no picture "
+        "shows cannot be filmed right. People in the ideas. The picture and video models make a"
+        " person who has nothing to do face the camera, hold the product up and smile, and "
+        "viewers read that as AI at once. A person busy with something of their own, for a "
+        "reason, looks at what they are doing. So when an idea has people, build it around what"
+        " they are in the middle of doing (packing for a trip, laying a table, coming in from a"
+        " run), with the product as part of it. An idea whose shots need someone to show the "
+        "product or react to it leaves the models nothing to film but a pose. A person on "
+        "camera can do things. They cannot show a thought. A shot whose point is what someone "
+        "notices, wants, is unsure of or cannot manage leaves the models nothing to film but "
+        "mime: a stop, a look around, a finger tracing the thing. So show a problem as "
+        "something that happens, done inside the shot: the awkward way they get by without the "
+        "product, carried through (a door nudged shut with a foot because both arms hold the "
+        "laundry), or the thing going wrong. Put the problem in the objects, in the same frame "
+        "as the person, so the viewer works it out from the picture, and let the line on screen"
+        " name it. When the shop owner asks for a person talking to the camera or showing the "
+        "product to it, their words decide."
+    )
+    # Sent from Dec 22 2026: saved chats replay it word for word.
+    assert REASONS_BEFORE_IDEAS == (
         "Before you write the ideas. Use both the page and the pictures. Something you see in "
         "a picture can be the start of a story.\n"
         "Write each story idea in the story playbook's order: the buyer in one moment, the one "
@@ -500,6 +560,10 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         "pose. When the shop owner asks for a person talking to the camera or showing the "
         "product to it, their words decide."
     )
+    # The older notes keep the people paragraph they were sent with.
+    old_people = REASONS_BEFORE_IDEAS[REASONS_BEFORE_IDEAS.index("People in the ideas.") :]
+    assert PHOTOS_FIRST_BEFORE_IDEAS == f"{ROUND_4_BEFORE_IDEAS}\n{old_people}"
+    assert MAIN_BEFORE_IDEAS == f"{OLD_BEFORE_IDEAS}\n{old_people}"
     assert PICK_PICTURES_NOTE == (
         "Now give each shot of the picked idea its picture, without rewriting the story around "
         "the pictures. For each shot ask: must the viewer trust what they see of the product "

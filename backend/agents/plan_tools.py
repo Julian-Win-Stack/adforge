@@ -811,8 +811,9 @@ class _PlanMessage(BaseModel):
     message: str = Field(
         default="",
         description="The one sentence a stranger should understand and feel "
-        "after watching this ad with the sound off. Build it on what is special about this "
-        "item, and say what the viewer takes away rather than repeating that box.",
+        "after watching this ad with the sound off. Build it on what the buyer wants and now "
+        "has. What is special about this item is why the viewer believes it. Say what the "
+        "viewer takes away rather than repeating the idea's boxes.",
     )
     place: str = Field(
         default="",

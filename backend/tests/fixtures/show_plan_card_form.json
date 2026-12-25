@@ -8,17 +8,17 @@
           "type": "string"
         },
         "built_on": {
-          "description": "The one reason to buy that this idea is built on.",
+          "description": "The want this idea is built on: one from the card's want box, said for this idea's buyer and moment.",
           "title": "Built On",
           "type": "string"
         },
         "belief": {
-          "description": "That reason as the one belief this ad changes: what this buyer thinks before the ad, and what they think after it. One per idea. Example for an invented scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The shop owner does not see this box.",
+          "description": "The one belief this ad changes, so that this buyer sees the product gets them what they want: what they think before the ad, and what they think after it. One per idea. Example for an invented scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The shop owner does not see this box.",
           "title": "Belief",
           "type": "string"
         },
         "change": {
-          "description": "The change that shows it: a before and an after, a surprise, or a question the viewer wants answered. Say what the viewer sees in the first shot, what they see in the last, and what the product does to get from one to the other. When the only difference between the first shot and the last is the camera angle, the ad is a tour of the product and nothing has changed yet. The shop owner does not see this box.",
+          "description": "The change that shows it: a before and an after, a surprise, or a question the viewer wants answered. Say what the viewer sees in the first shot, what they see in the last, and what the product does to get from one to the other. The last thing the story shows is the buyer having what they wanted, with the product worn or in use: something good gained, not only a nuisance gone. When the only difference between the first shot and the last is the camera angle, the ad is a tour of the product and nothing has changed yet. The shop owner does not see this box.",
           "title": "Change",
           "type": "string"
         },
@@ -38,7 +38,7 @@
           "type": "string"
         },
         "swap": {
-          "description": "The swap check. Put an ordinary product of the same kind in this ad, such as a plain scarf for a patterned one, and say what the ad could no longer do. Name no brand. When the ad would work just as well, it is generic: rebuild it on what only this product has (the special box). The shop owner does not see this box.",
+          "description": "The swap check. Put an ordinary product of the same kind in this ad, such as a plain scarf for a patterned one, and say how the story would end. Name no brand. Then say what this product does in the story that gives the buyer what they wanted. When a plain one would end the story the same way, bring what is special (the special box) into this same story as its proof, in a shot or a line, and keep the story on the want. The shop owner does not see this box.",
           "title": "Swap",
           "type": "string"
         },
@@ -56,12 +56,12 @@
           "title": "Feeling"
         },
         "reason_seen": {
-          "description": "How a stranger watching with the sound off will see, read or hear this idea's reason (built_on), whatever it is about: the item, or the person it is for. Say who or what is on screen and what happens, or the line of on-screen words when a camera cannot show it. A reason about a person is shown through that person, with the item in the same moment: the person and the item share the shot. Examples, for invented products: a scarf for cyclists: he pulls it up over his chin as he wheels his bike out into the cold; a tee's printed joke: the joke is readable when he turns around.",
+          "description": "How a stranger watching with the sound off will see, read or hear this idea's want (built_on) and that this product gives it. Say who or what is on screen and what happens, or the line of on-screen words when a camera cannot show it. A want is shown through the person who has it, with the item in the same moment: the person and the item share the shot. Examples, for invented products: a scarf for cyclists: he pulls it up over his chin as he wheels his bike out into the cold; a tee's printed joke: the joke is readable when he turns around.",
           "title": "Reason Seen",
           "type": "string"
         },
         "special_shot": {
-          "description": "The shot in which the viewer sees, reads or hears what is special about this item, and how. Example: a tee's printed joke is readable; a name necklace's name is seen.",
+          "description": "The shot in which the viewer sees, reads or hears what is special about this item, and how. In a story it is a shot of the product being used or worn, not a shot of its own. Example: a tee's printed joke is readable; a name necklace's name is seen.",
           "title": "Special Shot",
           "type": "string"
         },
@@ -92,7 +92,7 @@
           "type": "string"
         },
         "shots": {
-          "description": "List the beats from your story in the order they play: each beat is one shot, long enough for its action at real speed and for the viewer to take it in. Don't start from a length: the app adds the end card to the shots, and that total is the idea's length. The end card is not a shot. Usually two or more shots, each one moment. Every added shot leaves the others less time. Without a length from the owner, an idea usually runs 15 to 30 seconds. When the owner gave a length, make the shots and end card add up to within 3 seconds of it.",
+          "description": "List the beats from your story in the order they play: each beat is one shot, long enough for its action at real speed and for the viewer to take it in. Don't start from a length: the app adds the end card to the shots, and that total is the idea's length. The end card is not a shot. Usually two or more shots, each one moment. Every added shot leaves the others less time. A story's last shot is the payoff: what the opening promised, the buyer having what they wanted, with the product worn or working and visible as the cause. It runs about 3 to 4 seconds, the last half second settled. A 15-second story holds one person, one question and one change: a setup of about 3 seconds in one shot, the turn in about 4 over one or two shots, a payoff of about 3. When it feels crowded, cut a beat before adding seconds. About 20 seconds are for a story that needs a jump in time, the product being used as a step of its own before the payoff, a second person whose reaction is the payoff, or a turn that needs building up to. A product-shot idea sits near 15, and past 30 viewers leave. When the owner gave a length, make the shots and end card add up to within 3 seconds of it.",
           "items": {
             "$ref": "#/$defs/Shot"
           },
@@ -131,7 +131,7 @@
           "type": "string"
         },
         "face_on_screen": {
-          "description": "Who is in view at that moment. 'face_in_view': a person is in view with their face shown. 'people_without_face': people appear but no face is in view (hands, a neck, a body, the product worn or held in a frame below the chin). 'no_one': only the product appears.",
+          "description": "Who is in view at that moment. 'face_in_view': a person is in view with their face shown. 'people_without_face': people appear but no face is in view (hands, a body, or the product worn or held in a frame cut at the lips, where the chin and jaw show where the neck starts). 'no_one': only the product appears.",
           "enum": [
             "face_in_view",
             "people_without_face",
@@ -151,7 +151,7 @@
           "type": "string"
         },
         "sells": {
-          "description": "For the shop owner only: the reason to buy this idea is built on, in a few plain words. The owner reads it after 'Sells:' on the card, so write what a shopper gets, without ad words. Example for an invented scarf: 'a scarf that keeps her warm'.",
+          "description": "For the shop owner only: what the buyer wants and gets in this idea (built_on), in a few plain words. The owner reads it after 'Sells:' on the card, so write what a shopper gets, without ad words. Example for an invented scarf: 'a scarf that keeps her warm'.",
           "title": "Sells",
           "type": "string"
         }
@@ -235,7 +235,7 @@
           "type": "string"
         },
         "product_where": {
-          "description": "Hidden from the owner. Where the product is in this shot: worn (on whom, where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why the shot is worth its seconds without it.",
+          "description": "Hidden from the owner. Where the product is in this shot: worn (on whom, where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why the shot is worth its seconds without it. In a story, every shot from the product's first one on has someone using or wearing it: name who, and what they do with it. A product on a surface that nobody is using belongs to a product-shot idea.",
           "title": "Product Where",
           "type": "string"
         },
@@ -262,7 +262,7 @@
           "type": "integer"
         },
         "seconds": {
-          "description": "How long the shot plays, in seconds: the time its action takes at real speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad is built on gets the most room. The video model fills time that has no action in it with slow motion or a held frame, so a longer shot needs more to happen in it, such as the next step of the same action. The video model makes clips of whole seconds, so a silent shot is filmed a little longer than the seconds written here, and it plays to the end you keep when you keep its clip: up to about a second longer than written. Give a positive duration. A spoken line needs its words at about 2.8 a second, and a moment after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most 15, the video model's longest clip.",
+          "description": "How long the shot plays, in seconds: the time its action takes at real speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad is built on gets the most room. The video model fills time that has no action in it with slow motion or a held frame, so a longer shot needs more to happen in it, such as the next step of the same action. The video model makes clips of whole seconds, so a silent shot is filmed a little longer than the seconds written here, and it plays to the end you keep when you keep its clip: up to about a second longer than written. Give a positive duration. A spoken line needs its words at about 2.8 a second, and a moment after. A first shot under 1.5 seconds or a later one under 2 is hard to read. A story's first shot usually runs 2 to 3 seconds: long enough to see who it is and what they want and to read its line once; about 4 only when the camera keeps showing something new. At most 15, the video model's longest clip.",
           "exclusiveMinimum": 0,
           "title": "Seconds",
           "type": "number"
@@ -291,8 +291,14 @@
       "title": "Buy",
       "type": "string"
     },
+    "want": {
+      "default": "",
+      "description": "Why anyone wants this kind of thing, before they have heard of this shop: what they are after, and what is better in their day once they have it, in words a buyer would use. Find it by asking 'so what?' of each feature, and again of the answer, until you reach a moment a camera could film. Example for an invented scarf: 'Soft wool. So what? It can stay on indoors. So what? She looks put together all day without thinking about it.' Read the reviews when the page has them, and the shop's own photos: the people and places in them show who the shop thinks buys it. Without either, take it from what is ordinarily true of people who buy this kind of thing: this box is about the buyer, so it need not be on the page. A want need not be a problem: for many products it is a mood, a look or a gift. Write the big wants, the biggest first, and for each one say how often it comes up, whether people already wish for it, and what feeling it carries. A moment may be shown in the ad (a slow Sunday breakfast); a result may be said only when the page says it ('clears your skin').",
+      "title": "Want",
+      "type": "string"
+    },
     "special": {
-      "description": "What is special about this item, what makes it this product and not another like it (what it means, does, hides, says, is made of, or is personalised with), in the page's own terms. Each idea's swap check uses it.",
+      "description": "What is special about this item, what makes it this product and not another like it (what it means, does, hides, says, is made of, or is personalised with), in the page's own terms. It is the proof, shown inside each story, that this product gives the buyer the want. It is not the story.",
       "title": "Special",
       "type": "string"
     },
@@ -307,7 +313,7 @@
       "type": "string"
     },
     "ideas": {
-      "description": "Three ideas you write yourself, mixed as the note before the ideas says: when how the product looks is what sells it, one product-shot idea and two stories; when what it does sells it, three stories; when the owner asked for product shots, three product-shot ideas. The ideas may share one true reason to buy, told with different people or moments; never invent a reason. When the owner asks for only product shots, that means no face and no talking: a hand holding the product, or the product worn with no face in view, still fits unless the owner says no people at all. An idea for that ask that shows a hand or a neck says so in its opens line, so the owner can say no.",
+      "description": "Three ideas you write yourself, mixed as the note before the ideas says: when how the product looks is what sells it, one product-shot idea and two stories; when what it does sells it, three stories; when the owner asked for product shots, three product-shot ideas. The ideas are each built on a big want from the want box: its own want when the product has several, the same want with a different person or moment when it has one. Don't build an idea on a bare feature, or invent a claim, to make them differ. When the owner asks for only product shots, that means no face and no talking: a hand holding the product, or the product worn with no face in view, still fits unless the owner says no people at all. An idea for that ask that shows a hand or a neck says so in its opens line, so the owner can say no.",
       "items": {
         "$ref": "#/$defs/OneAgentIdea"
       },
@@ -316,7 +322,7 @@
     },
     "pick_weighing": {
       "default": "",
-      "description": "Before your pick: one line for each idea on whether a stranger follows it on one watch, the hook (once the viewer knows who wants what, does the first second make a stranger look), the product as the cause (without it, would the story still happen), proof (does every claim come from the page), accuracy (can the shots that show the product closely start from real pictures, or must the product be drawn doing something) and the swap check. The shop owner does not see this box.",
+      "description": "Before your pick. Every idea must be easy to follow on one watch: rewrite one that is not, instead of ranking it last. Then one line for each idea, in this order: the size of the want (how many people feel it, and how often); the last frame (describe the last shot before the end card: would a stranger want to be in it, or is it a small action, the product alone or a feature shown again); the product as the cause (without it, could that moment happen). Then the checks that it can be made, which also decide between two as strong: proof (does every claim come from the page), accuracy (can each shot show the product from a side a real picture shows; a product drawn in use is not a mark against an idea), the hook (once the viewer knows who wants what, does the first second make a stranger look) and the swap check. The shop owner does not see this box.",
       "title": "Pick Weighing",
       "type": "string"
     },
@@ -326,7 +332,7 @@
       "type": "integer"
     },
     "pick_why": {
-      "description": "Why you recommend this idea: pick the one a stranger follows most easily on one watch, then the strongest first second and the product as the clear cause of its payoff, then make sure its close product shots can start from real pictures. The shop owner's ask wins. The owner reads it as one line under your pick, so write one short line, about 12 words, with only the reason, in plain words. Name another idea by its name, never by a number: the card shows no numbers. Example for an invented scarf: 'Keeping a child warm outside is why most people buy it.'",
+      "description": "Why you recommend this idea: pick the one that would make a stranger want the product most: the biggest want, then the last frame a stranger would most want to be in, then the product as the clear cause of it. The shop owner's ask wins. The owner reads it as one line under your pick, so write one short line, about 12 words, with only the reason, in plain words. Name another idea by its name, never by a number: the card shows no numbers. Example for an invented scarf: 'Keeping a child warm outside is why most people buy it.'",
       "title": "Pick Why",
       "type": "string"
     },

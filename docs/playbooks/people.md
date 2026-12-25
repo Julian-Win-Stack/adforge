@@ -38,7 +38,7 @@ This playbook gives advice. A line that code checks says so.
 
 - Start the person who carries the ad from a candid phone picture in the scene, with real-looking skin.
 - `draw_product_shots` draws each of an ad's product shots alone at full size from the shop's real photos, the cast pictures and your words, in two steps: first with the product bare and whole, then, when `on_product` names something, it adds what touches, holds or lies on the product, keeping the product as drawn. The picture model redraws a product wrong when something covers it or a hand holds it as it is first drawn. People, clothes, room and light stay matched through `people_place_light` and the cast pictures. Shots in different places can be listed together, each with its place in its own description. A shot that does not show the product is drawn with `draw_scene_picture`. A bad shot is redone alone with the same tool's `redo`; the other shots stay.
-- Alternate product shots with people-only shots, where people move more naturally.
+- In a product-shot ad with people, alternate product shots with people-only shots, where people move more naturally. In a story, once the product is in, each shot shows the person using or wearing it.
 - Cut people-only shots on the action. Give them a specific prompt.
 - People filmed between two fixed frames go stiff. Give them one clear movement.
 - Match the energy the owner asked for.

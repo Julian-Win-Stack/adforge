@@ -138,7 +138,10 @@ class Idea(BaseModel):
     )
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
-    built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    built_on: str = Field(
+        description="The want this idea is built on: one from the card's want box, said for this "
+        "idea's buyer and moment."
+    )
     opens: str = Field(description="What the ad's first seconds show.")
     why: str = Field(description="Why this idea fits the product and its buyer.")
     different_from_video: str = Field(
@@ -169,7 +172,9 @@ class Shot(BaseModel):
     product_where: str = Field(
         description="Hidden from the owner. Where the product is in this shot: worn (on whom, "
         "where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why "
-        "the shot is worth its seconds without it."
+        "the shot is worth its seconds without it. In a story, every shot from the product's "
+        "first one on has someone using or wearing it: name who, and what they do with it. A "
+        "product on a surface that nobody is using belongs to a product-shot idea."
     )
     differs_from_before: str = Field(
         description="Hidden from the owner. What a viewer sees change from the shot before: "
@@ -207,7 +212,10 @@ class Shot(BaseModel):
         "plays to the end you keep when you keep its clip: up to about a second longer than "
         "written. Give a positive duration. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
-        "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
+        "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. A story's "
+        "first shot usually runs 2 to 3 seconds: long enough to see who it is and what they want "
+        "and to read its line once; about 4 only when the camera keeps showing something new. "
+        "At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",
     )
 
@@ -270,17 +278,23 @@ class _ReasonFirst(BaseModel):
         "shots, no story' in this box and in belief, change, sentence and story. The shop owner "
         "does not see this box."
     )
-    built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    built_on: str = Field(
+        description="The want this idea is built on: one from the card's want box, said for this "
+        "idea's buyer and moment."
+    )
     belief: str = Field(
-        description="That reason as the one belief this ad changes: what this buyer thinks "
-        "before the ad, and what they think after it. One per idea. Example for an invented "
+        description="The one belief this ad changes, so that this buyer sees the product gets "
+        "them what they want: what they think before the ad, and what they think after it. One "
+        "per idea. Example for an invented "
         "scarf: 'From: a scarf is only for the cold. To: this one finishes the outfit.' The "
         "shop owner does not see this box."
     )
     change: str = Field(
         description="The change that shows it: a before and an after, a surprise, or a "
         "question the viewer wants answered. Say what the viewer sees in the first shot, what "
-        "they see in the last, and what the product does to get from one to the other. When "
+        "they see in the last, and what the product does to get from one to the other. The last "
+        "thing the story shows is the buyer having what they wanted, with the product worn or "
+        "in use: something good gained, not only a nuisance gone. When "
         "the only difference between the first shot and the last is the camera angle, the ad "
         "is a tour of the product and nothing has changed yet. The shop owner does not see "
         "this box."
@@ -310,9 +324,11 @@ class _ReasonFirst(BaseModel):
     )
     swap: str = Field(
         description="The swap check. Put an ordinary product of the same kind in this ad, "
-        "such as a plain scarf for a patterned one, and say what the ad could no longer do. "
-        "Name no brand. When the ad would work just as well, it is generic: rebuild it on what "
-        "only this product has (the special box). The shop owner does not see this box."
+        "such as a plain scarf for a patterned one, and say how the story would end. Name no "
+        "brand. Then say what this product does in the story that gives the buyer what they "
+        "wanted. When a plain one would end the story the same way, bring what is special (the "
+        "special box) into this same story as its proof, in a shot or a line, and keep the "
+        "story on the want. The shop owner does not see this box."
     )
     feeling: str | None = Field(
         default=None,
@@ -321,9 +337,9 @@ class _ReasonFirst(BaseModel):
     )
     reason_seen: str = Field(
         description="How a stranger watching with the sound off will see, read or hear this "
-        "idea's reason (built_on), whatever it is about: the item, or the person it is for. "
+        "idea's want (built_on) and that this product gives it. "
         "Say who or what is on screen and what happens, or the line of on-screen words when a "
-        "camera cannot show it. A reason about a person is shown through that person, with the "
+        "camera cannot show it. A want is shown through the person who has it, with the "
         "item in the same moment: the person and the item share the shot. Examples, for "
         "invented products: a scarf for cyclists: he pulls it up over his chin as he wheels "
         "his bike out into the cold; a tee's printed joke: the joke is "
@@ -331,7 +347,8 @@ class _ReasonFirst(BaseModel):
     )
     special_shot: str = Field(
         description="The shot in which the viewer sees, reads or hears what is special about "
-        "this item, and how. Example: a tee's printed joke is readable; a name necklace's name "
+        "this item, and how. In a story it is a shot of the product being used or worn, not a "
+        "shot of its own. Example: a tee's printed joke is readable; a name necklace's name "
         "is seen."
     )
 
@@ -356,9 +373,17 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "shot, long enough for its action at real speed and for the viewer to take it in. "
         "Don't start from a length: the app adds the end card to the shots, and that total is "
         "the idea's length. The end card is not a shot. Usually two or more shots, each one "
-        "moment. Every added shot leaves the others less time. Without a length from the "
-        f"owner, an idea usually runs {pace.SHORTEST_AD} to {pace.LONGEST_AD} seconds. When the "
-        "owner gave a length, make the shots and end card add up to within "
+        "moment. Every added shot leaves the others less time. A story's last shot is the "
+        "payoff: what the opening promised, the buyer having what they wanted, with the product "
+        "worn or working and visible as the cause. It runs about 3 to 4 seconds, the last half "
+        f"second settled. A {pace.SHORTEST_AD}-second story holds one person, one question and "
+        "one change: a setup of about 3 seconds in one shot, the turn in about 4 over one or two "
+        "shots, a payoff of about 3. When it feels crowded, cut a beat before adding seconds. "
+        "About 20 seconds are for a story that needs a jump in time, the product being used as a "
+        "step of its own before the payoff, a second person whose reaction is the payoff, or a "
+        f"turn that needs building up to. A product-shot idea sits near {pace.SHORTEST_AD}, and "
+        f"past {pace.LONGEST_AD} viewers leave. When the owner gave a length, make the shots "
+        "and end card add up to within "
         f"{pace.LENGTH_ALLOWANCE_SECONDS} seconds of it."
     )
     length_reason: str | None = Field(
@@ -383,7 +408,8 @@ class OneAgentIdea(Idea, _ReasonFirst):
     face_on_screen: Annotated[FaceOnScreen, BeforeValidator(_face_in_view_from_old_word)] = Field(
         description="Who is in view at that moment. 'face_in_view': a person is in view "
         "with their face shown. 'people_without_face': people appear but no face is in view "
-        "(hands, a neck, a body, the product worn or held in a frame below the chin). "
+        "(hands, a body, or the product worn or held in a frame cut at the lips, where the "
+        "chin and jaw show where the neck starts). "
         "'no_one': only the product appears."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
@@ -396,9 +422,10 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "scarf: 'Father and daughter, faces shown'."
     )
     sells: str = Field(
-        description="For the shop owner only: the reason to buy this idea is built on, in a few "
-        "plain words. The owner reads it after 'Sells:' on the card, so write what a shopper "
-        "gets, without ad words. Example for an invented scarf: 'a scarf that keeps her warm'."
+        description="For the shop owner only: what the buyer wants and gets in this idea "
+        "(built_on), in a few plain words. The owner reads it after 'Sells:' on the "
+        "card, so write what a shopper gets, without ad words. Example for an invented "
+        "scarf: 'a scarf that keeps her warm'."
     )
 
     @model_validator(mode="wrap")
@@ -450,7 +477,9 @@ OPENING_GUIDANCE = (
 
 
 _IDEA_GUIDANCE = (
-    "share one true reason to buy, told with different people or moments; never invent a reason. "
+    "are each built on a big want from the want box: its own want when the product has several, "
+    "the same want with a different person or moment when it has one. Don't build an idea on a "
+    "bare feature, or invent a claim, to make them differ. "
     "When the owner asks for only product shots, that means no face and no talking: "
     "a hand holding the product, or the product worn with no face in view, still fits unless "
     "the owner says no people at all. An idea for that ask that shows a hand or a neck says "
@@ -460,11 +489,11 @@ IDEAS_GUIDANCE = (
     "Three ideas you write yourself, mixed as the note before the ideas says: when how the "
     "product looks is what sells it, one product-shot idea and two stories; when what it does "
     "sells it, three stories; when the owner asked for product shots, three product-shot "
-    "ideas. The ideas may "
+    "ideas. The ideas "
     f"{_IDEA_GUIDANCE}"
 )
 _REWRITTEN_IDEA_GUIDANCE = (
-    "Each idea is built from what is special about this item (the special box). They may "
+    "What is special about this item (the special box) is the proof inside each idea. The ideas "
     f"{_IDEA_GUIDANCE}"
 )
 
@@ -488,10 +517,27 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
+    want: str = Field(
+        default="",
+        description="Why anyone wants this kind of thing, before they have heard of this shop: "
+        "what they are after, and what is better in their day once they have it, in words a "
+        "buyer would use. Find it by asking 'so what?' of each feature, and again of the "
+        "answer, until you reach a moment a camera could film. Example for an invented scarf: "
+        "'Soft wool. So what? It can stay on indoors. So what? She looks put together all day "
+        "without thinking about it.' Read the reviews when the page has them, and the shop's "
+        "own photos: the people and places in them show who the shop thinks buys it. Without "
+        "either, take it from what is ordinarily true of people who buy this kind of thing: "
+        "this box is about the buyer, so it need not be on the page. A want need not be a "
+        "problem: for many products it is a mood, a look or a gift. Write the big wants, the "
+        "biggest first, and for each one say how often it comes up, whether people already "
+        "wish for it, and what feeling it carries. A moment may be shown in the ad (a slow "
+        "Sunday breakfast); a result may be said only when the page says it ('clears your skin').",
+    )
     special: str = Field(
         description="What is special about this item, what makes it this product and not "
         "another like it (what it means, does, hides, says, is made of, or is personalised "
-        "with), in the page's own terms. Each idea's swap check uses it."
+        "with), in the page's own terms. It is the proof, shown inside each story, that this "
+        "product gives the buyer the want. It is not the story."
     )
     buyers: str = Field(description="Who buys it, and for whom, from the page.")
     buy_reasons: str = Field(
@@ -501,12 +547,17 @@ class ShowPlanCard(Tool):
     ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
     pick_weighing: str = Field(
         default="",
-        description="Before your pick: one line for each idea on whether a stranger follows "
-        "it on one watch, the hook (once the viewer knows who wants what, does the first "
-        "second make a stranger look), the product as the cause (without it, would the story "
-        "still happen), proof (does every claim come from the page), accuracy (can the shots "
-        "that show the product closely start from real pictures, or must the product be drawn "
-        "doing something) and the swap check. The shop owner does not see this box.",
+        description="Before your pick. Every idea must be easy to follow on one watch: rewrite "
+        "one that is not, instead of ranking it last. Then one line for each idea, in this "
+        "order: the size of the want (how many people feel it, and how often); the last frame "
+        "(describe the last shot before the end card: would a stranger want to be in it, or is "
+        "it a small action, the product alone or a feature shown again); the product as the "
+        "cause (without it, could that moment happen). Then the checks that it can be made, "
+        "which also decide between two as strong: proof (does every claim come from the page), "
+        "accuracy (can each shot show the product from a side a real picture shows; a product "
+        "drawn in use is not a mark against an idea), the hook (once the viewer "
+        "knows who wants what, does the first second make a stranger look) and the swap check. The "
+        "shop owner does not see this box.",
     )
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
@@ -745,6 +796,7 @@ class ShowPlanCard(Tool):
         return {
             "opening": self.opening,
             "buy": self.buy,
+            "want": self.want,
             "special": self.special,
             "buyers": self.buyers,
             "buy_reasons": self.buy_reasons,
@@ -823,10 +875,9 @@ class OneAgentShowPlanCard(ShowPlanCard):
 
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why you recommend this idea: pick the one a stranger follows most easily "
-        "on one watch, then the strongest first "
-        "second and the product as the clear cause of its payoff, then make sure its close "
-        "product shots can start from real pictures. The shop owner's "
+        description="Why you recommend this idea: pick the one that would make a stranger want "
+        "the product most: the biggest want, then the last frame a stranger would most want to "
+        "be in, then the product as the clear cause of it. The shop owner's "
         "ask wins. The owner reads it as one line under your pick, so write one short line, "
         "about 12 words, with only the reason, in plain words. Name another idea by its name, "
         "never by a number: the card shows no numbers. Example for an invented scarf: "
@@ -1565,7 +1616,7 @@ def _owner_lines(idea: dict[str, Any]) -> dict[str, object]:
 
 
 def _sells_line(idea: dict[str, Any], *, finished: bool) -> str:
-    """The "Sells:" line. A finished idea without one falls back to its reason to buy; one
+    """The "Sells:" line. A finished idea without one falls back to the want it is built on; one
     still being written shows only what it wrote there, as its reason comes first."""
     sells = idea.get("sells")
     line = sells.strip() if isinstance(sells, str) else ""

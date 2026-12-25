@@ -172,7 +172,10 @@ def _marked_idea(idea: dict[str, Any], number: int) -> dict[str, Any]:
 
 MARKED_CARD: dict[str, Any] = {
     **CARD,
-    **{box: f"{MARK} {box}" for box in ("buy", "special", "buyers", "buy_reasons", "pick_why")},
+    **{
+        box: f"{MARK} {box}"
+        for box in ("buy", "want", "special", "buyers", "buy_reasons", "pick_why")
+    },
     "ideas": [_marked_idea(idea, number) for number, idea in enumerate(IDEAS, 1)],
     "questions": [
         {

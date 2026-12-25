@@ -90,7 +90,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
 
     card = _the_card(api, session_id)
     saved_card = PlanCard.objects.get(session_id=session_id)
-    for box in ("special", "buyers", "buy_reasons"):
+    for box in ("want", "special", "buyers", "buy_reasons"):
         assert saved_card.card[box] == CARD[box] and box not in card
     assert saved_card.card["questions"][0]["choices"] == [{**idea, "seconds": 15} for idea in ideas]
     assert card["questions"][0]["choices"] == [
@@ -128,7 +128,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
         for idea in ideas
     ]
     full_card = deepcopy(saved_card.card)
-    for box in ("special", "buyers", "buy_reasons"):
+    for box in ("want", "special", "buyers", "buy_reasons"):
         saved_card.card.pop(box)
     for old_idea in saved_card.card["questions"][0]["choices"]:
         old_idea.pop("story")
@@ -209,7 +209,7 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
     ]
     _card_shown(producer, product_page_url, card={**CARD, "ideas": _directions()})
     saved = PlanCard.objects.get(session_id=session_id)
-    for box in ("special", "buyers", "buy_reasons"):
+    for box in ("want", "special", "buyers", "buy_reasons"):
         saved.card.pop(box)
     saved.card["questions"][0]["choices"] = plain_ideas
     saved.card["questions"] = saved.card["questions"][:1]
