@@ -137,7 +137,7 @@ def open_pay_page(
                     "price_data": {
                         "currency": "usd",
                         "unit_amount": amount_dollars * 100,
-                        "product_data": {"name": "AdForge, first month"},
+                        "product_data": {"name": "AdForge, one month"},
                     },
                 }
             ],
@@ -225,7 +225,7 @@ def charge_saved_card(
         "payment_method": payment_method_id,
         "off_session": True,
         "confirm": True,
-        "description": "AdForge founding offer: first month",
+        "description": "AdForge founding offer: one month",
         "metadata": {"for": "founding offer", "card": card_ref},
     }
     try:
