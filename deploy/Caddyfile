@@ -21,6 +21,7 @@
 	# The lock: a password box, or nothing when the firewall does the locking
 	# (deploy/README.md). Mounted from the machine, never committed.
 	import /etc/caddy/gate.caddy
+	header X-Proof s5
 
 	# One line per /media request (status, bytes, how long, protocol, Range; cookies show as
 	# REDACTED) in a small rolling file, so a video that paused can be looked up afterwards.
