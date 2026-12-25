@@ -13,7 +13,7 @@ x-backend: &backend
   # deploy/.env on the machine: the keys from .env.example plus the cloud settings in
   # deploy/README.md. Never committed.
   env_file: .env
-  environment:
+  environment: &settings
     DJANGO_SETTINGS_MODULE: adforge.cloud_settings
     DATABASE_URL: postgres://adforge:adforge@db:5432/adforge
     CELERY_BROKER_URL: redis://redis:6379/0
@@ -29,6 +29,17 @@ x-backend: &backend
       condition: service_healthy
     redis:
       condition: service_started
+
+# What runs all the time: on a database that has the new code's changes.
+x-app: &app
+  <<: *backend
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+    migrate:
+      condition: service_completed_successfully
 
 # The door's Caddy: a fixed version, so only a change here (which restarts the door) moves it.
 x-caddy: &caddy caddy:2.11.9
@@ -63,28 +74,55 @@ services:
     volumes:
       - redisdata:/data
 
-  backend:
+  # Applies the new code's database changes, then exits. deploy.sh runs it by itself, before any
+  # new container starts, so a change that fails leaves the old version on. It then sets MIGRATED,
+  # and this has nothing left to do in the `up` that follows. An `up` by hand, or by a deploy.sh
+  # from before this, does it here, with a few tries for a database that is slow to answer. The
+  # door comes first, so a change that fails never takes the page and the website down.
+  migrate:
     <<: *backend
+    environment:
+      <<: *settings
+      MIGRATED: ${MIGRATED:-}
+    command:
+      - sh
+      - -c
+      - |
+        [ -z "$$MIGRATED" ] || exit 0
+        for try in 1 2 3 4 5; do
+          python manage.py migrate && exit 0
+          sleep 3
+        done
+        exit 1
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+  # One container, or two during a side-by-side deploy, so it opens no port of its own on the
+  # machine: everyone goes through the door (`web`).
+  backend:
+    <<: *app
     # --timeout is how long a worker may go without checking in, not how long a request may
     # take: with --threads the worker checks in while a thread still reads a 2 GB chat video
     # sent over many minutes (spec #1612). An upload is read to a temporary file, never whole
     # into memory.
+    # --graceful-timeout: told to stop, it takes nothing new and gives the requests it has 30
+    # minutes. Only a side-by-side deploy lets it: Docker's own stop (the quiet path, a reboot)
+    # still kills it after 10 seconds, so an upload never keeps the app down.
     command: >-
-      sh -c "python manage.py migrate
-      && gunicorn adforge.wsgi:application --bind 0.0.0.0:8000
-      --workers 3 --threads 8 --timeout 300 --access-logfile -"
-    # Only this machine can call the API directly, for scripts run on it. Everyone else goes
-    # through Caddy and its lock.
-    ports:
-      - "127.0.0.1:8000:8000"
+      gunicorn adforge.wsgi:application --bind 0.0.0.0:8000
+      --workers 3 --threads 8 --timeout 300 --graceful-timeout 1800 --access-logfile -
 
   # A worker that starts alone takes every step still marked running for dead, and resumes or
   # fails it (agents/tasks.py, carry_on_after_the_worker_starts). One that starts while another
   # is alive, or still finishing its tasks, leaves that work alone (agents/live_workers.py).
   # A deploy still stops the old worker before it starts the new one, so deploy/deploy.sh
-  # refuses to restart it while anything runs.
+  # waits until no ad is being made before it restarts it.
   worker:
-    <<: *backend
+    <<: *app
     security_opt:
       - seccomp=${PWD}/backend/chromium-seccomp.json
     command: >-
@@ -96,18 +134,18 @@ services:
 
   # Runs the tasks that repeat on a schedule, such as starting dead producers again.
   beat:
-    <<: *backend
+    <<: *app
     command: celery -A adforge beat --loglevel=info --schedule /tmp/celerybeat-schedule
 
   # Keeps a connection open to each Gmail account connected on staff's Connections page, to
   # take in a shop's reply as it arrives (outreach/gmail_follower.py). A restart loses nothing.
   mail:
-    <<: *backend
+    <<: *app
     command: python manage.py follow_gmail
 
   # Runs once in every `up`, then exits: puts the built page, the website and deploy/Caddyfile
-  # into the folders the door reads (deploy/publish-page.sh). After the backend, so a new page
-  # never talks to an old one.
+  # into the folders the door reads (deploy/publish-page.sh). By then `up` has removed the old
+  # backend, so a new page never talks to it.
   page:
     build:
       context: ..
@@ -120,8 +158,6 @@ services:
       - ./gate.caddy:/etc/caddy/gate.caddy:ro
       - caddyrules:/etc/caddy
       - page:/srv/page
-    depends_on:
-      - backend
 
   # The door. It keeps running through a deploy: nothing here may change with the page, the
   # website or the Caddyfile, or compose makes the container anew and cuts every page load, video
@@ -134,6 +170,9 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+      # The API without the lock, for scripts run on this machine and nobody else
+      # (deploy/Caddyfile).
+      - "127.0.0.1:8000:8001"
     volumes:
       # The lock (deploy/README.md). Lives only on the machine, never committed.
       - ./gate.caddy:/etc/caddy/gate.caddy:ro
@@ -146,8 +185,6 @@ services:
       - caddydata:/data
       - caddyconfig:/config
     depends_on:
-      backend:
-        condition: service_started
       # Every `up` waits for the page to be published. If that fails, the deploy fails and a
       # running door goes on serving the old page.
       page:

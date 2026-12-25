@@ -121,3 +121,19 @@ def test_a_check_only_reads_the_rules(tmp_path: Path) -> None:
 
     assert not list((tmp_path / "page").iterdir())
     assert not list((tmp_path / "rules").iterdir())
+
+
+def test_publishing_leaves_the_door_at_the_new_backend_only_beside_an_old_one(
+    tmp_path: Path,
+) -> None:
+    """After the quiet path there is one backend again, by its usual name."""
+    _publish(tmp_path, "one")
+    door = tmp_path / "rules/backend"
+    assert door.read_text() == "backend\n"
+
+    door.write_text("adforge-backend-2\n")
+    assert _publish(tmp_path, "two", "beside") == 0
+    assert door.read_text() == "adforge-backend-2\n"
+
+    _publish(tmp_path, "three")
+    assert door.read_text() == "backend\n"

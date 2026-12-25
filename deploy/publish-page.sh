@@ -1,7 +1,9 @@
 #!/bin/sh
 # Puts the built page, the website and Caddy's rules where the running door serves them. The
 # `page` container (deploy/compose.yml) runs this once in every deploy, after the backend's step.
-#   publish-page.sh         publish what this image holds
+#   publish-page.sh         publish what this image holds; there is one backend, by its usual name
+#   publish-page.sh beside  the same, but leave the door at the backend a side-by-side deploy
+#                           pointed it to
 #   publish-page.sh check   only say whether the door would take the new rules
 #
 # The page folder (a volume the door reads):
@@ -44,6 +46,10 @@ restart_the_seven_days "$page/builds/$build"
 # The rules wait for deploy.sh's `caddy reload`, or for the door's first start.
 cp "$new/Caddyfile" "$rules/Caddyfile.new"
 mv "$rules/Caddyfile.new" "$rules/Caddyfile"
+if [ "${1:-publish}" != beside ]; then
+  echo backend > "$rules/backend.new"
+  mv "$rules/backend.new" "$rules/backend"
+fi
 ln -sfn "builds/$build" "$page/next"
 mv -T "$page/next" "$page/current"
 echo "Published the page ($build)"

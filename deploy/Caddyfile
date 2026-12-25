@@ -1,3 +1,18 @@
+# How every place below reaches the backend.
+#
+# {file./etc/caddy/backend} is the backend's name, read from that file for every request. A
+# side-by-side deploy writes the new backend's name there (deploy/deploy.sh), so every request
+# from then on goes to the new one, and the old one only finishes what it already has.
+#
+# On the quiet path the backend restarts for about 13 seconds. A request waits up to 30 s for it
+# to listen again instead of answering 502 at once. Caddy resends only a request it could not
+# connect for, or a GET, so a POST is never sent twice.
+(backend) {
+	to {file./etc/caddy/backend}:8000
+	lb_try_duration 30s
+	lb_try_interval 250ms
+}
+
 # The only door into the app from outside. SITE_ADDRESS is the machine's name
 # (deploy/.env); Caddy gets it an https certificate by itself. A deploy checks this file, puts
 # it in the running door's rules folder and has Caddy reload it (deploy/publish-page.sh,
@@ -23,24 +38,18 @@
 	# minutes on a slow line (spec #1612). Caddy sets neither by default and streams the upload
 	# to the backend as it arrives; adding `request_body max_size` or `timeouts read_body` here
 	# would cut those uploads off.
-	#
-	# During a deploy the backend restarts for about 13 seconds. Each place that reaches it
-	# waits up to 30 s for it to listen again instead of answering 502 at once. Caddy resends
-	# only a request it could not connect for, or a GET, so a POST is never sent twice.
 	handle /api/* {
-		reverse_proxy backend:8000 {
-			lb_try_duration 30s
-			lb_try_interval 250ms
+		reverse_proxy {
+			import backend
 		}
 	}
 
 	# The photos, pictures and clips the app saves, read straight from the media volume,
 	# only for someone signed in (or a script holding the machine key).
 	handle /media/* {
-		forward_auth backend:8000 {
+		forward_auth {
 			uri /api/auth/check/
-			lb_try_duration 30s
-			lb_try_interval 250ms
+			import backend
 		}
 		root * /srv
 		file_server
@@ -52,9 +61,8 @@
 	# can name a file: the header is read from the response, never from the request.
 	handle /shared/* {
 		header X-Robots-Tag noindex
-		reverse_proxy backend:8000 {
-			lb_try_duration 30s
-			lb_try_interval 250ms
+		reverse_proxy {
+			import backend
 			@named header X-Shared-File *
 			handle_response @named {
 				root * /srv
@@ -98,4 +106,13 @@
 	root * /srv/page/current/website
 	file_server
 	encode zstd gzip
+}
+
+# The API for scripts on the machine itself, without the lock. deploy/compose.yml opens it at
+# 127.0.0.1:8000 only. Another port than the backend's, so a door that lost the backend's name
+# can't call itself.
+http://:8001 {
+	reverse_proxy {
+		import backend
+	}
 }

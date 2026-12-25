@@ -313,7 +313,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      # The door on the real page and rules, with no backend behind it.
+      # The door on the real page and rules, with stand-in backends behind it.
       - run: scripts/check-door.sh
 
   frontend:

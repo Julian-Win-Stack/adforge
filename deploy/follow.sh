@@ -5,8 +5,8 @@
 #   follow.sh       deploy the followed branch if it moved
 #   follow.sh now   deploy it now, killing whatever is running (FORCE=1), even a commit that
 #                   failed before
-# deploy.sh still builds first and waits until no ad is being made and nobody has used
-# the app for 5 minutes, here up to DEPLOY_WAIT_MINUTES (default 30); if it is in use then, the next check tries again.
+# deploy.sh still builds first and waits until no ad is being made and, on its quiet path,
+# nobody has used the app for 5 minutes, here up to DEPLOY_WAIT_MINUTES (default 30); if it is in use then, the next check tries again.
 # A commit whose deploy failed is left alone until the branch moves again.
 # The followed branch is the first line of $FOLLOW_BRANCH_FILE; an empty file pauses it.
 set -uo pipefail
@@ -50,8 +50,9 @@ health_problem() {
     grep -qx "$service" <<< "$running" || { echo "$service isn't running"; return; }
   done
   # shellcheck disable=SC2046 # container ids, no spaces
-  restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}}' \
-    $("${compose[@]}" ps -q backend worker beat mail) | awk '$2 > 0 { print $1 }' | xargs)
+  # Not a backend the deploy told to stop ("no"), which may still be finishing its requests.
+  restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}} {{.HostConfig.RestartPolicy.Name}}' \
+    $("${compose[@]}" ps -q backend worker beat mail) | awk '$2 > 0 && $3 != "no" { print $1 }' | xargs)
   # The door lives on through deploys, so a restart from before this one is still counted.
   door_now=$(door)
   if [[ "$door_now" != "$1" && "${door_now##* }" =~ ^[1-9] ]]; then

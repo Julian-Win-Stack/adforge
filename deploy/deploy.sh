@@ -3,14 +3,30 @@
 # With no argument it builds what is checked out now, local changes included (a test's
 # local-only patch, say). Run from anywhere on the machine.
 #
+# It takes one of two paths, and prints which and why:
+#   quiet         stop the old version, then start the new one. Always, unless the machine's
+#                 deploy/.env says DEPLOY_SIDE_BY_SIDE=app and nothing in why_quiet() below holds
+#   side by side  start the new backend beside the old one and move the visitors over
+#
 # Restarting the worker marks every running step dead (agents/tasks.py,
-# carry_on_after_the_worker_starts), so the order is: build the new images while the old
-# ones keep running, wait until no ad is being made and nobody has touched the app for 5
-# minutes (backend/activity/touches.py), save the database (minutes, on the live machine),
-# check both again, then restart. Someone back during the save means waiting and saving again.
+# carry_on_after_the_worker_starts), so both build the new images while the old ones keep
+# running, wait until no ad is being made, save the database (minutes, on the live machine) and
+# check again before they switch. The quiet path also waits until nobody has touched the app for
+# 5 minutes (backend/activity/touches.py), and so also checks that again after the save. Side by
+# side waits for no people.
+# On the quiet path a database change that fails starts the old containers again.
+# Side by side:
+#   1. apply the database changes, while the old backend serves
+#   2. start the new backend. One that doesn't answer within 120 s is removed: the old one keeps
+#      serving, nothing else was touched, and the deploy fails
+#   3. restart the worker, beat and mail, so no old worker ever takes a task the new code queued
+#   4. point the door at the new backend, then tell the old one to stop: it finishes the requests
+#      it has, for up to 30 minutes. The deploy doesn't wait for it; the next one does
+#   5. publish the page, which so never talks to an old backend
 #   DEPLOY_WAIT_MINUTES  how long to wait for ads and people before giving up (default 60; it
 #                        then exits 75 and restarts nothing)
-#   FORCE=1              restart without waiting, killing whatever is running, whoever is there
+#   FORCE=1              restart without waiting, killing whatever is running, whoever is there.
+#                        It doesn't change the path
 # Exits 75 ("try again later", for deploy/follow.sh) when the app was still in use at the end of
 # the wait or another deploy is running, and 76 when the backend couldn't say what runs
 # or who is there.
@@ -28,11 +44,18 @@ wait_minutes=${DEPLOY_WAIT_MINUTES:-60}
 backups="$HOME/deploy-backups"
 waited=0 # seconds, over the whole deploy
 file=""  # this deploy's save of the database
+path=quiet
+current=""   # the backend container that serves now
+switching="" # how far a side-by-side switch is: backend, worker, door; empty once it is over
+stopped=""   # the old containers the quiet path stopped, while they can still be started again
+new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
 
 busy() {
   # Producers and steps seen in the last five minutes. A dead one stays marked running
   # forever, so only recent heartbeats count. --no-imports stops the shell printing its
   # auto-import count first, and only the last line is kept, so the count is what's read.
+  local people="people, who = touches.lately()"
+  [[ $path == quiet ]] || people="people, who = 0, 'nobody using the app is waited for'"
   "${compose[@]}" exec -T backend python manage.py shell --no-imports -c "
 from datetime import timedelta
 from django.utils import timezone
@@ -45,7 +68,7 @@ getattr(touches, 'deploy_asks', lambda: None)()
 alive = timezone.now() - timedelta(minutes=5)
 producers = Session.objects.filter(producer_running=True, producer_seen_at__gt=alive).count()
 steps = SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=alive).count()
-people, who = touches.lately()
+$people
 print(producers + steps + people, f'{producers} producers and {steps} steps are working; {who}')
 " | tail -n 1
 }
@@ -58,8 +81,102 @@ idle() {
   if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
     count=1 said="couldn't ask the backend what is running" asked=0
   fi
+  local copy
+  for copy in $(finishing_copies); do
+    # Told again, in case it never heard (a deploy cut off there, a restart by hand). A second
+    # TERM cuts nothing.
+    docker kill --signal TERM "$copy" > /dev/null 2>&1 || true
+    count=$((count > 0 ? count : 1)) said="the backend from before the last deploy is still finishing its requests"
+  done
   echo "$said"
   [[ "$count" == 0 ]]
+}
+
+# The backend's containers, one a line: id, running or not, restart policy, name. The policy is
+# "no" only on one a deploy told to stop (retire).
+backend_copies() {
+  local ids
+  ids=$(docker ps -aq --no-trunc --filter label=com.docker.compose.project=adforge \
+    --filter label=com.docker.compose.service=backend \
+    --filter label=com.docker.compose.oneoff=False)
+  # One that is removed in between makes inspect fail, and prints the others.
+  # shellcheck disable=SC2086 # container ids, no spaces
+  [[ -z "$ids" ]] || docker inspect \
+    -f '{{.Id}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}} {{.Name}}' $ids 2> /dev/null || true
+}
+name_of() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+finishing_copies() { backend_copies | awk '$2 == "true" && $3 == "no" { print $1 }'; }
+
+# Stopped copies would be started again by compose, and with FORCE=1 one still finishing goes too.
+remove_old_copies() {
+  local id
+  for id in $(backend_copies | awk -v all="${FORCE:-0}" '$2 != "true" || ($3 == "no" && all == 1) { print $1 }'); do
+    docker rm -f "$id" > /dev/null
+  done
+}
+
+# Whether deploy/.env has the named word in DEPLOY_SIDE_BY_SIDE (words split by commas).
+side_by_side_has() {
+  local value
+  value=$(sed -n 's/^DEPLOY_SIDE_BY_SIDE=//p' deploy/.env 2> /dev/null | tail -n 1 | sed 's/#.*//' | tr -d "\"' \t\r") || true
+  [[ ",$value," == *",$1,"* ]]
+}
+
+# The services a side-by-side deploy leaves alone (the door, Postgres, Redis) whose definition or
+# image is not what their container runs. Only the quiet path's `up` applies those.
+changed_services() {
+  local wanted service want id have image name
+  if ! wanted=$("${compose[@]}" config --hash '*'); then
+    echo "deploy/compose.yml can't be read"
+    return
+  fi
+  for service in $({ awk '{ print $1 }' <<< "$wanted"
+    docker ps --filter label=com.docker.compose.project=adforge \
+      --filter label=com.docker.compose.oneoff=False \
+      --format '{{.Label "com.docker.compose.service"}}'; } | sort -u); do
+    case $service in backend | worker | beat | mail | migrate | page) continue ;; esac
+    want=$(awk -v service="$service" '$1 == service { print $2 }' <<< "$wanted")
+    id=$("${compose[@]}" ps -q "$service" 2> /dev/null) || id=""
+    if [[ -z "$want" || -z "$id" ]]; then
+      echo "$service is new, gone or not running"
+      continue
+    fi
+    read -r have image name < <(docker inspect \
+      -f '{{index .Config.Labels "com.docker.compose.config-hash"}} {{.Image}} {{.Config.Image}}' "$id")
+    if [[ "$have" != "$want" ]]; then
+      echo "$service has another definition in deploy/compose.yml or deploy/.env"
+    elif [[ "$image" != "$(docker image inspect -f '{{.Id}}' "$name" 2> /dev/null)" ]]; then
+      echo "$service has another image"
+    fi
+  done
+}
+
+# Every reason this deploy can't be side by side, one a line; nothing when it can.
+why_quiet() {
+  local running_commit lines code=0
+  if ! side_by_side_has app; then
+    echo "DEPLOY_SIDE_BY_SIDE in deploy/.env doesn't include app"
+    return
+  fi
+  if [[ -z "$current" ]]; then
+    echo "can't tell which backend serves now"
+    return
+  fi
+  running_commit=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$current" | sed -n 's/^GIT_COMMIT=//p')
+  if [[ -z "$running_commit" ]]; then
+    echo "can't tell which commit runs now"
+  elif ! lines=$(deploy/quiet-lines.sh "$running_commit" "$GIT_COMMIT" 2> /dev/null); then
+    echo "can't tell what deploy/quiet-deploys.txt says about the commits since ${running_commit:0:7}"
+  elif [[ -n "$lines" ]]; then
+    awk '{ print "deploy/quiet-deploys.txt: " $0 }' <<< "$lines"
+  fi
+  # Its stderr holds only what every manage.py command prints as it starts.
+  lines=$("${compose[@]}" run --rm --no-deps -T backend python manage.py check_database_changes 2> /dev/null) || code=$?
+  if ((code != 0)); then echo "${lines:-the database changes could not be checked}"; fi
+  changed_services
+  if door_has_an_old_lock; then
+    echo "deploy/gate.caddy was replaced, which restarts the door"
+  fi
 }
 
 # One more check_every of waiting, or gives up once the wait is over.
@@ -116,19 +233,25 @@ check_door_rules() {
   fi
 }
 
+# The lock is bound as a file, so a running door never sees one put in its place (sed -i, mv,
+# some editors), only one changed in place.
+door_has_an_old_lock() {
+  local lock="$backups/.doors-lock" old=1
+  mkdir -p "$backups"
+  if "${compose[@]}" exec -T web cat /etc/caddy/gate.caddy > "$lock" \
+    && [[ -r deploy/gate.caddy ]] && ! cmp -s deploy/gate.caddy "$lock"; then old=0; fi
+  rm -f "$lock"
+  return $old
+}
+
 # Has the running door take the rules the page container just put in place. Always asked: the
 # same rules again change nothing, and a deploy cut off before this is made good by the next.
 reload_door() {
-  local try lock="$backups/.doors-lock"
-  # The lock is bound as a file, so a running door never sees one put in its place (sed -i, mv,
-  # some editors), only one changed in place.
-  mkdir -p "$backups"
-  if "${compose[@]}" exec -T web cat /etc/caddy/gate.caddy > "$lock" \
-    && [[ -r deploy/gate.caddy ]] && ! cmp -s deploy/gate.caddy "$lock"; then
+  local try
+  if door_has_an_old_lock; then
     echo "deploy/gate.caddy was replaced and the door still has the old one: restarting the door"
     "${compose[@]}" restart web
   fi
-  rm -f "$lock"
   for try in {1..10}; do
     # A door that `up` just started may need a moment to listen.
     ((try == 1)) || sleep 1
@@ -136,6 +259,171 @@ reload_door() {
   done
   echo "The new version runs, but the door didn't take the new rules in deploy/Caddyfile and still serves by the old ones (Caddy's reason is above)." >&2
   exit 1
+}
+
+# A change waits at most 3 s for a table someone is using: waiting longer would hold up every
+# request behind it. Then it lets go and tries again.
+apply_database_changes() {
+  local try out
+  for try in {1..10}; do
+    if out=$("${compose[@]}" run --rm --no-deps -T -e PGOPTIONS="-c lock_timeout=3s" migrate 2>&1); then
+      grep -E '^  (Applying|No migrations)' <<< "$out" || true
+      return
+    fi
+    if ! grep -q "lock timeout" <<< "$out"; then break; fi
+    if ((try == 10)); then
+      rm -f "$file"
+      echo "A table a database change needs stays in use; nothing was restarted. Try again later." >&2
+      exit 75
+    fi
+    echo "A table the database change needs is in use; trying again ($try)"
+    sleep 5
+  done
+  tail -n 20 <<< "$out" >&2
+  echo "A database change failed (above); the new version was not started. The database may hold part of the changes; it was saved before them${file:+ to $file}." >&2
+  exit 1
+}
+
+# Asks the backend named $1 the way the door will, for something it reads from the database.
+answers() {
+  "${compose[@]}" exec -T web wget -q -T 5 -O /dev/null --header "Host: 127.0.0.1" \
+    "http://$1:8000/api/auth/terms/" 2> /dev/null
+}
+
+# Which backend the door asks from now on (deploy/Caddyfile). Written beside and moved, so no
+# request reads half a name.
+point_the_door_at() {
+  # shellcheck disable=SC2016 # expands in the container
+  "${compose[@]}" exec -T web sh -c \
+    'echo "$1" > /etc/caddy/backend.new && mv /etc/caddy/backend.new /etc/caddy/backend' _ "$1"
+}
+
+# On the way out: a new backend that never got the visitors goes again.
+drop_the_new_backend() {
+  [[ -n "$switching" ]] || return 0
+  local id
+  # Cut off while pointing the door, it may have moved already.
+  if [[ $switching == door ]]; then
+    point_the_door_at "$(name_of "$current")" || {
+      echo "Couldn't tell the door which backend to ask, so both the old and the new one still run. Deploy again." >&2
+      return 0
+    }
+  fi
+  for id in $(backend_copies | awk -v old="$current" '$1 != old && $3 != "no" { print $1 }'); do
+    docker rm -f "$id" > /dev/null || true
+  done
+  if [[ $switching == backend ]]; then
+    echo "The new version was not switched on; the old one keeps serving." >&2
+    return 0
+  fi
+  echo "The visitors stay on the old version. The worker, beat and mail already changed to the new one, which runs what the old one queues. Deploy again." >&2
+  # All of it again: an old worker on its way out still counts as running.
+  "${compose[@]}" up -d --no-deps worker beat mail || true
+  make_sure_they_run worker beat mail
+}
+
+# After an `up` that was cut off, the next one can leave containers made but not started, and
+# still say it went fine (seen with Compose 5.8.1); the one after that starts them.
+make_sure_they_run() {
+  local try service off up
+  for try in 1 2 3; do
+    off=""
+    up=$("${compose[@]}" ps --status running --services)
+    for service in "$@"; do
+      grep -qx "$service" <<< "$up" || off+=" $service"
+    done
+    if [[ -z "$off" ]]; then return; fi
+    if ((try < 3)); then
+      echo "Not running yet:$off; starting again"
+      # shellcheck disable=SC2086 # service names, no spaces
+      "${compose[@]}" up -d --no-deps $off || true
+    fi
+  done
+  echo "NOT RUNNING:$off. No ad is made without the worker. Deploy again, or see docker compose -f deploy/compose.yml logs." >&2
+  exit 1
+}
+
+# Told to stop, the backend takes nothing new, finishes what it has and exits, at the latest
+# after 30 minutes (--graceful-timeout in deploy/compose.yml). The restart policy goes first: with
+# it, Docker would start this copy again when it exits or the machine reboots.
+retire() {
+  docker update --restart=no "$1" > /dev/null
+  docker kill --signal TERM "$1" > /dev/null
+  # Removes it once it is done, without holding this deploy, its output or its lock (9). Should
+  # this be cut off (systemd ends what a deploy leaves behind), the next deploy removes it.
+  # shellcheck disable=SC2016 # expands in the inner shell
+  setsid bash -c 'timeout 1900 docker wait "$1" || { [[ $? != 124 ]] || docker kill "$1"; }; docker rm "$1"' \
+    _ "$1" < /dev/null > /dev/null 2>&1 9<&- &
+}
+
+switch_side_by_side() {
+  local id name="" deadline save
+  apply_database_changes
+  switching=backend
+  # After the quiet path the door asks for "backend", a name the new copy will share.
+  point_the_door_at "$(name_of "$current")"
+  "${compose[@]}" up -d --no-deps --no-recreate --scale backend=2 backend
+  read -r id name < <(backend_copies | awk -v old="$current" '$1 != old && $3 != "no" { print $1, substr($4, 2) }') || true
+  deadline=$((SECONDS + new_backend_seconds))
+  until [[ -n "$name" ]] && answers "$name"; do
+    if ((SECONDS >= deadline)); then
+      [[ -z "$name" ]] || docker logs --tail 80 "$id" >&2 || true
+      echo "The new backend didn't answer within $new_backend_seconds s (its last lines are above)." >&2
+      exit 1
+    fi
+    sleep 2
+  done
+  # Minutes can have passed since the last look. The save stays: the database has changed since.
+  if [[ $waits == 1 ]]; then
+    save=$file file=""
+    wait_until_idle
+    file=$save
+  fi
+  switching=worker
+  "${compose[@]}" up -d --no-deps worker beat mail || true
+  make_sure_they_run worker beat mail
+  switching=door
+  point_the_door_at "$name"
+  switching=""
+  echo "The new backend ($name) has the visitors; the old one finishes its requests"
+  # A request that read the old name just before still has to get there.
+  sleep 2
+  retire "$current"
+  if ! "${compose[@]}" run --rm --no-deps -T page beside; then
+    echo "The new app runs, but its page could not be published and the old page is still served (the reason is above)." >&2
+    exit 1
+  fi
+}
+
+# On the way out of a quiet switch that stopped before the new version was there.
+start_the_old_version_again() {
+  [[ -n "$stopped" ]] || return 0
+  # Stopped to the end first: a deploy cut off while they stop would start one still on its way
+  # out, which does nothing.
+  local id
+  for id in $stopped; do
+    { docker stop "$id" && docker start "$id"; } > /dev/null &
+  done
+  wait
+  echo "The old version was started again." >&2
+}
+
+switch_quietly() {
+  # Not on a machine's first start (`up` does it), nor going back to a commit from before the
+  # migrate service.
+  if grep -qx db <<< "$running" && "${compose[@]}" config --services | grep -x migrate > /dev/null; then
+    stopped=$("${compose[@]}" ps -q backend worker beat mail)
+    # Each gets its own time to stop, all at once.
+    # shellcheck disable=SC2086 # container ids, no spaces
+    [[ -z "$stopped" ]] || docker stop $stopped > /dev/null
+    apply_database_changes
+    stopped=""
+    export MIGRATED=1
+  fi
+  # Publishes the page too, and applies the database changes if that isn't done yet. The door
+  # itself keeps running unless its own definition changed.
+  "${compose[@]}" up -d --remove-orphans
+  if [[ -n "${MIGRATED:-}" ]]; then make_sure_they_run backend worker beat mail; fi
 }
 
 clean_up() {
@@ -194,6 +482,17 @@ if has_page; then check_door_rules; fi
 
 # A failed ps stops here (set -e), rather than skipping the wait and the save.
 running=$("${compose[@]}" ps --status running --services)
+# The one backend not told to stop. Two (a deploy cut off halfway) is as unclear as none.
+current=$(backend_copies | awk '$2 == "true" && $3 != "no" { print $1 }')
+[[ "$current" != *$'\n'* ]] || current=""
+reasons=$(why_quiet)
+if [[ -z "$reasons" ]]; then
+  path=beside
+  echo "Side by side: the old version serves until the new one answers"
+else
+  echo "Quiet path, because:"
+  awk '{ print "  " $0 }' <<< "$reasons"
+fi
 waits=0
 if grep -qx backend <<< "$running" && [[ "${FORCE:-0}" != 1 ]]; then waits=1; fi
 while true; do
@@ -205,9 +504,15 @@ while true; do
   wait_more
 done
 
-# Also publishes the page, after the backend (the page service in deploy/compose.yml). The door
-# itself keeps running unless its own definition changed.
-"${compose[@]}" up -d --remove-orphans
+remove_old_copies
+trap 'exit 1' HUP INT TERM
+if [[ $path == quiet ]]; then
+  trap start_the_old_version_again EXIT
+  switch_quietly
+else
+  trap drop_the_new_backend EXIT
+  switch_side_by_side
+fi
 if has_page; then reload_door; fi
 "${compose[@]}" ps
 clean_up
