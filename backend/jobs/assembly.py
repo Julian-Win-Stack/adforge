@@ -50,6 +50,8 @@ MIX_PEAK = 0.89
 
 # Music that runs out before the ad ends fades out over this long rather than stopping dead.
 MUSIC_FADE_SECONDS = 2
+# With a shorter end card or none, music that outlasts the ad starts to fade this long before the
+# end, the silence below included.
 MUSIC_END_FADE_SECONDS = 1.2
 # Music that outlasts the ad is silent for this long before the video ends, so it never sounds
 # cut off on the last frame.
