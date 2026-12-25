@@ -6,18 +6,21 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
-from celery import Task
+from celery import Celery, Task
 from celery.signals import worker_ready
+from celery.worker.control import Panel
 from django.apps import apps
 from django.conf import settings
 from django.db import connection
 from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks
 
+from adforge.celery import take_tasks_again
 from agents import live_workers, tasks
 from agents.models import ToolCall
 from chat.models import PictureProgress, Session, StepLine
@@ -232,3 +235,20 @@ def test_the_same_container_starting_again_counts_as_alone(
     assert statuses[SceneStep.Kind.CLIP] == SceneStep.Status.FAILED
     assert tasks.run_scene_step.name in queued
     assert tasks.run_producer.name in queued
+
+
+def test_a_worker_told_to_take_tasks_again_still_does_after_it_reconnects() -> None:
+    """A deploy that fails undoes its pause. The queues a worker reads after its connection to
+    Redis drops are `consume_from`, which Celery's own pause empties."""
+    app = Celery(broker="memory://")
+    reads: list[str] = []
+    consumer = SimpleNamespace(app=app, add_task_queue=reads.append, call_soon=lambda do: do())
+    app.amqp.queues.deselect(["celery"])
+    assert not app.amqp.queues.consume_from
+
+    take_tasks_again(SimpleNamespace(consumer=consumer))
+
+    assert reads == ["celery"]
+    # By this name deploy/deploy.sh reaches it in a running worker.
+    assert "take_tasks_again" in Panel.data
+    assert list(app.amqp.queues.consume_from) == ["celery"]

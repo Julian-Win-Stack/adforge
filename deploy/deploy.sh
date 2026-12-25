@@ -6,24 +6,32 @@
 # It takes one of two paths, and prints which and why:
 #   quiet         stop the old version, then start the new one. Always, unless the machine's
 #                 deploy/.env says DEPLOY_SIDE_BY_SIDE=app and nothing in why_quiet() below holds
-#   side by side  start the new backend beside the old one and move the visitors over
+#   side by side  start the new backend beside the old one and move the visitors over. With
+#                 DEPLOY_SIDE_BY_SIDE=app,worker the worker too
 #
-# Restarting the worker marks every running step dead (agents/tasks.py,
-# carry_on_after_the_worker_starts), so both build the new images while the old ones keep
-# running, wait until no ad is being made, save the database (minutes, on the live machine) and
-# check again before they switch. The quiet path also waits until nobody has touched the app for
-# 5 minutes (backend/activity/touches.py), and so also checks that again after the save. Side by
-# side waits for no people.
+# A worker that starts alone takes every running step for dead (agents/tasks.py,
+# carry_on_after_the_worker_starts), so a deploy that restarts it waits until no ad is being
+# made. Every deploy builds the new images while the old ones keep running, waits, saves the
+# database (minutes, on the live machine) and checks again before it switches. What it waits for:
+#   quiet             ads, and until nobody has touched the app for 5 minutes
+#                     (backend/activity/touches.py)
+#   app               ads
+#   app,worker        neither
+#   all               a backend or worker still finishing since the last deploy
 # On the quiet path a database change that fails starts the old containers again.
 # Side by side:
 #   1. apply the database changes, while the old backend serves
 #   2. start the new backend. One that doesn't answer within 120 s is removed: the old one keeps
 #      serving, nothing else was touched, and the deploy fails
-#   3. restart the worker, beat and mail, so no old worker ever takes a task the new code queued
+#   3. restart the worker, beat and mail, so no old worker ever takes a task the new code queued.
+#      With app,worker the old worker stops taking tasks, a new one starts beside it, and only
+#      once that one answers is the old one told to stop: it finishes its tasks, for up to 30
+#      minutes. A new one that doesn't answer within 90 s is removed, the old one takes tasks
+#      again and the deploy fails, with the visitors and ads on the old version
 #   4. point the door at the new backend, then tell the old one to stop: it finishes the requests
 #      it has, for up to 30 minutes. The deploy doesn't wait for it; the next one does
 #   5. publish the page, which so never talks to an old backend
-#   DEPLOY_WAIT_MINUTES  how long to wait for ads and people before giving up (default 60; it
+#   DEPLOY_WAIT_MINUTES  how long to wait for all that before giving up (default 60; it
 #                        then exits 75 and restarts nothing)
 #   FORCE=1              restart without waiting, killing whatever is running, whoever is there.
 #                        It doesn't change the path
@@ -46,9 +54,17 @@ waited=0 # seconds, over the whole deploy
 file=""  # this deploy's save of the database
 path=quiet
 current=""   # the backend container that serves now
-switching="" # how far a side-by-side switch is: backend, worker, door; empty once it is over
+current_worker="" # the worker container that takes the tasks now
+workers=0         # 1: the worker switches side by side too
+# How far a side-by-side switch is: backend, tasks (the old worker may have stopped taking them),
+# worker (the new one takes them), door; empty once it is over.
+switching=""
 stopped=""   # the old containers the quiet path stopped, while they can still be started again
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
+# No task runs meanwhile. The health page calls the worker late after 3 minutes, and up to one
+# passes between two of its check-ins.
+new_worker_seconds=${NEW_WORKER_SECONDS:-90}
+old_worker_seconds=${OLD_WORKER_SECONDS:-1800}
 
 busy() {
   # Producers and steps seen in the last five minutes. A dead one stays marked running
@@ -75,29 +91,35 @@ print(producers + steps + people, f'{producers} producers and {steps} steps are 
 
 # Says what runs and who is there; true when nothing and nobody. Sets said and asked.
 idle() {
-  local count
-  read -r count said < <(busy) || true
+  local count service copy
+  if [[ $workers == 1 ]]; then
+    count=0 said="neither ads nor people are waited for"
+  else
+    read -r count said < <(busy) || true
+  fi
   asked=1
   if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
     count=1 said="couldn't ask the backend what is running" asked=0
   fi
-  local copy
-  for copy in $(finishing_copies); do
-    # Told again, in case it never heard (a deploy cut off there, a restart by hand). A second
-    # TERM cuts nothing.
-    docker kill --signal TERM "$copy" > /dev/null 2>&1 || true
-    count=$((count > 0 ? count : 1)) said="the backend from before the last deploy is still finishing its requests"
+  for service in backend worker; do
+    for copy in $(copies_of "$service" | awk '$2 == "true" && $3 == "no" { print $1 }'); do
+      # Told again, in case it never heard (a deploy cut off there, a restart by hand). A second
+      # TERM cuts nothing.
+      docker kill --signal TERM "$copy" > /dev/null 2>&1 || true
+      count=$((count > 0 ? count : 1))
+      said="the $service from before the last deploy is still finishing its $([[ $service == backend ]] && echo requests || echo tasks)"
+    done
   done
   echo "$said"
   [[ "$count" == 0 ]]
 }
 
-# The backend's containers, one a line: id, running or not, restart policy, name. The policy is
+# The containers of service $1 (backend or worker), one a line: id, running or not, restart policy, name. The policy is
 # "no" only on one a deploy told to stop (retire).
-backend_copies() {
+copies_of() {
   local ids
   ids=$(docker ps -aq --no-trunc --filter label=com.docker.compose.project=adforge \
-    --filter label=com.docker.compose.service=backend \
+    --filter label=com.docker.compose.service="$1" \
     --filter label=com.docker.compose.oneoff=False)
   # One that is removed in between makes inspect fail, and prints the others.
   # shellcheck disable=SC2086 # container ids, no spaces
@@ -105,12 +127,21 @@ backend_copies() {
     -f '{{.Id}} {{.State.Running}} {{.HostConfig.RestartPolicy.Name}} {{.Name}}' $ids 2> /dev/null || true
 }
 name_of() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
-finishing_copies() { backend_copies | awk '$2 == "true" && $3 == "no" { print $1 }'; }
+# The one container of service $1 not told to stop. Two (a deploy cut off halfway) is as unclear
+# as none: nothing.
+serving_copy() {
+  local id
+  id=$(copies_of "$1" | awk '$2 == "true" && $3 != "no" { print $1 }')
+  [[ "$id" == *$'\n'* ]] || echo "$id"
+}
+# The container a side-by-side deploy started for service $1 beside $2: id and name.
+new_copy() { copies_of "$1" | awk -v old="$2" '$1 != old && $3 != "no" { print $1, substr($4, 2) }'; }
 
 # Stopped copies would be started again by compose, and with FORCE=1 one still finishing goes too.
 remove_old_copies() {
   local id
-  for id in $(backend_copies | awk -v all="${FORCE:-0}" '$2 != "true" || ($3 == "no" && all == 1) { print $1 }'); do
+  for id in $({ copies_of backend; copies_of worker; } \
+    | awk -v all="${FORCE:-0}" '$2 != "true" || ($3 == "no" && all == 1) { print $1 }'); do
     docker rm -f "$id" > /dev/null
   done
 }
@@ -153,7 +184,7 @@ changed_services() {
 
 # Every reason this deploy can't be side by side, one a line; nothing when it can.
 why_quiet() {
-  local running_commit lines code=0
+  local copy running_commit lines code=0
   if ! side_by_side_has app; then
     echo "DEPLOY_SIDE_BY_SIDE in deploy/.env doesn't include app"
     return
@@ -162,14 +193,25 @@ why_quiet() {
     echo "can't tell which backend serves now"
     return
   fi
-  running_commit=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$current" | sed -n 's/^GIT_COMMIT=//p')
-  if [[ -z "$running_commit" ]]; then
-    echo "can't tell which commit runs now"
-  elif ! lines=$(deploy/quiet-lines.sh "$running_commit" "$GIT_COMMIT" 2> /dev/null); then
-    echo "can't tell what deploy/quiet-deploys.txt says about the commits since ${running_commit:0:7}"
-  elif [[ -n "$lines" ]]; then
-    awk '{ print "deploy/quiet-deploys.txt: " $0 }' <<< "$lines"
+  if side_by_side_has worker && [[ -z "$current_worker" ]]; then
+    echo "can't tell which worker takes the tasks now"
+    return
   fi
+  # A jammed one can't be told to stop taking tasks, and the quiet path replaces it.
+  if side_by_side_has worker && ! takes_tasks "$current_worker" && ! takes_tasks "$current_worker"; then
+    echo "the worker doesn't answer"
+  fi
+  # The worker is newer than the backend after a deploy that failed between the two.
+  for copy in "$current" $(! side_by_side_has worker || echo "$current_worker"); do
+    running_commit=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$copy" | sed -n 's/^GIT_COMMIT=//p')
+    if [[ -z "$running_commit" ]]; then
+      echo "can't tell which commit runs now"
+    elif ! lines=$(deploy/quiet-lines.sh "$running_commit" "$GIT_COMMIT" 2> /dev/null); then
+      echo "can't tell what deploy/quiet-deploys.txt says about the commits since ${running_commit:0:7}"
+    elif [[ -n "$lines" ]]; then
+      awk '{ print "deploy/quiet-deploys.txt: " $0 }' <<< "$lines"
+    fi
+  done | sort -u
   # Its stderr holds only what every manage.py command prints as it starts.
   lines=$("${compose[@]}" run --rm --no-deps -T backend python manage.py check_database_changes 2> /dev/null) || code=$?
   if ((code != 0)); then echo "${lines:-the database changes could not be checked}"; fi
@@ -298,10 +340,28 @@ point_the_door_at() {
     'echo "$1" > /etc/caddy/backend.new && mv /etc/caddy/backend.new /etc/caddy/backend' _ "$1"
 }
 
-# On the way out: a new backend that never got the visitors goes again.
-drop_the_new_backend() {
+# Has the worker in container $1 do a Celery command. True once it says it did.
+tell_worker() {
+  local id=$1 said
+  shift
+  said=$(docker exec "$id" celery -A adforge control -t 10 -d "celery@${id:0:12}" "$@" 2>&1) || true
+  if ! grep -q ": OK" <<< "$said"; then
+    tail -n 5 <<< "$said" >&2
+    return 1
+  fi
+}
+
+# Whether the worker in container $1 is past its start and takes tasks: only then does it reply.
+takes_tasks() {
+  docker exec "$1" celery -A adforge inspect -t 5 -d "celery@${1:0:12}" ping > /dev/null 2>&1
+}
+
+# On the way out: what was switched so far is finished or undone, so one version serves.
+drop_the_new_version() {
   [[ -n "$switching" ]] || return 0
-  local id
+  # A second Ctrl-C here would leave no worker taking tasks.
+  trap '' HUP INT TERM
+  local id try
   # Cut off while pointing the door, it may have moved already.
   if [[ $switching == door ]]; then
     point_the_door_at "$(name_of "$current")" || {
@@ -309,17 +369,48 @@ drop_the_new_backend() {
       return 0
     }
   fi
-  for id in $(backend_copies | awk -v old="$current" '$1 != old && $3 != "no" { print $1 }'); do
+  if [[ $switching == tasks ]]; then
+    read -r id _ < <(new_copy worker "$current_worker") || true
+    if [[ -n "$id" ]] && takes_tasks "$id"; then
+      # Cut off right after its start: it may have an ad's work in hand by now, so it stays.
+      switching=worker
+    else
+      if [[ -n "$id" ]] && grep -q " ready\.$" <<< "$(docker logs "$id" 2>&1)"; then
+        # Celery says so just before it takes its first task, which it may finish.
+        retire "$id" "$old_worker_seconds" || true
+      elif [[ -n "$id" ]]; then
+        docker rm -f "$id" > /dev/null || true
+      fi
+      for try in 1 2 3 4 5 6; do
+        if ((try == 6)); then
+          echo "THE OLD WORKER TAKES NO TASKS, so no ad is made. Deploy again." >&2
+        elif tell_worker "$current_worker" take_tasks_again; then
+          break
+        else
+          sleep 2
+        fi
+      done
+    fi
+  fi
+  # Cut off before it was told to stop, the old worker would stay, taking no tasks. Telling it
+  # again changes nothing.
+  if [[ $workers == 1 && ( $switching == worker || $switching == door ) ]]; then
+    retire "$current_worker" "$old_worker_seconds" 2> /dev/null || true
+  fi
+  for id in $(new_copy backend "$current" | awk '{ print $1 }'); do
     docker rm -f "$id" > /dev/null || true
   done
-  if [[ $switching == backend ]]; then
+  if [[ $switching == backend || $switching == tasks ]]; then
     echo "The new version was not switched on; the old one keeps serving." >&2
     return 0
   fi
   echo "The visitors stay on the old version. The worker, beat and mail already changed to the new one, which runs what the old one queues. Deploy again." >&2
-  # All of it again: an old worker on its way out still counts as running.
-  "${compose[@]}" up -d --no-deps worker beat mail || true
-  make_sure_they_run worker beat mail
+  # All of it again: an old worker on its way out still counts as running. Side by side the new
+  # worker is known to run, and naming it would have compose remove one of the two.
+  local again=(worker beat mail)
+  [[ $workers == 0 ]] || again=(beat mail)
+  "${compose[@]}" up -d --no-deps "${again[@]}" || true
+  make_sure_they_run "${again[@]}"
 }
 
 # After an `up` that was cut off, the next one can leave containers made but not started, and
@@ -343,17 +434,44 @@ make_sure_they_run() {
   exit 1
 }
 
-# Told to stop, the backend takes nothing new, finishes what it has and exits, at the latest
-# after 30 minutes (--graceful-timeout in deploy/compose.yml). The restart policy goes first: with
-# it, Docker would start this copy again when it exits or the machine reboots.
+# Tells container $1 to stop: it takes nothing new, finishes what it has and exits, at the latest
+# after $2 seconds. The restart policy goes first: with it, Docker would start this copy again when
+# it exits or the machine reboots.
 retire() {
   docker update --restart=no "$1" > /dev/null
   docker kill --signal TERM "$1" > /dev/null
-  # Removes it once it is done, without holding this deploy, its output or its lock (9). Should
-  # this be cut off (systemd ends what a deploy leaves behind), the next deploy removes it.
+  # Docker itself ends it when the time is up, also when this is cut off (systemd ends what a
+  # deploy leaves behind); then the next deploy removes it. Without holding this deploy, its
+  # output or its lock (9).
   # shellcheck disable=SC2016 # expands in the inner shell
-  setsid bash -c 'timeout 1900 docker wait "$1" || { [[ $? != 124 ]] || docker kill "$1"; }; docker rm "$1"' \
-    _ "$1" < /dev/null > /dev/null 2>&1 9<&- &
+  setsid bash -c 'docker stop -t "$2" "$1"; docker rm "$1"' _ "$1" "$2" < /dev/null > /dev/null 2>&1 9<&- &
+}
+
+# Moves the tasks to a new worker while the old one finishes those it runs. In between they wait
+# in the queue: an old worker throws away a task it doesn't know, so it must take none by then.
+switch_worker() {
+  local id="" deadline
+  switching=tasks
+  if ! tell_worker "$current_worker" cancel_consumer celery; then
+    echo "The old worker didn't say it stopped taking tasks (its answer is above)." >&2
+    exit 1
+  fi
+  "${compose[@]}" up -d --no-deps --no-recreate --scale worker=2 worker
+  read -r id _ < <(new_copy worker "$current_worker") || true
+  deadline=$((SECONDS + new_worker_seconds))
+  until [[ -n "$id" ]] && takes_tasks "$id"; do
+    if ((SECONDS >= deadline)); then
+      [[ -z "$id" ]] || docker logs --tail 80 "$id" >&2 || true
+      echo "The new worker didn't answer within $new_worker_seconds s (its last lines are above)." >&2
+      exit 1
+    fi
+    sleep 2
+  done
+  switching=worker
+  retire "$current_worker" "$old_worker_seconds"
+  echo "The new worker takes the tasks; the old one finishes those it runs"
+  "${compose[@]}" up -d --no-deps beat mail || true
+  make_sure_they_run beat mail
 }
 
 switch_side_by_side() {
@@ -363,7 +481,7 @@ switch_side_by_side() {
   # After the quiet path the door asks for "backend", a name the new copy will share.
   point_the_door_at "$(name_of "$current")"
   "${compose[@]}" up -d --no-deps --no-recreate --scale backend=2 backend
-  read -r id name < <(backend_copies | awk -v old="$current" '$1 != old && $3 != "no" { print $1, substr($4, 2) }') || true
+  read -r id name < <(new_copy backend "$current") || true
   deadline=$((SECONDS + new_backend_seconds))
   until [[ -n "$name" ]] && answers "$name"; do
     if ((SECONDS >= deadline)); then
@@ -373,22 +491,27 @@ switch_side_by_side() {
     fi
     sleep 2
   done
-  # Minutes can have passed since the last look. The save stays: the database has changed since.
-  if [[ $waits == 1 ]]; then
-    save=$file file=""
-    wait_until_idle
-    file=$save
+  if [[ $workers == 1 ]]; then
+    switch_worker
+  else
+    # Minutes can have passed since the last look. The save stays: the database has changed since.
+    if [[ $waits == 1 ]]; then
+      save=$file file=""
+      wait_until_idle
+      file=$save
+    fi
+    switching=worker
+    "${compose[@]}" up -d --no-deps worker beat mail || true
+    make_sure_they_run worker beat mail
   fi
-  switching=worker
-  "${compose[@]}" up -d --no-deps worker beat mail || true
-  make_sure_they_run worker beat mail
   switching=door
   point_the_door_at "$name"
   switching=""
   echo "The new backend ($name) has the visitors; the old one finishes its requests"
   # A request that read the old name just before still has to get there.
   sleep 2
-  retire "$current"
+  # gunicorn gives its requests 30 minutes (--graceful-timeout in deploy/compose.yml).
+  retire "$current" 1900
   if ! "${compose[@]}" run --rm --no-deps -T page beside; then
     echo "The new app runs, but its page could not be published and the old page is still served (the reason is above)." >&2
     exit 1
@@ -482,13 +605,16 @@ if has_page; then check_door_rules; fi
 
 # A failed ps stops here (set -e), rather than skipping the wait and the save.
 running=$("${compose[@]}" ps --status running --services)
-# The one backend not told to stop. Two (a deploy cut off halfway) is as unclear as none.
-current=$(backend_copies | awk '$2 == "true" && $3 != "no" { print $1 }')
-[[ "$current" != *$'\n'* ]] || current=""
+current=$(serving_copy backend)
+current_worker=$(serving_copy worker)
 reasons=$(why_quiet)
 if [[ -z "$reasons" ]]; then
   path=beside
   echo "Side by side: the old version serves until the new one answers"
+  if side_by_side_has worker; then
+    workers=1
+    echo "The worker too: ads being made go on, and nothing waits for them"
+  fi
 else
   echo "Quiet path, because:"
   awk '{ print "  " $0 }' <<< "$reasons"
@@ -510,7 +636,7 @@ if [[ $path == quiet ]]; then
   trap start_the_old_version_again EXIT
   switch_quietly
 else
-  trap drop_the_new_backend EXIT
+  trap drop_the_new_version EXIT
   switch_side_by_side
 fi
 if has_page; then reload_door; fi

@@ -24,7 +24,6 @@ import io
 import json
 import logging
 import os
-import tempfile
 import threading
 from collections.abc import Callable
 from functools import cache
@@ -98,7 +97,7 @@ LEAST_PURE = 0.4
 FRINGE = 3
 
 # One run at a time on the machine: this file is locked around each run, by every worker.
-LOCK_FILE = os.path.join(tempfile.gettempdir(), "adforge-cut-out.lock")
+LOCK_FILE = settings.CUT_OUT_LOCK
 _running = threading.Lock()
 
 
