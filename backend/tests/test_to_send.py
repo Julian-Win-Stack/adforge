@@ -42,7 +42,7 @@ NOW = timezone.now()
 THREAD_ID = "kX3vT0sample-Thread_1"
 UNIBOX = f"https://app.instantly.ai/app/unibox/{THREAD_ID}?mode=emode_focused"
 VIDEO_EMAIL = "Hi Tom,\n\nHere it is: [video link]\n\nCould you try the app? [their link]\n\nJulian"
-ANSWER = "Hi,\n\nThe first ad is free.\n\n[their link]\n\nJulian"
+ANSWER = "Hi,\n\nYou can make your first ad for free.\n\n[their link]\n\nJulian"
 
 starting = importlib.import_module("chat.migrations.0056_staff_status").STARTING
 
@@ -1270,12 +1270,43 @@ def test_empty_boxes_get_the_starting_words_and_saved_ones_stay() -> None:
     WritingRules.objects.update(text="")
     WritingRules.objects.filter(kind="unclear_reply").update(text="My rules")
     migration.fill(apps, None)
+    importlib.import_module("outreach.migrations.0016_first_ad_for_free").reword(apps, None)
     link.refresh_from_db()
     assert link.sent_at == link.made_at  # Activity shows when an old link really went.
     texts = dict(WritingRules.objects.values_list("kind", "text"))
     assert texts["video_ready"] == boxes[WritingRules.Kind.VIDEO_READY].text == writing.VIDEO_READY
     assert (texts["unclear_reply"], texts["follow_up"]) == ("My rules", "")
-    assert migration.UNCLEAR_REPLY == writing.UNCLEAR_REPLY
+
+
+def test_saved_boxes_say_you_can_make_your_first_ad_for_free() -> None:
+    """The migration changes only the words that promised a free ad, in Julian's own boxes too."""
+    then = NOW - timedelta(days=9)
+    writing.writing_rules(WritingRules.Kind.AUTOMATIC_REPLY)
+    WritingRules.objects.update(changed_at=then)
+    WritingRules.objects.filter(kind="unclear_reply").update(
+        text="Mine. If they ask the price: the first ad is free, then $20 a month. Bye."
+    )
+    drafts_now: dict[str, dict[str, Any]] = {
+        "old": {"kind": "unclear_reply"},
+        "edited": {"kind": "unclear_reply", "edited_at": then},
+        "going": {"kind": "unclear_reply", "send_began_at": then},
+        "sent": {"kind": "unclear_reply", "state": Draft.State.SENT},
+        "other": {"kind": "follow_up"},
+    }
+    waiting = {
+        name: Draft.objects.create(thread=a_thread(f"{name}@shop.test"), text="Hi", **more)
+        for name, more in drafts_now.items()
+    }
+    importlib.import_module("outreach.migrations.0016_first_ad_for_free").reword(apps, None)
+    again = Draft.objects.exclude(write_due_since=None)
+    assert [draft.pk for draft in again] == [waiting["old"].pk]
+    price = WritingRules.objects.get(kind="unclear_reply")
+    assert price.text == (
+        "Mine. If they ask the price: you can make your first ad for free, then $20 a month. Bye."
+    )
+    assert price.changed_at > then
+    untouched = WritingRules.objects.get(kind="automatic_reply")
+    assert (untouched.text, untouched.changed_at) == (writing.AUTOMATIC_REPLY, then)
 
 
 @pytest.mark.parametrize(
