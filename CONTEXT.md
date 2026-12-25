@@ -13,6 +13,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Post question** and **Shared question**: the first asks a shop owner whether they'd post their own finished ad; the second asks a viewer of a staff account's shared video whether it is good enough to post.
 - **Free ads**: how many ads an account may start in total. One is used when an ad gets its story, and dropping the ad doesn't give it back. Fixes and new versions are free.
 - **Card on file**: a card saved for the founding offer and not charged yet. A removed card is never charged. A **waiting card** came through the pay link from an email with no account yet; it joins the account made later with that email.
+- **Download lock**: an account with no card on file and no payment can watch the Producer's videos but not download them; Download opens the founding offer instead.
 - **Pay link**: our public `/pay` page, not Stripe's Payment Links.
 - **Month**: 30 days of founding-offer ads, not a calendar month. Free ones run back to back from the card being saved until launch; then one paid month.
 - **Launch day**: when Julian presses Charge the cards. Never shown to shops.

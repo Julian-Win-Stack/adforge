@@ -68,6 +68,7 @@ LIMIT_3 = {
     "asked": False,
     "paused": False,
     "free_ads": 3,
+    "download_open": True,
 }
 
 
@@ -100,7 +101,8 @@ def test_picks_use_free_ads_and_the_rest_start_later_in_the_same_chat(
     assert answered.status_code == 201, answered.json()
     assert answered.json()["session"]["ad_limit"] == {**LIMIT_3, "left": 1, "free_left": 1}
     assert _polled_limit(api, session_id) == (
-        '{"left": 1, "free_left": 1, "asked": false, "paused": false, "free_ads": 3}'
+        '{"left": 1, "free_left": 1, "asked": false, "paused": false, "free_ads": 3,'
+        ' "download_open": true}'
     )
     session = Session.objects.get(pk=session_id)
     later = _another_card(session, _shown_card(session_id))

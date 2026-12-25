@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { Attachment, FreeAdsLimit, Message, MessageTries, OwnerCheck, TryClip } from "./api";
+import { useSaveMenus } from "./downloadLock";
 import { LimitStop, stopped } from "./FreeAdsStop";
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
@@ -90,6 +91,7 @@ function TryView({
 }) {
   const player = useRef<HTMLVideoElement>(null);
   const preload = usePreloadWhenNear(player);
+  const saveMenus = useSaveMenus();
   const title = clipFixTitle(clipFixName(scene, adLabel), attempt.version);
   return (
     <li className="try" aria-label={attempt.name}>
@@ -98,6 +100,7 @@ function TryView({
           ref={player}
           className="video"
           controls
+          {...saveMenus}
           playsInline
           preload={preload}
           src={attempt.url}

@@ -588,7 +588,7 @@ export function pageRecorded(): string | null {
 }
 
 /** Where a shop can see the founding offer's box: the out-of-ads stop, the Pricing window
- * opened from the usage meter, or that window opened by a download of a watched ad. */
+ * opened from the usage meter, or that window opened by a press on a locked Download. */
 export type OfferPlace = "stop" | "meter" | "download";
 
 /** The founding offer's box was at least half on screen: once per page load per place per

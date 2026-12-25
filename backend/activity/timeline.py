@@ -1028,7 +1028,7 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             where = {
                 "stop": " in the out-of-ads stop",
                 "meter": " in the usage meter",
-                "download": " after a download",
+                "download": " after pressing Download",
             }.get(str(said.get("where")), "")
             return f"Saw the founding offer{where}", None
         case Row.Kind.SHARED_OPENED:

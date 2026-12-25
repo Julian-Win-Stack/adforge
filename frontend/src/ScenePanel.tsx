@@ -6,6 +6,7 @@ import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./Mark
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
 import { usePreloadWhenNear } from "./nearScreen";
 import { useSavedVideo } from "./useSavedVideo";
+import { useSaveMenus } from "./downloadLock";
 import { SceneClipPlayer } from "./SceneClipPlayer";
 import { noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
 import { MOST_NOTE_PHOTOS, type SceneWork, type WatchClip } from "./sceneWork";
@@ -435,7 +436,7 @@ function checkSaid(version: CardVersion) {
 
 /** One clip in a card's strip: its first frame, its number, and a badge for what the check
  * said. The one in the ad is outlined; a changed voice or presenter needs refilming. */
-function VersionThumb({
+export function VersionThumb({
   version,
   current,
   previewing,
@@ -451,6 +452,7 @@ function VersionThumb({
   const src = useSavedVideo(firstFrame, version.picture ? "" : `${version.url}#t=0.1`, {
     save: false,
   });
+  const saveMenus = useSaveMenus();
   const old = !version.in_ad && !version.free;
   const line = version.line !== current?.line ? version.line : null;
   const shows = version.shows !== current?.shows ? version.shows : null;
@@ -475,7 +477,15 @@ function VersionThumb({
       {version.picture ? (
         <img src={version.picture} alt="" loading="lazy" />
       ) : (
-        <video ref={firstFrame} src={src} muted playsInline preload={preload} tabIndex={-1} />
+        <video
+          ref={firstFrame}
+          src={src}
+          muted
+          playsInline
+          preload={preload}
+          tabIndex={-1}
+          {...saveMenus}
+        />
       )}
       <span className={`scene-thumb-badge ${version.verdict}`} aria-hidden="true">
         {version.verdict === "pass" ? (

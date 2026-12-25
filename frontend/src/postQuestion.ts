@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   answerPostQuestion,
   readPostQuestion,
@@ -56,18 +56,13 @@ export function usePostQuestion({
   asks,
   videos,
   shown,
-  onWatched,
 }: {
   sessionId: string | null;
   /** False for staff and for a chat that isn't the signed-in person's own. */
   asks: boolean;
   videos: ReadonlyMap<number, readonly string[]>;
   shown: number | null;
-  /** The owner has watched this ad (to half, now or on an earlier visit), asked about or
-   * not. May be called again for the same ad. */
-  onWatched?: (ad: number) => void;
 }): PostQuestion {
-  const heardWatched = useEffectEvent((ad: number) => onWatched?.(ad));
   const [held, setHeld] = useState<Boxes>(() => empty(sessionId, shown));
   let state = held;
   if (held.session !== sessionId) {
@@ -94,7 +89,7 @@ export function usePostQuestion({
     if (!asks || sessionId === null || finished === "") return;
     let current = true;
     readPostQuestion(sessionId)
-      .then(({ ads, watched }) => {
+      .then((ads) => {
         if (!current) return;
         setHeld((before) => {
           if (before.session !== sessionId) return before;
@@ -110,7 +105,6 @@ export function usePostQuestion({
           }
           return { ...before, boxes };
         });
-        watched.forEach((ad) => heardWatched(ad));
       })
       .catch(() => undefined);
     return () => {
@@ -142,7 +136,6 @@ export function usePostQuestion({
         );
         return;
       }
-      heardWatched(ad);
       change(
         ad,
         (box) =>
