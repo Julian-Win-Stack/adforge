@@ -1,7 +1,9 @@
 # Write the story first and pick the pictures at the plan
 
 Approved by Julian on Dec 22, 2026: the design at 10:08 AM PT, and "ship to main" at 11:20 AM PT
-after he watched eight ads made with it beside live's.
+after he watched eight ads made with it beside live's. Amended by
+[ADR 0062](0062-build-every-story-on-the-buyers-want.md): the story starts from the buyer's want, and
+the ideas need not sell different reasons to buy.
 
 ## What we saw
 

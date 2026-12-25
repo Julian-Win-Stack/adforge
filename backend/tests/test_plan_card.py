@@ -120,6 +120,7 @@ IDEAS = [
 CARD: dict[str, Any] = {
     "opening": "I read the page and looked at its photos. Here are three ideas.",
     "buy": "A considered buy for someone with a long commute.",
+    "want": "A hot drink that lasts the whole drive.",
     "special": "A hand-thrown stoneware finish.",
     "buyers": "Coffee drinkers with long commutes.",
     "buy_reasons": "They want a mug that holds their usual drink.",

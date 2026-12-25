@@ -183,14 +183,13 @@ def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(ad: Jo
     assert _saved(ad)["questions"][0]["choices"][1]["different_from_video"] == difference
 
 
-def test_the_card_shows_a_different_idea_count_and_advises_one_true_reason(ad: Job) -> None:
+def test_the_card_shows_a_different_idea_count_and_carries_the_ideas_guidance(ad: Job) -> None:
     _assert_shown_without_changes(_shown(ad, {**CARD, "ideas": IDEAS[:2]}))
 
     assert len(_owner_view(ad)["questions"][0]["choices"]) == 2
     for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
         description = tool.model_json_schema()["properties"]["ideas"]["description"]
         assert description == plan_card.IDEAS_GUIDANCE
-        assert "one true reason to buy" in description and "different reason" not in description
 
 
 @pytest.mark.parametrize(
@@ -492,7 +491,7 @@ def test_a_card_names_blank_special_shots_before_other_ideas_reasons_or_shots(ad
 
 def test_a_card_accepts_private_boxes_without_judging_their_words(ad: Job) -> None:
     card = deepcopy(CARD)
-    card.update(special="x", buyers="x", buy_reasons="x")
+    card.update(want="x", special="x", buyers="x", buy_reasons="x")
     for idea in card["ideas"]:
         idea.update(story="x", special_shot="x", reason_seen="x")
         for shot in idea["shots"]:
@@ -506,7 +505,8 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(ad: Job) -> No
     _shown(ad, card)
 
     saved = _saved(ad)
-    assert [saved[box] for box in ("special", "buyers", "buy_reasons")] == ["x"] * 3
+    assert [saved[box] for box in ("want", "special", "buyers", "buy_reasons")] == ["x"] * 4
+    assert "want" not in _owner_view(ad)
     for idea in saved["questions"][0]["choices"]:
         assert idea["story"] == idea["special_shot"] == idea["reason_seen"] == "x"
         assert all(

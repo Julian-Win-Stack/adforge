@@ -15,7 +15,9 @@ OLD_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. So build each idea on shots those photos can show."
 )
-PEOPLE_BEFORE_IDEAS = (
+# The people paragraph sent before the ideas until Dec 24 2026. Saved chats keep the words they
+# were sent, so every older note below is built from it.
+_PEOPLE_BEFORE_IDEAS_DEC24 = (
     "People in the ideas. The picture and video models make a person who has nothing to do "
     "face the camera, hold the product up and smile, and viewers read that as AI at once. A "
     "person busy with something of their own, for a reason, looks at what they are doing. So "
@@ -25,7 +27,24 @@ PEOPLE_BEFORE_IDEAS = (
     "nothing to film but a pose. When the shop owner asks for a person talking to the camera "
     "or showing the product to it, their words decide."
 )
-MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+PEOPLE_BEFORE_IDEAS = (
+    "People in the ideas. The picture and video models make a person who has nothing to do "
+    "face the camera, hold the product up and smile, and viewers read that as AI at once. A "
+    "person busy with something of their own, for a reason, looks at what they are doing. So "
+    "when an idea has people, build it around what they are in the middle of doing (packing "
+    "for a trip, laying a table, coming in from a run), with the product as part of it. An "
+    "idea whose shots need someone to show the product or react to it leaves the models "
+    "nothing to film but a pose. A person on camera can do things. They cannot show a thought. "
+    "A shot whose point is what someone notices, wants, is unsure of or cannot manage leaves "
+    "the models nothing to film but mime: a stop, a look around, a finger tracing the thing. So "
+    "show a problem as something that happens, done inside the shot: the awkward way they get by "
+    "without the product, carried through (a door nudged shut with a foot because both arms "
+    "hold the laundry), or the thing going wrong. Put the problem in the objects, in the same "
+    "frame as the person, so the viewer works it out from the picture, and let the line on "
+    "screen name it. When the shop owner asks for a person talking to the camera "
+    "or showing the product to it, their words decide."
+)
+MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{_PEOPLE_BEFORE_IDEAS_DEC24}"
 PEOPLE_BEFORE_PLAN = (
     "People in the plan. For each shot that shows a person who is not talking to the camera, "
     "write what they are in the middle of doing and why, and what their eyes are on (their "
@@ -145,8 +164,9 @@ ROUND_4_BEFORE_IDEAS = (
     f"shot starts from. {_ONE_SHOOT_FACT_DEC19}"
 )
 # What live told before the ideas from Dec 19 to 22 2026. Kept for saved chats.
-PHOTOS_FIRST_BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
-BEFORE_IDEAS = (
+PHOTOS_FIRST_BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{_PEOPLE_BEFORE_IDEAS_DEC24}"
+# What live told before the ideas from Dec 22 2026. Kept for saved chats.
+REASONS_BEFORE_IDEAS = (
     "Before you write the ideas. Use both the page and the pictures. Something you see in a "
     "picture can be the start of a story.\n"
     "Write each story idea in the story playbook's order: the buyer in one moment, the one "
@@ -168,9 +188,40 @@ BEFORE_IDEAS = (
     "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
     f"the idea the owner picks. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
     "state of the product that no picture shows cannot be filmed right. "
+    f"{_PEOPLE_BEFORE_IDEAS_DEC24}"
+)
+BEFORE_IDEAS = (
+    "Before you write the ideas. Use both the page and the pictures. Something you see in a "
+    "picture can be the start of a story.\n"
+    "Start from the want: why anyone wants this kind of thing, and what is better once they "
+    "have it. Every story is built on it, and what is special about this product is the proof "
+    "inside the story.\n"
+    "Write each story idea in the story playbook's order: the want, the buyer in one moment, "
+    "the one belief the ad changes, the change that shows it, the one sentence, then the shots. "
+    "Something changes between the first shot and the last, and the product causes it: the "
+    "story ends with the buyer having what they wanted, the product worn or in use. A walk "
+    "through the pictures is not a story.\n"
+    "A stranger watches the ad once, with the sound off. Within the first three seconds they "
+    "know who this is, what they want and what is in the way, and the first shot of a story is "
+    "that person in a clear action. The story playbook's Easy to follow list has the rest.\n"
+    "What goes on the card depends on the product and on what the owner asked.\n"
+    "- When how the product looks is what sells it: one product-shot idea and two stories.\n"
+    "- When what the product does is what sells it: three stories.\n"
+    "- When the owner asked for product shots: three product-shot ideas.\n"
+    "A product-shot idea has no story: close shots of the product, the camera moving in on "
+    "what makes it worth buying, each shot with its own look. The story playbook's lines about "
+    "the first shot and the change are for stories, not for it.\n"
+    "Each story on the card is built on a big want from the card's want box: its own want when "
+    "the product has several, the same want with another person or moment when it has one. A "
+    "story is not built on a bare feature to make the three differ. Recommend the story that "
+    "would make a stranger want the product most, unless the owner asked for product shots.\n"
+    "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
+    f"the idea the owner picks. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
+    "state of the product that no picture shows cannot be filmed right. "
     f"{PEOPLE_BEFORE_IDEAS}"
 )
 OLD_BEFORE_IDEAS_ALL = (
+    REASONS_BEFORE_IDEAS,
     PHOTOS_FIRST_BEFORE_IDEAS,
     MAIN_BEFORE_IDEAS,
     OLD_BEFORE_IDEAS,
