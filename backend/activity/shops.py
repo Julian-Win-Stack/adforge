@@ -579,7 +579,7 @@ def _video_line(shop: _Shop, began: _Began) -> dict[str, Any]:
         line["more"].append(f"{len(people - {''})} people")
     if any(one.of(Row.Kind.SHARED_DOWNLOAD) for one in shop.videos):
         line["more"].append("downloaded")
-    elif any(one.of(Row.Kind.SHARED_CARD) for one in shop.videos):
+    if any(one.of(Row.Kind.SHARED_CARD) for one in shop.videos):
         line["more"].append("opened the card page")
     elif any(one.of(Row.Kind.SHARED_LOCKED) for one in shop.videos):
         line["more"].append("pressed Download, no card")

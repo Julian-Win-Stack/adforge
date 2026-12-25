@@ -56,7 +56,10 @@ def open_card_page(
     thread = _sent_to(link) if founding_offer.is_on() else None
     if thread is None or _box(thread, viewer) is None:
         return None
-    opened = pay_link.open_from(thread.shop_email, page, signed_in=_shops_account(thread, viewer))
+    account = _payer(thread, viewer)
+    # A forwarded link never shows the shop's other email.
+    shown_as = thread.shop_email if account is not None and account != viewer else ""
+    opened = pay_link.open_from(thread.shop_email, page, account, shown_as=shown_as)
     return opened.url if opened else None
 
 
@@ -76,8 +79,14 @@ def _box(thread: OutreachThread, viewer: AbstractBaseUser | AnonymousUser) -> di
         return None
     if any(founding_offer.offer_for(made) is None for made in _made_by_its_links(thread)):
         return None
-    account = _shops_account(thread, viewer)
+    account = _payer(thread, viewer)
     return box if account is None else founding_offer.offer_for(account)
+
+
+def _payer(thread: OutreachThread, viewer: AbstractBaseUser | AnonymousUser) -> User | None:
+    """The account whose card it is: the shop's own one signed in here, else the one its own
+    link made, so the shop is never asked for a second card. None: the shop's email pays."""
+    return _shops_account(thread, viewer) or _made_by_its_links(thread).order_by("pk").first()
 
 
 def _made_by_its_links(thread: OutreachThread) -> QuerySet[User]:

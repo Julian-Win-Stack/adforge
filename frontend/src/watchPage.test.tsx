@@ -12,7 +12,7 @@ let asked: string[] = [];
 /** The kinds of the rows the page reported. */
 let seen: string[] = [];
 /** What the card page's opening answers. */
-let cardPage: () => Response;
+let cardPage: (init?: RequestInit) => Response;
 
 const ASK: SharedDownload = {
   state: "ask",
@@ -60,7 +60,7 @@ function open(
     }
     if (url === "/api/touch/") return new Response(null, { status: 204 });
     asked.push(url);
-    if (url === `/api/shared/${code}/card/`) return cardPage();
+    if (url === `/api/shared/${code}/card/`) return cardPage(init);
     const link = url.split("?")[0] === `/api/shared/${code}/`;
     if (link && status === 200)
       return Response.json({ video: `/shared/${code}/video.mp4`, download });
@@ -170,12 +170,23 @@ test("Add your card opens the card page, sending no email", async () => {
   const assign = vi.fn();
   vi.stubGlobal("location", { ...window.location, assign, pathname: "/watch/code-1", search: "" });
   open("code-1", 200, ASK);
-  cardPage = () => Response.json({ url: "https://stripe.test/cs_1" }, { status: 201 });
+  let sent: unknown;
+  cardPage = (init) => {
+    sent = JSON.parse(String(init?.body));
+    return Response.json({ url: "https://stripe.test/cs_1" }, { status: 201 });
+  };
 
   fireEvent.click(await screen.findByRole("button", { name: "Download" }));
   fireEvent.click(screen.getByRole("button", { name: "Add your card" }));
 
   await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/cs_1"));
+  expect(sent).toEqual({ viewer: window.localStorage.getItem("adforge.watcher") });
+
+  // The browser's Back from Stripe brings the page as it was left: the button works again.
+  const add = screen.getByRole("button", { name: "Add your card" }) as HTMLButtonElement;
+  expect(add.disabled).toBe(true);
+  fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+  expect(add.disabled).toBe(false);
 });
 
 test("a card page that can't open says so, and the button works again", async () => {
@@ -211,6 +222,9 @@ test("back from a card page left unfinished, the box is there again", async () =
 test("when the card can't be checked the page says to reload, and a reload checks again", async () => {
   open("code-1", 200, { ...ASK, card: "unknown" }, "?card=tok");
   expect((await screen.findByRole("alert")).textContent).toContain("Reload the page");
+  // They may just have paid: nothing lets them pay again.
+  expect(screen.queryByRole("button", { name: "Add your card" })).toBeNull();
+  expect(screen.queryByText("Download")).toBeNull();
   expect(window.location.search).toBe("?card=tok");
 });
 

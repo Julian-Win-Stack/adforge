@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from accounts import founding_offer, payments
 from accounts.models import Card, OfferSettings
-from activity import shops
+from activity import shops, timeline
 from activity.models import Row, SharedAnswer, StaffViewer
 from chat.models import Attachment, Message, Session, SharedVideo
 from outreach import shop_links
@@ -94,7 +94,7 @@ def _press(link: SharedVideo, user: User | None = None) -> Any:
 def _card(email: str = SHOP, **given: Any) -> Card:
     return Card.objects.create(
         email=email,
-        stripe_customer_id="cus_1",
+        stripe_customer_id="cus_kept",
         terms_version=founding_offer.current_terms(),
         price=20,
         ads_a_month=30,
@@ -202,7 +202,7 @@ def test_the_card_page_is_the_shops_and_its_card_opens_download(
     assert Card.objects.get().user == started.account
 
 
-def test_signed_in_to_the_shops_account_the_card_page_is_that_accounts(
+def test_a_shop_with_an_account_of_its_own_link_pays_as_it_signed_in_or_not(
     sent: SharedVideo, stripe: FakeStripeWithPay
 ) -> None:
     account = User.objects.create_user("owner@home.test", "owner@home.test")
@@ -210,14 +210,47 @@ def test_signed_in_to_the_shops_account_the_card_page_is_that_accounts(
         thread=OutreachThread.objects.get(), email=account.email, account=account, email_typed=True
     )
     stranger = User.objects.create_user("other@shop.test", "other@shop.test")
+    in_the_app = founding_offer.open_card_page(account, None, SITE).rsplit("/", 1)[1]
 
     assert _press(sent, account).status_code == 201
     assert _press(sent, stranger).status_code == 201
 
-    assert [page["email"] for page in stripe.pages.values()] == [account.email, SHOP]
+    # Anyone else's page is that account's too, but shows only the email Julian wrote to, on a
+    # Stripe Customer of its own.
+    first, signed_in, forwarded = stripe.pages.values()
+    assert [signed_in["email"], forwarded["email"]] == [account.email, SHOP]
+    assert signed_in["customer"] == first["customer"] != forwarded["customer"]
+    forwarded_id = list(stripe.pages)[-1]
+    stripe.finish(forwarded_id)
+    founding_offer.record(forwarded_id)
+    assert Card.objects.get().user == account
+    assert founding_offer.offer_for(account) is None  # The app stops asking.
+    assert _download(sent)["state"] == "open"
+    stripe.finish(in_the_app)  # A page left open in the app adds no second card.
+    founding_offer.record(in_the_app)
+    assert founding_offer.charge_preview()["cards"] == 1
+    Card.objects.all().delete()
     # Its own link signs whoever opens it in, so only the shop's account gets it.
     assert _download(sent, account)["shop_link"] is not None
     assert _download(sent, stranger)["shop_link"] is None
+
+
+def test_a_failed_charge_paid_signed_out_shows_no_other_email(
+    sent: SharedVideo, stripe: FakeStripeWithPay
+) -> None:
+    account = User.objects.create_user("owner@home.test", "owner@home.test")
+    ShopLink.objects.create(
+        thread=OutreachThread.objects.get(), email=account.email, account=account, email_typed=True
+    )
+    card = _card(account.email, user=account, failed_at=timezone.now())
+    assert _download(sent)["box"]["kind"] == "retry"
+    assert _press(sent).status_code == 201
+    [(page_id, page)] = stripe.pay_pages.items()
+    assert (page["email"], page["customer"] == card.stripe_customer_id) == (SHOP, False)
+    stripe.pay(page_id)
+    founding_offer.record(page_id)
+    assert Card.objects.get().paid_at is not None
+    assert _download(sent) == {"state": "open"}
 
 
 def test_after_launch_the_page_takes_the_payment(
@@ -294,6 +327,30 @@ def test_a_locked_press_and_the_card_page_are_steps_of_the_shop(sent: SharedVide
     assert more == ["opened the card page"]
     assert steps[3] == ("card_page", "reached")
     assert rows[0] == "opened the card page"
+
+
+def test_the_shops_timeline_words_a_locked_press_and_the_card_page(sent: SharedVideo) -> None:
+    def words(kind: Row.Kind) -> str:
+        return timeline.row_words(Row(kind=kind, shared_video=sent))
+
+    assert words(Row.Kind.SHARED_LOCKED) == (
+        "Someone pressed Download on the shared ad 1 and was asked for a card"
+    )
+    assert words(Row.Kind.SHARED_CARD) == "Someone opened the card page from the shared ad 1"
+
+
+def test_a_locked_press_after_an_old_download_still_shows(sent: SharedVideo) -> None:
+    session = sent.attachment.message.session
+    Row.objects.create(
+        kind=Row.Kind.SHARED_DOWNLOAD,
+        at=timezone.now(),
+        shared_video=sent,
+        session=session,
+        viewer=VIEWER,
+    )
+    _press_download(sent)
+    [row] = shops.everything()["shops"]
+    assert row["video"]["more"] == ["downloaded", "pressed Download, no card"]
 
 
 def test_staffs_own_presses_are_not_recorded(sent: SharedVideo, julian: User) -> None:

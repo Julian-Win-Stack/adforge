@@ -7149,7 +7149,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 .watch-offer-free {
   padding: 10px 20px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-12);
+  border-radius: var(--radius-pill);
   color: var(--text);
   font-size: var(--font-size-15);
   font-weight: 600;

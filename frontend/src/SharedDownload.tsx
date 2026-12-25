@@ -22,9 +22,7 @@ export function SharedDownload({
   // Back from a card page left unfinished, the box is there again.
   const [asking, setAsking] = useState(download.card !== undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(
-    download.card === "unknown" ? "Couldn't check your card. Reload the page in a minute." : null,
-  );
+  const [error, setError] = useState<string | null>(null);
 
   // The pressed Download goes, so the keyboard's place moves to the box.
   const box = useRef<HTMLDivElement>(null);
@@ -79,6 +77,13 @@ export function SharedDownload({
           onDownloaded={() => sharedVideoTaken(video)}
         />
       </>
+    );
+  // They may just have paid, so nothing here lets them pay again.
+  if (download.card === "unknown")
+    return (
+      <p className="watch-said" role="alert">
+        Couldn't check your card. Reload the page in a minute.
+      </p>
     );
   if (!asking)
     return (

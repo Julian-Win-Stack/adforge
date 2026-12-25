@@ -8,7 +8,7 @@ the done page keeps what the page saved and, while no account has the email, mak
 one password.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, Literal
 
@@ -73,17 +73,24 @@ def open_for(email: str, site: str, signed_in: User | None = None) -> Opened | N
     return _open(email, back, token, signed_in)
 
 
-def open_from(email: str, page: str, signed_in: User | None = None) -> Opened | None:
-    """open_for, coming back to `page` with the token as `?card=`, finished or left."""
+def open_from(
+    email: str, page: str, account: User | None = None, *, shown_as: str = ""
+) -> Opened | None:
+    """open_for, coming back to `page` with the token as `?card=`, finished or left. `account`
+    pays when it is given; `shown_as` is then the email its Stripe page shows instead of the
+    account's own, for a browser not signed in to it."""
     token = new_token()
     back = f"{page}?card={token}"
-    return _open(email, Return(back, back, token), token, signed_in)
+    return _open(email, Return(back, back, token), token, account, shown_as)
 
 
-def _open(email: str, back: Return, token: str, signed_in: User | None) -> Opened | None:
+def _open(
+    email: str, back: Return, token: str, signed_in: User | None, shown_as: str = ""
+) -> Opened | None:
     payer, box = box_for(email, signed_in)
     if box is None:
         return None
+    payer = replace(payer, shown_as=shown_as)
     if box["kind"] == "card":  # The kinds: "card", "pay" or "retry".
         return Opened(founding_offer._open_card(payer, None, back), token)
     return Opened(founding_offer._open_pay(payer, box["kind"], None, back), token)
