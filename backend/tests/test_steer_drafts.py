@@ -798,4 +798,4 @@ def test_what_was_there_before_keeps_its_times() -> None:
     written.refresh_from_db()
     assert (his.written_at, written.written_at) == (then, None)
     assert WritingRules.objects.get(kind="unclear_reply").changed_at == then
-    assert WritingRules.objects.get(kind="asked_for").text == writing.ASKED_FOR
+    assert WritingRules.objects.get(kind="asked_for").text == migration.ASKED_FOR
