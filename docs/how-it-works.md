@@ -134,8 +134,13 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    explains why a close view keeps small details better as a crop of a real shop photo.
    `use_shop_photo` fits original shop pixels. With `method: draw_around`, code lays the whole
    photo on a grey canvas and the picture model draws the wider scene. The answer reports
-   whether the photo stayed in place, was redrawn wider, or could not be found. The result is
-   checked against the source photo and filmed as a drawing. A shop photo needs at least 400
+   whether the photo stayed in place, was redrawn wider, or could not be found, and always says
+   what percent of the frame's height is new picture above and below the laid photo.
+   `photo_against` (`top` or `bottom`) lays the photo against that edge of the frame, so nothing
+   is drawn past it, and `photo_middle` is then not used. It is for a photo that cuts a person
+   off at the neck, where the picture model fills a space above with more neck
+   ([H3 limits, item 21](h3-limits.md#21-it-invents-any-product-part-the-starting-picture-doesnt-show)).
+   The result is checked against the source photo and filmed as a drawing. A shop photo needs at least 400
    real pixels across the fitted frame to start a scene, counted on the original photo before any
    sharpening, unless the owner asks for that photo as the shot. A plain photo (the product
    alone on a plain background) with no draw-around method is put in a new place: it is laid in the tall frame
