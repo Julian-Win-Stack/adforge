@@ -667,7 +667,11 @@ fi
 export GIT_COMMIT GIT_BRANCH
 echo "Building $GIT_COMMIT${GIT_BRANCH:+ from $GIT_BRANCH}"
 
-"${compose[@]}" build
+# One service for each image. Five share the backend's, and a plain `build` unpacks it once for each
+# at the same moment: after a dependency change that filled the 19 GB a machine had free (Dec 25 2026).
+page_service=page
+has_page || page_service=web
+"${compose[@]}" build backend "$page_service"
 check_migrations
 if has_page; then check_door_rules; fi
 

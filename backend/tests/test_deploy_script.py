@@ -538,6 +538,21 @@ def test_a_door_that_still_has_the_old_lock_is_restarted(tmp_path: Path) -> None
     assert "gate.caddy" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("setup", "built"),
+    [(_with_a_page, "build backend page"), (None, "build backend web")],
+    ids=["now", "a commit from before the page service"],
+)
+def test_each_image_is_built_once(
+    tmp_path: Path, setup: Callable[[list[str]], None] | None, built: str
+) -> None:
+    """Five services share the backend's image: built for each at once, it fills the disk."""
+    _deploy(tmp_path, busy=[0], setup=setup)
+
+    builds = [c for c in (tmp_path / "calls.txt").read_text().splitlines() if " build" in c]
+    assert [c.split("compose.yml ")[1] for c in builds if "compose.yml" in c] == [built]
+
+
 def test_a_commit_from_before_the_page_folder_still_deploys(tmp_path: Path) -> None:
     """Going back to an older commit runs this script on a compose file with no page service."""
     result, _, _ = _deploy(tmp_path, busy=[0])
