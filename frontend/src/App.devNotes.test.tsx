@@ -98,9 +98,9 @@ test("Go to chat opens the chat the note is in and closes the page", async () =>
   render(<App />);
   const page = within(await screen.findByRole("dialog", { name: "Dev note" }, SLOW));
 
-  await act(async () =>
-    fireEvent.click(await page.findByRole("button", { name: "Go to chat" }, SLOW)),
-  );
+  // Found before `act`, which holds back the render that shows it.
+  const go = await page.findByRole("button", { name: "Go to chat" }, SLOW);
+  await act(async () => fireEvent.click(go));
 
   expect(screen.queryByRole("dialog", { name: "Dev note" })).toBeNull();
   await waitFor(() => expect(asked).toContain("/api/sessions/cuff/dev-notes/"), SLOW);
