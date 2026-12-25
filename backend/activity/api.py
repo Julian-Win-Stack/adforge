@@ -18,9 +18,11 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from accounts import payments
+from accounts.api import check_csrf
 from accounts.auth import signed_in
 from chat.models import Session
-from chat.sharing import working_link
+from chat.sharing import watch_link, working_link
 
 from . import (
     answer_mail,
@@ -29,6 +31,7 @@ from . import (
     ready_mail,
     recording,
     screens,
+    shared_download,
     shared_question,
     shops,
     staff_looks,
@@ -167,6 +170,38 @@ class SharedQuestion(APIView):
         if new:
             answer_mail.queue(kept)
         return Response(shared_question.state(link, viewer, account))
+
+
+class SharedCardPage(APIView):
+    """POST /api/shared/<token>/card/ {"viewer"}: opens the Stripe page for the shop this ad was
+    sent to and answers {"url"} (activity/shared_download.py). It takes no email: the link says
+    whose card it is. A link that asks for no card is not found."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "pay-link"
+
+    def post(self, request: Request, token: str) -> Response:
+        check_csrf(request)
+        link = working_link(token)
+        site = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
+        try:
+            url = shared_download.open_card_page(link, request.user, watch_link(site, link))
+        except payments.StripeFailed:
+            detail = "Couldn't open the card page. Try again in a minute."
+            return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if url is None:
+            raise Http404
+        said = request.data if isinstance(request.data, dict) else {}
+        viewer = recording.viewer_id(said.get("viewer"))
+        if not staff_looks.is_staff_look(request._request, viewer):
+            recording.record(
+                Row.Kind.SHARED_CARD,
+                shared_video=link,
+                user_agent=_user_agent(request),
+                viewer=viewer,
+            )
+        return Response({"url": url}, status=status.HTTP_201_CREATED)
 
 
 class Everyone(APIView):

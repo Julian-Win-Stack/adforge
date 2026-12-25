@@ -12,7 +12,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts import emails
+from accounts import emails, founding_offer
 from accounts.auth import MACHINE_USERNAME
 from activity import tasks, timeline
 from activity.models import Mailed, Visit
@@ -496,7 +496,9 @@ def emailed(session: Session) -> tuple[int, dict[str, str]]:
     return answer.status_code, answer.json()
 
 
-def test_an_older_emails_chat_address_opens_the_video_for_a_shop_with_no_password() -> None:
+def test_an_older_emails_chat_address_opens_the_video_for_a_shop_with_no_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     shipped()
     session = chat(owner())
     dropped, ad, older = picked(session, 0, count=3)
@@ -510,6 +512,10 @@ def test_an_older_emails_chat_address_opens_the_video_for_a_shop_with_no_passwor
     status, body = emailed(session)
     assert status == 200
     assert body == {"code": watch(ad).rpartition("/")[2]}
+    # Watch only, as any link of the shop's own ad (spec #2083).
+    monkeypatch.setattr(founding_offer, "is_on", lambda: True)
+    page = APIClient().get(f"/api/shared/{body['code']}/").json()
+    assert page["download"] == {"state": "none"}
 
 
 @pytest.mark.parametrize(

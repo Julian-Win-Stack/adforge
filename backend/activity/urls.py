@@ -9,6 +9,7 @@ urlpatterns = [
     path("seen/screen/", api.ScreenSeen.as_view()),
     path("shared/<str:token>/seen/", api.SharedSeen.as_view()),
     path("shared/<str:token>/answer/", api.SharedQuestion.as_view()),
+    path("shared/<str:token>/card/", api.SharedCardPage.as_view()),
     path("sessions/<uuid:session_id>/emailed-video/", api.EmailedVideo.as_view()),
     path("sessions/<uuid:session_id>/post-question/", api.PostQuestion.as_view()),
     path("sessions/<uuid:session_id>/fix-pointer/", api.FixPointer.as_view()),

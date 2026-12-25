@@ -6,9 +6,10 @@ import {
   type SharedAnswerPick,
   type SharedQuestion,
 } from "./api";
-import { DownloadVideo } from "./DownloadVideo";
 import { PlayIcon, WatchAgainIcon } from "./icons";
-import { questionSeen, sharedVideoTaken, startSharedRecording, viewerId } from "./pageSeen";
+import { SharedDownload } from "./SharedDownload";
+import { saveMenusOff } from "./saveMenus";
+import { questionSeen, startSharedRecording, viewerId } from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { useHalfOnScreen } from "./useHalfOnScreen";
 import { usePlayThrough } from "./usePlayThrough";
@@ -33,8 +34,8 @@ export function watchCode(): string | null {
 const SHOWN_MS = 300;
 
 /** The page a shared link opens (spec #1330), for anyone holding it: no account, no
- * sign-in, nothing else of the app. The video plays from the exact file the app keeps, and
- * Download saves that file. On a link staff made for a shop, the video steps back when it is
+ * sign-in, nothing else of the app. The video plays from the exact file the app keeps. It is
+ * watch only, but for an ad staff sent to one shop (`SharedDownload`, spec #2083). On a link staff made for a shop, the video steps back when it is
  * paused late or ends, and one question shows under it (ticket #2015). */
 export function WatchPage({ code }: { code: string }) {
   // undefined while asking, null when the link no longer works.
@@ -63,9 +64,13 @@ export function WatchPage({ code }: { code: string }) {
   useEffect(() => {
     document.title = "Shared video";
     let stale = false;
-    openSharedLink(code, viewerId())
+    const card = new URLSearchParams(window.location.search).get("card");
+    openSharedLink(code, viewerId(), card)
       .then((found) => {
         if (stale) return;
+        // Kept only while the card is still to be checked, which a reload does again.
+        if (card !== null && found?.download.card !== "unknown")
+          window.history.replaceState(null, "", window.location.pathname);
         setLink(found);
         setQuestion(found?.question ?? null);
       })
@@ -98,18 +103,13 @@ export function WatchPage({ code }: { code: string }) {
         <>
           <SharedVideo
             url={link.video}
+            locked={link.download.state !== "open"}
             asks={question !== null}
             atOnce={link.question?.seen_before ?? false}
             onResting={setResting}
             onCovered={setCovered}
           />
-          <DownloadVideo
-            className="watch-download"
-            url={link.video}
-            fileName="video.mp4"
-            early
-            onDownloaded={() => sharedVideoTaken(link.video)}
-          />
+          <SharedDownload code={code} video={link.video} download={link.download} />
           {question && (
             // Kept while the video plays again, so words not sent yet stay.
             <div ref={place} className="watch-question-place" hidden={!resting}>
@@ -152,12 +152,15 @@ type PhoneVideo = HTMLVideoElement & {
  * once over, with Watch again. */
 function SharedVideo({
   url,
+  locked,
   asks,
   atOnce,
   onResting,
   onCovered,
 }: {
   url: string;
+  /** The browser's own ways to save the video are off. */
+  locked: boolean;
   asks: boolean;
   /** Asked already before the first play: the viewer watched on an earlier visit. */
   atOnce: boolean;
@@ -234,6 +237,7 @@ function SharedVideo({
         // The real address, for the page's records when it plays a saved copy (spec #1971).
         data-video={url}
         controls={look.controls && !resting}
+        {...saveMenusOff(locked)}
         tabIndex={watched ? 0 : undefined}
         onKeyDown={onKey}
         onPointerMove={() => (keyed.current = false)}

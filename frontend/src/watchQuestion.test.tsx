@@ -40,7 +40,11 @@ async function open(question?: SharedQuestion) {
   let kept = question;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/shared/code/?"))
-      return Response.json({ video: "/shared/code/video.mp4", question: kept });
+      return Response.json({
+        video: "/shared/code/video.mp4",
+        question: kept,
+        download: { state: "open" },
+      });
     if (url === "/api/shared/code/answer/") {
       if (refuse) return new Response(null, { status: 500 });
       const said = JSON.parse(String(init?.body)) as Record<string, string>;

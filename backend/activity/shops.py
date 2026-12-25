@@ -579,6 +579,10 @@ def _video_line(shop: _Shop, began: _Began) -> dict[str, Any]:
         line["more"].append(f"{len(people - {''})} people")
     if any(one.of(Row.Kind.SHARED_DOWNLOAD) for one in shop.videos):
         line["more"].append("downloaded")
+    elif any(one.of(Row.Kind.SHARED_CARD) for one in shop.videos):
+        line["more"].append("opened the card page")
+    elif any(one.of(Row.Kind.SHARED_LOCKED) for one in shop.videos):
+        line["more"].append("pressed Download, no card")
     return line
 
 
@@ -907,8 +911,9 @@ def _person(viewer: str, video: _Video, people: _People) -> dict[str, Any]:
 def _person_steps(
     rows: list[Row], answer: SharedAnswer | None, asks: bool, began: _Began
 ) -> list[dict[str, Any]]:
-    """The five steps of one person on one video (three where nothing is asked). A step has
-    its time `at`, or `words`; `state` is reached, no or unknown."""
+    """The five steps of one person on one video (three where nothing is asked), and two more
+    for one who was asked for a card. A step has its time `at`, or `words`; `state` is reached,
+    no or unknown."""
 
     def step(key: str, label: str, at: datetime | None, **more: Any) -> dict[str, Any]:
         state = "reached" if at else "no"
@@ -934,8 +939,14 @@ def _person_steps(
     steps = [
         step("opened", "Opened", first(Row.Kind.SHARED_OPENED) or came),
         step("watched", "Watched", first(Row.Kind.SHARED_PLAY), **watched),
-        step("downloaded", "Downloaded", first(Row.Kind.SHARED_DOWNLOAD)),
     ]
+    # Only on a link that asked for a card, so the others keep their steps.
+    if locked := first(Row.Kind.SHARED_LOCKED):
+        steps += [
+            step("asked_for_card", "Pressed Download, no card", locked),
+            step("card_page", "Opened the card page", first(Row.Kind.SHARED_CARD)),
+        ]
+    steps.append(step("downloaded", "Downloaded", first(Row.Kind.SHARED_DOWNLOAD)))
     if asks:
         answered = answer.answered_at if answer else None
         saw = first(Row.Kind.SHARED_ASKED) or answered

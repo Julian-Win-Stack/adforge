@@ -7126,6 +7126,41 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   cursor: default;
 }
 
+/* What a press of a locked Download opens (ticket #2085). */
+.watch-offer {
+  width: min(420px, 100%);
+  text-align: left;
+  animation: rise 260ms ease-out both;
+}
+
+.watch-offer:focus {
+  outline: none;
+}
+
+.watch-offer-other {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  color: var(--text-3);
+  font-size: var(--font-size-14);
+}
+
+.watch-offer-free {
+  padding: 10px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.watch-offer-free:hover {
+  border-color: var(--border-focus);
+}
+
 /* While the question shows, the video steps back so both fit on a phone (ticket #2015). */
 .watch-player .watch-video {
   transition:
@@ -7323,6 +7358,7 @@ button.watch-question-choice:hover:not(:disabled) {
     transition: none;
   }
 
+  .watch-offer,
   .watch-question-place:not([hidden]) {
     animation: none;
   }
