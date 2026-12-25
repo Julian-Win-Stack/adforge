@@ -14,6 +14,8 @@ from typing import Any
 import pytest
 import yaml
 
+from adforge.celery import TAKE_NO_TASKS_YET
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # Logs every call. `ps --status running` names the running services; the busy check reads the
@@ -58,9 +60,10 @@ elif [[ "$args" == " exec new-worker "*" take_tasks_again " ]]; then
   [[ "${CUT_OFF_AT:-}" == taking ]] && pkill -TERM -o -f "$(dirname "$CALLS")/repo/deploy/deploy.sh"
   echo "->  celery@new-worker: OK"; exit 0
 elif [[ "$args" == " exec new-worker celery "*" active_queues " ]]; then
-  # The queues it reads: none until it is told to.
+  # The queues it reads: none until it is told to, the NEW_WORKER_HEARS-th time.
   echo "->  celery@new-worker: OK"
-  if [[ "${NEW_WORKER_DEAF:-0}" == 0 ]] && grep -q "exec new-worker .* take_tasks_again" "$CALLS"
+  if [[ "${NEW_WORKER_DEAF:-0}" == 0 ]] \
+    && (($(grep -c "exec new-worker .* take_tasks_again" "$CALLS") >= ${NEW_WORKER_HEARS:-1}))
   then echo "    * {'name': 'celery', 'exchange': {}}"; else echo "    - empty -"; fi
   exit 0
 elif [[ "$args" == *" take_tasks_again " ]]; then
@@ -586,7 +589,7 @@ def _switch(tmp_path: Path) -> list[str]:
         (" rm -f before-id", "earlier backend removed"),
         (" exec old-worker celery -A adforge control -t 10 -d celery@old-worker cancel", "pause"),
         (" up --no-start --no-deps --no-recreate --scale worker=2 worker", "new worker"),
-        (" new-worker:/tmp/take-no-tasks-yet", "new worker's mark to wait"),
+        (f" new-worker:{TAKE_NO_TASKS_YET}", "new worker's mark to wait"),
         (" start new-worker", "new worker started"),
         (" -d celery@new-worker ping", "ask the new worker"),
         (" -d celery@new-worker take_tasks_again", "new worker told to take tasks"),
@@ -896,16 +899,19 @@ def test_with_the_worker_side_by_side_nothing_is_waited_for(tmp_path: Path) -> N
         PEOPLE="1",
         RUNNING_COMMIT="running",
         NEW_WORKER_ANSWERS="2",
+        NEW_WORKER_HEARS="2",
     )
 
     assert result.returncode == 0, result.stderr
     assert "check" not in steps
     assert "dump" in steps
     answered = WORKER_TOO.index("ask the new worker")
+    told = WORKER_TOO.index("new worker told to take tasks")
     assert _switch(tmp_path) == [
         *WORKER_TOO[:answered],
         "ask the new worker",
-        *WORKER_TOO[answered:],
+        *WORKER_TOO[answered : told + 2],
+        *WORKER_TOO[told:],
     ]
     # The new one holds back in this run of the machine only.
     boot = Path("/proc/sys/kernel/random/boot_id").read_text()
@@ -923,7 +929,7 @@ def test_with_the_worker_side_by_side_nothing_is_waited_for(tmp_path: Path) -> N
         time.sleep(0.05)
 
 
-def test_a_new_worker_that_never_answers_leaves_the_old_one_untouched(tmp_path: Path) -> None:
+def test_a_new_worker_that_never_answers_leaves_the_old_one_taking_tasks(tmp_path: Path) -> None:
     result, _, _ = _deploy(
         tmp_path,
         busy=[0],
@@ -934,11 +940,13 @@ def test_a_new_worker_that_never_answers_leaves_the_old_one_untouched(tmp_path: 
     )
 
     assert result.returncode not in (0, 75, 76)
-    # The old one was never told to stop taking tasks, so there is nothing to undo.
+    # The old one was never told to stop taking tasks. It is told to take them all the same: an
+    # earlier deploy may have failed to undo its pause.
     asked = WORKER_TOO.index("ask the new worker") + 1
     assert _switch(tmp_path) == [
         *WORKER_TOO[:asked],
         "new worker removed",
+        "resume",
         "new backend removed",
     ]
     assert (tmp_path / "workers").read_text().startswith("old-worker true unless-stopped")
@@ -962,7 +970,7 @@ def test_a_new_worker_that_started_but_does_not_answer_finishes_what_it_took(
     )
 
     assert result.returncode not in (0, 75, 76)
-    assert _switch(tmp_path)[-2:] == ["ask the new worker", "new backend removed"]
+    assert _switch(tmp_path)[-2:] == ["resume", "new backend removed"]
     calls = (tmp_path / "calls.txt").read_text()
     assert "docker kill --signal TERM new-worker" in calls
     assert "rm -f new-worker" not in calls
@@ -981,10 +989,11 @@ def test_a_new_worker_that_answers_but_takes_no_tasks_puts_the_old_one_back(
     )
 
     assert result.returncode not in (0, 75, 76)
-    seen = "see whether the new worker takes tasks"
-    did = _switch(tmp_path)
-    assert did[: did.index(seen)] == WORKER_TOO[: WORKER_TOO.index(seen)]
-    assert [step for step in did[did.index(seen) :] if step != seen] == [
+    told = WORKER_TOO.index("new worker told to take tasks")
+    assert _switch(tmp_path) == [
+        *WORKER_TOO[:told],
+        *WORKER_TOO[told : told + 2] * 3,
+        "see whether the new worker takes tasks",
         "new worker removed",
         "resume",
         "resume",

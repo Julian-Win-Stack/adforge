@@ -355,14 +355,14 @@ tell_worker() {
   fi
 }
 
-# Whether the worker in container $1 is past its start: only then does it reply.
-worker_answers() {
-  docker exec "$1" celery -A adforge inspect -t 5 -d "celery@${1:0:12}" ping > /dev/null 2>&1
-}
+# Asks the worker in container $1 for something.
+ask_worker() { docker exec "$1" celery -A adforge inspect -t 5 -d "celery@${1:0:12}" "$2" 2> /dev/null; }
+# Whether it is past its start: only then does it reply.
+worker_answers() { ask_worker "$1" ping > /dev/null; }
 # Whether it also reads the queue the tasks are in.
 takes_tasks() {
   local queues
-  queues=$(docker exec "$1" celery -A adforge inspect -t 5 -d "celery@${1:0:12}" active_queues 2> /dev/null) || true
+  queues=$(ask_worker "$1" active_queues) || true
   grep -q "'name': 'celery'" <<< "$queues"
 }
 
@@ -392,8 +392,9 @@ drop_the_new_version() {
       elif [[ -n "$id" ]]; then
         docker rm -f "$id" > /dev/null || true
       fi
-      # At the backend stage the old one never stopped taking them.
-      for try in $([[ $switching == backend ]] || echo 1 2 3 4 5 6); do
+      # Told also when this deploy never paused it: an earlier one may have failed to undo its
+      # pause. Not when only the new backend had started.
+      for try in $([[ $switching == backend && -z "$id" ]] || echo 1 2 3 4 5 6); do
         if ((try == 6)); then
           echo "THE OLD WORKER TAKES NO TASKS, so no ad is made. Deploy again." >&2
         elif tell_worker "$current_worker" take_tasks_again; then
@@ -492,9 +493,9 @@ switch_worker() {
     echo "The old worker didn't say it stopped taking tasks (its answer is above)." >&2
     exit 1
   fi
-  # What counts is whether it takes them, not whether its answer arrived.
-  tell_worker "$id" take_tasks_again || true
   for try in 1 2 3; do
+    # What counts is whether it takes them, not whether its answer arrived.
+    tell_worker "$id" take_tasks_again || true
     if takes_tasks "$id"; then break; fi
     if ((try == 3)); then
       docker logs --tail 80 "$id" >&2 || true
