@@ -234,9 +234,9 @@ Then it takes one of two paths and prints which and why.
 - Step 4 doesn't stop the worker first. The old one stops taking tasks, a new one starts beside it,
   and once that one answers the old one is told to stop: it finishes the tasks it runs, for up to
   30 minutes, then Docker ends it. The deploy doesn't wait for that, and a reboot doesn't bring it
-  back. Tasks sent in between wait in the queue for the seconds the new worker takes to start. The
+  back. Tasks sent in between wait in the queue while the new worker starts (about a minute with 80 processes). The
   next piece of each ad runs on the new worker. Then beat and mail restart.
-- A new worker that doesn't answer within 90 s is removed (one that did start finishes what it took first), the old one takes tasks again, the new
+- A new worker that doesn't answer within 110 s is removed (one that did start finishes what it took first), the old one takes tasks again, the new
   backend is removed, and the deploy fails with visitors and ads on the old version.
 - A task sent with a delay that the old worker already holds (`countdown`: today the staff email about a shared
   video's answer and the summary of an idle chat) runs once the old worker is done.

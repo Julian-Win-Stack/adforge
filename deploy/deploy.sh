@@ -26,7 +26,7 @@
 #   3. restart the worker, beat and mail, so no old worker ever takes a task the new code queued.
 #      With app,worker the old worker stops taking tasks, a new one starts beside it, and only
 #      once that one answers is the old one told to stop: it finishes its tasks, for up to 30
-#      minutes. A new one that doesn't answer within 90 s is removed, the old one takes tasks
+#      minutes. A new one that doesn't answer within 110 s is removed, the old one takes tasks
 #      again and the deploy fails, with the visitors and ads on the old version
 #   4. point the door at the new backend, then tell the old one to stop: it finishes the requests
 #      it has, for up to 30 minutes. The deploy doesn't wait for it; the next one does
@@ -62,8 +62,8 @@ switching=""
 stopped=""   # the old containers the quiet path stopped, while they can still be started again
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
 # No task runs meanwhile. The health page calls the worker late after 3 minutes, and up to one
-# passes between two of its check-ins.
-new_worker_seconds=${NEW_WORKER_SECONDS:-90}
+# passes between two of its check-ins. A worker of 80 processes took 61 s to answer (Dec 25 2026).
+new_worker_seconds=${NEW_WORKER_SECONDS:-110}
 old_worker_seconds=${OLD_WORKER_SECONDS:-1800}
 
 busy() {
