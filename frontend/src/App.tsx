@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import { keepScreen } from "./screenKeeper";
 import { RecordingPage, recordingInPath } from "./RecordingPage";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
+import { DownloadLock } from "./downloadLock";
 import { NewVersionBar } from "./NewVersionBar";
 import { takeChatLeft, useOpenChat } from "./newVersion";
 import { OfferPage } from "./OfferPage";
@@ -428,13 +430,11 @@ function Workspace({
   // The account's free ad limit for the meter (ticket #1585): first as the server said who
   // is signed in, then as the open chat of their own or the card check last heard it.
   const [limit, setLimit] = useState<FreeAdsLimit | null>(account.ad_limit ?? null);
-  // The Pricing window, and what opened it: See pricing, or a download of a watched ad.
+  // The Pricing window, and what opened it: See pricing, or a press on a locked Download.
   const [seeingPricing, setSeeingPricing] = useState<false | "meter" | "download">(false);
-  // The finished ads this shop has watched, as `chat:ad`: kept here so they outlast a change of
-  // chat, and read when a download ends.
-  const watchedAds = useRef(new Set<string>());
-  // The ads whose download already opened it on this page load: once per ad.
-  const offeredAfter = useRef(new Set<string>());
+  // While the account may not download (spec #2083): what a press on Download does instead.
+  const openDownloadOffer = useCallback(() => setSeeingPricing("download"), []);
+  const downloadLock = limit?.download_open === false ? openDownloadOffer : null;
   const [settingPassword, setSettingPassword] = useState(false);
   const setPassword = account.set_password ? () => setSettingPassword(true) : undefined;
   // Signing in again as the same person keeps this app, so their count is read again.
@@ -889,94 +889,87 @@ function Workspace({
           <div className="backdrop" onClick={() => setSidebarOpen(false)} />
         </>
       )}
-      <Chat
-        key={`${openId ?? "new"}${spotHere ? `:${spotHere.request}` : ""}${typedIn ? `:typed-${typedIn.request}` : ""}`}
-        startWith={typedIn?.words}
-        onTyped={(words) => {
-          newChatWords.current = openId === null ? words : "";
-        }}
-        spot={spotHere?.spot ?? null}
-        sessionId={openId}
-        someoneElses={Boolean(open?.owner_email)}
-        staff={account.is_staff}
-        fixStatuses={open?.staff_statuses ?? NO_STATUSES}
-        staffStatuses={staffStatuses}
-        onFixStatusesChanged={(id, picked) => {
-          setSessions((all) =>
-            all.map((session) =>
-              session.id === id ? { ...session, staff_statuses: picked } : session,
-            ),
-          );
-        }}
-        onStaffStatusesChanged={statusesChanged}
-        onToSend={() => setSeeingToSend(true)}
-        onOpenChat={go}
-        onActivity={(person) => setSeeingActivity({ person })}
-        back={
-          cameFrom
-            ? {
-                to: cameFrom.page === "to-send" ? "To send" : "Activity",
-                onPress: () => goBack(cameFrom),
-              }
-            : undefined
-        }
-        backFromCard={backFromCard !== null && backFromCard.chat === openId}
-        onCardChecked={onCardChecked}
-        onSetPassword={setPassword}
-        onLimitChanged={setLimit}
-        onAdWatched={(ad) => watchedAds.current.add(`${openId}:${ad}`)}
-        onAdDownloaded={(ad) => {
-          // A failed charge to retry is not the offer: that box stays where it is.
-          if (!limit?.offer || limit.offer.kind === "retry") return;
-          const key = `${openId}:${ad}`;
-          if (!watchedAds.current.has(key) || offeredAfter.current.has(key)) return;
-          offeredAfter.current.add(key);
-          setSeeingPricing("download");
-        }}
-        title={heading?.main ?? null}
-        titleSite={heading?.site}
-        sidebarOpen={sidebarOpen}
-        onShowSidebar={() => setSidebarOpen(true)}
-        onRightPanel={setRightPanelOpen}
-        onTitleChanged={(id, name) => {
-          setSessions((all) => {
-            const found = all.find((session) => session.id === id);
-            return found && found.name !== name
-              ? all.map((session) => (session.id === id ? { ...session, name } : session))
-              : all;
-          });
-        }}
-        onSent={(sent) => {
-          remember(sent.session);
-          setOpenId(sent.session.id);
-          if (typedIn) void tellToSend(sent, typedIn);
-          setStartWith(null);
-        }}
-        onWaitingChanged={(id, waiting) => {
-          setSessions((all) =>
-            all.some((session) => session.id === id && (session.waiting ?? false) !== waiting)
-              ? all.map((session) => (session.id === id ? { ...session, waiting } : session))
-              : all,
-          );
-        }}
-        onFinishedAdShown={(id) => {
-          if (!account.is_staff) return;
-          // A chat's first finished ad gets the row's copy button without a reload (#1755).
-          setSessions((all) =>
-            all.some((one) => one.id === id && !one.copyable_ads)
-              ? all.map((one) => (one.id === id ? { ...one, copyable_ads: 1 } : one))
-              : all,
-          );
-        }}
-        onAdsReady={(id, ads) => {
-          setReady((before) => {
-            const kept = before !== null && before.session === id ? before.ads : [];
-            const all = [...new Set([...kept, ...ads])];
-            return all.length === kept.length ? before : { session: id, ads: all };
-          });
-        }}
-        copiedFrom={copied !== null && copied.id === openId ? copied.from : null}
-      />
+      <DownloadLock.Provider value={downloadLock}>
+        <Chat
+          key={`${openId ?? "new"}${spotHere ? `:${spotHere.request}` : ""}${typedIn ? `:typed-${typedIn.request}` : ""}`}
+          startWith={typedIn?.words}
+          onTyped={(words) => {
+            newChatWords.current = openId === null ? words : "";
+          }}
+          spot={spotHere?.spot ?? null}
+          sessionId={openId}
+          someoneElses={Boolean(open?.owner_email)}
+          staff={account.is_staff}
+          fixStatuses={open?.staff_statuses ?? NO_STATUSES}
+          staffStatuses={staffStatuses}
+          onFixStatusesChanged={(id, picked) => {
+            setSessions((all) =>
+              all.map((session) =>
+                session.id === id ? { ...session, staff_statuses: picked } : session,
+              ),
+            );
+          }}
+          onStaffStatusesChanged={statusesChanged}
+          onToSend={() => setSeeingToSend(true)}
+          onOpenChat={go}
+          onActivity={(person) => setSeeingActivity({ person })}
+          back={
+            cameFrom
+              ? {
+                  to: cameFrom.page === "to-send" ? "To send" : "Activity",
+                  onPress: () => goBack(cameFrom),
+                }
+              : undefined
+          }
+          backFromCard={backFromCard !== null && backFromCard.chat === openId}
+          onCardChecked={onCardChecked}
+          onSetPassword={setPassword}
+          onLimitChanged={setLimit}
+          title={heading?.main ?? null}
+          titleSite={heading?.site}
+          sidebarOpen={sidebarOpen}
+          onShowSidebar={() => setSidebarOpen(true)}
+          onRightPanel={setRightPanelOpen}
+          onTitleChanged={(id, name) => {
+            setSessions((all) => {
+              const found = all.find((session) => session.id === id);
+              return found && found.name !== name
+                ? all.map((session) => (session.id === id ? { ...session, name } : session))
+                : all;
+            });
+          }}
+          onSent={(sent) => {
+            remember(sent.session);
+            setOpenId(sent.session.id);
+            if (typedIn) void tellToSend(sent, typedIn);
+            setStartWith(null);
+          }}
+          onWaitingChanged={(id, waiting) => {
+            setSessions((all) =>
+              all.some((session) => session.id === id && (session.waiting ?? false) !== waiting)
+                ? all.map((session) => (session.id === id ? { ...session, waiting } : session))
+                : all,
+            );
+          }}
+          onFinishedAdShown={(id) => {
+            if (!account.is_staff) return;
+            // A chat's first finished ad gets the row's copy button without a reload (#1755).
+            setSessions((all) =>
+              all.some((one) => one.id === id && !one.copyable_ads)
+                ? all.map((one) => (one.id === id ? { ...one, copyable_ads: 1 } : one))
+                : all,
+            );
+          }}
+          onAdsReady={(id, ads) => {
+            setReady((before) => {
+              const kept = before !== null && before.session === id ? before.ads : [];
+              const all = [...new Set([...kept, ...ads])];
+              return all.length === kept.length ? before : { session: id, ads: all };
+            });
+          }}
+          copiedFrom={copied !== null && copied.id === openId ? copied.from : null}
+        />
+      </DownloadLock.Provider>
     </div>
   );
 }

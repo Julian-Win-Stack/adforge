@@ -1,5 +1,6 @@
 import { useRef, type ComponentProps, type ReactNode } from "react";
 import type { Attachment, DrawingPicture, Message, OwnerFootage } from "./api";
+import { useSaveMenus } from "./downloadLock";
 import { AdReady } from "./FinishedAd";
 import {
   clipFixName,
@@ -131,6 +132,7 @@ export function AttachmentView({
       save: true,
     },
   );
+  const saveMenus = useSaveMenus();
   const look = usePlayThrough(player, src ?? "");
   const picture = pictureLook(look);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
@@ -191,6 +193,7 @@ export function AttachmentView({
         className={`video ${picture.className}`}
         style={picture.style}
         controls={look.controls}
+        {...(role === "user" ? {} : saveMenus)}
         playsInline
         preload={cover ? "none" : nearPreload}
         poster={cover}

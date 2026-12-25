@@ -55,6 +55,7 @@ CARD_OFFER = {
     "terms_url": "/terms",
 }
 MONTH = timedelta(days=30)
+NOW = timezone.now()
 
 
 @dataclass
@@ -219,6 +220,7 @@ def test_with_no_stripe_key_the_limit_and_endpoints_are_as_before(
         "asked": False,
         "paused": False,
         "free_ads": 3,
+        "download_open": True,
     }
     assert api.post("/api/auth/card/", {"session": str(chat.pk)}).status_code == 404
     assert api.post("/api/auth/card/check/").status_code == 404
@@ -234,6 +236,61 @@ def test_staff_are_never_offered_anything(staff: User) -> None:
     assert _limit(signed_in_client(staff), own) is None
     refused = signed_in_client(staff).post("/api/auth/card/", {"session": str(own.pk)})
     assert refused.status_code == 403
+
+
+# The download lock (spec #2083).
+
+
+def _may_download(user: User) -> bool:
+    return founding_offer.download_open(founding_offer.offer_for(user))
+
+
+@pytest.mark.usefixtures("offer_on")
+@pytest.mark.parametrize(
+    ("card", "is_open"),
+    [
+        (None, False),
+        ({}, True),
+        ({"paid_at": NOW}, True),
+        ({"failed_at": NOW, "failed_reason": "Card declined"}, False),
+        ({"removed_at": NOW}, False),
+        # Paid, then the card taken off: a shop that paid is never locked.
+        ({"paid_at": NOW, "removed_at": NOW}, True),
+    ],
+    ids=["no card", "on file", "paid", "failed charge", "removed", "paid then removed"],
+)
+@pytest.mark.parametrize("launched", [False, True])
+def test_download_is_open_for_a_card_on_file_or_a_payment(
+    card: dict[str, Any] | None, is_open: bool, launched: bool
+) -> None:
+    owner = shop_owner()
+    if launched:
+        OfferSettings.objects.filter(pk=founding_offer.current().pk).update(launched_at=NOW)
+    if card is not None:
+        _card_on_file(owner, **card)
+
+    assert _may_download(owner) is is_open
+    limit = ad_limit.for_account(owner)
+    assert limit is not None
+    assert limit.as_json()["download_open"] is is_open
+    # Whoever is locked has a box to open.
+    assert (limit.offer is None) is is_open
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_download_is_open_for_staff_and_for_everyone_while_the_offer_is_off(
+    staff: User, settings: Settings
+) -> None:
+    owner = shop_owner()
+    assert _may_download(staff)
+    assert not _may_download(owner)
+    # An email's box (pay_link.box_for) doesn't look at whether the offer is on.
+    box = founding_offer._offer([])
+
+    settings.STRIPE_SECRET_KEY = ""
+
+    assert _may_download(owner)
+    assert founding_offer.download_open(box)
 
 
 # The offer and adding a card.

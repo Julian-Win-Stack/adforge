@@ -1,5 +1,6 @@
 import { useId, useRef } from "react";
 import type { Attachment, Message } from "./api";
+import { useSaveMenus } from "./downloadLock";
 import type { LatestVersions } from "./latestVersions";
 import { usePreloadWhenNear } from "./nearScreen";
 import { useSavedVideo } from "./useSavedVideo";
@@ -31,6 +32,7 @@ export function AdReady({
   const src = useSavedVideo(firstFrame, picture ? "" : `${attachment.url}#t=0.1`, {
     save: false,
   });
+  const saveMenus = useSaveMenus();
   const length = attachment.seconds ?? null;
   const said = earlier ? "Earlier version" : "Watch";
   return (
@@ -47,6 +49,7 @@ export function AdReady({
           preload={preload}
           tabIndex={-1}
           aria-hidden="true"
+          {...saveMenus}
         />
       )}
       <span className="finished-card-text">

@@ -327,6 +327,14 @@ def offer_for(user: User) -> dict[str, Any] | None:
     return _offer(list(Payer.of(user).cards()))
 
 
+def download_open(box: dict[str, Any] | None) -> bool:
+    """The one rule for who may download a video the Producer made (spec #2083): whoever is
+    offered no box, by `offer_for` for an account or `pay_link.box_for` for an email. So staff
+    and every shop with a card on file or a payment may, everyone may while the offer is off,
+    and whoever may not always has a box to open."""
+    return box is None or not is_on()
+
+
 def _offer(cards: list[Card]) -> dict[str, Any] | None:
     """The box offered to whoever has these cards, an account or an email waiting for one."""
     if any(card.paid_at is not None for card in cards):

@@ -87,6 +87,8 @@ class ChatLimit:
     paused: bool
     # How many free ads the account has in total, in any chat.
     free_ads: int = NEW_ACCOUNT_FREE_ADS
+    # Whether the account may download its videos (founding_offer.download_open).
+    download_open: bool = True
     # What is left of the account's month of the founding offer (spec #1544).
     month_left: int = 0
     # The month and the offer as the page reads them; sent only while the offer is on.
@@ -265,6 +267,7 @@ def _state(user: User, since: datetime, memo: dict[Any, Any] | None) -> ChatLimi
         asked=account.asked_at is not None,
         paused=is_paused,
         free_ads=account.free_ads,
+        download_open=founding_offer.download_open(offer),
         month_left=account.month_left,
         month=None
         if month is None
