@@ -14,7 +14,7 @@ import PIL.Image
 import pytest
 from django.conf import settings
 from django.core.management import call_command
-from django.db import DatabaseError, connection
+from django.db import connection
 from kombu.exceptions import OperationalError
 from pytest_django import DjangoCaptureOnCommitCallbacks
 
@@ -211,28 +211,43 @@ def test_a_copy_that_isnt_the_same_video_is_refused(monkeypatch: pytest.MonkeyPa
     assert preview_files() == []
 
 
-def test_a_copy_that_cant_be_named_on_the_ad_or_saved_whole_leaves_no_file(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_copy_that_cant_be_saved_whole_leaves_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
     ad = saved_ad()
 
-    def full(name: str, path: Path) -> str:
-        file_store.save(name, b"half")
+    def full(_: int) -> None:
         raise OSError("No space left on device")
 
-    with monkeypatch.context() as patched:
-        patched.setattr(file_store, "save_file", full)
-        with pytest.raises(preview_copy.NotMade, match="No space left"):
-            preview_copy.made(ad)
-    assert preview_files() == []
-
-    def refused(*_: object) -> None:
-        raise DatabaseError("gone")
-
-    monkeypatch.setattr(preview_copy, "_keep", refused)
-    with pytest.raises(DatabaseError):
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(preview_copy.NotMade, match="No space left"):
         preview_copy.made(ad)
+
     assert preview_files() == []
+
+
+def test_whoever_asks_for_a_missing_copy_waits_until_it_is_made() -> None:
+    ad = saved_ad()
+    key = preview_copy.key_for(ad.file)
+    assert preview_copy.is_preview(key)
+    assert not file_store.exists(key)
+
+    assert preview_copy.wait_for(key)
+
+    assert file_store.exists(key)
+    assert preview_copy.made(ad) == key
+
+
+def test_a_copy_that_cant_be_made_is_not_waited_for_again_and_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = preview_copy.key_for(saved_ad(b"not a video").file)
+    monkeypatch.setattr(time, "sleep", lambda _: pytest.fail("waited"))
+
+    assert not preview_copy.wait_for(key)
+    assert not preview_copy.wait_for(key)
+
+    # Told to the developer once, however many viewers ask.
+    assert len(warnings_for_ad(Job.objects.get())) == 1
+    assert not preview_copy.wait_for("previews/nobody.mp4")
 
 
 def test_a_queue_that_is_down_leaves_a_notice(

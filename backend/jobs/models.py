@@ -2072,6 +2072,12 @@ class ProducedItem(models.Model):
 
     class Meta:
         ordering = ["job", "kind", "version"]
+        indexes = [
+            # Asked for every video sent to a viewer who may not have a finished ad's clean file.
+            models.Index(
+                fields=["file"], condition=models.Q(kind="finished_ad"), name="finished_ad_file"
+            )
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["job", "scene", "kind", "version"],

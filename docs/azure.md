@@ -110,6 +110,8 @@ docker compose -f deploy/compose.yml exec -T backend python manage.py make_previ
 
 It takes about 10 to 15 seconds an ad, prints each file and a count, and can be stopped and run again: a copy already made is kept.
 
+Run it before turning on the preview mark on the Offer page: until an older ad has its copy, whoever the mark is for waits for it to be made.
+
 ## Moving chats between deployments
 
 Two commands move chats (sessions) with every row and file they hold from one deployment to another, as from the prototype box to the live app. Only on the owner's word. The rows keep their session ids; a chat already on the receiving side is skipped, so a retry adds nothing.

@@ -1026,6 +1026,8 @@ export type OfferSettings = {
   failed_subject: string;
   failed_body: string;
   terms: string;
+  /** People with no card get the finished ads with "AdForge preview" across them. */
+  preview_mark: boolean;
 };
 
 export type Offer = {

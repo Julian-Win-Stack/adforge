@@ -10178,6 +10178,19 @@ button.shop-words-chip {
   font-weight: 600;
 }
 
+.offer-form-switch {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.offer-form-switch-name {
+  margin: 0 0 3px;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
 .offer-form-numbers {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

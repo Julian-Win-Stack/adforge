@@ -11,7 +11,7 @@ import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
 import { fillOffer, offerLines, type OfferNumbers } from "./offerText";
 
-type TextField = Exclude<keyof OfferSettings, "ads_a_month" | "price" | "spots">;
+type TextField = Exclude<keyof OfferSettings, "ads_a_month" | "price" | "spots" | "preview_mark">;
 type Field = { name: TextField; label: string; rows?: number };
 
 /** The form's groups of text fields, in the order a shop meets them. */
@@ -218,6 +218,33 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
                     />
                   </label>
                 ))}
+              </div>
+            </fieldset>
+            <fieldset className="offer-form-group">
+              <legend>Preview mark</legend>
+              <div className="offer-form-switch">
+                <div>
+                  <p id="preview-mark-name" className="offer-form-switch-name">
+                    Show the preview mark to people with no card
+                  </p>
+                  <p id="preview-mark-about" className="offer-form-hint">
+                    While on, their finished ads and the links you send them play with "AdForge
+                    preview" across the picture. Shops with a card always get the clean video.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  name="preview_mark"
+                  aria-checked={draft.preview_mark}
+                  aria-labelledby="preview-mark-name"
+                  aria-describedby="preview-mark-about"
+                  className="switch tap-area"
+                  onClick={() => change("preview_mark", !draft.preview_mark)}
+                >
+                  <span className="switch-track" aria-hidden="true" />
+                  {draft.preview_mark ? "On" : "Off"}
+                </button>
               </div>
             </fieldset>
             {GROUPS.map((group) => (

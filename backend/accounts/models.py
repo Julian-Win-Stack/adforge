@@ -275,6 +275,12 @@ class OfferSettings(models.Model):
     receipt_body = models.TextField(default=RECEIPT_BODY)
     failed_subject = models.CharField(max_length=200, default="We couldn't charge your card")
     failed_body = models.TextField(default=FAILED_BODY)
+    preview_mark = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text='Whoever may not download an ad watches its copy with "AdForge preview" '
+        "across it (founding_offer.sees_preview).",
+    )
     launched_at = models.DateTimeField(
         null=True, blank=True, help_text="Set by the first press of Charge the cards."
     )

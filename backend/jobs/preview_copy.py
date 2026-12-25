@@ -4,13 +4,17 @@ people who may watch the ad but not have it.
 
 The copy belongs to the video file, not to one version of the ad: a version shown again and a
 chat's copy name the same clean file, so they share its preview copy. Its own name says nothing
-about the clean file's."""
+about the clean file's.
+
+A copy's address is settled before the copy is made (`key_for`), so a page can be given it at
+once: whoever then asks for the file waits for it (`wait_for`), and never gets the clean one."""
 
 import functools
 import logging
 import math
 import subprocess
 import tempfile
+import time
 import uuid
 from functools import partial
 from pathlib import Path
@@ -21,6 +25,7 @@ import PIL.ImageFilter
 import PIL.ImageFont
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from kombu.exceptions import OperationalError
 
@@ -57,54 +62,85 @@ class NotMade(Exception):
     """The preview copy couldn't be made: why, for a developer."""
 
 
+# The folder of the file store the copies are in. A chat moved from another machine keeps its
+# copies in a folder of this name inside its own.
+_FOLDER = "previews/"
+
+# How long a viewer waits for a copy being made: one takes about 12 seconds once a worker is free.
+_WAIT_SECONDS = 120.0
+_LOOK_EVERY_SECONDS = 0.5
+# While a copy is being asked for, or has just failed, viewers don't ask again this soon.
+_ASKED_FOR_SECONDS = 60
+_FAILED_FOR_SECONDS = 600
+
+
+def key_for(file: str) -> str:
+    """The key the preview copy of the finished ad video `file` has, or will have once made:
+    the same for every version whose video is this file."""
+    versions = ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, file=file)
+    named = versions.exclude(preview_file="").order_by("pk").values_list("preview_file", flat=True)
+    key = named.first() or f"{_FOLDER}{uuid.uuid4()}.mp4"
+    # Two callers at once: the second finds no blank row left, and both read the first's key.
+    versions.filter(preview_file="").update(preview_file=key)
+    return named.first() or key
+
+
+def is_clean_ad(key: str) -> bool:
+    """Whether a file-store key is a finished ad's clean video."""
+    return ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, file=key).exists()
+
+
+def is_preview(key: str) -> bool:
+    """Whether a file-store key is a preview copy's, made or not."""
+    return f"/{_FOLDER}" in f"/{key}"
+
+
+def wait_for(key: str) -> bool:
+    """Whether the preview copy at `key` is there to send, once it is: a missing one is asked
+    for and waited for. False when it can't be made, or not soon enough."""
+    if file_store.exists(key):
+        return True
+    ad = ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, preview_file=key).first()
+    if ad is None:
+        return False
+    failed = _failed(key)
+    if cache.get(failed) is None and cache.add(f"preview-asked:{key}", True, _ASKED_FOR_SECONDS):
+        _queue(ad.pk)
+    until = time.monotonic() + _WAIT_SECONDS
+    while not file_store.exists(key):
+        if cache.get(failed) is not None or time.monotonic() > until:
+            return False
+        time.sleep(_LOOK_EVERY_SECONDS)
+    return True
+
+
+def _failed(key: str) -> str:
+    return f"preview-failed:{key}"
+
+
 def kept(ad: ProducedItem) -> str | None:
     """The file-store key of the finished ad's preview copy, or None while it has none."""
-    if ad.preview_file and file_store.exists(ad.preview_file):
-        return ad.preview_file
-    keys = (
-        ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, file=ad.file)
-        .exclude(preview_file="")
-        .values_list("preview_file", flat=True)
-        .distinct()
-    )
-    return next((key for key in keys if file_store.exists(key)), None)
+    key = key_for(ad.file)
+    return key if file_store.exists(key) else None
 
 
 def made(ad: ProducedItem) -> str:
     """The key of the finished ad's preview copy, made now when it is missing. Callers asking
     for the same video at once wait for the one that makes it. Raises NotMade."""
     with one_at_a_time(PREVIEW_COPY_LOCK, ad.file):
-        key = kept(ad)
-        if key is not None:
-            _keep(ad, key)
+        key = key_for(ad.file)
+        if file_store.exists(key):
             return key
         try:
             with tempfile.TemporaryDirectory() as folder:
                 clean, copy = Path(folder) / "ad.mp4", Path(folder) / "preview.mp4"
                 file_store.copy_to(ad.file, clean)
                 _mark(clean, copy)
-                return _saved(ad, copy)
+                # Whole or not at all: viewers wait for the file to be there.
+                file_store.keep_as(key, copy.read_bytes())
         except (OSError, subprocess.SubprocessError) as failed:
             raise NotMade(failure_detail(failed)) from failed
-
-
-def _saved(ad: ProducedItem, copy: Path) -> str:
-    """Store the file at `copy` and name it on the ad: both, or nothing is left behind."""
-    key = f"previews/{uuid.uuid4()}.mp4"
-    try:
-        file_store.save_file(key, copy)
-        _keep(ad, key)
-    except BaseException:
-        file_store.delete(key)
-        raise
-    return key
-
-
-def _keep(ad: ProducedItem, key: str) -> None:
-    """Name `key` on every version whose video is this file."""
-    ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD, file=ad.file).exclude(
-        preview_file=key
-    ).update(preview_file=key)
+        return key
 
 
 def make_later(ad: ProducedItem) -> None:
@@ -127,6 +163,7 @@ def make_preview_copy(ad_id: int) -> None:
     try:
         made(ad)
     except NotMade as failed:
+        cache.set(_failed(key_for(ad.file)), True, _FAILED_FOR_SECONDS)
         _tell(ad, str(failed))
 
 

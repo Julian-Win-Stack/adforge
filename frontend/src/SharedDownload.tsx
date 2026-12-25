@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { openSharedCardPage, openSharedLink, type SharedDownload as DownloadState } from "./api";
+import {
+  openSharedCardPage,
+  openSharedLink,
+  type OpenedLink,
+  type SharedDownload as DownloadState,
+} from "./api";
 import { DownloadVideo } from "./DownloadVideo";
 import { OfferBox } from "./OfferBox";
 import { lockedDownloadPressed, sharedVideoTaken, viewerId } from "./pageSeen";
@@ -16,8 +21,8 @@ export function SharedDownload({
   code: string;
   video: string;
   download: DownloadState;
-  /** The server gave another answer since the page opened. */
-  onChanged: (download: DownloadState) => void;
+  /** The server gave another answer since the page opened: the video's address may differ too. */
+  onChanged: (link: OpenedLink) => void;
 }) {
   // Back from a card page left unfinished, the box is there again.
   const [asking, setAsking] = useState(download.card !== undefined);
@@ -52,7 +57,7 @@ export function SharedDownload({
       }
       // No card is asked for any more: one was added meanwhile, or the link was stopped.
       const now = await openSharedLink(code, viewerId());
-      if (now) onChanged(now.download);
+      if (now) onChanged(now);
       else setError("This link doesn't work anymore. Ask whoever sent it for a new one.");
     } catch {
       setError("Couldn't open the card page. Try again in a minute.");
