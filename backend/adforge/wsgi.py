@@ -12,3 +12,4 @@ application = get_wsgi_application()
 # as it answers.
 get_resolver().url_patterns  # noqa: B018
 # proof s8
+raise RuntimeError("proof: this version cannot start")
