@@ -4,13 +4,17 @@ This playbook gives advice. A line that code checks says so.
 
 ## Reminders
 
-- Know what this product has that similar ones don't. The story playbook's swap check uses it.
+- Know first why anyone wants this kind of product, then what this one has that proves it gives
+  them that.
 - Pick the mix of talking and product shots from the idea.
 
-## What this product has
+## Why people want it, and what proves it
 
-- Know what makes this specific product sell: what buyers praise in the reviews, and what it
-  has that similar ones don't. The story playbook's swap check uses it.
+- Know first why anyone wants this kind of product: what they are after, and what is better in
+  their day once they have it. The reviews say it in buyers' own words; without reviews, take it
+  from what is ordinarily true of people who buy such things.
+- Then know what this product has that similar ones don't. It is the proof, shown inside the
+  story, that this one gives the buyer what they want.
 
 ## How an ad is built
 

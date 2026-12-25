@@ -15,7 +15,8 @@ OLD_BEFORE_IDEAS = (
     f"Before you write the ideas. {UNSEEN_STATE_FACT} The pictures are the photos in the "
     "library above and any the owner sends. So build each idea on shots those photos can show."
 )
-PEOPLE_BEFORE_IDEAS = (
+# Saved chats keep the words they were sent, so each closing below is built from this.
+_PEOPLE_BEFORE_IDEAS_DEC24 = (
     "People in the ideas. The picture and video models make a person who has nothing to do "
     "face the camera, hold the product up and smile, and viewers read that as AI at once. A "
     "person busy with something of their own, for a reason, looks at what they are doing. So "
@@ -25,17 +26,36 @@ PEOPLE_BEFORE_IDEAS = (
     "nothing to film but a pose. When the shop owner asks for a person talking to the camera "
     "or showing the product to it, their words decide."
 )
-MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
+PEOPLE_BEFORE_IDEAS = (
+    "People in the ideas. The picture and video models make a person who has nothing to do "
+    "face the camera, hold the product up and smile, and viewers read that as AI at once. A "
+    "person busy with something of their own, for a reason, looks at what they are doing. So "
+    "when an idea has people, build it around what they are in the middle of doing (packing "
+    "for a trip, laying a table, coming in from a run), with the product as part of it. An "
+    "idea whose shots need someone to show the product or react to it leaves the models "
+    "nothing to film but a pose. A person on camera can do things. They cannot show a thought. "
+    "A shot whose point is what someone notices, wants, is unsure of or cannot manage leaves "
+    "the models nothing to film but mime: a stop, a look around, a finger tracing the thing. So "
+    "show a problem as something that happens, done inside the shot: the awkward way they get by "
+    "without the product, carried through (a door nudged shut with a foot because both arms "
+    "hold the laundry), or the thing going wrong. Put the problem in the objects, in the same "
+    "frame as the person, so the viewer works it out from the picture, and let the line on "
+    "screen name it. When the shop owner asks for a person talking to the camera "
+    "or showing the product to it, their words decide."
+)
+MAIN_BEFORE_IDEAS = f"{OLD_BEFORE_IDEAS}\n{_PEOPLE_BEFORE_IDEAS_DEC24}"
 PEOPLE_BEFORE_PLAN = (
     "People in the plan. For each shot that shows a person who is not talking to the camera, "
     "write what they are in the middle of doing and why, and what their eyes are on (their "
-    "hands, the thing they work on, someone else in the scene, something off frame). A person "
+    "hands, the thing they work on, someone else in the scene, something off frame). Each action "
+    "is something that gets done within the shot's seconds: a shot written as noticing, "
+    "hesitating, checking or not managing films as mime. A person "
     "given a task looks at the task; a person given only a feeling, or only the product, looks "
     "at the lens. The camera shows the product, the person does not. Three ways keep the "
     "product in view without anyone showing it: an action that uses the product the way it is "
     "used, which puts it in view by itself (fastening it, pouring from it, zipping it shut); "
     "one planned close shot of the product in use, filmed from close and not looked at by the "
-    "person, so the other shots don't have to show it; a slow camera move toward the product "
+    "person; a slow camera move toward the product "
     "while the person carries on. A shot of someone watching, waiting or admiring has no "
     "movement in it and films as a still pose, so give them something visible to do."
 )
@@ -143,8 +163,9 @@ ROUND_4_BEFORE_IDEAS = (
     f"shot starts from. {_ONE_SHOOT_FACT_DEC19}"
 )
 # What live told before the ideas from Dec 19 to 22 2026. Kept for saved chats.
-PHOTOS_FIRST_BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{PEOPLE_BEFORE_IDEAS}"
-BEFORE_IDEAS = (
+PHOTOS_FIRST_BEFORE_IDEAS = f"{ROUND_4_BEFORE_IDEAS}\n{_PEOPLE_BEFORE_IDEAS_DEC24}"
+# What live told before the ideas from Dec 22 2026. Kept for saved chats.
+REASONS_BEFORE_IDEAS = (
     "Before you write the ideas. Use both the page and the pictures. Something you see in a "
     "picture can be the start of a story.\n"
     "Write each story idea in the story playbook's order: the buyer in one moment, the one "
@@ -166,9 +187,40 @@ BEFORE_IDEAS = (
     "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
     f"the idea the owner picks. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
     "state of the product that no picture shows cannot be filmed right. "
+    f"{_PEOPLE_BEFORE_IDEAS_DEC24}"
+)
+BEFORE_IDEAS = (
+    "Before you write the ideas. Use both the page and the pictures. Something you see in a "
+    "picture can be the start of a story.\n"
+    "Start from the want: why anyone wants this kind of thing, and what is better once they "
+    "have it. Every story is built on it, and what is special about this product is the proof "
+    "inside the story.\n"
+    "Write each story idea in the story playbook's order: the want, the buyer in one moment, "
+    "the one belief the ad changes, the change that shows it, the one sentence, then the shots. "
+    "Something changes between the first shot and the last, and the product causes it: the "
+    "story ends with the buyer having what they wanted, the product worn or in use. A walk "
+    "through the pictures is not a story.\n"
+    "A stranger watches the ad once, with the sound off. Within the first three seconds they "
+    "know who this is, what they want and what is in the way, and the first shot of a story is "
+    "that person in a clear action. The story playbook's Easy to follow list has the rest.\n"
+    "What goes on the card depends on the product and on what the owner asked.\n"
+    "- When how the product looks is what sells it: one product-shot idea and two stories.\n"
+    "- When what the product does is what sells it: three stories.\n"
+    "- When the owner asked for product shots: three product-shot ideas.\n"
+    "A product-shot idea has no story: close shots of the product, the camera moving in on "
+    "what makes it worth buying, each shot with its own look. The story playbook's lines about "
+    "the first shot and the change are for stories, not for it.\n"
+    "Each story on the card is built on a big want from the card's want box: its own want when "
+    "the product has several, the same want with another person or moment when it has one. A "
+    "story is not built on a bare feature to make the three differ. Recommend the story that "
+    "would make a stranger want the product most, unless the owner asked for product shots.\n"
+    "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
+    f"the idea the owner picks. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
+    "state of the product that no picture shows cannot be filmed right. "
     f"{PEOPLE_BEFORE_IDEAS}"
 )
 OLD_BEFORE_IDEAS_ALL = (
+    REASONS_BEFORE_IDEAS,
     PHOTOS_FIRST_BEFORE_IDEAS,
     MAIN_BEFORE_IDEAS,
     OLD_BEFORE_IDEAS,
@@ -214,7 +266,7 @@ BEFORE_FILM_FACT = (
     "right. So write actions this picture can carry. For anything else, first make a starting "
     "picture that shows it, from a photo that shows it."
 )
-PEOPLE_BEFORE_FILM = (
+_PEOPLE_BEFORE_FILM_DEC24 = (
     "A person is in this shot. The video model fills time that has no action in it with a "
     "posed smile or a look at the lens. So the actions open with the person already doing "
     "what the picture shows, and carry on. Fill the clip's seconds with small real movements "
@@ -233,13 +285,43 @@ PEOPLE_BEFORE_FILM = (
     "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
     "decide."
 )
+PEOPLE_BEFORE_FILM = (
+    "A person is in this shot. The video model fills time that has no action in it with a "
+    "posed smile or a look at the lens. So the actions open with the person already doing "
+    "what the picture shows, and carry on. Fill the clip's seconds with small real movements "
+    "in time order (a breath, a shift of weight, a hand pushing hair back, "
+    "reaching for the next thing). The eyes rest on what the hands are doing and go somewhere "
+    "new only when the body does (she looks where she is about to walk): the video model plays "
+    "a change of look as a turn of the head, so a look written at each beat comes out as "
+    "someone looking left and right. Describe the steps of the action. Leave face and feeling "
+    'words out: the feeling shows through what the person does ("lets out a breath after the '
+    'last knot", not "relieved"). Words the video model turns into acting, each with what '
+    'works in its place: "holds up", "presents", "shows" the product become a sales '
+    'pose, so write an action that uses it; "smiles", "happy", "satisfied" become a '
+    "fixed smile, so write a reaction to something that happens (laughs when the dog jumps "
+    'up); "looks at the camera", "turns to the camera" break the moment, so give a target '
+    'in the scene; "stops short", "hesitates", "notices", '
+    '"glances around", "searches" become mime, so write the thing that gets done; '
+    '"watching", "waiting", "admiring" freeze, so write a visible '
+    "movement (leans in, shades their eyes). The camera does the showing: a slow move toward "
+    "the product, or an angle that keeps it in view while the person carries on. When the "
+    "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
+    "decide."
+)
 # One block (single line break), so split_picture_answer sees one closing.
 PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
-FILM_CLOSINGS = (BEFORE_FILM_FACT, PEOPLE_FILM_FACT, PEOPLE_BEFORE_FILM)
+FILM_CLOSINGS = (
+    BEFORE_FILM_FACT,
+    PEOPLE_FILM_FACT,
+    PEOPLE_BEFORE_FILM,
+    # Sent until Dec 24 2026, kept so saved chats replay the same.
+    f"{BEFORE_FILM_FACT}\n{_PEOPLE_BEFORE_FILM_DEC24}",
+    _PEOPLE_BEFORE_FILM_DEC24,
+)
 
 BEFORE_PICTURES_PREFIX = "Before you make the pictures. "
 BEFORE_PICTURES = "Before you make the pictures. From your plan's boxes:"
-PEOPLE_BEFORE_PICTURES = (
+_PEOPLE_BEFORE_PICTURES_DEC24 = (
     "The video model continues whatever the starting picture shows, so a posed starting "
     "picture gives a posed clip. Describe the person caught in the middle of the planned "
     "action: hands on the task, eyes on it, body turned the way the task turns it. Say where "
@@ -255,6 +337,28 @@ PEOPLE_BEFORE_PICTURES = (
     "visible, facing the camera\" turns the product to the lens in the person's hand, so say "
     "where the camera stands so that it sees a photographed side. A shot kept from a real "
     "picture keeps its person as photographed. When the shop owner asks for a look to the "
+    "camera, their words decide."
+)
+PEOPLE_BEFORE_PICTURES = (
+    "The video model continues whatever the starting picture shows, so a posed starting "
+    "picture gives a posed clip. Describe the person caught in the middle of the planned "
+    "action: hands on the task, eyes on it, body turned the way the task turns it. Say where "
+    "the camera is: where someone standing nearby would be, a few steps away and off to one "
+    "side, the person off-centre; something at the edge of the frame partly in the way (a "
+    "doorframe, a shoulder, the edge of a table) helps. A camera centred in front of a person "
+    "at their eye level makes the picture model turn them to face it. Words the picture model "
+    'turns into a pose, each with what works in its place: "smiling", "happy", '
+    '"confident" give a fixed smile at the lens, so name what the person is doing; '
+    '"stands", "poses", "model" give a still body facing front, so name the task; '
+    '"beautiful", "advertisement", "commercial" add ad polish and a model\'s face, so '
+    'describe the place and the light and ask for real-looking skin; "product clearly '
+    "visible, facing the camera\" turns the product to the lens in the person's hand, so say "
+    "where the camera stands so that it sees a photographed side. When a newly drawn "
+    "person's face stays out of view and the neck is in it, the top edge of the frame sits "
+    "between the nose and the lips, so the chin and jaw show where the neck starts: a frame cut "
+    "exactly at the chin leaves a neck that reads as a long column. A shot kept from a real "
+    "picture, or widened from one, keeps its person as photographed, and nothing is added above "
+    "a photo that ends at the neck. When the shop owner asks for a look to the "
     "camera, their words decide."
 )
 
@@ -323,7 +427,9 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
         closing in (BEFORE_IDEAS, *OLD_BEFORE_IDEAS_ALL, *FILM_CLOSINGS)
         or (
             closing.startswith(BEFORE_PICTURES_PREFIX)
-            and closing.endswith(f" {PEOPLE_BEFORE_PICTURES}")
+            and closing.endswith(
+                (f" {PEOPLE_BEFORE_PICTURES}", f" {_PEOPLE_BEFORE_PICTURES_DEC24}")
+            )
         )
     ):
         return body, closing

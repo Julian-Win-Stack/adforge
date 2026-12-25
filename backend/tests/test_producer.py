@@ -351,9 +351,10 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert checks["additionalProperties"] is False
     # An idea's length comes from its shots: the Producer sizes shots, never the whole ad.
     card_form = tools["show_plan_card"]["parameters"]
-    assert card_form["required"][:6] == [
+    assert card_form["required"][:7] == [
         "opening",
         "buy",
+        "want",
         "special",
         "buyers",
         "buy_reasons",

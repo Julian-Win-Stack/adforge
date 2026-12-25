@@ -190,7 +190,7 @@ def test_the_card_shows_a_different_idea_count_and_advises_one_true_reason(ad: J
     for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
         description = tool.model_json_schema()["properties"]["ideas"]["description"]
         assert description == plan_card.IDEAS_GUIDANCE
-        assert "one true reason to buy" in description and "different reason" not in description
+        assert "want box" in description and "different reason" not in description
 
 
 @pytest.mark.parametrize(

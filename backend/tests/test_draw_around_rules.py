@@ -157,3 +157,18 @@ def test_the_customer_face_fallback_distinguishes_the_portrait_from_the_colour_r
     assert draw_around.FACE_SWAP_WITH_COLOUR.format(nth="third") in prompt
     assert draw_around.COLOUR_UNCHANGED_FACE in prompt
     assert draw_around.FACE_SWAP_END in prompt
+
+
+@pytest.mark.parametrize(("against", "above", "below"), [("top", 0, 70), ("bottom", 70, 0)])
+def test_a_photo_laid_against_an_edge_leaves_no_new_picture_past_it(
+    against: draw_around.FrameEdge, above: int, below: int
+) -> None:
+    box = draw_around.laid_box((1000, 1000), 54, 34, against)
+
+    assert (box[1] == 0) is (against == "top")
+    assert draw_around.new_picture_fact(box) == (
+        f"New picture drawn above the laid photo: {above} percent of the frame's height; "
+        f"below it: {below} percent."
+    )
+    prompt, _ = draw_around.request("A necklace", "her jumper", against=against)
+    assert draw_around.AGAINST_EDGE[against] in prompt
