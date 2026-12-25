@@ -50,7 +50,12 @@ MIX_PEAK = 0.89
 
 # Music that runs out before the ad ends fades out over this long rather than stopping dead.
 MUSIC_FADE_SECONDS = 2
+# With a shorter end card or none, music that outlasts the ad starts to fade this long before the
+# end, the silence below included.
 MUSIC_END_FADE_SECONDS = 1.2
+# Music that outlasts the ad is silent for this long before the video ends, so it never sounds
+# cut off on the last frame.
+MUSIC_SILENT_END_SECONDS = 0.4
 MUSIC_PLAYBACK_RATE = 48000
 
 # How many words a caption shows at once, at most: few enough to read at a glance.
@@ -1130,8 +1135,9 @@ def music_filters(
     card_start: float,
 ) -> str:
     """How the music is fitted under the ad: turned down under the voice and up where no one
-    talks. A longer track plays straight through and fades over the end card
-    (at least MUSIC_END_FADE_SECONDS), while a track that runs out fades over its own end."""
+    talks. A longer track plays straight through, then falls evenly to the ear from
+    the end card's start (at least MUSIC_END_FADE_SECONDS before the ad's end) and is silent for
+    the last MUSIC_SILENT_END_SECONDS. A track that runs out fades over its own end."""
     # The level is worked out for each 256 samples, a few milliseconds, so it changes
     # smoothly rather than in steps as long as ffmpeg's usual blocks of sound.
     fitted = ["asetnsamples=n=256", f"volume='{music_level(speech, mix)}':eval=frame"]
@@ -1139,7 +1145,9 @@ def music_filters(
         card_seconds = round(ad_seconds - card_start, 3)
         fade = min(ad_seconds, max(MUSIC_END_FADE_SECONDS, card_seconds))
         fade_from = round(ad_seconds - fade, 3)
-        fitted.append(f"afade=t=out:st={fade_from}:d={fade}")
+        # On an ad too short for the usual silence, the fade keeps most of the time there is.
+        falling = round(fade - min(MUSIC_SILENT_END_SECONDS, fade / 3), 3)
+        fitted.append(f"afade=t=out:st={fade_from}:d={falling}:curve=qua")
     elif music_seconds < ad_seconds:
         fade_from = round(max(0.0, music_seconds - MUSIC_FADE_SECONDS), 3)
         fitted.append(f"afade=t=out:st={fade_from}:d={MUSIC_FADE_SECONDS}")
