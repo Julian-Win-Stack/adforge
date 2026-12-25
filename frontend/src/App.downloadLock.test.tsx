@@ -49,7 +49,6 @@ async function openChat({
   isStaff = false,
 } = {}) {
   const seen: Record<string, unknown>[] = [];
-  const fetched: string[] = [];
   let now = limit;
   const messages = [clip, ad("/media/ad-1.mp4"), ad("/media/ad-2.mp4")].map((file, index) => ({
     seq: index + 1,
@@ -64,7 +63,6 @@ async function openChat({
   }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const { pathname, searchParams } = new URL(url, "http://test");
-    fetched.push(pathname);
     if (pathname === "/api/auth/me/") {
       return Response.json({
         email: "owner@shop.test",
@@ -102,7 +100,7 @@ async function openChat({
   render(<App />);
   await screen.findByRole("region", { name: "Your ads" });
   await act(async () => {});
-  return { seen, fetched };
+  return { seen };
 }
 
 function panel() {

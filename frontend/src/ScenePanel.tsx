@@ -436,7 +436,7 @@ function checkSaid(version: CardVersion) {
 
 /** One clip in a card's strip: its first frame, its number, and a badge for what the check
  * said. The one in the ad is outlined; a changed voice or presenter needs refilming. */
-function VersionThumb({
+export function VersionThumb({
   version,
   current,
   previewing,
