@@ -131,6 +131,70 @@ test("the question shows when the video ends, and Watch again plays it from the 
   expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
 });
 
+/** What the page moved into view, and how. */
+let moves: { to: Element; how: unknown }[] = [];
+beforeEach(() => {
+  moves = [];
+  Element.prototype.scrollIntoView = function (how) {
+    moves.push({ to: this, how });
+  };
+});
+afterEach(() => {
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+});
+const ownWordsRow = () => screen.getByLabelText("Or tell me in your own words");
+
+test("each time it asks, the page makes room and moves to the whole question", async () => {
+  const page = await open(UNANSWERED);
+  const asking = () => screen.getByRole("main").getAttribute("data-asking");
+  page.play();
+  page.wait(1000);
+  expect(asking()).toBeNull();
+
+  page.end();
+  expect(asking()).toBe("true");
+  page.wait();
+  expect(moves).toHaveLength(1);
+  expect(moves[0].to.contains(ownWordsRow())).toBe(true);
+  // Only as far as it takes: nothing moves where all of it already shows.
+  expect(moves[0].how).toMatchObject({ block: "nearest" });
+
+  page.play();
+  page.wait(1000);
+  expect(asking()).toBeNull();
+  expect(moves).toHaveLength(1);
+  page.end();
+  page.wait();
+  expect(moves).toHaveLength(2);
+});
+
+test("the page waits for the video to step back, and stays when it plays on before that", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  page.pause();
+  page.wait(400);
+  expect(heading()).toBe(ASKED);
+  page.wait(260);
+  expect(moves).toEqual([]);
+  page.play();
+  page.wait(1000);
+  expect(moves).toEqual([]);
+});
+
+test("asked on opening, the page moves again once the video has its size, but not under a writer", async () => {
+  const page = await open({ ...UNANSWERED, seen_before: true });
+  page.wait();
+  expect(moves).toHaveLength(1);
+  page.fire("loadedmetadata");
+  page.wait();
+  expect(moves).toHaveLength(2);
+
+  act(() => ownWordsRow().focus());
+  page.fire("loadedmetadata");
+  page.wait();
+  expect(moves).toHaveLength(2);
+});
+
 test.each([
   ["an iPhone's own full screen closes at the end, so the question is there", UNANSWERED, 1, false],
   ["it stays open on a link with no question", undefined, 0, false],

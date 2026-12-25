@@ -7093,6 +7093,15 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   gap: 16px;
 }
 
+/* The video, and Download under it. */
+.watch-main {
+  display: grid;
+  gap: 16px;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
 .watch-video {
   display: block;
   max-width: min(100%, 960px);
@@ -7126,7 +7135,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   cursor: default;
 }
 
-/* While the question shows, the video steps back so both fit on a phone (ticket #2015). */
+/* While the question shows under it, the video shrinks so both fit (ticket #2015): 522px is the
+   rest of the page. On a screen too short for that, the page moves up to the question. */
 .watch-player .watch-video {
   transition:
     max-height 260ms ease,
@@ -7135,7 +7145,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .watch-player[data-resting="true"] .watch-video {
-  max-height: max(250px, calc(100dvh - 444px));
+  max-height: max(250px, calc(100dvh - 522px));
   cursor: pointer;
 }
 
@@ -7168,7 +7178,39 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .watch-question-place:not([hidden]) {
   width: min(420px, 100%);
+  scroll-margin: 12px;
   animation: rise 260ms ease-out both;
+}
+
+/* On a wide screen the video moves aside, smaller only if it is too wide for that, and the
+   question shows beside it: a laptop's screen is too short for both, one under the other. */
+@media (min-width: 860px) {
+  .watch-page {
+    grid-template-columns: minmax(0, auto) 0;
+    column-gap: 0;
+    justify-content: center;
+    transition:
+      grid-template-columns 260ms ease,
+      column-gap 260ms ease;
+  }
+
+  .watch-main {
+    width: auto;
+    max-width: 100%;
+  }
+
+  .watch-page[data-asking="true"] {
+    grid-template-columns: minmax(0, auto) 420px;
+    column-gap: 40px;
+  }
+
+  .watch-player[data-resting="true"] .watch-video {
+    max-height: calc(100dvh - 140px);
+  }
+
+  .watch-question-place:not([hidden]) {
+    width: 420px;
+  }
 }
 
 .watch-question {
@@ -7319,6 +7361,7 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .watch-page,
   .watch-player .watch-video {
     transition: none;
   }

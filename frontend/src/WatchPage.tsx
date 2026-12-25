@@ -32,10 +32,14 @@ export function watchCode(): string | null {
  * for an instant as it plays on. */
 const SHOWN_MS = 300;
 
+/** By then the video is done stepping back (260 ms in styles.css), so the question has its place. */
+const STEPPED_BACK_MS = 300;
+
 /** The page a shared link opens (spec #1330), for anyone holding it: no account, no
  * sign-in, nothing else of the app. The video plays from the exact file the app keeps, and
  * Download saves that file. On a link staff made for a shop, the video steps back when it is
- * paused late or ends, and one question shows under it (ticket #2015). */
+ * paused late or ends, and one question shows beside it, or under it on a narrow screen
+ * (ticket #2015). */
 export function WatchPage({ code }: { code: string }) {
   // undefined while asking, null when the link no longer works.
   const [link, setLink] = useState<OpenedLink | null | undefined>(undefined);
@@ -55,6 +59,21 @@ export function WatchPage({ code }: { code: string }) {
   const [covered, setCovered] = useState(false);
   const place = useRef<HTMLDivElement>(null);
   useHalfOnScreen(place, question?.answer === null && resting && !covered, questionSeen);
+
+  // Where the screen is too short for both, the page moves up until the whole question shows, its
+  // last row included. A viewer asked on opening is asked before the video has its size, which
+  // then pushes the question down: the page moves again. It never moves under someone writing an
+  // answer.
+  const [sized, setSized] = useState(0);
+  useEffect(() => {
+    if (!resting) return;
+    const settled = setTimeout(() => {
+      const asked = place.current;
+      if (!asked || asked.contains(document.activeElement)) return;
+      asked.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }, STEPPED_BACK_MS);
+    return () => clearTimeout(settled);
+  }, [resting, sized]);
 
   // Plays and downloads of a shared link are recorded for the link's owner (spec #1766), with
   // this browser's viewer id (spec #1971).
@@ -81,7 +100,11 @@ export function WatchPage({ code }: { code: string }) {
     answerSharedVideo(code, viewerId(), answer, text).then(setQuestion);
 
   return (
-    <main className="gate watch-page" data-area="Shared video page">
+    <main
+      className="gate watch-page"
+      data-area="Shared video page"
+      data-asking={resting ? "true" : undefined}
+    >
       {failed ? (
         <p className="watch-said" role="alert">
           Couldn't open the video. Reload the page to try again.
@@ -96,20 +119,23 @@ export function WatchPage({ code }: { code: string }) {
         </p>
       ) : (
         <>
-          <SharedVideo
-            url={link.video}
-            asks={question !== null}
-            atOnce={link.question?.seen_before ?? false}
-            onResting={setResting}
-            onCovered={setCovered}
-          />
-          <DownloadVideo
-            className="watch-download"
-            url={link.video}
-            fileName="video.mp4"
-            early
-            onDownloaded={() => sharedVideoTaken(link.video)}
-          />
+          <div className="watch-main">
+            <SharedVideo
+              url={link.video}
+              asks={question !== null}
+              atOnce={link.question?.seen_before ?? false}
+              onResting={setResting}
+              onSized={() => setSized((times) => times + 1)}
+              onCovered={setCovered}
+            />
+            <DownloadVideo
+              className="watch-download"
+              url={link.video}
+              fileName="video.mp4"
+              early
+              onDownloaded={() => sharedVideoTaken(link.video)}
+            />
+          </div>
           {question && (
             // Kept while the video plays again, so words not sent yet stay.
             <div ref={place} className="watch-question-place" hidden={!resting}>
@@ -147,7 +173,7 @@ type PhoneVideo = HTMLVideoElement & {
 };
 
 /** The shared video: its first picture shows at once while it loads, and once pressed it plays
- * only when it can play through without stopping (spec #1413). On a page that asks, it shrinks
+ * only when it can play through without stopping (spec #1413). On a page that asks, it steps back
  * on a pause late in it, with Keep watching on it, which a press on the picture does too, and
  * once over, with Watch again. */
 function SharedVideo({
@@ -155,6 +181,7 @@ function SharedVideo({
   asks,
   atOnce,
   onResting,
+  onSized,
   onCovered,
 }: {
   url: string;
@@ -162,6 +189,8 @@ function SharedVideo({
   /** Asked already before the first play: the viewer watched on an earlier visit. */
   atOnce: boolean;
   onResting: (resting: boolean) => void;
+  /** The video's own size came, so it takes its place on the page. */
+  onSized: () => void;
   /** Whether the iPhone's own full-screen player is open. */
   onCovered: (covered: boolean) => void;
 }) {
@@ -237,6 +266,7 @@ function SharedVideo({
         tabIndex={watched ? 0 : undefined}
         onKeyDown={onKey}
         onPointerMove={() => (keyed.current = false)}
+        onLoadedMetadata={onSized}
         onPlay={() => setEnded(false)}
         onPause={(event) => setPausedLate(isLate(event.currentTarget))}
         onSeeked={({ currentTarget: video }) => {
