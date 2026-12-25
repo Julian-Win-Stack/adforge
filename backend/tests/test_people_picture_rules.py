@@ -28,7 +28,15 @@ def people_scenes_in(answer: str) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    "closing", picture_rules.FILM_CLOSINGS, ids=["product", "product-and-people", "people"]
+    "closing",
+    [
+        picture_rules.BEFORE_FILM_FACT,
+        picture_rules.PEOPLE_FILM_FACT,
+        picture_rules.PEOPLE_BEFORE_FILM,
+        picture_rules.DEC24_PEOPLE_FILM_FACT,
+        picture_rules.DEC24_PEOPLE_BEFORE_FILM,
+    ],
+    ids=["product", "product-and-people", "people", "saved-product-and-people", "saved-people"],
 )
 def test_the_film_guidance_is_split_from_the_answer_and_removed_for_a_reread(closing: str) -> None:
     answer = f"Picture ready.\n\n{closing}"
@@ -37,13 +45,16 @@ def test_the_film_guidance_is_split_from_the_answer_and_removed_for_a_reread(clo
     assert picture_rules.without_film_closing(answer) == "Picture ready."
 
 
+@pytest.mark.parametrize(
+    "people",
+    [picture_rules.PEOPLE_BEFORE_PICTURES, picture_rules.DEC24_PEOPLE_BEFORE_PICTURES],
+    ids=["new", "saved"],
+)
 @pytest.mark.parametrize("scenes", ["Scene 2 shows a person.", "Scenes 2, 3, 5 show a person."])
 def test_the_plan_guidance_with_scene_numbers_is_a_closing_that_stays_on_a_reread(
-    scenes: str,
+    scenes: str, people: str
 ) -> None:
-    closing = (
-        f"{picture_rules.BEFORE_PICTURES_PREFIX}{scenes} {picture_rules.PEOPLE_BEFORE_PICTURES}"
-    )
+    closing = f"{picture_rules.BEFORE_PICTURES_PREFIX}{scenes} {people}"
     answer = f"Plan saved.\n\n{closing}"
 
     assert picture_rules.split_picture_answer(answer) == ("Plan saved.", closing)

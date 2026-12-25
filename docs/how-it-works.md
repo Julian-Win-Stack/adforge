@@ -635,7 +635,7 @@ picture's answer. For a product scene, the video model knows the product from th
 the end picture if one is made. If an action needs a part or state they do not show, the Producer
 can first make a starting picture from a photo that shows it (`jobs/picture_rules.py:BEFORE_FILM_FACT`).
 For each people shot, even without the product, the Producer also gets guidance on continuing
-the pictured action with small movements and giving the eyes a target
+the pictured action with small movements, the eyes resting on what the hands do
 (`PEOPLE_BEFORE_FILM`, combined with the product fact as `PEOPLE_FILM_FACT` when both apply).
 Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
 ends its answer by naming those scenes and explaining how to draw people caught mid-action
