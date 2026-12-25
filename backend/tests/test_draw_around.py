@@ -76,6 +76,7 @@ def test_producer_can_widen_a_whole_shop_photo(
     assert "focus_x" in immediate
     assert "real_product_in_scene" in immediate
     assert "stayed in place" in answer
+    assert "New picture drawn above the laid photo: " in answer
     assert frame_words.WORDS_IN_PICTURE.format(number=2, where="middle") in answer
     picture = starting_picture()
     assert picture.sent is not None
@@ -159,15 +160,22 @@ def test_draw_around_redraws_a_small_copy_before_the_check(
     fake_model.draws(zoom_after_draw.ZOOM_PURPOSE, redraw_piece)
     fake_model.draws(zoom_after_draw.PUT_BACK_PURPOSE, put_back)
     with charged_to(call):
-        saved = PhotoFit(method="draw_around", around="a wider view").fit_photo(
-            call, window, original, step=step
-        )
+        saved = PhotoFit(
+            method="draw_around", around="a wider view", photo_against="top", photo_middle=90
+        ).fit_photo(call, window, original, step=step)
 
     assert saved.sent is not None
     record = saved.sent["form"]["small_zoom"]
     assert record["reason"] == reason
     assert record["kept"] is (not reason)
-    assert saved.sent["code_changes"] == [draw_around.place_fact(placement, original.number)]
+    placed = saved.sent["form"]["placed"]
+    assert placed[1] == 0
+    assert saved.sent["code_changes"] == [
+        draw_around.place_fact(placement, original.number),
+        draw_around.new_picture_fact(placed),
+    ]
+    (drawing,) = handoffs(PURPOSE)
+    assert draw_around.AGAINST_EDGE["top"] in drawing["prompt"]
     assert len(handoffs("find_drawn_product")) == len(boxes)
     assert recorded(api, producer.session_id, kind="draw_around_not_in_place")
     if reason in {"size", "size_unmeasured", "failed"}:

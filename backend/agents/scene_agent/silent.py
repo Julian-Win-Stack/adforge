@@ -104,7 +104,9 @@ class PhotoFit(BaseModel):
         default=50, description="Crop centre as a percent (0-100) of the height from the top."
     )
     continues_above: str | None = Field(
-        default=None, description="For extend, one short line on what continues above the photo."
+        default=None,
+        description="For extend, one short line on what continues above the photo. "
+        f"{draw_around.NECK_FACT} For such a photo use draw_around with photo_against 'top'.",
     )
     continues_below: str | None = Field(
         default=None, description="For extend, one short line on what continues below the photo."
@@ -150,6 +152,9 @@ class PhotoFit(BaseModel):
         description="For a plain photo or real_product_in_scene: where the photo's middle "
         "sits, in percent of the frame's height from the top (default 50). For draw_around, "
         "this box places the middle of the whole photo the same way.",
+    )
+    photo_against: draw_around.FrameEdge | None = Field(
+        default=None, description=draw_around.AGAINST_FACT
     )
 
     def focus(self) -> tuple[int, int]:
@@ -625,6 +630,7 @@ class PhotoFit(BaseModel):
                 product_reference=customer_face.faceless_reference(job, original, colour)
                 if hidden_photo
                 else None,
+                against=self.photo_against,
             )
             details = {
                 "colour_changed_to": change.new if change else None,
@@ -640,7 +646,7 @@ class PhotoFit(BaseModel):
             ).size
         except draw_around.PictureUnavailable as error:
             raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
-        box = draw_around.laid_box(size, width, self.photo_middle)
+        box = draw_around.laid_box(size, width, self.photo_middle, self.photo_against)
         with step_lines.showing(
             job, step_lines.MAKING_STARTING_PICTURE, scene_step=step, detail=call.why
         ):
@@ -667,7 +673,7 @@ class PhotoFit(BaseModel):
             except draw_around.PictureUnavailable as error:
                 raise PhotoFitRefused(scene, f"Library item {number}: {error}.") from error
         fact = draw_around.place_fact(placement, number)
-        changes = [fact]
+        changes = [fact, draw_around.new_picture_fact(box)]
         if face_note := details.get("customer_face_note"):
             changes.insert(0, face_note)
         if caption_photo != original.file:

@@ -9,7 +9,7 @@ from agents.one_agent_pictures import UseShopPhoto
 from gateway.fake import FakeModel
 from gateway.types import ModelRequestFailed
 from jobs import colour_look, draw_around, library, notices
-from jobs.assembly import FRAME_WIDTH
+from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, Product, Scene
 
 from .conftest import MUG_FRONT
@@ -27,6 +27,45 @@ def test_whole_photo_is_centred_at_the_clamped_width(requested: int | None, widt
     assert bottom - top == pytest.approx((right - left) / 2, abs=1)
     assert abs(left - (FRAME_WIDTH - right)) <= 1
     assert (top + bottom) / 2 == pytest.approx(960, abs=1)
+
+
+@pytest.mark.parametrize("middle", [None, 0, 34, 100])
+@pytest.mark.parametrize(
+    ("against", "gaps", "above", "below"),
+    [("top", (0, 1337), 0, 70), ("bottom", (1337, 0), 70, 0)],
+)
+def test_a_photo_laid_against_an_edge_leaves_no_new_picture_past_it(
+    against: draw_around.FrameEdge,
+    gaps: tuple[int, int],
+    above: int,
+    below: int,
+    middle: int | None,
+) -> None:
+    box = draw_around.laid_box((1000, 1000), 54, middle, against)
+
+    assert (box[1], FRAME_HEIGHT - box[3]) == gaps
+    assert draw_around.new_picture_fact(box) == (
+        f"New picture drawn above the laid photo: {above} percent of the frame's height; "
+        f"below it: {below} percent."
+    )
+
+
+def test_a_photo_with_no_edge_sits_where_photo_middle_says() -> None:
+    box = draw_around.laid_box((1000, 1000), 54, 34)
+
+    assert (box[1], FRAME_HEIGHT - box[3]) == (362, 975)
+    assert draw_around.new_picture_fact(box) == (
+        "New picture drawn above the laid photo: 19 percent of the frame's height; "
+        "below it: 51 percent."
+    )
+
+
+@pytest.mark.parametrize("against", [None, "top", "bottom"])
+def test_the_request_says_where_the_real_photo_sits(against: draw_around.FrameEdge | None) -> None:
+    prompt, _ = draw_around.request("A necklace", "her jumper", against=against)
+
+    where = draw_around.AGAINST_EDGE[against] if against else draw_around.IN_THE_MIDDLE
+    assert where in prompt
 
 
 @pytest.mark.parametrize(
