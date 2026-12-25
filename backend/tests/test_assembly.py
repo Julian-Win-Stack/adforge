@@ -343,18 +343,19 @@ def test_a_long_music_track_fades_to_silence_before_the_ad_ends(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
-    ("song", "card", "fade"),
+    ("song", "ad", "card", "fade"),
     [
-        (120, 10.0, "afade=t=out:st=10.0:d=2.1:curve=qua"),
-        (120, 12.5, "afade=t=out:st=11.3:d=0.8:curve=qua"),
-        (120, 12.0, "afade=t=out:st=11.3:d=0.8:curve=qua"),
-        (8, 10.0, "afade=t=out:st=6:d=2"),
+        (120, 12.5, 10.0, "afade=t=out:st=10.0:d=2.1:curve=qua"),
+        (120, 12.5, 12.5, "afade=t=out:st=11.3:d=0.8:curve=qua"),
+        (120, 12.5, 12.0, "afade=t=out:st=11.3:d=0.8:curve=qua"),
+        (120, 0.6, 0.6, "afade=t=out:st=0.0:d=0.4:curve=qua"),
+        (8, 12.5, 10.0, "afade=t=out:st=6:d=2"),
     ],
 )
 def test_music_fades_over_the_end_card_or_its_own_ending(
-    song: float, card: float, fade: str
+    song: float, ad: float, card: float, fade: str
 ) -> None:
-    filters = assembly.music_filters(song, 12.5, [], card_start=card)
+    filters = assembly.music_filters(song, ad, [], card_start=card)
     assert filters.split(",")[-1] == fade
 
 
