@@ -195,8 +195,8 @@ BEFORE_LINES = "\n".join(
         "First {spots} shops:",
         "{ads} free video ads now | Free until the day we launch, in a few weeks. Need more"
         " before then? Ask us and we add more, free.",
-        "Then {price}, one time | You pay {price} once, on the day we launch, and get {ads} more"
-        " ads. No subscription. We never charge you again unless you say OK.",
+        "{price} once. No renewal. | We charge your card {price} once, on the day we launch, for"
+        " one month of unlimited videos. You pay again only if you buy another month in the app.",
         _FIXES_ROW,
         "Money back for 14 days | We email you on the day we launch and charge your card. Not"
         " happy? Email us within 14 days and you get your {price} back.",
@@ -205,8 +205,8 @@ BEFORE_LINES = "\n".join(
 AFTER_LINES = "\n".join(
     [
         "First {spots} shops:",
-        "{price}, one time | You pay {price} once today and get {ads} video ads. No"
-        " subscription. We never charge you again unless you say OK.",
+        "{price} once. No renewal. | You pay {price} once today for one month of unlimited"
+        " videos. You pay again only if you buy another month in the app.",
         _FIXES_ROW,
         "Money back for 14 days | Not happy? Email us within 14 days and you get your {price}"
         " back.",
@@ -218,16 +218,18 @@ WHY_SO_CHEAP = (
     " $7 to $10 in AI to make. That is why only {spots} shops get this."
 )
 BEFORE_SMALL_PRINT = (
-    "Your card is charged {price} once, on the day AdForge launches, and never again without"
-    " your OK. By adding your card you agree to the {terms}."
+    "Your card is charged {price} once, on the day AdForge launches, and never again unless"
+    " you buy another month. By adding your card you agree to the {terms}."
+)
+AFTER_SMALL_PRINT = (
+    "This is one payment of {price}. It does not renew. By paying you agree to the {terms}."
 )
 RECEIPT_BODY = (
-    "We charged your card {price} today for your first month of AdForge: {ads} video ads,"
-    " until {month_end}. This is a one-time payment and does not renew. Questions? Email"
-    " hello@adforge.media."
+    "We charged your card {price} today for one month of AdForge, until {month_end}. This is a"
+    " one-time payment and does not renew. Questions? Email hello@adforge.media."
 )
 FAILED_BODY = (
-    "We tried to charge your card {price} for your first month of AdForge and it didn't go"
+    "We tried to charge your card {price} for one month of AdForge and it didn't go"
     " through. You can pay here: {link}"
 )
 
@@ -248,7 +250,9 @@ class OfferSettings(models.Model):
     )
     before_button = models.CharField(max_length=200, default="Add your card")
     before_button_note = models.CharField(
-        max_length=200, blank=True, default="You are not charged today."
+        max_length=200,
+        blank=True,
+        default="$0 today. {price} once on launch day. No renewal.",
     )
     before_small_print = models.CharField(max_length=500, default=BEFORE_SMALL_PRINT)
     after_lines = models.TextField(
@@ -258,17 +262,17 @@ class OfferSettings(models.Model):
         max_length=500, blank=True, default=WHY_SO_CHEAP, help_text="Quiet line under the rows."
     )
     after_button = models.CharField(max_length=200, default="Pay {price}")
-    after_button_note = models.CharField(max_length=200, blank=True, default="")
-    after_small_print = models.CharField(
-        max_length=500, default="By paying you agree to the {terms}."
+    after_button_note = models.CharField(
+        max_length=200, blank=True, default="One payment. No renewal."
     )
+    after_small_print = models.CharField(max_length=500, default=AFTER_SMALL_PRINT)
     saved_line = models.CharField(
         max_length=500,
         default="Your card is saved. You have {ads} ads a month, free until launch day.",
     )
     failed_line = models.CharField(
         max_length=500,
-        default="We couldn't charge your card. Pay {price} to keep your {ads} ads a month.",
+        default="We couldn't charge your card. Pay {price} for one month of AdForge.",
     )
     failed_button = models.CharField(max_length=200, default="Pay {price}")
     receipt_subject = models.CharField(max_length=200, default="Your AdForge receipt")

@@ -1271,11 +1271,52 @@ def test_empty_boxes_get_the_starting_words_and_saved_ones_stay() -> None:
     WritingRules.objects.filter(kind="unclear_reply").update(text="My rules")
     migration.fill(apps, None)
     importlib.import_module("outreach.migrations.0016_first_ad_for_free").reword(apps, None)
+    importlib.import_module("outreach.migrations.0017_charged_once").reword(apps, None)
     link.refresh_from_db()
     assert link.sent_at == link.made_at  # Activity shows when an old link really went.
     texts = dict(WritingRules.objects.values_list("kind", "text"))
     assert texts["video_ready"] == boxes[WritingRules.Kind.VIDEO_READY].text == writing.VIDEO_READY
     assert (texts["unclear_reply"], texts["follow_up"]) == ("My rules", "")
+
+
+def test_saved_boxes_say_the_offer_is_charged_once() -> None:
+    """The migration changes the price sentence in Julian's own box, and nothing around it."""
+    then = NOW - timedelta(days=9)
+    WritingRules.objects.update(changed_at=then)
+    WritingRules.objects.filter(kind="unclear_reply").update(
+        text="Mine\n- If they ask the price: you can make your first ad for free, then $20 a month"
+        " for unlimited use.\nBye"
+    )
+    WritingRules.objects.filter(kind="asked_for").update(text="If they ask the price: ask me.")
+    [answer] = [line for line in writing.FOLLOW_UP.split("\n") if line.startswith("D:")]
+    WritingRules.objects.update_or_create(
+        kind="follow_up",
+        defaults={
+            "text": f"Mine\n{answer.replace('$20 for one month of', '$20 a month for')}\nBye"
+        },
+    )
+    drafts: list[dict[str, Any]] = [{}, {"edited_at": then}, {"send_began_at": then}]
+    waiting, *_ = [
+        Draft.objects.create(
+            thread=a_thread(f"{n}@s.test"), kind="unclear_reply", text="Hi", **more
+        )
+        for n, more in enumerate(drafts)
+    ]
+    migration = importlib.import_module("outreach.migrations.0017_charged_once")
+    migration.reword(apps, None)
+    box = WritingRules.objects.get(kind="unclear_reply")
+    [price, downloading] = writing.ASKED_FOR.split("\n")[2:4]
+    assert box.text == f"Mine\n{price}\n{downloading}\nBye"
+    assert box.changed_at > then
+    asked = WritingRules.objects.get(kind="follow_up")
+    assert asked.text == f"Mine\n{answer}\nBye"
+    assert WritingRules.objects.get(kind="video_ready").changed_at == then
+    reworded = WritingRules.objects.get(kind="asked_for")
+    assert (reworded.text, reworded.changed_at) == ("If they ask the price: ask me.", then)
+    assert Draft.objects.exclude(write_due_since=None).get() == waiting
+    texts = list(WritingRules.objects.order_by("kind").values())
+    migration.reword(apps, None)
+    assert list(WritingRules.objects.order_by("kind").values()) == texts
 
 
 def test_saved_boxes_say_you_can_make_your_first_ad_for_free() -> None:

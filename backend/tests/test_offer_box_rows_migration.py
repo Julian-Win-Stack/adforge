@@ -79,9 +79,9 @@ def test_the_live_box_moves_to_the_new_words_and_keeps_its_other_settings() -> N
     assert offer.before_small_print == models.BEFORE_SMALL_PRINT
     assert (offer.before_note, offer.after_note) == (models.WHY_SO_CHEAP, models.WHY_SO_CHEAP)
     assert (offer.before_button_note, offer.after_button_note) == (
-        "You are not charged today.",
-        "",
+        "$0 today. {price} once on launch day. No renewal.",
+        "One payment. No renewal.",
     )
     assert offer.spots == 5
-    assert offer.after_small_print == "By paying you agree to the {terms}."
+    assert offer.after_small_print == models.AFTER_SMALL_PRINT
     assert offer.saved_line == "Your card is saved. You have {ads} ads, free until launch day."

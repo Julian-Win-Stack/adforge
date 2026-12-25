@@ -33,8 +33,8 @@ LINES = [
     "First 20 shops:",
     "30 free video ads now | Free until the day we launch, in a few weeks. Need more before"
     " then? Ask us and we add more, free.",
-    "Then $20, one time | You pay $20 once, on the day we launch, and get 30 more ads. No"
-    " subscription. We never charge you again unless you say OK.",
+    "$20 once. No renewal. | We charge your card $20 once, on the day we launch, for one month of"
+    " unlimited videos. You pay again only if you buy another month in the app.",
     "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
     " and the fixes don't use up your limit.",
     "Money back for 14 days | We email you on the day we launch and charge your card. Not"
@@ -49,9 +49,9 @@ CARD_OFFER = {
     "lines": LINES,
     "note": WHY_SO_CHEAP,
     "button": "Add your card",
-    "button_note": "You are not charged today.",
+    "button_note": "$0 today. $20 once on launch day. No renewal.",
     "small_print": "Your card is charged $20 once, on the day AdForge launches, and never again"
-    " without your OK. By adding your card you agree to the {terms}.",
+    " unless you buy another month. By adding your card you agree to the {terms}.",
     "terms_url": "/terms",
 }
 MONTH = timedelta(days=30)
@@ -471,16 +471,18 @@ def test_after_launch_the_box_asks_to_pay_and_a_failed_charge_asks_to_retry() ->
 
     assert offer["kind"] == "pay"
     assert offer["button"] == "Pay $20"
-    assert offer["small_print"] == "By paying you agree to the {terms}."
+    assert offer["small_print"] == (
+        "This is one payment of $20. It does not renew. By paying you agree to the {terms}."
+    )
     assert offer["lines"][1] == (
-        "$20, one time | You pay $20 once today and get 30 video ads. No subscription. We never"
-        " charge you again unless you say OK."
+        "$20 once. No renewal. | You pay $20 once today for one month of unlimited videos. You pay"
+        " again only if you buy another month in the app."
     )
     assert offer["lines"][-1] == (
         "Need more than 30? | Email us and we add more for a small extra price."
     )
     assert offer["note"] == WHY_SO_CHEAP
-    assert offer["button_note"] == ""
+    assert offer["button_note"] == "One payment. No renewal."
     _card_on_file(shop_owner(), failed_at=timezone.now(), failed_reason="Card declined")
 
     failed = _limit(api, chat)
@@ -488,7 +490,7 @@ def test_after_launch_the_box_asks_to_pay_and_a_failed_charge_asks_to_retry() ->
     assert failed["month"] is None
     assert failed["offer"]["kind"] == "retry"
     assert failed["offer"]["lines"] == [
-        "We couldn't charge your card. Pay $20 to keep your 30 ads a month."
+        "We couldn't charge your card. Pay $20 for one month of AdForge."
     ]
     assert failed["offer"]["button"] == "Pay $20"
     assert (failed["offer"]["note"], failed["offer"]["button_note"]) == ("", "")
@@ -604,7 +606,7 @@ def test_paying_starts_a_30_day_month_and_sends_one_receipt(stripe: FakeStripe) 
     receipt = mail.outbox[0]
     assert receipt.to == ["owner@shop.test"]
     assert receipt.subject == "Your AdForge receipt"
-    assert receipt.body.startswith("We charged your card $20 today for your first month")
+    assert receipt.body.startswith("We charged your card $20 today for one month")
     Card.objects.filter(pk=card.pk).update(paid_at=F("paid_at") - MONTH)
 
     after = _limit(api, chat)
