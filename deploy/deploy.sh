@@ -14,7 +14,12 @@
 # check again before they switch. The quiet path also waits until nobody has touched the app for
 # 5 minutes (backend/activity/touches.py), and so also checks that again after the save. Side by
 # side waits for no people.
-# On the quiet path a database change that fails starts the old containers again.
+# On the quiet path the backend is away only between two steps, and a request waits at the door
+# meanwhile (up to 90 s, deploy/Caddyfile):
+#   1. stop the worker, beat and mail, while the old backend still answers. Tasks it queues wait
+#   2. stop the backend, apply the database changes, start the new backend and let it answer
+#   3. publish the page and start the worker, beat and mail
+# A database change that fails starts the old containers again, the backend first.
 # Side by side:
 #   1. apply the database changes, while the old backend serves
 #   2. start the new backend. One that doesn't answer within 120 s is removed: the old one keeps
@@ -47,7 +52,9 @@ file=""  # this deploy's save of the database
 path=quiet
 current=""   # the backend container that serves now
 switching="" # how far a side-by-side switch is: backend, worker, door; empty once it is over
-stopped=""   # the old containers the quiet path stopped, while they can still be started again
+# The old containers the quiet path stopped, while they can still be started again.
+stopped_backend=""
+stopped_others=""
 new_backend_seconds=${NEW_BACKEND_SECONDS:-120}
 
 busy() {
@@ -397,31 +404,53 @@ switch_side_by_side() {
 
 # On the way out of a quiet switch that stopped before the new version was there.
 start_the_old_version_again() {
-  [[ -n "$stopped" ]] || return 0
-  # Stopped to the end first: a deploy cut off while they stop would start one still on its way
-  # out, which does nothing.
-  local id
-  for id in $stopped; do
-    { docker stop "$id" && docker start "$id"; } > /dev/null &
+  [[ -n "$stopped_backend$stopped_others" ]] || return 0
+  local ids id
+  # The backend first: the worker may still take minutes to stop.
+  for ids in "$stopped_backend" "$stopped_others"; do
+    for id in $ids; do
+      # Stopped to the end first: a deploy cut off while they stop would start one still on its
+      # way out, which does nothing.
+      { docker stop "$id" && docker start "$id"; } > /dev/null &
+    done
+    wait
   done
-  wait
   echo "The old version was started again." >&2
 }
 
 switch_quietly() {
+  local deadline
   # Not on a machine's first start (`up` does it), nor going back to a commit from before the
   # migrate service.
   if grep -qx db <<< "$running" && "${compose[@]}" config --services | grep -x migrate > /dev/null; then
-    stopped=$("${compose[@]}" ps -q backend worker beat mail)
+    echo "Stopping the worker, beat and mail"
+    stopped_others=$("${compose[@]}" ps -q worker beat mail)
     # Each gets its own time to stop, all at once.
     # shellcheck disable=SC2086 # container ids, no spaces
-    [[ -z "$stopped" ]] || docker stop $stopped > /dev/null
+    [[ -z "$stopped_others" ]] || docker stop $stopped_others > /dev/null
+    # After a side-by-side deploy the door asks for the old copy by its own name, which the new
+    # one need not get. A door that is off reads the name when `up` starts it.
+    point_the_door_at backend || true
+    echo "Stopping the backend; requests wait at the door from here"
+    stopped_backend=$("${compose[@]}" ps -q backend)
+    # shellcheck disable=SC2086 # container ids, no spaces
+    [[ -z "$stopped_backend" ]] || docker stop $stopped_backend > /dev/null
+    echo "Applying the database changes"
     apply_database_changes
-    stopped=""
+    stopped_backend="" stopped_others=""
     export MIGRATED=1
+    echo "Starting the new backend"
+    # By itself, because in the `up` below it waits for the page to be published. That `up` also
+    # tries again if this fails.
+    "${compose[@]}" up -d --no-deps backend || true
+    # The others load the same code, so started now they would slow it down. One that never
+    # answers doesn't keep them off.
+    deadline=$((SECONDS + new_backend_seconds))
+    until answers backend || ((SECONDS >= deadline)); do sleep 1; done
+    echo "Starting the rest"
   fi
-  # Publishes the page too, and applies the database changes if that isn't done yet. The door
-  # itself keeps running unless its own definition changed.
+  # Publishes the page and starts the rest, and applies the database changes if that isn't done
+  # yet. The door itself keeps running unless its own definition changed.
   "${compose[@]}" up -d --remove-orphans
   if [[ -n "${MIGRATED:-}" ]]; then make_sure_they_run backend worker beat mail; fi
 }

@@ -70,8 +70,13 @@ if [[ "$args" == *" ps --status running "* ]]; then
   fi
 elif [[ "$args" == *" config --services "* ]]; then
   printf 'backend\n%s\n' "${MIGRATE_SERVICE-migrate}"
-elif [[ "$args" == *" ps -q backend worker beat mail "* ]]; then
-  printf 'a\nb\n'
+elif [[ "$args" == *" ps -q backend "* ]]; then
+  echo "app-id"
+elif [[ "$args" == *" ps -q worker beat mail "* ]]; then
+  printf 'worker-id\nbeat-id\n'
+elif [[ "$args" == *" stop ${STOP_FAILS:-none} "* ]]; then
+  # Fails once, as when the deploy is cut off there.
+  (($(grep -c " stop $STOP_FAILS" "$CALLS") > 1)) || exit 1
 elif [[ "$args" == *" exec -T backend "* ]]; then
   [[ "${BROKEN:-0}" == 1 ]] && { echo "Error: service backend is not running" >&2; exit 1; }
   count=$(head -n 1 "$BUSY_COUNTS" 2>/dev/null)
@@ -184,6 +189,7 @@ def _step(call: str) -> str:
         (" exec -T backend ", "check"),
         (" exec -T db pg_dump ", "dump"),
         (" up -d --build", "up --build"),
+        (" up -d --no-deps backend", "backend up"),
         (" up -d", "up"),
     ]:
         if words in call:
@@ -207,6 +213,7 @@ def test_it_builds_then_waits_for_running_ads_then_saves_the_database_then_resta
         "check",
         "dump",
         "check",
+        "backend up",
         "up",
         "drop old app copies",
         "cap build files",
@@ -238,6 +245,7 @@ def test_someone_back_while_the_database_is_saved_makes_it_wait_again(tmp_path: 
         "check",
         "dump",
         "check",
+        "backend up",
         "up",
     ]
     # The second save takes the place of the first, so older deploys' saves are kept.
@@ -275,6 +283,7 @@ def test_force_skips_the_wait_but_still_saves_the_database(tmp_path: Path) -> No
         "build",
         "migrations",
         "dump",
+        "backend up",
         "up",
         "drop old app copies",
         "cap build files",
@@ -533,8 +542,13 @@ def _switch(tmp_path: Path) -> list[str]:
         (" run --rm --no-deps -T page beside", "page"),
         (" /etc/caddy/backend _ adforge-backend-1", "door to the old backend"),
         (" kill --signal TERM before-id", "earlier backend told to stop again"),
-        (" stop a b", "old version stopped"),
-        (" start ", "an old container started"),
+        (" stop worker-id beat-id", "old worker, beat and mail stopped"),
+        (" stop app-id", "old backend stopped"),
+        (" start app-id", "old backend started"),
+        (" start worker-id", "old worker started"),
+        (" start beat-id", "old beat started"),
+        (" /etc/caddy/backend _ backend", "door to the only backend"),
+        (" up -d --no-deps backend", "new backend"),
         (" rm -f new-id", "new backend removed"),
         (" rm -f before-id", "earlier backend removed"),
         (" up -d --remove-orphans", "quiet switch"),
@@ -543,7 +557,16 @@ def _switch(tmp_path: Path) -> list[str]:
     return [name for call in calls for words, name in names if words in call]
 
 
-QUIET = ["old version stopped", "database changes", "quiet switch"]
+# The backend is away only between its stop and its start.
+QUIET = [
+    "old worker, beat and mail stopped",
+    "door to the only backend",
+    "old backend stopped",
+    "database changes",
+    "new backend",
+    "ask the new backend",
+    "quiet switch",
+]
 SIDE_BY_SIDE = [
     "database changes",
     "door to the old backend",
@@ -711,13 +734,36 @@ def test_a_database_change_that_fails_on_the_quiet_path_starts_the_old_version_a
     result, _, _ = _deploy(tmp_path, busy=[0], setup=_side_by_side(""), BAD_CHANGE="1")
 
     assert result.returncode not in (0, 75, 76)
-    assert _switch(tmp_path) == [
-        "old version stopped",
-        "database changes",
-        "an old container started",
-        "an old container started",
-    ]
+    did = _switch(tmp_path)
+    assert did[:6] == [*QUIET[:4], "old backend stopped", "old backend started"]
+    assert {"old worker started", "old beat started"} <= set(did[6:])
     assert "The old version was started again" in result.stderr
+
+
+def test_a_new_backend_that_never_answers_on_the_quiet_path_keeps_nothing_off(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _deploy(
+        tmp_path,
+        busy=[0],
+        setup=_side_by_side(""),
+        NEW_IS_BROKEN="1",
+        NEW_BACKEND_SECONDS="0",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _switch(tmp_path) == QUIET
+
+
+def test_a_quiet_switch_cut_off_while_the_worker_stops_leaves_the_backend_alone(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _deploy(tmp_path, busy=[0], setup=_side_by_side(""), STOP_FAILS="worker-id")
+
+    assert result.returncode not in (0, 75, 76)
+    did = _switch(tmp_path)
+    assert {"old worker started", "old beat started"} <= set(did)
+    assert not {"old backend stopped", "old backend started", "new backend"} & set(did)
 
 
 def test_a_commit_from_before_the_migrate_service_applies_its_own_database_changes(

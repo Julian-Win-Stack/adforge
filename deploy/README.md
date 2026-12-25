@@ -200,12 +200,14 @@ Then it takes one of two paths and prints which and why.
 2. Save the database to `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept;
    a failed save stops the deploy). Check both again, and go back to waiting if someone or an ad
    started during the save.
-3. Restart on the built images: the old containers stop, the `migrate` service applies the
-   database changes, the page is published, the new containers start, and Caddy reloads its
-   rules. If a database change fails, the old containers are started again and the deploy fails;
-   the database may hold part of the changes, and the message names the save from step 2.
-   Caddy holds `/api`, `/shared` and the sign-in check in front of `/media` for up to 30 s until
-   the backend answers (about 13 s), instead of failing them with 502. An upload in progress is cut.
+3. Stop the worker, beat and mail while the old backend still answers (tasks it queues wait).
+4. Stop the backend, apply the database changes (the `migrate` service), start the new backend and
+   wait until it answers. This is the only time the app is away, about 15 to 25 s: Caddy holds `/api`,
+   `/shared` and the sign-in check in front of `/media` for up to 90 s meanwhile, instead of
+   failing them with 502. An upload in progress is cut. If a database change fails, the old
+   containers are started again, the backend first, and the deploy fails; the database may hold
+   part of the changes, and the message names the save from step 2.
+5. Publish the page, start the new worker, beat and mail, and have Caddy reload its rules.
 
 **Side by side** (nobody on the app notices), on a machine whose `deploy/.env` says
 `DEPLOY_SIDE_BY_SIDE=app`:
