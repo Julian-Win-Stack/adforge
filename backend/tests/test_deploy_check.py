@@ -580,11 +580,45 @@ def test_a_chat_tab_that_reloads_itself_is_seen(
     tab = tabs("chat tab")
     tab.page.evaluate("location.reload()")
     tab.page.wait_for_timeout(300)
-    assert tab.reloaded
-    tab.open()
-    assert not tab.reloaded
     tab.close()
     assert [line["kind"] for line in kept.close()["lines"]].count("tab_reloaded") == 1
+
+
+ASKS_FOR_ITS_CHAT = 'fetch("/api/sessions/tab/messages/?after=0");'
+
+
+@pytest.mark.parametrize(
+    ("after_the_reload", "why"),
+    [(ASKS_FOR_ITS_CHAT, None), ("", "came back without the chat it had open")],
+)
+def test_a_chat_tab_that_comes_back_without_its_chat_is_a_failure(
+    kept: Any,
+    tabs: Any,
+    browsers: Any,
+    httpserver: HTTPServer,
+    monkeypatch: pytest.MonkeyPatch,
+    after_the_reload: str,
+    why: str | None,
+) -> None:
+    shows(
+        httpserver,
+        f"if (sessionStorage.back) {{ {after_the_reload} }} else {{ {ASKS_FOR_ITS_CHAT} }}",
+    )
+    httpserver.expect_request("/api/sessions/tab/messages/").respond_with_data("[]")
+    tab = tabs("chat tab")
+    # The first load is over, so the one seen below is the reload's.
+    tab.page.wait_for_load_state("load")
+    with tab.page.expect_event("load"):
+        tab.page.evaluate("sessionStorage.back = 1; location.reload()")
+    assert not tab.lost_its_chat()
+
+    # The robot stops: the tab still has its time to bring the chat back.
+    monkeypatch.setattr(browsers, "CHAT_BACK_SECONDS", 0.3)
+    tab.wait_for_its_chat(threading.Event())
+    assert not tab.lost_its_chat()
+    tab.close()
+
+    assert [line["why"] for line in kept.close()["failed"]] == ([why] if why else [])
 
 
 class FakeTab:
