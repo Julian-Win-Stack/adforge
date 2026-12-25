@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -65,6 +66,7 @@ from jobs import (
     listing_size,
     notices,
     on_screen_check,
+    preview_copy,
     product_card,
     product_cut_out,
     product_look,
@@ -676,6 +678,16 @@ def _ffmpeg_replayed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
         request.node.get_closest_marker(mark) is None for mark in ("real_ffmpeg", "real_words_page")
     ):
         monkeypatch.setattr(subprocess, "run", ffmpeg_replay.run)
+
+
+@pytest.fixture(autouse=True)
+def _preview_mark_not_drawn(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finished ad's preview copy is a plain copy of its file, not another encode of the
+    whole ad in every chat test that joins one, but in tests marked `real_preview_mark`."""
+    if request.node.get_closest_marker("real_preview_mark") is None:
+        monkeypatch.setattr(preview_copy, "_mark", shutil.copyfile)
 
 
 class StandInSharpening:
