@@ -12,6 +12,7 @@ import { RecordingPage, recordingInPath } from "./RecordingPage";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { NewVersionBar } from "./NewVersionBar";
+import { takeChatLeft, useOpenChat } from "./newVersion";
 import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { ActivityDialog, activityInPath, type ActivityLink } from "./Activity";
@@ -170,6 +171,18 @@ function AccountApp() {
     return chat !== null && spot !== null ? { chat, spot } : null;
   });
   const [error, setError] = useState<string | null>(null);
+  useOpenChat(openId, kept?.email);
+
+  // The chat open again after the app updated itself (issue #2077).
+  const [reopened, setReopened] = useState<string | null>(null);
+
+  function reopenChat(who: Account) {
+    const left = takeChatLeft(who.email);
+    if (left === null) return;
+    setReopened(left);
+    // A link to a chat still opens that chat.
+    setOpenId((current) => current ?? left);
+  }
 
   useEffect(() => {
     let stale = false;
@@ -183,7 +196,10 @@ function AccountApp() {
         setEmailed(code);
         setAccount((now) => (now === undefined ? found : now));
         setKept((now) => now ?? found);
-        if (found) void keepSavedVideosFor(found.email);
+        if (found) {
+          reopenChat(found);
+          void keepSavedVideosFor(found.email);
+        }
       })
       .catch(() => {
         if (stale) return;
@@ -232,6 +248,7 @@ function AccountApp() {
     if (window.location.pathname !== "/") window.history.replaceState(null, "", "/");
     // Someone else signing in gets a fresh app, not the last person's open chat.
     if (kept !== null && kept.email !== who.email) setOpenId(null);
+    reopenChat(who);
     // Nor the last person's watched videos (spec #1754).
     void keepSavedVideosFor(who.email);
     setKept(who);
@@ -295,6 +312,7 @@ function AccountApp() {
             account={workspace}
             openId={openId}
             setOpenId={setOpenId}
+            reopened={reopened}
             peopleLink={peopleLink}
             offerLink={offerLink}
             activityLink={activityLink}
@@ -320,6 +338,7 @@ function Workspace({
   account,
   openId,
   setOpenId,
+  reopened = null,
   peopleLink = false,
   offerLink = false,
   activityLink = null,
@@ -338,6 +357,8 @@ function Workspace({
   /** Kept above the app, so the chat open when the session ended opens again after sign-in. */
   openId: string | null;
   setOpenId: Dispatch<SetStateAction<string | null>>;
+  /** The chat opened again after an update, closed if it is no longer in the list. */
+  reopened?: string | null;
   /** The page was opened from a link to People: staff see it at once. */
   peopleLink?: boolean;
   /** The page was opened at `/offer`: staff see the Offer page at once. */
@@ -450,12 +471,17 @@ function Workspace({
 
   useEffect(() => {
     listSessions()
-      .then(setSessions)
+      .then((found) => {
+        setSessions(found);
+        // Gone, or no longer theirs, since the update: the app opens as usual.
+        if (!found.some((one) => one.id === reopened))
+          setOpenId((current) => (current === reopened ? null : current));
+      })
       .catch(() => setError("Couldn't load your chats."));
     listFolders()
       .then(setFolders)
       .catch(() => setError("Couldn't load your folders."));
-  }, []);
+  }, [reopened, setOpenId]);
 
   // Staff's statuses for the chips and the top bar's pill (#1749).
   const staff = account.is_staff;

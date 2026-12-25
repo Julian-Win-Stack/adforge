@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { apiFetch, type CardPlan, type Message, type PlanCard } from "./api";
 import { Composer } from "./Composer";
-import { CHECK_EVERY_MS } from "./newVersion";
+import { CHECK_EVERY_MS, takeChatLeft } from "./newVersion";
 import { NewVersionBar } from "./NewVersionBar";
 import { RepliesProvider } from "./Passages";
 import { PlanCardView } from "./PlanCard";
@@ -280,4 +280,10 @@ test("a playing video holds the reload until it pauses", async () => {
   paused = true;
   fireEvent(video, new Event("pause"));
   expect(reload).toHaveBeenCalledTimes(1);
+});
+
+test("a chat left that can't be read opens no chat", () => {
+  sessionStorage.setItem("adforge.chatLeft", "not json");
+
+  expect(takeChatLeft("aryi@shop.example")).toBeNull();
 });

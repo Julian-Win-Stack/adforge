@@ -33,7 +33,21 @@ def offered(user: User, session: Session) -> list[int]:
     return [one["ad"] for one in post_question.offered(user, session)]
 
 
-def played(user: User, session: Session, file: str, furthest: float, *, ended: bool = False) -> Row:
+def says(
+    ad: int, *, watched: bool = False, first: bool = False, again: bool = False
+) -> dict[str, object]:
+    return {"ad": ad, "watched": watched, "first": first, "watched_again": again}
+
+
+def played(
+    user: User,
+    session: Session,
+    file: str,
+    furthest: float,
+    *,
+    ended: bool = False,
+    start: float = 0.0,
+) -> Row:
     """The owner played finished ad 1's file to `furthest` of its 20 seconds."""
     number = int(file.rsplit("ad", 1)[1].split(".")[0])
     return Row.objects.create(
@@ -44,6 +58,7 @@ def played(user: User, session: Session, file: str, furthest: float, *, ended: b
         play=f"play-{file}-{furthest}",
         details={
             "video": f"/media/{file}",
+            "from": start,
             "furthest": furthest,
             "length": 20.0,
             "ended": ended,
@@ -128,10 +143,37 @@ def test_watched_follows_a_recorded_play_past_half() -> None:
     played(owner, session, three, 3.0, ended=True)
 
     assert post_question.offered(owner, session) == [
-        {"ad": 1, "watched": False},
-        {"ad": 2, "watched": True},
-        {"ad": 3, "watched": True},
+        says(1, first=True),
+        says(2, watched=True),
+        says(3, watched=True),
     ]
+
+
+def test_watched_again_takes_a_second_play_past_half() -> None:
+    owner = shop()
+    session = chat(owner, 2)
+    one = finished(session, 20, number=1, picked=10)
+    played(owner, session, one, 12.0)
+    played(owner, session, one, 9.0)
+    # Mark a fix opens its own player where the first one stopped.
+    played(owner, session, one, 13.0, start=12.0)
+    assert post_question.offered(owner, session) == [says(1, watched=True, first=True)]
+
+    played(owner, session, one, 3.0, ended=True)
+    assert post_question.offered(owner, session) == [says(1, watched=True, first=True, again=True)]
+
+
+def test_only_the_accounts_earliest_picked_ad_is_the_first() -> None:
+    owner = shop()
+    session, other = chat(owner, 2, "Ring"), chat(owner, 3, "Mug")
+    finished(session, 20, number=1, picked=10)
+    finished(other, 21, number=1, picked=5)
+    assert post_question.offered(owner, session) == [says(1)]
+    assert post_question.offered(owner, other) == [says(1, first=True)]
+
+    # Dropped, it is still the first: the next ad doesn't take its place.
+    Job.with_dropped.filter(session=other).update(dropped_at=at(40))
+    assert post_question.offered(owner, session) == [says(1)]
 
 
 def test_a_pick_with_no_send_is_kept_and_a_later_send_adds_the_why() -> None:
@@ -187,7 +229,7 @@ def test_the_endpoint_lists_and_saves_and_never_touches_the_chat() -> None:
     listed = api(owner).get(address)
     assert listed.status_code == 200
     assert listed.json() == {
-        "ads": [{"ad": 1, "watched": False}, {"ad": 2, "watched": False}],
+        "ads": [says(1, first=True), says(2)],
         "watched": [],
     }
     played(owner, session, "ad1.mp4", 10.0)
@@ -195,7 +237,7 @@ def test_the_endpoint_lists_and_saves_and_never_touches_the_chat() -> None:
     saved = api(owner).post(address, {"ad": 1, "answer": "yes", "why": "Clear."}, format="json")
     assert saved.status_code == 204
     assert api(owner).get(address).json() == {
-        "ads": [{"ad": 2, "watched": False}],
+        "ads": [says(2)],
         "watched": [1],
     }
     assert api(owner).post(address, {"ad": 1, "answer": "yes"}, format="json").status_code == 409

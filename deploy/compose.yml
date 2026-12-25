@@ -116,9 +116,11 @@ services:
       gunicorn adforge.wsgi:application --bind 0.0.0.0:8000
       --workers 3 --threads 8 --timeout 300 --graceful-timeout 1800 --access-logfile -
 
-  # ONE worker, always: when a worker starts, every step still running is marked dead
-  # (agents/tasks.py, carry_on_after_the_worker_starts). A second worker, or a restart while
-  # steps run, kills live work. deploy/deploy.sh waits until no ad is being made before it restarts it.
+  # A worker that starts alone takes every step still marked running for dead, and resumes or
+  # fails it (agents/tasks.py, carry_on_after_the_worker_starts). One that starts while another
+  # is alive, or still finishing its tasks, leaves that work alone (agents/live_workers.py).
+  # A deploy still stops the old worker before it starts the new one, so deploy/deploy.sh
+  # waits until no ad is being made before it restarts it.
   worker:
     <<: *app
     security_opt:

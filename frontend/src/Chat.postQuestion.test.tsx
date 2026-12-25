@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
-import type { Message } from "./api";
+import type { Message, PostQuestionAd } from "./api";
 
 // The question under a shop's first three finished ads (ticket #1774).
 
@@ -35,7 +35,7 @@ async function renderChat({
   staff = false,
 }: {
   ads?: number[];
-  asked?: { ad: number; watched: boolean }[];
+  asked?: Partial<PostQuestionAd>[];
   staff?: boolean;
 } = {}) {
   const conversation = ads.map((ad, index) => finished(index + 1, ad));
@@ -81,15 +81,28 @@ function box() {
   return within(panel().getByRole("group", { name: QUESTION }));
 }
 
-/** Plays the panel's video to `at` of its 20 seconds. */
-async function playTo(at: number) {
+/** Plays the panel's video to `at` of its 20 seconds, or while `paused` moves it there. */
+async function playTo(at: number, paused = false) {
   const video = panel().getByLabelText(/video$/) as HTMLVideoElement;
   Object.defineProperty(video, "duration", { configurable: true, value: 20 });
   Object.defineProperty(video, "currentTime", { configurable: true, value: at });
+  Object.defineProperty(video, "paused", { configurable: true, value: paused });
   await act(async () => {
     fireEvent.timeUpdate(video);
   });
 }
+
+/** The quiet lines above and under the question, as shown. */
+const around = () =>
+  [...document.querySelectorAll(".question-line")].map((line) => line.textContent);
+const FIRST = [
+  "Julian here. I'm building AdForge alone.",
+  "Be as harsh as you like. I truly want to understand you guys.",
+];
+const AGAIN = [
+  "I read every answer myself. Yours would really help me.",
+  "One tap is enough, even if it's a no.",
+];
 
 async function press(name: string | RegExp) {
   await act(async () => {
@@ -205,4 +218,53 @@ test("staff never see the box", async () => {
   await playTo(20);
   expect(panel().queryByText(QUESTION)).toBeNull();
   expect(called.some((path) => path.endsWith("/post-question/"))).toBe(false);
+});
+
+test("the account's first ad asks in Julian's words, and in others once watched again", async () => {
+  await renderChat({ asked: [{ ad: 1, watched: false, first: true, watched_again: false }] });
+  await playTo(10);
+  expect(box().getByRole("heading").textContent).toBe(QUESTION);
+  expect(around()).toEqual(FIRST);
+
+  // The same play going on to its end is no second watch.
+  await playTo(20);
+  expect(around()).toEqual(FIRST);
+
+  // Nor is going back a little, or looking for a place while paused.
+  await playTo(9.5);
+  await playTo(10);
+  await playTo(1, true);
+  await playTo(10);
+  expect(around()).toEqual(FIRST);
+
+  await playTo(1);
+  expect(around()).toEqual(FIRST);
+  await playTo(10);
+  expect(around()).toEqual(AGAIN);
+  await playTo(1);
+  expect(around()).toEqual(AGAIN);
+
+  await press("Not yet");
+  expect(box().getByRole("heading").textContent).toBe(QUESTION);
+  expect(around()).toEqual([]);
+});
+
+test("a second watch counts across visits: half before, half now, or both before", async () => {
+  await renderChat({ asked: [{ ad: 1, watched: true, first: true, watched_again: false }] });
+  expect(around()).toEqual(FIRST);
+  await playTo(1);
+  await playTo(10);
+  expect(around()).toEqual(AGAIN);
+  cleanup();
+
+  await renderChat({ asked: [{ ad: 1, watched: true, first: true, watched_again: true }] });
+  expect(around()).toEqual(AGAIN);
+});
+
+test("an account's later ads keep the plain question, watched again or not", async () => {
+  await renderChat({ asked: [{ ad: 1, watched: true, first: false, watched_again: true }] });
+  await playTo(1);
+  await playTo(10);
+  expect(box().getByRole("heading").textContent).toBe(QUESTION);
+  expect(around()).toEqual([]);
 });

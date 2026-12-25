@@ -1,7 +1,17 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { SharedAnswerPick, SharedQuestion } from "./api";
+import { QuestionLine, type AskWords } from "./QuestionLine";
 
-const QUESTION = "Julian here. I made this for you. Is it good enough to post?";
+const QUESTION = "Is it good enough to post?";
+
+const FIRST_ASK: AskWords = {
+  lead: ["Julian here. I built this alone and made this for you."],
+  under: ["Be as harsh as you like.", "I truly want to understand you guys."],
+};
+const ASKED_AGAIN: AskWords = {
+  lead: ["Julian here again.", "Your answer would mean a lot to me."],
+  under: ["One tap is enough, even a harsh one."],
+};
 
 const ANSWERS: readonly (readonly [SharedAnswerPick, string])[] = [
   ["yes", "Yes, I'd post it"],
@@ -12,13 +22,16 @@ const ANSWERS: readonly (readonly [SharedAnswerPick, string])[] = [
 
 /** The question under a shared video (ticket #2015): one tap answers it, then an optional box
  * for words, or what a shop can do next. A row under the four answers takes words with no tap
- * (ticket #2072). Change brings them all back. `save` keeps the answer (with `text`, the words)
- * and rejects when it couldn't. */
+ * (ticket #2072), and a tap sends the words in it along. Change brings them all back. `save`
+ * keeps the answer (with `text`, the words) and rejects when it couldn't. */
 export function WatchQuestion({
   question,
+  again,
   save,
 }: {
   question: SharedQuestion;
+  /** They watched again without answering (ticket #2074): the words around it are others. */
+  again: boolean;
   save: (answer: SharedAnswerPick, text?: string) => Promise<void>;
 }) {
   const headingId = useId();
@@ -51,7 +64,7 @@ export function WatchQuestion({
 
   function keep(picked: SharedAnswerPick, words?: string) {
     if (busy) return;
-    const same = words === undefined || (picked === "own_words" && words.trim() === sentWords);
+    const same = words === undefined || words.trim() === sentWords;
     if (picked === answer && same) {
       setChanging(false);
       setOpened(false);
@@ -71,6 +84,7 @@ export function WatchQuestion({
   }
 
   const picking = answer === null || changing;
+  const around = answer !== null ? null : again ? ASKED_AGAIN : FIRST_ASK;
   const happy = answer === "yes" && !picking;
   const own = answer === "own_words";
   const fixable = !picking && (answer === "product_wrong" || answer === "not_my_style" || own);
@@ -85,9 +99,11 @@ export function WatchQuestion({
       aria-labelledby={headingId}
       tabIndex={-1}
     >
+      {around && <QuestionLine words={around.lead} />}
       <h1 id={headingId} className="watch-question-title">
         {happy ? "It's yours. Post it anywhere." : QUESTION}
       </h1>
+      {around && <QuestionLine words={around.under} />}
       {picking &&
         ANSWERS.map(([one, words]) => (
           <button
@@ -96,7 +112,7 @@ export function WatchQuestion({
             className="watch-question-choice"
             aria-pressed={changing ? one === answer : undefined}
             disabled={busy}
-            onClick={() => keep(one)}
+            onClick={() => keep(one, ownWords.trim() ? ownWords : undefined)}
           >
             {words}
           </button>
@@ -137,7 +153,10 @@ export function WatchQuestion({
           <button
             type="button"
             className="watch-question-change tap-area"
-            onClick={() => setChanging(true)}
+            onClick={() => {
+              setOwnWords(sentWords);
+              setChanging(true);
+            }}
           >
             Change
           </button>
@@ -150,6 +169,9 @@ export function WatchQuestion({
       )}
       {!picking && !happy && (
         <>
+          {sentWords && !own && (
+            <p className="watch-question-quiet watch-question-said">“{sentWords}”</p>
+          )}
           {sent ? (
             <p className="watch-question-quiet">Sent. Thank you!</p>
           ) : (

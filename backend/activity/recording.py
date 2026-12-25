@@ -306,6 +306,7 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 return None
             details |= {
                 "video": _text(raw.get("video"), ADDRESS_LIMIT),
+                "from": _number(raw.get("from")),
                 "furthest": _number(raw.get("furthest")) or 0.0,
                 "length": _number(raw.get("length")),
                 "ended": raw.get("ended") is True,

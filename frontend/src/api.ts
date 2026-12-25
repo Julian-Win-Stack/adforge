@@ -1118,7 +1118,7 @@ export type SharedAnswerPick =
 export type SharedQuestion = {
   answer: SharedAnswerPick | null;
   text_sent: boolean;
-  /** The words of an `own_words` answer, else empty. */
+  /** The words they sent, with a pick or without one, else empty. */
   own_words: string;
   /** The shop's own link, only for a viewer it may be given to. */
   shop_link: string | null;
@@ -2164,8 +2164,14 @@ export async function endFixPointer(
 }
 
 /** An ad of the chat still to be asked “Would you post this ad?” (ticket #1774), and whether
- * a recorded play of its finished video already reached half. */
-export type PostQuestionAd = { ad: number; watched: boolean };
+ * a recorded play of its finished video already reached half (`watched_again`: a second one
+ * did too). `first`: it is the account's first ad, asked in Julian's words (ticket #2074). */
+export type PostQuestionAd = {
+  ad: number;
+  watched: boolean;
+  first: boolean;
+  watched_again: boolean;
+};
 export type PostAnswerPick = "yes" | "not_yet";
 
 /** The chat's ads still to be asked about for its signed-in owner, and every finished ad of

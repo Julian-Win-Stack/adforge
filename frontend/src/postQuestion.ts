@@ -1,14 +1,30 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { answerPostQuestion, readPostQuestion, type PostAnswerPick } from "./api";
+import {
+  answerPostQuestion,
+  readPostQuestion,
+  type PostAnswerPick,
+  type PostQuestionAd,
+} from "./api";
 
 /** The Post question's box under one ad (ticket #1774): asked once the owner has watched the
  * ad, then picked (`answer`), then sent. */
 export type PostBox = {
   ad: number;
   watched: boolean;
+  /** The account's first ad (ticket #2074). */
+  first: boolean;
+  /** They watched the ad again after the box showed, on this visit or an earlier one. */
+  again: boolean;
   answer: PostAnswerPick | null;
   sent: boolean;
+  /** The box has been on screen on this page. */
+  seen: boolean;
+  /** Since then the video plays from its start, so reaching half now is a second watch. */
+  replaying: boolean;
 };
+
+/** A play going through this first part of the ad is a watch from its start. */
+const NEAR_START = 0.1;
 
 export type PostQuestion = {
   /** The box to show under this ad's video, or null. */
@@ -63,6 +79,7 @@ export function usePostQuestion({
     const boxes = new Map(held.boxes);
     for (const box of held.boxes.values()) {
       if (box.answer !== null && box.ad !== shown) boxes.delete(box.ad);
+      else if (box.ad === held.shown && box.watched) boxes.set(box.ad, { ...box, seen: true });
     }
     state = { ...held, shown, boxes };
     setHeld(state);
@@ -82,13 +99,14 @@ export function usePostQuestion({
         setHeld((before) => {
           if (before.session !== sessionId) return before;
           const boxes = new Map(before.boxes);
-          for (const { ad, watched } of ads) {
-            if (before.gone.has(ad)) continue;
-            const kept = boxes.get(ad);
-            boxes.set(
-              ad,
-              kept ? { ...kept, watched: kept.watched || watched } : fresh(ad, watched),
-            );
+          for (const said of ads) {
+            if (before.gone.has(said.ad)) continue;
+            const kept = boxes.get(said.ad) ?? fresh(said);
+            boxes.set(said.ad, {
+              ...kept,
+              watched: kept.watched || said.watched,
+              again: kept.again || said.watched_again,
+            });
           }
           return { ...before, boxes };
         });
@@ -111,9 +129,28 @@ export function usePostQuestion({
       const ad = byAddress.get(pathOf(video.dataset.video || video.currentSrc || video.src));
       if (ad === undefined) return;
       const half = Number.isFinite(video.duration) && video.currentTime >= video.duration / 2;
-      if (event.type !== "ended" && !half) return;
+      if (event.type !== "ended" && !half) {
+        // Not a little step back, nor looking for a place while paused.
+        if (video.paused || !(video.currentTime < video.duration * NEAR_START)) return;
+        change(
+          ad,
+          (box, shown) =>
+            box.watched && !box.replaying && (box.seen || shown === ad)
+              ? { ...box, replaying: true }
+              : box,
+          false,
+        );
+        return;
+      }
       heardWatched(ad);
-      change(ad, (box) => (box.watched ? box : { ...box, watched: true }), false);
+      change(
+        ad,
+        (box) =>
+          box.watched && !box.replaying
+            ? box
+            : { ...box, watched: true, again: box.again || box.replaying, replaying: false },
+        false,
+      );
     }
     document.addEventListener("timeupdate", heard, true);
     document.addEventListener("ended", heard, true);
@@ -125,11 +162,15 @@ export function usePostQuestion({
 
   /** Changes the ad's box (null: it goes). `answered`: the owner acted on it, so the server
    * is never followed about it again on this page. */
-  function change(ad: number, to: (box: PostBox) => PostBox | null, answered = true) {
+  function change(
+    ad: number,
+    to: (box: PostBox, shown: number | null) => PostBox | null,
+    answered = true,
+  ) {
     setHeld((before) => {
       const box = before.boxes.get(ad);
       if (!box) return before;
-      const changed = to(box);
+      const changed = to(box, before.shown);
       if (changed === box) return before;
       const boxes = new Map(before.boxes);
       if (changed) boxes.set(ad, changed);
@@ -172,8 +213,8 @@ function empty(session: string | null, shown: number | null): Boxes {
   return { session, shown, boxes: new Map(), gone: new Set() };
 }
 
-function fresh(ad: number, watched: boolean): PostBox {
-  return { ad, watched, answer: null, sent: false };
+function fresh({ ad, watched, first, watched_again: again }: PostQuestionAd): PostBox {
+  return { ad, watched, first, again, answer: null, sent: false, seen: false, replaying: false };
 }
 
 function pathOf(address: string): string {

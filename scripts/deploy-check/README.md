@@ -46,9 +46,10 @@ A failure is:
 - a request over 5 s (`SLOWEST_SECONDS` in `record.py`), the upload excepted;
 - a video that stands still for over 5 s (`LONGEST_STALL_SECONDS`);
 - an upload that didn't arrive whole;
+- an open chat tab that moved to the new version and, 10 s later (`CHAT_BACK_SECONDS` in `browser.py`), isn't showing the chat it had open. Expected once on each machine: the version the tab moves from is the one that keeps the chat, so the deploy that first brings this (#2077) still loses it;
 - a browser tab that crashed (a new one takes its place), or a browser that stopped answering, which is counted when you stop the robot.
 
-Errors in the browser's console are listed and not counted. A tab that hasn't moved to the new version is said in words and not counted. Nor is it counted that the app comes back on its start page when an open tab moves, not in the chat it was in (seen Dec 24 2026): the robot opens the chat again.
+Errors in the browser's console are listed and not counted. A tab that hasn't moved to the new version is said in words and not counted.
 
 ## What it does
 

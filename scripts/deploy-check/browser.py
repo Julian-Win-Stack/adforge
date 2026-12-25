@@ -3,6 +3,7 @@ another opens a shared video's page, watches it to its end and opens it again.""
 
 import time
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 from machine import Machine, proxy_for
@@ -22,6 +23,8 @@ from record import LONGEST_STALL_SECONDS, SLOWEST_SECONDS, Record, why_failed
 LOOK_EVERY_MS = 500
 OPEN_AGAIN_MS = 2000
 OPEN_TIMEOUT_MS = 60_000
+# How long a chat tab that reloaded itself has to ask for its chat's news again.
+CHAT_BACK_SECONDS = 10.0
 # Where a Claude cloud container keeps its browser; elsewhere Playwright finds its own.
 CLOUD_BROWSER = "/opt/pw-browsers/chromium"
 # What the browser itself says of a request it dropped, as when a tab reloads or a player
@@ -57,8 +60,11 @@ class Tab:
         self.opening = True
         # Its page is gone for good, so a new tab has to take its place.
         self.lost = False
-        # It reloaded itself, as an open tab does for a new version.
-        self.reloaded = False
+        # When it reloaded itself, as an open tab does for a new version, until its chat is back.
+        self.reloaded_at: float | None = None
+        # What a page showing this tab's chat keeps asking for, and whether this page has.
+        self.news = f"{machine.address}/api/sessions/{path.rsplit('/', 1)[-1]}/messages/"
+        self.asked_for_news = False
         self.open_requests: dict[Request, float] = {}
         # What those whose answer has begun were answered with.
         self.statuses: dict[Request, int] = {}
@@ -75,6 +81,7 @@ class Tab:
         self.page.on("crash", self._crashed)
         self.page.on("console", self._console)
         self.page.on("pageerror", lambda error: record.note("console", part, str(error)[:300]))
+        self.page.on("framenavigated", self._began)
         self.page.on("domcontentloaded", self._loaded)
 
     def _only_reads(self, route: Route) -> None:
@@ -95,6 +102,8 @@ class Tab:
         )
 
     def _asked(self, request: Request) -> None:
+        if request.url.startswith(self.news):
+            self.asked_for_news = True
         if self._ours(request):
             self.open_requests[request] = time.monotonic()
 
@@ -146,15 +155,19 @@ class Tab:
         if message.type == "error":
             self.record.note("console", self.part, message.text[:300])
 
+    def _began(self, _: Any) -> None:
+        # The page before it asks for news until this moment.
+        self.asked_for_news = False
+
     def _loaded(self, _: Page) -> None:
         # A reload that failed shows the browser's own error page, at another address.
         ours = self.page.url.startswith(self.machine.address)
         if self.part == "chat tab" and ours and not self.opening:
-            self.reloaded = True
+            self.reloaded_at = time.monotonic()
             self.record.note("tab_reloaded", self.part, "the tab reloaded itself")
 
     def open(self) -> None:
-        self.opening, self.reloaded = True, False
+        self.opening, self.reloaded_at = True, None
         try:
             self.page.goto(self.address, wait_until="domcontentloaded", timeout=OPEN_TIMEOUT_MS)
         except Error:
@@ -171,6 +184,24 @@ class Tab:
         except Error:
             # Asked in the middle of a reload, or of a crash that `_crashed` hears of.
             return not self.lost
+
+    def lost_its_chat(self) -> bool:
+        """Whether the tab reloaded itself and didn't open its chat again, which is recorded."""
+        if self.reloaded_at is None:
+            return False
+        if self.asked_for_news:
+            self.reloaded_at = None
+        elif time.monotonic() - self.reloaded_at > CHAT_BACK_SECONDS:
+            self.reloaded_at = None
+            self.record.failed(self.part, "came back without the chat it had open")
+            return True
+        return False
+
+    def wait_for_its_chat(self, cut_off: Event) -> None:
+        """A tab that reloaded itself just before the robot stops has its time all the same."""
+        while self.reloaded_at is not None and self.is_open() and not cut_off.is_set():
+            if not self.lost_its_chat():
+                self.page.wait_for_timeout(LOOK_EVERY_MS)
 
     def look_for_stuck_requests(self, longest: float = OPEN_TIMEOUT_MS / 1000) -> None:
         """A request with no end at all would never be recorded."""
@@ -245,15 +276,15 @@ def browse(
                     chat.close()
                     clock.wait_for_timeout(OPEN_AGAIN_MS)
                     chat = opened("chat tab", f"/chats/{chat_id}")
-                elif chat.reloaded:
-                    # The app comes back on its start page (frontend/src/App.tsx keeps no open
-                    # chat over a reload), where nothing would be asked about the chat.
+                elif chat.lost_its_chat():
+                    # On the start page nothing would be asked about the chat.
                     clock.wait_for_timeout(OPEN_AGAIN_MS)
                     chat.open()
                 clock.wait_for_timeout(LOOK_EVERY_MS)
             if not shared.is_open():
                 clock.wait_for_timeout(OPEN_AGAIN_MS)
             shared.close()
+        chat.wait_for_its_chat(stopping.now)
         chat.close()
         browser.close()
 

@@ -60,6 +60,7 @@ from . import (
     asked_changes,
     card_picks,
     dropped_ads,
+    live_workers,
     loop,
     one_agent_changes,
     one_agent_filming,
@@ -1350,11 +1351,21 @@ def fail_dead_steps() -> None:
 
 
 def carry_on_after_the_worker_starts() -> None:
-    """Deal with whatever the worker was doing when it stopped. There is one worker, so as
-    it starts nothing from before can still be running. Checkpointed scene steps resume;
-    any remaining steps fail and their producer is told. Each producer that should be working starts
-    straight away rather than once its heartbeat has been missed, unless another session
-    started while the worker was down."""
+    """Deal with whatever the last worker was doing when it stopped.
+
+    Beside another live worker, one finishing its last tasks included, this does nothing:
+    what is marked running may be that worker's, and would be made and paid for twice. If that
+    worker dies later, the every-minute checks (fail_dead_steps, restart_dead_producers) find
+    its Producers, taken steps, page watches and photo reads. They miss a step nobody took, a
+    pending Product card or size read, and a "working on" line or picture frame left showing.
+
+    A worker that starts alone knows nothing from before can still be running. Checkpointed
+    scene steps resume; any remaining steps fail and their producer is told. Each producer that
+    should be working starts straight away rather than once its heartbeat has been missed,
+    unless another session started while the worker was down."""
+    if live_workers.another_is_alive():
+        logger.info("Another worker is alive, so this one leaves what is running to it")
+        return
     page_video_watch.recover(worker_started=True)
     page_customer_photos.recover(worker_started=True)
     with transaction.atomic():
@@ -1436,5 +1447,11 @@ def _owner_unanswered_on_hold(session: Session) -> bool:
 
 @worker_ready.connect
 def _when_the_worker_starts(**_: object) -> None:
-    carry_on_after_the_worker_starts()
+    # Said before asking, so of two workers starting at once neither takes the other's work.
+    # The wait gives a live worker whose connection just dropped time to be seen again.
+    if live_workers.say_this_worker_is_alive():
+        time.sleep(live_workers.TAKE_BACK_SECONDS)
+        carry_on_after_the_worker_starts()
+    else:
+        logger.error("Can't tell whether another worker is alive, so what is running is left alone")
     connection.close()
