@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("accounts", "0014_pay_link"),
+        ("accounts", "0015_charged_once_words"),
     ]
 
     operations = [

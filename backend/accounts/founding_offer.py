@@ -172,7 +172,7 @@ STALE_TERMS = (
 )
 
 
-def save(changes: dict[str, Any], by: User) -> OfferSettings:
+def save(changes: dict[str, Any], by: User | None) -> OfferSettings:
     """Keeps every number, switch and text in `changes` (others stay as they are), or none of them
     when one is refused. A changed Terms text becomes a new version; with `terms_version`
     sent, it is refused when that is no longer the newest, so an old page can't undo a newer
