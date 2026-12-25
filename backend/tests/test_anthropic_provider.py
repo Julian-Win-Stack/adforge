@@ -52,6 +52,9 @@ from jobs.picture_rules import (
     BEFORE_FILM_FACT,
     BEFORE_IDEAS,
     BEFORE_PICTURES_PREFIX,
+    DEC24_PEOPLE_BEFORE_FILM,
+    DEC24_PEOPLE_BEFORE_PICTURES,
+    DEC24_PEOPLE_FILM_FACT,
     OLD_BEFORE_IDEAS,
     PEOPLE_BEFORE_FILM,
     PEOPLE_BEFORE_PICTURES,
@@ -440,8 +443,22 @@ def test_pictures_and_parallel_results_go_in_their_protocol_order_with_nothing_a
             "write_plan",
             f"{BEFORE_PICTURES_PREFIX}Scene 2 shows a person. {PEOPLE_BEFORE_PICTURES}",
         ),
+        ("use_shop_photo", DEC24_PEOPLE_FILM_FACT),
+        ("use_shop_photo", DEC24_PEOPLE_BEFORE_FILM),
+        (
+            "write_plan",
+            f"{BEFORE_PICTURES_PREFIX}Scene 2 shows a person. {DEC24_PEOPLE_BEFORE_PICTURES}",
+        ),
     ],
-    ids=["product", "product-and-people", "people", "plan"],
+    ids=[
+        "product",
+        "product-and-people",
+        "people",
+        "plan",
+        "saved-product-and-people",
+        "saved-people",
+        "saved-plan",
+    ],
 )
 def test_the_picture_and_its_label_reach_claude_before_the_guidance(
     anthropic_client: MagicMock, tool: str, closing: str
