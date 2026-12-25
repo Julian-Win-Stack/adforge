@@ -4,7 +4,7 @@
 # side-by-side deploy writes the new backend's name there (deploy/deploy.sh), so every request
 # from then on goes to the new one, and the old one only finishes what it already has.
 #
-# On the quiet path the backend is away for about 20 seconds. A request waits up to 90 s for it
+# On the quiet path the backend is away for about 25 seconds. A request waits up to 90 s for it
 # to answer again instead of getting a 502 at once, so a gap that runs long is slow, not failed.
 # Caddy resends only a request it could not connect for, or a GET, so a POST is never sent twice.
 (backend) {

@@ -204,7 +204,7 @@ Then it takes one of two paths and prints which and why.
 3. Stop the worker, beat and mail while the old backend still answers (tasks it queues wait).
    An idle worker stops in seconds. Someone who comes back meanwhile is not waited for.
 4. Have the door hold every new request, stop the backend, apply the database changes (the `migrate` service), start the new backend and
-   wait until it answers (for up to 120 s; then the rest starts anyway and the deploy fails). This is the only time the app is away, about 20 s: Caddy holds `/api`,
+   wait until it answers (for up to 120 s; then the rest starts anyway and the deploy fails). This is the only time the app is away, about 25 s: Caddy holds `/api`,
    `/shared` and the sign-in check in front of `/media` for up to 90 s meanwhile, instead of
    failing them with 502. An upload in progress is cut. If a database change fails, the old
    containers are started again, the backend first, and the deploy fails; the database may hold
