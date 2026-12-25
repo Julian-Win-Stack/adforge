@@ -326,7 +326,7 @@ def test_music_that_runs_out_before_the_ad_ends_fades_out_rather_than_stopping_d
     )
 
 
-def test_a_long_music_track_fades_over_the_last_second_of_the_ad(tmp_path: Path) -> None:
+def test_a_long_music_track_fades_to_silence_before_the_ad_ends(tmp_path: Path) -> None:
     silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=3)
     ad = tmp_path / "ad.mp4"
 
@@ -334,27 +334,28 @@ def test_a_long_music_track_fades_over_the_last_second_of_the_ad(tmp_path: Path)
 
     heard = ad.read_bytes()
     usual = loudness(heard, "music", between=(1.5, 1.8))
-    falling = loudness(heard, "music", between=(2.2, 2.45))
+    falling = loudness(heard, "music", between=(2.1, 2.3))
     last = loudness(heard, "music", between=(2.75, 3))
     assert usual > -30
-    assert usual - 9 < falling < usual - 2
-    assert last < usual - 14
+    # Halfway down the 0.8 second fade the music plays at a quarter of its level, 12 dB down.
+    assert falling == pytest.approx(usual - 12, abs=2)
+    assert last < usual - 40
 
 
 @pytest.mark.parametrize(
-    ("song", "card", "start", "duration"),
-    [(120, 10.0, 10.0, 2.5), (120, 12.5, 11.3, 1.2), (120, 12.0, 11.3, 1.2), (8, 10.0, 6.0, 2.0)],
+    ("song", "card", "fade"),
+    [
+        (120, 10.0, "afade=t=out:st=10.0:d=2.1:curve=qua"),
+        (120, 12.5, "afade=t=out:st=11.3:d=0.8:curve=qua"),
+        (120, 12.0, "afade=t=out:st=11.3:d=0.8:curve=qua"),
+        (8, 10.0, "afade=t=out:st=6:d=2"),
+    ],
 )
 def test_music_fades_over_the_end_card_or_its_own_ending(
-    song: float, card: float, start: float, duration: float
+    song: float, card: float, fade: str
 ) -> None:
     filters = assembly.music_filters(song, 12.5, [], card_start=card)
-    fade = next(part for part in filters.split(",") if part.startswith("afade=t=out:"))
-    _, fade_start, fade_duration = fade.split(":")
-    assert (float(fade_start.removeprefix("st=")), float(fade_duration.removeprefix("d="))) == (
-        start,
-        duration,
-    )
+    assert filters.split(",")[-1] == fade
 
 
 def test_a_quiet_musical_intro_is_kept_ahead_of_the_louder_music(tmp_path: Path) -> None:
