@@ -53,6 +53,7 @@ from jobs.picture_rules import (
     SIDE_RULE,
 )
 from jobs.plan_form import PHOTO_DETAIL_FACT, REAL_PRODUCT_FACT, CastName
+from jobs.scene_look import setting_line
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import (
@@ -1091,8 +1092,8 @@ def draw(step: SceneStep) -> ProducedItem:
         description += f"\n{PRODUCT_WORDS_LINE}\n{words}"
     if seen := must_be_seen(tool.must_be_seen):
         description += f"\n{MUST_BE_SEEN_LINE} {seen}"
-    if step.scene.product_setting:
-        description += f"\nProduct setting: {step.scene.product_setting}"
+    if setting := setting_line(step.scene):
+        description += f"\n{setting}"
     if step.scene.distance:
         description += f"\nShot distance: {step.scene.distance}."
     return draw_starting_picture(
