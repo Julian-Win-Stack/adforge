@@ -20,6 +20,7 @@ const NOW = "2026-12-24T10:00:00Z";
 const OFFER: ShopOffer = {
   kind: "card",
   founder_note: "",
+  video: null,
   lines: ["Unlimited video ads", "Then $20"],
   note: "",
   button_note: "",

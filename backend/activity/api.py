@@ -119,6 +119,22 @@ class SharedSeen(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class PaySeen(APIView):
+    """POST /api/pay/seen/: looks at the offer's box on the pay link's page, signed in or not
+    (activity/founder_video.py). Nothing is kept when the look is staff's own."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "shared-seen"
+
+    def post(self, request: Request) -> Response:
+        said = request.data if isinstance(request.data, dict) else {}
+        if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
+            recording.pay_report(get_user(request._request), said, _user_agent(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class EmailedVideo(APIView):
     """POST /api/sessions/<id>/emailed-video/: someone signed out opened the address of a chat
     whose ready email had it on its button (ready_mail.py:emailed_video). Answers {"code"}, the
@@ -193,15 +209,16 @@ class SharedCardPage(APIView):
         check_csrf(request)
         link = working_link(token)
         site = settings.PUBLIC_APP_URL or request.build_absolute_uri("/")
+        said = request.data if isinstance(request.data, dict) else {}
+        viewer = recording.viewer_id(said.get("viewer"))
         try:
-            url = shared_download.open_card_page(link, request.user, watch_link(site, link))
+            page = watch_link(site, link)
+            url = shared_download.open_card_page(link, request.user, page, viewer)
         except payments.StripeFailed:
             detail = "Couldn't open the card page. Try again in a minute."
             return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         if url is None:
             raise Http404
-        said = request.data if isinstance(request.data, dict) else {}
-        viewer = recording.viewer_id(said.get("viewer"))
         if not staff_looks.is_staff_look(request._request, viewer):
             recording.record(
                 Row.Kind.SHARED_CARD,

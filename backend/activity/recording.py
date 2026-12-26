@@ -31,7 +31,7 @@ from jobs import preview_copy
 from jobs.models import ProducedItem
 from outreach.models import ShopLink
 
-from . import box_steps, devices, timeline
+from . import box_steps, devices, founder_video, timeline
 from .models import Row, Visit
 
 MOST_ROWS = 200
@@ -42,6 +42,9 @@ WORD_LIMIT = 20
 ID_LIMIT = 64
 # A page keeps rows it could not send for its next call; one older than this is junk.
 OLDEST = timedelta(days=1)
+# The pay link's page takes reports from anyone, and holds one box: a call brings one look, or two
+# when the video was changed meanwhile.
+MOST_PAY_LOOKS = 5
 
 # What the page may report. Anything else is skipped.
 _FROM_THE_APP = {
@@ -63,6 +66,7 @@ _FROM_A_SHARED_PAGE = {
     "question_seen": Row.Kind.SHARED_ASKED,
     "download_locked": Row.Kind.SHARED_LOCKED,
     "box_step": Row.Kind.SHARED_ASKED,
+    "offer_seen": Row.Kind.SHARED_OFFER,
 }
 # A viewer id is a plain id the watch page made (a UUID, or its fallback); anything else is
 # kept blank.
@@ -159,9 +163,9 @@ def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_age
 def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> None:
     """What a shared video's page reports to POST /api/shared/<token>/seen/: its plays,
     downloads, presses of the round play button, videos that failed to load, its question
-    coming on screen, steps in its feedback box (activity/box_steps.py) and presses of a locked
-    Download, stored on the link with no account, with the viewer's id, device and browser
-    (spec #1971)."""
+    coming on screen, steps in its feedback box (activity/box_steps.py), presses of a locked
+    Download and looks at the box it opens, stored on the link with no account, with the viewer's
+    id, device and browser (spec #1971)."""
     if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
         return
     with never_breaks("shared_seen"):
@@ -181,6 +185,34 @@ def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> No
             row.session_id = link.attachment.message.session_id
             row.viewer = viewer
             row.details.pop("session", None)
+            if kind == Row.Kind.SHARED_OFFER:
+                row.details["where"] = founder_video.SENT_AD
+            if user_agent:
+                row.details |= _device(user_agent)
+            rows.append(row)
+        _store(rows, None)
+
+
+def pay_report(
+    user: AbstractBaseUser | AnonymousUser | None, report: object, user_agent: str = ""
+) -> None:
+    """What the pay link's page reports to POST /api/pay/seen/: looks at the offer's box, kept on
+    the shop's account when it is signed in, else with the viewer's id."""
+    if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
+        return
+    with never_breaks("pay_seen"):
+        now = timezone.now()
+        page = _text(report.get("page"), ID_LIMIT)
+        account = user if isinstance(user, User) and records(user) else None
+        rows = []
+        for raw in _listed(report.get("rows"))[:MOST_PAY_LOOKS]:
+            row = _row(raw, now, page, None) if raw.get("kind") == Row.Kind.OFFER_SEEN else None
+            if row is None or row.play is None or not founder_video.is_ours(row.details):
+                continue
+            row.user = account
+            row.viewer = "" if account else viewer_id(report.get("viewer"))
+            row.details.pop("session", None)
+            row.details["where"] = founder_video.PAY_LINK
             if user_agent:
                 row.details |= _device(user_agent)
             rows.append(row)
@@ -365,7 +397,9 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
         case "download_locked":
             kind = Row.Kind.SHARED_LOCKED
         case "offer_seen":
+            play = _text(raw.get("play"), ID_LIMIT) or None
             details["where"] = _text(raw.get("where"), WORD_LIMIT)
+            details |= founder_video.details(raw, _number)
         case "chat_shown":
             pass
         case _:
@@ -451,7 +485,8 @@ def _file_key(address: str) -> str:
 
 
 def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
-    """Keep the rows in one insert. A play reported again updates its row instead, keeping
+    """Keep the rows in one insert. A play, or a look at the offer's box, reported again updates
+    its row instead, keeping
     the furthest second reached and that it ended, merged in the database so two calls at
     once never take it backwards; one whose id another account or link already holds is
     left alone. A row naming a chat that isn't the account's keeps no chat."""
@@ -466,12 +501,7 @@ def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
             plays[row.play] = row
             kept.append(row)
             continue
-        earlier.details |= {
-            "furthest": max(earlier.details["furthest"], row.details["furthest"]),
-            "ended": earlier.details["ended"] or row.details["ended"],
-            "length": row.details.get("length") or earlier.details.get("length"),
-            "reported": row.details.get("reported"),
-        }
+        earlier.details |= _further(earlier.details, row.details)
     if videos is not None:
         videos.look_up(kept)
     for row in kept:
@@ -480,9 +510,26 @@ def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
         _insert(kept)
 
 
+def _further(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """What a later report of the same play or look changes, as _PLAY_AGAIN does in the database."""
+    kept: dict[str, Any] = {
+        name: max(before.get(name) or 0.0, after[name])
+        for name in ("furthest", "silent")
+        if name in after
+    }
+    kept |= {
+        name: bool(before.get(name)) or after[name] for name in ("ended", "sound") if name in after
+    }
+    for name in ("length", "reported"):
+        if after.get(name):
+            kept[name] = after[name]
+    return kept
+
+
 _FIELDS = [field for field in Row._meta.concrete_fields if not field.primary_key]
 # A play's row already kept takes only how far and whether it ended from a later report,
-# and only from the account or link that played it.
+# and only from the account or link that played it. A look at the offer's box also takes how long
+# its video played with no sound, and whether they tapped for sound.
 _PLAY_AGAIN = """
 ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || jsonb_build_object(
     'furthest', GREATEST(
@@ -495,8 +542,16 @@ ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || jsonb
         NULLIF(EXCLUDED."details"->'length', 'null'::jsonb), "activity_row"."details"->'length'
     ),
     'reported', COALESCE(EXCLUDED."details"->'reported', "activity_row"."details"->'reported')
-)
-WHERE "activity_row"."user_id" IS NOT DISTINCT FROM EXCLUDED."user_id"
+) || CASE WHEN EXCLUDED."details" ? 'silent' THEN jsonb_build_object(
+    'silent', GREATEST(
+        COALESCE(("activity_row"."details"->>'silent')::float, 0),
+        COALESCE((EXCLUDED."details"->>'silent')::float, 0)
+    ),
+    'sound', COALESCE(("activity_row"."details"->>'sound')::boolean, false)
+        OR COALESCE((EXCLUDED."details"->>'sound')::boolean, false)
+) ELSE '{}'::jsonb END
+WHERE "activity_row"."kind" = EXCLUDED."kind"
+    AND "activity_row"."user_id" IS NOT DISTINCT FROM EXCLUDED."user_id"
     AND "activity_row"."shared_video_id" IS NOT DISTINCT FROM EXCLUDED."shared_video_id"
 """
 

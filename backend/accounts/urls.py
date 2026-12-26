@@ -31,5 +31,6 @@ urlpatterns = [
     path("pay-link/done/<str:token>/", api.PayLinkDone.as_view()),
     path("stripe-webhook/", api.StripeWebhook.as_view()),
     path("offer/", api.Offer.as_view()),
+    path("offer/video/", api.FounderVideoView.as_view()),
     path("terms/", api.Terms.as_view()),
 ]

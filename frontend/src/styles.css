@@ -10095,6 +10095,98 @@ button.shop-words-chip {
   border-bottom: 1px solid var(--border);
 }
 
+/* His video (ticket #2116): a portrait tile at the note's left, played with no sound. */
+.founder-video {
+  position: relative;
+  flex-shrink: 0;
+  width: 168px;
+  height: 236px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-12);
+  background: var(--surface-2);
+}
+
+.founder-video video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.founder-video-pill,
+.founder-video-play {
+  position: absolute;
+  background: rgb(0 0 0 / 62%);
+  color: var(--text);
+}
+
+.founder-video-pill {
+  bottom: 8px;
+  left: 50%;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.founder-video-play {
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* The tap's large video, over everything: as big as fits, upright. */
+.founder-video-over {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 78%);
+}
+
+.founder-video-large {
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-12);
+  background: none;
+}
+
+.founder-video-large video {
+  display: block;
+  max-width: 94vw;
+  max-height: 90dvh;
+}
+
+.founder-video-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-pill);
+  background: rgb(0 0 0 / 62%);
+  color: var(--text);
+}
+
+@media (max-width: 560px) {
+  .founder-video {
+    width: 132px;
+    height: 200px;
+  }
+}
+
 .offer-box-founder-words {
   display: flex;
   flex: 1;
@@ -10115,6 +10207,32 @@ button.shop-words-chip {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* On a phone the note runs on under the video, instead of down a thin column beside it. */
+@media (max-width: 560px) {
+  .offer-box-founder:has(.founder-video) {
+    display: flow-root;
+  }
+
+  .offer-box-founder .founder-video {
+    float: left;
+    margin: 2px 14px 6px 0;
+  }
+
+  .founder-video ~ .offer-box-founder-words {
+    display: block;
+  }
+
+  .founder-video ~ .offer-box-founder-words .offer-box-lead {
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  .founder-video-pill {
+    padding: 4px 6px;
+    font-weight: 500;
+  }
 }
 
 .offer-box-headline {
@@ -10303,6 +10421,57 @@ button.shop-words-chip {
   width: min(1120px, 100%);
   margin: 0 auto;
   padding: 24px;
+}
+
+/* Julian's video on the Offer page: choosing it, and who watched it. */
+.founder-video-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.founder-video-field {
+  min-width: 0;
+}
+
+.founder-video-scroll {
+  overflow-x: auto;
+}
+
+.founder-video-numbers {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.founder-video-numbers :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  vertical-align: bottom;
+}
+
+.founder-video-numbers :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.founder-video-numbers thead th {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+}
+
+.founder-video-numbers tbody th {
+  font-weight: 500;
+}
+
+.founder-video-numbers tbody tr:last-child {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .offer-form {

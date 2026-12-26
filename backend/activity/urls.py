@@ -7,6 +7,7 @@ urlpatterns = [
     path("touch/", api.Touched.as_view()),
     path("seen/", api.Seen.as_view()),
     path("seen/screen/", api.ScreenSeen.as_view()),
+    path("pay/seen/", api.PaySeen.as_view()),
     path("shared/<str:token>/seen/", api.SharedSeen.as_view()),
     path("shared/<str:token>/answer/", api.SharedQuestion.as_view()),
     path("shared/<str:token>/card/", api.SharedCardPage.as_view()),

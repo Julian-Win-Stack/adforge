@@ -1,4 +1,6 @@
 import { Fragment, useRef, type ReactNode } from "react";
+import type { FounderVideo } from "./api";
+import { FounderVideoTile } from "./FounderVideoTile";
 import { CheckIcon } from "./icons";
 import { offerLines, offerRow } from "./offerText";
 import { offerSeen, type OfferPlace } from "./pageSeen";
@@ -7,9 +9,17 @@ import { useHalfOnScreen } from "./useHalfOnScreen";
 const EMAIL = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/;
 
 /** Julian's note at the top of the box (ticket #2114): its first line bold, the rest quiet
- * running text, and an email address in it a link that writes to him. A row, so that his
- * video can sit at the note's left. */
-function FounderNote({ text }: { text: string }) {
+ * running text, and an email address in it a link that writes to him. His video, when
+ * there is one, stands at its left. */
+function FounderNote({
+  text,
+  video,
+  seenAs,
+}: {
+  text: string;
+  video: FounderVideo | null;
+  seenAs?: OfferPlace;
+}) {
   const [first, ...rest] = offerLines(text);
   if (!first) return null;
   const words = (line: string) =>
@@ -24,6 +34,7 @@ function FounderNote({ text }: { text: string }) {
     );
   return (
     <div className="offer-box-founder">
+      {video && <FounderVideoTile key={video.url} video={video} seenAs={seenAs} />}
       <div className="offer-box-founder-words">
         <strong className="offer-box-lead">{words(first)}</strong>
         {rest.map((line, index) => (
@@ -41,6 +52,7 @@ function FounderNote({ text }: { text: string }) {
  * here. */
 export function OfferBox({
   founderNote,
+  founderVideo = null,
   lines,
   note = "",
   button,
@@ -55,6 +67,8 @@ export function OfferBox({
   afterButton,
 }: {
   founderNote: string;
+  /** Julian's video beside the note (ticket #2116). */
+  founderVideo?: FounderVideo | null;
   lines: string[];
   note?: string;
   button: string;
@@ -76,14 +90,14 @@ export function OfferBox({
 }) {
   const box = useRef<HTMLDivElement>(null);
   useHalfOnScreen(box, seenAs !== undefined, () => {
-    if (seenAs) offerSeen(seenAs);
+    if (seenAs) offerSeen(seenAs, founderVideo);
   });
   const [headline, ...rest] = lines;
   const pieces = smallPrint.split("{terms}");
   return (
     <div ref={box} className="offer-box" data-area="Offer box">
       {top}
-      <FounderNote text={founderNote} />
+      <FounderNote text={founderNote} video={founderVideo} seenAs={seenAs} />
       {headline && <h3 className="offer-box-headline">{headline}</h3>}
       {rest.length > 0 && (
         <ul className="offer-box-rows">

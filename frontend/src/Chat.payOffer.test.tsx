@@ -39,6 +39,7 @@ function said(role: Message["role"], text: string, more: Partial<Message> = {}):
 const PAY: ShopOffer = {
   kind: "pay",
   founder_note: "",
+  video: null,
   lines: [
     "Founding shop offer. First 20 shops only.",
     "30 video ads a month.",

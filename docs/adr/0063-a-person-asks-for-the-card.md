@@ -1,6 +1,7 @@
 # A person asks for the card, in every offer box
 
-Approved by Julian on Dec 25, 2026. [Ticket #2114](https://github.com/Julian-Win-Stack/adforge/issues/2114).
+Approved by Julian on Dec 25, 2026. [Ticket #2114](https://github.com/Julian-Win-Stack/adforge/issues/2114),
+and his video beside the note, [ticket #2116](https://github.com/Julian-Win-Stack/adforge/issues/2116).
 
 ## What we saw
 
@@ -24,6 +25,15 @@ a company nobody knows. Julian reads that as a trust problem, not a price proble
 - **His words are saved, not in the code.** Staff edit one note for before launch and one for after
   on the Offer page. An empty note draws nothing.
 
+- **His video plays beside the note, with no sound, once.** A moving face is what gets it noticed;
+  a video that talks by itself makes people close the page. It stops on its last frame, where he
+  smiles, and never loops.
+- **Sound only on a tap**, which opens it large from the first second. Once heard to the end nothing
+  is drawn on that last frame, not even "Play again".
+- **Captions are in the file.** He adds them before he chooses it, so the app draws none.
+- **The tap is the honest number.** The Offer page counts who saw the box, and who tapped, heard half
+  and heard it all. Silent play is named "played with no sound", never "watched": the page started it.
+
 ## What we turned down
 
 - **Pity** ("please help me, I'm struggling"): it asks for a favour where he offers work.
@@ -35,10 +45,12 @@ a company nobody knows. Julian reads that as a trust problem, not a price proble
 
 ## What would change our mind
 
-Shops that read the note and still save no card. Then the doubt is about the ads or the price, and the
+Shops that read the note, or hear the video, and still save no card. Then the doubt is about the ads or the price, and the
 note only makes the box longer.
 
 ## What it changes in the app
 
 `OfferSettings.before_founder_note` and `after_founder_note`, `founding_offer.py:_box`,
 `frontend/src/OfferBox.tsx` and the Offer page.
+For the video: `FounderVideo`, `accounts/founder_video.py`, `activity/founder_video.py` and
+`frontend/src/FounderVideoTile.tsx`.

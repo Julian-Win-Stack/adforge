@@ -40,7 +40,7 @@ from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
 from outreach.models import Mailbox, OutreachMessage, OutreachThread, ShopLink
 
-from . import box_steps, shared_question, staff_looks
+from . import box_steps, founder_video, shared_question, staff_looks
 from .models import PostAnswer, Row, ScreenPart, SharedAnswer, Visit
 
 # A visit with no call for this long is read as ended at its last call.
@@ -93,6 +93,7 @@ SHARED_KINDS = (
     Row.Kind.SHARED_ASKED,
     Row.Kind.SHARED_LOCKED,
     Row.Kind.SHARED_CARD,
+    Row.Kind.SHARED_OFFER,
 )
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -1032,8 +1033,9 @@ def _recorded_label(
                 "stop": " in the out-of-ads stop",
                 "meter": " in the usage meter",
                 "download": " after pressing Download",
+                founder_video.PAY_LINK: " on the pay link's page",
             }.get(str(said.get("where")), "")
-            return f"Saw the founding offer{where}", None
+            return f"Saw the founding offer{where}{founder_video.words(said)}", None
         case Row.Kind.SHARED_OPENED:
             on = f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
             return f"{who} opened the shared link to {_shared_video(row)}{on}", None
@@ -1063,6 +1065,12 @@ def _recorded_label(
             )
         case Row.Kind.SHARED_CARD:
             return f"{who} opened the card page from the shared {_shared_video(row)}", None
+        case Row.Kind.SHARED_OFFER:
+            return (
+                f"{who} saw the founding offer under the shared {_shared_video(row)}"
+                f"{founder_video.words(said)}",
+                None,
+            )
         case _:
             return row.kind.replace("_", " ").capitalize(), None
 
@@ -1150,8 +1158,9 @@ def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = froze
     """What happened on a shared link, as the Activity page says it: "opened", "played to 0:22 of
     0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
     it never started", "the video wouldn't load", "saw the question", "pressed Download, asked
-    for a card", "opened the card page", or a step in the feedback box as `box_steps.words` says it
-    (`unsent`: the writing rows that `box_steps.unsent` found)."""
+    for a card", "opened the card page", "saw the founding offer" with what Julian's video did, or
+    a step in the feedback box as `box_steps.words` says it (`unsent`: the writing rows that
+    `box_steps.unsent` found)."""
     match row.kind:
         case Row.Kind.SHARED_OPENED:
             return "opened"
@@ -1172,6 +1181,8 @@ def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = froze
             return "pressed Download, asked for a card"
         case Row.Kind.SHARED_CARD:
             return "opened the card page"
+        case Row.Kind.SHARED_OFFER:
+            return f"saw the founding offer{founder_video.words(row.details)}"
         case _:
             return row.kind.replace("_", " ")
 

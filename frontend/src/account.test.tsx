@@ -224,6 +224,8 @@ function fakeBackend() {
       const filled = offer.settings.terms.replaceAll("{price}", `$${offer.settings.price}`);
       return Response.json({ text: filled, updated_at: offer.terms_saved_at });
     }
+    if (path === "/api/auth/offer/video/")
+      return Response.json({ saved: null, making: false, problem: "", watched: [] });
     if (path === "/api/auth/offer/") {
       if (!signedIn?.is_staff) return Response.json({}, { status: signedIn ? 403 : 401 });
       if (method === "PUT") {

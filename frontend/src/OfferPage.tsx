@@ -4,9 +4,11 @@ import {
   OfferRefused,
   readOffer,
   saveOffer,
+  type FounderVideo,
   type Offer,
   type OfferSettings,
 } from "./api";
+import { FounderVideoField } from "./FounderVideoField";
 import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
 import { fillOffer, offerLines, type OfferNumbers } from "./offerText";
@@ -84,6 +86,7 @@ function savedOn(iso: string): string {
 export function OfferPage({ onClose }: { onClose: () => void }) {
   const [offer, setOffer] = useState<Offer | null>(null);
   const [draft, setDraft] = useState<OfferSettings | null>(null);
+  const [video, setVideo] = useState<FounderVideo | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [problem, setProblem] = useState<{ text: string; field: string | null } | null>(null);
@@ -250,6 +253,10 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
                 onFlip={() => change("preview_mark", !draft.preview_mark)}
               />
             </fieldset>
+            <fieldset className="offer-form-group founder-video-field">
+              <legend>Your video</legend>
+              <FounderVideoField onSaved={setVideo} />
+            </fieldset>
             {GROUPS.map((group) => (
               <fieldset key={group.title} className="offer-form-group">
                 <legend>{group.title}</legend>
@@ -303,6 +310,7 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
               <h2>Before launch</h2>
               <OfferBox
                 founderNote={fill(draft.before_founder_note)}
+                founderVideo={video}
                 lines={offerLines(fill(draft.before_lines))}
                 note={fill(draft.before_note)}
                 button={fill(draft.before_button)}
@@ -319,6 +327,7 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
               <h2>After launch</h2>
               <OfferBox
                 founderNote={fill(draft.after_founder_note)}
+                founderVideo={video}
                 lines={offerLines(fill(draft.after_lines))}
                 note={fill(draft.after_note)}
                 button={fill(draft.after_button)}

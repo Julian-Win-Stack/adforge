@@ -12,6 +12,7 @@ afterEach(cleanup);
 const offer = (kind: ShopOffer["kind"]): ShopOffer => ({
   kind,
   founder_note: "Hi, I'm Julian.",
+  video: null,
   lines: ["First 20 shops:", "One line."],
   note: "",
   button_note: "",

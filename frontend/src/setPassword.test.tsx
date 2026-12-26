@@ -19,6 +19,7 @@ const USED: FreeAdsLimit = {
   offer: {
     kind: "card",
     founder_note: "",
+    video: null,
     lines: ["First 20 shops:"],
     note: "",
     button: "Add your card",
