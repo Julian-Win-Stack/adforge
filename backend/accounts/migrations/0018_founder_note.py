@@ -15,8 +15,8 @@ class Migration(migrations.Migration):
             name="after_founder_note",
             field=models.TextField(
                 blank=True,
-                db_default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Pay {price} and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media. I answer myself.",
-                default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Pay {price} and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media. I answer myself.",
+                db_default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Pay {price} and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media and I will give you a discount.",
+                default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Pay {price} and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media and I will give you a discount.",
                 help_text="Julian's note above the headline; its first line is bold.",
             ),
         ),
@@ -25,8 +25,8 @@ class Migration(migrations.Migration):
             name="before_founder_note",
             field=models.TextField(
                 blank=True,
-                db_default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Add your card and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media. I answer myself.",
-                default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Add your card and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media. I answer myself.",
+                db_default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Add your card and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media and I will give you a discount.",
+                default="Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into a startup program. Will you be one? Add your card and I work for you: I fix what is wrong in your ads, and I build what your shop asks for. If {price} is a problem for you, email me at hello@adforge.media and I will give you a discount.",
                 help_text="Julian's note above the headline; its first line is bold.",
             ),
         ),

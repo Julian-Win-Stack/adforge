@@ -15,8 +15,8 @@ a company nobody knows. Julian reads that as a trust problem, not a price proble
   headline: who he is, why he asks, what the shop gets from him.
 - **The reason is the startup program, not the money.** He needs 10 paying shops to get into one. It
   is true, and it explains why somebody he never met is asked for a card.
-- **A shop for which the price is a problem is told to email him.** He answers himself and decides
-  there. Few will, and he doesn't mind those who do.
+- **A shop for which the price is a problem is told to email him for a discount.** The note says
+  there is one; how much is his reply's to say. Few will ask, and he doesn't mind those who do.
 - **At every offer place**, not only at the Download press: See pricing, the out-of-ads stop, a sent
   ad's page and the pay link. We first wanted it at Download only, to keep the other boxes short; but
   the shop trusts us no more in those, so length was the wrong thing to save.

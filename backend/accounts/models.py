@@ -222,7 +222,7 @@ _FOUNDER_NOTE = (
     "Hi, I'm Julian. I build AdForge by myself.\n"
     "I need 10 paying shops to get into a startup program. Will you be one? {ask} and I work for"
     " you: I fix what is wrong in your ads, and I build what your shop asks for. If {{price}} is a"
-    " problem for you, email me at hello@adforge.media. I answer myself."
+    " problem for you, email me at hello@adforge.media and I will give you a discount."
 )
 BEFORE_FOUNDER_NOTE = _FOUNDER_NOTE.format(ask="Add your card")
 AFTER_FOUNDER_NOTE = _FOUNDER_NOTE.format(ask="Pay {price}")

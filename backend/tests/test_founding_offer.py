@@ -206,7 +206,8 @@ def test_the_box_opens_with_julians_note_before_and_after_launch() -> None:
         FOUNDER_LINE,
         "I need 10 paying shops to get into a startup program. Will you be one? Add your card"
         " and I work for you: I fix what is wrong in your ads, and I build what your shop asks"
-        " for. If $25 is a problem for you, email me at hello@adforge.media. I answer myself.",
+        " for. If $25 is a problem for you, email me at hello@adforge.media and I will give you"
+        " a discount.",
     ]
     OfferSettings.objects.update(launched_at=timezone.now())
 
