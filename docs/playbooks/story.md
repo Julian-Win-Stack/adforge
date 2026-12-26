@@ -18,7 +18,7 @@ It is for story ideas. A product-shot idea (close shots of the product, no story
 3. **Start from the idea's want, and choose the one belief the ad changes.** The belief is that this product gets this buyer what they want. What they think before the ad and what they think after it: from "a scarf is only for the cold" to "this one finishes the outfit", for a buyer who wants to look put together. One per ad.
 4. **Find the change that shows it.** A before and an after, a surprise, or a question the viewer wants answered once they know who wants what. The setup is never the puzzle. This is the story.
 5. **Say it in one sentence:** "When ___, ___ happens, because of the product." When the sentence will not come, there is no story yet: go back to the change.
-6. **Plan the beats.** A clear first second (who this is and what they want), the turn, and the payoff: the buyer has what they wanted, with the product worn or in use. The app adds the end card.
+6. **Find the shape, then plan the beats.** Put the before and the after side by side with no words. When a stranger wants the product from those two pictures alone, the beats are the before, the change and the after held. When they would ask "so what?" or "why this one, at this price?", the beats are the setup, why it matters, the change, the proof and the after held. In both, a clear first second shows who this is and what they want, and the after is the buyer having what they wanted, with the product worn or in use. Each beat changes something; one that changes nothing is cut. The app adds the end card.
 7. **The photos come later.** The pictures are chosen when the picked idea is planned. A picture can start a story, but the story is not a walk through the pictures.
 
 ## Where the story comes from, in order
@@ -48,6 +48,10 @@ A stranger watches the ad once in a feed, with the sound off.
 ## The product is the cause
 
 Show the problem or the wanted outcome, then the specific thing this product does about it, with only the proof the page gives. Without the product, the story could not end the way it does. The last thing the story shows is the buyer having what they wanted, with the product worn or in use: a good thing gained, not only a small nuisance gone. A concrete picture in the first second does more than a claim such as "the best".
+
+## The change makes something possible
+
+At the moment things change, and again in the last shot, a person or an animal does the next real thing the change makes possible, and the feeling shows through it. It is an action that fills its seconds, with the eyes on it or on another thing inside the frame. No smile, no held look, nobody only watching: a second person or an animal in the shot does something too. A reflection in a mirror the camera faces, or the path ahead while the camera backs away along it, films as a look at the lens. The other shots stay on what the hands are doing, and no one mimes a problem.
 
 ## Four checks before the ideas are shown
 
@@ -95,6 +99,8 @@ A hand-painted mug with a small fox painted inside, at the bottom.
 4. The change: an ordinary coffee ends with a find.
 5. The sentence: "When she drinks the last of her coffee, a fox is looking up at her, because of the mug."
 6. The beats:
+
+   Two pictures tell it (a full cup, then an empty one with a fox in it), so it has three.
 
    | The camera sees | It means |
    |---|---|

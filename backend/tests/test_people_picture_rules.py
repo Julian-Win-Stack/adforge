@@ -33,10 +33,20 @@ def people_scenes_in(answer: str) -> list[int]:
         picture_rules.BEFORE_FILM_FACT,
         picture_rules.PEOPLE_FILM_FACT,
         picture_rules.PEOPLE_BEFORE_FILM,
+        picture_rules.DEC25_PEOPLE_FILM_FACT,
+        picture_rules.DEC25_PEOPLE_BEFORE_FILM,
         picture_rules.DEC24_PEOPLE_FILM_FACT,
         picture_rules.DEC24_PEOPLE_BEFORE_FILM,
     ],
-    ids=["product", "product-and-people", "people", "saved-product-and-people", "saved-people"],
+    ids=[
+        "product",
+        "product-and-people",
+        "people",
+        "saved-dec25-product-and-people",
+        "saved-dec25-people",
+        "saved-dec24-product-and-people",
+        "saved-dec24-people",
+    ],
 )
 def test_the_film_guidance_is_split_from_the_answer_and_removed_for_a_reread(closing: str) -> None:
     answer = f"Picture ready.\n\n{closing}"

@@ -159,8 +159,10 @@ FILM_END_PICTURE_HELP = (
 FILM_ACTIONS_HELP = (
     "What happens from the first frame to the last, in time order. The video model plays face "
     "and feeling words bigger than they are written: a written smile comes out as a wide grin, "
-    "and 'her eyes fill' comes out as crying. So write what the person does and what their eyes "
-    "go to (their hands, the thing they work on, another person, something off frame), and "
+    "and 'her eyes fill' comes out as crying. So write what the person does. Their "
+    "eyes stay on what their hands are doing, and go somewhere new only when the body does. What "
+    "they are "
+    "on is inside the frame. And "
     "leave face and feeling words out: the feeling shows through what they do. When the shop "
     "owner asks for a bigger reaction or a specific gesture, their words decide. A glint, "
     "sparkle or flash written on a gemstone comes out as a white star burst that covers the "

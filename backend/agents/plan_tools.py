@@ -819,11 +819,13 @@ class _PlanMessage(BaseModel):
         default="",
         description="The one place and light the whole ad happens in, in a few words (a room, "
         "a time of day). The app adds it to every drawn picture request with the look, so the "
-        "shots match. Name more than one place only when the idea moves on purpose. A story "
-        "keeps one place so it reads as continuous. An ad with no story to keep continuous, "
-        f"such as product shots only, may write '{PER_SHOT_PLACE}' followed by the colours and "
+        "shots match. A story that stays in one place reads as continuous. A story that moves to "
+        "another place on purpose, and an ad with no story to keep continuous, such as product "
+        f"shots only, write '{PER_SHOT_PLACE}' followed by the colours and "
         "warmth of light every shot keeps; then each scene's product_setting names its own "
-        "setting, and the app adds no one place to the picture requests.",
+        "setting, and the app adds no one place to the picture requests. In a story that moves, "
+        "each scene's shows and picture request then name its own place and what makes it look "
+        "different from the other one.",
     )
     riskiest_shot: str = Field(
         default="",

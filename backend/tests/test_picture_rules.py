@@ -2,6 +2,7 @@ import pytest
 
 from jobs.picture_rules import (
     BEFORE_IDEAS,
+    DEC25_BEFORE_IDEAS,
     MAIN_BEFORE_IDEAS,
     OLD_BEFORE_IDEAS,
     PHOTOS_FIRST_BEFORE_IDEAS,
@@ -26,6 +27,7 @@ def test_the_ideas_closing_is_split_from_the_page_answer() -> None:
         MAIN_BEFORE_IDEAS,
         PHOTOS_FIRST_BEFORE_IDEAS,
         REASONS_BEFORE_IDEAS,
+        DEC25_BEFORE_IDEAS,
         "More page information.",
     ],
 )

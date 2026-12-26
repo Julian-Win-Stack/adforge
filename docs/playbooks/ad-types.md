@@ -45,10 +45,12 @@ customer or gives a review.
 
 ## How long the ad is
 
-- The length is advice, not a limit. Fifteen seconds hold one person, one question and one change: a setup of about 3 seconds in one shot, the turn in about 4 over one or two shots, and a payoff of about 3. Most stories fit in that.
-- When a story feels crowded, cut a beat before adding seconds. About 20 seconds are for a story that needs a jump in time, the product being used as a step of its own before the payoff, a second person whose reaction is the payoff, or a turn that needs building up to.
+- The length is advice, not a limit. A story's length is its shots added up, and its shots come from its shape, not from the name of its type. Put the before and the after side by side with no words, and ask what a stranger would say.
+- Two pictures tell it: the stranger wants the product from those two alone (a plain outfit, then the same outfit with the product). The parts are the before, the change, and the after held: about 11.5 seconds of shots, about 15 with the end card.
+- Two pictures are not enough: the stranger asks "so what?" of the problem, or "why this one, at this price?" of the product. A practical product or a price that needs a reason is usually here. The parts are the setup, why it matters, the change, the proof, and the after held: about 17 seconds of shots, about 20 with the end card, 22 at most.
+- "Why it matters" is a shot of its own: the problem costs the person something they care about, or it keeps happening, seen in the frame. "Proof" is a shot of its own, seen with no voice: a demonstration, a fact from the page on screen, or a close look at how it is made, with the product in use.
 - Under 15 there is rarely room for the moment and what comes after it; past 30 every extra clip costs the owner more and viewers leave.
-- Keep only the shots the story needs: the moment the product changes something, and the after. A shot that repeats the one before makes the middle sag.
+- Keep only the shots the story needs: the moment the product changes something, and the after. A shot that repeats the one before makes the middle sag. In a story, keep the parts of its shape.
 - In an ad over 20 seconds, show and name the product early.
 - When the owner picks a length shorter than the shots need, drop the setup and keep the turn and the after. When they pick a longer one, add a shot the story needs rather than slowing one, because a slowed shot reads as slow motion.
 

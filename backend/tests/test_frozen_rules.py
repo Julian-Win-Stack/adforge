@@ -434,7 +434,7 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         SHOOTING_NOTE_SHORT,
     )
     from jobs.picture_rules import (
-        BEFORE_IDEAS,
+        DEC25_BEFORE_IDEAS,
         MAIN_BEFORE_IDEAS,
         OLD_BEFORE_IDEAS,
         PHOTOS_FIRST_BEFORE_IDEAS,
@@ -468,7 +468,7 @@ def test_the_ideas_photo_guidance_matches_the_agreed_words() -> None:
         "picture's own people and place, so plan each of those scenes as its picture's own "
         "moment."
     )
-    assert BEFORE_IDEAS == (
+    assert DEC25_BEFORE_IDEAS == (
         "Before you write the ideas. Use both the page and the pictures. Something you see in a"
         " picture can be the start of a story.\n"
         "Start from the want: why anyone wants this kind of thing, and what is better once they"
@@ -868,7 +868,7 @@ def test_a_customer_photo_is_a_drawing_reference_only() -> None:
 # Julian approved these words on Dec 25 2026 after watching 7 ads made with them (spec #2102).
 def test_the_people_notes_match_the_agreed_words() -> None:
     from jobs.picture_rules import (
-        PEOPLE_BEFORE_FILM,
+        DEC25_PEOPLE_BEFORE_FILM,
         PEOPLE_BEFORE_PICTURES,
         PEOPLE_BEFORE_PLAN,
     )
@@ -878,7 +878,10 @@ def test_the_people_notes_match_the_agreed_words() -> None:
         "camera, write what they are in the middle of doing and why, and what their eyes are "
         "on (their hands, the thing they work on, someone else in the scene, something off "
         "frame). Each action is something that gets done within the shot's seconds: a shot "
-        "written as noticing, hesitating, checking or not managing films as mime. A person "
+        "written as noticing, hesitating, checking or not managing films as mime. Where the story "
+        "changes, and in its last shot, the task is the next real thing the change makes "
+        "possible, done with the eyes on it. A second person or an animal in those shots does "
+        "something too. A person "
         "given a task looks at the task; a person given only a feeling, or only the product, "
         "looks at the lens. The camera shows the product, the person does not. Three ways "
         "keep the product in view without anyone showing it: an action that uses the product "
@@ -912,7 +915,7 @@ def test_the_people_notes_match_the_agreed_words() -> None:
         "shop owner asks for a look to the camera, their words decide."
     )
 
-    assert PEOPLE_BEFORE_FILM == (
+    assert DEC25_PEOPLE_BEFORE_FILM == (
         "A person is in this shot. The video model fills time that has no action in it with a"
         " posed smile or a look at the lens. So the actions open with the person already "
         "doing what the picture shows, and carry on. Fill the clip's seconds with small real "
@@ -933,4 +936,40 @@ def test_the_people_notes_match_the_agreed_words() -> None:
         "in, shades their eyes). The camera does the showing: a slow move toward the product,"
         " or an angle that keeps it in view while the person carries on. When the shop owner "
         "asks for a bigger reaction, a look to the camera or a gesture, their words decide."
+    )
+
+
+# Julian asked to ship these words on Dec 25 2026 after watching 7 ads made with them (spec
+# #2121). Each is the wording before it, pinned in full above, with the passages named here.
+def test_the_note_before_the_ideas_gives_a_story_its_shape_and_an_action_after_the_change() -> None:
+    from jobs.picture_rules import BEFORE_IDEAS, DEC25_BEFORE_IDEAS
+
+    shape_comes_after = "the one sentence, then the shots. "
+    action_comes_after = "leaves the models nothing to film but a pose. "
+    assert DEC25_BEFORE_IDEAS.count(shape_comes_after) == 1
+    assert DEC25_BEFORE_IDEAS.count(action_comes_after) == 1
+    assert BEFORE_IDEAS == DEC25_BEFORE_IDEAS.replace(
+        shape_comes_after,
+        f"{shape_comes_after}The two pictures test gives the story its shape, the shape gives it "
+        "its shots, and the shots give it its length. ",
+    ).replace(
+        action_comes_after,
+        f"{action_comes_after}When things change, and in the last shot, someone does the next "
+        "real thing the change makes possible, and the feeling shows through that action. A "
+        "second person or an animal there acts too, and never only watches. ",
+    )
+
+
+def test_the_people_note_before_filming_writes_the_action_after_the_change() -> None:
+    from jobs.picture_rules import DEC25_PEOPLE_BEFORE_FILM, PEOPLE_BEFORE_FILM
+
+    comes_after = "Describe the steps of the action. "
+    assert DEC25_PEOPLE_BEFORE_FILM.count(comes_after) == 1
+    assert PEOPLE_BEFORE_FILM == DEC25_PEOPLE_BEFORE_FILM.replace(
+        comes_after,
+        f"{comes_after}When the plan has someone do a thing because of the change in this shot, "
+        "write that action step by step so it fills the seconds, and give a second person or an "
+        "animal in it something to do as well. What the eyes are on is inside the frame: a "
+        "reflection in a mirror the camera faces, or the path ahead while the camera backs away "
+        "along it, is a look at the lens. ",
     )
