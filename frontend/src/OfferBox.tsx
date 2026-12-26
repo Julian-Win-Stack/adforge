@@ -15,7 +15,7 @@ function FounderNote({ text }: { text: string }) {
   const words = (line: string) =>
     line.split(EMAIL).map((piece, index) =>
       index % 2 ? (
-        <a key={index} href={`mailto:${piece}`}>
+        <a key={index} className="tap-area" href={`mailto:${piece}`}>
           {piece}
         </a>
       ) : (

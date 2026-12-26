@@ -8070,7 +8070,10 @@ button.watch-question-choice:hover:not(:disabled) {
 /* The stop box by the message box while the account is paused (no Ideas card open). */
 .paused-stop {
   width: min(680px, 100%);
+  /* The offer box scrolls inside, so it never pushes the message box off the screen. */
+  max-height: 45dvh;
   margin: 0 auto 8px;
+  overflow-y: auto;
 }
 
 .limit-stop-text {
