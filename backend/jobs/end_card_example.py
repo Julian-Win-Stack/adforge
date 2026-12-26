@@ -154,8 +154,9 @@ def _screen_asset(job: Job, name: str, key: str) -> _Picture | None:
     return _Picture(name, data, size)
 
 
-# Kinds of photo that explain or compare the product more than they show it.
-_NOT_THE_PRODUCT_ITSELF = frozenset(("chart", "how-to", "line-up"))
+# Kinds of photo that explain or compare the product, or show its contents or what it does, more
+# than the product.
+_NOT_THE_PRODUCT_ITSELF = frozenset(("chart", "how-to", "line-up", "content", "result"))
 
 
 type _Rank = tuple[bool, bool, int, bool, bool, int, int]
@@ -304,8 +305,13 @@ class AppCard:
 def _chosen_photo(
     job: Job, assets: ad_words.Assets, changes: dict[str, str], on_card: str
 ) -> _Picture | None:
-    """The photo set with the owner's words, else the Producer's, else the app's own pick."""
-    for named in dict.fromkeys((changes.get(PHOTO), job.end_card_photo)):
+    """The photo set with the owner's words, else the Producer's while it suits the ad's product
+    option, else the app's own pick."""
+    own = job.end_card_photo
+    item = _library_item(job, own) if own else None
+    if item is not None and not product_options.usable(job, [item]):
+        own = ""
+    for named in dict.fromkeys((changes.get(PHOTO), own)):
         if not named:
             continue
         if key := assets.pictures.get(named):
@@ -326,10 +332,15 @@ def _photo_on_card(job: Job) -> str:
     return unescape(found.group(1)) if found else ""
 
 
+def _library_item(job: Job, name: str) -> library.LibraryEntry | None:
+    """The library item a words-page picture name stands for."""
+    number = int(name.removeprefix("picture-").partition(".")[0])
+    return next((item for item in library.library_of(job) if item.number == number), None)
+
+
 def _photo_label(job: Job, name: str) -> str:
     """What the library says a words-page picture shows, with its side of the product."""
-    number = int(name.removeprefix("picture-").partition(".")[0])
-    item = next((item for item in library.library_of(job) if item.number == number), None)
+    item = _library_item(job, name)
     if item is None:
         return ""
     return " ".join(part for part in (item.label, photo_side_label(item.side)) if part)

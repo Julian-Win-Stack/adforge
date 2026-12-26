@@ -146,3 +146,33 @@ def test_a_scene_without_words_and_a_text_only_cut_get_no_picture(tmp_path: Path
     cuts = _cuts((0, 2), (2, 4), (4, 6), clips=(True, True, False))
     draft = _draft(tmp_path, html, cuts, 8)
     assert [scene for scene, _ in draft.scene_previews] == [1]
+
+
+def test_the_scenes_keep_their_words_pictures_when_the_card_is_drawn_apart(tmp_path: Path) -> None:
+    style = "position:absolute;left:120px;top:400px;margin:0;font:700 60px Inter;color:#f00"
+    card = (
+        '<section id="example-card" data-start="end-card:start" data-end="end-card:end" '
+        'style="position:absolute;inset:0;background:#00f"><img src="picture-1.png">'
+        "<b>Shop now</b></section>"
+    )
+    photo = io.BytesIO()
+    Image.new("RGB", (300, 300), (0, 255, 0)).save(photo, "PNG")
+    drawing = draw_words_draft(
+        f'<p style="{style}" data-start="cut:1:start" data-end="cut:1:end">Red line</p>',
+        seconds=2,
+        output=tmp_path / "words.mov",
+        cuts=_cuts((0, 1)),
+        files={"picture-1.png": photo.getvalue()},
+        card=card,
+    )
+    assert drawing.value is not None, drawing.problems
+    [(scene, frames)] = drawing.value.scene_previews
+    assert scene == 1
+    for _, frame in frames:
+        assert _colour_in(frame, (255, 0, 0)) and not _colour_in(frame, (0, 0, 255))
+    held = dict(drawing.value.card_previews)["End card held"]
+    assert _colour_in(held, (0, 0, 255)) and not _colour_in(held, (255, 0, 0))
+    review = drawing.value.review
+    assert review is not None
+    assert review.product_photo_names == ("picture-1.png",)
+    assert review.card_text == ("Shop now",) and review.scenes_without_text == ()

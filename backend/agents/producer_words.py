@@ -69,7 +69,7 @@ internet or script. Set data-start and data-end in seconds or tie them to a cut 
 cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final
 stretch of the ad, and the app puts it there: its logo, product photo, product name, your fact
 line (end_card_line), price, rating, Shop now button and website, whichever this ad has. You
-choose its product photo (end_card_photo): {end_card_example.GOOD_CARD_PHOTO}. So
+choose its product photo (end_card_photo). So
 write only the words over the scenes; anything timed to end-card:start or end-card:end is left
 out. Every other part of the card changes only through {end_card_example.CHANGE_TOOL}, with the
 owner's words that asked for it.

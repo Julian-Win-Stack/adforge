@@ -1,12 +1,15 @@
 """The app puts its own end card on every ad; a part changes only with the owner's words."""
 
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from django.apps import apps
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from agents.end_card_tool import CardChange, ChangeEndCard, _check
 from agents.loop import Refused
 from agents.models import ToolCall
@@ -17,7 +20,7 @@ from agents.producer_words import (
     TYPED_CARD_LEFT_OUT,
     WriteWordsPage,
 )
-from chat.models import Message
+from chat.models import Message, Session
 from gateway.fake import FakeModel
 from jobs import ad_words, end_card_example, words_page
 from jobs.end_card_example import CARD_HEADING, without_typed_card
@@ -205,7 +208,7 @@ def test_the_producer_chooses_the_photo_without_the_owners_words_and_nothing_els
     ready.words_page["pictures"].pop(picture)
     ready.save(update_fields=["words_page"])
     monkeypatch.setattr(end_card_example, "_photo", lambda *_: None)
-    assert "no product photo yet" in "; ".join(end_card_example.app_card(ready).shows)
+    assert 'class="card-photo"' not in end_card_example.app_card(ready).html
     with pytest.raises(Refused):
         _change(
             ready,
@@ -231,6 +234,7 @@ def test_the_photo_named_with_the_words_page_stays_until_the_owner_asks_for_anot
     item = ready.product.library.get(number=int(first[8:].partition(".")[0]))
     item.pk, item.number = None, 90
     item.label, item.side = "The mug from behind", "back"
+    item.file = file_store.save(f"behind{Path(first).suffix}", file_store.read(item.file))
     item.save()
     named = f"picture-90{Path(first).suffix}"
 
@@ -261,6 +265,89 @@ def test_the_photo_named_with_the_words_page_stays_until_the_owner_asks_for_anot
     assert f'src="{first}"' in ad_words.words_and_card(ready.words_page)[1]
     with pytest.raises(Refused):
         _change(ready, "", {"part": "photo", "do": "set", "to": named})
+
+    # Put back, the Producer's own choice shows again.
+    _change(ready, "Use the first photo", {"part": "photo", "do": "put_back"})
+    ready.refresh_from_db()
+    assert ready.words_page is not None
+    assert f'src="{named}"' in ad_words.words_and_card(ready.words_page)[1]
+
+    # A choice that shows another product option leaves the card to the app's pick.
+    ready.product.product_options = ["Red", "Blue"]
+    ready.product.save(update_fields=["product_options"])
+    ready.product.library.filter(number=90).update(option="Red")
+    ready.product_option = "Blue"
+    ready.product.refresh_from_db()
+    assert f'src="{named}"' not in end_card_example.app_card(ready).html
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_apps_pick_stays_on_the_card_until_it_is_put_back(
+    ready: Job, drawn: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept: list[str] = []
+    real = end_card_example._photo
+
+    def pick(job: Job, assets: ad_words.Assets, on_card: str) -> Any:
+        kept.append(on_card)
+        return real(job, assets, on_card)
+
+    monkeypatch.setattr(end_card_example, "_photo", pick)
+    _write(ready, "<p>Hi</p>", "Hand-poured in small batches.")
+    ready.refresh_from_db()
+    assert ready.session is not None
+    Message.objects.create(
+        session=ready.session, role=Message.Role.USER, text="Hide the price please.", seq=1000
+    )
+    _change(ready, "Hide the price", {"part": "price", "do": "hide"})
+    _change(ready, "Hide the price", {"part": "photo", "do": "put_back"})
+    first, on_the_card, put_back = kept
+    assert first == put_back == ""
+    assert on_the_card.startswith("picture-")
+    assert f'src="{on_the_card}"' in drawn[-1][1]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_photo_changed_while_the_page_draws_is_not_written_over(
+    ready: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def draw(html: str, *, output: Path, **_: Any) -> words_page.Drawing[words_page.Draft]:
+        Job.objects.filter(pk=ready.pk).update(end_card_photo="picture-1.png")
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ()))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    with pytest.raises(Refused):
+        _write(ready, "<p>Hi</p>", "Hand-poured in small batches.")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("last", "changes", "photo"),
+    [
+        ("A picture for a card without one.", {"price": ""}, "picture-3.png"),
+        ("Owner's words: “use the red one”.", {"price": "", "photo": "picture-3.png"}, ""),
+    ],
+    ids=["the-producers", "the-owners"],
+)
+def test_a_photo_the_producer_filled_in_before_becomes_its_own_choice(
+    last: str, changes: dict[str, str], photo: str
+) -> None:
+    def notice(said: str) -> dict[str, str]:
+        return {
+            "kind": "end_card_changed",
+            "text": f"change_end_card: photo set to “picture-3.png”. {said}",
+        }
+
+    job = Job.start(Session.objects.create())
+    job.end_card_changes = {"price": "", "photo": "picture-3.png"}
+    job.ad_warnings = [notice("A picture for a card without one."), notice(last)]
+    job.save()
+    import_module("jobs.migrations.0184_end_card_photo_from_producer").move_producer_photos(
+        apps, None
+    )
+    job.refresh_from_db()
+    assert (job.end_card_changes, job.end_card_photo) == (changes, photo)
 
 
 def _photo(position: int = 1, *, colour: bool = False, **fields: str) -> Any:
@@ -315,13 +402,26 @@ def test_a_saved_page_splits_into_the_words_and_the_card(html: str, words: str, 
     assert ad_words.words_and_card(page) == (html, "")
 
 
+def test_a_caption_added_after_a_copied_card_mark_stays_with_the_words() -> None:
+    copied = ad_words.with_card("<p>Hi</p>", "") + "<p>New</p>"
+    page = cast(ad_words.Page, {"html": ad_words.with_card(copied, CARD), "app_card": True})
+    words, card = ad_words.words_and_card(page)
+    assert "<p>Hi</p>" in words and "<p>New</p>" in words and card == CARD
+
+
 def test_a_page_drawn_while_captions_could_restyle_the_card_is_drawn_again() -> None:
     timeline = cast(Any, SimpleNamespace(cuts=[]))
     page = cast(ad_words.Page, {"timings": [], "layer": "words.mov", "app_card": True})
     page["redrawn"] = {"timings": [], "layer": "older.mov", "text": []}
     assert ad_words._rendered_for(page, timeline) is None
+    # A join that would keep the ad as it is draws the page first, and the new drawing no longer
+    # matches the ad made from the old one.
+    assert ad_words.layer_of(page) == "words.mov"
+    with pytest.raises(ad_words._RedrawNeeded):
+        ad_words.measure_saved(Job(words_page=page), timeline)
     page["redrawn"] = {"timings": [], "layer": "again.mov", "text": [], "card_apart": True}
     assert ad_words._rendered_for(page, timeline) is page["redrawn"]
+    assert ad_words.layer_of(page) == "again.mov"
 
 
 @pytest.mark.django_db(transaction=True)

@@ -287,7 +287,15 @@ def loads(pictures: dict[str, str]) -> dict[str, words_page.Picture]:
 
 
 def layer_of(page: Page | None) -> str | None:
-    return page["layer"] if page else None
+    """The drawing an ad of this page is known by: the page's own, or the one that replaced it
+    when the page was drawn before its card was kept apart."""
+    if page is None:
+        return None
+    if not _card_sealed(page, page):
+        redrawn = page.get("redrawn")
+        if redrawn is not None and _card_sealed(page, redrawn):
+            return redrawn["layer"]
+    return page["layer"]
 
 
 def timings_of(timeline: AdTimeline) -> list[list[float]]:
@@ -319,8 +327,9 @@ _CARD_MARK = "\n<!-- The app's end card -->\n"
 
 
 def with_card(words_html: str, card_html: str) -> str:
-    """The page as saved: the Producer's words over the scenes, then the app's card."""
-    return f"{words_html}{_CARD_MARK}{card_html}"
+    """The page as saved: the Producer's words over the scenes, then the app's card. A mark the
+    Producer copied back from the saved page is dropped, so only the app's own parts them."""
+    return f"{words_html.replace(_CARD_MARK.strip(), '')}{_CARD_MARK}{card_html}"
 
 
 def words_and_card(page: Page) -> tuple[str, str]:
@@ -428,10 +437,16 @@ def _measured(
 
 
 def measure_saved(job: Job, timeline: AdTimeline) -> None:
-    """Before a join reuses an earlier render, measure a saved page drawn for this timeline."""
+    """Before a join reuses an earlier render, measure a saved page drawn for this timeline. A
+    page drawn before its card was kept apart is drawn again first, so the join makes the ad
+    anew instead of keeping one whose card the captions restyled."""
     page = job.words_page
-    if page is not None and (saved := _rendered_for(page, timeline)) is not None:
+    if page is None:
+        return
+    if (saved := _rendered_for(page, timeline)) is not None:
         _measured(job, timeline, saved)
+    elif not _card_sealed(page, page):
+        raise _RedrawNeeded(job, timeline)
 
 
 def review_for_join(job: Job, timeline: AdTimeline) -> words_page.ReviewRecord | None:
