@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import show_pictures, tasks
 from agents.loop import SHOWN_EARLIER
-from agents.models import ToolCall
+from agents.models import PLAN_DETAIL, ToolCall
 from agents.one_agent_scenes import (
     _PLANNED_PHOTO,
     DRAWN_BECAUSE_BOX,
@@ -43,6 +43,8 @@ from jobs import (
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import BEFORE_FILM_FACT
+from jobs.plan_form import LIGHT_PER_SHOT
+from jobs.scene_look import OWN_LIGHT_SETTING_LINE
 
 from .conftest import (
     MUG_FRONT,
@@ -751,9 +753,11 @@ def test_an_excluded_source_photo_blocks_descendant_picture_work(
     assert fake_model.edits_asked == paid_edits
 
 
-def test_the_real_size_reaches_the_picture_model_and_comes_back_with_the_picture(
+def test_the_real_size_and_own_light_reach_the_picture_model(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    Job.objects.update(chosen_plan={PLAN_DETAIL: {"place": f"{LIGHT_PER_SHOT} an oak table"}})
+    Scene.objects.update(product_setting="The table in the dark.")
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(calls=[draw()]))
@@ -763,6 +767,8 @@ def test_the_real_size_reaches_the_picture_model_and_comes_back_with_the_picture
     [drawn] = handoffs("draw_scene_picture")
     assert FIRST_DESCRIPTION in drawn["prompt"]
     assert REAL_SIZE_LINE.format(size=REAL_SIZE) in drawn["prompt"]
+    own_light = OWN_LIGHT_SETTING_LINE.format(setting="The table in the dark.")
+    assert own_light in drawn["prompt"].splitlines()
     [finished] = recent_results(fake_model)
     assert REAL_SIZE in finished.text
     made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)

@@ -48,6 +48,7 @@ from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.plan_form import PHOTO_DETAIL_FACT
+from jobs.scene_look import light_per_shot
 
 from .draw_starting_picture import WHICH_PRODUCT, current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
@@ -136,6 +137,12 @@ MOST_MATCHED = 2
 MATCH_LINE = (
     "another shot of this ad: keep the same people, their clothes and hair, the room and the "
     "light; don't copy its framing, its pose or its product."
+)
+# The same line for a plan whose product changes the light or the look (LIGHT_PER_SHOT).
+MATCH_LINE_OWN_LIGHT = (
+    "another shot of this ad: keep the same people, their clothes and hair, and the room; take "
+    "the light and the look from the scene's words, not from this picture; don't copy its "
+    "framing, its pose or its product."
 )
 # A worn or held photo is cut to a square this many times its main part's longer side around
 # it (clamped per side to the photo), and that cut is used as the photo.
@@ -318,10 +325,11 @@ def matched_refusal(job: Job, scene: int, numbers: list[int]) -> str:
 def matched(job: Job, numbers: list[int]) -> list[tuple[str, str]]:
     """The (picture key, line) of each named scene's current picture, for the picture model."""
     pictures = []
+    line = MATCH_LINE_OWN_LIGHT if light_per_shot(job) else MATCH_LINE
     for number in numbers:
         found = current_scene_picture(job, number)
         if isinstance(found, ProducedItem):
-            pictures.append((found.file, f"scene {number}'s picture, {MATCH_LINE}"))
+            pictures.append((found.file, f"scene {number}'s picture, {line}"))
     return pictures
 
 

@@ -38,6 +38,7 @@ from jobs.plan_form import (
     AD_TARGET_LIMIT,
     EARLIER_PRESENTER,
     FILMED_CUT_LIMIT,
+    LIGHT_PER_SHOT,
     MUSIC_FROM_FEELING,
     AdLook,
     AdPlanChoices,
@@ -780,6 +781,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 
 PER_SHOT_PLACE = "per shot:"
+# What the place is called in the look: the ad's one place, or what every shot keeps.
+ONE_PLACE_LABEL = "Place"
+EVERY_SHOT_LABEL = "Every shot keeps"
 _PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot", "clip_look")
 _CONTAINER_BOX = "product_container"
 OWNER_SIZE_BOX = (
@@ -827,7 +831,15 @@ class _PlanMessage(BaseModel):
         "warmth of light every shot keeps; then each scene's product_setting names its own "
         "setting, and the app adds no one place to the picture requests. In a story that moves, "
         "each scene's shows and picture request then name its own place and what makes it look "
-        "different from the other one.",
+        "different from the other one. When the product is what changes the light, or how the "
+        "whole room or person looks, between the start and the end (a blind that lets the "
+        f"morning in), write '{LIGHT_PER_SHOT}' followed by the place and the colours every shot "
+        "keeps, and leave out the light or look that changes. Each scene's product_setting then "
+        "names its own light and look in that same place: before the product, without what it "
+        "gives; after, changed by it. The app adds no shared light to the picture requests, so a "
+        "scene that does not name its light gets one nobody chose. In a story that also moves, "
+        "use the same words and leave the place out too. Most products change neither, and one "
+        "place and one light for the whole ad keeps those shots continuous.",
     )
     riskiest_shot: str = Field(
         default="",
@@ -846,13 +858,17 @@ class _PlanMessage(BaseModel):
         description="In one or two sentences, describe the light, place, colours and movement "
         "that fit the ad's feeling and product. The app adds the look to every drawn picture "
         "request and shows it with the words page. The video model never receives it. When "
-        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look.",
+        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look. When it "
+        f"says '{LIGHT_PER_SHOT}', leave out the light or look the product changes.",
     )
     clip_look: str = Field(
         default="",
         description="One sentence on the camera, light, colour and texture all clips of this "
         "ad share, so the shots cut together. Code adds it word for word to the end of the "
-        "shot description in every clip request. Leave it blank on a replan to keep it.",
+        "shot description in every clip request. When the place box says "
+        f"'{LIGHT_PER_SHOT}', leave out the light or look the product changes: each clip's own "
+        "description gives it. Leave it blank on a replan to keep it, except when the place box "
+        "changes to that: then write it again without that light or look.",
     )
 
 
@@ -1126,10 +1142,12 @@ def _first_plan(job: Job) -> bool:
 
 def _look_with_place(look: str, place: str) -> str:
     place = place.strip().rstrip(".").rstrip()
-    label = "Place"
-    if place.casefold().startswith(PER_SHOT_PLACE):
-        place = place[len(PER_SHOT_PLACE) :].strip()
-        label = "Every shot keeps"
+    label = ONE_PLACE_LABEL
+    for own in (PER_SHOT_PLACE, LIGHT_PER_SHOT):
+        if place.casefold().startswith(own):
+            place = place[len(own) :].strip()
+            label = EVERY_SHOT_LABEL
+            break
     if not place or place.casefold() in look.casefold():
         return look
     return f"{look} {label}: {place}.".strip()
