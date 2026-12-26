@@ -943,13 +943,13 @@ def test_the_people_notes_match_the_agreed_words() -> None:
 # Julian asked to ship these words on Dec 25 2026 after watching 7 ads made with them (spec
 # #2121). Each is the wording before it, pinned in full above, with the passages named here.
 def test_the_note_before_the_ideas_gives_a_story_its_shape_and_an_action_after_the_change() -> None:
-    from jobs.picture_rules import BEFORE_IDEAS, DEC25_BEFORE_IDEAS
+    from jobs.picture_rules import DEC25_BEFORE_IDEAS, PARTS_BEFORE_IDEAS
 
     shape_comes_after = "the one sentence, then the shots. "
     action_comes_after = "leaves the models nothing to film but a pose. "
     assert DEC25_BEFORE_IDEAS.count(shape_comes_after) == 1
     assert DEC25_BEFORE_IDEAS.count(action_comes_after) == 1
-    assert BEFORE_IDEAS == DEC25_BEFORE_IDEAS.replace(
+    assert PARTS_BEFORE_IDEAS == DEC25_BEFORE_IDEAS.replace(
         shape_comes_after,
         f"{shape_comes_after}The two pictures test gives the story its shape, the shape gives it "
         "its shots, and the shots give it its length. ",
@@ -959,6 +959,59 @@ def test_the_note_before_the_ideas_gives_a_story_its_shape_and_an_action_after_t
         "real thing the change makes possible, and the feeling shows through that action. A "
         "second person or an animal there acts too, and never only watches. ",
     )
+
+
+# Julian asked to ship these words on Dec 26 2026 after watching 7 ads made with them (spec
+# #2125): what the buyer misses and why to buy come before the story.
+def test_the_note_before_the_ideas_asks_what_is_missed_and_why_to_buy_before_the_story() -> None:
+    from jobs.picture_rules import BEFORE_IDEAS, PARTS_BEFORE_IDEAS, STORY_END, STORY_START
+
+    assert STORY_START == (
+        "The first shot shows what the person misses, and they do not have the product yet: it "
+        "is not on them, not in use and not in the picture, even hidden under something. The ad "
+        "ends with them having it."
+    )
+    assert STORY_END == (
+        "The last shot happens in the moment the person wanted the product for (the party, the "
+        "drive, the first day), and they have what they wanted, with the product worn or in use. "
+        "Getting ready, deciding and putting it on belong to the start or the middle."
+    )
+    told = PARTS_BEFORE_IDEAS
+    for before, now in (
+        (
+            "order: the want, the buyer in one moment, the one belief the ad changes, the change "
+            "that shows it, the one sentence, then the shots. The two",
+            "order: the buyer in one moment and the want, what this person loses or misses today "
+            "without the product, the scene that shows why to buy this product at this price, and "
+            "only then the one belief the ad changes, the change that shows it, the one sentence "
+            "and the shots. When nothing real is missed, the idea is not there yet: find another. "
+            f"{STORY_START} The viewer sees the product do the thing that makes it worth buying; "
+            "words on screen may name it and do not count alone, and a reason is never made up. "
+            f"{STORY_END} Keep asking 'so what?' until that ending is worth the product's price."
+            "\nThe two",
+        ),
+        (
+            "Something changes between the first shot and the last, and the product causes it: "
+            "the story ends with the buyer having what they wanted, the product worn or in use. ",
+            "Before you write a shot, say what it does for the story; a shot the viewer would "
+            "not miss is left out. Something changes between the first shot and the last, the "
+            "product causes it, and the two pictures look different because of it. ",
+        ),
+        (
+            "Recommend the story that would make a stranger want the product most, unless",
+            "Recommend the story whose ending is most worth the product's price to a stranger, "
+            "unless",
+        ),
+        (
+            "the idea the owner picks. ",
+            "the idea the owner picks. One exception: when the product is used on a screen or on "
+            "paper and has no body to film, the scene that shows why to buy it names the shop's "
+            "own picture of it. ",
+        ),
+    ):
+        assert told.count(before) == 1
+        told = told.replace(before, now)
+    assert told == BEFORE_IDEAS
 
 
 def test_the_people_note_before_filming_writes_the_action_after_the_change() -> None:
@@ -973,6 +1026,95 @@ def test_the_people_note_before_filming_writes_the_action_after_the_change() -> 
         "animal in it something to do as well. What the eyes are on is inside the frame: a "
         "reflection in a mirror the camera faces, or the path ahead while the camera backs away "
         "along it, is a look at the lens. ",
+    )
+
+
+def _handed_over(idea_boxes: dict[str, str], shot_boxes: dict[str, str]) -> str:
+    """What the plan step is told of a picked idea with these boxes on it and its only shot."""
+    from agents.plan_card import _idea_detail
+
+    idea = {
+        "title": "Still hot",
+        "kind": "Original",
+        "seconds": 20,
+        "built_on": "Hot coffee.",
+        "opens": "She reaches for her cup.",
+        "story_shape": "built",
+        "why_it_matters": "Her coffee is cold again.",
+        "proof": "Steam still rises at noon.",
+        **idea_boxes,
+        "shots": [{"shows": "She drinks.", "done_because": "She types on.", **shot_boxes}],
+    }
+    return _idea_detail(idea, whole_ad=True, special="")
+
+
+# Julian asked to ship these words on Dec 26 2026 (spec #2125).
+def test_a_picked_story_hands_over_what_is_missed_why_to_buy_and_what_each_shot_does() -> None:
+    from agents.plan_card import STORY_SCENES_NOTE, STORY_SHOTS_NOTE
+
+    assert STORY_SCENES_NOTE == (
+        "Carry the story's start, its reason to buy and its end into the plan. The first scene "
+        "shows "
+        "what the person misses, and the product is not in its picture. In the scene that shows "
+        "why "
+        "to buy, the viewer sees the product do it; words on screen may name it and do not stand "
+        "in "
+        "for it. When that scene names one of the shop's own pictures of a screen or a page, show "
+        "that picture itself, big enough to read, and never a drawn screen or page. The last scene "
+        "is set where the change says the last shot happens. When the change says the product "
+        "makes "
+        "the light, or how the whole room or person looks, different between the start and the "
+        "end, "
+        "start the plan's place box with 'light per shot:' and give each scene its own light and "
+        "look, so the start is drawn without what the product gives and the end is drawn changed "
+        "by it. When it does not, the shots share one light."
+    )
+    assert STORY_SHOTS_NOTE == (
+        "Carry these into the plan and the pictures. Each shot does for the ad what its line says "
+        "it "
+        "does. Where a shot names "
+        "what someone does because of the change, write that action into the scene step by step, "
+        "long enough to fill its seconds, and put whoever does it and the thing they do it with in "
+        "its starting picture. When the story "
+        "moves to another place, write each place into its own shot's picture request, with what "
+        "makes it look different from the other one and the camera far enough back to see where we "
+        "are."
+    )
+    assert _handed_over({}, {"does_for_story": "Shows her giving up on the cup."}) == (
+        "“Still hot”, Original, 20 seconds; built on: Hot coffee. The whole ad: She reaches for "
+        "her cup. Why it fits:  The story's shape: built. What this person misses without the "
+        "product, which the ad starts on: Her coffee is cold again. The scene that shows why to "
+        "buy it at this price: Steam still rises at noon. Shots the owner approved, in order: "
+        "1. She drinks. (what it does for the story: Shows her giving up on the cup) (done "
+        f"because of the change: She types on) {STORY_SCENES_NOTE} {STORY_SHOTS_NOTE}"
+    )
+
+
+# What a chat with an idea saved in spec #2121's form was sent (ADR 0026).
+def test_a_picked_idea_saved_in_the_older_form_hands_over_the_words_it_did() -> None:
+    from agents.plan_card import OLD_STORY_SHOTS_NOTE
+
+    assert OLD_STORY_SHOTS_NOTE == (
+        "Carry these into the plan and the pictures. Each shot keeps its part of the story and "
+        "changes what its line says it changes. Where a shot names "
+        "what someone does because of the change, write that action into the scene step by step, "
+        "long enough to fill its seconds, and put whoever does it and the thing they do it with in "
+        "its starting picture. When the story "
+        "moves to another place, write each place into its own shot's picture request, with what "
+        "makes it look different from the other one and the camera far enough back to see where we "
+        "are."
+    )
+    told = _handed_over(
+        {"swap": "A plain cup would let it go cold."},
+        {"part": "the change", "different_at_end": "The coffee is hot."},
+    )
+    assert told == (
+        "“Still hot”, Original, 20 seconds; built on: Hot coffee. The whole ad: She reaches for "
+        "her cup. Why it fits:  The story's shape: built. Why it matters, in a shot of its own: "
+        "Her coffee is cold again. The proof, in a shot of its own: Steam still rises at noon. "
+        "Shots the owner approved, in order: 1. She drinks. (part: the change) (different when "
+        "it ends: The coffee is hot) (done because of the change: She types on) "
+        f"{OLD_STORY_SHOTS_NOTE}"
     )
 
 

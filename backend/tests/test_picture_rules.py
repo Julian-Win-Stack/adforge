@@ -5,6 +5,7 @@ from jobs.picture_rules import (
     DEC25_BEFORE_IDEAS,
     MAIN_BEFORE_IDEAS,
     OLD_BEFORE_IDEAS,
+    PARTS_BEFORE_IDEAS,
     PHOTOS_FIRST_BEFORE_IDEAS,
     REASONS_BEFORE_IDEAS,
     split_picture_answer,
@@ -28,6 +29,7 @@ def test_the_ideas_closing_is_split_from_the_page_answer() -> None:
         PHOTOS_FIRST_BEFORE_IDEAS,
         REASONS_BEFORE_IDEAS,
         DEC25_BEFORE_IDEAS,
+        PARTS_BEFORE_IDEAS,
         "More page information.",
     ],
 )
