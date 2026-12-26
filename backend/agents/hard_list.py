@@ -14,7 +14,7 @@ as a tool answer with a reason, and lives here only if it refuses a wish."""
 
 from adforge.retry import OutsideServiceDown
 from jobs import owner_parts, page, scene_references, work
-from jobs.library import library_of
+from jobs.library import library_of, shown_as_it_is
 from jobs.models import Job, Scene
 
 from .loop import Refused
@@ -42,14 +42,17 @@ def refuse_part_picture_elsewhere(scene: Scene, numbers: list[int]) -> None:
             )
 
 
-def refuse_how_to_photo(job: Job, numbers: list[int]) -> None:
+def refuse_how_to_photo(job: Job, numbers: list[int], *, filming: bool = False) -> None:
     """Refuse sending any of the library items `numbers` to the picture model when it is one
     of the page's how-to photos, or a version of one (Julian, Nov 10 2026 02:00): its posed
-    hands and drape would be copied, so it is followed for its steps in words only."""
+    hands and drape would be copied, so it is followed for its steps in words only. `filming`
+    a shot that starts from one draws nothing from it, so one shown as it is goes through."""
     library = {item.number: item for item in library_of(job, include_customer_photos=True)}
     for number in numbers:
         item = library.get(scene_references.original_number(job, number))
-        if item is not None and item.kind == "how-to":
+        if item is None or (filming and shown_as_it_is(item)):
+            continue
+        if item.kind == "how-to":
             raise Refused(
                 f"Library item {number} is a how-to photo: it is never sent to the picture "
                 "model, so its pose can't be copied. Follow its steps in words in what you "

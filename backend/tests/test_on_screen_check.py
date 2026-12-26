@@ -588,16 +588,20 @@ def test_page_photos_are_checked_in_the_background_after_the_page_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     queued: list[tuple[str, ...]] = []
-    monkeypatch.setattr(
-        on_screen_check.check_unchecked,
-        "apply_async",
-        lambda args, **_: queued.append(args),
-    )
+    page_words: list[str] = []
+
+    def queue(args: tuple[str, ...], **_: Any) -> None:
+        queued.append(args)
+        page_words.append(Job.objects.get(pk=args[0]).product.page_text)
+
+    monkeypatch.setattr(on_screen_check.check_unchecked, "apply_async", queue)
     write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     job = Job.objects.get()
 
     # The page read and the plan didn't wait for a check.
     assert queued and set(queued) == {(str(job.pk),)}
+    # A check started at once already knows what the page sells.
+    assert set(page_words) == {job.product.page_text} != {""}
     assert not ModelCall.objects.filter(purpose="check_on_screen").exists()
     assert set(job.product.library.values_list("on_screen", flat=True)) == {""}
 

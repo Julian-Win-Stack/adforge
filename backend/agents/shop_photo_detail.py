@@ -3,7 +3,7 @@
 import re
 
 from jobs import library_items, photo_quality, real_photo, scene_references
-from jobs.library import LibraryEntry
+from jobs.library import LibraryEntry, only_cropped
 from jobs.models import Scene
 
 from . import asked_changes
@@ -33,7 +33,7 @@ _USE_AS_SHOT = re.compile(
 
 def fit_used(item: LibraryEntry, method: real_photo.FitChoice) -> real_photo.FitChoice:
     """The fit code really makes when asked for `method` on this photo."""
-    if real_photo.cut_instead_of_extended(item.file, item.alone, method):
+    if only_cropped(item) or real_photo.cut_instead_of_extended(item.file, item.alone, method):
         return "crop"
     return method
 

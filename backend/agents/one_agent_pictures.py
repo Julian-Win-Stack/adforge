@@ -10,6 +10,7 @@ from django.utils import timezone
 from pydantic import Field
 
 from chat.models import Message
+from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from jobs import (
     as_the_product,
@@ -117,6 +118,12 @@ class _MeasureKeptPhoto(Exception):
 
 
 @dataclass(frozen=True)
+class _CheckOnScreen:
+    scene: Scene
+    item: library.LibraryEntry
+
+
+@dataclass(frozen=True)
 class _CheckPastePose:
     scene: Scene
     photo: str
@@ -194,6 +201,14 @@ class UseShopPhoto(AdTool, PhotoFit):
                 photo_polish.product_pixels(pending.scene.job, checked)
                 measured = (pending.scene.pk, checked.file, checked.on_screen)
                 continue
+            if isinstance(answer, _CheckOnScreen):
+                # Returned, not raised, to keep any receipts for preparing the crop. The verdict
+                # is the library's, so the ad pays for it, not this call.
+                with charged_to(None):
+                    checked = screened(answer.scene, answer.item)
+                if not checked.on_screen:
+                    measured = (answer.scene.pk, checked.file, checked.on_screen)
+                continue
             if isinstance(answer, _CheckPastePose):
                 # Keep any receipts for preparing the crop, then ask with the ad unlocked.
                 poses[answer.key] = pose_fit.ask(
@@ -211,7 +226,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         measured: tuple[int, str, str] | None,
         poses: dict[tuple[int, str, str], str | None],
         paste_entries: _PasteEntries,
-    ) -> str | ToolResult | Refused | _CheckPastePose:
+    ) -> str | ToolResult | Refused | _CheckOnScreen | _CheckPastePose:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
@@ -235,6 +250,9 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
             return Refused(line)
         original = library_photo = self.photo(scene)
+        as_it_is = self.as_it_is(original)
+        if as_it_is is not self:
+            return as_it_is._run(call, measured, poses, paste_entries)
         customer = customer_face.must_replace(scene.job, original)
         if customer:
             reason = ""
@@ -313,7 +331,11 @@ class UseShopPhoto(AdTool, PhotoFit):
                     )
                     refusal.record()
                     return refusal
-                changes = [self.focus_note(), self.fit_note(original)]
+                changes = [
+                    self.as_it_is_note(original),
+                    self.focus_note(),
+                    self.fit_note(original),
+                ]
                 if self.fit_used(original) == "extend":
                     painted = real_photo.extension_edges(original.file)
         one_agent_scenes.require_idle_scene(scene)
@@ -326,6 +348,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             original, scene, self.real_product_in_scene
         )
         polish_required = False
+        # A picture shown as it is never goes in a new place, so its verdict comes first.
+        if (
+            not kept
+            and not library_photo.on_screen
+            and measured != (scene.pk, library_photo.file, library_photo.on_screen)
+        ):
+            return _CheckOnScreen(scene, library_photo)
         if kept:
             if library_photo.on_screen != on_screen_check.PASSES and measured != (
                 scene.pk,
@@ -370,7 +399,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                     source_crop=source_crop,
                     polish_required=polish_required,
                 )
-                note_failed_start(scene, library_photo, check_missing=not kept)
+                note_failed_start(scene, library_photo, check_missing=not kept and measured is None)
                 return answer
         except PhotoFitRefused as refusal:
             refusal.record()
@@ -648,6 +677,7 @@ def fit_photo(step: SceneStep) -> ProducedItem:
     tool = UseShopPhoto.model_validate(call.arguments)
     source = step.pictures_sent[0]
     original = library.LibraryEntry.model_validate(source)
+    tool = tool.as_it_is(original)
     scene = step.scene
     if (
         tool.method != "draw_around"

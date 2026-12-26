@@ -1177,6 +1177,8 @@ def keep_page(
             transaction.on_commit(lambda: product_card.resume(job))
         # The look line is written from the page's real photos, already in the library.
         transaction.on_commit(lambda: product_look.start(job))
+        # The on-screen checks read the page's words, so they start once the page is saved.
+        on_screen_check.check_soon(job)
         queue_page_branding(job, product.page_html_key, download.charset)
 
 

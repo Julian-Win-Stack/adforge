@@ -55,6 +55,7 @@ from jobs.library import (
     PagePhoto,
     TrueCrop,
     library_of,
+    shown_as_it_is,
 )
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import ONE_PHOTO_FACT, PICTURE_FIX_FACTS
@@ -1004,7 +1005,8 @@ def _captionless_file(scene: Scene, photo: LibraryEntry, *, saved_only: bool = F
         raise frame_words.WordsRemain(PHOTO_CAPTIONS_ON_PRODUCT)
     if words.remain:
         raise frame_words.WordsRemain(PHOTO_CAPTIONS_NOT_ERASED)
-    if not words.blocks:
+    # The words on a screen or a page are what the picture shows, so they are not erased.
+    if not words.blocks or shown_as_it_is(photo):
         return photo.file
     if saved_only:
         if words.erased and file_store.used(words.erased):

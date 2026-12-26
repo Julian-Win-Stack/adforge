@@ -3,7 +3,10 @@
 import pytest
 
 from jobs.library import LibraryEntry, LookFrame, Made, OwnerPhoto, PagePhoto
+from jobs.on_screen_check import OWN_SCREEN_OR_PAGE
 from jobs.plan_checks import (
+    _photo_options,
+    _photo_problems,
     check_plan,
     photo_this_way_problem,
     product_shot_problems,
@@ -31,6 +34,35 @@ def photo(number: int, colour: str) -> LibraryEntry:
         label="The product from the front.",
         source=PagePhoto(photo=number),
     )
+
+
+def test_a_start_picture_of_the_products_own_page_is_not_called_a_picture_without_it() -> None:
+    page = photo(1, "none").model_copy(
+        update={"kind": "how-to", "on_screen": "yes", "on_screen_note": OWN_SCREEN_OR_PAGE}
+    )
+    size_chart = photo(2, "none").model_copy(update={"kind": "chart", "on_screen": "no"})
+    library = {1: page, 2: size_chart}
+
+    assert not _photo_problems(1, library, "", real_start=True)
+    [finding] = _photo_problems(2, library, "", real_start=True)
+    assert "does not show the actual product" in finding.text
+
+
+def test_the_option_of_a_start_picture_of_the_products_own_page_counts() -> None:
+    page = photo(1, "none").model_copy(
+        update={
+            "kind": "chart",
+            "option": "Digital",
+            "on_screen": "yes",
+            "on_screen_note": OWN_SCREEN_OR_PAGE,
+        }
+    )
+    start = _shot(start_photo=1)
+    form = PlanForm.model_validate(plan()).model_copy(
+        update={"scenes": [start], "product_photos": []}
+    )
+    assert _photo_options(form, {1: page}) == {"Digital"}
+    assert _photo_options(form, {1: page.model_copy(update={"on_screen": "no"})}) == set()
 
 
 @pytest.mark.parametrize(
@@ -322,6 +354,9 @@ def test_a_plain_photo_start_is_asked_for_its_place_and_a_photo_in_a_place_is_no
     assert "place and light drawn around the real product" in problems[0]
     assert not any("starts from a plain shop photo" in problem for problem in problems)
     assert "place and light drawn around" not in problems[1]
+
+    page = library[0].model_copy(update={"on_screen": "yes", "on_screen_note": OWN_SCREEN_OR_PAGE})
+    assert product_shot_problems([plain], [page], checking=(1,)) == []
 
 
 def test_the_plan_asks_which_photo_shows_the_product_this_way() -> None:

@@ -11,6 +11,8 @@ from agents import tasks
 from agents.loop import SHOWN_EARLIER, ToolResult
 from agents.models import ToolCall
 from agents.one_agent_pictures import ShowSceneCloseFrame, UseShopPhoto
+from agents.scene_agent import new_place_photo
+from agents.scene_agent.silent import SHOWN_AS_IT_IS
 from agents.scene_prompts import (
     PINNED_CAMERA_PACE,
     PRODUCT_STAYS_STILL,
@@ -21,7 +23,7 @@ from chat.models import Attachment, Message, PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
-from jobs import library, notices, photo_quality, work
+from jobs import library, notices, on_screen_check, photo_quality, work
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 from jobs.picture_rules import BEFORE_FILM_FACT
 
@@ -319,7 +321,11 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
 
 
 def test_out_of_range_crops_are_fitted_and_previewed(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings.QUALITY_CHECKS = False
     write_shop_photo_plan(producer, fake_model, product_page_url)
@@ -333,6 +339,53 @@ def test_out_of_range_crops_are_fitted_and_previewed(
     cropped = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert cropped.sent is not None
     assert cropped.sent["form"]["focus_x"] == 100
+
+    # A page of the product itself is shown as it is, whatever the call asks.
+    Job.objects.get().product.library.filter(number=1).update(
+        kind="how-to", on_screen="yes", on_screen_note=on_screen_check.OWN_SCREEN_OR_PAGE
+    )
+    producer.told(
+        "Open on the shop's page.",
+        (
+            "use_shop_photo",
+            {"scene": 1, "library_item": 1, "method": "draw_around", "around": "A desk."},
+        ),
+        "Here is the page.",
+    )
+    assert (
+        SHOWN_AS_IT_IS.format(number=1, fit="cut it to", bands="")
+        in (results_of("use_shop_photo")[-1])
+    )
+    page = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("pk")
+    assert page.sent is not None
+    assert (page.sent["form"]["how"], page.sent["form"]["sharpened"]) == ("cropped", False)
+    assert not fake_model.edits_asked and not producer.steps.held
+    # One not checked yet is checked before it could be set in a new place as a plain photo.
+    replace_front_photo(_png(_detailed_photo(2100)))
+    Job.objects.get().product.library.filter(number=1).update(on_screen="", on_screen_note="")
+    Job.objects.get().scenes.filter(number=1).update(
+        on_screen="product", saved_person_in_shot=False, product_setting="On a desk."
+    )
+    monkeypatch.setattr(new_place_photo, "is_plain", lambda _: True)
+    fake_model.answer_unscripted(
+        "check_on_screen",
+        lambda _: {
+            "taken_by": "shop",
+            "problems": [],
+            "on_screen": "yes",
+            "reason": "Clear.",
+            "own_screen_or_page": "yes",
+        },
+    )
+    unchecked = {"scene": 1, "library_item": 1}
+    producer.told("Open on it again.", ("use_shop_photo", unchecked), "Here is the page.")
+    assert (
+        SHOWN_AS_IT_IS.format(number=1, fit="cut it to", bands="")
+        in (results_of("use_shop_photo")[-1])
+    )
+    producer.told("Film it.", film(seconds=5), "The clip is being filmed.")
+    assert results_of("film")[-1].startswith("Started filming scene 1.")
+
     producer.told(
         "Check an unusable crop.",
         ("show_close_frame", {"scene": 1, "closeness": "NaN"}),

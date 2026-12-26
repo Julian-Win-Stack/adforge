@@ -680,6 +680,21 @@ def entry(row: LibraryItem) -> LibraryEntry:
     )
 
 
+def shown_as_it_is(item: LibraryEntry) -> bool:
+    """Whether a shot keeps this picture's own pixels, with no drawing, polish or sharpening: it
+    passed the on-screen check as the product's own screen or pages. The kind doesn't decide: a
+    how-to photo of a product with a body is not one."""
+    return item.on_screen == on_screen_check.PASSES and item.on_screen_note.endswith(
+        on_screen_check.OWN_SCREEN_OR_PAGE
+    )
+
+
+def only_cropped(item: LibraryEntry) -> bool:
+    """Whether a picture shown as it is may only be cropped: extending sends the picture to the
+    picture model, and a how-to never goes there."""
+    return item.kind == "how-to" and shown_as_it_is(item)
+
+
 def available_library(product: Product) -> QuerySet[LibraryItem]:
     """The library's items available to existing readers."""
     return product.library.exclude(source__came_from=CUSTOMER_PHOTO_SOURCE)
