@@ -499,7 +499,7 @@ def without_typed_card(html: str) -> tuple[str, bool]:
 
 
 # What the Producer looks for when it names the card's photo. Its own pick is a real photo, never a
-# drawing, which can get the product wrong (Julian, Dec 26). The owner may still ask for a drawn one.
+# drawing, which can get the product wrong (Julian, Dec 26). The owner may ask for a drawn one.
 GOOD_CARD_PHOTO = (
     "Prefer the whole product seen from the front, in this ad's option and colour, easy to read at "
     "card size, with nothing added over it (promo words, arrows, measurements, panels; the "
