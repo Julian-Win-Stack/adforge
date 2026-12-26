@@ -118,6 +118,22 @@ export function WatchQuestion({
     send(left === undefined ? null : "own_words", left, "own_words").catch(() => undefined);
   }
 
+  /** Sends what is lit and written. An emptied row takes back the words sent before: the lit
+   * answer stays without them, and with none lit no answer is left. */
+  function sendRow() {
+    if (busy || !sendable) return;
+    if (lit !== null || ownWords.trim()) keep(lit ?? "own_words", ownWords.trim(), "own_words");
+    else
+      send(null, undefined, "own_words").then(
+        () => {
+          close();
+          // A space left in the row would hide its hint.
+          setOwnWords("");
+        },
+        () => undefined,
+      );
+  }
+
   const picking = answer === null || changing;
   const around = answer !== null ? null : again ? ASKED_AGAIN : FIRST_ASK;
   const happy = answer === "yes" && !picking;
@@ -128,6 +144,7 @@ export function WatchQuestion({
   const next = own ? "Change it free" : "Fix it free";
   const chosen = own ? `“${sentWords}”` : ANSWERS.find(([one]) => one === answer)?.[1];
   const thanked = happy && !downloads;
+  const sendable = ownWords.trim() !== "" || sentWords !== "";
   const ownOpen = opened || ownWords.trim() !== "";
   return (
     <section
@@ -167,7 +184,7 @@ export function WatchQuestion({
           className="watch-question-own"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ownWords.trim()) keep(lit ?? "own_words", ownWords, "own_words");
+            sendRow();
           }}
         >
           <textarea
@@ -188,7 +205,7 @@ export function WatchQuestion({
             <button
               type="submit"
               className="post-question-send tap-area"
-              disabled={busy || !ownWords.trim()}
+              disabled={busy || !sendable}
             >
               Send
             </button>

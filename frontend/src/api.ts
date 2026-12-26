@@ -1244,7 +1244,8 @@ export type SharedAnswerLook = {
 };
 
 /** Keeps the viewer's answer under a shared video (a different one replaces it, null takes it
- * off), or with `text` the words they sent after it. Answers what is kept. */
+ * off), or with `text` the words they sent after it, blank to take those back. Answers what is
+ * kept. */
 export async function answerSharedVideo(
   code: string,
   viewer: string,

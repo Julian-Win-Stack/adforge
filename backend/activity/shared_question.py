@@ -2,8 +2,9 @@
 good enough to post?". It is asked of whoever opens a link made from a staff account's session,
 staff included, though nothing staff answer is kept. Each viewer's answer is kept against the
 link, with what they type under it, or only their own words with no pick (ticket #2072); they
-may change it later, or take it off (ticket #2112). Staff hear of it by email
-(activity/answer_mail.py), and each step is recorded (activity/box_steps.py)."""
+may change it later, take it off (ticket #2112), or take back only the words (ticket #2117).
+Staff hear of it by email (activity/answer_mail.py), and each step is recorded
+(activity/box_steps.py)."""
 
 from typing import Any
 
@@ -147,8 +148,9 @@ def save(
 ) -> tuple[SharedAnswer, bool]:
     """Keeps the viewer's tap, and with `text` what they sent under it. A different answer
     replaces the earlier one and its text, keeping only text that comes with it; under one
-    answer, different text replaces the earlier text. Gives the answer kept and
-    whether anything new was."""
+    answer, different text replaces the earlier text, and blank text takes it back. Gives the
+    answer kept and whether there is anything new to tell staff, which words taken back are
+    not."""
     words = _clean(text)
     with transaction.atomic():
         _, first = SharedAnswer.objects.get_or_create(
@@ -170,7 +172,12 @@ def save(
             kept.text = words
             kept.text_sent_at = timezone.now()
             new = True
-        if new:
+        erased = text is not None and not words and bool(kept.text)
+        if erased:
+            # Staff were told these; the same words sent again are new to them.
+            kept.text = kept.mailed_text = ""
+            kept.text_sent_at = None
+        if new or erased:
             kept.save()
     _record(link, viewer, box_steps.between(was, had, kept.answer, kept.text), look)
     return kept, new
