@@ -1137,7 +1137,9 @@ export type SharedQuestion = {
  * the shop's own link when this viewer may have it. Back from the card page, `card` says how it
  * ended ("unknown": Stripe couldn't be asked) and `line` that the card is saved. */
 export type SharedDownload = (
-  { state: "none" } | { state: "open" } | { state: "ask"; box: ShopOffer; shop_link: string | null }
+  | { state: "none"; app_link?: string }
+  | { state: "open" }
+  | { state: "ask"; box: ShopOffer; shop_link: string | null }
 ) & { card?: "saved" | "not_finished" | "unknown"; line?: string };
 
 /** `question` is there only when the page asks: a link from a staff account's session. Staff

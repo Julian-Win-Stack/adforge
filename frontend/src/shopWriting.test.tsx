@@ -241,7 +241,7 @@ test("a rule brought from one shop is in its box, not saved, with the cursor the
     name: "An email you ask for",
   });
   expect(box.value).toBe("- Keep it short.\n- Never offer a call.");
-  expect(document.activeElement).toBe(box);
+  await waitFor(() => expect(document.activeElement).toBe(box)); // Just after it is drawn.
   expect(sent).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByText("Saved. It is live.");

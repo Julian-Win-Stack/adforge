@@ -1,3 +1,13 @@
+import type { ShopOffer } from "./api";
+
+/** What a press of a locked Download asks for, by the box it opens: the title over it, in the
+ * app and on a sent ad's page (ticket #2115). */
+export const DOWNLOAD_ASKS: Record<ShopOffer["kind"], string> = {
+  card: "Add your card to download this ad",
+  pay: "Pay to download this ad",
+  retry: "Fix your payment to download this ad",
+};
+
 /** The numbers a founding offer text's placeholders are filled with (spec #1544). */
 export type OfferNumbers = {
   ads: number | string;

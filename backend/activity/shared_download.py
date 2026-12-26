@@ -5,6 +5,7 @@ a card, and asks for the card until then. With the founding offer off every link
 import logging
 from typing import Any
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.db.models import QuerySet
 
@@ -22,14 +23,17 @@ OPEN: dict[str, Any] = {"state": "open"}
 
 
 def state(link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser) -> dict[str, Any]:
-    """What the watch page needs to draw Download. `state`: "none" (watch only), "open", or
-    "ask", which comes with `box`, the offer box for the shop, and `shop_link`, the shop's own
-    link when this viewer may have it. `viewer` is who the browser is signed in as, if anyone."""
+    """What the watch page needs to draw Download. `state`: "none" (watch only), which comes with
+    `app_link`, the app's address, for a shop that can download its ad there; "open"; or "ask",
+    which comes with `box`, the offer box for the shop, and `shop_link`, the shop's own link when
+    this viewer may have it. `viewer` is who the browser is signed in as, if anyone."""
     if not founding_offer.is_on():
         return OPEN
     thread = _sent_to(link)
     if thread is None:
-        return WATCH_ONLY
+        if not _shop_gets_in(link, viewer):
+            return WATCH_ONLY
+        return WATCH_ONLY | {"app_link": f"{settings.PUBLIC_APP_URL.rstrip('/')}/"}
     box = _box(thread, viewer)
     if box is None:
         return OPEN
@@ -73,6 +77,15 @@ def open_card_page(
     shown_as = thread.shop_email if account is not None and account != viewer else ""
     opened = pay_link.open_from(thread.shop_email, page, account, shown_as=shown_as)
     return opened.url if opened else None
+
+
+def _shop_gets_in(link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser) -> bool:
+    """Whether the ad is in a shop's account, and the shop can open the app from this browser. One
+    that came in by its own link has no password, so signed out it would only meet a sign-in."""
+    owner = link.attachment.message.session.owner
+    if owner is None or owner.is_staff:
+        return False
+    return owner == viewer or owner.has_usable_password()
 
 
 def _sent_to(link: SharedVideo) -> OutreachThread | None:

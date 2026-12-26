@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.core.cache import cache
 from django.utils import timezone
 from pytest_django import Settings
@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from accounts import founding_offer, payments
 from accounts.models import Card, OfferSettings
-from activity import shops, timeline
+from activity import shared_download, shops, timeline
 from activity.models import Row, SharedAnswer, StaffViewer
 from chat.models import Attachment, Message, Session, SharedVideo
 from outreach import shop_links
@@ -102,13 +102,27 @@ def _card(email: str = SHOP, **given: Any) -> Card:
     )
 
 
-def test_a_link_the_shop_made_is_watch_only_for_everyone(julian: User) -> None:
-    owner = User.objects.create_user(SHOP, SHOP)
+def test_a_link_the_shop_made_is_watch_only_for_everyone_and_leads_to_the_app(
+    julian: User,
+) -> None:
+    owner = User.objects.create_user(SHOP, SHOP, "a-password")
     link = _link(owner)
 
     for viewer in (None, owner, julian):
-        assert _download(link, viewer) == {"state": "none"}
+        assert _download(link, viewer) == {"state": "none", "app_link": f"{SITE}/"}
     assert _press(link).status_code == 404
+
+
+def test_a_shop_with_no_password_is_led_to_the_app_only_while_signed_in(
+    settings: Settings,
+) -> None:
+    owner = User.objects.create_user(SHOP, SHOP)  # It came in by its own link.
+    link = _link(owner)
+
+    assert shared_download.state(link, AnonymousUser()) == {"state": "none"}
+    assert shared_download.state(link, owner) == {"state": "none", "app_link": f"{SITE}/"}
+    settings.STRIPE_SECRET_KEY = ""  # The offer is off.
+    assert shared_download.state(link, owner) == {"state": "open"}
 
 
 def test_a_staff_link_that_fits_no_single_shop_is_watch_only(julian: User) -> None:
@@ -339,6 +353,15 @@ def test_the_shops_timeline_words_a_locked_press_and_the_card_page(sent: SharedV
         "Someone pressed Download on the shared ad 1 and was asked for a card"
     )
     assert words(Row.Kind.SHARED_CARD) == "Someone opened the card page from the shared ad 1"
+
+
+def test_closing_the_card_box_is_a_step_on_the_shops_timeline(sent: SharedVideo) -> None:
+    report = {"page": "p", "viewer": VIEWER, "rows": [{"kind": "box_step", "step": "card_closed"}]}
+    _client().post(f"/api/shared/{sent.token}/seen/", report, format="json")
+
+    row = Row.objects.get()
+    assert timeline.row_words(row) == "Someone under the shared ad 1 · Closed the card box"
+    assert timeline.shared_words(row) == "Closed the card box"
 
 
 def test_a_locked_press_after_an_old_download_still_shows(sent: SharedVideo) -> None:
