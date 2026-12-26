@@ -187,14 +187,12 @@ class MoreAdsAsk(models.Model):
 # The box Julian approved on Dec 13 2026 (#1544 shape: headline, then rows). Each row after
 # the headline is a bold lead and a quieter detail, split by "|".
 _FIXES_ROW = (
-    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
-    " and the fixes don't use up your limit."
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want."
 )
 BEFORE_LINES = "\n".join(
     [
         "First {spots} shops:",
-        "{ads} free video ads now | Free until the day we launch, in a few weeks. Need more"
-        " before then? Ask us and we add more, free.",
+        "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
         "{price} once. No renewal. | We charge your card {price} once, on the day we launch, for"
         " one month of unlimited videos. You pay again only if you buy another month in the app.",
         _FIXES_ROW,
@@ -210,12 +208,7 @@ AFTER_LINES = "\n".join(
         _FIXES_ROW,
         "Money back for 14 days | Not happy? Email us within 14 days and you get your {price}"
         " back.",
-        "Need more than {ads}? | Email us and we add more for a small extra price.",
     ]
-)
-WHY_SO_CHEAP = (
-    "Why so cheap? A single video from a creator usually costs $150 or more. Each ad costs us"
-    " $7 to $10 in AI to make. That is why only {spots} shops get this."
 )
 BEFORE_SMALL_PRINT = (
     "Your card is charged {price} once, on the day AdForge launches, and never again unless"
@@ -239,6 +232,7 @@ class OfferSettings(models.Model):
     row, edited by staff on the Offer page and live on save. Read it through
     accounts.founding_offer.current()."""
 
+    # A silent limit only staff see: shops read "unlimited" (ticket #2110).
     ads_a_month = models.PositiveIntegerField(default=30)
     price = models.PositiveIntegerField(default=20, help_text="US dollars.")
     spots = models.PositiveIntegerField(default=20)
@@ -246,7 +240,7 @@ class OfferSettings(models.Model):
         default=BEFORE_LINES, help_text='The headline, then one row a line: "lead | detail".'
     )
     before_note = models.CharField(
-        max_length=500, blank=True, default=WHY_SO_CHEAP, help_text="Quiet line under the rows."
+        max_length=500, blank=True, default="", help_text="Quiet line under the rows."
     )
     before_button = models.CharField(max_length=200, default="Add your card")
     before_button_note = models.CharField(
@@ -259,7 +253,7 @@ class OfferSettings(models.Model):
         default=AFTER_LINES, help_text='The headline, then one row a line: "lead | detail".'
     )
     after_note = models.CharField(
-        max_length=500, blank=True, default=WHY_SO_CHEAP, help_text="Quiet line under the rows."
+        max_length=500, blank=True, default="", help_text="Quiet line under the rows."
     )
     after_button = models.CharField(max_length=200, default="Pay {price}")
     after_button_note = models.CharField(
@@ -268,7 +262,7 @@ class OfferSettings(models.Model):
     after_small_print = models.CharField(max_length=500, default=AFTER_SMALL_PRINT)
     saved_line = models.CharField(
         max_length=500,
-        default="Your card is saved. You have {ads} ads a month, free until launch day.",
+        default="Your card is saved. You have unlimited video ads, free until launch day.",
     )
     failed_line = models.CharField(
         max_length=500,

@@ -84,7 +84,7 @@ function fakeServer({
     if (url === "/api/auth/card/check/") {
       server.account = afterCheck;
       return Response.json({
-        saved_line: "Your card is saved. You have 30 ads, free until launch day.",
+        saved_line: "Your card is saved. You have unlimited video ads, free until launch day.",
         ad_limit: afterCheck,
       });
     }
@@ -157,10 +157,12 @@ test("back from Stripe at the start page, the card is checked, the line shows on
   render(<App />);
 
   expect(
-    await screen.findByText("Your card is saved. You have 30 ads, free until launch day."),
+    await screen.findByText(
+      "Your card is saved. You have unlimited video ads, free until launch day.",
+    ),
   ).toBeTruthy();
   expect(server.seen).toContainEqual({ url: "/api/auth/card/check/", body: {} });
-  expect(await screen.findByText("32 ads left")).toBeTruthy();
+  expect(await screen.findByText("Unlimited ads")).toBeTruthy();
   expect(screen.getByText("Card saved. Free until launch day.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "See pricing" })).toBeNull();
   expect(window.location.search).toBe("");

@@ -31,23 +31,17 @@ pytestmark = [pytest.mark.usefixtures("three_free_ads"), pytest.mark.django_db(t
 
 LINES = [
     "First 20 shops:",
-    "30 free video ads now | Free until the day we launch, in a few weeks. Need more before"
-    " then? Ask us and we add more, free.",
+    "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
     "$20 once. No renewal. | We charge your card $20 once, on the day we launch, for one month of"
     " unlimited videos. You pay again only if you buy another month in the app.",
-    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
-    " and the fixes don't use up your limit.",
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want.",
     "Money back for 14 days | We email you on the day we launch and charge your card. Not"
     " happy? Email us within 14 days and you get your $20 back.",
 ]
-WHY_SO_CHEAP = (
-    "Why so cheap? A single video from a creator usually costs $150 or more. Each ad costs us"
-    " $7 to $10 in AI to make. That is why only 20 shops get this."
-)
 CARD_OFFER = {
     "kind": "card",
     "lines": LINES,
-    "note": WHY_SO_CHEAP,
+    "note": "",
     "button": "Add your card",
     "button_note": "$0 today. $20 once on launch day. No renewal.",
     "small_print": "Your card is charged $20 once, on the day AdForge launches, and never again"
@@ -356,7 +350,7 @@ def test_adding_a_card_gives_30_ads_this_month_in_any_chat_and_tells_staff(
     assert back.status_code == 200
     body = back.json()
     assert body["saved_line"] == (
-        "Your card is saved. You have 30 ads a month, free until launch day."
+        "Your card is saved. You have unlimited video ads, free until launch day."
     )
     # With no chat given, it answers the account's limit (ticket #1585).
     assert body["ad_limit"]["left"] == 30
@@ -478,10 +472,8 @@ def test_after_launch_the_box_asks_to_pay_and_a_failed_charge_asks_to_retry() ->
         "$20 once. No renewal. | You pay $20 once today for one month of unlimited videos. You pay"
         " again only if you buy another month in the app."
     )
-    assert offer["lines"][-1] == (
-        "Need more than 30? | Email us and we add more for a small extra price."
-    )
-    assert offer["note"] == WHY_SO_CHEAP
+    assert not any("30" in line for line in offer["lines"])
+    assert offer["note"] == ""
     assert offer["button_note"] == "One payment. No renewal."
     _card_on_file(shop_owner(), failed_at=timezone.now(), failed_reason="Card declined")
 
@@ -515,7 +507,7 @@ def test_with_more_cards_than_spots_a_shop_without_a_card_still_gets_the_offer(
     assert _limit(api, chat)["offer"] == {
         **CARD_OFFER,
         "lines": ["First 2 shops:", *LINES[1:]],
-        "note": WHY_SO_CHEAP.replace("20 shops", "2 shops"),
+        "note": "",
     }
     opened = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
     assert opened.status_code == 201

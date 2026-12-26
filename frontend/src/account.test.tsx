@@ -216,7 +216,7 @@ function fakeBackend() {
     }
     if (path === "/api/auth/card/check/" && method === "POST") {
       return Response.json({
-        saved_line: "Your card is saved. You have 30 ads a month, free until launch day.",
+        saved_line: "Your card is saved. You have unlimited video ads, free until launch day.",
         ad_limit: null,
       });
     }
@@ -358,7 +358,7 @@ const STARTING_OFFER: OfferSettings = {
   after_button: "Pay {price}",
   after_button_note: "",
   after_small_print: "By paying you agree to the {terms}.",
-  saved_line: "Your card is saved. You have {ads} ads a month, free until launch day.",
+  saved_line: "Your card is saved. You have unlimited video ads, free until launch day.",
   failed_line: "We couldn't charge your card. Pay {price} to keep your {ads} ads a month.",
   failed_button: "Pay {price}",
   receipt_subject: "Your AdForge receipt",
@@ -1364,7 +1364,9 @@ test("back from Stripe's card page the chat it came from checks for the card", a
   render(<App />);
 
   expect(
-    await screen.findByText("Your card is saved. You have 30 ads a month, free until launch day."),
+    await screen.findByText(
+      "Your card is saved. You have unlimited video ads, free until launch day.",
+    ),
   ).toBeTruthy();
   expect(backend.requests.some((r) => r.url === "/api/auth/card/check/")).toBe(true);
   expect(window.location.pathname).toBe("/");

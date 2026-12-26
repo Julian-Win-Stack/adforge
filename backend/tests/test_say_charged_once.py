@@ -121,6 +121,8 @@ def test_apply_changes_only_the_charge_and_a_second_run_changes_nothing() -> Non
         models.FAILED_BODY,
     )
     assert offer.spots == 7
+    # A quiet line staff emptied stays empty.
+    assert (offer.before_note, offer.after_note) == ("", "")
     terms = founding_offer.current_terms()
     assert terms.number == old_terms.number + 1
     old_terms.refresh_from_db()

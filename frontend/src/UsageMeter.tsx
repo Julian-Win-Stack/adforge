@@ -15,10 +15,6 @@ export type Meter = {
   pricing: boolean;
 };
 
-function adsLeft(left: number): string {
-  return `${left} ad${left === 1 ? "" : "s"} left`;
-}
-
 /** Whether the account still counts only its free ads: no month of the offer. */
 function onlyFree(limit: FreeAdsLimit): boolean {
   return !limit.month;
@@ -32,20 +28,20 @@ function freeCount(limit: FreeAdsLimit): string {
 }
 
 export function meterOf(limit: FreeAdsLimit): Meter {
-  const month = limit.month;
   let text: string;
   let bar: number | null;
   if (onlyFree(limit)) {
     text = freeCount(limit);
     bar = limit.free_ads > 0 ? Math.min(1, limit.free_left / limit.free_ads) : 0;
   } else {
-    text = adsLeft(limit.left);
-    bar = month && month.of > 0 ? Math.min(1, month.left / month.of) : null;
+    // The month's number is a silent limit: a shop reads "unlimited" until none is left.
+    text = limit.left > 0 ? "Unlimited ads" : "0 ads left";
+    bar = limit.left > 0 ? null : 0;
   }
   return {
     text,
     bar,
-    saved: month?.kind === "free_until_launch",
+    saved: limit.month?.kind === "free_until_launch",
     pricing: Boolean(limit.offer),
   };
 }
@@ -61,7 +57,7 @@ export function pricingCountLine(limit: FreeAdsLimit): string {
       ? `You have used your ${limit.free_ads} free ads.`
       : `You have ${limit.free_left} of ${limit.free_ads} free ads left.`;
   }
-  return limit.left === 0 ? "You have no ads left." : `You have ${adsLeft(limit.left)}.`;
+  return limit.left === 0 ? "You have no ads left." : "You have unlimited ads.";
 }
 
 /** The meter at the foot of the chat list: the count, its bar, and See pricing. */

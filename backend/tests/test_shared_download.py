@@ -263,7 +263,9 @@ def test_after_launch_the_page_takes_the_payment(
     stripe.pay(page_id)
     saved = _download(sent, card=page["success_url"].split("?card=")[1])
     assert (saved["state"], saved["card"]) == ("open", "saved")
-    assert saved["line"].startswith("Your payment went through.")
+    assert saved["line"] == (
+        "Your payment went through. You have unlimited video ads for one month."
+    )
 
 
 def test_stripe_being_down_is_said_and_the_video_still_opens(
