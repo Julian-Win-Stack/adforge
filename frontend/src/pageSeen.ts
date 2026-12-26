@@ -9,7 +9,7 @@
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
-import { csrfToken, onCallFailed } from "./api";
+import { csrfToken, onCallFailed, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
 
 type Row = Record<string, unknown> & { kind: string };
@@ -58,7 +58,8 @@ const TYPED = new Set([
 type Recording = {
   address: string;
   /** The app's recording pings and sends visits; a shared page sends only plays, downloads,
-   * presses of the round play button, videos that failed to load and its question seen. */
+   * presses of the round play button, videos that failed to load, its question seen and the
+   * steps in its feedback box. */
   app: boolean;
   /** This browser's viewer id, sent with every call: a shared page's says who watched (spec
    * #1971), the app's which account the same browser uses. */
@@ -81,6 +82,8 @@ const offersSeen = new Set<string>();
 const stopsSeen = new Set<string>();
 /** Shared pages whose question was already reported this page load. */
 const questionsSeen = new Set<string>();
+/** Boxes of a shared page already reported as written in this page load. */
+const boxesWritten = new Set<string>();
 /** Our videos already reported as failing to load this page load. */
 const videosFailed = new Set<string>();
 
@@ -637,6 +640,51 @@ export function questionSeen() {
   }
 }
 
+/** How many seconds into the shared video its viewer is, or null before it played. */
+function sharedVideoAt(): number | null {
+  const at = document.querySelector<HTMLVideoElement>(".watch-video")?.currentTime;
+  return at ? seconds(at) : null;
+}
+
+/** The page load and the place in the video, sent with an answer under a shared video. */
+export function sharedLook(): { page?: string; video_at: number | null } {
+  const page = recording && !recording.app ? recording.page : undefined;
+  return { page, video_at: sharedVideoAt() };
+}
+
+/** A step around a shared page's feedback box that no saved answer tells (ticket #2112): how it
+ * came on the page, and the buttons pressed. */
+export type BoxStep =
+  | "opened"
+  | "give_feedback"
+  | "change"
+  | "watch_again"
+  | "keep_watching"
+  | "fix_free"
+  | "make_another"
+  | "change_free";
+
+export function boxStep(step: BoxStep) {
+  reportBoxStep({ step });
+}
+
+/** They wrote in one of the feedback box's two boxes: once per box per page load, and never the
+ * words. */
+export function wroteIn(box: WrittenIn) {
+  if (boxesWritten.has(box)) return;
+  boxesWritten.add(box);
+  reportBoxStep({ step: "writing", box });
+}
+
+function reportBoxStep(said: { step: string; box?: string }) {
+  try {
+    if (!recording || recording.app) return;
+    queue({ kind: "box_step", video_at: sharedVideoAt(), ...said });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
 /** The out-of-ads stop box came on screen (spec #1830): once per page load per chat. */
 export function outOfAdsSeen() {
   try {
@@ -657,6 +705,7 @@ export function forgetForTests() {
   offersSeen.clear();
   stopsSeen.clear();
   questionsSeen.clear();
+  boxesWritten.clear();
   videosFailed.clear();
   viewerThisLoad = null;
 }

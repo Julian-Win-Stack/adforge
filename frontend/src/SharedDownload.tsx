@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   openSharedCardPage,
   openSharedLink,
@@ -11,18 +11,21 @@ import { lockedDownloadPressed, sharedVideoTaken, viewerId } from "./pageSeen";
 
 /** Download on a shared video's page (spec #2083). Nothing on a watch-only link. On an ad staff
  * sent to one shop, the file once that shop has a card; until then a press asks for the card, or
- * leads to making an ad free first. */
+ * leads to making an ad free first. `beside` shares its row, and keeps its place under the video
+ * whatever Download is. */
 export function SharedDownload({
   code,
   video,
   download,
   onChanged,
+  beside,
 }: {
   code: string;
   video: string;
   download: DownloadState;
   /** The server gave another answer since the page opened: the video's address may differ too. */
   onChanged: (link: OpenedLink) => void;
+  beside?: ReactNode;
 }) {
   // Back from a card page left unfinished, the box is there again.
   const [asking, setAsking] = useState(download.card !== undefined);
@@ -65,7 +68,8 @@ export function SharedDownload({
     setBusy(false);
   }
 
-  if (download.state === "none") return null;
+  const alone = beside ? <div className="watch-actions">{beside}</div> : null;
+  if (download.state === "none") return alone;
   if (download.state === "open")
     return (
       <>
@@ -74,66 +78,78 @@ export function SharedDownload({
             {download.line}
           </p>
         )}
-        <DownloadVideo
-          className="watch-download"
-          url={video}
-          fileName="video.mp4"
-          early
-          onDownloaded={() => sharedVideoTaken(video)}
-        />
+        <div className="watch-actions">
+          <DownloadVideo
+            className="watch-download"
+            url={video}
+            fileName="video.mp4"
+            early
+            onDownloaded={() => sharedVideoTaken(video)}
+          />
+          {beside}
+        </div>
       </>
     );
   // They may just have paid, so nothing here lets them pay again.
   if (download.card === "unknown")
     return (
-      <p className="watch-said" role="alert">
-        Couldn't check your card. Reload the page in a minute.
-      </p>
+      <>
+        {alone}
+        <p className="watch-said" role="alert">
+          Couldn't check your card. Reload the page in a minute.
+        </p>
+      </>
     );
   if (!asking)
     return (
-      <button
-        type="button"
-        className="watch-download"
-        onClick={() => {
-          lockedDownloadPressed();
-          setAsking(true);
-          setPressed(true);
-        }}
-      >
-        Download
-      </button>
+      <div className="watch-actions">
+        <button
+          type="button"
+          className="watch-download"
+          onClick={() => {
+            lockedDownloadPressed();
+            setAsking(true);
+            setPressed(true);
+          }}
+        >
+          Download
+        </button>
+        {beside}
+      </div>
     );
   const { box: offer, shop_link: shopLink } = download;
   return (
-    <div ref={box} className="watch-offer" tabIndex={-1}>
-      <OfferBox
-        lines={offer.lines}
-        note={offer.note}
-        button={offer.button}
-        buttonNote={offer.button_note}
-        smallPrint={offer.small_print}
-        termsUrl={offer.terms_url}
-        onPress={() => void addCard()}
-        busy={busy}
-        afterButton={
-          <>
-            {error && (
-              <p role="alert" className="gate-error">
-                {error}
-              </p>
-            )}
-            {shopLink && (
-              <div className="watch-offer-other">
-                <span>or</span>
-                <a className="watch-offer-free" href={shopLink}>
-                  Make your own ad free first
-                </a>
-              </div>
-            )}
-          </>
-        }
-      />
-    </div>
+    <>
+      {alone}
+      <div ref={box} className="watch-offer" tabIndex={-1}>
+        <OfferBox
+          lines={offer.lines}
+          note={offer.note}
+          button={offer.button}
+          buttonNote={offer.button_note}
+          smallPrint={offer.small_print}
+          termsUrl={offer.terms_url}
+          onPress={() => void addCard()}
+          busy={busy}
+          afterButton={
+            <>
+              {error && (
+                <p role="alert" className="gate-error">
+                  {error}
+                </p>
+              )}
+              {shopLink && (
+                <div className="watch-offer-other">
+                  <span>or</span>
+                  <a className="watch-offer-free" href={shopLink}>
+                    Make your own ad free first
+                  </a>
+                </div>
+              )}
+            </>
+          }
+        />
+      </div>
+    </>
   );
 }

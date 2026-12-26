@@ -12,7 +12,7 @@ from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks, Settings
 from rest_framework.test import APIClient
 
-from activity import answer_mail, shared_question, staff_looks, tasks, timeline
+from activity import answer_mail, box_steps, shared_question, staff_looks, tasks, timeline
 from activity.models import Row, SharedAnswer, StaffViewer
 from chat import messages
 from chat.models import Attachment, Message, Session, SharedVideo
@@ -172,11 +172,115 @@ def test_staff_see_what_a_shop_sees_and_nothing_of_theirs_is_kept(
     assert state == says("no_video_ads", seen=True)
     _, state = answered(shared, {"answer": "own_words", "text": " Too loud. "})
     assert state == says("own_words", sent=True, seen=True, own_words="Too loud.") | button
+    _, state = answered(shared, {"answer": None})
+    assert state == says(None)
 
     assert opened(shared, address=STAFF_ADDRESS) == says(None)  # Asked afresh each time.
     assert not SharedAnswer.objects.exists()
     assert not Row.objects.exists()
     assert queued == []
+
+
+def steps(shared: SharedVideo) -> list[str]:
+    """What the feedback box's steps say in Activity, oldest first."""
+    (video,) = timeline.links("https://app.example.com/")["shared_videos"]
+    return [one["what"] for one in reversed(video["seen"])]
+
+
+def test_an_answer_taken_off_is_not_kept_or_mailed_and_every_step_is(
+    julian: User,
+    queued: list[int],
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    shared = link(julian)
+    look = {"page": "p1", "video_at": 12.4}
+    # Its own address, as an address may answer 20 times a minute.
+    own = "198.51.100.20"
+    with django_capture_on_commit_callbacks(execute=True):
+        answered(shared, {"answer": "product_wrong"} | look, own)
+        answered(shared, {"answer": "yes"} | look, own)
+        answered(shared, {"answer": "yes"} | look, own)  # Nothing new, so no step.
+    (first, _) = queued
+    with django_capture_on_commit_callbacks(execute=True):
+        status, state = answered(shared, {"answer": None} | look, own)
+        answered(shared, {"answer": None} | look, own)
+    answer_mail.send(first)
+
+    assert (status, state) == (200, says(None))
+    assert not SharedAnswer.objects.exists()
+    assert (len(queued), mail.outbox) == (2, [])
+    assert steps(shared) == [
+        "Picked: Not yet, the product looks wrong (0:12 into the video)",
+        "Switched: Not yet, the product looks wrong → Yes, I'd post it (0:12 into the video)",
+        "Unpicked: Yes, I'd post it (0:12 into the video)",
+    ]
+    assert {(row.page, row.viewer) for row in Row.objects.all()} == {("p1", VIEWER)}
+    # Taken off, they read as not answered, and no step reads as the question seen.
+    (video,) = timeline.links("https://app.example.com/")["shared_videos"]
+    assert (video["saw_question"], video["answers"]) == (0, [])
+    (person,) = video["people_steps"]
+    assert [one["at"] for one in person["steps"]] == [None] * 4
+
+
+def test_an_answer_taken_off_with_words_left_becomes_the_words(julian: User) -> None:
+    shared = link(julian)
+    shared_question.save(shared, VIEWER, WRONG)
+    kept, new = shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+
+    assert (new, kept.answer, kept.text) == (True, OWN_WORDS, "Too loud.")
+    shared_question.save(shared, VIEWER, WRONG, "Too loud.")
+    assert steps(shared) == [
+        "Picked: Not yet, the product looks wrong",
+        "Unpicked: Not yet, the product looks wrong",
+        "Sent words: “Too loud.”",
+        "Picked: Not yet, the product looks wrong",
+    ]
+
+
+def reported(shared: SharedVideo, page: str, *rows: dict[str, object]) -> None:
+    APIClient(REMOTE_ADDR="198.51.100.9").post(
+        f"/api/shared/{shared.token}/seen/",
+        {"page": page, "viewer": VIEWER, "rows": [{"kind": "box_step"} | row for row in rows]},
+        format="json",
+    )
+
+
+def test_the_pages_own_steps_are_kept_but_never_words_not_sent(julian: User) -> None:
+    shared = link(julian)
+    reported(
+        shared,
+        "p1",
+        {"step": "opened", "video_at": 65, "ago_ms": 9000},
+        {"step": "writing", "box": "own_words", "text": "secret", "ago_ms": 8000},
+        {"step": "sent", "text": "secret", "ago_ms": 7000},  # Only a saved answer says this.
+        {"step": "watch_again", "video_at": -3, "ago_ms": 6000},
+        {"step": "writing", "box": "follow_up", "ago_ms": 5000},
+    )
+    shared_question.save(
+        shared, VIEWER, OWN_WORDS, "Too loud.", box_steps.Look(page="p1", box="own_words")
+    )
+    reported(shared, "p2", {"step": "writing", "box": "own_words"})
+
+    assert steps(shared) == [
+        "Feedback box opened (1:05 into the video)",
+        "Started writing",
+        "Pressed Watch again",
+        "Started writing, didn't send",
+        "Sent words: “Too loud.”",
+        "Started writing, didn't send",
+    ]
+    assert "secret" not in str(list(Row.objects.values_list("details", flat=True)))
+
+
+def test_a_shops_timeline_says_the_steps_on_its_video(julian: User) -> None:
+    shared = link(julian)
+    shop = User.objects.create_user("shop@example.com", "shop@example.com")
+    Session.objects.update(owner=shop)
+    shared_question.save(shared, VIEWER, WRONG)
+
+    assert "Person 1 under the shared ad 2 · Picked: Not yet, the product looks wrong" in [
+        one["label"] for one in timeline.person_timeline(shop)["rows"]
+    ]
 
 
 def test_a_stopped_link_takes_no_answer(julian: User) -> None:
@@ -450,7 +554,7 @@ def test_the_links_tab_shows_the_answers_but_not_staffs_own(julian: User) -> Non
         }
     ]
 
-    staff_looks.hide(Row.objects.get(), julian, True)
+    staff_looks.hide(Row.objects.earliest("at"), julian, True)
     assert StaffViewer.objects.filter(viewer=VIEWER).exists()
     (video,) = timeline.links("https://app.example.com/")["shared_videos"]
     assert video["answers"] == []

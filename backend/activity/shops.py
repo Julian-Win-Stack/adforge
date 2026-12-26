@@ -20,7 +20,7 @@ from jobs.models import Job, ProducedItem, Product
 from outreach import chats, drafts, sorting
 from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 
-from . import answer_mail, shared_question, staff_looks, stuck_alerts, timeline
+from . import answer_mail, box_steps, shared_question, staff_looks, stuck_alerts, timeline
 from .models import Row, SharedAnswer, Visit
 
 # A play this close to the video's end reached it: the last moment is often not reported.
@@ -108,7 +108,7 @@ class _Video:
         return self.emailed_at or self.link.made_at
 
     def of(self, kind: Row.Kind) -> list[Row]:
-        return [one for one in self.rows if one.kind == kind]
+        return [one for one in self.rows if box_steps.is_a(one, kind)]
 
 
 @dataclass
@@ -843,6 +843,7 @@ def _video(
     viewers = {row.viewer for row in video.rows} | {one.viewer for one in video.answers}
     known = sorted(viewers - {""}, key=lambda one: people.number[one])
     apart = [row for row in video.rows if not row.viewer]
+    unsent = box_steps.unsent([*video.rows, *video.mine])
     return {
         "id": link.pk,
         "name": video.name,
@@ -866,30 +867,30 @@ def _video(
             if link.made_at < began.opens
             else None
         ),
-        "people": [_person(viewer, video, people) for viewer in known],
+        "people": [_person(viewer, video, people, unsent) for viewer in known],
         "not_told_apart": (
             {
                 "words": f"Before {_day(began.people)}, people were not told apart",
-                "rows": [_done(row) for row in apart],
+                "rows": [_done(row, unsent) for row in apart],
             }
             if apart
             else None
         ),
-        "mine": [_done(row) for row in video.mine],
+        "mine": [_done(row, unsent) for row in video.mine],
     }
 
 
-def _done(row: Row) -> dict[str, Any]:
+def _done(row: Row, unsent: set[int]) -> dict[str, Any]:
     return {
         "id": row.pk,
         "at": row.at,
-        "what": timeline.shared_words(row, to_the_end=True),
+        "what": timeline.shared_words(row, to_the_end=True, unsent=unsent),
         "device": row.details.get("device", ""),
         "browser": row.details.get("browser", ""),
     }
 
 
-def _person(viewer: str, video: _Video, people: _People) -> dict[str, Any]:
+def _person(viewer: str, video: _Video, people: _People, unsent: set[int]) -> dict[str, Any]:
     rows = [row for row in video.rows if row.viewer == viewer]
     answer = next((one for one in video.answers if one.viewer == viewer), None)
     newest = rows[0].details if rows else {}
@@ -904,7 +905,7 @@ def _person(viewer: str, video: _Video, people: _People) -> dict[str, Any]:
             if answer
             else None
         ),
-        "rows": [_done(row) for row in rows],
+        "rows": [_done(row, unsent) for row in rows],
     }
 
 
@@ -921,7 +922,7 @@ def _person_steps(
         return {"key": key, "label": label, "at": at, "state": state} | empty | more
 
     def first(kind: Row.Kind) -> datetime | None:
-        return min((row.at for row in rows if row.kind == kind), default=None)
+        return min((row.at for row in rows if box_steps.is_a(row, kind)), default=None)
 
     # Rows are newest first. Whoever did anything had opened it.
     came = rows[-1].at if rows else answer.answered_at if answer else None
@@ -986,7 +987,7 @@ def _cant_know(shop: _Shop, people: _People, began: _Began) -> list[str]:
         for one in shop.videos
         for viewer in people.number
         if any(row.viewer == viewer for row in one.rows)
-        for step in _person(viewer, one, people)["steps"]
+        for step in _person(viewer, one, people, set())["steps"]
     ):
         said.append(
             "Whether they saw the question was not recorded before "
