@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { SharedAnswerPick, SharedQuestion } from "./api";
+import type { SharedAnswerPick, SharedQuestion, WrittenIn } from "./api";
 import type { BoxStep } from "./pageSeen";
 import { QuestionLine, type AskWords } from "./QuestionLine";
 
@@ -20,9 +20,6 @@ const ANSWERS: readonly (readonly [SharedAnswerPick, string])[] = [
   ["not_my_style", "Not yet, it's not my style"],
   ["no_video_ads", "I don't need video ads"],
 ];
-
-/** The box words were written in: the row under the four answers, or the one after an answer. */
-export type WrittenIn = "own_words" | "follow_up";
 
 /** The question under a shared video (ticket #2015): one tap answers it, then an optional box
  * for words, or what a shop can do next. A row under the four answers takes words with no tap

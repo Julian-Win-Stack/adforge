@@ -186,7 +186,8 @@ def test_a_step_in_the_feedback_box_is_a_line_and_not_the_question_seen(julian: 
         "Unpicked: Yes, I'd post it",
         "opened",
     ]
-    assert [one["state"] for one in person["steps"]][-2:] != ["reached", "reached"]
+    states = {one["key"]: one["state"] for one in person["steps"]}
+    assert "reached" not in (states["saw_question"], states["answered"])
 
 
 @pytest.mark.parametrize(("furthest", "group"), [(19.5, "end"), (18.5, "part")])

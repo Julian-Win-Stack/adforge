@@ -5,6 +5,7 @@ import {
   type OpenedLink,
   type SharedAnswerPick,
   type SharedQuestion,
+  type WrittenIn,
 } from "./api";
 import { PlayIcon, WatchAgainIcon } from "./icons";
 import { SharedDownload } from "./SharedDownload";
@@ -22,7 +23,7 @@ import { useHalfOnScreen } from "./useHalfOnScreen";
 import { usePlayThrough } from "./usePlayThrough";
 import { useResting, useSecondPress } from "./useResting";
 import { useSavedVideo } from "./useSavedVideo";
-import { WatchQuestion, type WrittenIn } from "./WatchQuestion";
+import { WatchQuestion } from "./WatchQuestion";
 
 /** The code in a shared video's address, `/watch/<code>`, or null on any other page. */
 export function watchCode(): string | null {
@@ -42,6 +43,9 @@ const SHOWN_MS = 300;
 
 /** By then the video is done stepping back (260 ms in styles.css), so the question has its place. */
 const STEPPED_BACK_MS = 300;
+
+/** A double tap on Give feedback: its second tap comes within this. */
+const DOUBLE_TAP_MS = 600;
 
 /** The page a shared link opens (spec #1330), for anyone holding it: no account, no
  * sign-in, nothing else of the app. The video plays from the exact file the app keeps. It is
@@ -114,6 +118,24 @@ export function WatchPage({ code }: { code: string }) {
     return () => clearTimeout(settled);
   }, [pressed]);
 
+  // The press moves the page, so an answer or Download may be under a double tap's second tap,
+  // which was meant for neither. A key's click has no place on the page.
+  useEffect(() => {
+    if (!pressed) return;
+    const swallow = (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const stop = () => window.removeEventListener("click", swallow, true);
+    window.addEventListener("click", swallow, true);
+    const over = setTimeout(stop, DOUBLE_TAP_MS);
+    return () => {
+      clearTimeout(over);
+      stop();
+    };
+  }, [pressed]);
+
   // Plays and downloads of a shared link are recorded for the link's owner (spec #1766), with
   // this browser's viewer id (spec #1971).
   useEffect(() => startSharedRecording(code), [code]);
@@ -181,7 +203,7 @@ export function WatchPage({ code }: { code: string }) {
                 question && !shown ? (
                   <button
                     type="button"
-                    className="watch-feedback"
+                    className="watch-feedback tap-area"
                     onClick={() => show("give_feedback")}
                   >
                     Give feedback

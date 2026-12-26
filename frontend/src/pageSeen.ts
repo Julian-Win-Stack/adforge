@@ -9,7 +9,7 @@
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
-import { csrfToken, onCallFailed } from "./api";
+import { csrfToken, onCallFailed, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
 
 type Row = Record<string, unknown> & { kind: string };
@@ -670,7 +670,7 @@ export function boxStep(step: BoxStep) {
 
 /** They wrote in one of the feedback box's two boxes: once per box per page load, and never the
  * words. */
-export function wroteIn(box: "own_words" | "follow_up") {
+export function wroteIn(box: WrittenIn) {
   if (boxesWritten.has(box)) return;
   boxesWritten.add(box);
   reportBoxStep({ step: "writing", box });

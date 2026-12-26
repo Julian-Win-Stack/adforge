@@ -1181,12 +1181,15 @@ export async function emailedVideo(chat: string): Promise<string | null> {
   return (await readJson<{ code: string }>(response)).code;
 }
 
+/** The box words were written in: the row under the four answers, or the one after an answer. */
+export type WrittenIn = "own_words" | "follow_up";
+
 /** Where an answer was given: the page load, how many seconds into the video, and the box its
  * words were written in. */
 export type SharedAnswerLook = {
   page?: string;
   video_at: number | null;
-  box?: "own_words" | "follow_up";
+  box?: WrittenIn;
 };
 
 /** Keeps the viewer's answer under a shared video (a different one replaces it, null takes it

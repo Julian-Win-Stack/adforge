@@ -7128,6 +7128,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
+  --tap-room-x: 6px;
+  --tap-room-y: 6px;
 }
 
 /* Download's size, its border included, and second to it. */

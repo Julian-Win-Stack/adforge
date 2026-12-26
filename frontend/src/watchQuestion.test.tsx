@@ -777,6 +777,31 @@ test("Give feedback opens the question at any moment, and the video plays on", a
   expect(around()).toEqual(FIRST);
 });
 
+test("the second tap of a double tap on Give feedback answers nothing", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  fireEvent.click(giveFeedback()!, { detail: 1 });
+  const choice = screen.getByRole("button", { name: "Yes, I'd post it" });
+  page.wait(350);
+  fireEvent.click(choice, { detail: 1 });
+  page.wait(300);
+  expect(posts).toEqual([]);
+  expect(screen.queryByText(/^You said/)).toBeNull();
+
+  fireEvent.click(choice, { detail: 1 });
+  expect(await screen.findByText("You said: Yes, I'd post it")).toBeTruthy();
+});
+
+test.each([
+  ["product_wrong", "Fix it free in AdForge", "fix_free"],
+  ["own_words", "Change it free in AdForge", "change_free"],
+] as const)("after %s, a press on the last button is reported", async (answer, button, step) => {
+  const page = await open({ ...UNANSWERED, answer, shop_link: "/start/abc", seen_before: true });
+  fireEvent.click(screen.getByRole("link", { name: button }));
+  page.wait(6000);
+  await waitFor(() => expect(steps.map((one) => one.step)).toEqual(["opened", step]));
+});
+
 test("Give feedback goes once the question comes by itself, and a link with none has no button", async () => {
   const page = await open(UNANSWERED, { state: "none" });
   expect(giveFeedback()).toBeTruthy();
