@@ -3,6 +3,8 @@
 Approved by Julian on Dec 25, 2026: "i want to ship this version" at 6:00 PM PT, after he watched
 seven ads made with it. It amends [ADR 0062](0062-build-every-story-on-the-buyers-want.md): the
 story still starts from the buyer's want; this decides its shots and its length.
+[ADR 0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) amends it: "why it matters"
+and "proof" are asked before the story, and each shot says what it is for instead of what changes.
 [Spec #2121](https://github.com/Julian-Win-Stack/adforge/issues/2121) ·
 [Ticket #2122](https://github.com/Julian-Win-Stack/adforge/issues/2122) ·
 [Ticket #2123](https://github.com/Julian-Win-Stack/adforge/issues/2123)
