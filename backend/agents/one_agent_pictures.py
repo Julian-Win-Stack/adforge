@@ -10,6 +10,7 @@ from django.utils import timezone
 from pydantic import Field
 
 from chat.models import Message
+from gateway.gateway import charged_to
 from gateway.models import ModelCall
 from jobs import (
     as_the_product,
@@ -111,15 +112,15 @@ type _PasteEntries = dict[tuple[int, str], tuple[library.LibraryEntry, real_phot
 
 
 class _MeasureKeptPhoto(Exception):
-    """Ask what a photo needs with the ad unlocked, then start the call again: its on-screen
-    verdict and, unless `verdict_only`, the pixels across a failed one's product."""
-
-    def __init__(
-        self, scene: Scene, item: library.LibraryEntry, *, verdict_only: bool = False
-    ) -> None:
+    def __init__(self, scene: Scene, item: library.LibraryEntry) -> None:
         self.scene = scene
         self.item = item
-        self.verdict_only = verdict_only
+
+
+@dataclass(frozen=True)
+class _CheckOnScreen:
+    scene: Scene
+    item: library.LibraryEntry
 
 
 @dataclass(frozen=True)
@@ -197,10 +198,16 @@ class UseShopPhoto(AdTool, PhotoFit):
             except _MeasureKeptPhoto as pending:
                 # Give the shared finder a committed receipt before locking the fit again.
                 checked = screened(pending.scene, pending.item)
-                if pending.verdict_only and checked.on_screen:
-                    continue
                 photo_polish.product_pixels(pending.scene.job, checked)
                 measured = (pending.scene.pk, checked.file, checked.on_screen)
+                continue
+            if isinstance(answer, _CheckOnScreen):
+                # Returned, not raised, to keep any receipts for preparing the crop. The verdict
+                # is the library's, so the ad pays for it, not this call.
+                with charged_to(None):
+                    checked = screened(answer.scene, answer.item)
+                if not checked.on_screen:
+                    measured = (answer.scene.pk, checked.file, checked.on_screen)
                 continue
             if isinstance(answer, _CheckPastePose):
                 # Keep any receipts for preparing the crop, then ask with the ad unlocked.
@@ -219,7 +226,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         measured: tuple[int, str, str] | None,
         poses: dict[tuple[int, str, str], str | None],
         paste_entries: _PasteEntries,
-    ) -> str | ToolResult | Refused | _CheckPastePose:
+    ) -> str | ToolResult | Refused | _CheckOnScreen | _CheckPastePose:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
@@ -347,7 +354,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             and not library_photo.on_screen
             and measured != (scene.pk, library_photo.file, library_photo.on_screen)
         ):
-            raise _MeasureKeptPhoto(scene, library_photo, verdict_only=True)
+            return _CheckOnScreen(scene, library_photo)
         if kept:
             if library_photo.on_screen != on_screen_check.PASSES and measured != (
                 scene.pk,
