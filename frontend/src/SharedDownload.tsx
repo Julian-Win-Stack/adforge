@@ -6,12 +6,15 @@ import {
   type SharedDownload as DownloadState,
 } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
+import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
-import { lockedDownloadPressed, sharedVideoTaken, viewerId } from "./pageSeen";
+import { DOWNLOAD_ASKS } from "./offerText";
+import { boxStep, lockedDownloadPressed, sharedVideoTaken, viewerId } from "./pageSeen";
 
-/** Download on a shared video's page (spec #2083). Nothing on a watch-only link. On an ad staff
- * sent to one shop, the file once that shop has a card; until then a press asks for the card, or
- * leads to making an ad free first. `beside` shares its row, and keeps its place under the video
+/** Download on a shared video's page (spec #2083). None on a watch-only link, where one line leads
+ * a shop that shared its own ad to the app when the server gives the way. On an ad staff sent to
+ * one shop, the file once that shop has a card; until then a press asks for the card, or leads to
+ * making an ad free first, and closing that box brings Download back. `beside` shares its row, and keeps its place under the video
  * whatever Download is. */
 export function SharedDownload({
   code,
@@ -32,12 +35,21 @@ export function SharedDownload({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The pressed Download goes, so the keyboard's place moves to the box.
+  // The pressed button goes, Download or Close, so the keyboard's place moves to what comes.
   const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const [pressed, setPressed] = useState(false);
   useEffect(() => {
-    if (pressed) box.current?.focus();
-  }, [pressed]);
+    if (pressed) (asking ? box : button).current?.focus();
+  }, [pressed, asking]);
+
+  function ask(open: boolean) {
+    if (open) lockedDownloadPressed();
+    else boxStep("card_closed");
+    setError(null);
+    setAsking(open);
+    setPressed(true);
+  }
 
   // Back from Stripe by the browser's own Back, the page is as it was left.
   useEffect(() => {
@@ -69,7 +81,20 @@ export function SharedDownload({
   }
 
   const alone = beside ? <div className="watch-actions">{beside}</div> : null;
-  if (download.state === "none") return alone;
+  if (download.state === "none")
+    return (
+      <>
+        {alone}
+        {download.app_link && (
+          <p className="watch-own">
+            Is this your ad?{" "}
+            <a className="gate-link" href={download.app_link}>
+              Open AdForge to download it
+            </a>
+          </p>
+        )}
+      </>
+    );
   if (download.state === "open")
     return (
       <>
@@ -103,26 +128,33 @@ export function SharedDownload({
   if (!asking)
     return (
       <div className="watch-actions">
-        <button
-          type="button"
-          className="watch-download"
-          onClick={() => {
-            lockedDownloadPressed();
-            setAsking(true);
-            setPressed(true);
-          }}
-        >
+        <button ref={button} type="button" className="watch-download" onClick={() => ask(true)}>
           Download
         </button>
         {beside}
       </div>
     );
   const { box: offer, shop_link: shopLink } = download;
+  const title = DOWNLOAD_ASKS[offer.kind];
   return (
     <>
       {alone}
-      <div ref={box} className="watch-offer" tabIndex={-1}>
+      <div ref={box} className="watch-offer" role="group" aria-label={title} tabIndex={-1}>
         <OfferBox
+          top={
+            <div className="watch-offer-head">
+              <h2>{title}</h2>
+              <button
+                type="button"
+                className="icon-button tap-area"
+                aria-label="Close"
+                disabled={busy}
+                onClick={() => ask(false)}
+              >
+                <CloseIcon size={14} />
+              </button>
+            </div>
+          }
           founderNote={offer.founder_note}
           lines={offer.lines}
           note={offer.note}

@@ -652,8 +652,8 @@ export function sharedLook(): { page?: string; video_at: number | null } {
   return { page, video_at: sharedVideoAt() };
 }
 
-/** A step around a shared page's feedback box that no saved answer tells (ticket #2112): how it
- * came on the page, and the buttons pressed. */
+/** A step on a shared page that no saved answer tells: how its feedback box came on the page,
+ * and the buttons pressed (ticket #2112), or its card box closed (ticket #2115). */
 export type BoxStep =
   | "opened"
   | "give_feedback"
@@ -662,7 +662,8 @@ export type BoxStep =
   | "keep_watching"
   | "fix_free"
   | "make_another"
-  | "change_free";
+  | "change_free"
+  | "card_closed";
 
 export function boxStep(step: BoxStep) {
   reportBoxStep({ step });

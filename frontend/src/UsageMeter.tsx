@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { FreeAdsLimit, ShopOffer } from "./api";
 import { CloseIcon } from "./icons";
 import { OfferBox } from "./OfferBox";
+import { DOWNLOAD_ASKS } from "./offerText";
 import type { OfferPlace } from "./pageSeen";
 
 /** What the free-ads meter at the foot of the chat list shows (ticket #1585). */
@@ -87,7 +88,7 @@ export function UsageMeter({ limit, onPricing }: { limit: FreeAdsLimit; onPricin
 
 /** The Pricing window: the count, then the founding offer box with the server's own words.
  * It opens from the meter's See pricing, or by a press on a locked Download (`seenAs` says
- * which, for the activity record).
+ * which). Then its title says what the download needs, and there is no count.
  * Its button opens Stripe's card page (`card`) or pay page (`pay`, `retry`) through
  * `onPress`, which leaves the page on success. */
 export function PricingWindow({
@@ -104,6 +105,8 @@ export function PricingWindow({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const offer = limit.offer;
+  const asked = seenAs === "download" && offer ? DOWNLOAD_ASKS[offer.kind] : null;
+  const title = asked ?? "Pricing";
   const dialog = useRef<HTMLDivElement>(null);
 
   // Focus goes into the window, so Escape closes it, and back where it was after.
@@ -131,7 +134,7 @@ export function PricingWindow({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Pricing"
+        aria-label={title}
         className="invite-dialog pricing-window"
         tabIndex={-1}
         ref={dialog}
@@ -144,12 +147,14 @@ export function PricingWindow({
         }}
       >
         <div className="invite-dialog-head">
-          <h2>Pricing</h2>
+          <h2>{title}</h2>
           <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
             <CloseIcon size={14} />
           </button>
         </div>
-        <p className="invite-dialog-text pricing-window-count">{pricingCountLine(limit)}</p>
+        {asked === null && (
+          <p className="invite-dialog-text pricing-window-count">{pricingCountLine(limit)}</p>
+        )}
         {offer && (
           <OfferBox
             founderNote={offer.founder_note}

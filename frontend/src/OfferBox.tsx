@@ -50,6 +50,7 @@ export function OfferBox({
   onPress,
   busy = false,
   seenAs,
+  top,
   beforeButton,
   afterButton,
 }: {
@@ -66,6 +67,8 @@ export function OfferBox({
   /** Where a shop sees this box, reported once it is half on screen (spec #1766); the Offer
    * page's preview leaves it out. */
   seenAs?: OfferPlace;
+  /** Drawn first in the box: a sent ad's title and its Close (ticket #2115). */
+  top?: ReactNode;
   /** Drawn just above the button: the pay link's email box (ticket #1989). */
   beforeButton?: ReactNode;
   /** Drawn just under the button: a shared ad's other way on (ticket #2085). */
@@ -79,6 +82,7 @@ export function OfferBox({
   const pieces = smallPrint.split("{terms}");
   return (
     <div ref={box} className="offer-box" data-area="Offer box">
+      {top}
       <FounderNote text={founderNote} />
       {headline && <h3 className="offer-box-headline">{headline}</h3>}
       {rest.length > 0 && (

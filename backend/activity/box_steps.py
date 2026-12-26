@@ -1,6 +1,7 @@
 """Each step a viewer takes in the feedback box under a shared video (ticket #2112): the box
 came on the page, a pick, a switch, an unpick, words sent, a button pressed. Where the last
-answer is all `SharedAnswer` keeps, these say how they got there.
+answer is all `SharedAnswer` keeps, these say how they got there. Closing the box a locked Download
+opens is kept the same way.
 
 A step is a `shared_asked` row whose details name it in `step`; a row of that kind with no step
 is the question coming on screen, as before. It has no kind of its own because that needs a
@@ -24,6 +25,8 @@ FROM_THE_PAGE = {
     "fix_free": "Pressed Fix it free in AdForge",
     "make_another": "Pressed Make another ad free",
     "change_free": "Pressed Change it free in AdForge",
+    # Not in the feedback box: the box a locked Download opens (ticket #2115).
+    "card_closed": "Closed the card box",
 }
 # Where they wrote: the row under the answers, or the box after an answer.
 _BOXES = ("own_words", "follow_up")

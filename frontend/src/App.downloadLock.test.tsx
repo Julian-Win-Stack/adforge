@@ -118,7 +118,7 @@ function panel() {
 }
 
 function pricing() {
-  return screen.queryByRole("dialog", { name: "Pricing" });
+  return screen.queryByRole("dialog", { name: /to download this ad$/ });
 }
 
 /** A phone that can share files; answers what was shared. */
