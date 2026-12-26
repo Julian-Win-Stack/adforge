@@ -27,6 +27,7 @@ from .library import (
     LibraryEntry,
     entry,
     library_of,
+    only_cropped,
     shown_as_it_is,
 )
 from .models import Job, Scene
@@ -150,7 +151,7 @@ def shown_only(job: Job) -> list[LibraryEntry]:
 
 
 def _as_it_is_line(item: LibraryEntry) -> str:
-    fits = "use_shop_photo, method crop" + ("" if item.kind == "how-to" else " or extend")
+    fits = "use_shop_photo, method crop" + ("" if only_cropped(item) else " or extend")
     return AS_IT_IS_LINE.format(fits=fits)
 
 

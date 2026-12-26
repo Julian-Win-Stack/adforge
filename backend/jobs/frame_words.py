@@ -475,7 +475,8 @@ def needs_erase(item: LibraryEntry, used_box: Box | None) -> bool:
 def _words_left(
     item: LibraryEntry, used_box: Box | None, *, erased: bool = False, source_note: bool
 ) -> str:
-    if not is_photo(item) or item.words is None:
+    # The words on a screen or a page are what the picture shows.
+    if not is_photo(item) or item.words is None or shown_as_it_is(item):
         return ""
     if item.words.unchecked:
         return PHOTO_NOT_CHECKED_NOTE

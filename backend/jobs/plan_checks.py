@@ -592,7 +592,7 @@ def _photo_options(plan: PlanForm, library: Mapping[int, LibraryEntry]) -> set[s
         for number in (*plan.product_photos, *starts)
         if (item := library.get(number)) is not None
         and item.option
-        and _shows_the_product(item)
+        and (_shows_the_product(item) or (number in starts and shown_as_it_is(item)))
         and (
             library_items.is_original_shop_photo(item)
             or isinstance(item.source, OwnerPhoto | LookFrame)

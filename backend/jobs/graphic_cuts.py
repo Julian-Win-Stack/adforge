@@ -122,7 +122,9 @@ def _is_graphic(item: LibraryEntry) -> bool:
     return isinstance(item.source, PagePhoto) and item.printed_text not in ("", "none")
 
 
-def cut_graphics(job: Job, *, product_text: str | None) -> list[LibraryEntry]:
+def cut_graphics(
+    job: Job, *, product_text: str | None, check_on_screen: bool = True
+) -> list[LibraryEntry]:
     """Add the largest distinct photographs from the page graphics, up to the page cap."""
     if not settings.GRAPHIC_CUTS:
         return []
@@ -174,7 +176,15 @@ def cut_graphics(job: Job, *, product_text: str | None) -> list[LibraryEntry]:
                 result.dropped["over the page limit"] += 1
             elif _a_copy(cut, looks):
                 result.dropped["a copy already in the library at least as large"] += 1
-            elif (item := _add(job, cut, product_text, ready.get(_name(job, cut)))) is None:
+            elif (
+                item := _add(
+                    job,
+                    cut,
+                    product_text,
+                    ready.get(_name(job, cut)),
+                    check_on_screen=check_on_screen,
+                )
+            ) is None:
                 result.dropped["labelling failed"] += 1
                 result.retry = True
             else:
@@ -385,7 +395,14 @@ def _saved(job: Job, cut: Cut) -> str:
     )
 
 
-def _add(job: Job, cut: Cut, product_text: str | None, ready: _Ready | None) -> LibraryEntry | None:
+def _add(
+    job: Job,
+    cut: Cut,
+    product_text: str | None,
+    ready: _Ready | None,
+    *,
+    check_on_screen: bool,
+) -> LibraryEntry | None:
     file = _saved(job, cut)
     label = ready.label if ready is not None else None
     if label is None:
@@ -408,4 +425,5 @@ def _add(job: Job, cut: Cut, product_text: str | None, ready: _Ready | None) -> 
         pixel_note=(
             photo_quality.pixel_note(job, file, cut.content) if pixel_note is None else pixel_note
         ),
+        check_on_screen=check_on_screen,
     )

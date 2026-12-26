@@ -689,6 +689,12 @@ def shown_as_it_is(item: LibraryEntry) -> bool:
     )
 
 
+def only_cropped(item: LibraryEntry) -> bool:
+    """Whether a picture shown as it is may only be cropped: extending sends the picture to the
+    picture model, and a how-to never goes there."""
+    return item.kind == "how-to" and shown_as_it_is(item)
+
+
 def available_library(product: Product) -> QuerySet[LibraryItem]:
     """The library's items available to existing readers."""
     return product.library.exclude(source__came_from=CUSTOMER_PHOTO_SOURCE)

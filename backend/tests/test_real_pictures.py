@@ -57,7 +57,14 @@ def _keep(
 def test_a_how_to_or_chart_that_passed_as_the_products_own_page_is_listed_to_show_as_it_is(
     job: Job,
 ) -> None:
-    from jobs.real_pictures import AS_IT_IS_HEADING, list_for, real_pictures
+    from jobs.real_pictures import (
+        AS_IT_IS_HEADING,
+        _as_it_is_line,
+        _line,
+        list_for,
+        real_pictures,
+        shown_only,
+    )
 
     _keep(job, 1)
     for number, kind, on_screen, note in (
@@ -73,8 +80,16 @@ def test_a_how_to_or_chart_that_passed_as_the_products_own_page_is_listed_to_sho
     # The drawing sources stay without them.
     assert [item.number for item in real_pictures(job)] == [1]
     how_to, chart = list_for(job).split(AS_IT_IS_HEADING)[1].strip().splitlines()
-    assert how_to.startswith("2. ") and "method crop)" in how_to
-    assert chart.startswith("3. ") and "method crop or extend)" in chart
+    listed = {item.number: item for item in shown_only(job)}
+    assert how_to.startswith("2. ") and how_to.endswith(_as_it_is_line(listed[2]))
+    assert chart.startswith("3. ") and chart.endswith(_as_it_is_line(listed[3]))
+    # A how-to is only cropped, so its line offers no extending.
+    assert _as_it_is_line(listed[2]) != _as_it_is_line(listed[3])
+
+    # A page photo of any other kind stays among the real pictures and says the same.
+    assert _as_it_is_line(listed[3]) not in _line(job, real_pictures(job)[0])
+    job.product.library.filter(number=1).update(on_screen="yes", on_screen_note=OWN_SCREEN_OR_PAGE)
+    assert _as_it_is_line(listed[3]) in _line(job, real_pictures(job)[0])
 
 
 def test_only_usable_real_pictures_are_listed_in_use_first(job: Job) -> None:

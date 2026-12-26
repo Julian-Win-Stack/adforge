@@ -119,12 +119,15 @@ class _KeptPhoto:
         )
 
 
-def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[LibraryEntry]:
+def add_kept_photos(
+    job: Job, *, product_text: str | None = None, check_on_screen: bool = True
+) -> list[LibraryEntry]:
     """Put every product photo `job` keeps that isn't in its library yet into it, in the
     order they were kept, and give back the items added. A photo the labelling call can't
     label is left out, with a notice, and tried again the next time. The page's photos the
     picker gave no fields are labelled by the labelling call, and a notice says how many.
-    The call is given `product_text`, for a page being read that isn't kept yet. No
+    The call is given `product_text`, for a page being read that isn't kept yet; such a read
+    passes `check_on_screen` False, because keeping the page queues the on-screen checks. No
     product-only version is made here: one is made when its photo is first sent
     (jobs.product_only, #273 point 5)."""
     added: list[LibraryEntry] = []
@@ -166,7 +169,12 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
                         photo.save(update_fields=["states_measurement"])
                     added.append(
                         add_to_library(
-                            job, photo.file, label, kept.source, pixel_note=photo.pixel_note
+                            job,
+                            photo.file,
+                            label,
+                            kept.source,
+                            pixel_note=photo.pixel_note,
+                            check_on_screen=check_on_screen,
                         )
                     )
     if relabelled:
@@ -185,7 +193,7 @@ def add_kept_photos(job: Job, *, product_text: str | None = None) -> list[Librar
         )
     from .graphic_cuts import cut_graphics
 
-    added.extend(cut_graphics(job, product_text=product_text))
+    added.extend(cut_graphics(job, product_text=product_text, check_on_screen=check_on_screen))
     return added
 
 

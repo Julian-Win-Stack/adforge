@@ -164,12 +164,11 @@ class PhotoFit(BaseModel):
 
     def as_it_is(self, original: library.LibraryEntry) -> Self:
         """This call as code makes it for a picture shown as it is: its own pixels, cropped or
-        extended, never drawn from, pasted in a scene or sharpened. Extending sends the picture
-        to the picture model, so a how-to is always cropped."""
+        extended, never drawn from, pasted in a scene or sharpened."""
         if not library.shown_as_it_is(original):
             return self
         fit: real_photo.FitChoice = (
-            "crop" if self.method == "crop" or original.kind == "how-to" else "extend"
+            "crop" if self.method == "crop" or library.only_cropped(original) else "extend"
         )
         kept: dict[str, object] = {
             "method": fit,

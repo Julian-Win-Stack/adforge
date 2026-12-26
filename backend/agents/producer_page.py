@@ -607,7 +607,7 @@ class ReadPage(Tool):
             )
             # The job's library starts from the page's photos, labelled, before the videos' look
             # frames join it.
-            add_kept_photos(job, product_text=filtered.text)
+            add_kept_photos(job, product_text=filtered.text, check_on_screen=False)
             progress.photos_done()
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.

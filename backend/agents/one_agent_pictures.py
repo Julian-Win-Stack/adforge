@@ -111,9 +111,15 @@ type _PasteEntries = dict[tuple[int, str], tuple[library.LibraryEntry, real_phot
 
 
 class _MeasureKeptPhoto(Exception):
-    def __init__(self, scene: Scene, item: library.LibraryEntry) -> None:
+    """Ask what a photo needs with the ad unlocked, then start the call again: its on-screen
+    verdict and, unless `verdict_only`, the pixels across a failed one's product."""
+
+    def __init__(
+        self, scene: Scene, item: library.LibraryEntry, *, verdict_only: bool = False
+    ) -> None:
         self.scene = scene
         self.item = item
+        self.verdict_only = verdict_only
 
 
 @dataclass(frozen=True)
@@ -191,6 +197,8 @@ class UseShopPhoto(AdTool, PhotoFit):
             except _MeasureKeptPhoto as pending:
                 # Give the shared finder a committed receipt before locking the fit again.
                 checked = screened(pending.scene, pending.item)
+                if pending.verdict_only and checked.on_screen:
+                    continue
                 photo_polish.product_pixels(pending.scene.job, checked)
                 measured = (pending.scene.pk, checked.file, checked.on_screen)
                 continue
@@ -333,6 +341,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             original, scene, self.real_product_in_scene
         )
         polish_required = False
+        # A picture shown as it is never goes in a new place, so its verdict comes first.
+        if (
+            not kept
+            and not library_photo.on_screen
+            and measured != (scene.pk, library_photo.file, library_photo.on_screen)
+        ):
+            raise _MeasureKeptPhoto(scene, library_photo, verdict_only=True)
         if kept:
             if library_photo.on_screen != on_screen_check.PASSES and measured != (
                 scene.pk,
@@ -377,7 +392,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                     source_crop=source_crop,
                     polish_required=polish_required,
                 )
-                note_failed_start(scene, library_photo, check_missing=not kept)
+                note_failed_start(scene, library_photo, check_missing=not kept and measured is None)
                 return answer
         except PhotoFitRefused as refusal:
             refusal.record()

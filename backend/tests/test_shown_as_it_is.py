@@ -6,12 +6,15 @@ from typing import Any
 
 import pytest
 
-from agents import hard_list, shop_photo_detail
+from agents import reusable_media, shop_photo_detail
 from agents.loop import Refused
+from agents.models import ToolCall
+from agents.product_shots import _captionless_file
 from agents.scene_agent import new_place_photo
 from agents.scene_agent.silent import PhotoFit
+from chat.models import Session
 from jobs import frame_words, library, on_screen_check, real_photo
-from jobs.models import Job, Product, Scene
+from jobs.models import Job, ProducedItem, Product, Scene
 
 
 @pytest.mark.parametrize(
@@ -122,11 +125,13 @@ def test_a_picture_shown_as_it_is_keeps_its_pixels_and_a_how_to_never_reaches_th
     assert not new_place_photo.is_new_place(page, scene, asked=True)
     # The page's words are what it shows, so they are not erased as a caption would be.
     assert not frame_words.needs_erase(page, None)
+    assert not frame_words.note(page)
     failed = page.model_copy(update={"on_screen": "no"})
     assert PhotoFit(method=asked).as_it_is(failed).method == asked
     assert not PhotoFit(method=asked).as_it_is_note(failed)
     assert new_place_photo.is_new_place(failed, scene)
     assert frame_words.needs_erase(failed, None)
+    assert frame_words.note(failed)
 
 
 def test_a_how_to_with_too_little_detail_is_not_offered_the_extend_it_never_gets(
@@ -165,11 +170,54 @@ def test_a_how_to_page_shown_as_it_is_can_be_filmed_but_not_drawn_from() -> None
         on_screen="yes",
         on_screen_note=on_screen_check.OWN_SCREEN_OR_PAGE,
     )
-    hard_list.refuse_how_to_photo(job, [1], filming=True)
+    scene = job.scenes.create(number=1)
+    reusable_media.check_ancestry(scene, ["page.png"], filming=True)
     with pytest.raises(Refused):
-        hard_list.refuse_how_to_photo(job, [1])
+        reusable_media.check_ancestry(scene, ["page.png"])
+
+    # A clip filmed from it can be used again.
+    session = Session.objects.create()
+    clip = ProducedItem.objects.create(
+        job=job,
+        scene=scene,
+        kind=ProducedItem.Kind.CLIP,
+        file="clip.mp4",
+        seconds=4,
+        sent={"starting_picture": {"file": "page.png"}},
+    )
+    call = ToolCall.objects.create(
+        session=session, job=job, agent="producer", tool="reuse_clip", arguments={}
+    )
+    assert reusable_media.use_clip(call, job.scenes.create(number=2), clip).file == clip.file
 
     # A how-to photo of a product with a body is refused though it passed the check.
     job.product.library.update(on_screen_note="Clean photos of hands.")
     with pytest.raises(Refused):
-        hard_list.refuse_how_to_photo(job, [1], filming=True)
+        reusable_media.check_ancestry(scene, ["page.png"], filming=True)
+
+
+@pytest.mark.django_db
+def test_drawing_from_the_products_own_page_sends_it_with_its_words() -> None:
+    job = Job.objects.create(product=Product.objects.create())
+    words = library.FrameWords(
+        blocks=[library.WordBlock(left=0, top=0, right=50, bottom=20, on_product=False)]
+    )
+    job.product.library.create(
+        number=1,
+        file="page.png",
+        source=library.PagePhoto(photo=1).model_dump(),
+        kind="content",
+        side="none",
+        alone="no",
+        colour="none",
+        label="A page.",
+        words=words.model_dump(mode="json"),
+        on_screen="yes",
+        on_screen_note=on_screen_check.OWN_SCREEN_OR_PAGE,
+    )
+    [page] = library.library_of(job)
+    scene = job.scenes.create(number=1)
+    # Starting a scene from it neither erases them nor asks the Producer to.
+    assert frame_words.ready(job, page, None) == ("page.png", "")
+    assert _captionless_file(scene, page) == "page.png"
+    assert _captionless_file(scene, page, saved_only=True) == "page.png"
