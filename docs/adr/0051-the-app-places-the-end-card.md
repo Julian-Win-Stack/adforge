@@ -45,7 +45,9 @@ the app picked by size and page order and the Producer could not change it witho
 words. Asked by Julian for a better photo, the Producer set one on the first try in 5 of 5 chats.
 So the photo is now the Producer's to name on every ad, a photo the owner asked for still wins,
 and the app's own pick, for when none is named, goes by what the photo shows. Every other part of
-the card stays as decided above. The same spec draws the card on a page of its own: 8 of the 154
+the card stays as decided above. Its own pick is the best real photo the shop has, never a drawing
+(Julian, Dec 26: a drawn product can come out wrong); it draws one only when the owner asks for a
+photo the shop lacks, or when no photo may be shown. The same spec draws the card on a page of its own: 8 of the 154
 cards had been narrowed by the Producer's caption styles.
 
 ## What it changes in the app

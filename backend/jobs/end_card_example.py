@@ -498,18 +498,19 @@ def without_typed_card(html: str) -> tuple[str, bool]:
     return (str(soup), True) if changed else (html, False)
 
 
-# What makes a photo right for the card, wherever the Producer is asked to name one.
+# What the Producer looks for when it names the card's photo. Its own pick is a real photo, never a
+# drawing, which can get the product wrong (Julian, Dec 26). The owner may still ask for a drawn one.
 GOOD_CARD_PHOTO = (
-    "the whole product seen from the front, in this ad's option and colour, easy to read at "
+    "Prefer the whole product seen from the front, in this ad's option and colour, easy to read at "
     "card size, with nothing added over it (promo words, arrows, measurements, panels; the "
     "product's own label is fine). A back or underside view, a chart, a how-to, a collage, a "
-    "line-up or a tight crop makes a weak last picture. When no library picture is like that, "
-    "make a clean one of the product with make_picture from the shop's photos and name it"
+    "line-up or a tight crop makes a weak last picture. When none is just like that, name the "
+    "nearest one: a real photo shows the true product, and a drawn one can get it wrong"
 )
 PHOTO_IS_YOURS = (
-    "The photo is yours to choose: if this one is weak for a last picture, name a better one "
-    f"with write_words_page's end_card_photo, or with {CHANGE_TOOL}, which needs no owner's "
-    "words for the photo."
+    "The photo is yours to choose: if the shop has a real photo that makes a better last "
+    f"picture, name it with write_words_page's end_card_photo, or with {CHANGE_TOOL}, which needs "
+    "no owner's words for the photo."
 )
 
 

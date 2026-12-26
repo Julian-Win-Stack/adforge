@@ -266,6 +266,15 @@ def test_the_photo_named_with_the_words_page_stays_until_the_owner_asks_for_anot
     with pytest.raises(Refused):
         _change(ready, "", {"part": "photo", "do": "set", "to": named})
 
+    # When they ask for one the shop doesn't have, the Producer can draw it and set it.
+    item.pk, item.number, item.source = None, 91, {"came_from": "made", "references": [1]}
+    item.save()
+    made = f"picture-91{Path(first).suffix}"
+    _change(ready, "Use the first photo", {"part": "photo", "do": "set", "to": made})
+    ready.refresh_from_db()
+    assert ready.words_page is not None
+    assert f'src="{made}"' in ad_words.words_and_card(ready.words_page)[1]
+
     # Put back, the Producer's own choice shows again.
     _change(ready, "Use the first photo", {"part": "photo", "do": "put_back"})
     ready.refresh_from_db()

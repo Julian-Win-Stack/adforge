@@ -71,8 +71,10 @@ stretch of the ad, and the app puts it there: its logo, product photo, product n
 line (end_card_line), price, rating, Shop now button and website, whichever this ad has. You
 choose its product photo (end_card_photo). So
 write only the words over the scenes; anything timed to end-card:start or end-card:end is left
-out. Every other part of the card changes only through {end_card_example.CHANGE_TOOL}, with the
-owner's words that asked for it.
+out. The card always shows the product: when the app has no library photo of it that may be
+shown, make one with make_picture from the shop's photos and set it with
+{end_card_example.CHANGE_TOOL}. Every other part of the card changes only through
+{end_card_example.CHANGE_TOOL}, with the owner's words that asked for it.
 The end card defaults to {pace.END_CARD_SECONDS} seconds and accepts
 {pace.MIN_END_CARD_SECONDS} to {pace.MAX_END_CARD_SECONDS}.
 When the owner named the ad's length and the edit is short, let shots play longer with
@@ -108,10 +110,11 @@ class WriteWordsPage(AdTool):
     )
     end_card_photo: str = Field(
         default="",
-        description="The product photo for the end card, by its picture name: one from the "
-        "may-be-shown list or one you made. Name it on every ad. Choose "
-        f"{end_card_example.GOOD_CARD_PHOTO}. Left empty, the ad keeps the photo it has, else "
-        "the app picks one.",
+        description="The product photo for the end card, by its picture name. Name one on every "
+        "ad: the best of the shop's real photos, or a cut of one, from the may-be-shown list. "
+        f"{end_card_example.GOOD_CARD_PHOTO}. When the owner asks for a card photo the shop "
+        f"doesn't have, make it and set it with {end_card_example.CHANGE_TOOL}, with their "
+        "words. Left empty, the ad keeps the photo it has, else the app picks one.",
     )
     end_card_seconds: float | None = Field(default=None, allow_inf_nan=False)
 

@@ -74,8 +74,8 @@ class ChangeEndCard(AdTool):
     "end on the product and the shop name", is about the last shot: the card already shows
     the product and the shop, so it asks for nothing on the card to change. Change only the
     parts they named. Each ad keeps its own changes, through every later words page and join.
-    The product photo is yours to choose, so setting it alone needs no owner's words, unless
-    the photo on the card was set with them."""
+    The product photo is yours to choose from the shop's real ones, so setting it alone needs
+    no owner's words, unless the photo on the card was set with them."""
 
     name = "change_end_card"
     runs_while_paused = True
@@ -201,12 +201,12 @@ def check_card_photo(name: str, assets: ad_words.Assets, customer: dict[str, int
     if name in customer:
         raise Refused(
             f"{name} is a customer's photo and may not be shown on screen. Use a picture "
-            "from the may-be-shown list or one you made."
+            "from the may-be-shown list."
         )
     if not name.startswith("picture-") or name not in assets.pictures:
         raise Refused(
             f"{name} isn't a picture of this ad's library. Use a picture name from the "
-            "may-be-shown list or one you made."
+            "may-be-shown list."
         )
 
 
