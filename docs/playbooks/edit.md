@@ -47,7 +47,8 @@ This playbook gives advice. A line that code checks says so.
 
 - The app puts the end card on the ad after the last scene: the shop logo, a product photo, the product name, your fact line, the price, the rating, a Shop now button and the shop website, whichever the ad has. Write only the words over the scenes.
 - Give the card one short line of fact from the page, with the ad's saved look in view (`end_card_line`).
-- Change a part of the card only when the owner asked for it with change_end_card, quoting their words. A line about how the film ends ("end on the product and the shop name") is about the last shot, and the card already shows the product and the shop.
+- Choose the card's product photo on every ad (`end_card_photo`). It is the last thing the viewer sees, so look at the pictures and take the one that shows the whole product best: from the front, in this ad's option and colour, easy to read at card size, with no words, arrows or panels added over it. When the shop has none like that, make a clean one from its photos.
+- Change any other part of the card only when the owner asked for it with change_end_card, quoting their words. A line about how the film ends ("end on the product and the shop name") is about the last shot, and the card already shows the product and the shop.
 - When the ad has no bigger moment, ask for the music to lift on the end card and put the cut on that beat.
 
 ## Cutting

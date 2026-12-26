@@ -5246,7 +5246,7 @@ def assemble_ad(
             card_record = {
                 "start": timeline.end_card_start,
                 "end": timeline.seconds,
-                "words_page": page["layer"],
+                "words_page": ad_words.layer_of(page),
             }
         else:
             card = end_card_parts(job)

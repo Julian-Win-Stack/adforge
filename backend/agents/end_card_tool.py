@@ -1,4 +1,5 @@
-"""Change a part of the app's end card on one ad, with the owner's words that asked for it."""
+"""Change a part of the app's end card on one ad: its photo as the Producer judges best, any other
+part with the owner's words that asked for it."""
 
 from typing import Literal
 
@@ -39,6 +40,11 @@ Part = Literal[
     "whole_card",
 ]
 
+NO_OWNER_WORDS = (
+    "owner_words is empty. Quote the owner's words that asked for this change to the end card. "
+    "Without them, the card stays as it is."
+)
+
 _COLOUR_NAMES = {
     GROUND_COLOUR: "ground colour",
     WORDS_COLOUR: "words colour",
@@ -68,8 +74,8 @@ class ChangeEndCard(AdTool):
     "end on the product and the shop name", is about the last shot: the card already shows
     the product and the shop, so it asks for nothing on the card to change. Change only the
     parts they named. Each ad keeps its own changes, through every later words page and join.
-    When the app's card has no product photo, set a picture you made as the photo without
-    the owner's words."""
+    The product photo is yours to choose, so setting it alone needs no owner's words, unless
+    the photo on the card was set with them."""
 
     name = "change_end_card"
     runs_while_paused = True
@@ -78,7 +84,7 @@ class ChangeEndCard(AdTool):
     owner_words: str = Field(
         default="",
         description="The owner's exact words that asked for these changes. Empty only when "
-        "setting the photo of a card that has none.",
+        "setting nothing but the photo, by your own choice.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -93,23 +99,32 @@ class ChangeEndCard(AdTool):
                 owner_quotes.check_session_quotes(call.session, [quote], through=call.read_up_to)
             except owner_quotes.QuoteNotFound as error:
                 raise Refused(str(error)) from error
-        elif not _fills_a_missing_photo(job, self.changes):
-            raise Refused(
-                "owner_words is empty. Quote the owner's words that asked for this change to "
-                "the end card. Without them, the card stays as the app made it."
-            )
+        elif not _own_photo_choice(job, self.changes):
+            raise Refused(NO_OWNER_WORDS)
         with transaction.atomic():
             current = Job.with_dropped.select_for_update().get(pk=job.pk)
             moved = not ad_words.card_by_app(current)
-            changes = dict(current.end_card_changes or {})
-            for change in self.changes:
-                if change.do == "put_back":
-                    changes.pop(change.part, None)
-                else:
-                    changes[change.part] = change.to.strip() if change.do == "set" else ""
-            current.end_card_changes = changes
-            card = end_card_example.app_card(current)
-            fields = ["end_card_changes"]
+            if not quote and not _own_photo_choice(current, self.changes):
+                raise Refused(NO_OWNER_WORDS)
+            if quote:
+                changes = dict(current.end_card_changes or {})
+                for change in self.changes:
+                    if change.do == "put_back":
+                        changes.pop(change.part, None)
+                    else:
+                        changes[change.part] = change.to.strip() if change.do == "set" else ""
+                current.end_card_changes = changes
+                fields = ["end_card_changes"]
+            else:
+                current.end_card_photo = self.changes[-1].to.strip()
+                fields = ["end_card_photo"]
+            # A photo just put back is not kept as the one already on the card.
+            card = end_card_example.app_card(
+                current,
+                keep_photo=not any(
+                    change.part == PHOTO and change.do == "put_back" for change in self.changes
+                ),
+            )
             page = current.words_page
             if page is not None:
                 # A page from before the app placed its card loses the card it typed, so the
@@ -119,8 +134,9 @@ class ChangeEndCard(AdTool):
                     if page.get("app_card") and "words_html" in page
                     else end_card_example.without_typed_card(page["html"])[0]
                 )
-                html, _ = words_page.without_named_pictures(
-                    end_card_example.with_app_card(words_html, card), customer
+                html = ad_words.with_card(
+                    words_page.without_named_pictures(words_html, customer)[0],
+                    words_page.without_named_pictures(card.html, customer)[0],
                 )
                 newest = ad_words.assets_for(current)
                 updated = page.copy()
@@ -135,7 +151,9 @@ class ChangeEndCard(AdTool):
                 current.words_page = updated
                 fields.append("words_page")
             current.save(update_fields=fields)
-            said = f" Owner's words: “{quote}”." if quote else " A picture for a card without one."
+            said = (
+                f" Owner's words: “{quote}”." if quote else " The Producer's own choice of photo."
+            )
             for change in self.changes:
                 notices.post_notice(
                     current,
@@ -175,23 +193,29 @@ def _check(change: CardChange, assets: ad_words.Assets, customer: dict[str, int]
         if change.part in COLOURS and not end_card_example.is_colour(to):
             raise Refused(f"the {part} takes a #rrggbb colour, such as #2a2f3a.")
         if change.part == PHOTO:
-            if to in customer:
-                raise Refused(
-                    f"{to} is a customer's photo and may not be shown on screen. Use a picture "
-                    "from the may-be-shown list or one you made."
-                )
-            if not to.startswith("picture-") or to not in assets.pictures:
-                raise Refused(
-                    f"{to} isn't a picture of this ad's library. Use a picture name from the "
-                    "may-be-shown list or one you made."
-                )
+            check_card_photo(to, assets, customer)
 
 
-def _fills_a_missing_photo(job: Job, changes: list[CardChange]) -> bool:
+def check_card_photo(name: str, assets: ad_words.Assets, customer: dict[str, int]) -> None:
+    """Refuse a photo the end card can't show: a customer's, or none of this ad's library."""
+    if name in customer:
+        raise Refused(
+            f"{name} is a customer's photo and may not be shown on screen. Use a picture "
+            "from the may-be-shown list or one you made."
+        )
+    if not name.startswith("picture-") or name not in assets.pictures:
+        raise Refused(
+            f"{name} isn't a picture of this ad's library. Use a picture name from the "
+            "may-be-shown list or one you made."
+        )
+
+
+def _own_photo_choice(job: Job, changes: list[CardChange]) -> bool:
+    """Whether these changes only choose the photo, on a card whose photo the owner did not."""
     return (
         ad_words.card_by_app(job)
         and all(change.part == PHOTO and change.do == "set" for change in changes)
-        and not end_card_example.app_card(job).has_photo
+        and not end_card_example.owners_photo(job.end_card_changes)
     )
 
 

@@ -642,3 +642,53 @@ def test_moved_cut_changes_visible_dom_words_including_markers(tmp_path: Path) -
     assert moved.value is not None, moved.problems
     assert set(moved.value.text) == {"Default", "Special offer", "$900.00"}
     assert not moved.value.frames
+
+
+# Caption rules a Producer wrote for its words, by bare tag, with a stray end that would swallow
+# or hide anything after them on the same page.
+CAPTIONS = """<style>
+section{position:absolute;left:120px;width:840px;color:#f4f6f2;font:800 55px/1.15 Inter;
+  animation:up .3s ease-out both}
+img,b{display:block;border:5px solid #f4f6f2;width:555px;filter:brightness(1.3)}
+body{padding:90px;letter-spacing:9px} *{text-transform:uppercase}
+@keyframes up{from{opacity:0} to{opacity:.5}}
+</style>
+<section data-end="cut:1:end"><b>Hello</b></section>
+<p style="position:fixed;inset:0;z-index:9;background:red" data-start="cut:1:end">Over</p>
+<div style="opacity:.2;transform:scale(.5)">"""
+CARDS = {
+    "app-card": """<style>@keyframes up{from{color:red} to{color:blue}}
+#example-card{position:absolute;inset:0;background:#dde4ee} p{color:lime;animation:up 1s both}
+</style><section id="example-card" data-start="end-card:start" data-end="end-card:end">
+<p>Lamp</p><img src="picture-1.png"><b>Shop now</b></section>""",
+    "whole-card": """<section id="example-card" data-start="end-card:start"
+data-end="end-card:end"><div style="width:1080px;height:1920px;background:#dde4ee">
+<b>Sale</b></div></section>""",
+}
+
+
+@pytest.mark.real_words_page
+@pytest.mark.parametrize("card", CARDS.values(), ids=CARDS)
+def test_the_words_and_the_end_card_cannot_restyle_each_other(card: str) -> None:
+    picture = io.BytesIO()
+    Image.new("RGB", (300, 300), (200, 30, 30)).save(picture, "PNG")
+
+    def drawn(html: str, card: str, at: float) -> bytes:
+        frame = draw_words_frame(
+            html,
+            seconds=3,
+            at=at,
+            cuts=(Cut(0, 1),),
+            files={"picture-1.png": picture.getvalue()},
+            card=card,
+        )
+        assert frame.value is not None, frame.problems
+        return frame.value
+
+    held = drawn(CAPTIONS, card, 2.9)
+    assert held == drawn("", card, 2.9)
+    with Image.open(io.BytesIO(held)) as shown:
+        # The card reaches every edge: no strip is left at its sides.
+        corners = [shown.getpixel((x, y)) for x in (0, 1079) for y in (0, 1919)]
+    assert corners == [(0xDD, 0xE4, 0xEE, 255)] * 4
+    assert drawn(CAPTIONS, card, 0.9) == drawn(CAPTIONS, "", 0.9)
