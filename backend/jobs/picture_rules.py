@@ -244,7 +244,8 @@ DEC25_BEFORE_IDEAS = (
     "state of the product that no picture shows cannot be filmed right. "
     f"{_PEOPLE_BEFORE_IDEAS_DEC25}"
 )
-BEFORE_IDEAS = (
+# Sent from spec #2121 until spec #2125. Kept for saved chats.
+PARTS_BEFORE_IDEAS = (
     "Before you write the ideas. Use both the page and the pictures. Something you see in a "
     "picture can be the start of a story.\n"
     "Start from the want: why anyone wants this kind of thing, and what is better once they "
@@ -276,7 +277,62 @@ BEFORE_IDEAS = (
     "state of the product that no picture shows cannot be filmed right. "
     f"{PEOPLE_BEFORE_IDEAS}"
 )
+# How a story starts and how it ends (spec #2125), said in the same words in the note before the
+# ideas and in the Ideas card's boxes. The story playbook carries the same sentences.
+STORY_START = (
+    "The first shot shows what the person misses, and they do not have the product yet: it is "
+    "not on them, not in use and not in the picture, even hidden under something. The ad ends "
+    "with them having it."
+)
+STORY_END = (
+    "The last shot happens in the moment the person wanted the product for (the party, the "
+    "drive, the first day), and they have what they wanted, with the product worn or in use. "
+    "Getting ready, deciding and putting it on belong to the start or the middle."
+)
+BEFORE_IDEAS = (
+    "Before you write the ideas. Use both the page and the pictures. Something you see in a "
+    "picture can be the start of a story.\n"
+    "Start from the want: why anyone wants this kind of thing, and what is better once they "
+    "have it. Every story is built on it, and what is special about this product is the proof "
+    "inside the story.\n"
+    "Write each story idea in the story playbook's order: the buyer in one moment and the want, "
+    "what this person loses or misses today without the product, the scene that shows why to buy "
+    "this product at this price, and only then the one belief the ad changes, the change that "
+    "shows it, the one sentence and the shots. When nothing real is missed, the idea is not "
+    f"there yet: find another. {STORY_START} The viewer sees the product do the thing that makes "
+    "it worth buying; words on screen may name it and do not count alone, and a reason is never "
+    f"made up. {STORY_END} Keep asking 'so what?' until that ending is worth the product's "
+    "price.\n"
+    "The two pictures test gives the story its shape, the shape gives it its shots, and the "
+    "shots give it its length. "
+    "Before you write a shot, say what it does for the story; a shot the viewer would not miss "
+    "is left out. "
+    "Something changes between the first shot and the last, the product causes it, and the two "
+    "pictures look different because of it. A walk through the pictures is not a story.\n"
+    "A stranger watches the ad once, with the sound off. Within the first three seconds they "
+    "know who this is, what they want and what is in the way, and the first shot of a story is "
+    "that person in a clear action. The story playbook's Easy to follow list has the rest.\n"
+    "What goes on the card depends on the product and on what the owner asked.\n"
+    "- When how the product looks is what sells it: one product-shot idea and two stories.\n"
+    "- When what the product does is what sells it: three stories.\n"
+    "- When the owner asked for product shots: three product-shot ideas.\n"
+    "A product-shot idea has no story: close shots of the product, the camera moving in on "
+    "what makes it worth buying, each shot with its own look. The story playbook's lines about "
+    "the first shot and the change are for stories, not for it.\n"
+    "Each story on the card is built on a big want from the card's want box: its own want when "
+    "the product has several, the same want with another person or moment when it has one. A "
+    "story is not built on a bare feature to make the three differ. Recommend the story whose "
+    "ending is most worth the product's price to a stranger, unless the owner asked for product "
+    "shots.\n"
+    "Do not choose pictures for the shots yet. You give each shot its picture when you plan "
+    "the idea the owner picks. One exception: when the product is used on a screen or on paper "
+    "and has no body to film, the scene that shows why to buy it names the shop's own picture of "
+    f"it. {UNSEEN_STATE_FACT} So a story that needs a side, a part or a "
+    "state of the product that no picture shows cannot be filmed right. "
+    f"{PEOPLE_BEFORE_IDEAS}"
+)
 OLD_BEFORE_IDEAS_ALL = (
+    PARTS_BEFORE_IDEAS,
     DEC25_BEFORE_IDEAS,
     REASONS_BEFORE_IDEAS,
     PHOTOS_FIRST_BEFORE_IDEAS,

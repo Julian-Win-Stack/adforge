@@ -943,13 +943,13 @@ def test_the_people_notes_match_the_agreed_words() -> None:
 # Julian asked to ship these words on Dec 25 2026 after watching 7 ads made with them (spec
 # #2121). Each is the wording before it, pinned in full above, with the passages named here.
 def test_the_note_before_the_ideas_gives_a_story_its_shape_and_an_action_after_the_change() -> None:
-    from jobs.picture_rules import BEFORE_IDEAS, DEC25_BEFORE_IDEAS
+    from jobs.picture_rules import DEC25_BEFORE_IDEAS, PARTS_BEFORE_IDEAS
 
     shape_comes_after = "the one sentence, then the shots. "
     action_comes_after = "leaves the models nothing to film but a pose. "
     assert DEC25_BEFORE_IDEAS.count(shape_comes_after) == 1
     assert DEC25_BEFORE_IDEAS.count(action_comes_after) == 1
-    assert BEFORE_IDEAS == DEC25_BEFORE_IDEAS.replace(
+    assert PARTS_BEFORE_IDEAS == DEC25_BEFORE_IDEAS.replace(
         shape_comes_after,
         f"{shape_comes_after}The two pictures test gives the story its shape, the shape gives it "
         "its shots, and the shots give it its length. ",
@@ -959,6 +959,59 @@ def test_the_note_before_the_ideas_gives_a_story_its_shape_and_an_action_after_t
         "real thing the change makes possible, and the feeling shows through that action. A "
         "second person or an animal there acts too, and never only watches. ",
     )
+
+
+# Julian approved what these say on Dec 25 2026 (spec #2125): what the buyer misses and why to
+# buy come before the story. A prototype until he has watched ads made with it.
+def test_the_note_before_the_ideas_asks_what_is_missed_and_why_to_buy_before_the_story() -> None:
+    from jobs.picture_rules import BEFORE_IDEAS, PARTS_BEFORE_IDEAS, STORY_END, STORY_START
+
+    assert STORY_START == (
+        "The first shot shows what the person misses, and they do not have the product yet: it "
+        "is not on them, not in use and not in the picture, even hidden under something. The ad "
+        "ends with them having it."
+    )
+    assert STORY_END == (
+        "The last shot happens in the moment the person wanted the product for (the party, the "
+        "drive, the first day), and they have what they wanted, with the product worn or in use. "
+        "Getting ready, deciding and putting it on belong to the start or the middle."
+    )
+    told = PARTS_BEFORE_IDEAS
+    for before, now in (
+        (
+            "order: the want, the buyer in one moment, the one belief the ad changes, the change "
+            "that shows it, the one sentence, then the shots. The two",
+            "order: the buyer in one moment and the want, what this person loses or misses today "
+            "without the product, the scene that shows why to buy this product at this price, and "
+            "only then the one belief the ad changes, the change that shows it, the one sentence "
+            "and the shots. When nothing real is missed, the idea is not there yet: find another. "
+            f"{STORY_START} The viewer sees the product do the thing that makes it worth buying; "
+            "words on screen may name it and do not count alone, and a reason is never made up. "
+            f"{STORY_END} Keep asking 'so what?' until that ending is worth the product's price."
+            "\nThe two",
+        ),
+        (
+            "Something changes between the first shot and the last, and the product causes it: "
+            "the story ends with the buyer having what they wanted, the product worn or in use. ",
+            "Before you write a shot, say what it does for the story; a shot the viewer would "
+            "not miss is left out. Something changes between the first shot and the last, the "
+            "product causes it, and the two pictures look different because of it. ",
+        ),
+        (
+            "Recommend the story that would make a stranger want the product most, unless",
+            "Recommend the story whose ending is most worth the product's price to a stranger, "
+            "unless",
+        ),
+        (
+            "the idea the owner picks. ",
+            "the idea the owner picks. One exception: when the product is used on a screen or on "
+            "paper and has no body to film, the scene that shows why to buy it names the shop's "
+            "own picture of it. ",
+        ),
+    ):
+        assert told.count(before) == 1
+        told = told.replace(before, now)
+    assert told == BEFORE_IDEAS
 
 
 def test_the_people_note_before_filming_writes_the_action_after_the_change() -> None:

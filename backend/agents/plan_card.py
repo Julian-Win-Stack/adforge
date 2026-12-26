@@ -38,6 +38,8 @@ from jobs.picture_rules import (
     PEOPLE_BEFORE_PLAN,
     REAL_PICTURE_FACTS,
     REAL_PICTURE_ORDER,
+    STORY_END,
+    STORY_START,
     UNSEEN_STATE_FACT,
 )
 from jobs.tasks import prepare_real_pictures_later
@@ -84,7 +86,31 @@ SHOOTING_NOTE = (
     "words, each beside the person whose words they are. Look at every starting picture and "
     "every clip for its list, and make it again when something on the list is missing."
 )
+# What a picked story hands on beside its shots: its start, the reason to buy and its end.
+STORY_SCENES_NOTE = (
+    "Carry the story's start, its reason to buy and its end into the plan. The first scene shows "
+    "what the person misses, and the product is not in its picture. In the scene that shows why "
+    "to buy, the viewer sees the product do it; words on screen may name it and do not stand in "
+    "for it. When that scene names one of the shop's own pictures of a screen or a page, show "
+    "that picture itself, big enough to read, and never a drawn screen or page. The last scene "
+    "is set where the change says the last shot happens. When the change says the product makes "
+    "the light, or how the whole room or person looks, different between the start and the end, "
+    "start the plan's place box with 'light per shot:' and give each scene its own light and "
+    "look, so the start is drawn without what the product gives and the end is drawn changed "
+    "by it. When it does not, the shots share one light."
+)
 STORY_SHOTS_NOTE = (
+    "Carry these into the plan and the pictures. Each shot does for the ad what its line says it "
+    "does. Where a shot names "
+    "what someone does because of the change, write that action into the scene step by step, "
+    "long enough to fill its seconds, and put whoever does it and the thing they do it with in "
+    "its starting picture. When the story "
+    "moves to another place, write each place into its own shot's picture request, with what "
+    "makes it look different from the other one and the camera far enough back to see where we "
+    "are."
+)
+# Sent with ideas saved in spec #2121's form. Kept for saved chats (ADR 0026).
+OLD_STORY_SHOTS_NOTE = (
     "Carry these into the plan and the pictures. Each shot keeps its part of the story and "
     "changes what its line says it changes. Where a shot names "
     "what someone does because of the change, write that action into the scene step by step, "
@@ -183,12 +209,15 @@ def _none_when_off(labels: Any) -> BeforeValidator:
 
 
 class Shot(BaseModel):
-    part: Annotated[ShotPart | None, _none_when_off(ShotPart)] = Field(
-        default=None,
-        description="Hidden from the owner. Which part of the idea's story_shape this shot is. "
-        "'two pictures' has before, the change, the after; 'built' has setup, why it matters, the "
-        "change, proof, the after. The change may take two shots. Every shot of a product-shot "
-        "idea is 'product shot'.",
+    does_for_story: str = Field(
+        default="",
+        description="Hidden from the owner. Answer this before you write the shot's own line: "
+        "what does this shot do for the story, and what would the viewer not understand, or not "
+        "want, if it were cut? When the answer is 'nothing', there is no shot: leave it out and "
+        "give its seconds to the last shot. Carrying a thing from one place to another, or "
+        "putting it down, is not worth a shot of its own: show the thing already doing its work "
+        "in the new place. In a product-shot idea: what the viewer sees of the product here that "
+        "no other shot shows.",
     )
     shows: str = Field(
         description="One short line for the shop owner, about 12 words: who does what. The "
@@ -205,16 +234,6 @@ class Shot(BaseModel):
         "first one on has someone using or wearing it: name who, and what they do with it. "
         "Carrying the product somewhere, or putting it down, is not using it. A "
         "product on a surface that nobody is using belongs to a product-shot idea."
-    )
-    different_at_end: str = Field(
-        default="",
-        description="Hidden from the owner. One line: what is different when this shot ends from "
-        "when it began. The situation, what the person has or feels, or what the viewer knows "
-        "that they did not. This is about the story, not the camera. Carrying a thing from one "
-        "place to another, or putting it down, changes nothing for the viewer and is not worth a "
-        "shot of its own: show the thing already doing its work in the new place. When there is "
-        "nothing to write here, cut the shot or join it to its neighbour, and give its seconds "
-        "to the last shot. In a product-shot idea: what the viewer has now seen of the product.",
     )
     done_because: str = Field(
         default="",
@@ -241,10 +260,15 @@ class Shot(BaseModel):
     # saved calls and cards that carry them still load.
     starts_from_photo: SkipJsonSchema[str] = Field(default="", coerce_numbers_to_str=True)
     no_photo_because: SkipJsonSchema[str] = ""
+    # Off the form since spec #2125, replaced by does_for_story. Kept for the same reason.
+    part: SkipJsonSchema[Annotated[ShotPart | None, _none_when_off(ShotPart)]] = None
+    different_at_end: SkipJsonSchema[str] = ""
     line_on_screen: str = Field(
         default="",
         description="Hidden from the owner. The words on screen in this shot and whose they "
-        "are (a text on her phone, a note, a caption), or none.",
+        "are (a text on her phone, a note, a caption), or none. Write about 6 words, two lines "
+        "at most, because the line is shown large. The owner's own line or a quoted review "
+        "stays word for word.",
     )
     must_be_seen: str = Field(
         default="",
@@ -314,7 +338,6 @@ _IDEA_RESTART_FALLBACK_BOXES = (
     "sentence",
     "story",
     "first_frame",
-    "swap",
     "key_moment",
     "who_in_it",
     "sells",
@@ -330,12 +353,46 @@ class _ReasonFirst(BaseModel):
         "audience such as 'women 25 to 40', which gives the ad nobody to film. Example for an "
         "invented scarf: 'She is at the hallway mirror, late, in the same plain coat as "
         "yesterday.' A product-shot idea has no buyer's moment and no change: write 'product "
-        "shots, no story' in this box and in belief, change, sentence and story. The shop owner "
-        "does not see this box."
+        "shots, no story' in this box and in why_it_matters, proof, belief, change, sentence and "
+        "story. The shop owner does not see this box."
     )
     built_on: str = Field(
         description="The want this idea is built on: one from the card's want box, said for this "
         "idea's buyer and moment."
+    )
+    why_it_matters: str = Field(
+        default="",
+        description="What this person loses or misses today without the product, as something a "
+        "camera could film. Every story has one, and you write it before you decide how the "
+        "story goes, because the story starts on it. It need not be a problem: when the want is "
+        "a look, a mood or a gift, it is the plain thing they have instead. What is annoying or "
+        "plain about the ordinary thing may come from everyday life and need not be on the page. "
+        "It happens in the frame; it is not only said in a line on screen. "
+        f"{STORY_START} "
+        "When nothing real comes, the idea is not there yet: go back to the want or the buyer's "
+        "moment and find another. Examples for an invented scarf. For warmth: 'At the bus stop "
+        "she holds her collar shut with one hand and drops her keys trying to use the other.' "
+        "For a look: 'By the door she buttons the plain grey coat up to the neck, and that is "
+        "the whole outfit.' The shop owner does not see this box.",
+    )
+    proof: str = Field(
+        default="",
+        description="The scene that shows why to buy this product at this price: what the viewer "
+        "sees the product do, worn or in use, that gets this person from what they miss "
+        "(why_it_matters) to what they want (built_on). Every story has one, and the story turns "
+        "on it. Words on screen may name it, but words alone do not count: the viewer sees it "
+        "happen. What it says about the product comes from the page, and a reason is never made "
+        "up. Then write the price, and one sentence on why a buyer would pay it for where this "
+        "story ends. When the page gives no reason for the price, show the product itself up "
+        "close in use (what it is made of, how it is made), let what customers say on the page "
+        "name what the viewer sees it do, or find a bigger ending. When the product is used on a "
+        "screen or on paper and has no body to film (software, a site, a download, a printable, "
+        "the inside of a book), name by its number the shop's own picture that shows what the "
+        "buyer gets and does with it (the step, the page, the screen), one the app lets you show "
+        "on screen, and build this scene on that picture, big enough to read. Example for an "
+        "invented scarf: 'She wraps it twice, lets go of her collar and finds her keys with both "
+        "hands while the wind pulls at her coat. $48: a winter of walking out warm with her "
+        "hands free is worth that to her.' The shop owner does not see this box.",
     )
     belief: str = Field(
         description="The one belief this ad changes, so that this buyer sees the product gets "
@@ -346,10 +403,17 @@ class _ReasonFirst(BaseModel):
     )
     change: str = Field(
         description="The change that shows it: a before and an after, a surprise, or a "
-        "question the viewer wants answered. Say what the viewer sees in the first shot, what "
-        "they see in the last, and what the product does to get from one to the other. The last "
-        "thing the story shows is the buyer having what they wanted, with the product worn or "
-        "in use: something good gained, not only a nuisance gone. When "
+        "question the viewer wants answered. It starts on what the person misses "
+        "(why_it_matters), turns on the scene that shows why to buy (proof), and ends with the "
+        "person having what they wanted. Say what the viewer sees in the first shot, what "
+        "they see in the last, and what the product does to get from one to the other. "
+        "Then say what in the picture itself is different between the two because of the "
+        "product: the light, how the person or the room looks, the mood. Without the product the "
+        "picture lacks what the product gives, and the viewer can see that. A product that does "
+        "not change how the whole scene looks keeps the same light throughout, and the "
+        "difference is in what the person has and does. "
+        f"{STORY_END} Say where that is. It is something good gained, not only a nuisance gone, "
+        "and it is worth the price. When "
         "the only difference between the first shot and the last is the camera angle, the ad "
         "is a tour of the product and nothing has changed yet. The shop owner does not see "
         "this box."
@@ -363,8 +427,9 @@ class _ReasonFirst(BaseModel):
     )
     two_pictures_test: str = Field(
         default="",
-        description="Put only the before and the after of the change box side by side, with no "
-        "words and no explaining. Write what a stranger who sees just those two pictures would "
+        description="Put only the first and the last picture of the change box side by side, "
+        "with no words and no explaining. Write what a stranger who sees just those two pictures "
+        "would "
         "say. Do they want the product already? Or do they ask 'so what?' of the problem, or "
         "'why this one, at this price?' of the product? A plain outfit, then the same outfit "
         "finished by the product, needs no explaining. A practical product, or a price that "
@@ -374,34 +439,21 @@ class _ReasonFirst(BaseModel):
     story_shape: Annotated[StoryShape | None, _none_when_off(StoryShape)] = Field(
         default=None,
         description="From the test above. 'two pictures': the stranger wants it from the two "
-        "pictures alone. Its parts are the before, the change, and the after held. 'built': the "
-        "stranger would ask one of the two questions. Its parts are the setup, why it matters, "
-        "the change, the proof, and the after held. 'product shots': an idea with no story. The "
+        "pictures alone. Its parts are the before, which shows what the person misses, the "
+        "change, and the after held; the reason to buy is seen in the change or the after. "
+        "'built': the stranger would ask one of the two questions. Its parts are the setup (who "
+        "this is, already without what they want), what they miss (what it costs them, or that it "
+        "keeps happening), the change, why to buy, and the after held. What they miss and why to "
+        "buy each get a shot of their own. 'product shots': an idea with no story. The "
         "shape decides which shots the idea has, and the shots decide its length. The shop "
         "owner does not see this box.",
     )
-    why_it_matters: str = Field(
-        default="",
-        description="For a 'built' story: what the viewer sees, in a shot of its own, that makes "
-        "the problem matter. Either it costs this person something they care about, or it keeps "
-        "happening. It happens in the frame; it is not only said in a line on screen. Example "
-        "for an invented scarf: 'The wind takes her loose scarf again, and this time it lands in "
-        "the puddle at the bus stop.' 'none' for the other shapes. The shop owner does not see "
-        "this box.",
-    )
-    proof: str = Field(
-        default="",
-        description="For a 'built' story: what the viewer sees, in a shot of its own and with no "
-        "voice, that shows why this product is worth it. One of three: a demonstration of it "
-        "working, a fact from the page shown on screen, or a close look at how it is made. The "
-        "product is in use in that shot, and everything it says comes from the page. 'none' for "
-        "the other shapes. The shop owner does not see this box.",
-    )
     story: str = Field(
         description="The whole ad in your own words, as long as it needs, written from the "
-        "boxes above: the hook in the first second, each part of its story_shape in order, and "
-        "the payoff, where the "
-        "product makes the ending happen. Describe who is in it, where it takes place, what "
+        "boxes above. It starts on what the person misses, turns on the scene that shows why to "
+        "buy, and ends with the person having what they wanted, because of the product. Tell the "
+        "hook in the first second and each part of its story_shape in order. Describe who is in "
+        "it, where it takes place, what "
         "happens moment by moment, what each person does, what the viewer understands and "
         "feels, and why the story could not end this way without this product. The boxes "
         "after this one sum up what you write here, and the plan starts from it. The shop "
@@ -414,14 +466,9 @@ class _ReasonFirst(BaseModel):
         "product standing still, or a claim such as 'the best', does not. The shop owner does "
         "not see this box."
     )
-    swap: str = Field(
-        description="The swap check. Put an ordinary product of the same kind in this ad, "
-        "such as a plain scarf for a patterned one, and say how the story would end. Name no "
-        "brand. Then say what this product does in the story that gives the buyer what they "
-        "wanted. When a plain one would end the story the same way, bring what is special (the "
-        "special box) into this same story as its proof, in a shot or a line, and keep the "
-        "story on the want. The shop owner does not see this box."
-    )
+    # Off the form since spec #2125: the proof box asks it before the story. Kept so older
+    # saved calls and cards that carry it still load.
+    swap: SkipJsonSchema[str] = ""
     feeling: str | None = Field(
         default=None,
         description="The viewer's one feeling at the payoff. Write it in a full sentence. A "
@@ -431,8 +478,9 @@ class _ReasonFirst(BaseModel):
         description="How a stranger watching with the sound off will see, read or hear this "
         "idea's want (built_on) and that this product gives it. "
         "Say who or what is on screen and what happens, or the line of on-screen words when a "
-        "camera cannot show it. A want is shown through the person who has it, with the "
-        "item in the same moment: the person and the item share the shot. Examples, for "
+        "camera cannot show it. Once the product is in the story, the want is shown through the "
+        "person who has it, with the item in the same moment: the person and the item share the "
+        "shot. Examples, for "
         "invented products: a scarf for cyclists: he pulls it up over his chin as he wheels "
         "his bike out into the cold; a tee's printed joke: the joke is "
         "readable when he turns around."
@@ -471,12 +519,12 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "second settled. A story has the parts of its story_shape, each in its own shot. 'two "
         "pictures': the before in about 3 to 4 seconds, the change in about 4 over one or two "
         "shots, the after held for about 4. That is about 11.5 seconds of shots, "
-        f"{pace.SHORTEST_AD} with the end card. 'built': the setup in about 3, why it matters in "
-        "about 3, the change in about 4 over one or two shots, the proof in about 3, the after "
+        f"{pace.SHORTEST_AD} with the end card. 'built': the setup in about 3, what they miss in "
+        "about 3, the change in about 4 over one or two shots, why to buy in about 3, the after "
         "held for about 4. That is about 17 seconds of shots, 20 with the end card, and 22 at "
         "most. A story holds one person, one question and one change in either shape. Every shot "
-        "changes something: one whose different_at_end box has nothing to say is cut or joined "
-        "to its neighbour, and its seconds go to the last shot. When the story moves to another "
+        "does something for the story: decide what in its does_for_story box before you write "
+        "it, and leave out a shot the viewer would not miss. When the story moves to another "
         "place, the two places look clearly different, and each is shown from far enough back "
         f"to see where we are. A product-shot idea sits near {pace.SHORTEST_AD}, and "
         f"past {pace.LONGEST_AD} viewers leave. When the owner gave a length, make the shots "
@@ -623,7 +671,8 @@ class ShowPlanCard(Tool):
         description="Why anyone wants this kind of thing, before they have heard of this shop: "
         "what they are after, and what is better in their day once they have it, in words a "
         "buyer would use. Find it by asking 'so what?' of each feature, and again of the "
-        "answer, until you reach a moment a camera could film. Example for an invented scarf: "
+        "answer, until you reach a moment a camera could film, and one a person would pay this "
+        "product's price for. Example for an invented scarf: "
         "'Soft wool. So what? It can stay on indoors. So what? She looks put together all day "
         "without thinking about it.' Read the reviews when the page has them, and the shop's "
         "own photos: the people and places in them show who the shop thinks buys it. Without "
@@ -650,15 +699,16 @@ class ShowPlanCard(Tool):
         default="",
         description="Before your pick. Every idea must be easy to follow on one watch: rewrite "
         "one that is not, instead of ranking it last. Then one line for each idea, in this "
-        "order: the size of the want (how many people feel it, and how often); the last frame "
-        "(describe the last shot before the end card: would a stranger want to be in it, or is "
-        "it a small action, the product alone or a feature shown again); the product as the "
-        "cause (without it, could that moment happen). Then the checks that it can be made, "
+        "order: the size of the want (how many people feel it, and how often); the ending against "
+        "the price (describe the last shot before the end card: would a stranger want to be in it "
+        "and pay this price for it, or is it a small action, the product alone or a feature shown "
+        "again); the product as the cause (without it, could that moment happen). Then the "
+        "checks that it can be made, "
         "which also decide between two as strong: proof (does every claim come from the page), "
         "accuracy (can each shot show the product from a side a real picture shows; a product "
-        "drawn in use is not a mark against an idea), the hook (once the viewer "
-        "knows who wants what, does the first second make a stranger look) and the swap check. The "
-        "shop owner does not see this box.",
+        "drawn in use is not a mark against an idea) and the hook (once the viewer "
+        "knows who wants what, does the first second make a stranger look). The shop owner does "
+        "not see this box.",
     )
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
@@ -976,9 +1026,9 @@ class OneAgentShowPlanCard(ShowPlanCard):
 
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why you recommend this idea: pick the one that would make a stranger want "
-        "the product most: the biggest want, then the last frame a stranger would most want to "
-        "be in, then the product as the clear cause of it. The shop owner's "
+        description="Why you recommend this idea: pick the one whose ending is most worth the "
+        "product's price to a stranger: a big want, a last shot they would want to be in and pay "
+        "this price for, and the product as the clear cause of it. The shop owner's "
         "ask wins. The owner reads it as one line under your pick, so write one short line, "
         "about 12 words, with only the reason, in plain words. Name another idea by its name, "
         "never by a number: the card shows no numbers. Example for an invented scarf: "
@@ -2476,10 +2526,23 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += f" The story you wrote for it: {story}"
     if shape := idea.get("story_shape"):
         detail += f" The story's shape: {shape}."
-    if matters := _written(idea.get("why_it_matters")):
-        detail += f" Why it matters, in a shot of its own: {matters}."
-    if proof := _written(idea.get("proof")):
-        detail += f" The proof, in a shot of its own: {proof}."
+    older = _in_the_older_form(idea)
+    matters = _written(idea.get("why_it_matters"))
+    proof = _written(idea.get("proof"))
+    if not older:
+        matters, proof = ("" if _is_no_story(box) else box for box in (matters, proof))
+    if matters:
+        detail += (
+            f" Why it matters, in a shot of its own: {matters}."
+            if older
+            else f" What this person misses without the product, which the ad starts on: {matters}."
+        )
+    if proof:
+        detail += (
+            f" The proof, in a shot of its own: {proof}."
+            if older
+            else f" The scene that shows why to buy it at this price: {proof}."
+        )
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
@@ -2489,11 +2552,14 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         )
         if any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
+        if not older and (matters or proof):
+            detail += f" {STORY_SCENES_NOTE}"
         if any(
-            _written(shot.get("different_at_end")) or _written(shot.get("done_because"))
+            _written(shot.get(box))
             for shot in shots
+            for box in ("does_for_story", "different_at_end", "done_because")
         ):
-            detail += f" {STORY_SHOTS_NOTE}"
+            detail += f" {OLD_STORY_SHOTS_NOTE if older else STORY_SHOTS_NOTE}"
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if moment := idea.get("key_moment"):
@@ -2515,10 +2581,27 @@ def _written(box: Any) -> str:
     return "" if words.casefold() in {"", "none", "nothing"} else words
 
 
+def _is_no_story(words: str) -> bool:
+    """A product-shot idea's answer in a story box: 'product shots, no story'."""
+    return words.casefold().startswith("product shots, no story")
+
+
+def _in_the_older_form(idea: dict[str, Any]) -> bool:
+    """Whether the idea was saved before spec #2125, which took these boxes off the form. Its
+    hand-over keeps the words it was sent (ADR 0026)."""
+    return bool(_written(idea.get("swap"))) or any(
+        _written(shot.get(box))
+        for shot in idea.get("shots") or []
+        for box in ("part", "different_at_end")
+    )
+
+
 def _shot_story_lines(shot: dict[str, Any]) -> str:
-    """The shot's part, change, action after it, line on screen and must-be-seen list, as written on
-    the idea."""
+    """What the shot does for the story, the action after the change, its line on screen and its
+    must-be-seen list, as written on the idea. An older idea's shot has its part and its change."""
     said = ""
+    if purpose := _written(shot.get("does_for_story")):
+        said += f" (what it does for the story: {purpose})"
     if part := _written(shot.get("part")):
         said += f" (part: {part})"
     if different := _written(shot.get("different_at_end")):

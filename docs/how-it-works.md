@@ -54,15 +54,18 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
    Each Ideas card idea has private boxes for its story. Before the story the Producer writes what
-   a stranger would say of the before and the after alone, and that gives the story its shape: two
-   pictures tell it (about 15 seconds), or it is built, with "why it matters" and "proof" each in a
-   shot of its own (about 20 seconds, 22 at most). Each shot has optional private boxes: its part
-   of the story, what is different when it ends, what someone does because of the change, the line
-   on screen and whose it is, and what a viewer must see to follow the story
-   ([Length from the parts](adr/0064-a-storys-length-comes-from-its-parts.md)). Nothing checks
+   the buyer misses without the product and the scene that shows why to buy it at this price, then
+   the change: what the first and the last shot show, what in the picture differs because of the
+   product, and where the ad ends. What a stranger would say of those two pictures alone gives the
+   story its shape: two pictures tell it (about 15 seconds), or it is built, with what they miss
+   and why to buy each in a shot of its own (about 20 seconds, 22 at most). Each shot has optional
+   private boxes: what it does for the story (written before the shot), what someone does because
+   of the change, the line on screen (about 6 words) and whose it is, and what a viewer must see to
+   follow the story ([Length from the parts](adr/0064-a-storys-length-comes-from-its-parts.md);
+   an idea saved before keeps its shot's part and what changed in it). Nothing checks
    these boxes. The shots name no picture. The owner sees the short summary and shot descriptions.
-   The go gives the Producer the chosen idea's sentence, its change, its shape, its "why it
-   matters" and proof shots, and for each shot the boxes above, with a short reminder to carry the
+   The go gives the Producer the chosen idea's sentence, its change, its shape, what
+   the buyer misses, the scene that shows why to buy, and for each shot the boxes above, with a short reminder to carry the
    changes and actions into the plan and the pictures, and one about filming when there is a
    must-be-seen list. The Ideas card answer and
    `take_owners_idea` list the shop's real pictures usable for the product option, with in-use

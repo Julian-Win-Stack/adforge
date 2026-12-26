@@ -71,7 +71,6 @@ STORY_BOXES = {
     "change": "First shot a cold mug; last shot it is still steaming.",
     "sentence": "When the commute runs long, the coffee is still hot, because of the mug.",
     "first_frame": "A hand grabs the mug off the counter.",
-    "swap": "A plain mug would leave the coffee cold.",
 }
 
 
