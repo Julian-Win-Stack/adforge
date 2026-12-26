@@ -73,7 +73,10 @@ set it on a card with a title:
 its own, such as clothes, food, a tool or a device: its size chart, how-to steps or text card is \
 about the product, not the product. No too for a card that only tells about the screen or paper \
 product (its price, its benefits, how to choose a size) and shows none of its screens or pages.
-- on_screen for such a picture: yes when it is sharp and a viewer can make out what the screen or \
+- The exception only adds pictures. A photo or a collage of photos of what the buyer makes with \
+the product, or of people using it, is judged by its look like any product photo: it is not no \
+for showing none of the product's screens or pages.
+- on_screen for a picture of its own screen or pages: yes when it is sharp and a viewer can make out what the screen or \
 page is and read its main parts. Small print, diagrams and many parts on it are not problems. No \
 when it is blurry, cut off so it makes no sense, or so small or crowded that nothing can be read."""
 
