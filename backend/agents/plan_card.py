@@ -8,7 +8,7 @@ import copy
 import math
 from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -176,8 +176,14 @@ ShotPart = Literal[
 ]
 
 
+def _none_when_off(labels: Any) -> BeforeValidator:
+    """A label off the short list counts as an empty box, so it never costs the whole card."""
+    allowed = get_args(labels)
+    return BeforeValidator(lambda value: value if value in allowed else None)
+
+
 class Shot(BaseModel):
-    part: ShotPart | None = Field(
+    part: Annotated[ShotPart | None, _none_when_off(ShotPart)] = Field(
         default=None,
         description="Hidden from the owner. Which part of the idea's story_shape this shot is. "
         "'two pictures' has before, the change, the after; 'built' has setup, why it matters, the "
@@ -365,7 +371,7 @@ class _ReasonFirst(BaseModel):
         "needs a reason, usually gets one of the two questions. The answer decides story_shape. "
         "'product shots, no story' for a product-shot idea. The shop owner does not see this box.",
     )
-    story_shape: StoryShape | None = Field(
+    story_shape: Annotated[StoryShape | None, _none_when_off(StoryShape)] = Field(
         default=None,
         description="From the test above. 'two pictures': the stranger wants it from the two "
         "pictures alone. Its parts are the before, the change, and the after held. 'built': the "

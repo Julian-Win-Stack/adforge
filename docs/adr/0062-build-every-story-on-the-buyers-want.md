@@ -5,7 +5,8 @@ at 11:03 PM PT), and "ship it" on Dec 25 at 1:23 PM PT after he watched seven ad
 It amends [ADR 0053](0053-write-the-story-first-and-pick-pictures-at-the-plan.md): the Producer
 still writes the story first and picks pictures at the plan, but the story now starts from the
 want. [Spec #2102](https://github.com/Julian-Win-Stack/adforge/issues/2102) ·
-[Ticket #2103](https://github.com/Julian-Win-Stack/adforge/issues/2103)
+[Ticket #2103](https://github.com/Julian-Win-Stack/adforge/issues/2103). Amended by
+[ADR 0064](0064-a-storys-length-comes-from-its-parts.md), which decides a story's shots and length.
 
 ## What we saw
 

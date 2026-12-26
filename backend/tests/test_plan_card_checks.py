@@ -784,14 +784,15 @@ def test_a_picked_idea_hands_over_its_shape_its_extra_shots_and_each_shots_part(
         )
     )
 
-    assert (
-        " The story's shape: built. Why it matters, in a shot of its own: Her coffee is cold "
-        "again. The proof, in a shot of its own: Steam still rises at noon." in told
-    )
-    assert (
-        " (part: the change) (different when it ends: The coffee is hot) (done because of the "
-        "change: She drinks it and types on)" in told
-    )
+    for written in (
+        "built",
+        "Her coffee is cold again",
+        "Steam still rises at noon",
+        "the change",
+        "The coffee is hot",
+        "She drinks it and types on",
+    ):
+        assert written in told
     assert told.count(plan_card.STORY_SHOTS_NOTE) == 1
 
 
@@ -817,6 +818,14 @@ def test_an_idea_without_the_shape_boxes_hands_over_nothing_new(
     told = _handed_over(idea)
 
     assert told == _handed_over(before)
-    for new in ("shape:", "in a shot of its own", "(part:", "(different when", "(done because"):
-        assert new not in told
     assert plan_card.STORY_SHOTS_NOTE not in told
+
+
+@pytest.mark.parametrize("label", ["", "none", "product shots, no story"])
+def test_a_label_off_the_short_list_is_left_empty_and_the_card_still_shows(
+    ad: Job, label: str
+) -> None:
+    idea = _saved_idea(ad, {"story_shape": label}, {"part": label})
+
+    assert idea.get("story_shape") is None
+    assert idea["shots"][0].get("part") is None

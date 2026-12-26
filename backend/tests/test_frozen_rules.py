@@ -865,7 +865,8 @@ def test_a_customer_photo_is_a_drawing_reference_only() -> None:
     )
 
 
-# Julian approved these words on Dec 25 2026 after watching 7 ads made with them (spec #2102).
+# Julian approved these words on Dec 25 2026 after watching 7 ads made with them (specs
+# #2102 and #2121).
 def test_the_people_notes_match_the_agreed_words() -> None:
     from jobs.picture_rules import (
         DEC25_PEOPLE_BEFORE_FILM,

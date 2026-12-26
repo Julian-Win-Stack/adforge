@@ -40,8 +40,9 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    what happens when the feeling lands, who does it, and who is in view then (`face_in_view`,
    `people_without_face` or `no_one`; an older `face_shows_feeling` is read as `face_in_view`).
    The key-moment boxes of the idea and plan forms say shown emotion is where the video model
-   looks most fake, so the ad shows it as little as the story needs, usually there and small;
-   nothing counts or refuses it. The go gives the
+   looks most fake, so the ad shows it as little as the story needs. The plan form keeps it small
+   and usually there; the idea form asks for what someone does next because of the change.
+   Nothing counts or refuses it. The go gives the
    Producer those details for the selected idea. The plan names the key scene and its action,
    which appears in the plan reply, the scene note and the starting-picture request. A replan can
    keep the saved action. A first plan can use the chosen idea's action.
