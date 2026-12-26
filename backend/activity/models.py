@@ -115,7 +115,8 @@ class Row(models.Model):
         # load.
         SHARED_PRESSED = "shared_pressed"
         SHARED_FAILED = "shared_failed"
-        # The question under a shared video came on the viewer's screen before they answered.
+        # The question under a shared video came on the viewer's screen before they answered, or,
+        # with `step` in its details, a step in its feedback box (activity/box_steps.py).
         SHARED_ASKED = "shared_asked"
 
     user = models.ForeignKey(

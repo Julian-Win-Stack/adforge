@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { SharedAnswerPick, SharedQuestion } from "./api";
+import type { SharedAnswerPick, SharedQuestion, WrittenIn } from "./api";
+import type { BoxStep } from "./pageSeen";
 import { QuestionLine, type AskWords } from "./QuestionLine";
 
 const QUESTION = "Is it good enough to post?";
@@ -22,17 +23,23 @@ const ANSWERS: readonly (readonly [SharedAnswerPick, string])[] = [
 
 /** The question under a shared video (ticket #2015): one tap answers it, then an optional box
  * for words, or what a shop can do next. A row under the four answers takes words with no tap
- * (ticket #2072), and a tap sends the words in it along. Change brings them all back. `save`
- * keeps the answer (with `text`, the words) and rejects when it couldn't. */
+ * (ticket #2072), and a tap sends the words in it along. Change brings them all back, and a
+ * press on the lit answer takes it off (ticket #2112): what is lit plus what is written is exactly
+ * what staff get. `save` keeps the answer, or none (with `text`, the words, written in `box`), and
+ * rejects when it couldn't. */
 export function WatchQuestion({
   question,
   again,
   save,
+  onWrite,
+  onStep,
 }: {
   question: SharedQuestion;
   /** They watched again without answering (ticket #2074): the words around it are others. */
   again: boolean;
-  save: (answer: SharedAnswerPick, text?: string) => Promise<void>;
+  save: (answer: SharedAnswerPick | null, text?: string, box?: WrittenIn) => Promise<void>;
+  onWrite: (box: WrittenIn) => void;
+  onStep: (step: BoxStep) => void;
 }) {
   const headingId = useId();
   const textId = useId();
@@ -51,6 +58,8 @@ export function WatchQuestion({
   const [ownWords, setOwnWords] = useState(sentWords);
   // Stays open once pressed: closing it on blur would move the answers from under a tap.
   const [opened, setOpened] = useState(false);
+  // The box after an answer was pressed into.
+  const [touched, setTouched] = useState(false);
 
   // The control just pressed goes, so the keyboard's place moves to the box, not to the top of
   // the page.
@@ -59,34 +68,58 @@ export function WatchQuestion({
   useEffect(() => {
     if (shown.current === step) return;
     shown.current = step;
+    // An answer taken off leaves the list open, and they may be writing in it by now.
+    if (box.current?.contains(document.activeElement)) return;
     box.current?.focus({ preventScroll: true });
   }, [step]);
 
-  function keep(picked: SharedAnswerPick, words?: string) {
+  function close() {
+    setChanging(false);
+    setOpened(false);
+    setTouched(false);
+  }
+
+  function send(picked: SharedAnswerPick | null, words: string | undefined, from: WrittenIn) {
+    setBusy(true);
+    setFailed(false);
+    return save(picked, words, words === undefined ? undefined : from)
+      .catch((error: unknown) => {
+        setFailed(true);
+        throw error;
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function keep(picked: SharedAnswerPick, words: string | undefined, from: WrittenIn) {
     if (busy) return;
     const same = words === undefined || words.trim() === sentWords;
     if (picked === answer && same) {
-      setChanging(false);
-      setOpened(false);
+      close();
       setFailed(false);
       return;
     }
-    setBusy(true);
-    setFailed(false);
-    save(picked, words)
-      .then(() => {
-        setChanging(false);
-        setOpened(false);
+    send(picked, words, from).then(
+      () => {
+        close();
         if (words !== undefined) setText("");
-      })
-      .catch(() => setFailed(true))
-      .finally(() => setBusy(false));
+      },
+      () => undefined,
+    );
+  }
+
+  /** Turns the lit answer off: the words in the row are left as the answer, or none is. The
+   * answers stay open for another. */
+  function takeOff() {
+    if (busy) return;
+    const left = ownWords.trim() ? ownWords : undefined;
+    send(left === undefined ? null : "own_words", left, "own_words").catch(() => undefined);
   }
 
   const picking = answer === null || changing;
   const around = answer !== null ? null : again ? ASKED_AGAIN : FIRST_ASK;
   const happy = answer === "yes" && !picking;
   const own = answer === "own_words";
+  const lit = changing && !own ? answer : null;
   const fixable = !picking && (answer === "product_wrong" || answer === "not_my_style" || own);
   // Their own words may mean yes or no, so what follows them doesn't say "fix".
   const next = own ? "Change it free" : "Fix it free";
@@ -110,9 +143,13 @@ export function WatchQuestion({
             key={one}
             type="button"
             className="watch-question-choice"
-            aria-pressed={changing ? one === answer : undefined}
+            aria-pressed={changing ? one === lit : undefined}
             disabled={busy}
-            onClick={() => keep(one, ownWords.trim() ? ownWords : undefined)}
+            onClick={() =>
+              one === lit
+                ? takeOff()
+                : keep(one, ownWords.trim() ? ownWords : undefined, "own_words")
+            }
           >
             {words}
           </button>
@@ -122,7 +159,7 @@ export function WatchQuestion({
           className="watch-question-own"
           onSubmit={(event) => {
             event.preventDefault();
-            if (ownWords.trim()) keep("own_words", ownWords);
+            if (ownWords.trim()) keep(lit ?? "own_words", ownWords, "own_words");
           }}
         >
           <textarea
@@ -134,7 +171,10 @@ export function WatchQuestion({
             readOnly={busy}
             value={ownWords}
             onFocus={() => setOpened(true)}
-            onChange={(event) => setOwnWords(event.target.value)}
+            onChange={(event) => {
+              setOwnWords(event.target.value);
+              onWrite("own_words");
+            }}
           />
           {ownOpen && (
             <button
@@ -156,55 +196,57 @@ export function WatchQuestion({
             onClick={() => {
               setOwnWords(sentWords);
               setChanging(true);
+              onStep("change");
             }}
           >
             Change
           </button>
         </p>
       )}
+      {!picking && <p className="watch-question-sent">✓ Sent to Julian. Thank you!</p>}
+      {!picking && sentWords && !own && (
+        <p className="watch-question-quiet watch-question-said">“{sentWords}”</p>
+      )}
       {happy && (
         <p className="watch-question-quiet">
           Want one for another product? You paste a product link and it makes the ad.
         </p>
       )}
-      {!picking && !happy && (
-        <>
-          {sentWords && !own && (
-            <p className="watch-question-quiet watch-question-said">“{sentWords}”</p>
-          )}
-          {sent ? (
-            <p className="watch-question-quiet">Sent. Thank you!</p>
-          ) : (
-            <form
-              className="post-question-why"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (text.trim()) keep(answer!, text);
-              }}
+      {!picking && !happy && !sent && (
+        <form
+          className="post-question-why"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (text.trim()) keep(answer!, text, "follow_up");
+          }}
+        >
+          <label className="watch-question-quiet" htmlFor={textId}>
+            {answer === "no_video_ads"
+              ? "What do you use for ads today?"
+              : "What should change? (optional)"}
+          </label>
+          <textarea
+            id={textId}
+            className="post-question-text"
+            rows={2}
+            maxLength={2000}
+            value={text}
+            onFocus={() => setTouched(true)}
+            onChange={(event) => {
+              setText(event.target.value);
+              onWrite("follow_up");
+            }}
+          />
+          {(touched || text.trim() !== "") && (
+            <button
+              type="submit"
+              className="post-question-send tap-area"
+              disabled={busy || !text.trim()}
             >
-              <label className="watch-question-quiet" htmlFor={textId}>
-                {answer === "no_video_ads"
-                  ? "What do you use for ads today?"
-                  : "What should change? (optional)"}
-              </label>
-              <textarea
-                id={textId}
-                className="post-question-text"
-                rows={2}
-                maxLength={2000}
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-              />
-              <button
-                type="submit"
-                className="post-question-send tap-area"
-                disabled={busy || !text.trim()}
-              >
-                Send
-              </button>
-            </form>
+              Send
+            </button>
           )}
-        </>
+        </form>
       )}
       {failed && (
         <p className="watch-question-quiet" role="alert">
@@ -215,6 +257,7 @@ export function WatchQuestion({
         <a
           className={`${happy ? "watch-download" : "watch-question-fix"} watch-question-next tap-area`}
           href={shopLink}
+          onClick={() => onStep(happy ? "make_another" : own ? "change_free" : "fix_free")}
         >
           {happy ? "Make another ad free" : `${next} in AdForge`}
         </a>

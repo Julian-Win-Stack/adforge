@@ -1,14 +1,23 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   answerSharedVideo,
   openSharedLink,
   type OpenedLink,
   type SharedAnswerPick,
   type SharedQuestion,
+  type WrittenIn,
 } from "./api";
 import { DownloadVideo } from "./DownloadVideo";
 import { PlayIcon, WatchAgainIcon } from "./icons";
-import { questionSeen, sharedVideoTaken, startSharedRecording, viewerId } from "./pageSeen";
+import {
+  boxStep,
+  questionSeen,
+  sharedLook,
+  sharedVideoTaken,
+  startSharedRecording,
+  viewerId,
+  wroteIn,
+} from "./pageSeen";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { useHalfOnScreen } from "./useHalfOnScreen";
 import { usePlayThrough } from "./usePlayThrough";
@@ -35,16 +44,39 @@ const SHOWN_MS = 300;
 /** By then the video is done stepping back (260 ms in styles.css), so the question has its place. */
 const STEPPED_BACK_MS = 300;
 
+/** A double tap on Give feedback: its second tap comes within this. */
+const DOUBLE_TAP_MS = 600;
+
 /** The page a shared link opens (spec #1330), for anyone holding it: no account, no
  * sign-in, nothing else of the app. The video plays from the exact file the app keeps, and
  * Download saves that file. On a link staff made for a shop, the video steps back when it is
  * paused late or ends, and one question shows beside it, or under it on a narrow screen
- * (ticket #2015). */
+ * (ticket #2015). Give feedback brings it at any moment before that, and once there it stays until
+ * the page is closed (ticket #2112). */
 export function WatchPage({ code }: { code: string }) {
   // undefined while asking, null when the link no longer works.
   const [link, setLink] = useState<OpenedLink | null | undefined>(undefined);
   const [question, setQuestion] = useState<SharedQuestion | null>(null);
   const [resting, setResting] = useState(false);
+  // The question is on the page: from then on it stays, whatever the video does.
+  const [shown, setShown] = useState(false);
+  // It came by a press of Give feedback.
+  const [pressed, setPressed] = useState(false);
+  const came = useRef(false);
+  const show = useCallback((by: "opened" | "give_feedback") => {
+    if (came.current) return;
+    came.current = true;
+    setShown(true);
+    setPressed(by === "give_feedback");
+    boxStep(by);
+  }, []);
+  const onResting = useCallback(
+    (rests: boolean) => {
+      setResting(rests);
+      if (rests) show("opened");
+    },
+    [show],
+  );
   // The question was on the page, and the video has played since.
   const [again, setAgain] = useState(false);
   useEffect(() => {
@@ -58,7 +90,7 @@ export function WatchPage({ code }: { code: string }) {
   // The iPhone's own full-screen player is over the page.
   const [covered, setCovered] = useState(false);
   const place = useRef<HTMLDivElement>(null);
-  useHalfOnScreen(place, question?.answer === null && resting && !covered, questionSeen);
+  useHalfOnScreen(place, question?.answer === null && shown && !covered, questionSeen);
 
   // Where the screen is too short for both, the page moves up until the whole question shows, its
   // last row included. A viewer asked on opening is asked before the video has its size, which
@@ -69,11 +101,39 @@ export function WatchPage({ code }: { code: string }) {
     if (!resting) return;
     const settled = setTimeout(() => {
       const asked = place.current;
-      if (!asked || asked.contains(document.activeElement)) return;
-      asked.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      if (!asked || writingIn(asked)) return;
+      moveTo(asked);
     }, STEPPED_BACK_MS);
     return () => clearTimeout(settled);
   }, [resting, sized]);
+  useEffect(() => {
+    const asked = place.current;
+    if (!pressed || !asked) return;
+    // The pressed button goes, so the keyboard's place moves to the question.
+    asked.querySelector<HTMLElement>(".watch-question")?.focus({ preventScroll: true });
+    const settled = setTimeout(() => {
+      if (!writingIn(asked)) moveTo(asked);
+    }, STEPPED_BACK_MS);
+    return () => clearTimeout(settled);
+  }, [pressed]);
+
+  // The press moves the page, so an answer or Download may be under a double tap's second tap,
+  // which was meant for neither. A key's click has no place on the page.
+  useEffect(() => {
+    if (!pressed) return;
+    const swallow = (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const stop = () => window.removeEventListener("click", swallow, true);
+    window.addEventListener("click", swallow, true);
+    const over = setTimeout(stop, DOUBLE_TAP_MS);
+    return () => {
+      clearTimeout(over);
+      stop();
+    };
+  }, [pressed]);
 
   // Plays and downloads of a shared link are recorded for the link's owner (spec #1766), with
   // this browser's viewer id (spec #1971).
@@ -96,14 +156,14 @@ export function WatchPage({ code }: { code: string }) {
     };
   }, [code]);
 
-  const save = (answer: SharedAnswerPick, text?: string) =>
-    answerSharedVideo(code, viewerId(), answer, text).then(setQuestion);
+  const save = (answer: SharedAnswerPick | null, text?: string, box?: WrittenIn) =>
+    answerSharedVideo(code, viewerId(), answer, text, { ...sharedLook(), box }).then(setQuestion);
 
   return (
     <main
       className="gate watch-page"
       data-area="Shared video page"
-      data-asking={resting ? "true" : undefined}
+      data-asking={shown ? "true" : undefined}
     >
       {failed ? (
         <p className="watch-said" role="alert">
@@ -124,25 +184,37 @@ export function WatchPage({ code }: { code: string }) {
               url={link.video}
               asks={question !== null}
               atOnce={link.question?.seen_before ?? false}
-              onResting={setResting}
+              onResting={onResting}
               onSized={() => setSized((times) => times + 1)}
               onCovered={setCovered}
             />
-            <DownloadVideo
-              className="watch-download"
-              url={link.video}
-              fileName="video.mp4"
-              early
-              onDownloaded={() => sharedVideoTaken(link.video)}
-            />
+            <div className="watch-actions">
+              <DownloadVideo
+                className="watch-download"
+                url={link.video}
+                fileName="video.mp4"
+                early
+                onDownloaded={() => sharedVideoTaken(link.video)}
+              />
+              {question && !shown && (
+                <button
+                  type="button"
+                  className="watch-feedback tap-area"
+                  onClick={() => show("give_feedback")}
+                >
+                  Give feedback
+                </button>
+              )}
+            </div>
           </div>
           {question && (
-            // Kept while the video plays again, so words not sent yet stay.
-            <div ref={place} className="watch-question-place" hidden={!resting}>
+            <div ref={place} className="watch-question-place" hidden={!shown}>
               <WatchQuestion
                 question={question}
                 again={again || (link.question?.seen_before ?? false)}
                 save={save}
+                onWrite={wroteIn}
+                onStep={boxStep}
               />
             </div>
           )}
@@ -150,6 +222,17 @@ export function WatchPage({ code }: { code: string }) {
       )}
     </main>
   );
+}
+
+/** Whether the viewer is in the middle of the question: on one of its controls, not only led to
+ * it by a press of Give feedback. */
+function writingIn(asked: HTMLElement): boolean {
+  const at = document.activeElement;
+  return asked.contains(at) && !at?.matches(".watch-question");
+}
+
+function moveTo(asked: HTMLElement) {
+  asked.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
 }
 
 /** Leaves the iPhone's own full-screen player, which `document.fullscreenElement` knows nothing
@@ -287,7 +370,14 @@ function SharedVideo({
       />
       <PlayThroughButton look={look} />
       {watched && (
-        <button type="button" className="watch-again tap-area" onClick={carryOn}>
+        <button
+          type="button"
+          className="watch-again tap-area"
+          onClick={() => {
+            boxStep(ended ? "watch_again" : "keep_watching");
+            carryOn();
+          }}
+        >
           {ended ? <WatchAgainIcon size={16} /> : <PlayIcon size={14} />}
           {ended ? "Watch again" : "Keep watching"}
         </button>

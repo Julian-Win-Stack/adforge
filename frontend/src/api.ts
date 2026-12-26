@@ -1151,17 +1151,29 @@ export async function emailedVideo(chat: string): Promise<string | null> {
   return (await readJson<{ code: string }>(response)).code;
 }
 
-/** Keeps the viewer's answer under a shared video (a different one replaces it), or with `text`
- * the words they sent after it. Answers what is kept. */
+/** The box words were written in: the row under the four answers, or the one after an answer. */
+export type WrittenIn = "own_words" | "follow_up";
+
+/** Where an answer was given: the page load, how many seconds into the video, and the box its
+ * words were written in. */
+export type SharedAnswerLook = {
+  page?: string;
+  video_at: number | null;
+  box?: WrittenIn;
+};
+
+/** Keeps the viewer's answer under a shared video (a different one replaces it, null takes it
+ * off), or with `text` the words they sent after it. Answers what is kept. */
 export async function answerSharedVideo(
   code: string,
   viewer: string,
-  answer: SharedAnswerPick,
-  text?: string,
+  answer: SharedAnswerPick | null,
+  text: string | undefined,
+  look: SharedAnswerLook,
 ): Promise<SharedQuestion> {
   const response = await fetch(
     `/api/shared/${encodeURIComponent(code)}/answer/`,
-    jsonRequest("POST", text === undefined ? { viewer, answer } : { viewer, answer, text }),
+    jsonRequest("POST", { viewer, answer, text, ...look }),
   );
   return readJson<SharedQuestion>(response);
 }

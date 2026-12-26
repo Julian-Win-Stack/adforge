@@ -148,6 +148,18 @@ def test_the_question_seen_mails_nothing() -> None:
     assert run(30) == []
 
 
+def test_a_step_in_the_feedback_box_neither_starts_the_email_nor_holds_it_back() -> None:
+    shipped()
+    one = link(chat(), 1)
+    seen(one, Row.Kind.SHARED_ASKED, 0, details={"step": "opened"})
+    assert run(30) == []
+
+    played(one, 40)
+    seen(one, Row.Kind.SHARED_ASKED, 41.9, details={"step": "watch_again"})
+    (sent,) = run(42.1)
+    assert "Watch again" not in str(sent.body)
+
+
 def test_a_long_sitting_mails_after_10_minutes_and_a_later_play_makes_a_new_email() -> None:
     shipped()
     session = chat()

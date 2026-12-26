@@ -13,7 +13,7 @@ same words.
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,7 +40,7 @@ from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
 from outreach.models import Mailbox, OutreachMessage, OutreachThread, ShopLink
 
-from . import shared_question, staff_looks
+from . import box_steps, shared_question, staff_looks
 from .models import PostAnswer, Row, ScreenPart, SharedAnswer, Visit
 
 # A visit with no call for this long is read as ended at its last call.
@@ -968,10 +968,11 @@ def _recorded_lines(user: User, visits: list[Visit]) -> list[_Line]:
     shared = [done for done in recorded if done.kind in SHARED_KINDS]
     numbers = person_numbers(shared)
     played = started(shared)
+    unsent = box_steps.unsent(shared)
     for done in recorded:
         if done.kind == Row.Kind.SHARED_PRESSED and not never_started(done, played):
             continue
-        label, text = _recorded_label(done, person_name(done, numbers))
+        label, text = _recorded_label(done, person_name(done, numbers), unsent)
         details = {key: value for key, value in done.details.items() if key != "session"}
         by = "visitor" if done.kind in SHARED_KINDS else "owner"
         lines.append(_Line(done.at, done.kind, by, label, text, done.session_id, details))
@@ -983,9 +984,11 @@ def row_words(row: Row) -> str:
     return _recorded_label(row)[0]
 
 
-def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | None]:
+def _recorded_label(
+    row: Row, person: str | None = None, unsent: Set[int] = frozenset()
+) -> tuple[str, str | None]:
     """The sentence a recorded row reads as, and the control's name or what was said. A
-    shared link's row names `person` ("Person 2"), or "Someone"."""
+    shared link's row names `person` ("Person 2"), or "Someone". `unsent`: see `shared_words`."""
     said = row.details
     who = person or "Someone"
     name = str(said.get("name") or "")
@@ -1043,6 +1046,11 @@ def _recorded_label(row: Row, person: str | None = None) -> tuple[str, str | Non
             )
         case Row.Kind.SHARED_FAILED:
             return f"The shared {_shared_video(row)} wouldn't load for {person or 'someone'}", None
+        case Row.Kind.SHARED_ASKED if box_steps.step(row):
+            return (
+                f"{who} under the shared {_shared_video(row)} · {box_steps.words(row, unsent)}",
+                None,
+            )
         case Row.Kind.SHARED_ASKED:
             return f"{who} saw the question under the shared {_shared_video(row)}", None
         case _:
@@ -1128,10 +1136,11 @@ def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
     return (press.shared_video_id, press.page) not in played
 
 
-def shared_words(row: Row, *, to_the_end: bool = False) -> str:
+def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = frozenset()) -> str:
     """What happened on a shared link, as the Activity page says it: "opened", "played to 0:22 of
     0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
-    it never started", "the video wouldn't load", "saw the question"."""
+    it never started", "the video wouldn't load", "saw the question", or a step in the feedback
+    box as `box_steps.words` says it (`unsent`: the writing rows that `box_steps.unsent` found)."""
     match row.kind:
         case Row.Kind.SHARED_OPENED:
             return "opened"
@@ -1144,6 +1153,8 @@ def shared_words(row: Row, *, to_the_end: bool = False) -> str:
             return "pressed play, but it never started"
         case Row.Kind.SHARED_FAILED:
             return "the video wouldn't load"
+        case Row.Kind.SHARED_ASKED if box_steps.step(row):
+            return box_steps.words(row, unsent)
         case Row.Kind.SHARED_ASKED:
             return "saw the question"
         case _:
@@ -1319,7 +1330,7 @@ def _viewer_steps(
             fits = (
                 one.at
                 for one in rows
-                if one.kind == kind and (one.details.get("ended") or not ended)
+                if box_steps.is_a(one, kind) and (one.details.get("ended") or not ended)
             )
             return next(fits, None)
 
@@ -1362,6 +1373,7 @@ def _shared(
     viewer ids), and its rows newest first, staff's own among them marked `mine`."""
     chat = link.attachment.message.session
     counted = [one for one in seen if staff_looks.counts(one, viewers)]
+    unsent = box_steps.unsent(seen)
     opens = [one for one in counted if one.kind == Row.Kind.SHARED_OPENED]
     plays = [one for one in counted if one.kind == Row.Kind.SHARED_PLAY]
     furthest = [float(one.details["furthest"]) for one in plays if one.details.get("furthest")]
@@ -1410,7 +1422,7 @@ def _shared(
                 "kind": one.kind,
                 "mine": not staff_looks.counts(one, viewers),
                 "person": person_name(one, numbers),
-                "what": shared_words(one),
+                "what": shared_words(one, unsent=unsent),
                 "device": one.details.get("device", ""),
                 "browser": one.details.get("browser", ""),
             }

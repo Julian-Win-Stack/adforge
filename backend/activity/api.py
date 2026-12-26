@@ -136,7 +136,9 @@ class EmailedVideo(APIView):
 class SharedQuestion(APIView):
     """POST /api/shared/<token>/answer/ {"viewer", "answer", "text"?}: a viewer's answer to
     "Is it good enough to post?" under a shared video, or the text they sent after it or
-    instead of picking one ("own_words"), with no sign-in (activity/shared_question.py). Answers
+    instead of picking one ("own_words"), with no sign-in (activity/shared_question.py). A null
+    "answer" takes theirs off. With "page", "video_at" and "box" (the page load, how far into the
+    video, and where the words were written) for the steps kept (activity/box_steps.py). Answers
     what is kept. A link that asks nothing is not found. Staff see what a shop would,
     and nothing they answer is kept or emailed."""
 
@@ -152,20 +154,25 @@ class SharedQuestion(APIView):
         viewer = recording.viewer_id(said.get("viewer"))
         if not viewer:
             raise ValidationError({"viewer": "Give the viewer's id."})
-        if answer not in SharedAnswer.Answer.values:
+        # A null answer takes theirs off; a missing one is a mistake.
+        if not (answer is None and "answer" in said) and answer not in SharedAnswer.Answer.values:
             raise ValidationError({"answer": "Give one of the answers."})
         if text is not None and not isinstance(text, str):
             raise ValidationError({"text": "Give words."})
-        if shared_question.says_nothing(answer, text):
+        if answer is not None and shared_question.says_nothing(answer, text):
             raise ValidationError({"text": "Give words."})
         if not shared_question.asks(link):
             return Response({"detail": "Nothing is asked here."}, status=404)
         account = get_user(request._request)
         if staff_looks.is_staff_look(request._request, viewer):
             return Response(shared_question.staff_state(link, account, answer, text))
-        kept, new = shared_question.save(link, viewer, SharedAnswer.Answer(answer), text)
-        if new:
-            answer_mail.queue(kept)
+        look = recording.box_look(said, _user_agent(request))
+        if answer is None:
+            shared_question.take_off(link, viewer, look)
+        else:
+            kept, new = shared_question.save(link, viewer, SharedAnswer.Answer(answer), text, look)
+            if new:
+                answer_mail.queue(kept)
         return Response(shared_question.state(link, viewer, account))
 
 
