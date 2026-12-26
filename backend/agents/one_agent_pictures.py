@@ -235,6 +235,9 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
             return Refused(line)
         original = library_photo = self.photo(scene)
+        as_it_is = self.as_it_is(original)
+        if as_it_is != self:
+            return as_it_is._run(call, measured, poses, paste_entries)
         customer = customer_face.must_replace(scene.job, original)
         if customer:
             reason = ""
@@ -313,7 +316,11 @@ class UseShopPhoto(AdTool, PhotoFit):
                     )
                     refusal.record()
                     return refusal
-                changes = [self.focus_note(), self.fit_note(original)]
+                changes = [
+                    self.as_it_is_note(original),
+                    self.focus_note(),
+                    self.fit_note(original),
+                ]
                 if self.fit_used(original) == "extend":
                     painted = real_photo.extension_edges(original.file)
         one_agent_scenes.require_idle_scene(scene)
@@ -648,6 +655,7 @@ def fit_photo(step: SceneStep) -> ProducedItem:
     tool = UseShopPhoto.model_validate(call.arguments)
     source = step.pictures_sent[0]
     original = library.LibraryEntry.model_validate(source)
+    tool = tool.as_it_is(original)
     scene = step.scene
     if (
         tool.method != "draw_around"

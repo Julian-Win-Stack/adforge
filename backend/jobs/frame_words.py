@@ -38,6 +38,7 @@ from .library import (
     ProductSeen,
     WordBlock,
     entry,
+    shown_as_it_is,
 )
 from .models import Job, LibraryItem
 
@@ -414,6 +415,8 @@ def note(item: LibraryEntry) -> str:
     photo = is_photo(item)
     if words is None or (not photo and not isinstance(item.source, LookFrame)):
         return ""
+    if shown_as_it_is(item):
+        return ""
     if photo:
         if words.unchecked:
             return PHOTO_NOT_CHECKED_NOTE
@@ -453,6 +456,8 @@ def _can_erase(item: LibraryEntry, used_box: Box | None) -> bool:
         and not words.remain
         and not words.unchecked
         and not not_real(item)
+        # The words on a screen or a page are what the picture shows.
+        and not shown_as_it_is(item)
         and any(not block.on_product for block in _kept_words(words, used_box))
     )
 

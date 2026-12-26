@@ -3,7 +3,9 @@
 import pytest
 
 from jobs.library import LibraryEntry, LookFrame, Made, OwnerPhoto, PagePhoto
+from jobs.on_screen_check import OWN_SCREEN_OR_PAGE
 from jobs.plan_checks import (
+    _photo_problems,
     check_plan,
     photo_this_way_problem,
     product_shot_problems,
@@ -31,6 +33,18 @@ def photo(number: int, colour: str) -> LibraryEntry:
         label="The product from the front.",
         source=PagePhoto(photo=number),
     )
+
+
+def test_a_start_picture_of_the_products_own_page_is_not_called_a_picture_without_it() -> None:
+    page = photo(1, "none").model_copy(
+        update={"kind": "how-to", "on_screen": "yes", "on_screen_note": OWN_SCREEN_OR_PAGE}
+    )
+    size_chart = photo(2, "none").model_copy(update={"kind": "chart", "on_screen": "no"})
+    library = {1: page, 2: size_chart}
+
+    assert not _photo_problems(1, library, "", real_start=True)
+    [finding] = _photo_problems(2, library, "", real_start=True)
+    assert "does not show the actual product" in finding.text
 
 
 @pytest.mark.parametrize(

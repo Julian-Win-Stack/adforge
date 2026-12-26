@@ -21,11 +21,28 @@ from . import (
     product_options,
     scene_references,
 )
-from .library import CUSTOMER_PHOTO_SOURCE, CustomerPhoto, LibraryEntry, entry, library_of
+from .library import (
+    CUSTOMER_PHOTO_SOURCE,
+    CustomerPhoto,
+    LibraryEntry,
+    entry,
+    library_of,
+    shown_as_it_is,
+)
 from .models import Job, Scene
 from .picture_rules import BEFORE_PICTURES, LAST_RESORT_FACT
 
 LIST_HEADING = "Real pictures of this product, by library number:"
+# After a picture whose own pixels are kept (`library.shown_as_it_is`).
+AS_IT_IS_LINE = (
+    "It passed the on-screen check and is shown as it is, not redrawn, polished or sharpened: "
+    "start a scene from it ({fits}) or lay it over the footage on the words page, which shows "
+    "all of it."
+)
+AS_IT_IS_HEADING = (
+    "Charts and how-to pictures the ad may show as they are, by library number. Not "
+    "drawing references:"
+)
 CUSTOMER_HEADING = "Customers' photos of this product, from the page's reviews, by library number:"
 CUSTOMER_PHOTO_FACT = (
     "A customer's photo is a buyer's own picture of the product. It passed one automatic look "
@@ -121,6 +138,22 @@ def real_pictures(
     return sorted(originals, key=lambda item: (item.alone != "no", item.number))
 
 
+def shown_only(job: Job) -> list[LibraryEntry]:
+    """The chart and how-to pictures `real_pictures` leaves out that may be shown as they are."""
+    return [
+        item
+        for item in product_options.usable(job, library_of(job))
+        if library_items.is_original_shop_photo(item)
+        and item.kind in ("chart", "how-to")
+        and shown_as_it_is(item)
+    ]
+
+
+def _as_it_is_line(item: LibraryEntry) -> str:
+    fits = "use_shop_photo, method crop" + ("" if item.kind == "how-to" else " or extend")
+    return AS_IT_IS_LINE.format(fits=fits)
+
+
 def customer_photos(job: Job, *, option: str | None = None) -> list[LibraryEntry]:
     """The customer's real photos usable for this option, apart from the shop's group."""
     return [
@@ -200,7 +233,8 @@ def plan_list(
     if not saved_only and frame_words.look_at_photos(job, items[:MOST_LINES]):
         items = real_pictures(job)
     customer = product_options.usable(job, customer_pictures(job))
-    if not items and not customer:
+    shown = shown_only(job)
+    if not items and not customer and not shown:
         return "", False
     listed = items[:MOST_LINES]
     customer_listed = customer[: MOST_LINES - len(listed)]
@@ -218,6 +252,12 @@ def plan_list(
         lines.append(MORE_PICTURES.format(count=hidden))
     if listed and not customer_listed:
         lines.append(product_edges.LIST_FACT)
+    if shown:
+        lines.append(AS_IT_IS_HEADING)
+        lines.extend(
+            f"{item.number}. {' '.join(item.label.split())} {_as_it_is_line(item)}"
+            for item in shown[:MOST_LINES]
+        )
     return "\n".join(lines), any(item.person == "body" for item in listed)
 
 
@@ -271,6 +311,8 @@ def _line(job: Job, item: LibraryEntry, *, saved_only: bool = False) -> str:
     on_screen = library_items.not_for_on_screen_use(item.on_screen, item.on_screen_note).strip()
     if on_screen:
         facts.append(on_screen if on_screen.endswith((".", "!", "?")) else on_screen + ".")
+    if shown_as_it_is(item):
+        facts.append(_as_it_is_line(item))
     if polish := photo_polish.list_line(job, item, prepared_only=saved_only):
         facts.append(polish)
     colour = cut_and_send.ad_colour(job)

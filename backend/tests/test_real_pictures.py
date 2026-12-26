@@ -9,6 +9,7 @@ from jobs.library import CustomerPhoto, Made, OwnerPhoto, PagePhoto, Source
 from jobs.library_items import PICTURE_SIDE, came_from, not_for_on_screen_use
 from jobs.library_sheets import CUSTOMER_SHEET
 from jobs.models import Job, LibraryItem, Product
+from jobs.on_screen_check import OWN_SCREEN_OR_PAGE
 from jobs.real_pictures import CUSTOMER_HEADING, CUSTOMER_ORIGIN_LINE, CUSTOMER_PHOTO_FACT
 
 from .conftest import MUG_FRONT, picture
@@ -51,6 +52,28 @@ def _keep(
         option=option,
         label=label or f"Photo {number}.",
     )
+
+
+def test_a_how_to_or_chart_that_passed_as_the_products_own_page_is_listed_to_show_as_it_is(
+    job: Job,
+) -> None:
+    from jobs.real_pictures import AS_IT_IS_HEADING, list_for, real_pictures
+
+    _keep(job, 1)
+    for number, kind, on_screen, note in (
+        (2, "how-to", "yes", f"Clear. {OWN_SCREEN_OR_PAGE}"),
+        (3, "chart", "yes", f"Clear. {OWN_SCREEN_OR_PAGE}"),
+        (4, "chart", "no", "A size chart."),
+        (5, "chart", "yes", "A clean line-up of the products."),
+    ):
+        _keep(job, number, kind=kind)
+        job.product.library.filter(number=number).update(on_screen=on_screen, on_screen_note=note)
+
+    # The drawing sources stay without them.
+    assert [item.number for item in real_pictures(job)] == [1]
+    how_to, chart = list_for(job).split(AS_IT_IS_HEADING)[1].strip().splitlines()
+    assert how_to.startswith("2. ") and "method crop)" in how_to
+    assert chart.startswith("3. ") and "method crop or extend)" in chart
 
 
 def test_only_usable_real_pictures_are_listed_in_use_first(job: Job) -> None:

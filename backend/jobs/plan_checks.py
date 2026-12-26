@@ -10,7 +10,7 @@ from chat.models import Message
 from . import colours, library_items, notices, product_options
 from .assembly import FRAME_RATE
 from .cast import plan_findings
-from .library import LibraryEntry, LookFrame, OwnerPhoto
+from .library import LibraryEntry, LookFrame, OwnerPhoto, shown_as_it_is
 from .models import Job, Scene
 from .pace import (
     END_CARD_SECONDS,
@@ -235,7 +235,9 @@ def product_shot_problems(
     reused: Collection[int] = (),
 ) -> list[str]:
     """Check new product shots and repeated views involving a changed scene."""
-    plain = {photo.number for photo in library if photo.alone == "yes"}
+    plain = {
+        photo.number for photo in library if photo.alone == "yes" and not shown_as_it_is(photo)
+    }
     views: dict[tuple[int, ShotDistance], int] = {}
     problems = []
     for number, scene in enumerate(scenes, 1):
@@ -563,7 +565,9 @@ def _photo_problems(
                 "Choose an original shop photo or leave start_photo null to draw a picture.",
             )
         )
-    if not _shows_the_product(photo) or (
+    # A start picture shown as it is may be the product's own screen or pages.
+    shows_product = _shows_the_product(photo) or (real_start and shown_as_it_is(photo))
+    if not shows_product or (
         not real_start and not (original or isinstance(photo.source, OwnerPhoto))
     ):
         problems.append(_Finding(f"Library picture {number} does not show the actual product."))

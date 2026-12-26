@@ -442,6 +442,16 @@ The Producer gets the reason on the picture list and the result, plus a reminder
 filming. If the edit fails, the fitted photo becomes the shot and the Producer gets a
 notice. Placing a plain photo in a new place uses its regular fitting path.
 
+**A product used on a screen or on paper.** When the product is software, a site, a download, a
+pattern, a printable or the inside of a book, a picture of its own screen or pages passes the
+on-screen check if a viewer can make it out. A size chart, how-to or text card of any other
+product still fails. The check reads the start of the page's words to know what is sold. Such a
+picture is shown as it is (`library.shown_as_it_is`): `use_shop_photo` crops or extends it, and
+never polishes, sharpens or places it in a drawn scene; the words page may lay it over the
+footage. A how-to picture that passed is shown the same way, only cropped, because a how-to never
+goes to the picture model. The real-picture list names the charts and how-to pictures that may be
+shown this way in a group of their own.
+
 The product finder measures the longer side of the product in the original. A failed
 on-screen photo with fewer than 250 real pixels across its product, or with no found product,
 can guide a fresh drawing. The shop owner can still ask for that photo as the shot, which
