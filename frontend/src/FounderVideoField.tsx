@@ -110,7 +110,7 @@ export function FounderVideoField({ onSaved }: { onSaved: (video: FounderVideo |
         >
           {saved ? "Replace the video" : "Choose a video"}
         </button>
-        {(saved || making) && (
+        {(saved || making || state?.problem) && (
           <button
             type="button"
             className="text-button"

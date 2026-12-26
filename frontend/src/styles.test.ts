@@ -100,7 +100,6 @@ const brandMarks = new Set([
   ".composer-upload-ring-fill", // an uploading video's ring in the message box
   ".menu-check", // a picked menu item
   ".offer-box-tick", // a row of the founding offer
-  ".founder-video-play", // the play mark on Julian's video where it can't start by itself
   ".send",
   '.send[data-look="send"]:not(:disabled)',
   '.send[data-look="queue"]:not(:disabled)',

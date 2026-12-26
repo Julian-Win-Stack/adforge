@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { clock } from "./activityParts";
 import type { FounderVideo } from "./api";
 import { CloseIcon, PlayIcon } from "./icons";
 import { FOUNDER_VIDEO, founderVideoDid, type OfferPlace } from "./pageSeen";
 
-/** How far a video got this page load, by its address: a box opened again goes on from there, and
- * one that played to its end keeps its last frame (Julian, Dec 25 2026). */
+/** How far a video got this page load, by its address: every tile showing it goes on from there,
+ * and once it played to its end they all keep its last frame (Julian, Dec 25 2026). */
 type Played = { at: number; ended: boolean; heard: boolean };
 const played = new Map<string, Played>();
+const tiles = new Set<() => void>();
 
 function playedOf(video: FounderVideo): Played {
   let one = played.get(video.url);
@@ -18,9 +20,43 @@ function playedOf(video: FounderVideo): Played {
   return one;
 }
 
+function playedToItsEnd(video: FounderVideo, heard: boolean) {
+  const one = playedOf(video);
+  one.ended = true;
+  one.heard ||= heard;
+  tiles.forEach((changed) => changed());
+}
+
+function followTiles(changed: () => void) {
+  tiles.add(changed);
+  return () => {
+    tiles.delete(changed);
+  };
+}
+
 /** Forgets what played, for tests. */
 export function forgetPlayedForTests() {
   played.clear();
+}
+
+/** The videos of Julian that may play now, the last come on top: only that one plays, as Pricing
+ * can open over a chat that shows the box too. */
+type Turn = { play: () => void; pause: () => void };
+const turns: Turn[] = [];
+
+function takeTurn(mine: Turn) {
+  turns.at(-1)?.pause();
+  turns.push(mine);
+  mine.play();
+}
+
+function leaveTurn(mine: Turn) {
+  const place = turns.indexOf(mine);
+  if (place < 0) return;
+  const top = place === turns.length - 1;
+  turns.splice(place, 1);
+  mine.pause();
+  if (top) turns.at(-1)?.play();
 }
 
 /** The large video closes by itself this long after its end, back to the offer's button. */
@@ -30,11 +66,6 @@ const LAST_FRAME = 0.05;
 
 const MARK = { [FOUNDER_VIDEO]: "" };
 
-function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
 function lessMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
@@ -42,40 +73,66 @@ function lessMotion(): boolean {
 /** Julian's video beside his note (ticket #2116). On screen it plays once with no sound and stops
  * on its last frame. A tap opens it large, with sound, from its first second. It never makes sound
  * by itself. `seenAs` is where the shop sees it; the Offer page's preview has none. */
-export function FounderVideoTile({ video, seenAs }: { video: FounderVideo; seenAs?: OfferPlace }) {
+export function FounderVideoTile({
+  video: given,
+  seenAs,
+}: {
+  video: FounderVideo;
+  seenAs?: OfferPlace;
+}) {
+  // The box draws a new tile for a new address, and its polls bring the same video as a new
+  // object: that must not stop the one playing.
+  const [video] = useState(given);
   const tile = useRef<HTMLButtonElement>(null);
   const player = useRef<HTMLVideoElement>(null);
   const large = useRef<HTMLVideoElement>(null);
   const [open, setOpen] = useState(false);
-  const [ended, setEnded] = useState(() => playedOf(video).ended);
-  const [heard, setHeard] = useState(() => playedOf(video).heard);
+  /** This tile played, so its look has something to tell when the box goes. */
+  const counted = useRef(false);
+  const ended = useSyncExternalStore(followTiles, () => playedOf(video).ended);
+  const heard = useSyncExternalStore(followTiles, () => playedOf(video).heard);
   // The first frame with a play button: no video may start by itself here.
   const [still, setStill] = useState(lessMotion);
   const [gone, setGone] = useState(false);
+
+  /** Puts the tile where this page load left the video. */
+  const place = useCallback(() => {
+    const found = player.current;
+    if (!found) return;
+    const mine = playedOf(video);
+    const length = Number.isFinite(found.duration) ? found.duration : video.seconds;
+    const at = mine.ended ? Math.max(length - LAST_FRAME, 0) : mine.at;
+    if (at > 0 && Math.abs(found.currentTime - at) > LAST_FRAME) found.currentTime = at;
+  }, [video]);
 
   // Plays while on screen. Closing the box, leaving the screen or the tab pauses it.
   useEffect(() => {
     const found = player.current;
     if (!found || ended || still || open || typeof IntersectionObserver === "undefined") return;
-    const mine = playedOf(video);
     let on = false;
     let stopped = false;
+    const turn = {
+      play: () => {
+        place();
+        found.play()?.catch((refused: unknown) => {
+          if (!stopped && refused instanceof DOMException && refused.name === "NotAllowedError")
+            setStill(true);
+        });
+      },
+      pause: () => found.pause(),
+    };
+    let mine = false;
     const settle = () => {
-      if (!on || document.visibilityState === "hidden") {
-        found.pause();
-        return;
-      }
-      found.play()?.catch((refused: unknown) => {
-        if (!stopped && refused instanceof DOMException && refused.name === "NotAllowedError")
-          setStill(true);
-      });
+      const now = on && document.visibilityState !== "hidden";
+      if (now === mine) return;
+      mine = now;
+      if (mine) takeTurn(turn);
+      else leaveTurn(turn);
     };
     const watcher = new IntersectionObserver(
       (entries) => {
         const last = entries[entries.length - 1];
-        const now = last.isIntersecting && last.intersectionRatio >= 0.5;
-        if (now === on) return;
-        on = now;
+        on = last.isIntersecting && last.intersectionRatio >= 0.5;
         settle();
       },
       { threshold: 0.5 },
@@ -86,20 +143,15 @@ export function FounderVideoTile({ video, seenAs }: { video: FounderVideo; seenA
       stopped = true;
       watcher.disconnect();
       document.removeEventListener("visibilitychange", settle);
-      found.pause();
-      if (mine.at > 0) founderVideoDid(seenAs, video, { now: true });
+      leaveTurn(turn);
+      if (counted.current) founderVideoDid(seenAs, video, { now: true });
     };
-  }, [video, seenAs, ended, still, open]);
+  }, [video, seenAs, ended, still, open, place]);
 
-  /** Puts the tile where this page load left the video. */
-  function place() {
-    const found = player.current;
-    if (!found) return;
-    const mine = playedOf(video);
-    const length = Number.isFinite(found.duration) ? found.duration : video.seconds;
-    const at = mine.ended ? Math.max(length - LAST_FRAME, 0) : mine.at;
-    if (at > 0 && Math.abs(found.currentTime - at) > LAST_FRAME) found.currentTime = at;
-  }
+  // Played to its end here, large, or in another box: this one holds the last frame too.
+  useEffect(() => {
+    if (ended && !player.current?.ended) place();
+  }, [ended, place]);
 
   function moved() {
     const found = player.current;
@@ -108,13 +160,14 @@ export function FounderVideoTile({ video, seenAs }: { video: FounderVideo; seenA
     const more = found.currentTime - mine.at;
     mine.at = found.currentTime;
     // A step this long was a jump, not playing.
-    if (more > 0 && more < 2) founderVideoDid(seenAs, video, { silent: more });
+    if (more <= 0 || more >= 2) return;
+    counted.current = true;
+    founderVideoDid(seenAs, video, { silent: more });
   }
 
   function silentEnd() {
     moved();
-    playedOf(video).ended = true;
-    setEnded(true);
+    playedToItsEnd(video, false);
     founderVideoDid(seenAs, video, { now: true });
   }
 
@@ -131,12 +184,8 @@ export function FounderVideoTile({ video, seenAs }: { video: FounderVideo; seenA
   }, []);
 
   function heardToTheEnd() {
-    const mine = playedOf(video);
-    mine.ended = mine.heard = true;
-    setEnded(true);
-    setHeard(true);
+    playedToItsEnd(video, true);
     setStill(false);
-    place();
   }
 
   if (gone) return null;
@@ -183,11 +232,21 @@ export function FounderVideoTile({ video, seenAs }: { video: FounderVideo; seenA
             seenAs={seenAs}
             onEnd={heardToTheEnd}
             onClose={close}
+            onBroken={() => {
+              setOpen(false);
+              setGone(true);
+            }}
           />,
           document.body,
         )}
     </>
   );
+}
+
+function pauseOthers(mine: HTMLVideoElement | null) {
+  document.querySelectorAll("video").forEach((other) => {
+    if (other !== mine) other.pause();
+  });
 }
 
 /** The video large over a dimmed page, with sound: captions are readable here. A tap on it pauses
@@ -198,12 +257,14 @@ function LargeVideo({
   seenAs,
   onEnd,
   onClose,
+  onBroken,
 }: {
   video: FounderVideo;
   player: React.RefObject<HTMLVideoElement | null>;
   seenAs?: OfferPlace;
   onEnd: () => void;
   onClose: () => void;
+  onBroken: () => void;
 }) {
   const over = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(true);
@@ -212,12 +273,15 @@ function LargeVideo({
   useEffect(() => {
     const mine = player.current;
     over.current?.querySelector<HTMLElement>(".founder-video-large")?.focus();
+    // No tile plays under it.
+    const turn = { play: () => undefined, pause: () => undefined };
+    takeTurn(turn);
+    pauseOthers(mine);
     // Two videos never talk at once: the others stop, and one that starts later stops this one.
-    document.querySelectorAll("video").forEach((other) => {
-      if (other !== mine) other.pause();
-    });
     const started = (event: Event) => {
-      if (event.target !== mine) mine?.pause();
+      if (!(event.target instanceof HTMLElement)) return;
+      if (event.target === mine) pauseOthers(mine);
+      else if (!event.target.hasAttribute(FOUNDER_VIDEO)) mine?.pause();
     };
     // Before the window under it, which closes on Escape too.
     const keys = (event: KeyboardEvent) => {
@@ -243,6 +307,7 @@ function LargeVideo({
       document.removeEventListener("visibilitychange", hidden);
       clearTimeout(closing.current);
       mine?.pause();
+      leaveTurn(turn);
       founderVideoDid(seenAs, video, { now: true });
     };
   }, [player, seenAs, video, onClose]);
@@ -290,6 +355,7 @@ function LargeVideo({
           playsInline
           preload="auto"
           {...MARK}
+          onError={onBroken}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={() => heard(false)}

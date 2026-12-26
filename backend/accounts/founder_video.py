@@ -138,7 +138,8 @@ def make(video_id: int) -> None:
     """Makes the copy and still of an upload, then shows them to shops in place of the saved
     video. When it can't, the saved one stays and the Offer page says why."""
     video = FounderVideo.objects.filter(pk=video_id, ready_at=None, removed_at=None).first()
-    if video is None:
+    # One the Offer page already called failed must not go live hours later.
+    if video is None or video.uploaded_at < timezone.now() - _STUCK_AFTER:
         return
     made: dict[str, Any] = {}
     try:

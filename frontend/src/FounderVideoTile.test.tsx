@@ -64,23 +64,36 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function drawBox(seenAs?: "pay") {
-  return render(
+function box(seenAs?: "pay" | "stop" | "meter", video = VIDEO) {
+  return (
     <OfferBox
       founderNote="Hi, I'm Julian."
-      founderVideo={VIDEO}
+      founderVideo={video}
       lines={["The deal:"]}
       button="Add your card"
       smallPrint=""
       termsUrl="/terms"
       seenAs={seenAs}
-    />,
+    />
   );
 }
 
-async function onScreen(part: number) {
+const drawBox = (seenAs?: "pay") => render(box(seenAs));
+
+/** What the page reported of the box, from now on. */
+function reported(): Record<string, unknown>[] {
+  const sent: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+    sent.push(...(JSON.parse(init.body as string) as { rows: Record<string, unknown>[] }).rows);
+    return new Response(null, { status: 204 });
+  });
+  return sent;
+}
+
+async function onScreen(part: number, only?: Element) {
   await act(async () => {
-    [...watching.keys()].forEach((told) =>
+    [...watching].forEach(([told, element]) => {
+      if (only && element !== only) return;
       told([
         {
           isIntersecting: part > 0,
@@ -88,8 +101,8 @@ async function onScreen(part: number) {
           intersectionRect: { height: 0 } as DOMRect,
           rootBounds: null,
         },
-      ]),
-    );
+      ]);
+    });
   });
 }
 
@@ -124,7 +137,7 @@ test("it plays by itself with no sound while half of it is on screen, and pauses
 });
 
 test("at its end it holds the last frame, with the pill, and a box opened again keeps it", async () => {
-  const box = drawBox();
+  const first = drawBox();
   await onScreen(1);
   playToTheEnd(small());
 
@@ -134,7 +147,7 @@ test("at its end it holds the last frame, with the pill, and a box opened again 
   expect(small().paused).toBe(true);
   expect(pill()).not.toBeNull();
 
-  box.unmount();
+  first.unmount();
   drawBox();
   await onScreen(1);
   fireEvent.loadedMetadata(small());
@@ -210,19 +223,15 @@ test("two videos never talk at once", async () => {
 });
 
 test("a look is one record: where, seconds with no sound, and how far it was heard", async () => {
-  const sent: Record<string, unknown>[] = [];
-  vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
-    sent.push(...(JSON.parse(init.body as string) as { rows: Record<string, unknown>[] }).rows);
-    return new Response(null, { status: 204 });
-  });
-  const box = drawBox("pay");
+  const sent = reported();
+  const shown = drawBox("pay");
   const stop = startPayRecording();
   await onScreen(1);
   playTo(small(), 1.5);
   playTo(small(), 3);
   fireEvent.click(tile());
   playTo(large(), 12);
-  box.unmount();
+  shown.unmount();
   await act(() => vi.advanceTimersByTimeAsync(5000));
 
   const looks = sent.filter((row) => row.kind === "offer_seen");
@@ -238,5 +247,105 @@ test("a look is one record: where, seconds with no sound, and how far it was hea
   });
   // It is no ad played.
   expect(sent.filter((row) => row.kind === "play")).toEqual([]);
+  stop();
+});
+
+test("the same video in a new object, as a poll brings it, neither stops it nor keeps it open", async () => {
+  const shown = render(box());
+  fireEvent.click(tile());
+  shown.rerender(box(undefined, { ...VIDEO }));
+  expect(large().paused).toBe(false);
+
+  playToTheEnd(large());
+  shown.rerender(box(undefined, { ...VIDEO }));
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("two boxes on one page: only one plays, and both hold the last frame once it is heard", async () => {
+  render(
+    <>
+      {box("stop")}
+      {box("meter")}
+    </>,
+  );
+  const [under, over] = document.querySelectorAll<HTMLVideoElement>(".founder-video video");
+  await onScreen(1, under);
+  await onScreen(1, over);
+  expect([under.paused, over.paused]).toEqual([true, false]);
+  await onScreen(0, over);
+  expect([under.paused, over.paused]).toEqual([false, true]);
+
+  fireEvent.click(over.closest("button")!);
+  expect(under.paused).toBe(true);
+  playToTheEnd(large());
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  await onScreen(1);
+  expect([under.paused, over.paused]).toEqual([true, true]);
+  expect(pill()).toBeNull();
+});
+
+test("a box that was never on screen is not told of when it goes", async () => {
+  const sent = reported();
+  const stop = startPayRecording();
+  const hidden = render(box("stop"));
+  render(box("meter"));
+  const [, over] = document.querySelectorAll<HTMLVideoElement>(".founder-video video");
+  await onScreen(1, over);
+  playTo(over, 1);
+  hidden.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+
+  expect(sent.map((row) => row.where)).toEqual(["meter"]);
+  stop();
+});
+
+test("a video that can't load goes away, large or small, and the note stays", () => {
+  drawBox();
+  fireEvent.click(tile());
+  fireEvent.error(large());
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.querySelector("video")).toBeNull();
+  expect(screen.getByText("Hi, I'm Julian.")).toBeTruthy();
+
+  cleanup();
+  drawBox();
+  fireEvent.error(small());
+  expect(document.querySelector("video")).toBeNull();
+});
+
+test("where less motion is asked for, nothing starts by itself", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  drawBox();
+  await onScreen(1);
+
+  expect(small().paused).toBe(true);
+  expect(tile().querySelector(".founder-video-play")).not.toBeNull();
+});
+
+test("a box taller than the screen is seen once it fills half of it", async () => {
+  const sent = reported();
+  const stop = startPayRecording();
+  drawBox("pay");
+  const element = document.querySelector(".offer-box");
+  const show = (height: number) =>
+    [...watching].forEach(([told, one]) => {
+      if (one !== element) return;
+      told([
+        {
+          isIntersecting: true,
+          intersectionRatio: 0.3,
+          intersectionRect: { height } as DOMRect,
+          rootBounds: { height: 800 } as DOMRect,
+        },
+      ]);
+    });
+  show(300);
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(sent).toEqual([]);
+  show(400);
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(sent.map((row) => row.kind)).toEqual(["offer_seen"]);
   stop();
 });

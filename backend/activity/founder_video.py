@@ -45,6 +45,12 @@ def details(raw: Mapping[str, Any], number: Any) -> dict[str, Any]:
     }
 
 
+def is_ours(said: Mapping[str, Any]) -> bool:
+    """Whether a look names a video staff did put in, or none."""
+    video = said.get("founder_video")
+    return video is None or FounderVideo.objects.filter(pk=video).exists()
+
+
 def words(said: Mapping[str, Any]) -> str:
     """What the look's video did, to follow "Saw the founding offer": blank when it did nothing."""
     from .timeline import played_to  # The timeline reads this one.
@@ -84,6 +90,8 @@ type _Person = tuple[str, object]
 
 
 def _person(row: Row) -> _Person:
+    # A sent ad's page never says which account watches, so a shop signed in there counts there
+    # as its browser, and once more in the total.
     if row.user_id is not None:
         return "account", row.user_id
     return ("viewer", row.viewer) if row.viewer else ("page", row.page)

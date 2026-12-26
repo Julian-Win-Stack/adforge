@@ -15,7 +15,7 @@ from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks, Settings
 from rest_framework.test import APIClient
 
-from accounts import founder_video, founding_offer
+from accounts import founder_video, founding_offer, pay_link
 from accounts.models import Card, CardPage, FounderVideo, OfferSettings
 from activity import founder_video as watched
 from activity import timeline
@@ -193,6 +193,19 @@ def test_a_copy_finished_after_its_video_was_removed_is_never_shown(
     assert list(file_store.path_of("founder-video").iterdir()) == []
 
 
+def test_a_copy_started_after_the_page_called_it_failed_is_not_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_encode(monkeypatch)
+    video = FounderVideo.objects.create(upload=file_store.save("founder-video/x.mov", b"phone"))
+    FounderVideo.objects.update(uploaded_at=timezone.now() - timedelta(hours=2))
+
+    founder_video.make(video.pk)
+
+    assert founder_video.saved() is None
+    assert founder_video.state()["problem"]
+
+
 def test_only_staff_put_a_video_in_and_only_a_phone_video() -> None:
     sent = SimpleUploadedFile("me.txt", b"words", content_type="text/plain")
 
@@ -345,6 +358,32 @@ def test_the_pay_link_counts_browsers_with_the_card_each_saved_and_leaves_staff_
     signed_in.force_login(shop)
     report(signed_in, look("d", video), to=to, viewer=VIEWER)
     assert Row.objects.get(play="d").user == shop
+
+
+def test_the_pay_link_keeps_only_a_few_real_looks_a_call() -> None:
+    video, to = keep(), "/api/pay/seen/"
+    made_up = look("a", video) | {"founder_video": video.pk + 99}
+
+    report(APIClient(), made_up, look("", video), to=to, viewer=VIEWER)
+    assert not Row.objects.exists()
+
+    report(APIClient(), *(look(f"p{n}", video) for n in range(50)), to=to, viewer=VIEWER)
+    assert Row.objects.count() == 5
+
+
+def test_the_card_page_a_pay_link_opens_keeps_the_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: dict[str, Any] = {}
+
+    def open_for(email: str, site: str, **more: Any) -> None:
+        given.update(more)
+
+    monkeypatch.setattr(pay_link, "open_for", open_for)
+    sent = {"email": "new@shop.test", "viewer": VIEWER}
+    assert APIClient().post("/api/auth/pay-link/", sent, format="json").status_code == 200
+
+    assert given["viewer"] == VIEWER
 
 
 def test_a_replaced_video_starts_the_table_again() -> None:

@@ -42,6 +42,9 @@ WORD_LIMIT = 20
 ID_LIMIT = 64
 # A page keeps rows it could not send for its next call; one older than this is junk.
 OLDEST = timedelta(days=1)
+# The pay link's page takes reports from anyone, and holds one box: a call brings one look, or two
+# when the video was changed meanwhile.
+MOST_PAY_LOOKS = 5
 
 # What the page may report. Anything else is skipped.
 _FROM_THE_APP = {
@@ -202,9 +205,9 @@ def pay_report(
         page = _text(report.get("page"), ID_LIMIT)
         account = user if isinstance(user, User) and records(user) else None
         rows = []
-        for raw in _listed(report.get("rows")):
+        for raw in _listed(report.get("rows"))[:MOST_PAY_LOOKS]:
             row = _row(raw, now, page, None) if raw.get("kind") == Row.Kind.OFFER_SEEN else None
-            if row is None:
+            if row is None or row.play is None or not founder_video.is_ours(row.details):
                 continue
             row.user = account
             row.viewer = "" if account else viewer_id(report.get("viewer"))
