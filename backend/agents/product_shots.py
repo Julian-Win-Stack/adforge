@@ -58,8 +58,8 @@ from jobs.library import (
 )
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.picture_rules import ONE_PHOTO_FACT, PICTURE_FIX_FACTS
-from jobs.plan_form import OWNER_ASKED_FOR_BOX, restoring_archived_plan
-from jobs.scene_look import with_ad_look
+from jobs.plan_form import LIGHT_PER_SHOT, OWNER_ASKED_FOR_BOX, restoring_archived_plan
+from jobs.scene_look import light_per_shot, setting_line, with_ad_look
 
 from . import hard_list, one_agent_changes, one_agent_scenes
 from .loop import Refused
@@ -189,6 +189,27 @@ ONE_PHOTO_MATCH = (
     "cloth, loose things and light only. The product comes from image 1 alone, not from "
     "this picture."
 )
+# The same lines for a plan whose product changes the light or the look (LIGHT_PER_SHOT).
+_OWN_LIGHT = (
+    "Match its table, background props, cloth and loose things only. The light and the look can "
+    "be different in this shot: take them from this shot's words, not from this picture. "
+)
+JOINED_MATCH_OWN_LIGHT = (
+    f"Image {{number}}: an earlier shot of this same ad. {_OWN_LIGHT}"
+    "The product comes from its own images alone, not from this picture."
+)
+ONE_PHOTO_MATCH_OWN_LIGHT = (
+    f"Image {{number}}: an earlier shot of this same ad. {_OWN_LIGHT}"
+    "The product comes from image 1 alone, not from this picture."
+)
+_OWN_LIGHT_SCENE = (
+    "Take the person and the place from this shot's words and the other images, and the light "
+    "and the look from this shot's words only. "
+)
+JOINED_SCENE_OWN_LIGHT = (
+    f"{_OWN_LIGHT_SCENE}Do not copy the background or person of any product photo."
+)
+ONE_PHOTO_SCENE_OWN_LIGHT = f"{_OWN_LIGHT_SCENE}Do not copy image 1's background or person."
 ONE_PHOTO_DESCRIPTION = "Draw one new photo: {description}"
 PEOPLE_PLACE_LIGHT = "People, place and light: {words}"
 # Sent before Dec 22 2026, while code kept a keepable plan photo and drew the scene around it.
@@ -364,7 +385,9 @@ class DrawProductShots(AdTool):
         default="",
         description="The people, the place and the light, written once for all the shots. When "
         "the story moves to another place, leave the places out of this box and write each one, "
-        "with what makes it look different, in its own shots' descriptions. "
+        "with what makes it look different, in its own shots' descriptions. When the plan's place "
+        f"box starts with '{LIGHT_PER_SHOT}', leave out the light and look the product changes and "
+        "write each shot's own in its description. "
         "A redo keeps the earlier one.",
     )
     picks: list[one_agent_scenes.CastPick] = Field(
@@ -1348,7 +1371,9 @@ def _draw_one_photo(
         if tool.index and len(files) < page_views.MOST_PICTURES:
             if match := _first_shot_picture(call, group):
                 files.append(match)
-                lines.append((JOINED_MATCH if worn else ONE_PHOTO_MATCH).format(number=len(files)))
+                lines.append(
+                    match_line(scene.job, joined=worn is not None).format(number=len(files))
+                )
         each = group["shots"][tool.index]
         on_product = str(each.get("on_product") or "").strip()
         description, *rest = _shot_lines({**each, "product_photo": None})
@@ -1363,7 +1388,7 @@ def _draw_one_photo(
                     if adds_on_product(on_product)
                     else "",
                     *rest,
-                    f"Product setting: {scene.product_setting}" if scene.product_setting else "",
+                    setting_line(scene),
                     f"Shot distance: {scene.distance}." if scene.distance else "",
                     START_PHOTO_REDO_CHANGE.format(change=tool.change) if tool.change else "",
                 ],
@@ -1384,7 +1409,7 @@ def _draw_one_photo(
                     else JOINED_COLOUR.format(name=worn.shown.name, colour=colour)
                     if worn
                     else ONE_PHOTO_COLOUR.format(colour=colour),
-                    JOINED_SCENE if worn else ONE_PHOTO_SCENE,
+                    scene_line(scene.job, joined=worn is not None),
                     ONE_PHOTO_END,
                 ],
             )
@@ -1709,6 +1734,20 @@ def _legacy_refs(
         if label.startswith("The ad's product, a real photo of it"):
             products.append(photo)
     return sent, products
+
+
+def match_line(job: Job, *, joined: bool) -> str:
+    """What a later shot takes from the first shot's picture."""
+    if light_per_shot(job):
+        return JOINED_MATCH_OWN_LIGHT if joined else ONE_PHOTO_MATCH_OWN_LIGHT
+    return JOINED_MATCH if joined else ONE_PHOTO_MATCH
+
+
+def scene_line(job: Job, *, joined: bool) -> str:
+    """Where a shot's person, place and light come from."""
+    if light_per_shot(job):
+        return JOINED_SCENE_OWN_LIGHT if joined else ONE_PHOTO_SCENE_OWN_LIGHT
+    return JOINED_SCENE if joined else ONE_PHOTO_SCENE
 
 
 def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:

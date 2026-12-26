@@ -198,6 +198,26 @@ REAL_PRODUCT_FACT = (
     f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}"
 )
 
+# Opens the plan's place box when the product itself changes the light or the look, so the app
+# adds no shared light and every scene names its own (jobs/scene_look.py, spec #2125).
+LIGHT_PER_SHOT = "light per shot:"
+
+# Spec #2125, change 12. Read at the end of the plan's start_photo box.
+SCREEN_OR_PAPER_FACT = (
+    "Some products are used on a screen or on paper and have no body to film: software, an app, "
+    "a site, a download, a printable, the inside of a book or a course. The picture model makes "
+    "up what is on a screen or a page it draws. So the scene that shows what the buyer gets and "
+    "does with it shows the shop's own picture of that screen or page, in one of two ways. "
+    "Either the scene starts from the picture as it is: its number here, with the screen or page "
+    "still in the clip and only the camera, the light or what is around it moving. Or the "
+    "picture is laid over the footage on the words page: this box null, and shows and carries "
+    "name its library number and what the viewer reads in it. Either way it fills most of the "
+    "frame's width, for long enough to take in; a small screen or page at the back of a scene "
+    'does not count as showing it. Choose a picture that is not marked "Not for on-screen use": '
+    "the words page leaves a marked one out, and the picture model redraws it when a shot "
+    "starts from it."
+)
+
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
 PHOTO_THIS_WAY_BOX = (
@@ -233,7 +253,9 @@ class ProductShotChoices(BaseModel):
         "where its light comes from and what is nearer and farther away. A shot that starts "
         "from a plain shop photo (the product alone on a plain background) needs it too: it is "
         "the place and light drawn around the real product. A shot that starts from a shop "
-        "photo already showing a real place needs none.",
+        "photo already showing a real place needs none. When the plan's place box starts with "
+        f"'{LIGHT_PER_SHOT}', every drawn scene needs it, with people or without: the place, and "
+        "the light and look this scene has before or after the product changes them.",
     )
     distance: ShotDistance | None = Field(
         default=None,
@@ -316,7 +338,7 @@ class FreeScenePlan(ProductShotChoices):
     start_photo: int | None = Field(
         default=None,
         description="The library number of an original shop photo or a page-video frame "
-        "of this ad's product option, or null to draw.",
+        f"of this ad's product option, or null to draw. {SCREEN_OR_PAPER_FACT}",
     )
     text_only: bool = Field(
         description="True only for a words-page scene the owner asked to have no clip."

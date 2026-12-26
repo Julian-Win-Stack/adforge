@@ -75,7 +75,10 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    shot by shot before the list ([Story first](adr/0053-write-the-story-first-and-pick-pictures-at-the-plan.md)).
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. A story that moves to another place on purpose
-   says so in the place box, and each scene then names its own place. The saved plan's reply returns its story.
+   says so in the place box, and each scene then names its own place. When the product changes the
+   light or the look, the place box opens with `light per shot:` (`jobs/scene_look.py`): each scene
+   names its own light, and a picture request that sends another scene's picture no longer asks to
+   match its light. The saved plan's reply returns its story.
    A yes/no `product_container` box says whether a gift box, bag, wrapping or other container
    holds or hides the product in any shot; a blank is refused, and a plan saved before the box
    existed counts as no. A yes adds the gift box advice to that plan's reply: give the
