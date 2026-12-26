@@ -1148,19 +1148,13 @@ export type OpenedLink = { video: string; download: SharedDownload; question?: S
 
 /** A shared link's video, Download and question, or null when the link was stopped or never was.
  * Asked with no sign-in: the watch page is for anyone holding the link. `card` is the card page
- * the viewer comes back from, whose card the server then keeps. `chatAddress` says the page was
- * opened at a chat's address (`emailedVideo`), not at the link's own. */
+ * the viewer comes back from, whose card the server then keeps. */
 export async function openSharedLink(
   code: string,
   viewer: string,
   card: string | null = null,
-  chatAddress = false,
 ): Promise<OpenedLink | null> {
-  const asked = new URLSearchParams({
-    viewer,
-    ...(card && { card }),
-    ...(chatAddress && { at: "chat" }),
-  });
+  const asked = new URLSearchParams({ viewer, ...(card && { card }) });
   const response = await fetch(`/api/shared/${encodeURIComponent(code)}/?${asked}`);
   if (response.status === 404) return null;
   return readJson<OpenedLink>(response);

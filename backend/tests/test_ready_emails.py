@@ -512,9 +512,9 @@ def test_an_older_emails_chat_address_opens_the_video_for_a_shop_with_no_passwor
     status, body = emailed(session)
     assert status == 200
     assert body == {"code": watch(ad).rpartition("/")[2]}
-    # Watch only, with no way to the app, which has no password for this shop (ticket #2115).
+    # Watch only, with no way to the app, as this shop has no password (ticket #2115).
     monkeypatch.setattr(founding_offer, "is_on", lambda: True)
-    page = APIClient().get(f"/api/shared/{body['code']}/", {"at": "chat"}).json()
+    page = APIClient().get(f"/api/shared/{body['code']}/").json()
     assert page["download"] == {"state": "none"}
 
 

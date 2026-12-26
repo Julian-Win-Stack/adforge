@@ -52,9 +52,8 @@ const DOUBLE_TAP_MS = 600;
  * watch only, but for an ad staff sent to one shop (`SharedDownload`, spec #2083). On a link
  * staff made for a shop, the video steps back when it is paused late or ends, and one question
  * shows beside it, or under it on a narrow screen (ticket #2015). Give feedback brings it at any
- * moment before that, and once there it stays until the page is closed (ticket #2112).
- * `chatAddress`: it shows at the address of a chat, from an older "ad is ready" email. */
-export function WatchPage({ code, chatAddress }: { code: string; chatAddress?: boolean }) {
+ * moment before that, and once there it stays until the page is closed (ticket #2112). */
+export function WatchPage({ code }: { code: string }) {
   // undefined while asking, null when the link no longer works.
   const [link, setLink] = useState<OpenedLink | null | undefined>(undefined);
   const [question, setQuestion] = useState<SharedQuestion | null>(null);
@@ -145,7 +144,7 @@ export function WatchPage({ code, chatAddress }: { code: string; chatAddress?: b
     document.title = "Shared video";
     let stale = false;
     const card = new URLSearchParams(window.location.search).get("card");
-    openSharedLink(code, viewerId(), card, chatAddress)
+    openSharedLink(code, viewerId(), card)
       .then((found) => {
         if (stale) return;
         // Kept only while the card is still to be checked, which a reload does again.
@@ -160,7 +159,7 @@ export function WatchPage({ code, chatAddress }: { code: string; chatAddress?: b
     return () => {
       stale = true;
     };
-  }, [code, chatAddress]);
+  }, [code]);
 
   const save = (answer: SharedAnswerPick | null, text?: string, box?: WrittenIn) =>
     answerSharedVideo(code, viewerId(), answer, text, { ...sharedLook(), box }).then(setQuestion);

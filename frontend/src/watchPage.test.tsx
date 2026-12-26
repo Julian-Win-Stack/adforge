@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SharedDownload } from "./api";
 import { App } from "./App";
 import { forgetForTests } from "./pageSeen";
-import { WatchPage } from "./WatchPage";
 
 // Spec #1330: a shared video's link opens a page anyone can use, with no account and no
 // sign-in: the video at its full quality, and nothing else of the app. Since spec #2083 it is
@@ -195,17 +194,6 @@ test("a shop's own link leads its owner to the app, and any other watch-only lin
   expect(screen.queryByText(/Is this your ad/)).toBeNull();
 });
 
-test("only at a chat's address does the page say so to the server", async () => {
-  open("code-1", 200, { state: "none" });
-  await screen.findByLabelText("Shared video");
-  cleanup();
-  render(<WatchPage code="code-1" chatAddress />);
-  await screen.findByLabelText("Shared video");
-
-  const at = asked.map((url) => new URL(url, "http://x").searchParams.get("at"));
-  expect(at).toEqual([null, "chat"]);
-});
-
 test("with no link of the shop's own to give, only the card is offered", async () => {
   open("code-1", 200, { ...ASK, shop_link: null });
   fireEvent.click(await screen.findByRole("button", { name: "Download" }));
@@ -232,6 +220,9 @@ test("Add your card opens the card page, sending no email", async () => {
   // The browser's Back from Stripe brings the page as it was left: the button works again.
   const add = screen.getByRole("button", { name: "Add your card" }) as HTMLButtonElement;
   expect(add.disabled).toBe(true);
+  // Closed now, the box would still leave for Stripe.
+  const close = screen.getByRole("button", { name: "Close" }) as HTMLButtonElement;
+  expect(close.disabled).toBe(true);
   fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
   expect(add.disabled).toBe(false);
 });
@@ -248,6 +239,10 @@ test("a card page that can't open says so, and the button works again", async ()
     "Couldn't open the card page. Try again in a minute.",
   );
   expect(add.disabled).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download" }));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("back from Stripe with the card saved, Download is open and says so", async () => {

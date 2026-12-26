@@ -274,7 +274,7 @@ function AccountApp() {
   // Not before the server has answered who is signed in: that answer also sets the CSRF
   // cookie, and one arriving mid-way through these pages' first POST would spoil its token.
   if (account === undefined) return null;
-  if (account === null && emailed !== null) return <WatchPage code={emailed} chatAddress />;
+  if (account === null && emailed !== null) return <WatchPage code={emailed} />;
   if (opened?.kind === "start") {
     return (
       <StartPage

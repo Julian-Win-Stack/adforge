@@ -7182,16 +7182,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-bottom: 1px solid var(--border);
 }
 
-.watch-offer-head h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--font-size-20);
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -0.03em;
-  text-wrap: balance;
-}
-
 .watch-offer-head .icon-button {
   flex-shrink: 0;
   margin: -4px -8px 0 0;
@@ -7677,7 +7667,8 @@ button.watch-question-choice:hover:not(:disabled) {
   margin-bottom: 8px;
 }
 
-.invite-dialog-head h2 {
+.invite-dialog-head h2,
+.watch-offer-head h2 {
   margin: 0;
   font-family: var(--font-display);
   font-size: var(--font-size-20);
@@ -7903,7 +7894,8 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 /* A download's title takes two lines on a phone. */
-.pricing-window .invite-dialog-head h2 {
+.pricing-window .invite-dialog-head h2,
+.watch-offer-head h2 {
   line-height: 1.25;
   text-wrap: balance;
 }

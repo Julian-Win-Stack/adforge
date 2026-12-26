@@ -105,7 +105,7 @@ def _card(email: str = SHOP, **given: Any) -> Card:
 def test_a_link_the_shop_made_is_watch_only_for_everyone_and_leads_to_the_app(
     julian: User,
 ) -> None:
-    owner = User.objects.create_user(SHOP, SHOP)
+    owner = User.objects.create_user(SHOP, SHOP, "a-password")
     link = _link(owner)
 
     for viewer in (None, owner, julian):
@@ -113,14 +113,16 @@ def test_a_link_the_shop_made_is_watch_only_for_everyone_and_leads_to_the_app(
     assert _press(link).status_code == 404
 
 
-def test_a_shops_own_link_leads_to_the_app_only_where_that_helps(settings: Settings) -> None:
-    link = _link(User.objects.create_user(SHOP, SHOP))
-    signed_out = AnonymousUser()
+def test_a_shop_with_no_password_is_led_to_the_app_only_while_signed_in(
+    settings: Settings,
+) -> None:
+    owner = User.objects.create_user(SHOP, SHOP)  # It came in by its own link.
+    link = _link(owner)
 
-    # The address an old ready email opens is the chat's own, for a shop with no password.
-    assert shared_download.state(link, signed_out, chat_address=True) == {"state": "none"}
+    assert shared_download.state(link, AnonymousUser()) == {"state": "none"}
+    assert shared_download.state(link, owner) == {"state": "none", "app_link": f"{SITE}/"}
     settings.STRIPE_SECRET_KEY = ""  # The offer is off.
-    assert shared_download.state(link, signed_out) == {"state": "open"}
+    assert shared_download.state(link, owner) == {"state": "open"}
 
 
 def test_a_staff_link_that_fits_no_single_shop_is_watch_only(julian: User) -> None:
