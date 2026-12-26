@@ -20,6 +20,7 @@ const ASK: SharedDownload = {
   box: {
     kind: "card",
     founder_note: "Hi, I'm Julian.",
+    video: null,
     lines: ["Add a card to download this ad", "Unlimited videos | Free until we launch."],
     note: "",
     button: "Add your card",

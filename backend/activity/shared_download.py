@@ -65,17 +65,18 @@ def back_from_card_page(token: str) -> dict[str, Any]:
 
 
 def open_card_page(
-    link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser, page: str
+    link: SharedVideo, viewer: AbstractBaseUser | AnonymousUser, page: str, browser: str = ""
 ) -> str | None:
     """Opens the Stripe page the link's box offers and answers its address, or None when the
-    link asks for no card. It comes back to `page`, the link's own watch page."""
+    link asks for no card. It comes back to `page`, the link's own watch page.
+    `browser` is the viewer id it was pressed in."""
     thread = _sent_to(link) if founding_offer.is_on() else None
     if thread is None or _box(thread, viewer) is None:
         return None
     account = _payer(thread, viewer)
     # A forwarded link never shows the shop's other email.
     shown_as = thread.shop_email if account is not None and account != viewer else ""
-    opened = pay_link.open_from(thread.shop_email, page, account, shown_as=shown_as)
+    opened = pay_link.open_from(thread.shop_email, page, account, shown_as=shown_as, viewer=browser)
     return opened.url if opened else None
 
 

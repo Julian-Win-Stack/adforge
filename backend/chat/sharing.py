@@ -3,8 +3,6 @@ their chat; anyone holding the link, with no account, can watch that one file. W
 offers Download too is activity/shared_download.py's. The link's random code is the only thing
 that opens it, and it opens nothing else."""
 
-import mimetypes
-
 from django.conf import settings
 from django.contrib.auth import get_user
 from django.db import transaction
@@ -20,14 +18,10 @@ from rest_framework.response import Response
 from accounts.auth import signed_in
 from activity import recording, shared_download, shared_question, staff_looks
 from activity.models import Row
-from adforge import file_store
+from adforge import shared_files
 from jobs import preview_copy
 
 from .models import Attachment, Message, SharedVideo, sessions_visible_to
-
-# Behind the cloud machine's Caddy, Django names the file in this header and Caddy sends it
-# (deploy/Caddyfile), so phones get the byte ranges they need to play a video as it loads.
-SHARED_FILE_HEADER = "X-Shared-File"
 
 
 def watch_link(base: str, shared: SharedVideo) -> str:
@@ -135,9 +129,4 @@ def shared_file(request: HttpRequest, token: str) -> HttpResponse | FileResponse
         key = preview_copy.settle_key(key)
         if not preview_copy.ready(key):
             return HttpResponse(status=503)
-    if settings.SHARED_FILES_SENT_BY_CADDY:
-        named = HttpResponse()
-        named[SHARED_FILE_HEADER] = file_store.url(key)
-        return named
-    kind = mimetypes.guess_type(key)[0] or "video/mp4"
-    return FileResponse(file_store.opened(key), content_type=kind)
+    return shared_files.send(request, key)

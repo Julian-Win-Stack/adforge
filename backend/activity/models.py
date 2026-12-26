@@ -122,6 +122,9 @@ class Row(models.Model):
         # asks for the card, and the card page opened from there.
         SHARED_LOCKED = "shared_locked"
         SHARED_CARD = "shared_card"
+        # The offer's box on that ad's page came on screen, and what Julian's video in it did
+        # (activity/founder_video.py). Everywhere else that is `offer_seen`.
+        SHARED_OFFER = "shared_offer"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -148,7 +151,8 @@ class Row(models.Model):
         null=True,
         blank=True,
         unique=True,
-        help_text="A play's own random id, so later reports of the same play update this row.",
+        help_text="The own random id of a play, or of a look at the offer's box, so later reports "
+        "of the same one update this row.",
     )
     details = models.JSONField(default=dict, blank=True)
     shared_video = models.ForeignKey(

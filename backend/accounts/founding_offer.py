@@ -22,7 +22,7 @@ from django.db import connection, models, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from . import ad_limit, payments
+from . import ad_limit, founder_video, payments
 from .models import INVITE_LIFETIME, Card, CardPage, OfferSettings, TermsVersion
 
 if TYPE_CHECKING:
@@ -317,13 +317,15 @@ def _box(
     button_note: str = "",
     **numbers: str,
 ) -> dict[str, Any]:
-    """A box as the shop sees it: Julian's note at its top; the first line its headline and
+    """A box as the shop sees it: Julian's note at its top, with his video beside it when one is
+    saved; the first line its headline and
     each other line a row, "lead | detail", which the page splits; the quiet note under the
     rows, the button with the words beside it, and the small print."""
     offer = current()
     return {
         "kind": kind,
         "founder_note": fill(founder_note, offer, **numbers),
+        "video": founder_video.for_box() if founder_note.strip() else None,
         "lines": [fill(line, offer, **numbers) for line in lines.splitlines() if line.strip()],
         "note": fill(note, offer, **numbers),
         "button": fill(button, offer, **numbers),
@@ -437,6 +439,8 @@ class Payer:
     # stranger who mustn't read the account's own. Then no Stripe Customer is reused, since the
     # page would show that one's email.
     shown_as: str = ""
+    # The browser's viewer id, when nobody is signed in on it.
+    viewer: str = ""
 
     @classmethod
     def of(cls, user: User) -> Payer:
@@ -486,6 +490,7 @@ def _open_card(payer: Payer, chat: Session | None, back: Return) -> str:
             price=settings_now.price,
             ads_a_month=settings_now.ads_a_month,
             opened_at=tapped,
+            viewer=payer.viewer,
         )
     return page.url
 
@@ -644,6 +649,7 @@ def _open_pay(payer: Payer, kind: str, chat: Session | None, back: Return) -> st
         price=price,
         ads_a_month=ads,
         opened_at=tapped,
+        viewer=payer.viewer,
     )
     return page.url
 

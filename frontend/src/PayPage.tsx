@@ -10,6 +10,7 @@ import {
 } from "./api";
 import { MIN_PASSWORD } from "./password";
 import { OfferBox } from "./OfferBox";
+import { startPayRecording, viewerId } from "./pageSeen";
 
 const COULD_NOT_REACH = "Couldn't reach the server. Reload the page to try again.";
 
@@ -40,6 +41,10 @@ export function PayPage() {
   );
 }
 
+/** Ready to type in, with the page still at its top: on a phone the box starts below the note and
+ * the video, and the browser's own way would scroll past them. */
+const focusInPlace = (box: HTMLInputElement | null) => box?.focus({ preventScroll: true });
+
 function PayForm({ email: given }: { email: string }) {
   // undefined while asking, null when the server couldn't be reached.
   const [page, setPage] = useState<PayLinkPage | null | undefined>(undefined);
@@ -62,6 +67,8 @@ function PayForm({ email: given }: { email: string }) {
     };
   }, [given]);
 
+  useEffect(() => startPayRecording(), []);
+
   async function go(event?: FormEvent) {
     event?.preventDefault();
     if (busy || !page?.open) return;
@@ -73,7 +80,7 @@ function PayForm({ email: given }: { email: string }) {
     setError(null);
     setNothing(null);
     try {
-      const opened = await startPayLink(page.account ? "" : email.trim());
+      const opened = await startPayLink(page.account ? "" : email.trim(), viewerId());
       if (opened.url === null) {
         setNothing(opened.detail);
         setBusy(false);
@@ -116,6 +123,7 @@ function PayForm({ email: given }: { email: string }) {
       {page.account && <p className="pay-page-for">For your account {page.account}</p>}
       <OfferBox
         founderNote={page.box.founder_note}
+        founderVideo={page.box.video}
         lines={page.box.lines}
         note={page.box.note}
         button={page.box.button}
@@ -124,6 +132,7 @@ function PayForm({ email: given }: { email: string }) {
         termsUrl={page.box.terms_url}
         onPress={() => void go()}
         busy={busy}
+        seenAs="pay"
         beforeButton={
           !page.account && (
             <label className="gate-field pay-page-email">
@@ -132,7 +141,7 @@ function PayForm({ email: given }: { email: string }) {
                 type="email"
                 autoComplete="email"
                 required
-                autoFocus={!given}
+                ref={given ? undefined : focusInPlace}
                 placeholder="you@shop.com"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}

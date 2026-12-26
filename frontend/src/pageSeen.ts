@@ -9,7 +9,7 @@
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
-import { csrfToken, onCallFailed, type WrittenIn } from "./api";
+import { csrfToken, onCallFailed, type FounderVideo, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
 
 type Row = Record<string, unknown> & { kind: string };
@@ -76,8 +76,8 @@ type Recording = {
 let recording: Recording | null = null;
 /** The open chat, kept even while nothing records so a recording starts knowing it. */
 let openChat: string | null = null;
-/** Offer boxes already reported this page load: `where` and chat. */
-const offersSeen = new Set<string>();
+/** The looks at the offer's box this page load, by place, chat and video (ticket #2116). */
+const looks = new Map<string, Look>();
 /** Chats whose out-of-ads stop box was already reported this page load. */
 const stopsSeen = new Set<string>();
 /** Shared pages whose question was already reported this page load. */
@@ -125,16 +125,14 @@ function visible(): boolean {
   return document.visibilityState !== "hidden";
 }
 
-/** Puts a row in the queue, sent within 5 s. A play's later report takes the place of its
- * earlier one still waiting. */
+/** Puts a row in the queue, sent within 5 s. The later report of a play, or of a look at the
+ * offer's box, takes the place of its earlier one still waiting. */
 function queue(row: Row, at = Date.now()) {
   const now = recording;
   if (!now) return;
   const fields = { ...row, session: row.session ?? openChat };
-  if (row.kind === "play") {
-    const earlier = now.queue.findIndex(
-      (one) => one.row.kind === "play" && one.row.play === row.play,
-    );
+  if (row.play !== undefined) {
+    const earlier = now.queue.findIndex((one) => one.row.play === row.play);
     if (earlier >= 0) now.queue.splice(earlier, 1);
   }
   // A row known late (a failed call's words) goes in at its own time.
@@ -340,6 +338,8 @@ const plays = new Map<HTMLVideoElement, Play>();
 /** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). A
  * player that plays a saved `blob:` copy names its real address in `data-video`. */
 function ownVideo(video: HTMLVideoElement): string | null {
+  // Julian's own video in the offer's box is no ad: its looks say how far it played.
+  if (video.hasAttribute(FOUNDER_VIDEO)) return null;
   const raw =
     video.getAttribute("data-video") ||
     video.currentSrc ||
@@ -415,6 +415,7 @@ const onVideoError = swallow((event: Event) => {
 
 /** Reports how far each play still going has reached, before the tab goes. */
 function reportPlaysGoing() {
+  looks.forEach(reportLook);
   plays.forEach((play, video) => reportPlay(video, play, false));
 }
 
@@ -461,6 +462,7 @@ function listen<K extends keyof DocumentEventMap>(
 
 function begin(address: string, app: boolean): Recording {
   stopRecording();
+  looks.clear();
   const now: Recording = {
     address,
     app,
@@ -520,6 +522,17 @@ export function startRecording(): () => void {
     if (openChat !== null) queue({ kind: "chat_shown", session: openChat });
     if (visible()) void send(now, true);
     else now.away = true;
+    return () => stopIf(now);
+  } catch {
+    return () => undefined;
+  }
+}
+
+/** Records the pay link's page, for anyone: only its looks at the offer's box are kept (ticket
+ * #2116). Returns a way to stop. */
+export function startPayRecording(): () => void {
+  try {
+    const now = begin("/api/pay/seen/", false);
     return () => stopIf(now);
   } catch {
     return () => undefined;
@@ -591,18 +604,89 @@ export function pageRecorded(): string | null {
 }
 
 /** Where a shop can see the founding offer's box: the out-of-ads stop, the Pricing window
- * opened from the usage meter, or that window opened by a press on a locked Download. */
-export type OfferPlace = "stop" | "meter" | "download";
+ * opened from the usage meter, that window opened by a press on a locked Download, the page of an
+ * ad staff sent, or the pay link's page. */
+export type OfferPlace = "stop" | "meter" | "download" | "sent_ad" | "pay";
 
-/** The founding offer's box was at least half on screen: once per page load per place per
+/** On Julian's video in the offer's box, so nothing here takes it for an ad played. */
+export const FOUNDER_VIDEO = "data-founder-video";
+
+/** One look at the offer's box: a page load, a place and a chat, and what Julian's video did in
+ * it. The same `play` id each time it is reported updates one row. */
+type Look = {
+  play: string;
+  where: OfferPlace;
+  session: string | null;
+  video: FounderVideo | null;
+  /** Seconds it played with no sound while on screen. */
+  silent: number;
+  /** They tapped to hear it; how far it got with sound, and whether to its end. */
+  sound: boolean;
+  furthest: number;
+  ended: boolean;
+  /** How it stood when it was last reported. */
+  told: string;
+};
+
+/** This many more seconds played are worth telling the server before the box closes. */
+const LOOK_STEP = 5;
+
+function lookAt(where: OfferPlace, video: FounderVideo | null): Look {
+  const key = `${where}:${openChat ?? ""}:${video?.id ?? ""}`;
+  let look = looks.get(key);
+  if (!look) {
+    const nothing = { silent: 0, sound: false, furthest: 0, ended: false, told: "" };
+    look = { play: pageId(), where, session: openChat, video, ...nothing };
+    looks.set(key, look);
+    reportLook(look);
+  }
+  return look;
+}
+
+function reportLook(look: Look) {
+  const did = look.video && {
+    founder_video: look.video.id,
+    silent: seconds(look.silent),
+    sound: look.sound,
+    furthest: seconds(look.furthest),
+    ended: look.ended,
+    length: look.video.seconds,
+  };
+  const told = JSON.stringify(did);
+  if (told === look.told) return;
+  look.told = told;
+  queue({ kind: "offer_seen", play: look.play, where: look.where, session: look.session, ...did });
+}
+
+/** The founding offer's box was at least half on screen: one row per page load, place and
  * chat. */
-export function offerSeen(where: OfferPlace) {
+export function offerSeen(where: OfferPlace, video: FounderVideo | null = null) {
   try {
-    if (!recording?.app) return;
-    const key = `${where}:${openChat ?? ""}`;
-    if (offersSeen.has(key)) return;
-    offersSeen.add(key);
-    queue({ kind: "offer_seen", where });
+    if (recording) lookAt(where, video);
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
+/** What Julian's video just did in the box at `where`: played `silent` more seconds with no
+ * sound, was tapped for sound, got to `heard` seconds with sound, or to its end. Told to the
+ * server every few seconds; `now` tells it at once. */
+export function founderVideoDid(
+  where: OfferPlace | undefined,
+  video: FounderVideo,
+  did: { silent?: number; heard?: number; ended?: boolean; now?: boolean },
+) {
+  try {
+    if (!recording || !where) return;
+    const look = lookAt(where, video);
+    const before = Math.floor((look.silent + look.furthest) / LOOK_STEP);
+    look.silent += did.silent ?? 0;
+    if (did.heard !== undefined) {
+      look.sound = true;
+      look.furthest = Math.max(look.furthest, did.heard);
+    }
+    look.ended ||= did.ended ?? false;
+    if (did.now || Math.floor((look.silent + look.furthest) / LOOK_STEP) > before) reportLook(look);
   } catch {
     // Recording never breaks the app.
   }
@@ -703,7 +787,7 @@ export function outOfAdsSeen() {
 export function forgetForTests() {
   stopRecording();
   openChat = null;
-  offersSeen.clear();
+  looks.clear();
   stopsSeen.clear();
   questionsSeen.clear();
   boxesWritten.clear();

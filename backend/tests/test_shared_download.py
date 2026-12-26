@@ -13,7 +13,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import founding_offer, payments
-from accounts.models import Card, OfferSettings
+from accounts.models import Card, CardPage, OfferSettings
 from activity import shared_download, shops, timeline
 from activity.models import Row, SharedAnswer, StaffViewer
 from chat.models import Attachment, Message, Session, SharedVideo
@@ -384,3 +384,21 @@ def test_staffs_own_presses_are_not_recorded(sent: SharedVideo, julian: User) ->
     assert not Row.objects.filter(shared_video=sent).exists()
     assert StaffViewer.objects.filter(viewer=VIEWER).exists()
     assert not SharedAnswer.objects.exists()
+
+
+def test_a_look_at_the_box_and_the_card_it_led_to_are_the_viewers(
+    sent: SharedVideo, stripe: FakeStripeWithPay
+) -> None:
+    look = {"kind": "offer_seen", "play": "a", "founder_video": 7, "silent": 5, "ago_ms": 0}
+
+    _client().post(
+        f"/api/shared/{sent.token}/seen/", {"viewer": VIEWER, "rows": [look]}, format="json"
+    )
+    _press(sent)
+
+    row = Row.objects.get(kind=Row.Kind.SHARED_OFFER)
+    assert (row.shared_video, row.viewer, row.details["where"]) == (sent, VIEWER, "sent_ad")
+    assert timeline.shared_words(row) == (
+        "saw the founding offer · Julian's video played with no sound for 5 s"
+    )
+    assert CardPage.objects.get().viewer == VIEWER

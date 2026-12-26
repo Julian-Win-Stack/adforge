@@ -16,6 +16,8 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Download lock**: an account with no card on file and no payment can watch the Producer's videos but not download them; Download opens the founding offer instead.
 - **Preview mark**: see-through "AdForge preview" words across a finished ad. While its switch on the Offer page is on, whoever the download lock locks watches the preview copy; off, they watch the clean ad.
 - **Founder note**: Julian's own words at the top of the founding offer's box, asking for the card. Not the box's quiet line (`note`), and not a staff note.
+- **Founder video**: Julian's own video beside the founder note, chosen on the Offer page. Not an ad.
+- **Look**: one person seeing one offer box in one page load, with how much of the founder video they played.
 - **Pay link**: our public `/pay` page, not Stripe's Payment Links.
 - **Month**: 30 days of founding-offer ads, not a calendar month. Free ones run back to back from the card being saved until launch; then one paid month. A shop reads it as unlimited ads; its number is a silent limit only staff see.
 - **Launch day**: when Julian presses Charge the cards. Never shown to shops.

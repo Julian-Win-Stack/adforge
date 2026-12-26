@@ -66,6 +66,7 @@ const IDEAS: PlanCard = {
 const OFFER: ShopOffer = {
   kind: "card",
   founder_note: "Hi, I'm Julian.",
+  video: null,
   lines: [
     "First 20 shops:",
     "30 free video ads now | Free until the day we launch, in a few weeks.",
@@ -239,6 +240,7 @@ test("after launch and after a failed charge the box shows their words", async (
       ...OFFER,
       kind: "retry",
       founder_note: "",
+      video: null,
       lines: ["We couldn't charge your card. Pay $20 to keep your 30 ads a month."],
       note: "",
       button: "Pay $20",

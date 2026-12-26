@@ -210,6 +210,7 @@ test("the page stays at an open offer box when the question comes", async () => 
   const box: ShopOffer = {
     kind: "card",
     founder_note: "",
+    video: null,
     lines: ["Add a card to download this ad"],
     note: "",
     button: "Add your card",

@@ -403,6 +403,9 @@ export type OfferMonth = {
   ends_at: string;
 };
 
+/** Julian's video in the offer's box (ticket #2116): its file and first frame, open to anyone. */
+export type FounderVideo = { id: number; url: string; still: string; seconds: number };
+
 /** The founding offer as a shop is shown it: every word filled on the server, except
  * {terms} in the small print, which the box turns into a link. The first line is the
  * headline; each other line is a row, "lead | detail". `founder_note` is Julian's own note
@@ -411,6 +414,8 @@ export type OfferMonth = {
 export type ShopOffer = {
   kind: "card" | "pay" | "retry";
   founder_note: string;
+  /** Julian's video beside his note; null when none is saved or the box has no note. */
+  video: FounderVideo | null;
   lines: string[];
   note: string;
   button: string;
@@ -857,9 +862,10 @@ export async function readPayLink(email: string | null): Promise<PayLinkPage> {
  * send the browser to, or the sentence saying the email is offered nothing. */
 export async function startPayLink(
   email: string,
+  viewer: string,
 ): Promise<{ url: string; detail?: undefined } | { url: null; detail: string }> {
   if (csrfToken() === null) await fetch("/api/auth/me/");
-  const response = await apiFetch("/api/auth/pay-link/", jsonRequest("POST", { email }));
+  const response = await apiFetch("/api/auth/pay-link/", jsonRequest("POST", { email, viewer }));
   return readJson(response);
 }
 
@@ -1042,6 +1048,45 @@ export type Offer = {
   /** The free ads every account gets: what {free_ads} becomes. */
   free_ads: number;
 };
+
+/** How many people did each thing with Julian's video from one place, or in all. */
+export type WatchedRow = {
+  place: string;
+  saw: number;
+  silent: number;
+  sound: number;
+  half: number;
+  end: number;
+  card: number;
+};
+
+/** Staff's view of Julian's video: the saved one, whether a newer one is being made ready, why
+ * the newest one couldn't be, and who watched the saved one. */
+export type FounderVideoState = {
+  saved: FounderVideo | null;
+  making: boolean;
+  problem: string;
+  watched: WatchedRow[];
+};
+
+const FOUNDER_VIDEO = "/api/auth/offer/video/";
+
+export async function readFounderVideo(): Promise<FounderVideoState> {
+  return readJson<FounderVideoState>(await apiFetch(FOUNDER_VIDEO));
+}
+
+export async function sendFounderVideo(
+  video: File,
+  onUpload: (sent: number, total: number) => void,
+): Promise<FounderVideoState> {
+  const form = new FormData();
+  form.append("video", video);
+  return readJson<FounderVideoState>(await uploadForm(FOUNDER_VIDEO, form, onUpload));
+}
+
+export async function removeFounderVideo(): Promise<FounderVideoState> {
+  return readJson<FounderVideoState>(await apiFetch(FOUNDER_VIDEO, { method: "DELETE" }));
+}
 
 /** A save the server refused: which field, and a sentence saying why. */
 export class OfferRefused extends ApiError {
@@ -1652,6 +1697,17 @@ function offerMonthOf(value: unknown): OfferMonth | null {
   };
 }
 
+function founderVideoOf(value: unknown): FounderVideo | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { id, url, still, seconds } = value as Record<string, unknown>;
+  return typeof id === "number" &&
+    typeof url === "string" &&
+    typeof still === "string" &&
+    typeof seconds === "number"
+    ? { id, url, still, seconds }
+    : null;
+}
+
 function shopOfferOf(value: unknown): ShopOffer | null {
   if (typeof value !== "object" || value === null) return null;
   const offer = value as Record<string, unknown>;
@@ -1668,6 +1724,7 @@ function shopOfferOf(value: unknown): ShopOffer | null {
     kind: offer.kind,
     // An older server sends none of the notes: the box then draws nothing for them.
     founder_note: typeof offer.founder_note === "string" ? offer.founder_note : "",
+    video: founderVideoOf(offer.video),
     lines: offer.lines as string[],
     note: typeof offer.note === "string" ? offer.note : "",
     button: offer.button,

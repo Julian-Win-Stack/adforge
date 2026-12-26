@@ -63,3 +63,11 @@ def mail_make_your_account(card_id: int) -> None:
     card = Card.objects.filter(pk=card_id).first()
     if card is not None:
         founding_offer.mail_make_your_account(card)
+
+
+@shared_task
+def make_founder_video(video_id: int) -> None:
+    """Makes the copy shops play of an uploaded founder video (accounts/founder_video.py)."""
+    from . import founder_video
+
+    founder_video.make(video_id)

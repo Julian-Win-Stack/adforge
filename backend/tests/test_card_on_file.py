@@ -44,6 +44,7 @@ CARD_OFFER = {
     " a startup program. Will you be one? Add your card and I work for you: I fix what is wrong in"
     " your ads, and I build what your shop asks for. If $20 is a problem for you, email me at"
     " hello@adforge.media and I will give you a discount.",
+    "video": None,
     "lines": LINES,
     "note": "",
     "button": "Add your card",

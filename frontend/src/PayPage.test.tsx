@@ -8,6 +8,7 @@ import type { ShopOffer } from "./api";
 const BOX: ShopOffer = {
   kind: "card",
   founder_note: "Hi, I'm Julian.",
+  video: null,
   lines: ["First 20 shops:", "30 free video ads now | Free until the day we launch."],
   note: "",
   button: "Add your card",
@@ -68,7 +69,10 @@ test("signed out, the email box sits above the button and the button opens Strip
   await userEvent.click(screen.getByRole("button", { name: "Add your card" }));
 
   await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/cs_1"));
-  expect(calls.at(-1)?.body).toEqual({ email: "shop@shop.test" });
+  expect(calls.at(-1)?.body).toEqual({
+    email: "shop@shop.test",
+    viewer: expect.any(String),
+  });
 });
 
 test("signed in with no email in the link, the page names the account and has no email box", async () => {

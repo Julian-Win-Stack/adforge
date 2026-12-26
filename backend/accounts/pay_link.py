@@ -65,32 +65,39 @@ class Opened:
     token: str
 
 
-def open_for(email: str, site: str, signed_in: User | None = None) -> Opened | None:
+def open_for(
+    email: str, site: str, signed_in: User | None = None, *, viewer: str = ""
+) -> Opened | None:
     """Opens the Stripe page `email` is offered, or None when it is offered nothing (a card
     on file or paid, staff, or a card waiting)."""
     token, base = new_token(), site.rstrip("/")
     back = Return(f"{base}/pay?done={token}", founding_offer.pay_link(email, site=base), token)
-    return _open(email, back, token, signed_in)
+    return _open(email, back, token, signed_in, viewer=viewer)
 
 
 def open_from(
-    email: str, page: str, account: User | None = None, *, shown_as: str = ""
+    email: str, page: str, account: User | None = None, *, shown_as: str = "", viewer: str = ""
 ) -> Opened | None:
     """open_for, coming back to `page` with the token as `?card=`, finished or left. `account`
     pays when it is given; `shown_as` is then the email its Stripe page shows instead of the
     account's own, for a browser not signed in to it."""
     token = new_token()
     back = f"{page}?card={token}"
-    return _open(email, Return(back, back, token), token, account, shown_as)
+    return _open(email, Return(back, back, token), token, account, shown_as, viewer)
 
 
 def _open(
-    email: str, back: Return, token: str, signed_in: User | None, shown_as: str = ""
+    email: str,
+    back: Return,
+    token: str,
+    signed_in: User | None,
+    shown_as: str = "",
+    viewer: str = "",
 ) -> Opened | None:
     payer, box = box_for(email, signed_in)
     if box is None:
         return None
-    payer = replace(payer, shown_as=shown_as)
+    payer = replace(payer, shown_as=shown_as, viewer=viewer)
     if box["kind"] == "card":  # The kinds: "card", "pay" or "retry".
         return Opened(founding_offer._open_card(payer, None, back), token)
     return Opened(founding_offer._open_pay(payer, box["kind"], None, back), token)

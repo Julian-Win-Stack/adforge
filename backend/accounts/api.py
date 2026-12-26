@@ -27,12 +27,21 @@ from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
+from activity import founder_video as watched
 from activity import recording
 from activity.models import Row
 from chat.models import Session
 from jobs import preview_copy
 
-from . import ad_limit, emails, first_password, founding_offer, pay_link, payments
+from . import (
+    ad_limit,
+    emails,
+    first_password,
+    founder_video,
+    founding_offer,
+    pay_link,
+    payments,
+)
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
@@ -610,6 +619,31 @@ class Offer(APIView):
         return Response(founding_offer.as_json(offer))
 
 
+class FounderVideoView(APIView):
+    """Staff's own video beside the note in the offer's box (ticket #2116): GET what is saved, the
+    copy being made or why one couldn't be, and who watched; POST {"video"} puts one in, which
+    replaces the saved one once its copy is made; DELETE takes it out."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(self._state())
+
+    def post(self, request: Request) -> Response:
+        video = request.FILES.get("video")
+        if video is None or video.content_type not in founder_video.TYPES:
+            return _refused("video", ["Choose an MP4 or MOV video."])
+        founder_video.put_in(video)
+        return Response(self._state(), status=status.HTTP_202_ACCEPTED)
+
+    def delete(self, request: Request) -> Response:
+        founder_video.take_out()
+        return Response(self._state())
+
+    def _state(self) -> dict[str, object]:
+        return founder_video.state() | {"watched": watched.table(founder_video.saved())}
+
+
 class Terms(APIView):
     """The Terms anyone can read, signed in or not: the newest version, filled."""
 
@@ -861,8 +895,10 @@ class PayLink(ThrottlePostsOnly, APIView):
         elif not email:
             return _refused("email", ["Type your email, like you@shop.com."])
         site = settings.PUBLIC_APP_URL or _site(request)
+        said = request.data if isinstance(request.data, dict) else {}
+        viewer = recording.viewer_id(said.get("viewer"))
         try:
-            opened = pay_link.open_for(email, site, signed_in=account)
+            opened = pay_link.open_for(email, site, signed_in=account, viewer=viewer)
         except payments.StripeFailed:
             detail = "Couldn't open the card page. Try again in a minute."
             return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)

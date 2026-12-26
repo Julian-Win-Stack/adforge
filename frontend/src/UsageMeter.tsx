@@ -158,6 +158,7 @@ export function PricingWindow({
         {offer && (
           <OfferBox
             founderNote={offer.founder_note}
+            founderVideo={offer.video}
             lines={offer.lines}
             button={offer.button}
             note={offer.note}

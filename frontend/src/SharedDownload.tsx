@@ -156,6 +156,7 @@ export function SharedDownload({
             </div>
           }
           founderNote={offer.founder_note}
+          founderVideo={offer.video}
           lines={offer.lines}
           note={offer.note}
           button={offer.button}
@@ -164,6 +165,7 @@ export function SharedDownload({
           termsUrl={offer.terms_url}
           onPress={() => void addCard()}
           busy={busy}
+          seenAs="sent_ad"
           afterButton={
             <>
               {error && (

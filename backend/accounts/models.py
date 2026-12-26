@@ -318,6 +318,35 @@ class OfferSettings(models.Model):
         return f"Founding offer: {self.ads_a_month} ads a month for ${self.price}"
 
 
+class FounderVideo(models.Model):
+    """One upload of Julian's video, shown beside his note in the offer's box (ticket #2116).
+    The one shops see is `founder_video.saved()`. Rows are kept after their video is replaced
+    or removed: the looks at it name the row (activity/founder_video.py)."""
+
+    token = models.CharField(
+        max_length=64, unique=True, default=new_token, help_text="Names it in its public address."
+    )
+    upload = models.CharField(
+        max_length=300, blank=True, help_text="The file as sent, until the copy is made."
+    )
+    file = models.CharField(
+        max_length=300, blank=True, help_text="The copy every phone and browser plays."
+    )
+    still = models.CharField(max_length=300, blank=True, help_text="Its first frame, a JPEG.")
+    seconds = models.FloatField(null=True, blank=True)
+    uploaded_at = models.DateTimeField(default=timezone.now)
+    ready_at = models.DateTimeField(null=True, blank=True, help_text="When shops first got it.")
+    problem = models.CharField(
+        max_length=300, blank=True, help_text="Why no copy was made, as staff are told it."
+    )
+    removed_at = models.DateTimeField(
+        null=True, blank=True, help_text="When it was replaced or removed; its files are gone."
+    )
+
+    def __str__(self) -> str:
+        return f"Founder video {self.pk}, {self.uploaded_at:%Y-%m-%d %H:%M}"
+
+
 class TermsVersion(models.Model):
     """One saved text of the Terms (spec #1544). A save with a changed text makes a new
     version; a version is never edited or deleted, so what a shop agreed to stays."""
@@ -370,6 +399,14 @@ class CardPage(models.Model):
         null=True,
         blank=True,
         help_text="Opened from the pay link: Stripe sends the browser back to /pay with it.",
+    )
+    viewer = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Opened signed out, from the pay link or a sent ad's page: the browser's viewer "
+        "id (activity Row.viewer), which says whose look at the box the card followed.",
     )
     session = models.ForeignKey(
         "chat.Session",
