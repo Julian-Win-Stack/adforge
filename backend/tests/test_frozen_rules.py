@@ -974,3 +974,73 @@ def test_the_people_note_before_filming_writes_the_action_after_the_change() -> 
         "reflection in a mirror the camera faces, or the path ahead while the camera backs away "
         "along it, is a look at the lens. ",
     )
+
+
+# Julian approved bigger words on screen on Dec 25 2026 (spec #2125, change 9).
+def test_the_words_room_notes_name_the_band_and_keep_the_ones_sent_before() -> None:
+    from agents.plan_words import (
+        DEC25_ROOM_CHECK,
+        DEC25_ROOM_FOR_WORDS,
+        ROOM_CHECK,
+        ROOM_FOR_WORDS,
+    )
+
+    assert DEC25_ROOM_FOR_WORDS == (
+        "The words are drawn over the finished footage and cannot move the product, so a shot "
+        "framed with the product in the middle leaves them no clear place. When you draw each of "
+        "these shots, place the product so an empty area is left for its line, and say where in "
+        "the picture request. Keep that area out of the strips the apps cover: the top 15%, the "
+        "bottom 20% and the right 10% of the frame."
+    )
+    assert DEC25_ROOM_CHECK == (
+        'This scene carries the planned words "{line}". Check that the picture leaves an empty '
+        "area for them, clear of the product and faces: a picture is cheaper to change now than "
+        "after the clip is filmed. "
+    )
+    assert ROOM_FOR_WORDS == (
+        "The words are drawn over the finished footage and cannot move the product, so a shot "
+        "framed with the product in the middle leaves them no clear place. The words are shown "
+        "large, up to two lines, so when you draw each of these shots, place the product and any "
+        "face so a clear band about 15% of the frame's height and 80% of its width, centred "
+        "across, is left for its line, and say where in the picture request. A plain part of the "
+        "place fills it, such as wall, sky or floor. Keep the band out of the strips the apps "
+        "cover: the top 15%, the bottom 20% and the right 10% of the frame."
+    )
+    assert ROOM_CHECK == (
+        'This scene carries the planned words "{line}", shown large. Check that the picture '
+        "leaves a clear band about 15% of the frame's height and 80% of its width, centred "
+        "across, for them, clear of the product and faces and out of the strips the apps cover: "
+        "a picture is cheaper to change now than after the clip is filmed. "
+    )
+
+
+def test_the_plan_box_says_the_line_is_large_and_how_much_room_it_needs() -> None:
+    from agents.plan_tools import OneAgentReplannedScene
+
+    box = OneAgentReplannedScene.model_fields["words_on_screen"].description
+    assert box == (
+        'The words shown on screen during this scene, or "none". The words page shows them over '
+        "this scene, large, so write about 6 words, two lines at most; the owner's own words and "
+        "a quoted review stay word for word. Decide each scene's line by the on-screen words "
+        "advice in this tool's description. Blank on a kept scene keeps what it said. "
+        "The words are drawn over the finished footage and cannot move the product, so a shot "
+        "that carries words needs an empty area for them in its picture. That area is a clear "
+        "band about 15% of the frame's height, off the product and faces, so plan the shot "
+        "with it."
+    )
+
+
+def test_the_word_sizes_and_the_order_for_no_room_match_the_agreed_words() -> None:
+    from agents.plan_words import WORD_SIZES
+
+    assert WORD_SIZES == (
+        "Size the words to be read on a phone, as CSS font-size on the 1080 by 1920 frame: the "
+        "opening line about 96 px, every other full line about 80 px, a small label (a time, a "
+        "place) about 64 px, and nothing under 60 px. A centred line holds about 17 letters at "
+        "96 px, 20 at 80 px and 25 at 64 px. When a line has no room at its size, try these in "
+        "order: break it onto two lines; move it to another clear spot or another moment of the "
+        "same shot; say it in fewer words; put it on the next shot, though it was planned for this "
+        "one; and only last make it smaller, never under 60 px. The owner's own lines and a quoted "
+        "review keep every word, so they wrap, move or go smaller instead. A line never covers a "
+        "face or the product to make room. "
+    )
