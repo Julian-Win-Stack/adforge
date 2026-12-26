@@ -91,7 +91,8 @@ def now_line(session: Session, texts: Iterable[str]) -> str:
     texts in order, told a count before. Then told when staff changed the account's free ads
     since the count was last told, up or down, 0 included; or when it rose above the last count
     told, as when a month of the founding offer began: that month is told once, with no number
-    (OPEN), whatever count was told before. Ads the owner started themselves get no note: the tools that start them tell it."""
+    (OPEN), whatever count was told before. Ads the owner started themselves get no note: the
+    tools that start them tell it."""
     last: float | None = None
     stopped_there = False
     for text in texts:
@@ -123,7 +124,8 @@ def now_line(session: Session, texts: Iterable[str]) -> str:
 # with no number, and a tool's answer that started nothing because no ad was left, or because
 # the owner chose more ideas (`which`: which_to_make).
 _TOLD = re.compile(
-    r"(?P<which>ideas, and )?This account can (?:now )?start (?P<number>no|\d+) more ads? in this chat"
+    r"(?P<which>ideas, and )?This account can (?:now )?start (?P<number>no|\d+) more ads?"
+    r" in this chat"
     rf"|(?P<none>{re.escape(NONE_LEFT)})|(?P<open>{re.escape(OPEN)})",
     re.IGNORECASE,
 )
