@@ -2580,13 +2580,15 @@ def _written(box: Any) -> str:
 def _story_scenes(idea: dict[str, Any]) -> str:
     """What the person misses and the scene that shows why to buy, or nothing for a product-shot
     idea, whose boxes say 'product shots, no story'."""
+    if idea.get("story_shape") == "product shots":
+        return ""
     said = ""
     for box, label in (
         ("why_it_matters", "What this person misses without the product, which the ad starts on"),
         ("proof", "The scene that shows why to buy it at this price"),
     ):
         words = _written(idea.get(box))
-        if words and not words.casefold().startswith("product shots, no story"):
+        if words and not words.lstrip("'\"“‘").casefold().startswith("product shots, no story"):
             said += f" {label}: {words}."
     return said
 
@@ -2604,10 +2606,12 @@ def _older_story_scenes(idea: dict[str, Any]) -> str:
 def _in_the_older_form(idea: dict[str, Any]) -> bool:
     """Whether the idea was saved before spec #2125, which took these boxes off the form. Its
     hand-over keeps the words it was sent (ADR 0026)."""
+    shots = idea.get("shots") or []
+    # A chat that wrote the older form before may fill a retired box in the new one too.
+    if any(_written(shot.get("does_for_story")) for shot in shots):
+        return False
     return bool(_written(idea.get("swap"))) or any(
-        _written(shot.get(box))
-        for shot in idea.get("shots") or []
-        for box in ("part", "different_at_end")
+        _written(shot.get(box)) for shot in shots for box in ("part", "different_at_end")
     )
 
 
@@ -2617,10 +2621,11 @@ def _shot_story_lines(shot: dict[str, Any]) -> str:
     said = ""
     if purpose := _written(shot.get("does_for_story")):
         said += f" (what it does for the story: {purpose})"
-    if part := _written(shot.get("part")):
-        said += f" (part: {part})"
-    if different := _written(shot.get("different_at_end")):
-        said += f" (different when it ends: {different})"
+    else:
+        if part := _written(shot.get("part")):
+            said += f" (part: {part})"
+        if different := _written(shot.get("different_at_end")):
+            said += f" (different when it ends: {different})"
     if done := _written(shot.get("done_because")):
         said += f" (done because of the change: {done})"
     if line := _written(shot.get("line_on_screen")):
