@@ -14,6 +14,10 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 
 Julian, Dec 5 2026: no absolute rule and no refusal in code unless it is necessary. 
 
+## The offer is unlimited
+
+Julian, Dec 25 2026: shops are offered **unlimited** video ads, before launch and after, so write "unlimited" in anything a shop reads. The 30 ads a month in the code (`ads_a_month`) is an internal safety stop, not the offer: keep it, and he raises it by hand for a shop that reaches it. The two are meant to differ.
+
 ## Coding standards
 
 - Keep the text, thinking and pictures already sent to the Producer in place until Claude summarizes them. Put new facts at the end. See [ADR 0026](docs/adr/0026-keep-the-producer-conversation-append-only.md) and `backend/tests/test_producer_append_only_chat.py`. Two exceptions ([ADR 0039](docs/adr/0039-old-pictures-leave-the-producers-chat-on-bedrock.md)): on Bedrock, old pictures leave in rare big steps to fit its request size; and a picture whose file was deleted (old clip snapshots, nightly) leaves the same way.
