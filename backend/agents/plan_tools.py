@@ -781,6 +781,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 
 PER_SHOT_PLACE = "per shot:"
+# What the place is called in the look: the ad's one place, or what every shot keeps.
+ONE_PLACE_LABEL = "Place"
+EVERY_SHOT_LABEL = "Every shot keeps"
 _PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot", "clip_look")
 _CONTAINER_BOX = "product_container"
 OWNER_SIZE_BOX = (
@@ -1139,11 +1142,11 @@ def _first_plan(job: Job) -> bool:
 
 def _look_with_place(look: str, place: str) -> str:
     place = place.strip().rstrip(".").rstrip()
-    label = "Place"
+    label = ONE_PLACE_LABEL
     for own in (PER_SHOT_PLACE, LIGHT_PER_SHOT):
         if place.casefold().startswith(own):
             place = place[len(own) :].strip()
-            label = "Every shot keeps"
+            label = EVERY_SHOT_LABEL
             break
     if not place or place.casefold() in look.casefold():
         return look

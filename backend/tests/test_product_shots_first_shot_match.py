@@ -9,11 +9,14 @@ import pytest
 from rest_framework.test import APIClient
 
 from agents import product_shots
+from agents.models import PLAN_DETAIL
 from agents.scene_agent import page_views
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs.models import SceneStep
+from jobs.models import Job, Scene, SceneStep
+from jobs.plan_form import LIGHT_PER_SHOT
+from jobs.scene_look import OWN_LIGHT_SETTING_LINE
 
 from .conftest import HeldSteps, handoffs, recorded, results_of
 from .test_draw_product_shots import (
@@ -54,12 +57,14 @@ def final_of(scene: int, purpose: str) -> str:
     return str(call.output["file"])
 
 
-def matched(request: dict[str, Any], picture: str) -> bool:
+def matched(
+    request: dict[str, Any], picture: str, line: str = product_shots.ONE_PHOTO_MATCH
+) -> bool:
     """Whether a first call sends `picture` last, with the match line naming its number."""
     number = len(request["pictures"])
     return (
         request["pictures"][-1] == picture
-        and product_shots.ONE_PHOTO_MATCH.format(number=number) in request["prompt"].splitlines()
+        and line.format(number=number) in request["prompt"].splitlines()
     )
 
 
@@ -94,9 +99,11 @@ def test_the_match_is_never_a_saved_reference(
 
 
 @pytest.mark.usefixtures("six_scenes", "sleeps")
-def test_six_shots_all_match_the_first(
+def test_six_shots_all_match_the_first_and_keep_their_own_light(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
+    Job.objects.update(chosen_plan={PLAN_DETAIL: {"place": f"{LIGHT_PER_SHOT} an oak table"}})
+    Scene.objects.update(product_setting="The table in the dark.")
     drawn(fake_model, say, steps, shots(1, 2, 3, 4, 5, 6))
 
     calls = first_calls()
@@ -104,7 +111,11 @@ def test_six_shots_all_match_the_first(
     first = final_of(1, product_shots.SHOT_PURPOSE)
     assert no_match_line(calls[1])
     for scene in range(2, 7):
-        assert matched(calls[scene], first)
+        assert matched(calls[scene], first, product_shots.ONE_PHOTO_MATCH_OWN_LIGHT)
+    for request in calls.values():
+        lines = request["prompt"].splitlines()
+        assert OWN_LIGHT_SETTING_LINE.format(setting="The table in the dark.") in lines
+        assert product_shots.ONE_PHOTO_SCENE_OWN_LIGHT in lines
 
 
 @pytest.mark.usefixtures("six_scenes")
