@@ -3,13 +3,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SharedDownload } from "./api";
 import { App } from "./App";
 import { forgetForTests } from "./pageSeen";
+import { WatchPage } from "./WatchPage";
 
 // Spec #1330: a shared video's link opens a page anyone can use, with no account and no
 // sign-in: the video at its full quality, and nothing else of the app. Since spec #2083 it is
 // watch only, but for an ad staff sent to one shop.
 
 let asked: string[] = [];
-/** The kinds of the rows the page reported. */
+/** The rows the page reported: their kind, or for a step in a box its name. */
 let seen: string[] = [];
 /** What the card page's opening answers. */
 let cardPage: (init?: RequestInit) => Response;
@@ -54,8 +55,10 @@ function open(
 ) {
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.endsWith("/seen/")) {
-      const said = JSON.parse(String(init?.body)) as { rows: { kind: string }[] };
-      seen.push(...said.rows.map((row) => row.kind));
+      const said = JSON.parse(String(init?.body)) as {
+        rows: { kind: string; step?: string }[];
+      };
+      seen.push(...said.rows.map((row) => row.step ?? row.kind));
       return new Response(null, { status: 204 });
     }
     if (url === "/api/touch/") return new Response(null, { status: 204 });
@@ -157,6 +160,50 @@ test("on an ad sent to a shop with no card, Download asks for the card or leads 
   expect(rightClickOpens()).toBe(false);
   vi.advanceTimersByTime(6000); // When the page sends what it recorded.
   await waitFor(() => expect(seen).toEqual(["download_locked"]));
+});
+
+test("the box says what the press needs, and closing it puts Download back", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  open("code-1", 200, ASK);
+  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+
+  const title = { name: "Add your card to download this ad" };
+  expect(screen.getByRole("heading", title)).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("group", title));
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("group", title)).toBeNull();
+  const download = screen.getByRole("button", { name: "Download" });
+  expect(document.activeElement).toBe(download);
+
+  fireEvent.click(download);
+  expect(screen.getByRole("group", title)).toBeTruthy();
+  vi.advanceTimersByTime(6000);
+  await waitFor(() => expect(seen).toEqual(["download_locked", "card_closed", "download_locked"]));
+});
+
+test("a shop's own link leads its owner to the app, and any other watch-only link doesn't", async () => {
+  open("code-1", 200, { state: "none", app_link: "https://app.test/" });
+  const link = await screen.findByRole("link", { name: "Open AdForge to download it" });
+  expect(link.getAttribute("href")).toBe("https://app.test/");
+  expect(link.parentElement?.textContent).toBe("Is this your ad? Open AdForge to download it");
+  expect(screen.queryByText("Download")).toBeNull();
+  cleanup();
+
+  open("code-2", 200, { state: "none" });
+  await screen.findByLabelText("Shared video");
+  expect(screen.queryByText(/Is this your ad/)).toBeNull();
+});
+
+test("only at a chat's address does the page say so to the server", async () => {
+  open("code-1", 200, { state: "none" });
+  await screen.findByLabelText("Shared video");
+  cleanup();
+  render(<WatchPage code="code-1" chatAddress />);
+  await screen.findByLabelText("Shared video");
+
+  const at = asked.map((url) => new URL(url, "http://x").searchParams.get("at"));
+  expect(at).toEqual([null, "chat"]);
 });
 
 test("with no link of the shop's own to give, only the card is offered", async () => {

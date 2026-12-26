@@ -177,3 +177,25 @@ test("Escape, the close button and a click outside close the window", async () =
 
   expect(onClose).toHaveBeenCalledTimes(3);
 });
+
+test.each([
+  ["card", "Add your card to download this ad"],
+  ["pay", "Pay to download this ad"],
+  ["retry", "Fix your payment to download this ad"],
+] as const)(
+  "opened by a locked Download, the window of a %s box is titled for the download, with no count",
+  (kind, title) => {
+    render(
+      <PricingWindow
+        seenAs="download"
+        limit={limit({ left: 0, free_left: 0, offer: offer(kind) })}
+        onPress={async () => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const pricing = screen.getByRole("dialog", { name: title });
+    expect(screen.getByRole("heading", { name: title })).toBeTruthy();
+    expect(pricing.textContent).not.toContain("free ad");
+  },
+);

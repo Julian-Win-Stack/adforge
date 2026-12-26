@@ -7171,6 +7171,32 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   outline: none;
 }
 
+/* What the press asks for, and Close, over the offer's own words. */
+.watch-offer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.watch-offer-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-20);
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.watch-offer-head .icon-button {
+  flex-shrink: 0;
+  margin: -4px -8px 0 0;
+}
+
 .watch-offer-other {
   display: flex;
   flex-direction: column;
@@ -7446,6 +7472,14 @@ button.watch-question-choice:hover:not(:disabled) {
   .watch-question-place:not([hidden]) {
     animation: none;
   }
+}
+
+/* The way to the app for a shop on its own link (ticket #2115). */
+.watch-own {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  text-align: center;
 }
 
 .watch-said {
@@ -7864,7 +7898,14 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 .pricing-window .invite-dialog-head {
+  gap: 12px;
   margin-bottom: 0;
+}
+
+/* A download's title takes two lines on a phone. */
+.pricing-window .invite-dialog-head h2 {
+  line-height: 1.25;
+  text-wrap: balance;
 }
 
 /* On an Ideas card that came back after a change: the answers given before, in one line. */

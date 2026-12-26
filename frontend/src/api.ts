@@ -1137,7 +1137,9 @@ export type SharedQuestion = {
  * the shop's own link when this viewer may have it. Back from the card page, `card` says how it
  * ended ("unknown": Stripe couldn't be asked) and `line` that the card is saved. */
 export type SharedDownload = (
-  { state: "none" } | { state: "open" } | { state: "ask"; box: ShopOffer; shop_link: string | null }
+  | { state: "none"; app_link?: string }
+  | { state: "open" }
+  | { state: "ask"; box: ShopOffer; shop_link: string | null }
 ) & { card?: "saved" | "not_finished" | "unknown"; line?: string };
 
 /** `question` is there only when the page asks: a link from a staff account's session. Staff
@@ -1146,13 +1148,19 @@ export type OpenedLink = { video: string; download: SharedDownload; question?: S
 
 /** A shared link's video, Download and question, or null when the link was stopped or never was.
  * Asked with no sign-in: the watch page is for anyone holding the link. `card` is the card page
- * the viewer comes back from, whose card the server then keeps. */
+ * the viewer comes back from, whose card the server then keeps. `chatAddress` says the page was
+ * opened at a chat's address (`emailedVideo`), not at the link's own. */
 export async function openSharedLink(
   code: string,
   viewer: string,
   card: string | null = null,
+  chatAddress = false,
 ): Promise<OpenedLink | null> {
-  const asked = new URLSearchParams({ viewer, ...(card && { card }) });
+  const asked = new URLSearchParams({
+    viewer,
+    ...(card && { card }),
+    ...(chatAddress && { at: "chat" }),
+  });
   const response = await fetch(`/api/shared/${encodeURIComponent(code)}/?${asked}`);
   if (response.status === 404) return null;
   return readJson<OpenedLink>(response);

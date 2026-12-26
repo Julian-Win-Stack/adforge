@@ -93,7 +93,8 @@ def shared(request: Request, token: str) -> Response:
     page offers it (activity/shared_download.py), and, on a link from a
     staff account's session, `question`: what this viewer answered under it so far, if
     anything (activity/shared_question.py). Staff are asked too, afresh each time.
-    Back from the card page (`?card=<its token>`), what it saved is kept first.
+    Back from the card page (`?card=<its token>`), what it saved is kept first. `?at=chat` says
+    the page is at a chat's address (activity/ready_mail.py:emailed_video).
     It is the page's one call, so it is also where an open of the link is recorded, with
     the viewer id the page sends as `?viewer=` (spec #1971). Staff's own looks are not
     recorded (activity/staff_looks.py)."""
@@ -102,7 +103,10 @@ def shared(request: Request, token: str) -> Response:
     account = get_user(request._request)
     card_page = request.query_params.get("card")
     back = shared_download.back_from_card_page(card_page) if card_page else {}
-    download = shared_download.state(link, account) | back
+    download = (
+        shared_download.state(link, account, chat_address=request.query_params.get("at") == "chat")
+        | back
+    )
     preview = shared_download.plays_preview(link, account)
     page: dict[str, object] = {
         "video": video_address(token, preview=preview),
