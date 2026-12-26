@@ -441,7 +441,7 @@ def test_a_card_shows_product_shot_ideas_and_keeps_the_new_boxes_from_the_owner(
             del shot["starts_from_photo"]
             del shot["no_photo_because"]
             shot.update(line_on_screen="PRIVATE line", must_be_seen="PRIVATE list")
-            shot.update(different_at_end="PRIVATE change", done_because="PRIVATE action")
+            shot.update(does_for_story="PRIVATE purpose", done_because="PRIVATE action")
 
     assert "The Ideas card is shown." in _shown(ad, card)
 
@@ -458,6 +458,7 @@ def test_a_card_shows_product_shot_ideas_and_keeps_the_new_boxes_from_the_owner(
     assert first["story_shape"] == "built"
     assert first["proof"] == "PRIVATE proof"
     assert first["shots"][0]["must_be_seen"] == "PRIVATE list"
+    assert first["shots"][0]["does_for_story"] == "PRIVATE purpose"
     assert first["shots"][0]["done_because"] == "PRIVATE action"
     assert "starts_from_photo" not in first["shots"][0]
 
@@ -767,33 +768,104 @@ def _saved_idea(ad: Job, idea_boxes: dict[str, Any], shot_boxes: dict[str, Any])
     return idea
 
 
-def test_a_picked_idea_hands_over_its_shape_its_extra_shots_and_each_shots_part(ad: Job) -> None:
-    told = _handed_over(
-        _saved_idea(
-            ad,
-            {
-                "story_shape": "built",
-                "why_it_matters": "Her coffee is cold again.",
-                "proof": "Steam still rises at noon.",
-            },
-            {
-                "part": "the change",
-                "different_at_end": "The coffee is hot.",
-                "done_because": "She drinks it and types on.",
-            },
-        )
-    )
+def test_a_picked_idea_hands_over_what_is_missed_why_to_buy_and_what_each_shot_does(
+    ad: Job,
+) -> None:
+    boxes = {
+        "why_it_matters": "Her coffee is cold again.",
+        "proof": "Steam still rises at noon, as in picture 7. $30.",
+        "change": "The grey desk at dawn, then a warm lamp on the late shift.",
+        "story_shape": "built",
+    }
+    shot = {
+        "does_for_story": "Shows her giving up on the cup.",
+        "done_because": "She drinks it and types on.",
+    }
 
-    for written in (
-        "built",
-        "Her coffee is cold again",
-        "Steam still rises at noon",
-        "the change",
-        "The coffee is hot",
-        "She drinks it and types on",
-    ):
-        assert written in told
+    idea = _saved_idea(ad, boxes, shot)
+    told = _handed_over(idea)
+
+    for written in (*boxes.values(), *shot.values()):
+        assert written.rstrip(".") in told
+    assert "(part:" not in told
+    assert told.count(plan_card.STORY_SCENES_NOTE) == 1
     assert told.count(plan_card.STORY_SHOTS_NOTE) == 1
+    [plan] = [q for q in _owner_view(ad)["questions"] if q["key"] == "plan"]
+    shown = str(plan["choices"][0])
+    boxes.pop("story_shape")  # Its word is also in the owner's built_on key.
+    assert not [box for box in (*boxes.values(), *shot.values()) if box in shown]
+
+
+def test_a_card_saved_with_the_older_boxes_loads_with_them() -> None:
+    idea = {**CARD["ideas"][0], "swap": "A plain cup would let it go cold."}
+    boxes = {"part": "the change", "different_at_end": "The coffee is hot."}
+    idea["shots"] = [{**shot, **boxes} for shot in idea["shots"]]
+
+    loaded = plan_card.OneAgentIdea.model_validate(idea)
+
+    assert loaded.swap == idea["swap"]
+    assert [shot.part for shot in loaded.shots] == ["the change"] * len(loaded.shots)
+    assert loaded.shots[0].different_at_end == "The coffee is hot."
+
+
+def _bare_idea(idea_boxes: dict[str, Any], shot_boxes: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "title": "Still hot",
+        "kind": "Original",
+        "seconds": 20,
+        "built_on": "Hot coffee.",
+        "opens": "She reaches for her cup.",
+        "why_it_matters": "Her coffee is cold again.",
+        **idea_boxes,
+        "shots": [{"shows": "She drinks.", "done_because": "She types on.", **shot_boxes}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("idea_boxes", "shot_boxes", "older"),
+    [
+        ({"swap": "A plain cup would let it go cold."}, {}, True),
+        ({}, {"part": "the change"}, True),
+        ({}, {"different_at_end": "The coffee is hot."}, True),
+        ({}, {}, False),
+        (
+            {"swap": "A plain cup would let it go cold."},
+            {"part": "the change", "does_for_story": "Shows her giving up on the cup."},
+            False,
+        ),
+    ],
+    ids=["swap", "part", "different-at-end", "none-of-them", "with-the-new-box-too"],
+)
+def test_a_box_that_left_the_form_marks_an_older_idea_unless_the_new_box_is_written(
+    idea_boxes: dict[str, str], shot_boxes: dict[str, str], older: bool
+) -> None:
+    told = _handed_over(_bare_idea(idea_boxes, shot_boxes))
+
+    assert (plan_card.OLD_STORY_SHOTS_NOTE in told) is older
+    assert (plan_card.STORY_SHOTS_NOTE in told) is not older
+    assert (plan_card.STORY_SCENES_NOTE in told) is not older
+    if not older:
+        assert "(part:" not in told
+
+
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        dict.fromkeys(("why_it_matters", "proof"), "product shots, no story"),
+        dict.fromkeys(("why_it_matters", "proof"), "'Product shots, no story.'"),
+        {
+            "story_shape": "product shots",
+            "why_it_matters": "No story: product shots.",
+            "proof": "No story: product shots.",
+        },
+    ],
+    ids=["as-asked", "in-quotes", "by-its-shape"],
+)
+def test_a_product_shot_idea_hands_over_no_story(boxes: dict[str, str]) -> None:
+    told = _handed_over(_bare_idea(boxes, {}))
+
+    assert "no story" not in told.casefold()
+    assert plan_card.STORY_SCENES_NOTE not in told
 
 
 @pytest.mark.parametrize(
