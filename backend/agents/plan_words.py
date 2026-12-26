@@ -86,16 +86,35 @@ def planned_words(job: Job) -> list[str]:
     return [_line(scene.get("words_on_screen")) for scene in detail.get("scenes") or []]
 
 
-ROOM_FOR_WORDS = (
+# The clear band a picture leaves for its line: the 96 px opening line on two lines, in its box,
+# was measured at 290 px tall, and a centred line stays clear of the right strip on both sides.
+BAND_HEIGHT = f"about {_percent(290, assembly.FRAME_HEIGHT)} of the frame's height"
+_BAND_WIDTH = _percent(assembly.FRAME_WIDTH - 2 * assembly.SAFE_RIGHT, assembly.FRAME_WIDTH)
+_WORDS_BAND = f"a clear band {BAND_HEIGHT} and {_BAND_WIDTH} of its width, centred across"
+# Sent until spec #2125. Kept for saved chats, which keep the words they were sent (ADR 0026).
+DEC25_ROOM_FOR_WORDS = (
     f"{_OVER_FOOTAGE}, so a shot framed with the product in the middle leaves them no clear "
     "place. When you draw each of these shots, place the product so an empty area is left "
     "for its line, and say where in the picture request. Keep that area out of the strips the "
     f"apps cover: {_APP_STRIPS}."
 )
-ROOM_CHECK = (
+ROOM_FOR_WORDS = (
+    f"{_OVER_FOOTAGE}, so a shot framed with the product in the middle leaves them no clear "
+    "place. The words are shown large, up to two lines, so when you draw each of these shots, "
+    f"place the product and any face so {_WORDS_BAND}, is left for its line, and say where in the "
+    "picture request. A plain part of the place fills it, such as wall, sky or floor. Keep the "
+    f"band out of the strips the apps cover: {_APP_STRIPS}."
+)
+# Sent until spec #2125. Kept for saved chats, which keep the words they were sent (ADR 0026).
+DEC25_ROOM_CHECK = (
     'This scene carries the planned words "{line}". Check that the picture leaves an empty '
     "area for them, clear of the product and faces: a picture is cheaper to change now than "
     "after the clip is filmed. "
+)
+ROOM_CHECK = (
+    'This scene carries the planned words "{line}", shown large. Check that the picture leaves '
+    f"{_WORDS_BAND}, for them, clear of the product and faces and out of the strips the apps "
+    "cover: a picture is cheaper to change now than after the clip is filmed. "
 )
 ADDED_LINES = (
     "In your reply about this plan, name each of these lines that is not in the owner's own "
@@ -109,6 +128,17 @@ WHERE_WORDS_SIT = (
     "place and a smaller product would be hidden. When the product or camera moves, use a "
     "place the product never reaches while the line is on, or show the line when that place "
     "is clear. "
+)
+WORD_SIZES = (
+    "Size the words to be read on a phone, as CSS font-size on the 1080 by 1920 frame: the "
+    "opening line about 96 px, every other full line about 80 px, a small label (a time, a "
+    "place) about 64 px, and nothing under 60 px. A centred line holds about 17 letters at "
+    "96 px, 20 at 80 px and 25 at 64 px. When a line has no room at its size, try these in "
+    "order: break it onto two lines; move it to another clear spot or another moment of the "
+    "same shot; say it in fewer words; put it on the next shot, though it was planned for this "
+    "one; and only last make it smaller, never under 60 px. The owner's own lines and a quoted "
+    "review keep every word, so they wrap, move or go smaller instead. A line never covers a "
+    "face or the product to make room. "
 )
 
 

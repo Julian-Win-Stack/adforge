@@ -103,9 +103,11 @@ class OneAgentReplannedScene(FreeScenePlan):
     words_on_screen: str = Field(
         default="",
         description='The words shown on screen during this scene, or "none". The words page '
-        "shows them over this scene. Decide each scene's line by the on-screen words advice "
-        "in this tool's description. Blank on a "
-        f"kept scene keeps what it said. {plan_words.WORDS_NEED_ROOM}",
+        "shows them over this scene, large, so write about 6 words, two lines at most; the "
+        "owner's own words and a quoted review stay word for word. Decide each scene's line by "
+        "the on-screen words advice in this tool's description. Blank on a "
+        f"kept scene keeps what it said. {plan_words.WORDS_NEED_ROOM} That area is a clear band "
+        f"{plan_words.BAND_HEIGHT}, off the product and faces, so plan the shot with it.",
     )
     carries: str = Field(
         default="",
