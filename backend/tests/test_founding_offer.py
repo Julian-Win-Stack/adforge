@@ -1,17 +1,20 @@
 """The founding offer's settings, edited by staff on the Offer page, and the public Terms
 page (spec #1544, ticket #1545). Nothing is offered to shops yet."""
 
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.utils import timezone
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import founding_offer
-from accounts.models import OfferSettings, TermsVersion
+from accounts.models import Card, OfferSettings, TermsVersion
 
-from .conftest import signed_in_client
+from .conftest import shop_owner, signed_in_client
 
 pytestmark = pytest.mark.django_db
 
@@ -175,6 +178,71 @@ def test_the_quiet_note_and_the_words_beside_the_button_may_be_left_empty() -> N
     assert refused.status_code == 400
     assert refused.json()["field"] == "after_note"
     assert "Quiet line after launch" in refused.json()["detail"]
+
+
+FOUNDER_LINE = "Hi, I'm Julian. I build AdForge by myself."
+
+
+@pytest.fixture
+def offer_on(settings: Settings) -> None:
+    settings.AD_LIMIT_FROM = (timezone.now() - timedelta(days=90)).isoformat()
+    settings.STRIPE_SECRET_KEY = "sk_test_fake"
+
+
+def box() -> dict[str, Any]:
+    found = founding_offer.offer_for(shop_owner())
+    assert found is not None
+    return found
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_the_box_opens_with_julians_note_before_and_after_launch() -> None:
+    founding_offer.save({"price": 25}, None)
+
+    before = box()
+
+    assert before["kind"] == "card"
+    assert before["founder_note"].split("\n") == [
+        FOUNDER_LINE,
+        "I need 10 paying shops to get into a startup program. Will you be one? Add your card"
+        " and I work for you: I fix what is wrong in your ads, and I build what your shop asks"
+        " for. If $25 is a problem for you, email me at hello@adforge.media and I will give you"
+        " a discount.",
+    ]
+    OfferSettings.objects.update(launched_at=timezone.now())
+
+    after = box()
+
+    assert after["kind"] == "pay"
+    assert after["founder_note"] == before["founder_note"].replace("Add your card", "Pay $25")
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_failed_charge_has_no_founder_note() -> None:
+    Card.objects.create(
+        user=shop_owner(),
+        stripe_customer_id="cus_1",
+        payment_method_id="pm_1",
+        terms_version=founding_offer.current_terms(),
+        price=20,
+        ads_a_month=30,
+        failed_at=timezone.now(),
+    )
+
+    assert (box()["kind"], box()["founder_note"]) == ("retry", "")
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_the_founder_note_may_be_left_empty_and_its_placeholders_are_checked() -> None:
+    founding_offer.save({"before_founder_note": " \n ", "after_founder_note": ""}, None)
+
+    assert box()["founder_note"] == ""
+    founding_offer.save({"before_founder_note": "Only {spots} shops."}, None)
+    assert box()["founder_note"] == "Only 20 shops."
+    with pytest.raises(founding_offer.Refused) as refused:
+        founding_offer.save({"before_founder_note": "Only {spotz} shops."}, None)
+    assert refused.value.field == "before_founder_note"
+    assert "Your note before launch" in refused.value.sentence
 
 
 def test_a_changed_terms_text_makes_a_new_version_and_keeps_the_old_one() -> None:

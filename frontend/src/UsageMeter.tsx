@@ -157,6 +157,7 @@ export function PricingWindow({
         )}
         {offer && (
           <OfferBox
+            founderNote={offer.founder_note}
             lines={offer.lines}
             button={offer.button}
             note={offer.note}

@@ -62,6 +62,7 @@ so you can follow how the design changed.
 | [0060](0060-julian-steers-a-draft-with-a-note-per-shop.md) | Dec 23 | Julian tells AdForge what to change in one shop's email; notes beat rules, rules beat his sent emails, and a saved rule reaches the waiting drafts | |
 | [0061](0061-the-file-goes-only-to-shops-with-a-card.md) | Dec 24 | Only a shop with a card downloads its ads; everyone else watches, with a preview mark Julian can turn on | |
 | [0062](0062-build-every-story-on-the-buyers-want.md) | Dec 25 | Every story is built on the buyer's want, what is special is the proof inside it, and every story shot has the product in use | Amends 0053 |
+| [0063](0063-a-person-asks-for-the-card.md) | Dec 25 | Every offer box opens with a note from Julian asking for the card himself, because the problem is trust, not price | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

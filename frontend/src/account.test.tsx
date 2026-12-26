@@ -344,6 +344,7 @@ const STARTING_OFFER: OfferSettings = {
   ads_a_month: 30,
   price: 20,
   spots: 20,
+  before_founder_note: "Hi, I'm Julian.\nIf {price} is a problem, email me.",
   before_lines: [
     "First {spots} shops:",
     "{ads} free video ads now | Free until the day we launch, in a few weeks.",
@@ -353,6 +354,7 @@ const STARTING_OFFER: OfferSettings = {
   before_button: "Add your card",
   before_button_note: "You are not charged today.",
   before_small_print: "By adding your card you agree to the {terms}.",
+  after_founder_note: "Pay {price} and I work for you.",
   after_lines: "First {spots} shops:\n{price}, one time | You pay {price} once today.",
   after_note: "Why so cheap? That is why only {spots} shops get this.",
   after_button: "Pay {price}",
@@ -1176,6 +1178,7 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
 
   const before = within(await page.findByRole("region", { name: "Before launch preview" }));
   expect(before.getByRole("heading", { name: "First 20 shops:" }));
+  expect(before.getByText("If $20 is a problem, email me.")).toBeTruthy();
   expect(before.getByText("30 free video ads now")).toBeTruthy();
   expect(before.getByText("Free until the day we launch, in a few weeks.")).toBeTruthy();
   expect(before.getByText("Why so cheap? That is why only 20 shops get this.")).toBeTruthy();
@@ -1184,6 +1187,7 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
   expect(before.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
   const after = within(page.getByRole("region", { name: "After launch preview" }));
   expect(after.getByRole("button", { name: "Pay $20" })).toBeTruthy();
+  expect(after.getByText("Pay $20 and I work for you.")).toBeTruthy();
   const failed = within(page.getByRole("region", { name: "Failed charge preview" }));
   expect(failed.getByText(/Pay \$20 to keep your 30 ads a month/)).toBeTruthy();
 

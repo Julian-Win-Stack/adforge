@@ -155,6 +155,7 @@ export function SharedDownload({
               </button>
             </div>
           }
+          founderNote={offer.founder_note}
           lines={offer.lines}
           note={offer.note}
           button={offer.button}

@@ -58,6 +58,7 @@ export function LimitStop({ limit, children }: { limit: FreeAdsLimit; children?:
     return (
       <div className="limit-stop limit-stop-offer">
         <OfferBox
+          founderNote={offer.founder_note}
           lines={offer.lines}
           button={offer.button}
           note={offer.note}

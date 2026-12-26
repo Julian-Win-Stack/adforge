@@ -40,11 +40,13 @@ NUMBERS = {"ads_a_month": "Ads a month", "price": "Price", "spots": "Spots"}
 # numbers every text may use.
 _EVERY_TEXT = {"ads", "price", "spots", "free_ads"}
 TEXTS: dict[str, tuple[str, set[str]]] = {
+    "before_founder_note": ("Your note before launch", set()),
     "before_lines": ("Lines before launch", set()),
     "before_note": ("Quiet line before launch", set()),
     "before_button": ("Button before launch", set()),
     "before_button_note": ("Words beside the button before launch", set()),
     "before_small_print": ("Small print before launch", {"terms"}),
+    "after_founder_note": ("Your note after launch", set()),
     "after_lines": ("Lines after launch", set()),
     "after_note": ("Quiet line after launch", set()),
     "after_button": ("Button after launch", set()),
@@ -61,7 +63,14 @@ TEXTS: dict[str, tuple[str, set[str]]] = {
 }
 
 # Texts a box may go without: it then draws nothing in their place.
-OPTIONAL = {"before_note", "before_button_note", "after_note", "after_button_note"}
+OPTIONAL = {
+    "before_founder_note",
+    "before_note",
+    "before_button_note",
+    "after_founder_note",
+    "after_note",
+    "after_button_note",
+}
 
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
@@ -303,16 +312,18 @@ def _box(
     button: str,
     small_print: str,
     *,
+    founder_note: str = "",
     note: str = "",
     button_note: str = "",
     **numbers: str,
 ) -> dict[str, Any]:
-    """A box as the shop sees it: the first line its headline and each other line a row,
-    "lead | detail", which the page splits; the quiet note under the rows, the button with
-    the words beside it, and the small print."""
+    """A box as the shop sees it: Julian's note at its top; the first line its headline and
+    each other line a row, "lead | detail", which the page splits; the quiet note under the
+    rows, the button with the words beside it, and the small print."""
     offer = current()
     return {
         "kind": kind,
+        "founder_note": fill(founder_note, offer, **numbers),
         "lines": [fill(line, offer, **numbers) for line in lines.splitlines() if line.strip()],
         "note": fill(note, offer, **numbers),
         "button": fill(button, offer, **numbers),
@@ -380,6 +391,7 @@ def _offer(cards: list[Card]) -> dict[str, Any] | None:
             offer.after_lines,
             offer.after_button,
             offer.after_small_print,
+            founder_note=offer.after_founder_note,
             note=offer.after_note,
             button_note=offer.after_button_note,
         )
@@ -388,6 +400,7 @@ def _offer(cards: list[Card]) -> dict[str, Any] | None:
         offer.before_lines,
         offer.before_button,
         offer.before_small_print,
+        founder_note=offer.before_founder_note,
         note=offer.before_note,
         button_note=offer.before_button_note,
     )

@@ -65,6 +65,7 @@ const IDEAS: PlanCard = {
 
 const OFFER: ShopOffer = {
   kind: "card",
+  founder_note: "Hi, I'm Julian.",
   lines: [
     "First 20 shops:",
     "30 free video ads now | Free until the day we launch, in a few weeks.",
@@ -173,6 +174,7 @@ test("at 0 left the offer shows in place of the sentence and the Ask button", as
   expect(within(rows[0]).getByText("30 free video ads now")).toBeTruthy();
   expect(within(rows[0]).getByText("Free until the day we launch, in a few weeks.")).toBeTruthy();
   expect(within(rows[1]).getByText("Then $20, one time")).toBeTruthy();
+  expect(screen.getByText("Hi, I'm Julian.")).toBeTruthy();
   expect(screen.getByText("Why so cheap? Each ad costs us $7 to $10 in AI to make.")).toBeTruthy();
   expect(screen.getByText("You are not charged today.")).toBeTruthy();
   expect(screen.queryByText("You've used your 3 free ads. Want to make more?")).toBeNull();
@@ -236,6 +238,7 @@ test("after launch and after a failed charge the box shows their words", async (
     offer: {
       ...OFFER,
       kind: "retry",
+      founder_note: "",
       lines: ["We couldn't charge your card. Pay $20 to keep your 30 ads a month."],
       note: "",
       button: "Pay $20",

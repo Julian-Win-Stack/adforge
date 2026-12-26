@@ -10085,6 +10085,38 @@ button.shop-words-chip {
   background: var(--box-ground);
 }
 
+/* Julian's note opens the box: a row, so his video can stand at the words' left. */
+.offer-box-founder {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.offer-box-founder-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.offer-box-founder-words p {
+  margin: 0;
+}
+
+.offer-box-founder-words a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .offer-box-headline {
   margin: 0;
   font-family: var(--font-display);
@@ -10551,6 +10583,44 @@ button.shop-words-chip {
   align-items: stretch;
   padding: 0;
   background: none;
+}
+
+/* Above the message box the offer shares the screen with it: its words scroll inside the box, and
+   the button stays at its bottom, under a fade that says there is more to read. */
+.paused-stop .offer-box {
+  --stop-ground: var(--surface); /* where --box-ground ends */
+  max-height: min(58dvh, 100dvh - 300px);
+  padding-bottom: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.paused-stop .offer-box > * {
+  flex-shrink: 0;
+}
+
+.paused-stop .offer-box-action {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  width: 100%;
+  margin-top: 14px;
+  padding-bottom: 16px;
+  background: var(--stop-ground);
+}
+
+.paused-stop .offer-box-action::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 28px;
+  background: linear-gradient(to top, var(--stop-ground), transparent);
+  pointer-events: none;
+}
+
+.paused-stop .offer-box-small-print {
+  margin: -14px 0 0;
+  padding-bottom: 18px;
 }
 
 /* Once a card is saved: one line, shown once, above the count line by the message box. */

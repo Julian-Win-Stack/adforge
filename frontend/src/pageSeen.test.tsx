@@ -405,6 +405,7 @@ function fakeScreen() {
 }
 
 const offer = {
+  founderNote: "",
   lines: ["Founding offer", "Ten ads|a month"],
   button: "Save my card",
   smallPrint: "",

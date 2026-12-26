@@ -7,6 +7,7 @@ import type { ShopOffer } from "./api";
 
 const BOX: ShopOffer = {
   kind: "card",
+  founder_note: "Hi, I'm Julian.",
   lines: ["First 20 shops:", "30 free video ads now | Free until the day we launch."],
   note: "",
   button: "Add your card",
@@ -62,6 +63,7 @@ test("signed out, the email box sits above the button and the button opens Strip
   const email = await screen.findByLabelText("Your email");
   expect((email as HTMLInputElement).value).toBe("shop@shop.test");
   const box = screen.getByText("First 20 shops:").closest(".offer-box") as HTMLElement;
+  expect(within(box).getByText("Hi, I'm Julian.")).toBeTruthy();
   expect(within(box).getByLabelText("Your email")).toBe(email);
   await userEvent.click(screen.getByRole("button", { name: "Add your card" }));
 

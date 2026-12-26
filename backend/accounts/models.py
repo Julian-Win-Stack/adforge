@@ -217,6 +217,15 @@ BEFORE_SMALL_PRINT = (
 AFTER_SMALL_PRINT = (
     "This is one payment of {price}. It does not renew. By paying you agree to the {terms}."
 )
+# Julian's own note at the top of the box (Dec 25 2026, ADR 0063): its first line is drawn bold.
+_FOUNDER_NOTE = (
+    "Hi, I'm Julian. I build AdForge by myself.\n"
+    "I need 10 paying shops to get into a startup program. Will you be one? {ask} and I work for"
+    " you: I fix what is wrong in your ads, and I build what your shop asks for. If {{price}} is a"
+    " problem for you, email me at hello@adforge.media and I will give you a discount."
+)
+BEFORE_FOUNDER_NOTE = _FOUNDER_NOTE.format(ask="Add your card")
+AFTER_FOUNDER_NOTE = _FOUNDER_NOTE.format(ask="Pay {price}")
 RECEIPT_BODY = (
     "We charged your card {price} today for one month of AdForge, until {month_end}. This is a"
     " one-time payment and does not renew. Questions? Email hello@adforge.media."
@@ -236,6 +245,12 @@ class OfferSettings(models.Model):
     ads_a_month = models.PositiveIntegerField(default=30)
     price = models.PositiveIntegerField(default=20, help_text="US dollars.")
     spots = models.PositiveIntegerField(default=20)
+    before_founder_note = models.TextField(
+        blank=True,
+        default=BEFORE_FOUNDER_NOTE,
+        db_default=BEFORE_FOUNDER_NOTE,
+        help_text="Julian's note above the headline; its first line is bold.",
+    )
     before_lines = models.TextField(
         default=BEFORE_LINES, help_text='The headline, then one row a line: "lead | detail".'
     )
@@ -249,6 +264,12 @@ class OfferSettings(models.Model):
         default="$0 today. {price} once on launch day. No renewal.",
     )
     before_small_print = models.CharField(max_length=500, default=BEFORE_SMALL_PRINT)
+    after_founder_note = models.TextField(
+        blank=True,
+        default=AFTER_FOUNDER_NOTE,
+        db_default=AFTER_FOUNDER_NOTE,
+        help_text="Julian's note above the headline; its first line is bold.",
+    )
     after_lines = models.TextField(
         default=AFTER_LINES, help_text='The headline, then one row a line: "lead | detail".'
     )
