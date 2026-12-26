@@ -27,8 +27,44 @@
           "title": "Sentence",
           "type": "string"
         },
+        "two_pictures_test": {
+          "default": "",
+          "description": "Put only the before and the after of the change box side by side, with no words and no explaining. Write what a stranger who sees just those two pictures would say. Do they want the product already? Or do they ask 'so what?' of the problem, or 'why this one, at this price?' of the product? A plain outfit, then the same outfit finished by the product, needs no explaining. A practical product, or a price that needs a reason, usually gets one of the two questions. The answer decides story_shape. 'product shots, no story' for a product-shot idea. The shop owner does not see this box.",
+          "title": "Two Pictures Test",
+          "type": "string"
+        },
+        "story_shape": {
+          "anyOf": [
+            {
+              "enum": [
+                "two pictures",
+                "built",
+                "product shots"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "From the test above. 'two pictures': the stranger wants it from the two pictures alone. Its parts are the before, the change, and the after held. 'built': the stranger would ask one of the two questions. Its parts are the setup, why it matters, the change, the proof, and the after held. 'product shots': an idea with no story. The shape decides which shots the idea has, and the shots decide its length. The shop owner does not see this box.",
+          "title": "Story Shape"
+        },
+        "why_it_matters": {
+          "default": "",
+          "description": "For a 'built' story: what the viewer sees, in a shot of its own, that makes the problem matter. Either it costs this person something they care about, or it keeps happening. It happens in the frame; it is not only said in a line on screen. Example for an invented scarf: 'The wind takes her loose scarf again, and this time it lands in the puddle at the bus stop.' 'none' for the other shapes. The shop owner does not see this box.",
+          "title": "Why It Matters",
+          "type": "string"
+        },
+        "proof": {
+          "default": "",
+          "description": "For a 'built' story: what the viewer sees, in a shot of its own and with no voice, that shows why this product is worth it. One of three: a demonstration of it working, a fact from the page shown on screen, or a close look at how it is made. The product is in use in that shot, and everything it says comes from the page. 'none' for the other shapes. The shop owner does not see this box.",
+          "title": "Proof",
+          "type": "string"
+        },
         "story": {
-          "description": "The whole ad in your own words, as long as it needs, written from the boxes above: the hook in the first second, the turn, and the payoff, where the product makes the ending happen. Describe who is in it, where it takes place, what happens moment by moment, what each person does, what the viewer understands and feels, and why the story could not end this way without this product. The boxes after this one sum up what you write here, and the plan starts from it. The shop owner does not see this box.",
+          "description": "The whole ad in your own words, as long as it needs, written from the boxes above: the hook in the first second, each part of its story_shape in order, and the payoff, where the product makes the ending happen. Describe who is in it, where it takes place, what happens moment by moment, what each person does, what the viewer understands and feels, and why the story could not end this way without this product. The boxes after this one sum up what you write here, and the plan starts from it. The shop owner does not see this box.",
           "title": "Story",
           "type": "string"
         },
@@ -92,7 +128,7 @@
           "type": "string"
         },
         "shots": {
-          "description": "List the beats from your story in the order they play: each beat is one shot, long enough for its action at real speed and for the viewer to take it in. Don't start from a length: the app adds the end card to the shots, and that total is the idea's length. The end card is not a shot. Usually two or more shots, each one moment. Every added shot leaves the others less time. A story's last shot is the payoff: what the opening promised, the buyer having what they wanted, with the product worn or working and visible as the cause. It runs about 3 to 4 seconds, the last half second settled. A 15-second story holds one person, one question and one change: a setup of about 3 seconds in one shot, the turn in about 4 over one or two shots, a payoff of about 3. When it feels crowded, cut a beat before adding seconds. About 20 seconds are for a story that needs a jump in time, the product being used as a step of its own before the payoff, a second person whose reaction is the payoff, or a turn that needs building up to. A product-shot idea sits near 15, and past 30 viewers leave. When the owner gave a length, make the shots and end card add up to within 3 seconds of it.",
+          "description": "List the beats from your story in the order they play: each beat is one shot, long enough for its action at real speed and for the viewer to take it in. Don't start from a length: the app adds the end card to the shots, and that total is the idea's length. The end card is not a shot. Usually two or more shots, each one moment. A story's last shot is the payoff: what the opening promised, the buyer having what they wanted, with the product worn or working and visible as the cause. It runs about 3 to 4 seconds, the last half second settled. A story has the parts of its story_shape, each in its own shot. 'two pictures': the before in about 3 to 4 seconds, the change in about 4 over one or two shots, the after held for about 4. That is about 11.5 seconds of shots, 15 with the end card. 'built': the setup in about 3, why it matters in about 3, the change in about 4 over one or two shots, the proof in about 3, the after held for about 4. That is about 17 seconds of shots, 20 with the end card, and 22 at most. A story holds one person, one question and one change in either shape. Every shot changes something: one whose different_at_end box has nothing to say is cut or joined to its neighbour, and its seconds go to the last shot. When the story moves to another place, the two places look clearly different, and each is shown from far enough back to see where we are. A product-shot idea sits near 15, and past 30 viewers leave. When the owner gave a length, make the shots and end card add up to within 3 seconds of it.",
           "items": {
             "$ref": "#/$defs/Shot"
           },
@@ -109,7 +145,7 @@
             }
           ],
           "default": null,
-          "description": "In one plain sentence for the owner, say why the idea needs this length, from what its shots must show at real speed.",
+          "description": "In one plain sentence for the owner, say why the idea needs this length, from the parts of the story its shots have to show.",
           "title": "Length Reason"
         },
         "who_is_on_screen": {
@@ -126,7 +162,7 @@
           "title": "Who Is On Screen"
         },
         "key_moment": {
-          "description": "What happens on screen at the moment the feeling lands, and who does it. Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a hug, tears, a hand to the chest, a big smile), is where the video model looks most fake. So an ad shows emotion as little as its story needs, usually here, kept small. In the other shots people are busy with something of their own that the product is part of: getting ready, cooking, packing, wearing it on the way out. When the owner asks for more feeling or for a gesture, their words decide.",
+          "description": "What happens on screen at the moment the feeling lands, and who does it. Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a hug, tears, a hand to the chest, a big smile), is where the video model looks most fake. So an ad shows emotion as little as its story needs, and the feeling comes through what someone does next: at the moment things change, and again in the last shot, a person or an animal does the next real thing the change makes possible (the shots' done_because boxes). No smile, no held look, nobody only watching. In the other shots people are busy with something of their own that the product is part of: getting ready, cooking, packing, wearing it on the way out. When the owner asks for more feeling or for a gesture, their words decide.",
           "title": "Key Moment",
           "type": "string"
         },
@@ -229,18 +265,52 @@
     },
     "Shot": {
       "properties": {
+        "part": {
+          "anyOf": [
+            {
+              "enum": [
+                "before",
+                "setup",
+                "why it matters",
+                "the change",
+                "proof",
+                "the after",
+                "product shot"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Hidden from the owner. Which part of the idea's story_shape this shot is. 'two pictures' has before, the change, the after; 'built' has setup, why it matters, the change, proof, the after. The change may take two shots. Every shot of a product-shot idea is 'product shot'.",
+          "title": "Part"
+        },
         "shows": {
           "description": "One short line for the shop owner, about 12 words: who does what. The owner has never made an ad and reads it to picture the shot. Name an object only when it is the product or the action needs it (a mirror). Leave out clothes, colours, light and camera words: they belong in the plan, written after the go. Example for an invented scarf: 'He wraps it around his daughter's neck and tucks the end in.'",
           "title": "Shows",
           "type": "string"
         },
         "product_where": {
-          "description": "Hidden from the owner. Where the product is in this shot: worn (on whom, where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why the shot is worth its seconds without it. In a story, every shot from the product's first one on has someone using or wearing it: name who, and what they do with it. A product on a surface that nobody is using belongs to a product-shot idea.",
+          "description": "Hidden from the owner. Where the product is in this shot: worn (on whom, where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why the shot is worth its seconds without it. In a story, every shot from the product's first one on has someone using or wearing it: name who, and what they do with it. Carrying the product somewhere, or putting it down, is not using it. A product on a surface that nobody is using belongs to a product-shot idea.",
           "title": "Product Where",
           "type": "string"
         },
+        "different_at_end": {
+          "default": "",
+          "description": "Hidden from the owner. One line: what is different when this shot ends from when it began. The situation, what the person has or feels, or what the viewer knows that they did not. This is about the story, not the camera. Carrying a thing from one place to another, or putting it down, changes nothing for the viewer and is not worth a shot of its own: show the thing already doing its work in the new place. When there is nothing to write here, cut the shot or join it to its neighbour, and give its seconds to the last shot. In a product-shot idea: what the viewer has now seen of the product.",
+          "title": "Different At End",
+          "type": "string"
+        },
+        "done_because": {
+          "default": "",
+          "description": "Hidden from the owner. For two shots of a story, the one where things change and the last one: the next real thing a person or an animal DOES that the change makes possible. The feeling shows through it, so it is an action with a start and an end that fills its seconds, not a look, a smile, a held face or a nod. A second person or an animal in the shot does something too (reaches in, sits down, takes the other end); nobody only watches, and nobody is put in the shot only to react. Say what the eyes are on: what the hands are doing, or another thing inside the frame. A reflection in a mirror the camera faces, or the path ahead while the camera backs away along it, films as a look at the lens. 'none' on every other shot and in a product-shot idea.",
+          "title": "Done Because",
+          "type": "string"
+        },
         "differs_from_before": {
-          "description": "Hidden from the owner. What a viewer sees change from the shot before: the view, the distance, the setting, or something entering the frame. 'first shot' for the first one. Two shots of the same thing from the same view read as one shot filmed twice.",
+          "description": "Hidden from the owner. What a viewer sees change from the shot before: the view, the distance, the setting, or something entering the frame. 'first shot' for the first one. Two shots of the same thing from the same view read as one shot filmed twice. When the story moves to another place, say what makes the two places look clearly different (the walls, the furniture, the light) and that each is shown from far enough back to see where we are.",
           "title": "Differs From Before",
           "type": "string"
         },

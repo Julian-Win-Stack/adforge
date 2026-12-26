@@ -431,10 +431,17 @@ def test_a_card_shows_product_shot_ideas_and_keeps_the_new_boxes_from_the_owner(
     no_story = ("buyer_moment", "belief", "change", "sentence", "story")
     for idea in card["ideas"]:
         idea.update(dict.fromkeys(no_story, "product shots, no story"))
+        idea.update(
+            two_pictures_test="PRIVATE test",
+            story_shape="built",
+            why_it_matters="PRIVATE reason",
+            proof="PRIVATE proof",
+        )
         for shot in idea["shots"]:
             del shot["starts_from_photo"]
             del shot["no_photo_because"]
             shot.update(line_on_screen="PRIVATE line", must_be_seen="PRIVATE list")
+            shot.update(different_at_end="PRIVATE change", done_because="PRIVATE action")
 
     assert "The Ideas card is shown." in _shown(ad, card)
 
@@ -448,7 +455,10 @@ def test_a_card_shows_product_shot_ideas_and_keeps_the_new_boxes_from_the_owner(
         ]
     [first, *_] = _saved(ad)["questions"][0]["choices"]
     assert first["buyer_moment"] == "product shots, no story"
+    assert first["story_shape"] == "built"
+    assert first["proof"] == "PRIVATE proof"
     assert first["shots"][0]["must_be_seen"] == "PRIVATE list"
+    assert first["shots"][0]["done_because"] == "PRIVATE action"
     assert "starts_from_photo" not in first["shots"][0]
 
 
@@ -740,3 +750,82 @@ def test_a_plan_with_a_scene_of_unknown_length_has_no_own_length() -> None:
 class _SceneSeconds:
     def __init__(self, seconds: float | None) -> None:
         self.seconds = seconds
+
+
+def _handed_over(idea: dict[str, Any]) -> str:
+    """What the plan step is told of a picked idea."""
+    return plan_card._idea_detail(idea, whole_ad=True, special="")
+
+
+def _saved_idea(ad: Job, idea_boxes: dict[str, Any], shot_boxes: dict[str, Any]) -> dict[str, Any]:
+    """The first idea as the card saves it, with these boxes written on it and its first shot."""
+    card = deepcopy(CARD)
+    card["ideas"][0].update(idea_boxes)
+    card["ideas"][0]["shots"][0].update(shot_boxes)
+    assert "The Ideas card is shown." in _shown(ad, card)
+    idea: dict[str, Any] = _saved(ad)["questions"][0]["choices"][0]
+    return idea
+
+
+def test_a_picked_idea_hands_over_its_shape_its_extra_shots_and_each_shots_part(ad: Job) -> None:
+    told = _handed_over(
+        _saved_idea(
+            ad,
+            {
+                "story_shape": "built",
+                "why_it_matters": "Her coffee is cold again.",
+                "proof": "Steam still rises at noon.",
+            },
+            {
+                "part": "the change",
+                "different_at_end": "The coffee is hot.",
+                "done_because": "She drinks it and types on.",
+            },
+        )
+    )
+
+    for written in (
+        "built",
+        "Her coffee is cold again",
+        "Steam still rises at noon",
+        "the change",
+        "The coffee is hot",
+        "She drinks it and types on",
+    ):
+        assert written in told
+    assert told.count(plan_card.STORY_SHOTS_NOTE) == 1
+
+
+@pytest.mark.parametrize(
+    ("idea_boxes", "shot_boxes"),
+    [
+        ({}, {}),
+        ({"why_it_matters": "none", "proof": "None."}, {"done_because": "none"}),
+    ],
+    ids=["saved-without-them", "written-as-none"],
+)
+def test_an_idea_without_the_shape_boxes_hands_over_nothing_new(
+    ad: Job, idea_boxes: dict[str, str], shot_boxes: dict[str, str]
+) -> None:
+    idea = _saved_idea(ad, idea_boxes, shot_boxes)
+    before = deepcopy(idea)
+    for box in ("two_pictures_test", "story_shape", "why_it_matters", "proof"):
+        before.pop(box, None)
+    for shot in before["shots"]:
+        for box in ("part", "different_at_end", "done_because"):
+            shot.pop(box, None)
+
+    told = _handed_over(idea)
+
+    assert told == _handed_over(before)
+    assert plan_card.STORY_SHOTS_NOTE not in told
+
+
+@pytest.mark.parametrize("label", ["", "none", "product shots, no story"])
+def test_a_label_off_the_short_list_is_left_empty_and_the_card_still_shows(
+    ad: Job, label: str
+) -> None:
+    idea = _saved_idea(ad, {"story_shape": label}, {"part": label})
+
+    assert idea.get("story_shape") is None
+    assert idea["shots"][0].get("part") is None

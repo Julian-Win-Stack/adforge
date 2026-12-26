@@ -40,8 +40,9 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    what happens when the feeling lands, who does it, and who is in view then (`face_in_view`,
    `people_without_face` or `no_one`; an older `face_shows_feeling` is read as `face_in_view`).
    The key-moment boxes of the idea and plan forms say shown emotion is where the video model
-   looks most fake, so the ad shows it as little as the story needs, usually there and small;
-   nothing counts or refuses it. The go gives the
+   looks most fake, so the ad shows it as little as the story needs. The plan form keeps it small
+   and usually there; the idea form asks for what someone does next because of the change.
+   Nothing counts or refuses it. The go gives the
    Producer those details for the selected idea. The plan names the key scene and its action,
    which appears in the plan reply, the scene note and the starting-picture request. A replan can
    keep the saved action. A first plan can use the chosen idea's action.
@@ -52,18 +53,26 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
-   Each Ideas card idea has private boxes for its story, and each of its shots has two optional
-   ones: the line on screen and whose it is, and what a viewer must see to follow the story. The
-   shots name no picture. The owner sees the short summary and shot descriptions. The go gives
-   the Producer the chosen idea's sentence, its change, and each shot's line and must-be-seen
-   list, with a short reminder about filming when there is a list. The Ideas card answer and
+   Each Ideas card idea has private boxes for its story. Before the story the Producer writes what
+   a stranger would say of the before and the after alone, and that gives the story its shape: two
+   pictures tell it (about 15 seconds), or it is built, with "why it matters" and "proof" each in a
+   shot of its own (about 20 seconds, 22 at most). Each shot has optional private boxes: its part
+   of the story, what is different when it ends, what someone does because of the change, the line
+   on screen and whose it is, and what a viewer must see to follow the story
+   ([Length from the parts](adr/0064-a-storys-length-comes-from-its-parts.md)). Nothing checks
+   these boxes. The shots name no picture. The owner sees the short summary and shot descriptions.
+   The go gives the Producer the chosen idea's sentence, its change, its shape, its "why it
+   matters" and proof shots, and for each shot the boxes above, with a short reminder to carry the
+   changes and actions into the plan and the pictures, and one about filming when there is a
+   must-be-seen list. The Ideas card answer and
    `take_owners_idea` list the shop's real pictures usable for the product option, with in-use
    pictures first, then ask the Producer to give each shot its picture
    (`plan_card.py:PICK_PICTURES_NOTE`) and to keep the story readable when it is filmed
    (`SHOOTING_NOTE`). A card saved while its shots still named pictures repeats those numbers
    shot by shot before the list ([Story first](adr/0053-write-the-story-first-and-pick-pictures-at-the-plan.md)).
    The plan opens with the Producer's second-by-second story, then the message, the place and
-   light, and the riskiest shot with a fallback. The saved plan's reply returns its story.
+   light, and the riskiest shot with a fallback. A story that moves to another place on purpose
+   says so in the place box, and each scene then names its own place. The saved plan's reply returns its story.
    A yes/no `product_container` box says whether a gift box, bag, wrapping or other container
    holds or hides the product in any shot; a blank is refused, and a plan saved before the box
    existed counts as no. A yes adds the gift box advice to that plan's reply: give the

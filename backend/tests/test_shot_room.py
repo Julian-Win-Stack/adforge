@@ -24,7 +24,6 @@ def test_the_shot_length_box_says_what_a_shots_seconds_are_for() -> None:
     assert "The shot the ad is built on gets the most room" in seconds
     assert "slow motion or a held frame" in seconds
     assert "for the viewer to take it in" in shots
-    assert "Every added shot leaves the others less time" in shots
 
 
 def test_the_playbooks_give_shots_room_without_a_length_number() -> None:
@@ -34,4 +33,3 @@ def test_the_playbooks_give_shots_room_without_a_length_number() -> None:
     assert "takes two to three seconds" not in planning
     assert "two to three seconds" not in people
     assert "take the moment in and feel it" in planning
-    assert "Every added shot leaves the others less time" in planning

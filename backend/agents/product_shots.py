@@ -362,7 +362,9 @@ class DrawProductShots(AdTool):
     form_version = 3
     people_place_light: str = Field(
         default="",
-        description="The people, the place and the light, written once for all the shots. "
+        description="The people, the place and the light, written once for all the shots. When "
+        "the story moves to another place, leave the places out of this box and write each one, "
+        "with what makes it look different, in its own shots' descriptions. "
         "A redo keeps the earlier one.",
     )
     picks: list[one_agent_scenes.CastPick] = Field(
