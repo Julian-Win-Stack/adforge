@@ -88,7 +88,11 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    shots and the owner's lines kept word for word, with only story lines added and never a claim,
    number or price, are advice in that text; code does not count,
    check or refuse lines. A plan with on-screen lines asks the Producer, in the plan's answer, to
-   tell the owner in one line which lines it added that are not in the owner's own words
+   tell the owner in one line which lines it added that are not in the owner's own words. That
+   answer and the reminder at each such scene's picture ask for a clear band about 15% of the
+   frame's height, because the words are large: the editing tips and the words page guidance give
+   about 96 px for the opening line, 80 px for other lines, 64 px for small labels, nothing under
+   60 px, and what to try in order when a line has no room
    ([plan words](../backend/agents/plan_words.py), [plan tools](../backend/agents/plan_tools.py), [tool guidance](../backend/agents/one_agent_guidance.py)). The library shows each real photo's side when it is known. For a new shot
    showing the product, `photo_this_way` names the one real photo the shot is drawn from. The
    Producer picks by the camera's side and the product's own shape, choosing the photo that
