@@ -514,7 +514,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     [(given, options)] = drawn
     # The app puts its own end card after the words: the Producer typed none.
     card = end_card_example.working_card(Job.objects.get(pk=job.pk))
-    assert given == f"{html}\n{card}" and options["seconds"] == 12
+    assert (given, options["card"]) == (html, card) and options["seconds"] == 12
     assert "Made to last." in card and "Shop now" in card
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
@@ -887,8 +887,7 @@ def test_the_words_page_uses_named_assets_and_records_visible_text(
     ) -> words_page.Drawing[words_page.Draft]:
         # The same page paints throughout. Keep this asset test's local layer short, so it
         # ends before the app's end card.
-        words = html.partition("\n<style>")[0]
-        return original_draw(words, **(options | {"output": output, "seconds": 0.3}))
+        return original_draw(html, **(options | {"output": output, "seconds": 0.3, "card": ""}))
 
     monkeypatch.setattr(words_page, "draw_words_draft", short_draw)
     html = """
