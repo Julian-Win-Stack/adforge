@@ -369,8 +369,11 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert idea_boxes.index("opens") < idea_boxes.index("shots")
     assert "shows_gift_box" not in card_types["OneAgentIdea"]["properties"]
     assert card_types["Shot"]["required"] == [
+        "part",
         "shows",
         "product_where",
+        "different_at_end",
+        "done_because",
         "differs_from_before",
         "line_on_screen",
         "must_be_seen",
