@@ -582,7 +582,7 @@ def compaction_for_service(
                 instructions=saved["instructions"],
                 conversation=without_missing_compaction_pictures(session, handoff.conversation),
                 on_recorded=record_call,
-                on_openai=service == "openai" and settings.OPENAI_TEXT_ON_AZURE,
+                service=service,
             )
         except Exception:
             notices.record(

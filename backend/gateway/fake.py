@@ -189,7 +189,7 @@ def _refuse_prefill(request: TurnRequest) -> None:
 
 
 type Outcome = dict[str, Any] | Turn | InParts | BaseException | Callable[[], Turn | dict[str, Any]]
-type TextProvider = Literal["azure", "openai"]
+type TextProvider = Literal["azure", "openai", "bedrock"]
 
 
 class FakeModel:
@@ -350,14 +350,16 @@ class FakeModel:
             output=output, input_tokens=self.INPUT_TOKENS, output_tokens=self.OUTPUT_TOKENS
         )
 
-    def _text_provider(self, on_openai: bool) -> TextProvider:
+    def _text_provider(self, on_openai: bool, on_bedrock: bool = False) -> TextProvider:
+        if on_bedrock and not on_openai:
+            return "bedrock"
         return "azure" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         self.turns_taken.append(request)
         if request.model.startswith("claude-"):
             _refuse_prefill(request)
-        provider = self._text_provider(on_openai)
+        provider = self._text_provider(on_openai, request.on_gpt_bedrock)
         unscripted = self._provider_unscripted.get((provider, request.purpose))
         unscripted = unscripted or self._unscripted.get(request.purpose)
         if unscripted is not None and not self._script(request.purpose, provider):
@@ -374,7 +376,7 @@ class FakeModel:
 
     def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply:
         self.compactions_asked.append(request)
-        provider = self._text_provider(on_openai)
+        provider = self._text_provider(on_openai, request.on_gpt_bedrock)
         answer = self._next(request.purpose, provider)
         assert isinstance(answer, dict), f"{request.purpose!r} was scripted a turn"
         return CompactionReply(

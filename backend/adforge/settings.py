@@ -509,6 +509,11 @@ AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)
 OPENAI_TEXT_ON_AZURE = bool(AZURE_PICTURES_KEY and AZURE_PICTURES_BASE_URL)
 # A GPT Producer can keep working on OpenAI's own API after three failed Azure attempts.
 OPENAI_FALLBACK_TO_DIRECT = os.environ.get("OPENAI_FALLBACK_TO_DIRECT", "1").strip() != "0"
+# Set, new GPT Producer chats of staff accounts run on Amazon Bedrock; every other account's
+# stay on Azure (Julian, Dec 26 2026). Empty sends every chat back to Azure at once, each
+# from its next turn. Its own key, not CLAUDE_BEDROCK_API_KEY, which moves Claude chats too.
+OPENAI_BEDROCK_API_KEY = os.environ.get("OPENAI_BEDROCK_API_KEY", "").strip()
+OPENAI_BEDROCK_BASE_URL = "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
 AZURE_SECOND_KEY, AZURE_SECOND_BASE_URL, AZURE_SECOND_MODELS = second_azure_account(os.environ)
 # The name of the picture model's deployment on Azure. Empty means the deployment has the
 # model's own name, as Azure's copies of the other models do.

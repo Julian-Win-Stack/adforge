@@ -39,3 +39,12 @@ real-chat comparison must match or improve those reads before a box enables the 
 Julian approved an outage backup on Dec 17, 2026: “ok. i approve. but only if azure is down. and i want it to email to me”. After an initial attempt and retries after 5 and 20 seconds for connection errors, server errors, or retryable rate limits, a GPT Producer asks the same model on OpenAI's own API once. If it answers, the chat stays there while a scene step runs or a page video is being watched. Staff receive one email for the move. The next turn after that work ends tries Azure again. The outage backup requires `OPENAI_API_KEY` and can be disabled with `OPENAI_FALLBACK_TO_DIRECT=0`.
 
 Julian chose a separate rule for Azure's refusal of an input picture: “Split: mine remove, shops go OpenAI”. His own test chats, including machine and ownerless chats, stay on Azure and retry with the refused picture left out. A shop's chat moves to OpenAI's own API for the rest of the chat once that API answers. Julian wants his frequent test runs to spend Azure credits, while moving a shop's chat can cost $1 to $3 in cash and keeps its picture visible. Such refusals send no email (“this is too small thing to email me”). [Ticket #1821](https://github.com/Julian-Win-Stack/adforge/issues/1821)
+
+## Staff chats on Amazon Bedrock
+
+Julian decided on Dec 26, 2026: “every account , except from the staff account which is mine should use azure and my account on main deploy and prototype deploy should use aws”. With `OPENAI_BEDROCK_API_KEY` set, a new Astra Producer chat owned by a staff account runs on Amazon Bedrock. Staff includes the machine account and chats with no owner. Only the Producer and its summaries move; the checks on gpt-6.2-sol stay on Azure and pictures stay on OpenAI.
+
+- A chat stays on the service it started on, because one service can't read reasoning or summaries another one sealed. Ownership is checked on every call, so a chat that passes to a shop moves to Azure.
+- Emptying the setting moves every chat back to Azure from its next turn. A saved summary is rebuilt there once. A chat that left Bedrock doesn't return.
+- An outage on Bedrock is retried there and never moves the chat by itself.
+- Bedrock's global profile costs OpenAI's own price. It caches prompts without marks, as Azure does. It refuses the image compression setting, so that setting isn't sent.

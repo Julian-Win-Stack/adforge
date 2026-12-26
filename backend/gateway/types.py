@@ -311,6 +311,10 @@ class StepFinished(ConversationItem):
 
 
 OPENAI_COMPACTION = "openai_compaction"
+# The services a GPT text call is recorded against, beside "openai". Reasoning and summaries
+# one of them sealed can't be read by another.
+AZURE_TEXT = "azure-openai"
+BEDROCK_TEXT = "bedrock-openai"
 
 
 def compaction_picture_count(items: Sequence[dict[str, Any]]) -> int:
@@ -424,6 +428,8 @@ class TurnRequest:
     on_tool_input: Callable[[ToolInputSoFar], None] | None = field(
         default=None, repr=False, compare=False
     )
+    # GPT only: asked of Amazon Bedrock, not Azure (gateway.py:_on_gpt_bedrock).
+    on_gpt_bedrock: bool = False
     # Claude only: the chat moved to the direct API when Bedrock was too busy, and stays
     # there until its work is done.
     direct: bool = False

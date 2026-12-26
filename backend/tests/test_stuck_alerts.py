@@ -33,6 +33,8 @@ from chat.models import Message, Session
 from gateway import gateway
 from gateway.anthropic_adapter import AnthropicProvider
 from gateway.types import (
+    AZURE_TEXT,
+    BEDROCK_TEXT,
     ModelRequestFailed,
     RefusedForMoney,
     Said,
@@ -531,12 +533,12 @@ def test_out_of_money_mails_once_a_pacific_day_per_account(
 
 
 def test_azure_openai_and_openai_are_named_apart(django_capture_on_commit_callbacks: Any) -> None:
-    on_azure = money(
-        "OpenAI", provider=gateway.AZURE_TEXT, capture=django_capture_on_commit_callbacks
-    )
+    on_azure = money("OpenAI", provider=AZURE_TEXT, capture=django_capture_on_commit_callbacks)
+    on_bedrock = money("OpenAI", provider=BEDROCK_TEXT, capture=django_capture_on_commit_callbacks)
     on_openai = money("OpenAI", provider="openai", capture=django_capture_on_commit_callbacks)
 
     assert subjects(on_azure) == ["Out of money: Azure OpenAI"]
+    assert subjects(on_bedrock) == ["Out of money: Amazon Bedrock"]
     assert subjects(on_openai) == ["Out of money: OpenAI"]
 
 
