@@ -1,7 +1,7 @@
 """The Producer's guidance for the tools it can call."""
 
 from .first_reply import QUESTION_RULES
-from .plan_words import ON_SCREEN_WORDS, WHERE_WORDS_SIT
+from .plan_words import ON_SCREEN_WORDS, WHERE_WORDS_SIT, WORD_SIZES
 from .producer_words import WORDS_PAGE_RULES
 
 # The card's boxes already ask for only what's missing, a pick and exact option names: the
@@ -71,6 +71,7 @@ TOOLS = {
         "owner asks for. It never stands in for words printed on the product, which are "
         "drawn into the starting picture. "
         + WHERE_WORDS_SIT
+        + WORD_SIZES
         + "Keep the words for editing if the clips are still being made.\n\n"
         + ON_SCREEN_WORDS
     ),
