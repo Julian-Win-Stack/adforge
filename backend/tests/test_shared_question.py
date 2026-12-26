@@ -245,6 +245,69 @@ def reported(shared: SharedVideo, page: str, *rows: dict[str, object]) -> None:
     )
 
 
+def test_sent_words_taken_back_leave_the_answer_and_stay_on_the_staff_side(
+    julian: User,
+    queued: list[int],
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    shared = link(julian)
+    kept, _ = shared_question.save(shared, VIEWER, WRONG, "Too big.")
+    answer_mail.send(kept.pk)
+
+    look = {"page": "p1", "video_at": 12.4, "box": "own_words"}
+    with django_capture_on_commit_callbacks(execute=True):
+        status, state = answered(
+            shared, {"answer": "product_wrong", "text": ""} | look, "198.51.100.21"
+        )
+    # Neither a lost email's minute check nor a late worker has anything to tell.
+    answer_mail.send_missed(now=timezone.now() + timedelta(minutes=5))
+
+    assert (status, state) == (200, says("product_wrong", seen=True))
+    assert (queued, len(mail.outbox)) == ([], 1)
+    assert steps(shared) == [
+        "Picked: Not yet, the product looks wrong",
+        "Sent words: “Too big.”",
+        "Took back their words: “Too big.” (0:12 into the video)",
+    ]
+
+    # The same words sent again are new words.
+    again, new = shared_question.save(shared, VIEWER, WRONG, "Too big.")
+    answer_mail.send(again.pk)
+    assert (new, len(mail.outbox)) == (True, 2)
+    assert "“Too big.”" in mail.outbox[1].body
+
+
+def test_words_that_were_the_answer_are_taken_back_with_it(julian: User) -> None:
+    shared = link(julian)
+    kept, _ = shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+    answer_mail.send(kept.pk)
+
+    shared_question.take_off(shared, VIEWER)
+
+    assert not SharedAnswer.objects.exists()
+    assert len(mail.outbox) == 1
+    assert steps(shared) == ["Sent words: “Too loud.”", "Took back their words: “Too loud.”"]
+    kept, new = shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+    answer_mail.send(kept.pk)
+    assert (new, len(mail.outbox)) == (True, 2)
+
+
+def test_words_erased_before_another_pick_read_as_taken_back(julian: User) -> None:
+    shared = link(julian)
+    shared_question.save(shared, VIEWER, OWN_WORDS, "Too loud.")
+    reported(shared, "p1", {"step": "writing", "box": "own_words"})
+
+    shared_question.save(shared, VIEWER, WRONG, None, box_steps.Look(page="p1"))
+
+    # What they wrote on this page was the erasing, and that was sent.
+    assert steps(shared) == [
+        "Sent words: “Too loud.”",
+        "Started writing",
+        "Picked: Not yet, the product looks wrong",
+        "Took back their words: “Too loud.”",
+    ]
+
+
 def test_the_pages_own_steps_are_kept_but_never_words_not_sent(julian: User) -> None:
     shared = link(julian)
     reported(
