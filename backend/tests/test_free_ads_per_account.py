@@ -216,13 +216,17 @@ def test_in_a_month_the_producer_is_told_no_count_until_the_limit_stops_somethin
     ad_limit.change_free_ads(shop, 1)
     assert free_ads.now_line(chat, [TOLD_1, free_ads.OPEN]) == ""
 
-    limit = _state(chat)
-    for _ in range(limit.left):
+    # A count told in an earlier month is replaced too; one the owner is choosing by stands.
+    assert free_ads.now_line(chat, ["This account can start 90 more ads in this chat."]) == (
+        free_ads.OPEN
+    )
+    assert free_ads.now_line(chat, [free_ads.which_to_make(chat, 99, _state(chat).left)]) == ""
+
+    for _ in range(_state(chat).left):
         job = Job.start(chat)
         ad_limit.count(job)
     assert free_ads.now_line(chat, [TOLD_1, free_ads.OPEN]) == ""
     assert free_ads.STILL_WORKS in free_ads.left_line(chat)
-    assert "can start 2 more ads" in free_ads.which_to_make(chat, 3, 2)
 
 
 def test_choosing_more_ideas_than_left_asks_which() -> None:

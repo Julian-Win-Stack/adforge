@@ -119,6 +119,30 @@ def test_a_reworded_text_is_left_alone_and_named_while_the_others_change() -> No
     assert "Terms 5.1" not in said.partition("Left alone")[2]
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Need more than {ads}? | Just ask me.",
+        "Need more than 30? | Just ask me.",
+        "Lots | You get 30 video ads a month.",
+        "30 free ones now | Yes.",
+    ],
+)
+def test_a_row_that_tells_the_number_in_staffs_words_is_kept_and_named(row: str) -> None:
+    counted_machine(after_lines=f"Our offer:\n{row}")
+
+    said = run("--apply")
+
+    assert founding_offer.current().after_lines == f"Our offer:\n{row}"
+    assert "Lines after launch" in said.partition("Left alone")[2]
+
+
+def test_a_price_or_days_of_the_same_number_are_not_named() -> None:
+    counted_machine(after_lines="Our offer:\n$30 | Money back for 30 days.")
+
+    assert "Lines after launch" not in run().partition("Left alone")[2]
+
+
 def test_a_new_machine_already_has_the_words() -> None:
     before = everything()
     offer = founding_offer.current()

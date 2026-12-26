@@ -91,11 +91,13 @@ def now_line(session: Session, texts: Iterable[str]) -> str:
     texts in order, told a count before. Then told when staff changed the account's free ads
     since the count was last told, up or down, 0 included; or when it rose above the last count
     told, as when a month of the founding offer began: that month is told once, with no number
-    (OPEN). Ads the owner started themselves get no note: the tools that start them tell it."""
+    (OPEN), whatever count was told before. Ads the owner started themselves get no note: the tools that start them tell it."""
     last: float | None = None
+    stopped_there = False
     for text in texts:
         for found in _TOLD.finditer(text):
             number = found.group("number")
+            stopped_there = bool(found.group("which"))
             if found.group("open"):
                 last = math.inf
             else:
@@ -104,19 +106,24 @@ def now_line(session: Session, texts: Iterable[str]) -> str:
         return ""
     # Taken before the count is read, so a change staff make meanwhile is told next turn.
     changed = told(session)
-    if (limit := ad_limit.state(session)) is None or (not changed and limit.left <= last):
+    if (limit := ad_limit.state(session)) is None:
         return ""
+    news = changed or limit.left > last
     if _uncounted(limit):
-        return "" if last == math.inf else OPEN
+        # which_to_make's count stands while the owner chooses among that many.
+        return OPEN if last < math.inf and (news or not stopped_there) else ""
+    if not news:
+        return ""
     if limit.left <= 0:
         return "This account can start no more ads in this chat."
     return f"This account can now start {_more(limit.left)} in this chat."
 
 
 # Every telling of the count: the Ideas card answer's line, a later count note, a month's note
-# with no number, and a tool's answer that started nothing because no ad was left.
+# with no number, and a tool's answer that started nothing because no ad was left, or because
+# the owner chose more ideas (`which`: which_to_make).
 _TOLD = re.compile(
-    r"This account can (?:now )?start (?P<number>no|\d+) more ads? in this chat"
+    r"(?P<which>ideas, and )?This account can (?:now )?start (?P<number>no|\d+) more ads? in this chat"
     rf"|(?P<none>{re.escape(NONE_LEFT)})|(?P<open>{re.escape(OPEN)})",
     re.IGNORECASE,
 )

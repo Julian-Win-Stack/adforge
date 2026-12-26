@@ -1,6 +1,7 @@
 """Puts the words of ticket #2110 on this machine's saved offer and Terms: a shop with a card
 reads "unlimited", never the monthly number."""
 
+import re
 from argparse import ArgumentParser
 from typing import Any
 
@@ -10,13 +11,13 @@ from django.db import transaction
 from accounts import founding_offer
 from accounts.models import OfferSettings
 
-# The row before launch as machines started with it, and the lead of the row after launch that
-# goes away.
+# The row before launch as machines started with it, and the row after launch that goes
+# away.
 BEFORE_ROW = (
     "{ads} free video ads now | Free until the day we launch, in a few weeks. Need more before"
     " then? Ask us and we add more, free."
 )
-AFTER_LEAD = "Need more than {ads}?"
+AFTER_ROW = "Need more than {ads}? | Email us and we add more for a small extra price."
 # The end of the fixes row that hinted at a limit, and what it becomes.
 FIXES = (
     "as many times as you want, and the fixes don't use up your limit.",
@@ -53,7 +54,7 @@ def _new_text(field: str, saved: str) -> str:
         new_row = _starting(field).split("\n")[1]
         return "\n".join(new_row if row == BEFORE_ROW else row for row in rows)
     if field == "after_lines":
-        return "\n".join(row for row in rows if row.partition("|")[0].strip() != AFTER_LEAD)
+        return "\n".join(row for row in rows if row != AFTER_ROW)
     if field == "saved_line":
         return _starting(field) if saved in SAVED_LINES else saved
     if field == "terms":
@@ -62,17 +63,24 @@ def _new_text(field: str, saved: str) -> str:
     return saved
 
 
-def _left_alone(field: str, new: str) -> list[str]:
+def _tells_the_number(text: str, ads: int) -> bool:
+    """Whether the text gives the monthly number, as {ads} or typed in digits. A bare number
+    can be a price or days, so digits count only beside words about ads."""
+    typed = rf"\b{ads} (free|((more|video) )*ads)\b|need more than {ads}\b"
+    return "{ads}" in text or bool(re.search(typed, text, re.IGNORECASE))
+
+
+def _left_alone(field: str, new: str, ads: int) -> list[str]:
     """The names of what staff reworded in this text: the new words aren't in it, or it still
-    tells the number."""
+    tells the monthly number (`ads`)."""
     label = founding_offer.TEXTS[field][0]
     if field == "terms":
         named = [f"{label} {number}" for number, (_, said) in TERMS.items() if said not in new]
-        return named or ([label] if "{ads}" in new else [])
+        return named or ([label] if _tells_the_number(new, ads) else [])
     reworded = (
         field == "before_lines" and _starting(field).split("\n")[1] not in new.split("\n")
     ) or (field == "saved_line" and new != _starting(field))
-    return [label] if reworded or "{ads}" in new else []
+    return [label] if reworded or _tells_the_number(new, ads) else []
 
 
 class Command(BaseCommand):
@@ -95,7 +103,7 @@ class Command(BaseCommand):
             for field, (label, _) in founding_offer.TEXTS.items():
                 now = terms.text if field == "terms" else getattr(offer, field)
                 new = _new_text(field, now)
-                left_alone += _left_alone(field, new)
+                left_alone += _left_alone(field, new, offer.ads_a_month)
                 if new != now:
                     changed[field] = new
                     self.stdout.write(f"== {label}\n-- now\n{now}\n-- new\n{new}\n")
