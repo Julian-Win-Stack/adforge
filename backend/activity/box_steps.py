@@ -1,11 +1,12 @@
 """Each step a viewer takes in the feedback box under a shared video (ticket #2112): the box
-came on the page, a pick, a switch, an unpick, words sent, a button pressed. Where the last
-answer is all `SharedAnswer` keeps, these say how they got there.
+came on the page, a pick, a switch, an unpick, words sent or taken back, a button pressed.
+Where the last answer is all `SharedAnswer` keeps, these say how they got there.
 
 A step is a `shared_asked` row whose details name it in `step`; a row of that kind with no step
 is the question coming on screen, as before. It has no kind of its own because that needs a
 migration, and the live branch and main end at different ones. Words typed and not sent are
-never kept, only that they wrote."""
+never kept, only that they wrote; words taken back were sent before, so they are (ticket
+#2117)."""
 
 from collections.abc import Iterable, Set
 from dataclasses import dataclass
@@ -63,7 +64,9 @@ def is_a(row: Row, kind: Row.Kind) -> bool:
 
 
 def between(was: str | None, had: str, now: str | None, has: str) -> list[dict[str, Any]]:
-    """The steps from one kept answer and its words to the next. Words with no pick are no pick."""
+    """The steps from one kept answer and its words to the next. Words with no pick are no pick.
+    Sent words that go with no others in their place were taken back: the page puts them in the
+    row to edit, so they were erased there."""
     before, after = (None if one == SharedAnswer.Answer.OWN_WORDS else one for one in (was, now))
     steps: list[dict[str, Any]] = []
     if before != after:
@@ -75,17 +78,20 @@ def between(was: str | None, had: str, now: str | None, has: str) -> list[dict[s
             steps.append({"step": "unpicked", "from": before})
     if has and has != had:
         steps.append({"step": "sent", "text": has})
+    elif had and not has:
+        steps.append({"step": "took_back", "text": had, "box": "own_words"})
     return steps
 
 
 def unsent(rows: Iterable[Row]) -> set[int]:
-    """The "started writing" rows, by id, whose box sent nothing in the same page load."""
+    """The "started writing" rows, by id, whose box sent nothing, not even an
+    emptied row, in the same page load."""
     rows = list(rows)
 
     def place(row: Row) -> tuple[Any, ...]:
         return row.shared_video_id, row.viewer, row.page, row.details.get("box")
 
-    sent = {place(row) for row in rows if step(row) == "sent"}
+    sent = {place(row) for row in rows if step(row) in ("sent", "took_back")}
     return {row.pk for row in rows if step(row) == "writing" and place(row) not in sent}
 
 
@@ -103,6 +109,8 @@ def words(row: Row, unsent: Set[int]) -> str:
             told = f"Unpicked: {_label(said['from'])}"
         case "sent":
             told = f"Sent words: “{said['text']}”"
+        case "took_back":
+            told = f"Took back their words: “{said['text']}”"
         case _:
             told = FROM_THE_PAGE.get(name, name)
             if row.pk in unsent:
