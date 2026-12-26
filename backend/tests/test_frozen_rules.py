@@ -1027,3 +1027,41 @@ def test_the_people_note_before_filming_writes_the_action_after_the_change() -> 
         "reflection in a mirror the camera faces, or the path ahead while the camera backs away "
         "along it, is a look at the lens. ",
     )
+
+
+# Julian approved bigger words on screen on Dec 25 2026 (spec #2125, change 9).
+def test_the_words_room_notes_name_the_band_and_keep_the_ones_sent_before() -> None:
+    from agents.plan_words import (
+        DEC25_ROOM_CHECK,
+        DEC25_ROOM_FOR_WORDS,
+        ROOM_CHECK,
+        ROOM_FOR_WORDS,
+    )
+
+    assert DEC25_ROOM_FOR_WORDS == (
+        "The words are drawn over the finished footage and cannot move the product, so a shot "
+        "framed with the product in the middle leaves them no clear place. When you draw each of "
+        "these shots, place the product so an empty area is left for its line, and say where in "
+        "the picture request. Keep that area out of the strips the apps cover: the top 15%, the "
+        "bottom 20% and the right 10% of the frame."
+    )
+    assert DEC25_ROOM_CHECK == (
+        'This scene carries the planned words "{line}". Check that the picture leaves an empty '
+        "area for them, clear of the product and faces: a picture is cheaper to change now than "
+        "after the clip is filmed. "
+    )
+    assert ROOM_FOR_WORDS == (
+        "The words are drawn over the finished footage and cannot move the product, so a shot "
+        "framed with the product in the middle leaves them no clear place. The words are shown "
+        "large, up to two lines, so when you draw each of these shots, place the product and any "
+        "face so a clear band about 15% of the frame's height and 80% of its width, centred "
+        "across, is left for its line, and say where in the picture request. A plain part of the "
+        "place fills it, such as wall, sky or floor. Keep the band out of the strips the apps "
+        "cover: the top 15%, the bottom 20% and the right 10% of the frame."
+    )
+    assert ROOM_CHECK == (
+        'This scene carries the planned words "{line}", shown large. Check that the picture '
+        "leaves a clear band about 15% of the frame's height and 80% of its width, centred "
+        "across, for them, clear of the product and faces and out of the strips the apps cover: "
+        "a picture is cheaper to change now than after the clip is filmed. "
+    )

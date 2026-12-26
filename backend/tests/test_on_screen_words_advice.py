@@ -6,6 +6,7 @@ from agents.plan_tools import OneAgentReplannedScene
 from agents.plan_words import (
     ADDED_LINES,
     ON_SCREEN_WORDS,
+    WORD_SIZES,
     WORDS_ADVICE,
     WORDS_NEED_ROOM,
     room_for_scene,
@@ -58,3 +59,11 @@ def test_a_plan_with_no_lines_says_nothing_about_added_lines() -> None:
 
 def test_one_scene_edit_with_words_does_not_ask_about_the_plan() -> None:
     assert ADDED_LINES not in room_for_scene(2, "The next night")
+
+
+def test_the_words_page_and_the_editing_tips_give_the_same_sizes() -> None:
+    edit = playbooks.read("edit")
+    assert WORD_SIZES in TOOLS["write_words_page"]
+    for size in ("about 96 px", "about 80 px", "about 64 px", "under 60 px"):
+        assert size in WORD_SIZES and size in edit
+    assert "115 px" not in edit
