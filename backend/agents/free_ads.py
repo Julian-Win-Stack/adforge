@@ -4,6 +4,7 @@ and at 0 left start nothing paid. The Ideas card tells the Producer the count fi
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 
@@ -18,6 +19,9 @@ STILL_WORKS = "Changes to ads already started still work."
 NOTICE = "I can't start another ad in this chat."
 # What the Producer is told when a tool started no ad.
 STOPPED = f"No ad was started: {NONE_LEFT}. {ASK_BUTTON} {STILL_WORKS}"
+# Told in place of an earlier count once the account is in a month of the founding offer: shops
+# read "unlimited", so the Producer gets no number to repeat (ticket #2110).
+OPEN = "This account can now start more ads in this chat."
 
 
 def stop(session: Session) -> None:
@@ -58,12 +62,17 @@ def which_to_make(session: Session, chosen: int, left: int) -> str:
     )
 
 
+def _uncounted(limit: ad_limit.ChatLimit) -> bool:
+    """In a month of the founding offer with ads left: the shop reads "unlimited"."""
+    return limit.month is not None and limit.left > 0
+
+
 def left_line(session: Session) -> str:
     """How many ads this account can still start in this chat, for the Ideas card tool's
-    answer; empty while the chat isn't limited."""
+    answer; empty while the chat isn't limited, or its owner reads "unlimited"."""
     told(session)
     limit = ad_limit.state(session)
-    if limit is None:
+    if limit is None or _uncounted(limit):
         return ""
     if limit.left <= 0:
         return (
@@ -81,28 +90,33 @@ def now_line(session: Session, texts: Iterable[str]) -> str:
     """The count told again (#1607, ticket #1988): empty unless `texts`, the conversation's
     texts in order, told a count before. Then told when staff changed the account's free ads
     since the count was last told, up or down, 0 included; or when it rose above the last count
-    told, as when a month of the founding offer began. Ads the owner started themselves get no
-    note: the tools that start them tell it."""
-    last = None
+    told, as when a month of the founding offer began: that month is told once, with no number
+    (OPEN). Ads the owner started themselves get no note: the tools that start them tell it."""
+    last: float | None = None
     for text in texts:
         for found in _TOLD.finditer(text):
             number = found.group("number")
-            last = 0 if found.group("none") or number == "no" else int(number)
+            if found.group("open"):
+                last = math.inf
+            else:
+                last = 0 if found.group("none") or number == "no" else int(number)
     if last is None:
         return ""
     # Taken before the count is read, so a change staff make meanwhile is told next turn.
     changed = told(session)
     if (limit := ad_limit.state(session)) is None or (not changed and limit.left <= last):
         return ""
+    if _uncounted(limit):
+        return "" if last == math.inf else OPEN
     if limit.left <= 0:
         return "This account can start no more ads in this chat."
     return f"This account can now start {_more(limit.left)} in this chat."
 
 
-# Every telling of the count: the Ideas card answer's line, a later count note, and a tool's
-# answer that started nothing because no ad was left.
+# Every telling of the count: the Ideas card answer's line, a later count note, a month's note
+# with no number, and a tool's answer that started nothing because no ad was left.
 _TOLD = re.compile(
     r"This account can (?:now )?start (?P<number>no|\d+) more ads? in this chat"
-    rf"|(?P<none>{re.escape(NONE_LEFT)})",
+    rf"|(?P<none>{re.escape(NONE_LEFT)})|(?P<open>{re.escape(OPEN)})",
     re.IGNORECASE,
 )

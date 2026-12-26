@@ -77,11 +77,12 @@ def test_the_live_box_moves_to_the_new_words_and_keeps_its_other_settings() -> N
     assert offer.before_lines == models.BEFORE_LINES
     assert offer.after_lines == models.AFTER_LINES
     assert offer.before_small_print == models.BEFORE_SMALL_PRINT
-    assert (offer.before_note, offer.after_note) == (models.WHY_SO_CHEAP, models.WHY_SO_CHEAP)
+    # A machine with no account goes on to the newer starting words (migrations 0015, 0017).
+    assert (offer.before_note, offer.after_note) == ("", "")
     assert (offer.before_button_note, offer.after_button_note) == (
         "$0 today. {price} once on launch day. No renewal.",
         "One payment. No renewal.",
     )
     assert offer.spots == 5
     assert offer.after_small_print == models.AFTER_SMALL_PRINT
-    assert offer.saved_line == "Your card is saved. You have {ads} ads, free until launch day."
+    assert offer.saved_line == models.OfferSettings().saved_line

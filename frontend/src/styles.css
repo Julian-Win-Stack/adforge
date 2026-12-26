@@ -10241,6 +10241,12 @@ button.shop-words-chip {
   gap: 12px;
 }
 
+.offer-form-number {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .offer-form-field {
   display: flex;
   flex-direction: column;

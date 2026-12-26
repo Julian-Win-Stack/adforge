@@ -112,6 +112,17 @@ It takes about 10 to 15 seconds an ad, prints each file and a count, and can be 
 
 Run it before turning on the preview mark on the Offer page: until an older ad has its copy, whoever the mark is for waits for it to be made.
 
+## Offer words saved on a machine
+
+The offer box, the line once a card is saved and the Terms are texts saved on each machine, so a deploy doesn't change them. Two commands put a newer wording there. Both print what would change and save it only with `--apply`; on live, only on the owner's word:
+
+```bash
+docker compose -f deploy/compose.yml exec -T backend python manage.py say_charged_once   # charged once, no renewal, downloading needs a card
+docker compose -f deploy/compose.yml exec -T backend python manage.py say_unlimited      # "unlimited" instead of the monthly number
+```
+
+`say_unlimited` leaves a text staff reworded as it is and names it under "Left alone": change those by hand on the Offer page.
+
 ## Moving chats between deployments
 
 Two commands move chats (sessions) with every row and file they hold from one deployment to another, as from the prototype box to the live app. Only on the owner's word. The rows keep their session ids; a chat already on the receiving side is skipped, so a retry adds nothing.

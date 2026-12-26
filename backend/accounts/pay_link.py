@@ -30,7 +30,7 @@ NOTHING = (
 NOT_OPEN = "Paying isn't open right now."
 # How long after the Stripe page opened the done page can still make the account.
 MAKE_ACCOUNT_WITHIN = timedelta(hours=24)
-PAID_LINE = "Your payment went through. You have {ads} video ads for one month."
+PAID_LINE = "Your payment went through. You have unlimited video ads for one month."
 
 
 def _waiting_payer(email: str) -> Payer:

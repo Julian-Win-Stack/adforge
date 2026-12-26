@@ -22,8 +22,7 @@ STARTING_TERMS = (
 # The box Julian approved on Dec 13 2026: a headline, then rows of "lead | detail".
 APPROVED_LINES = [
     "First 20 shops:",
-    "30 free video ads now | Free until the day we launch, in a few weeks. Need more before"
-    " then? Ask us and we add more, free.",
+    "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
     "$20 once. No renewal. | We charge your card $20 once, on the day we launch, for one month of"
     " unlimited videos. You pay again only if you buy another month in the app.",
     "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
@@ -72,7 +71,7 @@ def test_a_fresh_database_has_the_starting_offer_and_terms_version_1() -> None:
         "Your card is charged $20 once, on the day AdForge launches, and never again unless"
         " you buy another month. By adding your card you agree to the {terms}."
     )
-    assert filled(settings["before_note"]).startswith("Why so cheap? A single video")
+    assert (settings["before_note"], settings["after_note"]) == ("", "")
     assert settings["before_button_note"] == "$0 today. {price} once on launch day. No renewal."
     assert settings["after_button_note"] == "One payment. No renewal."
     assert settings["after_button"] == "Pay {price}"

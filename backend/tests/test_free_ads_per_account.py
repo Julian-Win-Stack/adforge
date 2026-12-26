@@ -21,6 +21,7 @@ from jobs.models import Job
 from outreach.models import ShopLink
 
 from .conftest import owners_back
+from .test_card_on_file import _card_on_file
 
 pytestmark = pytest.mark.django_db
 
@@ -200,6 +201,28 @@ def test_a_change_is_not_told_once_the_count_was_told_or_never_told() -> None:
     assert free_ads.now_line(chat, []) == ""
     assert free_ads.left_line(chat) == "This account can start 2 more ads in this chat."
     assert free_ads.now_line(chat, ["This account can start 2 more ads in this chat."]) == ""
+
+
+def test_in_a_month_the_producer_is_told_no_count_until_the_limit_stops_something() -> None:
+    shop = _shop()
+    chat = _chat(shop)
+    _card_on_file(shop)
+
+    assert free_ads.left_line(chat) == ""
+    assert free_ads.now_line(chat, []) == ""
+    # A count told before the card was saved is replaced once, by no number.
+    assert free_ads.now_line(chat, [TOLD_1]) == free_ads.OPEN
+    assert not any(letter.isdigit() for letter in free_ads.OPEN)
+    ad_limit.change_free_ads(shop, 1)
+    assert free_ads.now_line(chat, [TOLD_1, free_ads.OPEN]) == ""
+
+    limit = _state(chat)
+    for _ in range(limit.left):
+        job = Job.start(chat)
+        ad_limit.count(job)
+    assert free_ads.now_line(chat, [TOLD_1, free_ads.OPEN]) == ""
+    assert free_ads.STILL_WORKS in free_ads.left_line(chat)
+    assert "can start 2 more ads" in free_ads.which_to_make(chat, 3, 2)
 
 
 def test_choosing_more_ideas_than_left_asks_which() -> None:

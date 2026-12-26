@@ -47,15 +47,20 @@ test("no card, 0 left: the count says so, and the window says the free ads are u
   expect(pricingCountLine(used)).toBe("You have used your 3 free ads.");
 });
 
-test("card saved before launch: ads left with a bar of the month, the saved line, no link", () => {
+test("card saved before launch: unlimited with no bar, the saved line, no link", () => {
   const saved = limit({
     left: 30,
     free_left: 0,
     month: month("free_until_launch", 30),
     offer: null,
   });
-  expect(meterOf(saved)).toEqual({ text: "30 ads left", bar: 1, saved: true, pricing: false });
-  expect(pricingCountLine(saved)).toBe("You have 30 ads left.");
+  expect(meterOf(saved)).toEqual({
+    text: "Unlimited ads",
+    bar: null,
+    saved: true,
+    pricing: false,
+  });
+  expect(pricingCountLine(saved)).toBe("You have unlimited ads.");
 });
 
 test("staff raised the free ads to 6 and no card: a count of 6 with a bar", () => {
@@ -77,11 +82,11 @@ test("an account with 1 free ad: 1 free ad left, then Free ad used", () => {
   expect(pricingCountLine(used)).toBe("You have used your free ad.");
 });
 
-test("paid after launch: ads left, a bar of the month, no link", () => {
+test("paid after launch: unlimited with no bar, no link", () => {
   const paid = limit({ left: 28, free_left: 0, month: month("paid", 28), offer: null });
   expect(meterOf(paid)).toEqual({
-    text: "28 ads left",
-    bar: 28 / 30,
+    text: "Unlimited ads",
+    bar: null,
     saved: false,
     pricing: false,
   });
@@ -96,23 +101,19 @@ test("a failed charge shows the free count with the retry link", () => {
   });
 });
 
-test("with every spot taken a month's count has no bar, and one ad says ad", () => {
-  const one = limit({ left: 1, free_left: 0, month: month("paid", 1, 0), offer: null });
-  expect(meterOf(one)).toEqual({ text: "1 ad left", bar: null, saved: false, pricing: false });
-  expect(pricingCountLine(one)).toBe("You have 1 ad left.");
-  expect(pricingCountLine(limit({ left: 0, free_left: 0, month: month("paid", 0) }))).toBe(
-    "You have no ads left.",
-  );
+test("a month at 0 left says so with an empty bar; its last ad still reads unlimited", () => {
+  const last = limit({ left: 1, free_left: 0, month: month("paid", 1), offer: null });
+  expect(meterOf(last).text).toBe("Unlimited ads");
+  expect(pricingCountLine(last)).toBe("You have unlimited ads.");
+  const none = limit({ left: 0, free_left: 0, month: month("paid", 0), offer: null });
+  expect(meterOf(none)).toEqual({ text: "0 ads left", bar: 0, saved: false, pricing: false });
+  expect(pricingCountLine(none)).toBe("You have no ads left.");
 });
 
 test("an account staff lowered to no free ads has no count of 0 of 0", () => {
   const none = limit({ left: 0, free_left: 0, free_ads: 0, month: null, offer: offer("card") });
   expect(meterOf(none).text).toBe("No free ads left");
   expect(pricingCountLine(none)).toBe("You have no ads left.");
-});
-
-test("the bar never runs past full", () => {
-  expect(meterOf(limit({ left: 40, free_left: 0, month: month("paid", 40) })).bar).toBe(1);
 });
 
 test("the Pricing window shows the count and the server's offer, and its button says so", async () => {

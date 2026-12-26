@@ -59,8 +59,12 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   },
 ];
 
-const NUMBERS: { name: "ads_a_month" | "price" | "spots"; label: string }[] = [
-  { name: "ads_a_month", label: "Ads a month" },
+const NUMBERS: { name: "ads_a_month" | "price" | "spots"; label: string; note?: string }[] = [
+  {
+    name: "ads_a_month",
+    label: "Ads a month",
+    note: 'Shops read "unlimited". This is the limit only you see.',
+  },
   { name: "price", label: "Price ($)" },
   { name: "spots", label: "Spots" },
 ];
@@ -198,26 +202,34 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
             <fieldset className="offer-form-group">
               <legend>Numbers</legend>
               <div className="offer-form-numbers">
-                {NUMBERS.map(({ name, label }) => (
-                  <label key={name} className="offer-form-field">
-                    {label}
-                    <input
-                      type="number"
-                      name={name}
-                      min={1}
-                      step={1}
-                      value={draft[name]}
-                      aria-invalid={problem?.field === name || undefined}
-                      onChange={(event) =>
-                        change(
-                          name,
-                          event.target.value === ""
-                            ? ("" as unknown as number)
-                            : Number(event.target.value),
-                        )
-                      }
-                    />
-                  </label>
+                {NUMBERS.map(({ name, label, note }) => (
+                  <div key={name} className="offer-form-number">
+                    <label className="offer-form-field">
+                      {label}
+                      <input
+                        type="number"
+                        name={name}
+                        min={1}
+                        step={1}
+                        value={draft[name]}
+                        aria-invalid={problem?.field === name || undefined}
+                        aria-describedby={note && `offer-${name}-note`}
+                        onChange={(event) =>
+                          change(
+                            name,
+                            event.target.value === ""
+                              ? ("" as unknown as number)
+                              : Number(event.target.value),
+                          )
+                        }
+                      />
+                    </label>
+                    {note && (
+                      <p id={`offer-${name}-note`} className="offer-form-hint">
+                        {note}
+                      </p>
+                    )}
+                  </div>
                 ))}
               </div>
             </fieldset>

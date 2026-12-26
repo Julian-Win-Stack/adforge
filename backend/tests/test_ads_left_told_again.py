@@ -14,7 +14,6 @@ from agents import free_ads, plan_card
 from agents.changing_facts import ADS_LEFT, REPLACES
 from agents.loop import SYSTEM_NOTE
 from agents.models import SystemNote
-from chat.models import Session
 from gateway.fake import turn
 from gateway.types import Happened, StepFinished, ToolUse
 from jobs.picture_rules import PEOPLE_BEFORE_PLAN
@@ -170,14 +169,13 @@ def test_with_the_limit_turned_off_no_count_is_told(
 
 
 @pytest.mark.usefixtures("offer_on")
-def test_a_saved_card_raises_the_count_in_a_chat_told_none_left(
+def test_a_saved_card_is_told_with_no_count_in_a_chat_told_none_left(
     producer: ScriptedProducer, product_page_url: str, session_id: str
 ) -> None:
     _told_none_left(producer, product_page_url)
     _card_on_file(shop_owner())
-    left = ad_limit.state(Session.objects.get(pk=session_id))
-    assert left is not None and left.left > 0
 
     producer.told("I added my card.", "Great.")
+    producer.told("Thanks.", "You're welcome.")
 
-    assert _count_notes(_last_given(producer)) == [_now(left.left)]
+    assert _count_notes(_last_given(producer)) == [f"{REPLACES}\n{free_ads.OPEN}"]

@@ -139,7 +139,7 @@ async function chatWith(
     if (url === "/api/auth/card/check/") {
       shown = afterCheck;
       const savedLine = afterCheck.month
-        ? "Your card is saved. You have 30 ads a month, free until launch day."
+        ? "Your card is saved. You have unlimited video ads, free until launch day."
         : null;
       return Response.json({ saved_line: savedLine, ad_limit: afterCheck });
     }
@@ -214,7 +214,9 @@ test("back from Stripe the card is checked, the saved line shows once and the bo
   const seen = await chatWith(USED, { backFromCard: true, afterCheck: SAVED });
 
   expect(
-    await screen.findByText("Your card is saved. You have 30 ads a month, free until launch day."),
+    await screen.findByText(
+      "Your card is saved. You have unlimited video ads, free until launch day.",
+    ),
   ).toBeTruthy();
   expect(screen.queryByText(/ads? left/)).toBeNull();
   expect(seen).toContainEqual({ url: "/api/auth/card/check/", body: { session: "session-1" } });
