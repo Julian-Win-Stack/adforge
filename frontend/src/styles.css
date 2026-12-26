@@ -8070,10 +8070,7 @@ button.watch-question-choice:hover:not(:disabled) {
 /* The stop box by the message box while the account is paused (no Ideas card open). */
 .paused-stop {
   width: min(680px, 100%);
-  /* The offer box scrolls inside, so it never pushes the message box off the screen. */
-  max-height: 45dvh;
   margin: 0 auto 8px;
-  overflow-y: auto;
 }
 
 .limit-stop-text {
@@ -10553,6 +10550,44 @@ button.shop-words-chip {
   align-items: stretch;
   padding: 0;
   background: none;
+}
+
+/* Above the message box the offer shares the screen with it: its words scroll inside the box, and
+   the button stays at its bottom, under a fade that says there is more to read. */
+.paused-stop .offer-box {
+  --stop-ground: var(--surface); /* where --box-ground ends */
+  max-height: min(58dvh, 100dvh - 300px);
+  padding-bottom: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.paused-stop .offer-box > * {
+  flex-shrink: 0;
+}
+
+.paused-stop .offer-box-action {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  width: 100%;
+  margin-top: 14px;
+  padding-bottom: 16px;
+  background: var(--stop-ground);
+}
+
+.paused-stop .offer-box-action::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 28px;
+  background: linear-gradient(to top, var(--stop-ground), transparent);
+  pointer-events: none;
+}
+
+.paused-stop .offer-box-small-print {
+  margin: -14px 0 0;
+  padding-bottom: 18px;
 }
 
 /* Once a card is saved: one line, shown once, above the count line by the message box. */
