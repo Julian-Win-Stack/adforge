@@ -57,7 +57,7 @@ async function open(question?: SharedQuestion, download: SharedDownload = { stat
       kept = {
         ...kept!,
         answer: said.answer,
-        text_sent: "text" in said,
+        text_sent: Boolean(said.text),
         own_words: said.text ?? "",
       };
       return Response.json(kept);
@@ -624,6 +624,76 @@ test("words go with no tap, show back, and Change brings them back to edit", asy
   fireEvent.click(send());
   expect(await screen.findByText("You said: “Too dark”")).toBeTruthy();
   expect(posts[1]).toMatchObject({ answer: "own_words", text: "Too dark" });
+});
+
+test("words sent with a pick are taken back by erasing them, and the pick stays", async () => {
+  await open({
+    ...UNANSWERED,
+    answer: "product_wrong",
+    text_sent: true,
+    own_words: "Too big",
+    seen_before: true,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  act(() => ownWords().focus());
+  fireEvent.change(ownWords(), { target: { value: " " } });
+  expect(send().disabled).toBe(false);
+  fireEvent.click(send());
+
+  // A pick with no words: it is sent, and the box after it asks again.
+  expect(await screen.findByLabelText("What should change? (optional)")).toBeTruthy();
+  expect(posts).toMatchObject([{ answer: "product_wrong", text: "", box: "own_words" }]);
+  expect(screen.getByText("You said: Not yet, the product looks wrong")).toBeTruthy();
+  expect(screen.getByText(SENT)).toBeTruthy();
+  expect(screen.queryByText("“Too big”")).toBeNull();
+
+  // Nothing is left to take back.
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.focus(ownWords());
+  expect(send().disabled).toBe(true);
+});
+
+test("words with no pick are taken back by erasing them, and no answer is left", async () => {
+  await open({
+    ...UNANSWERED,
+    answer: "own_words",
+    text_sent: true,
+    own_words: "Too loud",
+    seen_before: true,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  act(() => ownWords().focus());
+  fireEvent.change(ownWords(), { target: { value: " " } });
+  expect(send().disabled).toBe(false);
+  act(() => send().focus());
+  fireEvent.click(send());
+
+  await waitFor(() => expect(screen.queryByText(SENT)).toBeNull());
+  expect(posts).toMatchObject([{ answer: null }]);
+  // The question as before an answer, its row closed, and the keyboard's place still in it.
+  await waitFor(() => expect(send()).toBeNull());
+  expect(ownWords().value).toBe("");
+  expect(around()).toEqual(AGAIN);
+  expect(document.activeElement).toBe(document.querySelector(".watch-question"));
+  fireEvent.focus(ownWords());
+  expect(send().disabled).toBe(true);
+});
+
+test("words that couldn't be taken back can be tried again", async () => {
+  await open({
+    ...UNANSWERED,
+    answer: "own_words",
+    text_sent: true,
+    own_words: "Too loud",
+    seen_before: true,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  act(() => ownWords().focus());
+  fireEvent.change(ownWords(), { target: { value: "" } });
+  refuse = true;
+  fireEvent.click(send());
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(send().disabled).toBe(false);
 });
 
 test("words from an earlier visit are in the row on Change, and go with a tap", async () => {

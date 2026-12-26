@@ -139,11 +139,12 @@ class EmailedVideo(APIView):
 class SharedQuestion(APIView):
     """POST /api/shared/<token>/answer/ {"viewer", "answer", "text"?}: a viewer's answer to
     "Is it good enough to post?" under a shared video, or the text they sent after it or
-    instead of picking one ("own_words"), with no sign-in (activity/shared_question.py). A null
-    "answer" takes theirs off. With "page", "video_at" and "box" (the page load, how far into the
-    video, and where the words were written) for the steps kept (activity/box_steps.py). Answers
-    what is kept. A link that asks nothing is not found. Staff see what a shop would,
-    and nothing they answer is kept or emailed."""
+    instead of picking one ("own_words"), with no sign-in (activity/shared_question.py). Blank
+    text with a pick takes back the words sent with it; a null "answer" takes theirs off. With
+    "page", "video_at" and "box" (the page load, how far into the video, and where the words were
+    written) for the steps kept (activity/box_steps.py). Answers what is kept. A link that asks
+    nothing is not found. Staff see what a shop would, and nothing they answer is kept or
+    emailed."""
 
     authentication_classes: list[type] = []
     permission_classes = [permissions.AllowAny]
