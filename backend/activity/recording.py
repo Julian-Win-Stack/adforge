@@ -31,7 +31,7 @@ from jobs import preview_copy
 from jobs.models import ProducedItem
 from outreach.models import ShopLink
 
-from . import devices, timeline
+from . import box_steps, devices, timeline
 from .models import Row, Visit
 
 MOST_ROWS = 200
@@ -62,6 +62,7 @@ _FROM_A_SHARED_PAGE = {
     "video_failed": Row.Kind.SHARED_FAILED,
     "question_seen": Row.Kind.SHARED_ASKED,
     "download_locked": Row.Kind.SHARED_LOCKED,
+    "box_step": Row.Kind.SHARED_ASKED,
 }
 # A viewer id is a plain id the watch page made (a UUID, or its fallback); anything else is
 # kept blank.
@@ -158,8 +159,9 @@ def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_age
 def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> None:
     """What a shared video's page reports to POST /api/shared/<token>/seen/: its plays,
     downloads, presses of the round play button, videos that failed to load, its question
-    coming on screen and presses of a locked Download, stored on the link with no account,
-    with the viewer's id, device and browser (spec #1971)."""
+    coming on screen, steps in its feedback box (activity/box_steps.py) and presses of a locked
+    Download, stored on the link with no account, with the viewer's id, device and browser
+    (spec #1971)."""
     if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
         return
     with never_breaks("shared_seen"):
@@ -183,6 +185,42 @@ def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> No
                 row.details |= _device(user_agent)
             rows.append(row)
         _store(rows, None)
+
+
+def box_did(
+    link: SharedVideo, viewer: str, steps: list[dict[str, Any]], look: box_steps.Look
+) -> None:
+    """Keeps the steps one saved answer took in the feedback box (ticket #2112), in their
+    order."""
+    if not settings.ACTIVITY_RECORDING or not steps:
+        return
+    with never_breaks("box_step"):
+        now = timezone.now()
+        Row.objects.bulk_create(
+            Row(
+                kind=Row.Kind.SHARED_ASKED,
+                at=now + timedelta(microseconds=place),
+                page=look.page,
+                shared_video=link,
+                session_id=link.attachment.message.session_id,
+                viewer=viewer,
+                details=step
+                | {"video_at": look.video_at}
+                | ({"box": look.box} if step["step"] == "sent" else {})
+                | (_device(look.user_agent) if look.user_agent else {}),
+            )
+            for place, step in enumerate(steps)
+        )
+
+
+def box_look(said: Mapping[str, Any], user_agent: str) -> box_steps.Look:
+    """What the page says about where an answer came from."""
+    return box_steps.Look(
+        page=_text(said.get("page"), ID_LIMIT),
+        video_at=box_steps.seconds_in(said.get("video_at")),
+        box=box_steps.box(said.get("box")),
+        user_agent=user_agent,
+    )
 
 
 @contextmanager
@@ -317,6 +355,13 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
             }
         case "question_seen":
             kind = Row.Kind.SHARED_ASKED
+        case "box_step":
+            kind = Row.Kind.SHARED_ASKED
+            if raw.get("step") not in box_steps.FROM_THE_PAGE:
+                return None
+            details |= {"step": raw["step"], "video_at": box_steps.seconds_in(raw.get("video_at"))}
+            if raw["step"] == "writing":
+                details["box"] = box_steps.box(raw.get("box"))
         case "download_locked":
             kind = Row.Kind.SHARED_LOCKED
         case "offer_seen":

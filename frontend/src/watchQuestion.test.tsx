@@ -19,10 +19,13 @@ let posts: Record<string, unknown>[] = [];
 let refuse = false;
 /** The kinds of the rows the page reported. */
 let seen: string[] = [];
+/** The feedback box's steps it reported. */
+let steps: Record<string, unknown>[] = [];
 
 beforeEach(() => {
   posts = [];
   seen = [];
+  steps = [];
   forgetForTests();
   refuse = false;
   window.localStorage.clear();
@@ -47,22 +50,23 @@ async function open(question?: SharedQuestion, download: SharedDownload = { stat
       });
     if (url === "/api/shared/code/answer/") {
       if (refuse) return new Response(null, { status: 500 });
-      const said = JSON.parse(String(init?.body)) as Record<string, string>;
+      const said = JSON.parse(String(init?.body)) as Record<string, string> & {
+        answer: SharedAnswerPick | null;
+      };
       posts.push(said);
       kept = {
         ...kept!,
-        answer: said.answer as SharedAnswerPick,
+        answer: said.answer,
         text_sent: "text" in said,
         own_words: said.text ?? "",
       };
       return Response.json(kept);
     }
-    if (url === "/api/shared/code/seen/")
-      seen.push(
-        ...(JSON.parse(String(init?.body)) as { rows: { kind: string }[] }).rows.map(
-          (row) => row.kind,
-        ),
-      );
+    if (url === "/api/shared/code/seen/") {
+      const { rows } = JSON.parse(String(init?.body)) as { rows: { kind: string }[] };
+      seen.push(...rows.map((row) => row.kind));
+      steps.push(...rows.filter((row) => row.kind === "box_step"));
+    }
     return new Response(null, { status: 204 });
   });
   render(<WatchPage code="code" />);
@@ -106,6 +110,7 @@ async function open(question?: SharedQuestion, download: SharedDownload = { stat
 
 const heading = () => screen.queryByRole("heading")?.textContent ?? null;
 const ASKED = "Is it good enough to post?";
+const SENT = "✓ Sent to Julian. Thank you!";
 /** The quiet lines above and under the question, as shown. */
 const around = () =>
   [...document.querySelectorAll(".question-line")].map((line) => line.textContent);
@@ -130,7 +135,9 @@ test("the question shows when the video ends, and Watch again plays it from the 
 
   fireEvent.click(screen.getByRole("button", { name: "Watch again" }));
   expect(page.video.currentTime).toBe(0);
-  expect(heading()).toBeNull();
+  // The question stays from here on, with the words for a second watch.
+  expect(heading()).toBe(ASKED);
+  expect(around()).toEqual(FIRST);
   expect(page.video.controls).toBe(true);
   expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
 });
@@ -165,7 +172,7 @@ test("each time it asks, the page makes room and moves to the whole question", a
 
   page.play();
   page.wait(1000);
-  expect(asking()).toBeNull();
+  expect(asking()).toBe("true");
   expect(moves).toHaveLength(1);
   page.end();
   page.wait();
@@ -213,6 +220,7 @@ test("the page stays at an open offer box when the question comes", async () => 
   page.play();
   fireEvent.click(screen.getByRole("button", { name: "Download" }));
   expect(screen.getByRole("button", { name: "Add your card" })).toBeTruthy();
+  expect(giveFeedback()).toBeTruthy();
   page.end();
   page.wait();
   expect(screen.getByRole("heading", { name: ASKED })).toBeTruthy();
@@ -304,7 +312,8 @@ test("a pause shows the question, and a press on the picture carries on from the
 
   fireEvent.click(page.video);
   expect(page.video.currentTime).toBe(8);
-  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
+  expect(heading()).toBe(ASKED);
 });
 
 test("a pause before three quarters leaves the video as it is, a later one asks", async () => {
@@ -338,7 +347,8 @@ test("a pause before three quarters leaves the video as it is, a later one asks"
   page.play();
   page.pause(3);
   page.wait();
-  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
+  expect(screen.queryByRole("button", { name: /watch/i })).toBeNull();
   page.play();
   page.pause(7.6);
   page.wait();
@@ -354,7 +364,7 @@ test("after a pause the button is Keep watching, and it carries on from there", 
 
   fireEvent.click(screen.getByRole("button", { name: "Keep watching" }));
   expect(page.video.currentTime).toBe(8);
-  expect(heading()).toBeNull();
+  expect(heading()).toBe(ASKED);
   expect(page.video.controls).toBe(true);
 
   page.end();
@@ -385,7 +395,7 @@ test("a second press on the spot that paused the video plays on, whatever is the
   const choice = screen.getByRole("button", { name: "Yes, I'd post it" });
   fireEvent.click(choice, { detail: 1, clientX: 302, clientY: 501 });
   expect(posts).toEqual([]);
-  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
 
   // Elsewhere, or once they had time to read, it is an answer.
   page.pause();
@@ -403,7 +413,7 @@ test("Space plays on from a pause", async () => {
   page.wait();
   expect(document.activeElement).toBe(page.video);
   fireEvent.keyDown(page.video, { key: " " });
-  expect(heading()).toBeNull();
+  expect(page.video.controls).toBe(true);
 });
 
 test("one tap keeps a Not yet, and the words go on Send", async () => {
@@ -417,7 +427,11 @@ test("one tap keeps a Not yet, and the words go on Send", async () => {
   expect(posts[0]).not.toHaveProperty("text");
   expect(screen.queryByRole("button", { name: "Yes, I'd post it" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Fix it free in AdForge" })).toBeNull();
-  expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+  // The tap is saved, and nothing on the page looks unsent.
+  expect(screen.getByText(SENT)).toBeTruthy();
+  expect(send()).toBeNull();
+  fireEvent.focus(box);
+  expect(send().disabled).toBe(true);
 
   // Words not sent yet stay while they watch again.
   fireEvent.change(box, { target: { value: "The clasp is too big." } });
@@ -425,8 +439,13 @@ test("one tap keeps a Not yet, and the words go on Send", async () => {
   page.end();
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-  expect(await screen.findByText("Sent. Thank you!")).toBeTruthy();
-  expect(posts[1]).toMatchObject({ answer: "product_wrong", text: "The clasp is too big." });
+  expect(await screen.findByText("“The clasp is too big.”")).toBeTruthy();
+  expect(screen.getAllByText(/Sent/)).toHaveLength(1);
+  expect(posts[1]).toMatchObject({
+    answer: "product_wrong",
+    text: "The clasp is too big.",
+    box: "follow_up",
+  });
 });
 
 test("a tap that couldn't be saved says so and can be tapped again", async () => {
@@ -476,10 +495,11 @@ test("someone who watched before is asked at once, beside the round play button"
   expect(screen.getByRole("button", { name: "Play video" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Watch again" })).toBeNull();
   page.play();
-  expect(heading()).toBeNull();
+  expect(heading()).toBe(ASKED);
   page.pause(2);
   page.wait(1000);
-  expect(heading()).toBeNull();
+  expect(heading()).toBe(ASKED);
+  expect(screen.queryByRole("button", { name: /watch/i })).toBeNull();
 });
 
 test("a video that stops to load and plays on is not watched again", async () => {
@@ -505,22 +525,65 @@ test("after the end, moved back without playing, the button is Keep watching", a
   expect(screen.getByRole("button", { name: "Keep watching" })).toBeTruthy();
 });
 
-test("Change brings the four answers back: the same one keeps it, another replaces it", async () => {
+test("Change brings the four answers back, and another replaces the first", async () => {
   await open({ ...UNANSWERED, answer: "product_wrong", text_sent: true, seen_before: true });
-  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(screen.getByText(SENT)).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
-  const same = screen.getByRole("button", { name: "Not yet, the product looks wrong" });
-  expect(same.getAttribute("aria-pressed")).toBe("true");
-  fireEvent.click(same);
-  expect(screen.getByText("You said: Not yet, the product looks wrong")).toBeTruthy();
-  expect(posts).toEqual([]);
-
-  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  const lit = screen.getByRole("button", { name: "Not yet, the product looks wrong" });
+  expect(lit.getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "Not yet, it's not my style" }));
   expect(await screen.findByText("You said: Not yet, it's not my style")).toBeTruthy();
   expect(posts).toMatchObject([{ answer: "not_my_style" }]);
   expect(screen.getByLabelText("What should change? (optional)")).toBeTruthy();
+});
+
+test("a press on the lit answer takes it off, and words then go alone", async () => {
+  await open({ ...UNANSWERED, answer: "not_my_style", seen_before: true });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  const lit = screen.getByRole("button", { name: "Not yet, it's not my style" });
+  fireEvent.click(lit);
+
+  await waitFor(() => expect(lit.getAttribute("aria-pressed")).toBe("false"));
+  expect(posts).toMatchObject([{ answer: null }]);
+  expect(posts[0]).not.toHaveProperty("text");
+  // They are someone who hasn't answered, with the list still open.
+  expect(around()).toEqual(AGAIN);
+  expect(screen.queryByText(SENT)).toBeNull();
+
+  fireEvent.change(ownWords(), { target: { value: "Too fast" } });
+  fireEvent.click(send());
+  expect(await screen.findByText("You said: “Too fast”")).toBeTruthy();
+  expect(posts[1]).toMatchObject({ answer: "own_words", text: "Too fast", box: "own_words" });
+});
+
+test("taken off with words in the row, the words are the answer and the list stays", async () => {
+  await open({ ...UNANSWERED, answer: "yes", seen_before: true });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.change(ownWords(), { target: { value: "Too fast" } });
+  act(() => ownWords().focus());
+  const lit = screen.getByRole("button", { name: "Yes, I'd post it" });
+  fireEvent.click(lit);
+
+  await waitFor(() => expect(lit.getAttribute("aria-pressed")).toBe("false"));
+  expect(posts).toMatchObject([{ answer: "own_words", text: "Too fast" }]);
+  expect(ownWords().value).toBe("Too fast");
+  expect(document.activeElement).toBe(ownWords());
+  // The same words sent again are nothing new.
+  fireEvent.click(send());
+  expect(screen.getByText("You said: “Too fast”")).toBeTruthy();
+  expect(posts).toHaveLength(1);
+});
+
+test("Send while an answer is lit sends the words with it", async () => {
+  await open({ ...UNANSWERED, answer: "yes", seen_before: true });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.change(ownWords(), { target: { value: "Love the music" } });
+  fireEvent.click(send());
+
+  expect(await screen.findByText("“Love the music”")).toBeTruthy();
+  expect(screen.getByText("You said: Yes, I'd post it")).toBeTruthy();
+  expect(posts).toMatchObject([{ answer: "yes", text: "Love the music" }]);
 });
 
 const ownWords = () =>
@@ -544,7 +607,7 @@ test("words go with no tap, show back, and Change brings them back to edit", asy
 
   expect(await screen.findByText("You said: “The music is too loud”")).toBeTruthy();
   expect(posts).toMatchObject([{ answer: "own_words", text: "The music is too loud" }]);
-  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(screen.getByText(SENT)).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByRole("link", { name: "Change it free in AdForge" })).toBeTruthy();
 
@@ -552,7 +615,7 @@ test("words go with no tap, show back, and Change brings them back to edit", asy
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
   expect(ownWords().value).toBe("The music is too loud");
   fireEvent.click(send());
-  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(screen.getByText(SENT)).toBeTruthy();
   expect(posts).toHaveLength(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
@@ -586,13 +649,13 @@ test("a tap sends the words in the row with it, and Change brings them back", as
   expect(await screen.findByText("You said: Not yet, the product looks wrong")).toBeTruthy();
   expect(posts).toMatchObject([{ answer: "product_wrong", text: "The clasp is too big" }]);
   expect(screen.getByText("“The clasp is too big”")).toBeTruthy();
-  expect(screen.getByText("Sent. Thank you!")).toBeTruthy();
+  expect(screen.getByText(SENT)).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
 
   // Another answer takes the same words along; the same answer and words are nothing new.
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
   expect(ownWords().value).toBe("The clasp is too big");
-  fireEvent.click(screen.getByRole("button", { name: "Not yet, the product looks wrong" }));
+  fireEvent.click(send());
   expect(posts).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
   fireEvent.click(screen.getByRole("button", { name: "Not yet, it's not my style" }));
@@ -687,8 +750,103 @@ test.each([
   expect(screen.queryByRole("link", { name: /free/ })).toBeNull();
 });
 
+const giveFeedback = () => screen.queryByRole("button", { name: "Give feedback" });
+
+test("Give feedback opens the question at any moment, and the video plays on", async () => {
+  const page = await open(UNANSWERED);
+  page.play();
+  const pause = vi.spyOn(page.video, "pause");
+  expect(giveFeedback()!.parentElement).toBe(
+    screen.getByRole("link", { name: "Download" }).parentElement,
+  );
+  fireEvent.click(giveFeedback()!);
+
+  expect(heading()).toBe(ASKED);
+  expect(giveFeedback()).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: ASKED }));
+  page.wait();
+  expect(moves).toHaveLength(1);
+  expect(pause).not.toHaveBeenCalled();
+  expect(page.video.controls).toBe(true);
+  // Watching on for the first time is not watching again.
+  expect(around()).toEqual(FIRST);
+
+  page.end();
+  page.wait();
+  expect(moves).toHaveLength(2);
+  expect(around()).toEqual(FIRST);
+});
+
+test("Give feedback goes once the question comes by itself, and a link with none has no button", async () => {
+  const page = await open(UNANSWERED, { state: "none" });
+  expect(giveFeedback()).toBeTruthy();
+  page.play();
+  page.end();
+  expect(giveFeedback()).toBeNull();
+  page.play();
+  expect(giveFeedback()).toBeNull();
+  cleanup();
+
+  await open();
+  expect(giveFeedback()).toBeNull();
+  cleanup();
+  await open({ ...UNANSWERED, seen_before: true });
+  expect(giveFeedback()).toBeNull();
+});
+
+test("a press on an answer right after a late pause by key is an answer", async () => {
+  // The question is there already, so the pointer may rest on it while the video plays.
+  const page = await open(UNANSWERED);
+  page.play();
+  page.end();
+  page.play();
+  const choice = screen.getByRole("button", { name: "Yes, I'd post it" });
+  fireEvent.pointerMove(choice, { clientX: 300, clientY: 500 });
+  page.pause();
+  page.wait();
+  fireEvent.click(choice, { detail: 1, clientX: 300, clientY: 500 });
+  expect(await screen.findByText("You said: Yes, I'd post it")).toBeTruthy();
+});
+
+test("each step in the box is reported with its place in the video, and no words typed", async () => {
+  const page = await open({ ...UNANSWERED, shop_link: "/start/abc" });
+  page.play();
+  page.pause(8);
+  page.wait();
+  fireEvent.click(screen.getByRole("button", { name: "Keep watching" }));
+  page.end();
+  fireEvent.click(screen.getByRole("button", { name: "Watch again" }));
+  page.video.currentTime = 3;
+  fireEvent.change(ownWords(), { target: { value: "T" } });
+  fireEvent.change(ownWords(), { target: { value: "Too" } });
+  fireEvent.change(ownWords(), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Not yet, it's not my style" }));
+  fireEvent.change(await screen.findByLabelText("What should change? (optional)"), {
+    target: { value: "secret" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Yes, I'd post it" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Make another ad free" }));
+  page.wait(6000);
+
+  await waitFor(() =>
+    expect(steps.map((one) => [one.step, one.box, one.video_at])).toEqual([
+      ["opened", undefined, 8],
+      ["keep_watching", undefined, 8],
+      ["watch_again", undefined, 10],
+      ["writing", "own_words", 3],
+      ["writing", "follow_up", 3],
+      ["change", undefined, 3],
+      ["make_another", undefined, 3],
+    ]),
+  );
+  expect(JSON.stringify(steps)).not.toContain("secret");
+  expect(posts[0]).toMatchObject({ video_at: 3, page: expect.any(String) });
+});
+
 test("a happy viewer who can't download is thanked, not told to post it", async () => {
   await open({ ...UNANSWERED, answer: "yes", seen_before: true }, { state: "none" });
   expect(screen.getByRole("heading", { name: "Thank you for your feedback!" })).toBeTruthy();
   expect(screen.queryByText("It's yours. Post it anywhere.")).toBeNull();
+  expect(screen.getByText("✓ Sent to Julian.")).toBeTruthy();
 });

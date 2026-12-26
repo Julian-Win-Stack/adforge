@@ -2,8 +2,8 @@
 good enough to post?". It is asked of whoever opens a link made from a staff account's session,
 staff included, though nothing staff answer is kept. Each viewer's answer is kept against the
 link, with what they type under it, or only their own words with no pick (ticket #2072); they
-may change it later. Staff hear of it by email
-(activity/answer_mail.py)."""
+may change it later, or take it off (ticket #2112). Staff hear of it by email
+(activity/answer_mail.py), and each step is recorded (activity/box_steps.py)."""
 
 from typing import Any
 
@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from chat.models import SharedVideo
 
+from . import box_steps
 from .models import Row, SharedAnswer
 
 TEXT_LIMIT = 2000
@@ -91,13 +92,14 @@ def staff_state(
 ) -> dict[str, Any]:
     """The same for a staff look (activity/staff_looks.py): what a shop would see after this
     `answer` and `text`. None of it is kept, so an opening page always asks afresh."""
+    words = _clean(text) if answer else ""
     address, in_email = (
         shop_link(link, account, sent=False) if answer in _LEAD_ON else (None, False)
     )
     return _page(
         answer,
-        text_sent=bool(_clean(text)),
-        text=_clean(text),
+        text_sent=bool(words),
+        text=words,
         shop_link=address,
         link_in_email=in_email,
         seen_before=answer is not None,
@@ -137,7 +139,11 @@ def says_nothing(answer: str, text: str | None) -> bool:
 
 
 def save(
-    link: SharedVideo, viewer: str, answer: SharedAnswer.Answer, text: str | None = None
+    link: SharedVideo,
+    viewer: str,
+    answer: SharedAnswer.Answer,
+    text: str | None = None,
+    look: box_steps.Look | None = None,
 ) -> tuple[SharedAnswer, bool]:
     """Keeps the viewer's tap, and with `text` what they sent under it. A different answer
     replaces the earlier one and its text, keeping only text that comes with it; under one
@@ -145,10 +151,11 @@ def save(
     whether anything new was."""
     words = _clean(text)
     with transaction.atomic():
-        _, new = SharedAnswer.objects.get_or_create(
+        _, first = SharedAnswer.objects.get_or_create(
             shared_video=link, viewer=viewer, defaults={"answer": answer}
         )
         kept = SharedAnswer.objects.select_for_update().get(shared_video=link, viewer=viewer)
+        new, was, had = first, None if first else kept.answer, kept.text
         if kept.answer != answer:
             kept.answer = answer
             kept.answered_at = timezone.now()
@@ -165,4 +172,29 @@ def save(
             new = True
         if new:
             kept.save()
+    _record(link, viewer, box_steps.between(was, had, kept.answer, kept.text), look)
     return kept, new
+
+
+def take_off(link: SharedVideo, viewer: str, look: box_steps.Look | None = None) -> None:
+    """The viewer took their answer off with no words left: none is kept, as if they had not
+    answered. Staff get no email; the step shows in Activity."""
+    with transaction.atomic():
+        kept = (
+            SharedAnswer.objects.select_for_update()
+            .filter(shared_video=link, viewer=viewer)
+            .first()
+        )
+        if kept is None:
+            return
+        was, had = kept.answer, kept.text
+        kept.delete()
+    _record(link, viewer, box_steps.between(was, had, None, ""), look)
+
+
+def _record(
+    link: SharedVideo, viewer: str, steps: list[dict[str, Any]], look: box_steps.Look | None
+) -> None:
+    from . import recording  # It reads the timeline, which reads this one.
+
+    recording.box_did(link, viewer, steps, look or box_steps.Look())

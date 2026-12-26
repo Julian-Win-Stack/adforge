@@ -19,7 +19,7 @@ from django.utils.dateparse import parse_datetime
 
 from chat.models import Session
 
-from . import staff_looks, stuck_alerts, timeline
+from . import box_steps, staff_looks, stuck_alerts, timeline
 from .models import Mailed, Row
 
 WATCHED = "watched"
@@ -102,7 +102,8 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
     viewers = staff_looks.staff_viewers()
     by_chat: dict[uuid.UUID, list[Row]] = defaultdict(list)
     for row in recent:
-        if staff_looks.counts(row, viewers):
+        # A step in the feedback box neither starts an email nor holds one back.
+        if staff_looks.counts(row, viewers) and not box_steps.step(row):
             by_chat[row.session_id].append(row)  # type: ignore[index]
     found = []
     for chat_id, rows in by_chat.items():

@@ -10,9 +10,10 @@ const POINTS = ["pointermove", "pointerdown", "pointerup", "gotpointercapture"] 
 
 /** While `shrunk`, a press on the spot the pointer was at when the video shrank calls `press`
  * and nothing else: the page moved under a viewer who pressed again to play on, and an answer
- * or Download may be there now. */
+ * or Download may be there now. A pointer left on the feedback box, which stays while the video
+ * plays, was not on the video. */
 export function useSecondPress(shrunk: boolean, press: () => void) {
-  const point = useRef<{ x: number; y: number } | null>(null);
+  const point = useRef<{ x: number; y: number; on: EventTarget | null } | null>(null);
   const latest = useRef(press);
   useEffect(() => {
     latest.current = press;
@@ -20,7 +21,7 @@ export function useSecondPress(shrunk: boolean, press: () => void) {
 
   useEffect(() => {
     const follow = (event: PointerEvent) => {
-      point.current = { x: event.clientX, y: event.clientY };
+      point.current = { x: event.clientX, y: event.clientY, on: event.target };
     };
     for (const name of POINTS) window.addEventListener(name, follow, true);
     return () => {
@@ -31,6 +32,7 @@ export function useSecondPress(shrunk: boolean, press: () => void) {
   useEffect(() => {
     const spot = point.current;
     if (!shrunk || !spot) return;
+    if (spot.on instanceof Element && spot.on.closest(".watch-question-place")) return;
     const since = Date.now();
     const onClick = (event: MouseEvent) => {
       // A key's click has no place on the page.

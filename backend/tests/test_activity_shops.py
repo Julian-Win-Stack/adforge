@@ -173,6 +173,22 @@ def test_two_people_who_stopped_partway_say_the_furthest(julian: User) -> None:
     assert one["app"]["words"] == "Not in the app"
 
 
+def test_a_step_in_the_feedback_box_is_a_line_and_not_the_question_seen(julian: User) -> None:
+    link = video(julian, thread())
+    did(OPENED, link, 3)
+    did(Row.Kind.SHARED_ASKED, link, 4, step="unpicked", **{"from": "yes"})
+    did(Row.Kind.SHARED_ASKED, link, 5, step="writing", box="own_words", video_at=7)
+
+    assert "saw_question" not in row()["groups"]
+    (person,) = opened()["videos"][0]["people"]
+    assert [one["what"] for one in person["rows"]] == [
+        "Started writing, didn't send (0:07 into the video)",
+        "Unpicked: Yes, I'd post it",
+        "opened",
+    ]
+    assert [one["state"] for one in person["steps"]][-2:] != ["reached", "reached"]
+
+
 @pytest.mark.parametrize(("furthest", "group"), [(19.5, "end"), (18.5, "part")])
 def test_a_play_that_stops_within_a_second_of_the_end_reached_it(
     julian: User, furthest: float, group: str

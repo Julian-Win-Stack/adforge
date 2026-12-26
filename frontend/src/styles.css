@@ -7122,6 +7122,29 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   transition: background 120ms;
 }
 
+/* Download, and Give feedback beside it (ticket #2112). */
+.watch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* Download's size, its border included, and second to it. */
+.watch-feedback {
+  padding: 9px 27px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+}
+
+.watch-feedback:hover {
+  background: var(--surface-3);
+}
+
 .watch-download:hover {
   background: var(--main-button-hover);
 }
@@ -7170,8 +7193,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-color: var(--border-focus);
 }
 
-/* While the question shows under it, the video shrinks so both fit (ticket #2015): 522px is the
-   rest of the page. On a screen too short for that, the page moves up to the question. */
+/* Once the question is under it, the video stays small so both fit (tickets #2015, #2112): 522px is
+   the rest of the page. On a screen too short for that, the page moves up to the question. */
 .watch-player .watch-video {
   transition:
     max-height 260ms ease,
@@ -7179,8 +7202,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     filter 250ms linear;
 }
 
-.watch-player[data-resting="true"] .watch-video {
+.watch-page[data-asking="true"] .watch-video {
   max-height: max(250px, calc(100dvh - 522px));
+}
+
+.watch-player[data-resting="true"] .watch-video {
   cursor: pointer;
 }
 
@@ -7244,7 +7270,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     column-gap: 40px;
   }
 
-  .watch-player[data-resting="true"] .watch-video {
+  .watch-page[data-asking="true"] .watch-video {
     max-height: calc(100dvh - 140px);
   }
 
@@ -7368,6 +7394,14 @@ button.watch-question-choice:hover:not(:disabled) {
   margin: 0;
   color: var(--text-2);
   font-size: var(--font-size-14);
+}
+
+/* Under the answer, so a tap reads as saved. */
+.watch-question-sent {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
 }
 
 .watch-question .post-question-text {
