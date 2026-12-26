@@ -91,7 +91,7 @@ def planned_words(job: Job) -> list[str]:
 BAND_HEIGHT = f"about {_percent(290, assembly.FRAME_HEIGHT)} of the frame's height"
 _BAND_WIDTH = _percent(assembly.FRAME_WIDTH - 2 * assembly.SAFE_RIGHT, assembly.FRAME_WIDTH)
 _WORDS_BAND = f"a clear band {BAND_HEIGHT} and {_BAND_WIDTH} of its width, centred across"
-# Sent until spec #2125. Kept for saved chats, which keep the words they were sent (ADR 0026).
+# Sent until spec #2125: a record of what saved chats were sent (ADR 0026). No code reads it.
 DEC25_ROOM_FOR_WORDS = (
     f"{_OVER_FOOTAGE}, so a shot framed with the product in the middle leaves them no clear "
     "place. When you draw each of these shots, place the product so an empty area is left "
@@ -105,7 +105,7 @@ ROOM_FOR_WORDS = (
     "picture request. A plain part of the place fills it, such as wall, sky or floor. Keep the "
     f"band out of the strips the apps cover: {_APP_STRIPS}."
 )
-# Sent until spec #2125. Kept for saved chats, which keep the words they were sent (ADR 0026).
+# Sent until spec #2125: a record of what saved chats were sent (ADR 0026). No code reads it.
 DEC25_ROOM_CHECK = (
     'This scene carries the planned words "{line}". Check that the picture leaves an empty '
     "area for them, clear of the product and faces: a picture is cheaper to change now than "

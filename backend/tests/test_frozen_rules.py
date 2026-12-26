@@ -1012,3 +1012,35 @@ def test_the_words_room_notes_name_the_band_and_keep_the_ones_sent_before() -> N
         "across, for them, clear of the product and faces and out of the strips the apps cover: "
         "a picture is cheaper to change now than after the clip is filmed. "
     )
+
+
+def test_the_plan_box_says_the_line_is_large_and_how_much_room_it_needs() -> None:
+    from agents.plan_tools import OneAgentReplannedScene
+
+    box = OneAgentReplannedScene.model_fields["words_on_screen"].description
+    assert box == (
+        'The words shown on screen during this scene, or "none". The words page shows them over '
+        "this scene, large, so write about 6 words, two lines at most; the owner's own words and "
+        "a quoted review stay word for word. Decide each scene's line by the on-screen words "
+        "advice in this tool's description. Blank on a kept scene keeps what it said. "
+        "The words are drawn over the finished footage and cannot move the product, so a shot "
+        "that carries words needs an empty area for them in its picture. That area is a clear "
+        "band about 15% of the frame's height, off the product and faces, so plan the shot "
+        "with it."
+    )
+
+
+def test_the_word_sizes_and_the_order_for_no_room_match_the_agreed_words() -> None:
+    from agents.plan_words import WORD_SIZES
+
+    assert WORD_SIZES == (
+        "Size the words to be read on a phone, as CSS font-size on the 1080 by 1920 frame: the "
+        "opening line about 96 px, every other full line about 80 px, a small label (a time, a "
+        "place) about 64 px, and nothing under 60 px. A centred line holds about 17 letters at "
+        "96 px, 20 at 80 px and 25 at 64 px. When a line has no room at its size, try these in "
+        "order: break it onto two lines; move it to another clear spot or another moment of the "
+        "same shot; say it in fewer words; put it on the next shot, though it was planned for this "
+        "one; and only last make it smaller, never under 60 px. The owner's own lines and a quoted "
+        "review keep every word, so they wrap, move or go smaller instead. A line never covers a "
+        "face or the product to make room. "
+    )

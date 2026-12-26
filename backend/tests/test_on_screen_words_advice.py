@@ -37,19 +37,6 @@ def test_the_plan_box_points_to_the_advice_and_still_asks_for_room() -> None:
     assert OLD_BOX not in box
 
 
-def test_the_plan_box_says_the_line_is_large_and_how_much_room_it_needs() -> None:
-    assert _box() == (
-        'The words shown on screen during this scene, or "none". The words page shows them over '
-        "this scene, large, so write about 6 words, two lines at most; the owner's own words and "
-        "a quoted review stay word for word. Decide each scene's line by the on-screen words "
-        "advice in this tool's description. Blank on a kept scene keeps what it said. "
-        "The words are drawn over the finished footage and cannot move the product, so a shot "
-        "that carries words needs an empty area for them in its picture. That area is a clear "
-        "band about 15% of the frame's height, off the product and faces, so plan the shot "
-        "with it."
-    )
-
-
 def test_the_planned_lines_at_the_edit_step_point_to_the_advice() -> None:
     assert "on-screen words advice" in WORDS_ADVICE
     assert OLD_BOX not in WORDS_ADVICE
@@ -77,6 +64,24 @@ def test_one_scene_edit_with_words_does_not_ask_about_the_plan() -> None:
 def test_the_words_page_and_the_editing_tips_give_the_same_sizes() -> None:
     edit = playbooks.read("edit")
     assert WORD_SIZES in TOOLS["write_words_page"]
-    for size in ("about 96 px", "about 80 px", "about 64 px", "under 60 px"):
-        assert size in WORD_SIZES and size in edit
+    for told, holds, row in (
+        (
+            "the opening line about 96 px",
+            "about 17 letters at 96 px",
+            "| Opening line | about 96 px | about 17 |",
+        ),
+        (
+            "every other full line about 80 px",
+            "20 at 80 px",
+            "| Every other full line | about 80 px | about 20 |",
+        ),
+        (
+            "a small label (a time, a place) about 64 px",
+            "25 at 64 px",
+            "| Small label (a time, a place) | about 64 px | about 25 |",
+        ),
+    ):
+        assert told in WORD_SIZES and holds in WORD_SIZES
+        assert row in edit
+    assert "nothing under 60 px" in WORD_SIZES and "nothing goes under 60 px" in edit
     assert "115 px" not in edit
