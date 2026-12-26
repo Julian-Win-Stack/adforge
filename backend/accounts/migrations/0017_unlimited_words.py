@@ -29,7 +29,7 @@ class Migration(migrations.Migration):
             model_name="offersettings",
             name="after_lines",
             field=models.TextField(
-                default="First {spots} shops:\n{price} once. No renewal. | You pay {price} once today for one month of unlimited videos. You pay again only if you buy another month in the app.\nFixes to your ads are free | You can fix the ads you created as many times as you want, and the fixes don't use up your limit.\nMoney back for 14 days | Not happy? Email us within 14 days and you get your {price} back.",
+                default="First {spots} shops:\n{price} once. No renewal. | You pay {price} once today for one month of unlimited videos. You pay again only if you buy another month in the app.\nFixes to your ads are free | You can fix the ads you created as many times as you want.\nMoney back for 14 days | Not happy? Email us within 14 days and you get your {price} back.",
                 help_text='The headline, then one row a line: "lead | detail".',
             ),
         ),
@@ -47,7 +47,7 @@ class Migration(migrations.Migration):
             model_name="offersettings",
             name="before_lines",
             field=models.TextField(
-                default="First {spots} shops:\nUnlimited free video ads now | Free until the day we launch, in a few weeks.\n{price} once. No renewal. | We charge your card {price} once, on the day we launch, for one month of unlimited videos. You pay again only if you buy another month in the app.\nFixes to your ads are free | You can fix the ads you created as many times as you want, and the fixes don't use up your limit.\nMoney back for 14 days | We email you on the day we launch and charge your card. Not happy? Email us within 14 days and you get your {price} back.",
+                default="First {spots} shops:\nUnlimited free video ads now | Free until the day we launch, in a few weeks.\n{price} once. No renewal. | We charge your card {price} once, on the day we launch, for one month of unlimited videos. You pay again only if you buy another month in the app.\nFixes to your ads are free | You can fix the ads you created as many times as you want.\nMoney back for 14 days | We email you on the day we launch and charge your card. Not happy? Email us within 14 days and you get your {price} back.",
                 help_text='The headline, then one row a line: "lead | detail".',
             ),
         ),

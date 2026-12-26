@@ -18,7 +18,8 @@ pytestmark = pytest.mark.django_db
 
 # The words a machine can hold, among ones staff wrote.
 COUNTED = {
-    "before_lines": f"First {{spots}} shops:\n{say_unlimited.BEFORE_ROW}\nMine | {{price}}.",
+    "before_lines": f"First {{spots}} shops:\n{say_unlimited.BEFORE_ROW}\nMine | {{price}}."
+    "\nFixes are free | Fix them as many times as you want, and the fixes don't use up your limit.",
     "after_lines": "Our offer:\nNeed more than {ads}? | Email us and we add more for a small"
     " extra price.\nMine | {price}.",
     "saved_line": "Your card is saved. You have {ads} ads, free until launch day.",
@@ -77,6 +78,7 @@ def test_apply_changes_only_the_count_and_a_second_run_changes_nothing() -> None
         "First {spots} shops:",
         models.BEFORE_LINES.split("\n")[1],
         "Mine | {price}.",
+        "Fixes are free | Fix them as many times as you want.",
     ]
     assert offer.after_lines == "Our offer:\nMine | {price}."
     assert offer.saved_line == OfferSettings().saved_line

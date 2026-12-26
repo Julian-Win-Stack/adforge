@@ -17,6 +17,11 @@ BEFORE_ROW = (
     " then? Ask us and we add more, free."
 )
 AFTER_LEAD = "Need more than {ads}?"
+# The end of the fixes row that hinted at a limit, and what it becomes.
+FIXES = (
+    "as many times as you want, and the fixes don't use up your limit.",
+    "as many times as you want.",
+)
 # The line once the card is saved, in each wording a machine started with or was given.
 SAVED_LINES = (
     "Your card is saved. You have {ads} ads a month, free until launch day.",
@@ -41,6 +46,8 @@ def _starting(field: str) -> str:
 
 
 def _new_text(field: str, saved: str) -> str:
+    if field in ("before_lines", "after_lines"):
+        saved = saved.replace(*FIXES)
     rows = saved.split("\n")
     if field == "before_lines":
         new_row = _starting(field).split("\n")[1]

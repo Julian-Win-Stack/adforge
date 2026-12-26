@@ -187,8 +187,7 @@ class MoreAdsAsk(models.Model):
 # The box Julian approved on Dec 13 2026 (#1544 shape: headline, then rows). Each row after
 # the headline is a bold lead and a quieter detail, split by "|".
 _FIXES_ROW = (
-    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
-    " and the fixes don't use up your limit."
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want."
 )
 BEFORE_LINES = "\n".join(
     [

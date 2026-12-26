@@ -34,8 +34,7 @@ LINES = [
     "Unlimited free video ads now | Free until the day we launch, in a few weeks.",
     "$20 once. No renewal. | We charge your card $20 once, on the day we launch, for one month of"
     " unlimited videos. You pay again only if you buy another month in the app.",
-    "Fixes to your ads are free | You can fix the ads you created as many times as you want,"
-    " and the fixes don't use up your limit.",
+    "Fixes to your ads are free | You can fix the ads you created as many times as you want.",
     "Money back for 14 days | We email you on the day we launch and charge your card. Not"
     " happy? Email us within 14 days and you get your $20 back.",
 ]
