@@ -75,6 +75,11 @@ _OUT_OF_MONEY_CODES = {"insufficient_quota", "billing_hard_limit_reached"}
 _BLOCKED_CODES = {"content_policy_violation", "content_filter", "moderation_blocked"}
 # Why an answer stopped before the end when the safety filter stopped what the model wrote.
 _FILTERED = "content_filter"
+# How Bedrock refuses reasoning or a summary another service sealed (seen Dec 26 2026).
+_BEDROCK_REFUSED_SEALS: dict[tuple[str | None, str], str] = {
+    ("validation_error", "invalid encrypted reasoning"): "reasoning",
+    ("validation_error", "invalid encrypted summary"): "summary",
+}
 # Upright, the shape of the clips the portrait becomes.
 _PORTRAIT_SIZE: Any = catalog.DRAW_SIZE
 
@@ -144,6 +149,26 @@ class OpenAIProvider:
             if settings.AZURE_SECOND_KEY and settings.OPENAI_TEXT_ON_AZURE
             else None
         )
+
+        # Staff's GPT Producer chats run on Amazon Bedrock while its key is set.
+        self._bedrock_client = (
+            openai.OpenAI(
+                api_key=settings.OPENAI_BEDROCK_API_KEY,
+                base_url=settings.OPENAI_BEDROCK_BASE_URL,
+                max_retries=0,
+                timeout=catalog.ANSWER_SECONDS,
+            )
+            if settings.OPENAI_BEDROCK_API_KEY
+            else None
+        )
+
+    def _turn_client(self, request: TurnRequest, on_openai: bool) -> tuple[openai.OpenAI, str]:
+        """The client an agent's turn is asked of, and the model's name there."""
+        if not request.on_gpt_bedrock or on_openai:
+            return self._text_client(on_openai, request.model), request.model
+        if self._bedrock_client is None:
+            raise NotSetUp("The chat runs on Amazon Bedrock, and OPENAI_BEDROCK_API_KEY is not set")
+        return self._bedrock_client, catalog.BEDROCK_GPT_MODELS[request.model]
 
     def _text_client(self, on_openai: bool, model: str) -> openai.OpenAI:
         if not on_openai:
@@ -245,17 +270,18 @@ class OpenAIProvider:
         options = _reasoning()
         if request.purpose == "produce":
             options.update(store=False, include=["reasoning.encrypted_content"])
-            kept = _gpt_settings_body(request.gpt_settings)
+            kept = _gpt_settings_body(request)
             if kept_reasoning := kept.pop("reasoning", None):
                 options.setdefault("reasoning", {}).update(kept_reasoning)
             if kept:
                 # The Responses API accepts image options. This SDK has no named argument yet.
                 options["extra_body"] = kept
+        client, model = self._turn_client(request, on_openai)
         create = partial(
             _turn_response,
-            self._text_client(on_openai, request.model),
+            client,
             request,
-            model=request.model,
+            model=model,
             instructions=request.instructions,
             tools=[_tool(spec) for spec in request.tools],
             **options,
@@ -342,13 +368,14 @@ class OpenAIProvider:
     def compact(self, request: TurnRequest, *, on_openai: bool = False) -> CompactionReply:
         cache_ends: list[_CacheEnd] | None = [] if settings.GPT_PRODUCER_CACHE_MARKS else None
         items = _conversation(request, cache_ends=cache_ends)
+        client, model = self._turn_client(request, on_openai)
         # The compact endpoint is stateless. Its raw output can retain input messages
         # that are not described by the SDK's output item union.
         ask = partial(
-            self._text_client(on_openai, request.model).responses.with_raw_response.compact,
-            model=request.model,
+            client.responses.with_raw_response.compact,
+            model=model,
             instructions=request.instructions,
-            extra_body=_gpt_settings_body(request.gpt_settings) or None,
+            extra_body=_gpt_settings_body(request) or None,
         )
         try:
             raw = _ask_with_encrypted_recovery(request, on_openai, items, ask)
@@ -764,11 +791,13 @@ def _reasoning() -> dict[str, Any]:
     return {"reasoning": {"summary": summary}} if summary else {}
 
 
-def _gpt_settings_body(kept: GptProducerSettings) -> dict[str, dict[str, str]]:
+def _gpt_settings_body(request: TurnRequest) -> dict[str, dict[str, str]]:
+    kept = request.gpt_settings
     body = {}
     if effort := kept.get("reasoning_effort"):
         body["reasoning"] = {"effort": effort}
-    if compression := kept.get("context_compression"):
+    # Bedrock refuses a request that names any image option (Dec 26 2026).
+    if (compression := kept.get("context_compression")) and not request.on_gpt_bedrock:
         body["image"] = {"context_compression": compression}
     return body
 
@@ -817,7 +846,7 @@ def _ask_with_encrypted_recovery[Reply](
     prefix, live = items[:retained], items[retained:]
     reasoning = [item for item in live if item.get("type") == "reasoning"]
     ids = [id_ for item in reasoning if isinstance(id_ := item.get("id"), str)]
-    service = "azure-openai" if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
+    service = catalog.text_service(on_gpt_bedrock=request.on_gpt_bedrock, on_openai=on_openai)
     foreign = summary is not None and summary.block.get("service") != service
     dropped = False
     sent = items
@@ -826,20 +855,26 @@ def _ask_with_encrypted_recovery[Reply](
             return ask(input=sent)
         except openai.BadRequestError as error:
             detail = _bad_request_detail(error)
-            named_live = not dropped and _mentions_encrypted_item(
-                error, detail, live, offset=retained, kind="reasoning"
+            # Bedrock names the kind of item it can't read, not which one.
+            bedrock_kind = _BEDROCK_REFUSED_SEALS.get((error.code, detail))
+            named_live = not dropped and (
+                bedrock_kind == "reasoning"
+                or _mentions_encrypted_item(error, detail, live, offset=retained, kind="reasoning")
             )
-            if error.code == "invalid_encrypted_content" and foreign and not named_live:
+            unreadable = error.code == "invalid_encrypted_content" or bedrock_kind is not None
+            if unreadable and foreign and not named_live:
                 raise CompactionRefused(
                     f"{service} rejected the Producer's sealed summary", reasoning_dropped=dropped
                 ) from None
 
-            named_prefix = _mentions_encrypted_item(error, detail, prefix)
+            named_prefix = bedrock_kind == "summary" or _mentions_encrypted_item(
+                error, detail, prefix
+            )
             if (
                 reasoning
                 and not dropped
                 and (named_live or not named_prefix)
-                and _refused_reasoning(error.code, detail, ids)
+                and (unreadable or _refused_reasoning(error.code, detail, ids))
             ):
                 safe = _redact_encrypted(detail, prefix)
                 safe = _redact_encrypted(safe, reasoning, placeholder="[encrypted reasoning]")
@@ -898,8 +933,6 @@ def _bad_request_detail(error: openai.BadRequestError) -> str:
 
 
 def _refused_reasoning(code: str | None, message: str, ids: Sequence[str]) -> bool:
-    if code == "invalid_encrypted_content":
-        return True
     if code not in (None, "invalid_request_error"):
         return False
     # A pairing or missing-item error must identify reasoning we actually sent.

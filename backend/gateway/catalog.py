@@ -5,11 +5,17 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 
+from .types import AZURE_TEXT, BEDROCK_TEXT
+
 DRAW_SIZE = "720x1280"
 
 PRODUCER_MODEL = "claude-opus-5-5"
 PRODUCER_MODELS = (PRODUCER_MODEL, "gpt-6.3-astra")
 CLAUDE_MAX_OUTPUT_TOKENS = 64_000
+# What Amazon Bedrock calls each GPT model we may ask it for. The global profile costs
+# OpenAI's own price; the regional ones cost 10% more. gpt-6.2-sol isn't here: its terms
+# aren't accepted on our AWS account, and a first call could accept them.
+BEDROCK_GPT_MODELS = {"gpt-6.3-astra": "global.openai.gpt-6.3-astra"}
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
 PHOTO_LABEL_MODEL = "gpt-6.2-sol"
@@ -262,6 +268,16 @@ CONTEXT_WINDOW: dict[str, ContextWindow] = {
         context=1_000_000, max_input=1_000_000 - CLAUDE_MAX_OUTPUT_TOKENS
     ),
 }
+
+
+def text_service(*, on_gpt_bedrock: bool, on_openai: bool) -> str:
+    """The service that answers a GPT agent's turn or summary, as its calls and its sealed
+    summaries name it. `on_openai` is the fallback's route."""
+    if on_openai:
+        return "openai"
+    if on_gpt_bedrock:
+        return BEDROCK_TEXT
+    return AZURE_TEXT if settings.OPENAI_TEXT_ON_AZURE else "openai"
 
 
 def max_input_tokens(model: str) -> int:

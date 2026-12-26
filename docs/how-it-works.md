@@ -1,7 +1,7 @@
 # How it works, part by part
 
 The [README](../README.md) gives the overview. [CONTEXT.md](../CONTEXT.md) defines the terms.
-One Producer handles every chat. New chats use Claude Opus 5.5 by default and can start on GPT 6.3 Astra when the box sets `PRODUCER_MODEL=gpt-6.3-astra`. Each chat keeps the model from its first Producer turn. Saved conversations still show their cards, versions and finished ads. [Producer](../backend/agents/producer.py) · [One Producer](adr/0024-one-agent-makes-the-whole-ad.md) · [Model choice](adr/0043-the-box-picks-the-producers-model-and-a-chat-keeps-it.md)
+One Producer handles every chat. New chats use Claude Opus 5.5 by default and can start on GPT 6.3 Astra when the box sets `PRODUCER_MODEL=gpt-6.3-astra`. Each chat keeps the model from its first Producer turn. Staff accounts' Astra chats can run on Amazon Bedrock; every other account's run on Azure. Saved conversations still show their cards, versions and finished ads. [Producer](../backend/agents/producer.py) · [One Producer](adr/0024-one-agent-makes-the-whole-ad.md) · [Model choice](adr/0043-the-box-picks-the-producers-model-and-a-chat-keeps-it.md)
 
 ## One agent, from product link to finished ad
 

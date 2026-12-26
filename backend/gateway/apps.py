@@ -61,6 +61,12 @@ class GatewayConfig(AppConfig):
                 "stays on the main account",
                 ", ".join(f"ADFORGE_AZURE_{name}" for name in _SECOND_AZURE_SETTINGS),
             )
+        if settings.OPENAI_BEDROCK_API_KEY:
+            logger.warning(
+                "New %s Producer chats of staff accounts go to %s; every other account's do not",
+                ", ".join(catalog.BEDROCK_GPT_MODELS),
+                _host(settings.OPENAI_BEDROCK_BASE_URL),
+            )
         tracing.say_if_off()
 
 

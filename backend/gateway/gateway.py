@@ -40,6 +40,8 @@ from gateway import service_limits
 from . import call_observer, catalog
 from .models import ModelCall, SystemPrompt
 from .types import (
+    AZURE_TEXT,
+    BEDROCK_TEXT,
     EDITING_FOR,
     FREE_EXAMPLE_PICTURES,
     OPENAI_COMPACTION,
@@ -128,7 +130,6 @@ _save_picture_intent: ContextVar[bool] = ContextVar("save_picture_intent", defau
 # The purposes Azure refused in this step. Photo-dropping, sheet splitting, and remaking
 # an answer must all keep using OpenAI, including after an intermediate probe succeeds.
 _text_routes: ContextVar[set[str] | None] = ContextVar("text_routes", default=None)
-AZURE_TEXT = "azure-openai"
 _AZURE_PRODUCER_RETRY_DELAYS = (5.0, 20.0)
 _AZURE_PICTURE_REFUSAL = "image processing blocked due to content policy violation"
 _AZURE_INPUT_PICTURE_FLAG = "azure_input_picture_refused"
@@ -373,6 +374,22 @@ def producer_model(session: Session, *, pin: bool = False) -> str:
     return model
 
 
+def _on_gpt_bedrock(session: Session, model: str) -> bool:
+    """Whether the chat's GPT Producer runs on Amazon Bedrock: only a staff account's chat
+    does, while the setting is on (Julian, Dec 26 2026: "every account, except from the staff
+    account which is mine should use azure"). A chat stays on the service it started on, and
+    one that left Bedrock when the setting was turned off stays away: the services can't read
+    each other's sealed summaries. Read afresh for each call, as the chat's owner can change."""
+    if not (settings.OPENAI_BEDROCK_API_KEY and model in catalog.BEDROCK_GPT_MODELS):
+        return False
+    last = (
+        ModelCall.objects.filter(session=session, purpose__in=("produce", "summarize_producer"))
+        .values_list("provider", flat=True)
+        .last()
+    )
+    return last in (None, BEDROCK_TEXT) and _staff_chat(session)
+
+
 def take_turn(
     *,
     session: Session,
@@ -417,6 +434,8 @@ def take_turn(
     gpt_producer = measure_cache and model.startswith("gpt-")
     if gpt_producer and session.gpt_producer_settings is None:
         session.refresh_from_db(fields=["gpt_producer_settings"])
+    on_gpt_bedrock = gpt_producer and _on_gpt_bedrock(session, model)
+    load = partial(_load_for_gpt, on_bedrock=on_gpt_bedrock)
     request: TurnRequest
 
     def keep_gpt_settings(reported: GptProducerSettings) -> None:
@@ -444,7 +463,7 @@ def take_turn(
         instructions=instructions,
         handoff=handoff,
         tools=tuple(tools),
-        images=tuple(shown) if uses_file_ids else tuple(_load(image) for image in shown),
+        images=tuple(shown) if uses_file_ids else tuple(map(load, shown)),
         on_reasoning_dropped=drop_reasoning,
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=load_for_claude if uses_file_ids else None,
@@ -455,6 +474,7 @@ def take_turn(
         on_gpt_settings=(
             keep_gpt_settings if gpt_producer and session.gpt_producer_settings is None else None
         ),
+        on_gpt_bedrock=on_gpt_bedrock,
         direct=uses_file_ids and _on_direct(session),
         on_bedrock_busy=_may_go_direct(session) if uses_file_ids else None,
         on_bedrock_failed=_may_go_direct(session, failed=True) if uses_file_ids else None,
@@ -554,7 +574,7 @@ def take_turn(
         assert on_compaction_room is not None
         fitted, fitted_pictures = _turn_input(on_compaction_room(), tools)
         request = dataclasses.replace(
-            request, handoff=fitted, images=tuple(_load(image) for image in fitted_pictures)
+            request, handoff=fitted, images=tuple(map(load, fitted_pictures))
         )
         record_handoff = _without_reasoning(fitted)
         return record_handoff, _shown(fitted_pictures)
@@ -563,7 +583,7 @@ def take_turn(
         None,
         purpose,
         request.model,
-        provider.name,
+        BEDROCK_TEXT if request.on_gpt_bedrock else provider.name,
         record_handoff,
         take,
         images,
@@ -825,21 +845,23 @@ def compact_producer(
     conversation: Sequence[Happened],
     on_recorded: Callable[[ModelCall], None],
     tools: Sequence[ToolSpec] = (),
-    on_openai: bool | None = None,
+    service: str | None = None,
 ) -> dict[str, Any]:
-    """Compact on the Producer's route, or explicitly on one service after a refusal."""
+    """Compact on the Producer's route, or explicitly on one `service` after a refusal."""
     purpose = "summarize_producer"
     model = producer_model(session)
     handoff, shown = _turn_input(conversation, tools)
+    on_gpt_bedrock = _on_gpt_bedrock(session, model) if service is None else service == BEDROCK_TEXT
     request = TurnRequest(
         purpose,
         model,
         instructions,
         handoff,
         tuple(tools),
-        tuple(_load(image) for image in shown),
+        tuple(_load_for_gpt(image, on_bedrock=on_gpt_bedrock) for image in shown),
         on_reasoning_dropped=partial(_reasoning_dropped, session),
         gpt_settings=cast(GptProducerSettings, session.gpt_producer_settings or {}),
+        on_gpt_bedrock=on_gpt_bedrock,
     )
     provider = cast(CompactingProvider, _override) if _override is not None else _openai()
     told = _Told(instructions, tuple(tools))
@@ -853,7 +875,9 @@ def compact_producer(
         return _Made(
             result={
                 "type": OPENAI_COMPACTION,
-                "service": _compaction_service(direct),
+                "service": catalog.text_service(
+                    on_gpt_bedrock=request.on_gpt_bedrock, on_openai=direct
+                ),
                 "items": reply.items,
             },
             output={"returned_summary": True},
@@ -872,12 +896,12 @@ def compact_producer(
             ),
         )
 
-    if on_openai is None:
+    if service is None:
         return _text_recorded(
             None,
             purpose,
             model,
-            "openai",
+            BEDROCK_TEXT if request.on_gpt_bedrock else "openai",
             record_handoff,
             make,
             images,
@@ -890,9 +914,9 @@ def compact_producer(
         None,
         purpose,
         model,
-        _compaction_service(on_openai),
+        service,
         record_handoff,
-        lambda: make(on_openai),
+        lambda: make(service == "openai" and settings.OPENAI_TEXT_ON_AZURE),
         images,
         session=session,
         told=told,
@@ -901,10 +925,6 @@ def compact_producer(
         save_intent=True,
         on_recorded=on_recorded,
     )
-
-
-def _compaction_service(on_openai: bool) -> str:
-    return AZURE_TEXT if settings.OPENAI_TEXT_ON_AZURE and not on_openai else "openai"
 
 
 def _with_service_compaction[Answer](
@@ -922,7 +942,7 @@ def _with_service_compaction[Answer](
 
     from agents.producer_summary import compaction_for_service
 
-    service = _compaction_service(on_openai)
+    service = catalog.text_service(on_gpt_bedrock=request.on_gpt_bedrock, on_openai=on_openai)
 
     def with_block(block: dict[str, Any]) -> TurnRequest:
         count = len(request.images) + compaction_picture_count(block["items"])
@@ -1670,12 +1690,14 @@ def _say_out_of_money(
     """Record for the developer, once per ad and service, that `service` refused a call
     because our account there is out of money, say it in the server log, and email staff
     (activity/stuck_alerts.py, at most once a Pacific day per account). OpenAI's refusal on
-    our Azure copy (`provider` AZURE_TEXT) is named Azure OpenAI."""
+    our Azure copy (`provider` AZURE_TEXT) is named Azure OpenAI, and on Amazon's Bedrock."""
     from activity import stuck_alerts
     from jobs.notices import post_out_of_money, product_for
 
-    if service == "OpenAI" and provider == AZURE_TEXT:
-        service = "Azure OpenAI"
+    if service == "OpenAI":
+        service = {AZURE_TEXT: "Azure OpenAI", BEDROCK_TEXT: "Amazon Bedrock"}.get(
+            provider, service
+        )
     logger.warning("%s refused a call for money: %s", service, refused)
     if session is None and job is not None:
         session = job.session
@@ -2088,14 +2110,15 @@ def _text_recorded[Result](
 
     Azure's first safety refusal reaches us before the blocked-answer remakes. A GPT
     Producer can also move to OpenAI until its work is done after an Azure outage, or stay
-    there after Azure refuses a shop's picture.
+    there after Azure refuses a shop's picture. A chat on Bedrock (`provider` BEDROCK_TEXT)
+    keeps to it: only staff's do, and no other service could read its summaries.
     """
     from chat.models import Session
 
     routes = _text_routes.get()
     if routes is None:
         routes = set()
-    on_azure = settings.OPENAI_TEXT_ON_AZURE
+    on_azure = settings.OPENAI_TEXT_ON_AZURE and provider != BEDROCK_TEXT
     producer = (
         session if not single_attempt and on_azure and _gpt_producer_call(purpose, model) else None
     )
@@ -2767,6 +2790,12 @@ def load_for_claude(image: Image) -> LoadedImage:
     from .anthropic_adapter import sends_pictures_inline
 
     return _sent_copy(image) if sends_pictures_inline() else _load(image)
+
+
+def _load_for_gpt(image: Image, *, on_bedrock: bool) -> LoadedImage:
+    """`image` as a GPT agent is sent it: on Bedrock its sent copy, as 50 full PNGs could pass
+    the most one request there takes (57 MB passed and 66 MB was refused, Dec 26 2026)."""
+    return _sent_copy(image) if on_bedrock else _load(image)
 
 
 # A picture's sent copy is kept as `sent-<hash of its stored bytes>.jpg` at the file store's

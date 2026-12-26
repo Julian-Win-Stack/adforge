@@ -9,9 +9,18 @@ if [[ -e deploy/.env || -e deploy/gate.caddy ]]; then
   exit 1
 fi
 export SITE_ADDRESS=http://localhost WEBSITE_ADDRESS=http://website.localhost
-compose=(docker compose -p check-door -f deploy/compose.yml)
+# Only the ports asked below: CI's machine sometimes has 443 taken, and then the door can't start.
+ports=$(mktemp --suffix=.yml)
+cat > "$ports" <<'YAML'
+services:
+  web:
+    ports: !override
+      - "80:80"
+      - "127.0.0.1:8000:8001"
+YAML
+compose=(docker compose -p check-door -f deploy/compose.yml -f "$ports")
 touch deploy/.env deploy/gate.caddy
-trap 'docker rm -f check-door-old check-door-new > /dev/null 2>&1; "${compose[@]}" down -v > /dev/null 2>&1 || true; rm -f deploy/.env deploy/gate.caddy' EXIT
+trap 'docker rm -f check-door-old check-door-new > /dev/null 2>&1; "${compose[@]}" down -v > /dev/null 2>&1 || true; rm -f deploy/.env deploy/gate.caddy "$ports"' EXIT
 
 "${compose[@]}" build page
 "${compose[@]}" run --rm --no-deps -T page
