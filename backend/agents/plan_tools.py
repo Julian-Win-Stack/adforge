@@ -107,7 +107,8 @@ class OneAgentReplannedScene(FreeScenePlan):
         "shows them over this scene, large, so write about 6 words, two lines at most; the "
         "owner's own words and a quoted review stay word for word. Decide each scene's line by "
         "the on-screen words advice in this tool's description. Blank on a "
-        f"kept scene keeps what it said. {plan_words.WORDS_NEED_ROOM}",
+        f"kept scene keeps what it said. {plan_words.WORDS_NEED_ROOM} That area is a clear band "
+        "about 15% of the frame's height, off the product and faces, so plan the shot with it.",
     )
     carries: str = Field(
         default="",
