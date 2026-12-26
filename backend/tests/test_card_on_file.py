@@ -40,6 +40,10 @@ LINES = [
 ]
 CARD_OFFER = {
     "kind": "card",
+    "founder_note": "Hi, I'm Julian. I build AdForge by myself.\nI need 10 paying shops to get into"
+    " a startup program. Will you be one? Add your card and I work for you: I fix what is wrong in"
+    " your ads, and I build what your shop asks for. If $20 is a problem for you, email me at"
+    " hello@adforge.media. I answer myself.",
     "lines": LINES,
     "note": "",
     "button": "Add your card",

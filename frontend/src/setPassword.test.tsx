@@ -18,6 +18,7 @@ const USED: FreeAdsLimit = {
   month: null,
   offer: {
     kind: "card",
+    founder_note: "",
     lines: ["First 20 shops:"],
     note: "",
     button: "Add your card",

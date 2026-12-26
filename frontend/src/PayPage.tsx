@@ -115,6 +115,7 @@ function PayForm({ email: given }: { email: string }) {
     <form className="pay-page-form" onSubmit={(event) => void go(event)} noValidate>
       {page.account && <p className="pay-page-for">For your account {page.account}</p>}
       <OfferBox
+        founderNote={page.box.founder_note}
         lines={page.box.lines}
         note={page.box.note}
         button={page.box.button}

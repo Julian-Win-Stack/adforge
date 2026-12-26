@@ -1,15 +1,46 @@
 import { Fragment, useRef, type ReactNode } from "react";
 import { CheckIcon } from "./icons";
-import { offerRow } from "./offerText";
+import { offerLines, offerRow } from "./offerText";
 import { offerSeen, type OfferPlace } from "./pageSeen";
 import { useHalfOnScreen } from "./useHalfOnScreen";
 
-/** The founding offer as a shop sees it (spec #1544): the first line as its headline, each
+const EMAIL = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/;
+
+/** Julian's note at the top of the box (ticket #2114): its first line bold, the rest quiet
+ * running text, and an email address in it a link that writes to him. A row, so that his
+ * video can sit at the note's left. */
+function FounderNote({ text }: { text: string }) {
+  const [first, ...rest] = offerLines(text);
+  if (!first) return null;
+  const words = (line: string) =>
+    line.split(EMAIL).map((piece, index) =>
+      index % 2 ? (
+        <a key={index} href={`mailto:${piece}`}>
+          {piece}
+        </a>
+      ) : (
+        piece
+      ),
+    );
+  return (
+    <div className="offer-box-founder">
+      <div className="offer-box-founder-words">
+        <strong className="offer-box-lead">{words(first)}</strong>
+        {rest.map((line, index) => (
+          <p key={index}>{words(line)}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The founding offer as a shop sees it (spec #1544): Julian's note, the first line as its headline, each
  * other line as a ticked row (a bold lead over a quieter detail, split at "|"), the quiet
  * note under a thin rule, the main button with its words beside it, and the small print
  * whose {terms} is a link to the Terms. Every word comes from the server: none is written
  * here. */
 export function OfferBox({
+  founderNote,
   lines,
   note = "",
   button,
@@ -22,6 +53,7 @@ export function OfferBox({
   beforeButton,
   afterButton,
 }: {
+  founderNote: string;
   lines: string[];
   note?: string;
   button: string;
@@ -47,6 +79,7 @@ export function OfferBox({
   const pieces = smallPrint.split("{terms}");
   return (
     <div ref={box} className="offer-box" data-area="Offer box">
+      <FounderNote text={founderNote} />
       {headline && <h3 className="offer-box-headline">{headline}</h3>}
       {rest.length > 0 && (
         <ul className="offer-box-rows">

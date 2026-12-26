@@ -1,0 +1,44 @@
+# A person asks for the card, in every offer box
+
+Approved by Julian on Dec 25, 2026. [Ticket #2114](https://github.com/Julian-Win-Stack/adforge/issues/2114).
+
+## What we saw
+
+Shops want the video file and still don't add a card ([ADR 0061](0061-the-file-goes-only-to-shops-with-a-card.md)):
+at least 9 of the 51 shops Julian sent an ad to pressed Download and none saved a card; of the 8 that
+signed up, 4 opened the offer box and none saved a card. The box was a price list with no face, from
+a company nobody knows. Julian reads that as a trust problem, not a price problem.
+
+## What we decided
+
+- **Julian asks, in his own words.** The offer box opens with a short note from him, above the
+  headline: who he is, why he asks, what the shop gets from him.
+- **The reason is the startup program, not the money.** He needs 10 paying shops to get into one. It
+  is true, and it explains why somebody he never met is asked for a card.
+- **A shop for which the price is a problem is told to email him.** He answers himself and decides
+  there. Few will, and he doesn't mind those who do.
+- **At every offer place**, not only at the Download press: See pricing, the out-of-ads stop, a sent
+  ad's page and the pay link. We first wanted it at Download only, to keep the other boxes short; but
+  the shop trusts us no more in those, so length was the wrong thing to save.
+- **Not after a failed charge.** That shop already said yes.
+- **His words are saved, not in the code.** Staff edit one note for before launch and one for after
+  on the Offer page. An empty note draws nothing.
+
+## What we turned down
+
+- **Pity** ("please help me, I'm struggling"): it asks for a favour where he offers work.
+- **Naming bigger companies that ask the same, or the startup program**: neither helps a shop decide,
+  and both invite doubt.
+- **A printed discount number**: every shop would take it. A shop that writes gets its price in his
+  reply.
+- **A line saying the program is why the price is so low**: Julian took it out.
+
+## What would change our mind
+
+Shops that read the note and still save no card. Then the doubt is about the ads or the price, and the
+note only makes the box longer.
+
+## What it changes in the app
+
+`OfferSettings.before_founder_note` and `after_founder_note`, `founding_offer.py:_box`,
+`frontend/src/OfferBox.tsx` and the Offer page.

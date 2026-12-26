@@ -152,6 +152,7 @@ export function PricingWindow({
         <p className="invite-dialog-text pricing-window-count">{pricingCountLine(limit)}</p>
         {offer && (
           <OfferBox
+            founderNote={offer.founder_note}
             lines={offer.lines}
             button={offer.button}
             note={offer.note}

@@ -20,6 +20,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   {
     title: "Before launch",
     fields: [
+      { name: "before_founder_note", label: "Your note before launch", rows: 7 },
       { name: "before_lines", label: "Lines before launch", rows: 10 },
       { name: "before_note", label: "Quiet line before launch", rows: 3 },
       { name: "before_button", label: "Button before launch" },
@@ -30,6 +31,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   {
     title: "After launch",
     fields: [
+      { name: "after_founder_note", label: "Your note after launch", rows: 7 },
       { name: "after_lines", label: "Lines after launch", rows: 10 },
       { name: "after_note", label: "Quiet line after launch", rows: 3 },
       { name: "after_button", label: "Button after launch" },
@@ -196,6 +198,10 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
               Placeholders: {"{ads}"} {"{price}"} {"{spots}"} {"{free_ads}"}
             </p>
             <p className="offer-form-hint">
+              Your note: it opens the box, with its first line bold. An email address in it becomes
+              a link. Left empty, the box starts at its headline.
+            </p>
+            <p className="offer-form-hint">
               Lines: the first line is the headline. Each other line is a row, written as bold words
               | quieter words under them.
             </p>
@@ -296,6 +302,7 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
             <section className="offer-preview-item" aria-label="Before launch preview">
               <h2>Before launch</h2>
               <OfferBox
+                founderNote={fill(draft.before_founder_note)}
                 lines={offerLines(fill(draft.before_lines))}
                 note={fill(draft.before_note)}
                 button={fill(draft.before_button)}
@@ -311,6 +318,7 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
             <section className="offer-preview-item" aria-label="After launch preview">
               <h2>After launch</h2>
               <OfferBox
+                founderNote={fill(draft.after_founder_note)}
                 lines={offerLines(fill(draft.after_lines))}
                 note={fill(draft.after_note)}
                 button={fill(draft.after_button)}
@@ -322,6 +330,7 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
             <section className="offer-preview-item" aria-label="Failed charge preview">
               <h2>Failed charge</h2>
               <OfferBox
+                founderNote=""
                 lines={offerLines(fill(draft.failed_line))}
                 button={fill(draft.failed_button)}
                 smallPrint=""

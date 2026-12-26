@@ -11,6 +11,7 @@ afterEach(cleanup);
 
 const offer = (kind: ShopOffer["kind"]): ShopOffer => ({
   kind,
+  founder_note: "Hi, I'm Julian.",
   lines: ["First 20 shops:", "One line."],
   note: "",
   button_note: "",
@@ -130,6 +131,7 @@ test("the Pricing window shows the count and the server's offer, and its button 
 
   const pricing = screen.getByRole("dialog", { name: "Pricing" });
   expect(pricing.textContent).toContain("You have 2 of 3 free ads left.");
+  expect(pricing.textContent).toContain("Hi, I'm Julian.");
   expect(pricing.textContent).toContain("First 20 shops:");
   await userEvent.click(screen.getByRole("button", { name: "Add your card" }));
   expect(onPress).toHaveBeenCalledWith("card");

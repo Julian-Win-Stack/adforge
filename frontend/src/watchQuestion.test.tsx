@@ -209,6 +209,7 @@ test("asked on opening, the page moves again once the video has its size, but no
 test("the page stays at an open offer box when the question comes", async () => {
   const box: ShopOffer = {
     kind: "card",
+    founder_note: "",
     lines: ["Add a card to download this ad"],
     note: "",
     button: "Add your card",

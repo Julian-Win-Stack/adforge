@@ -10052,6 +10052,38 @@ button.shop-words-chip {
   background: var(--box-ground);
 }
 
+/* Julian's note opens the box: a row, so his video can stand at the words' left. */
+.offer-box-founder {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.offer-box-founder-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.offer-box-founder-words p {
+  margin: 0;
+}
+
+.offer-box-founder-words a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .offer-box-headline {
   margin: 0;
   font-family: var(--font-display);

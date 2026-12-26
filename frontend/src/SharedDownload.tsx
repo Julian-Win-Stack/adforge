@@ -123,6 +123,7 @@ export function SharedDownload({
       {alone}
       <div ref={box} className="watch-offer" tabIndex={-1}>
         <OfferBox
+          founderNote={offer.founder_note}
           lines={offer.lines}
           note={offer.note}
           button={offer.button}

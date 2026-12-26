@@ -405,10 +405,12 @@ export type OfferMonth = {
 
 /** The founding offer as a shop is shown it: every word filled on the server, except
  * {terms} in the small print, which the box turns into a link. The first line is the
- * headline; each other line is a row, "lead | detail". `note` is the quiet line under the
- * rows and `button_note` the words beside the button; either may be empty. */
+ * headline; each other line is a row, "lead | detail". `founder_note` is Julian's own note
+ * above the headline, `note` the quiet line under the rows and `button_note` the words beside
+ * the button; each may be empty. */
 export type ShopOffer = {
   kind: "card" | "pay" | "retry";
+  founder_note: string;
   lines: string[];
   note: string;
   button: string;
@@ -1008,11 +1010,13 @@ export type OfferSettings = {
   ads_a_month: number;
   price: number;
   spots: number;
+  before_founder_note: string;
   before_lines: string;
   before_note: string;
   before_button: string;
   before_button_note: string;
   before_small_print: string;
+  after_founder_note: string;
   after_lines: string;
   after_note: string;
   after_button: string;
@@ -1660,8 +1664,9 @@ function shopOfferOf(value: unknown): ShopOffer | null {
     return null;
   return {
     kind: offer.kind,
+    // An older server sends none of the notes: the box then draws nothing for them.
+    founder_note: typeof offer.founder_note === "string" ? offer.founder_note : "",
     lines: offer.lines as string[],
-    // A server from before the rows sends neither: the box then draws nothing for them.
     note: typeof offer.note === "string" ? offer.note : "",
     button: offer.button,
     button_note: typeof offer.button_note === "string" ? offer.button_note : "",

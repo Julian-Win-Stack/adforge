@@ -19,6 +19,7 @@ const ASK: SharedDownload = {
   shop_link: "https://app.test/start/own",
   box: {
     kind: "card",
+    founder_note: "Hi, I'm Julian.",
     lines: ["Add a card to download this ad", "Unlimited videos | Free until we launch."],
     note: "",
     button: "Add your card",
@@ -152,6 +153,7 @@ test("on an ad sent to a shop with no card, Download asks for the card or leads 
 
   expect(screen.getByRole("heading", { name: "Add a card to download this ad" })).toBeTruthy();
   const free = screen.getByRole("link", { name: "Make your own ad free first" });
+  expect(screen.getByText("Hi, I'm Julian.")).toBeTruthy();
   expect(free.getAttribute("href")).toBe("https://app.test/start/own");
   expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
   expect(rightClickOpens()).toBe(false);
