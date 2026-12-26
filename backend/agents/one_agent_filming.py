@@ -561,7 +561,7 @@ class FilmScene(AdTool):
                             call, scene, picture, self.check_wrong_proof
                         )
                     reusable_media.check_ancestry(
-                        scene, [picture.file, *([end.file] if end else [])]
+                        scene, [picture.file, *([end.file] if end else [])], filming=True
                     )
                     if picture.scene_id != scene.pk:
                         source = picture

@@ -11,6 +11,7 @@ from agents import tasks
 from agents.loop import SHOWN_EARLIER, ToolResult
 from agents.models import ToolCall
 from agents.one_agent_pictures import ShowSceneCloseFrame, UseShopPhoto
+from agents.scene_agent.silent import SHOWN_AS_IT_IS
 from agents.scene_prompts import (
     PINNED_CAMERA_PACE,
     PRODUCT_STAYS_STILL,
@@ -21,7 +22,7 @@ from chat.models import Attachment, Message, PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
-from jobs import library, notices, photo_quality, work
+from jobs import library, notices, on_screen_check, photo_quality, work
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 from jobs.picture_rules import BEFORE_FILM_FACT
 
@@ -333,6 +334,28 @@ def test_out_of_range_crops_are_fitted_and_previewed(
     cropped = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert cropped.sent is not None
     assert cropped.sent["form"]["focus_x"] == 100
+
+    # A page of the product itself is shown as it is, whatever the call asks.
+    Job.objects.get().product.library.filter(number=1).update(
+        kind="how-to", on_screen="yes", on_screen_note=on_screen_check.OWN_SCREEN_OR_PAGE
+    )
+    producer.told(
+        "Open on the shop's page.",
+        (
+            "use_shop_photo",
+            {"scene": 1, "library_item": 1, "method": "draw_around", "around": "A desk."},
+        ),
+        "Here is the page.",
+    )
+    assert (
+        SHOWN_AS_IT_IS.format(number=1, fit="cut it to", bands="")
+        in (results_of("use_shop_photo")[-1])
+    )
+    page = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("pk")
+    assert page.sent is not None
+    assert (page.sent["form"]["how"], page.sent["form"]["sharpened"]) == ("cropped", False)
+    assert not fake_model.edits_asked and not producer.steps.held
+
     producer.told(
         "Check an unusable crop.",
         ("show_close_frame", {"scene": 1, "closeness": "NaN"}),

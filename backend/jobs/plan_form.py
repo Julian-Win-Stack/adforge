@@ -198,6 +198,22 @@ REAL_PRODUCT_FACT = (
     f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}"
 )
 
+# Spec #2125, change 12. Read at the end of the plan's start_photo box.
+SCREEN_OR_PAPER_FACT = (
+    "Some products are used on a screen or on paper and have no body to film: software, an app, "
+    "a site, a download, a printable, the inside of a book or a course. The picture model makes "
+    "up what is on a screen or a page it draws. So the scene that shows what the buyer gets and "
+    "does with it shows the shop's own picture of that screen or page, in one of two ways. "
+    "Either the scene starts from the picture as it is: its number here, with the screen or page "
+    "still in the clip and only the camera, the light or what is around it moving. Or the "
+    "picture is laid over the footage on the words page: this box null, and shows and carries "
+    "name its library number and what the viewer reads in it. Either way it fills most of the "
+    "frame's width, for long enough to take in; a small screen or page at the back of a scene "
+    "does not count as showing it. Choose a picture the list says is shown as it is. One the "
+    "on-screen check speaks against is left out of the words page, and the picture model redraws "
+    "it when a shot starts from it."
+)
+
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
 PHOTO_THIS_WAY_BOX = (
@@ -316,7 +332,7 @@ class FreeScenePlan(ProductShotChoices):
     start_photo: int | None = Field(
         default=None,
         description="The library number of an original shop photo or a page-video frame "
-        "of this ad's product option, or null to draw.",
+        f"of this ad's product option, or null to draw. {SCREEN_OR_PAPER_FACT}",
     )
     text_only: bool = Field(
         description="True only for a words-page scene the owner asked to have no clip."

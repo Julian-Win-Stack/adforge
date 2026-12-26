@@ -57,7 +57,9 @@ def failed_picture_notes(sources: Iterable[ProducedItem]) -> str:
     return " ".join(notes)
 
 
-def check_ancestry(scene: Scene, files: Iterable[str]) -> None:
+def check_ancestry(scene: Scene, files: Iterable[str], *, filming: bool = False) -> None:
+    """Refuse a picture made from one the owner excluded, a part this scene doesn't hold, or a
+    how-to photo. `filming` lets through a how-to that is shown as it is."""
     keys = set(files)
     if not keys:
         return
@@ -66,7 +68,7 @@ def check_ancestry(scene: Scene, files: Iterable[str]) -> None:
     if scene_references.excluded_among(scene, ancestry):
         raise loop.Refused("The owner excluded a photo used to make that picture. Use another.")
     hard_list.refuse_part_picture_elsewhere(scene, ancestry)
-    hard_list.refuse_how_to_photo(scene.job, ancestry)
+    hard_list.refuse_how_to_photo(scene.job, ancestry, filming=filming)
 
 
 def starting_picture(scene: Scene, number: int) -> ProducedItem:
@@ -313,7 +315,7 @@ def use_clip(call: ToolCall, scene: Scene, source: ProducedItem) -> ProducedItem
             files.append(pinned["file"])
     if source_picture is not None:
         files.append(source_picture.file)
-    check_ancestry(scene, files)
+    check_ancestry(scene, files, filming=True)
     picture = use_picture(call, scene, source_picture) if source_picture is not None else None
     step = _finished_step(call, scene, SceneStep.Kind.CLIP, source, picture=picture)
     clip = ProducedItem.objects.create(
