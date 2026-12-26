@@ -57,8 +57,8 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    the buyer misses without the product and the scene that shows why to buy it at this price, then
    the change: what the first and the last shot show, what in the picture differs because of the
    product, and where the ad ends. What a stranger would say of those two pictures alone gives the
-   story its shape: two pictures tell it (about 15 seconds), or it is built, with what they miss
-   and why to buy each in a shot of its own (about 20 seconds, 22 at most). Each shot has optional
+   story its shape: two pictures tell it (about 15 seconds), or it is built: what they miss,
+   the change, why to buy in a shot of its own, and the after (about 20 seconds, 22 at most). Each shot has optional
    private boxes: what it does for the story (written before the shot), what someone does because
    of the change, the line on screen (about 6 words) and whose it is, and what a viewer must see to
    follow the story ([Length from the parts](adr/0064-a-storys-length-comes-from-its-parts.md);

@@ -47,12 +47,12 @@ customer or gives a review.
 
 - The length is advice, not a limit. A story's length is its shots added up, and its shots come from its shape, not from the name of its type. Put the first and the last picture side by side with no words, and ask what a stranger would say.
 - Two pictures tell it: the stranger wants the product from those two alone (a plain outfit, then the same outfit with the product). The parts are the before, which shows what the person misses, the change, and the after held: about 11.5 seconds of shots, about 15 with the end card.
-- Two pictures are not enough: the stranger asks "so what?" of the problem, or "why this one, at this price?" of the product. A practical product or a price that needs a reason is usually here. The parts are the setup, what they miss, the change, why to buy, and the after held: about 17 seconds of shots, about 20 with the end card, 22 at most.
-- There, what they miss is a shot of its own: what being without the product costs the person, or that it keeps happening, seen in the frame. Why to buy is a shot of its own too, seen with no voice: the product doing the thing that gets the person there, or a close look at it in use that shows what it is made of or how it is made. Words on screen may name it and do not count alone.
+- Two pictures are not enough: the stranger asks "so what?" of the problem, or "why this one, at this price?" of the product. A practical product or a price that needs a reason is usually here. The parts are what they miss, the change, why to buy, and the after held: about 17 seconds of shots, about 20 with the end card, 22 at most.
+- There, what they miss is the first shot: who this is, without the product, and what they miss. A second shot of it is worth its seconds only when it adds the cost. Why to buy is a shot of its own, seen with no voice: the product doing the thing that gets the person there, or a close look at it in use that shows what it is made of or how it is made. Words on screen may name it and do not count alone.
 - Under 15 there is rarely room for the moment and what comes after it; past 30 every extra clip costs the owner more and viewers leave.
 - Keep only the shots the story needs: the moment the product changes something, and the after. A shot that repeats the one before makes the middle sag. In a story, keep the parts of its shape.
 - In an ad over 20 seconds, show and name the product early.
-- When the owner picks a length shorter than the shots need, join the setup and what they miss into one first shot without the product, and keep the turn and the after. When they pick a longer one, add a shot the story needs rather than slowing one, because a slowed shot reads as slow motion.
+- When the owner picks a length shorter than the shots need, keep one first shot of what they miss, without the product, and keep the turn and the after. When they pick a longer one, add a shot the story needs rather than slowing one, because a slowed shot reads as slow motion.
 
 ## What makes an ad false
 
