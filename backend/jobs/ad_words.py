@@ -41,6 +41,9 @@ class RenderedPage(TypedDict):
     layer: str
     text: list[str]
     review: NotRequired[words_page.ReviewRecord | None]
+    # True when the app's end card was drawn on a page of its own. A drawing from before that
+    # let the caption rules restyle the card, so the next join draws it again.
+    card_apart: NotRequired[bool]
 
 
 class WordsAnswer(TypedDict):
@@ -284,7 +287,15 @@ def loads(pictures: dict[str, str]) -> dict[str, words_page.Picture]:
 
 
 def layer_of(page: Page | None) -> str | None:
-    return page["layer"] if page else None
+    """The drawing an ad of this page is known by: the page's own, or the one that replaced it
+    when the page was drawn before its card was kept apart."""
+    if page is None:
+        return None
+    if not _card_sealed(page, page):
+        redrawn = page.get("redrawn")
+        if redrawn is not None and _card_sealed(page, redrawn):
+            return redrawn["layer"]
+    return page["layer"]
 
 
 def timings_of(timeline: AdTimeline) -> list[list[float]]:
@@ -301,9 +312,43 @@ TIMELINE_MOVED = (
 def _rendered_for(page: Page, timeline: AdTimeline) -> RenderedPage | None:
     timings = timings_of(timeline)
     redrawn = page.get("redrawn")
-    if redrawn is not None and redrawn["timings"] == timings:
+    if redrawn is not None and redrawn["timings"] == timings and _card_sealed(page, redrawn):
         return redrawn
-    return page if page["timings"] == timings and not page.get("card_changed") else None
+    drawn = page["timings"] == timings and not page.get("card_changed")
+    return page if drawn and _card_sealed(page, page) else None
+
+
+def _card_sealed(page: Page, drawing: RenderedPage) -> bool:
+    return not page.get("app_card") or drawing.get("card_apart", False)
+
+
+# Parts the Producer's words from the app's card in a page's saved HTML.
+_CARD_MARK = "\n<!-- The app's end card -->\n"
+
+
+def with_card(words_html: str, card_html: str) -> str:
+    """The page as saved: the Producer's words over the scenes, then the app's card. A mark the
+    Producer copied back from the saved page is dropped, so only the app's own parts them."""
+    return f"{words_html.replace(_CARD_MARK.strip(), '')}{_CARD_MARK}{card_html}"
+
+
+def words_and_card(page: Page) -> tuple[str, str]:
+    """The saved page's words HTML and its app card HTML ("" when the Producer typed the
+    card), which are drawn apart."""
+    html = page["html"]
+    if not page.get("app_card"):
+        return html, ""
+    if _CARD_MARK in html:
+        words_html, _, card_html = html.partition(_CARD_MARK)
+        return words_html, card_html
+    # A page saved before the mark: the card is its last section and that card's own styles.
+    start = html.rfind('<section id="example-card"')
+    if start < 0:
+        return html, ""
+    style = html.rfind("<style>", 0, start)
+    if style >= 0 and "#example-card" in html[style:start]:
+        start = style
+    return html[:start], html[start:]
 
 
 def card_by_app(job: Job) -> bool:
@@ -392,10 +437,16 @@ def _measured(
 
 
 def measure_saved(job: Job, timeline: AdTimeline) -> None:
-    """Before a join reuses an earlier render, measure a saved page drawn for this timeline."""
+    """Before a join reuses an earlier render, measure a saved page drawn for this timeline. A
+    page drawn before its card was kept apart is drawn again first, so the join makes the ad
+    anew instead of keeping one whose card the captions restyled."""
     page = job.words_page
-    if page is not None and (saved := _rendered_for(page, timeline)) is not None:
+    if page is None:
+        return
+    if (saved := _rendered_for(page, timeline)) is not None:
         _measured(job, timeline, saved)
+    elif not _card_sealed(page, page):
+        raise _RedrawNeeded(job, timeline)
 
 
 def review_for_join(job: Job, timeline: AdTimeline) -> words_page.ReviewRecord | None:
@@ -444,17 +495,19 @@ def _redraw(needed: _RedrawNeeded) -> None:
             "The saved words page drawing could not be read. Redrawing it from its HTML.",
             Message.Level.PROBLEM,
         )
+    words_html, card_html = words_and_card(page)
     try:
         with TemporaryDirectory(prefix="ad-words-") as folder:
             with drawing(job):
                 drawn = words_page.draw_words_draft(
-                    page["html"],
+                    words_html,
                     seconds=timeline.seconds,
                     cuts=timeline.cuts,
                     output=Path(folder) / "words.mov",
                     files=loads(page["pictures"]),
                     brand_colours=page["brand_colours"],
                     sample_frames=False,
+                    card=card_html,
                 )
             if drawn.value is None:
                 raise DrawingFailed("\n".join(drawn.problems))
@@ -466,6 +519,7 @@ def _redraw(needed: _RedrawNeeded) -> None:
         "text": list(drawn.value.text),
         "review": drawn.value.review.record() if drawn.value.review is not None else None,
         "layer": layer,
+        "card_apart": True,
     }
     updated = page.copy()
     updated["redrawn"] = redrawn
@@ -476,13 +530,15 @@ def _redraw(needed: _RedrawNeeded) -> None:
 def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
     saved = _rendered_for(page, timeline)
     assert saved is not None
+    words_html, card_html = words_and_card(page)
     with drawing(job):
         inspected = words_page.inspect_words_page(
-            page["html"],
+            words_html,
             seconds=timeline.seconds,
             cuts=timeline.cuts,
             files=loads(page["pictures"]),
             brand_colours=page["brand_colours"],
+            card=card_html,
         )
     review = inspected.value
     if review is None:

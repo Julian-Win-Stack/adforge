@@ -96,11 +96,12 @@ def _drawn_card(job: Job) -> dict[str, tuple[int, int, int, int]]:
         name: file_store.read(key) for name, key in assets.pictures.items() if f'"{name}"' in html
     }
     drawn = words_page.draw_words_frame(
-        _painted(html),
+        "",
         seconds=3,
         at=2.9,
         cuts=(words_page.Cut(0, 1),),
         files=files,
+        card=_painted(html),
     )
     assert drawn.value is not None, drawn.problems
     return _boxes(drawn.value)

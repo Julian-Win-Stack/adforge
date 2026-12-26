@@ -18,6 +18,10 @@ Use Inter, Cormorant Garamond and Archivo Black by font-family name. An animated
 shows its first frame. Scripts, event handlers, embedded pages and link or base tags are
 removed. Outside resources are still refused.
 Use literal strings or an element's attribute for text in CSS content and list markers.
+
+The app's end card (`card`) is drawn as a page of its own, from the end of the last cut on, so
+no rule, tag or animation of the words page reaches the card, and none of the card's reaches the
+words.
 """
 
 import asyncio
@@ -40,7 +44,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -50,8 +54,8 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from bs4 import BeautifulSoup
 from django.conf import settings
 from PIL import Image
+from playwright.async_api import BrowserContext, CDPSession, Page, Route, async_playwright
 from playwright.async_api import Error as BrowserError
-from playwright.async_api import Route, async_playwright
 from tinycss2 import (  # type: ignore[import-untyped]
     parse_blocks_contents,
     parse_component_value_list,
@@ -75,6 +79,7 @@ _MOV_HEADER_BYTES = 64 * 1024
 _MOV_SAMPLE_BYTES = 128
 _ORIGIN = "https://words-page.invalid"
 _PAGE_URL = f"{_ORIGIN}/"
+_CARD_URL = f"{_ORIGIN}/end-card"
 _TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+-][0-9]+(?:\.[0-9]+)?)?")
 _END_CARD_TIMING = re.compile(r"end-card:(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
 _DOM_ID = "data-words-page-item"
@@ -101,6 +106,9 @@ _CLOCK_CSS = """
     *, *::before, *::after {animation-play-state:paused!important;}
 }
 """
+
+# The card fills the frame from its edges.
+_CARD_CSS = "\nbody{margin:0;}"
 
 _FONT_FILES = (
     *(
@@ -1187,6 +1195,9 @@ class _WordsPage:
     font_css: str
     notes: list[str] = field(default_factory=list)
     referenced_pictures: set[str] = field(default_factory=set)
+    # The app's end card, drawn on its own page. Its timed elements are numbered on from the
+    # words page's, and `intervals`, `problems`, `notes` and the pictures above cover both.
+    card_html: str = ""
 
 
 def frame_count(seconds: float, frame_rate: int) -> int:
@@ -1475,6 +1486,40 @@ def _prepare(
     cuts: Sequence[TimelineCut],
     files: Mapping[str, Picture],
     brand_colours: Sequence[str] = (),
+    card: str = "",
+) -> _WordsPage:
+    words = _prepare_page(html, seconds, cuts, files, brand_colours)
+    if not card:
+        return words
+    drawn = _prepare_page(
+        card,
+        seconds,
+        cuts,
+        files,
+        brand_colours,
+        first_item=len(words.intervals),
+        base_css=_CARD_CSS,
+    )
+    return replace(
+        words,
+        intervals=words.intervals + drawn.intervals,
+        visible_intervals=words.visible_intervals + drawn.visible_intervals,
+        problems=tuple(dict.fromkeys((*words.problems, *drawn.problems))),
+        notes=words.notes + drawn.notes,
+        referenced_pictures=words.referenced_pictures | drawn.referenced_pictures,
+        card_html=drawn.html,
+    )
+
+
+def _prepare_page(
+    html: str,
+    seconds: float,
+    cuts: Sequence[TimelineCut],
+    files: Mapping[str, Picture],
+    brand_colours: Sequence[str],
+    *,
+    first_item: int = 0,
+    base_css: str = "",
 ) -> _WordsPage:
     soup = BeautifulSoup(html, "html.parser")
     problems: list[str] = []
@@ -1567,7 +1612,7 @@ def _prepare(
                         f"{given_time} plays {start:g} to {end:g}, in order within the "
                         f"{seconds:g}-second ad."
                     )
-            tag[_DOM_ID] = str(len(intervals))
+            tag[_DOM_ID] = str(first_item + len(intervals))
             intervals.append((start, end))
         inherited = max(start, parent_start), min(end, parent_end)
         if tag.has_attr(_DOM_ID):
@@ -1584,7 +1629,7 @@ def _prepare(
         for number, value in enumerate(brand_colours, 1)
         if re.fullmatch(r"#[0-9a-fA-F]{6}", value)
     )
-    style.string = _CLOCK_CSS + (f"\n:root{{{palette}}}" if palette else "")
+    style.string = _CLOCK_CSS + base_css + (f"\n:root{{{palette}}}" if palette else "")
     if soup.html is not None:
         head = soup.html.head or soup.new_tag("head")
         if head.parent is None:
@@ -1605,10 +1650,15 @@ def _prepare(
 
 
 def referenced_pictures(
-    html: str, *, seconds: float, cuts: Sequence[TimelineCut], files: Mapping[str, Picture]
+    html: str,
+    *,
+    seconds: float,
+    cuts: Sequence[TimelineCut],
+    files: Mapping[str, Picture],
+    card: str = "",
 ) -> set[str]:
     """Find named pictures left in renderable markup before opening the browser."""
-    source = _prepare(html, seconds, cuts, files)
+    source = _prepare(html, seconds, cuts, files, card=card)
     return set() if source.problems else source.referenced_pictures
 
 
@@ -1690,26 +1740,69 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
+@dataclass(frozen=True)
+class _Sheet:
+    """One open page of the drawing, set to the ad's clock: the words page or the end card."""
+
+    page: Page
+    compositor: CDPSession
+    moving: bool
+
+    async def screenshot(self) -> bytes:
+        picture = await self.compositor.send(
+            "Page.captureScreenshot",
+            {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
+        )
+        return b64decode(picture["data"])
+
+
+async def _open_sheet(context: BrowserContext, address: str, source: _WordsPage) -> _Sheet:
+    page = await context.new_page()
+    try:
+        await page.goto(address, wait_until="networkidle")
+    except BrowserError as error:
+        raise _PageLoadFailed("The words page could not load.") from error
+    if any(note.startswith('The font "') for note in source.notes):
+        allowed_fonts = sorted(
+            _GENERIC_FONTS | _CSS_DEFAULTS | {name.casefold() for name in FONT_NAMES}
+        )
+        await page.evaluate(_USE_SHIPPED_FONTS, allowed_fonts)
+    await page.add_style_tag(content=source.font_css)
+    moving = await page.evaluate(_SETUP_CLOCK, source.intervals)
+    await page.evaluate("() => document.fonts.ready.then(() => true)")
+    await page.wait_for_load_state("networkidle")
+    compositor = await context.new_cdp_session(page)
+    await compositor.send(
+        "Emulation.setDefaultBackgroundColorOverride",
+        {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
+    )
+    return _Sheet(page, compositor, moving)
+
+
 async def _draw(
     source: _WordsPage,
     seconds: Iterable[float],
     deadline: float,
     problems: list[str],
     *,
+    card_start: float,
     write_frame: Callable[[int, bytes], Awaitable[None]] | None = None,
     inspection: _Inspection | None = None,
     recoveries: Sequence[RecoveredCut] = (),
 ) -> bytes | None:
     loaded: dict[str, tuple[bytes, str]] = {}
     recovered_words: dict[int, dict[int, str]] = {cut.scene: {} for cut in recoveries}
+    documents = {_PAGE_URL: source.html}
+    if source.card_html:
+        documents[_CARD_URL] = source.card_html
 
     async def route_asset(route: Route) -> None:
         url = route.request.url
-        if url == _PAGE_URL and route.request.is_navigation_request():
+        if url in documents and route.request.is_navigation_request():
             await route.fulfill(
                 content_type="text/html; charset=utf-8",
                 headers={"Content-Security-Policy": _CSP},
-                body=source.html.encode(),
+                body=documents[url].encode(),
             )
             return
         if (
@@ -1762,32 +1855,9 @@ async def _draw(
             )
             await context.add_init_script(_BOOTSTRAP)
             await context.route("**/*", route_asset)
-            page = await context.new_page()
-            try:
-                await page.goto(_PAGE_URL, wait_until="networkidle")
-            except BrowserError as error:
-                raise _PageLoadFailed("The words page could not load.") from error
-            if any(note.startswith('The font "') for note in source.notes):
-                allowed_fonts = sorted(
-                    _GENERIC_FONTS | _CSS_DEFAULTS | {name.casefold() for name in FONT_NAMES}
-                )
-                await page.evaluate(_USE_SHIPPED_FONTS, allowed_fonts)
-            await page.add_style_tag(content=source.font_css)
-            moving = await page.evaluate(_SETUP_CLOCK, source.intervals)
-            await page.evaluate("() => document.fonts.ready.then(() => true)")
-            await page.wait_for_load_state("networkidle")
-            compositor = await context.new_cdp_session(page)
-            await compositor.send(
-                "Emulation.setDefaultBackgroundColorOverride",
-                {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
-            )
-
-            async def screenshot() -> bytes:
-                picture = await compositor.send(
-                    "Page.captureScreenshot",
-                    {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
-                )
-                return b64decode(picture["data"])
+            words = await _open_sheet(context, _PAGE_URL, source)
+            card = await _open_sheet(context, _CARD_URL, source) if source.card_html else None
+            sheet = words
 
             frame = None
             last_visibility = None
@@ -1797,9 +1867,13 @@ async def _draw(
             for number, second in enumerate(seconds):
                 if problems:
                     return None
+                if card is not None and sheet is words and second >= card_start:
+                    sheet = card
+                    frame = last_visibility = content = None
+                page = sheet.page
                 visibility = tuple(start <= second < end for start, end in source.intervals)
                 changed = False
-                if moving or visibility != last_visibility:
+                if sheet.moving or visibility != last_visibility:
                     changed = await page.evaluate(
                         "(second) => window.drawWordsClock(second)", second
                     )
@@ -1835,7 +1909,7 @@ async def _draw(
                     if write_frame is None and not ground and not cover:
                         continue
                 if frame is None or changed or (write_frame is None and (ground or cover)):
-                    frame = await screenshot()
+                    frame = await sheet.screenshot()
                 if inspection is not None and cover:
                     inspection.covers.note(
                         second, frame, await page.evaluate(still_cover.WORD_BOXES)
@@ -1847,7 +1921,7 @@ async def _draw(
                         if photo is not None and photo["decorations"]:
                             styles = await page.evaluate(_HIDE_PHOTO_EDGES, photo["decorations"])
                             try:
-                                plain = await screenshot()
+                                plain = await sheet.screenshot()
                             finally:
                                 await page.evaluate(_RESTORE_PHOTO_EDGES, styles)
                             inspection.card.edge_visible = words_card.visible_edge(
@@ -1863,8 +1937,10 @@ async def _draw(
                 for scene, chosen in inspection.scene_seconds():
                     shots = []
                     for second in chosen:
-                        await page.evaluate("(second) => window.drawWordsClock(second)", second)
-                        shots.append((second, _rgba_png(await screenshot())))
+                        await words.page.evaluate(
+                            "(second) => window.drawWordsClock(second)", second
+                        )
+                        shots.append((second, _rgba_png(await words.screenshot())))
                     inspection.scene_frames.append((scene, tuple(shots)))
             if inspection is not None and (photo := inspection.card.photo) is not None:
                 if loaded_photo := loaded.get(f"{_ORIGIN}/{photo['name']}"):
@@ -1938,13 +2014,17 @@ def draw_words_frame(
     cuts: Sequence[TimelineCut] = (),
     files: Mapping[str, bytes] | None = None,
     time_limit: float = DRAW_LIMIT_SECONDS,
+    card: str = "",
 ) -> Drawing[bytes]:
     """Return the PNG of one frame with its alpha channel."""
     if not 0 <= at < seconds or not math.isfinite(seconds):
         return Drawing(None, ("The requested picture must be within the ad.",))
     deadline = time.monotonic() + time_limit
-    source = _prepare(html, seconds, cuts, files or {})
-    return _render(source, lambda problems: _draw(source, (at,), deadline, problems))
+    source = _prepare(html, seconds, cuts, files or {}, card=card)
+    card_start = _card_start(cuts, seconds)
+    return _render(
+        source, lambda problems: _draw(source, (at,), deadline, problems, card_start=card_start)
+    )
 
 
 def draw_words_page(
@@ -1981,6 +2061,7 @@ def draw_words_draft(
     brand_colours: Sequence[str] = (),
     sample_frames: bool = True,
     recoveries: Sequence[RecoveredCut] = (),
+    card: str = "",
 ) -> Drawing[Draft]:
     """Draw the page and collect the readable words and optional sample PNGs."""
     return _draw_movie(
@@ -1996,6 +2077,7 @@ def draw_words_draft(
         inspect=True,
         sample_frames=sample_frames,
         recoveries=recoveries,
+        card=card,
     )
 
 
@@ -2006,12 +2088,13 @@ def inspect_words_page(
     cuts: Sequence[TimelineCut],
     files: Mapping[str, Picture],
     brand_colours: Sequence[str] = (),
+    card: str = "",
 ) -> Drawing[Review]:
     """Review a saved layer's HTML on its clock without drawing a replacement layer."""
     deadline = time.monotonic() + DRAW_LIMIT_SECONDS
     count = frame_count(seconds, FRAME_RATE)
     inspection = _inspection_for(cuts, seconds)
-    source = _prepare(html, seconds, cuts, files, brand_colours)
+    source = _prepare(html, seconds, cuts, files, brand_colours, card)
 
     async def review(problems: list[str]) -> Review:
         await _draw(
@@ -2019,11 +2102,16 @@ def inspect_words_page(
             (index / FRAME_RATE for index in range(count)),
             deadline,
             problems,
+            card_start=inspection.card_start,
             inspection=inspection,
         )
         return inspection.review()
 
     return _render(source, review)
+
+
+def _card_start(cuts: Sequence[TimelineCut], seconds: float) -> float:
+    return cuts[-1].end if cuts else seconds
 
 
 def _inspection_for(
@@ -2034,7 +2122,7 @@ def _inspection_for(
     report_words: bool = False,
 ) -> _Inspection:
     return _Inspection(
-        cuts[-1].end if cuts else seconds,
+        _card_start(cuts, seconds),
         frame_count(seconds, FRAME_RATE) - 1,
         {
             cut.scene: (cut.start, cut.end)
@@ -2070,13 +2158,14 @@ def _draw_movie(
     inspect: bool = False,
     sample_frames: bool = False,
     recoveries: Sequence[RecoveredCut] = (),
+    card: str = "",
 ) -> Drawing[Draft]:
     deadline = time.monotonic() + time_limit
     try:
         count = frame_count(seconds, frame_rate)
     except ValueError as problem:
         return Drawing(None, (str(problem),))
-    source = _prepare(html, seconds, cuts, files, brand_colours)
+    source = _prepare(html, seconds, cuts, files, brand_colours, card)
     try:
         with TemporaryDirectory(prefix="words-page-", dir=output.parent) as directory:
             candidate = Path(directory) / "words.mov"
@@ -2128,6 +2217,7 @@ def _draw_movie(
                         (index / frame_rate for index in range(count)),
                         deadline,
                         problems,
+                        card_start=_card_start(cuts, seconds),
                         write_frame=write_frame,
                         inspection=inspection,
                         recoveries=recoveries,

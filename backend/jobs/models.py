@@ -421,6 +421,14 @@ class Job(models.Model):
     words_page = models.JSONField(
         null=True, blank=True, help_text="The ad's saved words page and drawing (jobs.ad_words)."
     )
+    end_card_photo = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The words-page name of the picture the Producer chose for the end card, such "
+        "as picture-3.jpg; blank when the app picks. A photo in end_card_changes wins over it.",
+    )
     end_card_changes = models.JSONField(
         null=True,
         blank=True,
