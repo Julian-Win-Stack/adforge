@@ -37,6 +37,9 @@ logger = logging.getLogger(__name__)
 
 PASSES = "yes"
 FAILS = "no"
+# Kept at the end of a passing picture's note when it shows the product's own screen or pages.
+OWN_SCREEN_OR_PAGE = "It shows the product's own screen or pages."
+PAGE_WORDS_SENT = 1500
 COULD_NOT_CHECK = "It could not be checked, so it is treated as failing."
 
 INSTRUCTIONS = """\
@@ -59,7 +62,20 @@ name says is checked elsewhere: a clean photo of another colour of the same prod
 Words, a logo, a title or marks printed over a photo of the product, and a tight or awkward \
 crop, are not problems here: the video maker sees the picture and decides. A picture that is \
 not a photo of the product (a chart, a screenshot, or a card made only of text or information) \
-is no."""
+is no. There is one exception.
+
+It is a product that is itself used on a screen or on paper: software, an app, a \
+site, a download, a pattern, a printable, the inside of a book or a course. product and \
+page_words tell you what is sold. For such a product, a picture of its own screen or pages (what \
+the buyer opens, reads, prints or follows) counts as a photo of the product, also when the shop \
+set it on a card with a title:
+- own_screen_or_page: yes for such a picture. No for every picture of a product with a body of \
+its own, such as clothes, food, a tool or a device: its size chart, how-to steps or text card is \
+about the product, not the product. No too for a card that only tells about the screen or paper \
+product (its price, its benefits, how to choose a size) and shows none of its screens or pages.
+- on_screen for such a picture: yes when it is sharp and a viewer can make out what the screen or \
+page is and read its main parts. Small print, diagrams and many parts on it are not problems. No \
+when it is blurry, cut off so it makes no sense, or so small or crowded that nothing can be read."""
 
 Problem = Literal[
     "dim or harsh light",
@@ -73,6 +89,8 @@ Problem = Literal[
 class OnScreenHandoff(Handoff):
     # The product's name, so the model knows what the picture is meant to show.
     product: str
+    # The start of the product page's own words, so it knows what the product is.
+    page_words: str = ""
 
 
 class OnScreenAnswer(BaseModel):
@@ -87,6 +105,12 @@ class OnScreenAnswer(BaseModel):
         "or on the closing card of a paid video ad. Else no."
     )
     reason: str = Field(description="One short sentence in plain words: why.")
+    # Answers saved before this question have none.
+    own_screen_or_page: Literal["yes", "no"] = Field(
+        default="no",
+        description="yes only when the product is itself used on a screen or on paper and the "
+        "picture shows its own screen or pages. Else no.",
+    )
 
     @field_validator("problems", mode="before")
     @classmethod
@@ -147,7 +171,10 @@ def check(job: Job, item: LibraryItem) -> Verdict | None:
             job=job,
             purpose="check_on_screen",
             instructions=INSTRUCTIONS,
-            handoff=OnScreenHandoff(product=job.product.product_name or "the product"),
+            handoff=OnScreenHandoff(
+                product=job.product.product_name or "the product",
+                page_words=job.product.page_text[:PAGE_WORDS_SENT],
+            ),
             output=OnScreenAnswer,
             images=[Image("Picture", item.file)],
             pay_once=True,
@@ -169,6 +196,8 @@ def check(job: Job, item: LibraryItem) -> Verdict | None:
         )
         return None
     reason = answer.reason.strip()
+    if answer.on_screen == PASSES and answer.own_screen_or_page == "yes":
+        reason = f"{reason} {OWN_SCREEN_OR_PAGE}".strip()
     # Keep the first answer so the reason a tool gives stays consistent.
     if LibraryItem.objects.filter(pk=item.pk, on_screen="").update(
         on_screen=answer.on_screen, on_screen_note=reason

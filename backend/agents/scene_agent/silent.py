@@ -5,7 +5,7 @@ The usual scene try (film.py) makes, judges and settles the clip.
 """
 
 from functools import partial
-from typing import Literal
+from typing import Literal, Self
 
 import PIL.Image
 from pydantic import BaseModel, Field
@@ -49,6 +49,11 @@ from .picture_check import check
 ERASED_FOR_SHOT = "Code erased the burned-in words from library item {number} before the fit."
 ERASED_OFF_PRODUCT = (
     "Code erased the burned-in words off the product from library item {number} before the fit."
+)
+SHOWN_AS_IT_IS = (
+    "Library picture {number} is shown as it is: code {fit} the tall frame with the picture's own "
+    "pixels, not redrawn or sharpened{bands}. A part the frame cuts off can still be seen "
+    "when the picture is laid over the footage on the words page."
 )
 LOSES_DETAIL = sharpen.LOSES_DETAIL
 SHARPENED = sharpen.SHARPENED
@@ -156,6 +161,35 @@ class PhotoFit(BaseModel):
     photo_against: draw_around.FrameEdge | None = Field(
         default=None, description=draw_around.AGAINST_FACT
     )
+
+    def as_it_is(self, original: library.LibraryEntry) -> Self:
+        """This call as code makes it for a picture shown as it is: its own pixels, cropped or
+        extended, never drawn from, pasted in a scene or sharpened. Extending sends the picture
+        to the picture model, so a how-to is always cropped."""
+        if not library.shown_as_it_is(original):
+            return self
+        fit: real_photo.FitChoice = (
+            "crop" if self.method == "crop" or original.kind == "how-to" else "extend"
+        )
+        return self.model_copy(
+            update={
+                "method": fit,
+                "sharpen": False,
+                "real_product_in_scene": False,
+                "match_scenes": [],
+            }
+        )
+
+    def as_it_is_note(self, original: library.LibraryEntry) -> str:
+        """What code did with a picture shown as it is (empty for any other)."""
+        if not library.shown_as_it_is(original):
+            return ""
+        cut = self.fit_used(original) == "crop"
+        return SHOWN_AS_IT_IS.format(
+            number=original.number,
+            fit="cut it to" if cut else "extended it to",
+            bands="" if cut else "; only the bands beyond its edges are drawn",
+        )
 
     def focus(self) -> tuple[int, int]:
         """The crop centre, moved inside 0-100."""

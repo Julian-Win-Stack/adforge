@@ -171,7 +171,9 @@ def is_new_place(original: library.LibraryEntry, scene: Scene, asked: bool = Fal
     product reaches those edges is cut, because the model would draw more product; a shot with
     a person or a hand crops or extends its photo as before. When the call `asked` for the real
     product in the scene, a photo that fits it (`in_scene_photo`) is put in a new place, people
-    allowed."""
+    allowed. A picture shown as it is (`library.shown_as_it_is`) never is."""
+    if library.shown_as_it_is(original):
+        return False
     if asked:
         return in_scene_photo(original, scene)
     return scene.on_screen == "product" and not scene.saved_person_in_shot and is_plain(original)

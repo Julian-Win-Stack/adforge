@@ -213,9 +213,9 @@ SCREEN_OR_PAPER_FACT = (
     "picture is laid over the footage on the words page: this box null, and shows and carries "
     "name its library number and what the viewer reads in it. Either way it fills most of the "
     "frame's width, for long enough to take in; a small screen or page at the back of a scene "
-    'does not count as showing it. Choose a picture that is not marked "Not for on-screen use": '
-    "the words page leaves a marked one out, and the picture model redraws it when a shot "
-    "starts from it."
+    "does not count as showing it. Choose a picture the list says is shown as it is. One the "
+    "on-screen check speaks against is left out of the words page, and the picture model redraws "
+    "it when a shot starts from it."
 )
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
