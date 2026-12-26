@@ -4,7 +4,7 @@ owner asked for."""
 import re
 from colorsys import hls_to_rgb, rgb_to_hls
 from dataclasses import dataclass
-from html import escape
+from html import escape, unescape
 from io import BytesIO
 from math import dist
 from typing import cast
@@ -29,7 +29,8 @@ from . import (
 )
 from .ad_photos import photos_for_ad
 from .card_parts import rgb_of
-from .models import Job
+from .library_items import photo_side_label
+from .models import Job, PhotoInAd
 from .work import END_CARD_SMALLEST_CROP
 
 CARD_HEADING = "The end card the app puts on this ad"
@@ -153,7 +154,30 @@ def _screen_asset(job: Job, name: str, key: str) -> _Picture | None:
     return _Picture(name, data, size)
 
 
-def _photo(job: Job, assets: ad_words.Assets) -> _Picture | None:
+# Kinds of photo that explain or compare the product more than they show it.
+_NOT_THE_PRODUCT_ITSELF = frozenset(("chart", "how-to", "line-up"))
+
+
+type _Rank = tuple[bool, bool, int, bool, bool, int, int]
+
+
+def _rank(photo: PhotoInAd, size: tuple[int, int], *, on_card: bool) -> _Rank:
+    """How well a photo suits the card, highest best, from what the photo picker saved on it."""
+    return (
+        on_card,
+        photo.kind not in _NOT_THE_PRODUCT_ITSELF,
+        # The front first, the back last, and any other or unknown side between them.
+        {"front": 2, "back": 0}.get(photo.side, 1),
+        photo.alone == "yes",
+        photo.shows_product_colour,
+        size[0] * size[1],
+        -photo.position,
+    )
+
+
+def _photo(job: Job, assets: ad_words.Assets, on_card: str) -> _Picture | None:
+    """The app's own pick: the eligible photo already on the card, so a later page or change
+    keeps it, else the one that shows the product best."""
     names = {file: name for name, file in assets.pictures.items() if name.startswith("picture-")}
     # Never offer a picture that fails the on-screen check: it would be seen as itself.
     for failing in on_screen_check.failing_files(job, names):
@@ -161,11 +185,10 @@ def _photo(job: Job, assets: ad_words.Assets) -> _Picture | None:
     photos = product_options.usable_photos(
         job, photos_for_ad(job).filter(from_video=None, file__in=names)
     )
-    best: tuple[tuple[bool, bool, int, int], _Picture] | None = None
+    best: tuple[_Rank, _Picture] | None = None
     for photo in photos.filter(has_face=False):
         if picked := _screen_asset(job, names[photo.file], photo.file):
-            w, h = picked.size
-            rank = (photo.alone == "yes", photo.shows_product_colour, w * h, -photo.position)
+            rank = _rank(photo, picked.size, on_card=picked.name == on_card)
             if best is None or rank > best[0]:
                 best = (rank, picked)
     if best is not None:
@@ -276,17 +299,40 @@ class AppCard:
 
     html: str
     shows: tuple[str, ...]
-    has_photo: bool
 
 
-def _chosen_photo(job: Job, assets: ad_words.Assets, changes: dict[str, str]) -> _Picture | None:
-    named = changes.get(PHOTO)
-    if named and (key := assets.pictures.get(named)):
-        if picked := _screen_asset(job, named, key):
-            return picked
-    elif named:
-        _warn(job, f"The end card's saved photo {named} is not in the ad's library any more.")
-    return _photo(job, assets)
+def _chosen_photo(
+    job: Job, assets: ad_words.Assets, changes: dict[str, str], on_card: str
+) -> _Picture | None:
+    """The photo set with the owner's words, else the Producer's, else the app's own pick."""
+    for named in dict.fromkeys((changes.get(PHOTO), job.end_card_photo)):
+        if not named:
+            continue
+        if key := assets.pictures.get(named):
+            if picked := _screen_asset(job, named, key):
+                return picked
+        else:
+            _warn(job, f"The end card's saved photo {named} is not in the ad's library any more.")
+    return _photo(job, assets, on_card)
+
+
+_CARD_PHOTO = re.compile(r'<div class="card-photo"[^>]*>\s*<img\b[^>]*?\bsrc="([^"]+)"')
+
+
+def _photo_on_card(job: Job) -> str:
+    """The name of the photo on the ad's saved card, or ""."""
+    page = job.words_page
+    found = _CARD_PHOTO.search(ad_words.words_and_card(page)[1]) if page else None
+    return unescape(found.group(1)) if found else ""
+
+
+def _photo_label(job: Job, name: str) -> str:
+    """What the library says a words-page picture shows, with its side of the product."""
+    number = int(name.removeprefix("picture-").partition(".")[0])
+    item = next((item for item in library.library_of(job) if item.number == number), None)
+    if item is None:
+        return ""
+    return " ".join(part for part in (item.label, photo_side_label(item.side)) if part)
 
 
 def _wrapped(html: str) -> str:
@@ -296,20 +342,19 @@ def _wrapped(html: str) -> str:
     )
 
 
-def app_card(job: Job) -> AppCard:
+def app_card(job: Job, *, keep_photo: bool = True) -> AppCard:
     """Draw this ad's end card: the best eligible photo of the product option, its name, fact
     line, price, rating, Shop now button, website and logo, with the saved changes applied.
 
     The end card shows the product even when the filmed shots exclude people, hands or faces.
-    A worn photo can be cropped to the product.
+    A worn photo can be cropped to the product. `keep_photo` False lets the app pick its photo
+    afresh, for a card whose photo was just put back to the app's own.
     """
     changes: dict[str, str] = job.end_card_changes or {}
     if whole := changes.get(WHOLE_CARD):
-        return AppCard(
-            _wrapped(whole), ("your own whole card, saved with the owner's words",), True
-        )
+        return AppCard(_wrapped(whole), ("your own whole card, saved with the owner's words",))
     assets = ad_words.assets_for(job)
-    chosen = _chosen_photo(job, assets, changes)
+    chosen = _chosen_photo(job, assets, changes, _photo_on_card(job) if keep_photo else "")
     photo_html = ""
     colour = main = (70, 70, 70)
     if chosen is not None:
@@ -366,12 +411,12 @@ def app_card(job: Job) -> AppCard:
     )
     shows = [
         f"the shop logo ({_logo_name(logo_html)})" if logo_html else "",
-        f"the product photo {chosen.name}"
+        _photo_told(job, chosen.name, changes)
         if chosen is not None
         else (
             "no product photo yet: no library photo of the product may be shown. Make a "
             f"product picture with make_picture from the shop's photos and set it with "
-            f"{CHANGE_TOOL} as the photo; this one change needs no owner's words"
+            f"{CHANGE_TOOL} as the photo; the photo needs no owner's words"
         ),
         *(
             f"the {label} “{texts[part]}”"
@@ -388,7 +433,19 @@ def app_card(job: Job) -> AppCard:
     ]
     if not texts[FACT]:
         shows.append("no fact line yet: write_words_page sets it")
-    return AppCard(html, tuple(line for line in shows if line), chosen is not None)
+    return AppCard(html, tuple(line for line in shows if line))
+
+
+def _photo_told(job: Job, name: str, changes: dict[str, str]) -> str:
+    chose = (
+        "set with the owner's words"
+        if name == changes.get(PHOTO)
+        else "your choice"
+        if name == job.end_card_photo
+        else "the app's pick, because you named none it can show"
+    )
+    label = _photo_label(job, name)
+    return f"the product photo {name}{f' (it shows: {label})' if label else ''}, {chose}"
 
 
 def is_colour(text: str) -> bool:
@@ -430,9 +487,24 @@ def without_typed_card(html: str) -> tuple[str, bool]:
     return (str(soup), True) if changed else (html, False)
 
 
-def with_app_card(words_html: str, card: AppCard) -> str:
-    """The page the app draws: the Producer's words over the scenes, then the app's card."""
-    return f"{words_html}\n{card.html}"
+# What makes a photo right for the card, wherever the Producer is asked to name one.
+GOOD_CARD_PHOTO = (
+    "the whole product seen from the front, in this ad's option and colour, easy to read at "
+    "card size, with nothing added over it (promo words, arrows, measurements, panels; the "
+    "product's own label is fine). A back or underside view, a chart, a how-to, a collage, a "
+    "line-up or a tight crop makes a weak last picture. When no library picture is like that, "
+    "make a clean one of the product with make_picture from the shop's photos and name it"
+)
+PHOTO_IS_YOURS = (
+    "The photo is yours to choose: if this one is weak for a last picture, name a better one "
+    f"with write_words_page's end_card_photo, or with {CHANGE_TOOL}, which needs no owner's "
+    "words for the photo."
+)
+
+
+def owners_photo(changes: dict[str, str] | None) -> bool:
+    """Whether the card's photo came with the owner's words, alone or in a whole card."""
+    return any((changes or {}).get(part) for part in (PHOTO, WHOLE_CARD))
 
 
 def told(card: AppCard, changes: dict[str, str] | None) -> str:
@@ -449,6 +521,8 @@ def told(card: AppCard, changes: dict[str, str] | None) -> str:
     )
     return (
         f"{CARD_HEADING}: {'; '.join(card.shows)}.{saved} The app puts this card on the ad "
-        "after the last scene, so leave the end card out of your words page. A part of it "
-        f"changes only through {CHANGE_TOOL}, with the owner's words that asked for it."
+        "after the last scene, so leave the end card out of your words page. "
+        f"{'' if owners_photo(changes) else PHOTO_IS_YOURS + ' '}"
+        f"Every other part changes only through {CHANGE_TOOL}, with the owner's words that "
+        "asked for it."
     )

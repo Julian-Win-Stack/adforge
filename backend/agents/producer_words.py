@@ -16,6 +16,7 @@ from gateway.types import Image
 from jobs import ad_words, assembly, end_card_example, notices, pace, words_page, work
 from jobs.models import Job
 
+from .end_card_tool import check_card_photo
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import words_page_failed_note
@@ -34,6 +35,10 @@ TYPED_CARD_LEFT_OUT = (
 FACT_LINE_KEPT = (
     "The end card keeps the fact line saved with the owner's words; end_card_line was saved "
     "but is not shown."
+)
+OWNERS_PHOTO_KEPT = (
+    "The end card keeps what was saved with the owner's words; end_card_photo was saved but is "
+    "not shown."
 )
 OWN_CARD_KEPT = (
     "This ad's words page was first written before the app put its own end card on ads, so "
@@ -63,12 +68,11 @@ only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final
 stretch of the ad, and the app puts it there: its logo, product photo, product name, your fact
-line (end_card_line), price, rating, Shop now button and website, whichever this ad has. So
+line (end_card_line), price, rating, Shop now button and website, whichever this ad has. You
+choose its product photo (end_card_photo): {end_card_example.GOOD_CARD_PHOTO}. So
 write only the words over the scenes; anything timed to end-card:start or end-card:end is left
-out. The card always shows the product: when the app has no library photo of it that may be
-shown, make one with make_picture from the shop's photos and set it with
-{end_card_example.CHANGE_TOOL}. A part of the card changes only through
-{end_card_example.CHANGE_TOOL}, with the owner's words that asked for it.
+out. Every other part of the card changes only through {end_card_example.CHANGE_TOOL}, with the
+owner's words that asked for it.
 The end card defaults to {pace.END_CARD_SECONDS} seconds and accepts
 {pace.MIN_END_CARD_SECONDS} to {pace.MAX_END_CARD_SECONDS}.
 When the owner named the ad's length and the edit is short, let shots play longer with
@@ -101,6 +105,13 @@ class WriteWordsPage(AdTool):
         default="",
         description="One short line of fact about the product for the end card, in the page's "
         "own words. Leave it empty to keep the line already on the card.",
+    )
+    end_card_photo: str = Field(
+        default="",
+        description="The product photo for the end card, by its picture name: one from the "
+        "may-be-shown list or one you made. Name it on every ad. Choose "
+        f"{end_card_example.GOOD_CARD_PHOTO}. Left empty, the ad keeps the photo it has, else "
+        "the app picks one.",
     )
     end_card_seconds: float | None = Field(default=None, allow_inf_nan=False)
 
@@ -141,22 +152,36 @@ class WriteWordsPage(AdTool):
             )
             if card_typed:
                 code_changed.append(TYPED_CARD_LEFT_OUT)
+            photo = self.end_card_photo.strip() if by_app else ""
+            if photo:
+                check_card_photo(photo, assets, customer)
+            earlier_photo = job.end_card_photo
             card = None
             if by_app:
                 if line:
                     job.end_card_line = line
+                if photo:
+                    job.end_card_photo = photo
                 card = end_card_example.app_card(job)
                 if (job.end_card_changes or {}).get(end_card_example.FACT) is not None and line:
                     code_changed.append(FACT_LINE_KEPT)
-            html, omitted = words_page.without_named_pictures(
-                end_card_example.with_app_card(words_html, card) if card else words_html,
-                customer,
+                if photo and end_card_example.owners_photo(job.end_card_changes):
+                    code_changed.append(OWNERS_PHOTO_KEPT)
+            drawn_words, omitted = words_page.without_named_pictures(words_html, customer)
+            card_html, on_card = words_page.without_named_pictures(
+                card.html if card else "", customer
             )
+            omitted = tuple(dict.fromkeys((*omitted, *on_card)))
+            html = ad_words.with_card(drawn_words, card_html) if card else drawn_words
             left_out = [CUSTOMER_PHOTO_LEFT_OUT.format(photo=customer[name]) for name in omitted]
             code_changed.extend(left_out)
             files = ad_words.loads(assets.pictures)
             referenced = words_page.referenced_pictures(
-                html, seconds=timeline.seconds, cuts=timeline.cuts, files=files
+                drawn_words,
+                seconds=timeline.seconds,
+                cuts=timeline.cuts,
+                files=files,
+                card=card_html,
             )
             shown = {
                 name: file
@@ -167,12 +192,13 @@ class WriteWordsPage(AdTool):
             with TemporaryDirectory(prefix="ad-words-") as folder:
                 with ad_words.drawing(job):
                     drafted = words_page.draw_words_draft(
-                        html,
+                        drawn_words,
                         seconds=timeline.seconds,
                         output=Path(folder) / "words.mov",
                         cuts=timeline.cuts,
                         files=files,
                         brand_colours=assets.colours,
+                        card=card_html,
                     )
                 if drafted.value is None:
                     detail = "\n".join(drafted.problems)
@@ -197,6 +223,7 @@ class WriteWordsPage(AdTool):
                         or ad_words.layer_of(current.words_page)
                         != ad_words.layer_of(job.words_page)
                         or current.end_card_changes != job.end_card_changes
+                        or current.end_card_photo != earlier_photo
                     ):
                         raise Refused(
                             "the ad changed while the words page was drawing. Read its current "
@@ -219,6 +246,7 @@ class WriteWordsPage(AdTool):
                         "text": list(draft.text),
                         "review": review,
                         "app_card": by_app,
+                        "card_apart": by_app,
                     }
                     if by_app:
                         page["words_html"] = words_html
@@ -265,6 +293,9 @@ class WriteWordsPage(AdTool):
                     if by_app and line:
                         current.end_card_line = line
                         saved.append("end_card_line")
+                    if photo:
+                        current.end_card_photo = photo
+                        saved.append("end_card_photo")
                     current.save(update_fields=saved)
                     if code_changed:
                         notices.post_notice(

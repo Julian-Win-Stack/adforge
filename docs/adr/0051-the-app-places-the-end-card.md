@@ -37,9 +37,20 @@ Julian chose it on Dec 20, 11:24 AM PT, over "Only fix the words", with the evid
 Owners asking for card changes the parts can't express often enough that the whole-card path
 becomes the usual one, or real ads where the app's card looks worse than the Producer's.
 
+## Changed on Dec 25, 2026: the Producer names the photo
+
+[Spec #2128](https://github.com/Julian-Win-Stack/adforge/issues/2128), approved by Julian. Of 154
+end cards made Dec 20 to 23, 25 showed a weak photo (a back label, a chart, a collage), because
+the app picked by size and page order and the Producer could not change it without the owner's
+words. Asked by Julian for a better photo, the Producer set one on the first try in 5 of 5 chats.
+So the photo is now the Producer's to name on every ad, a photo the owner asked for still wins,
+and the app's own pick, for when none is named, goes by what the photo shows. Every other part of
+the card stays as decided above. The same spec draws the card on a page of its own: 8 of the 154
+cards had been narrowed by the Producer's caption styles.
+
 ## What it changes in the app
 
 `backend/jobs/end_card_example.py:app_card`, `backend/agents/producer_words.py:WriteWordsPage`,
 `backend/agents/end_card_tool.py:ChangeEndCard`, `backend/jobs/ad_words.py:card_by_app` and
-`findings_for`, `Job.end_card_changes`. The left-out reminder and its `end_card_parts_left_out`
+`findings_for`, `Job.end_card_changes`, `Job.end_card_photo`. The left-out reminder and its `end_card_parts_left_out`
 notice are removed.
