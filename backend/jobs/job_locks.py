@@ -84,6 +84,19 @@ def one_at_a_time(lock: int, key: str) -> Iterator[None]:
             cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", [lock, key])
 
 
+def in_use(lock: int, key: str) -> bool:
+    """Whether anyone, in any process, holds the keyed lock or waits for it. It only looks, so
+    it never makes someone's `try_one_at_a_time` fail."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2"
+            " AND classid = %s::oid AND objid = hashtext(%s)::oid AND database ="
+            " (SELECT oid FROM pg_database WHERE datname = current_database()))",
+            [lock, key],
+        )
+        return bool(cursor.fetchone()[0])
+
+
 @contextmanager
 def try_one_at_a_time(lock: int, key: str) -> Iterator[bool]:
     """Try the same keyed lock without making another worker wait behind its holder."""

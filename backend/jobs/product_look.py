@@ -7,7 +7,6 @@ import logging
 import re
 import time
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
 from itertools import zip_longest
@@ -16,6 +15,7 @@ import PIL.Image
 import PIL.ImageOps
 from django.conf import settings
 from django.db import transaction
+from django.db.models import QuerySet
 from pydantic import BaseModel, Field
 
 from adforge import file_store
@@ -40,7 +40,7 @@ from . import (
 )
 from .library import LibraryEntry, LookFrame, library_of
 from .models import Job, PlanCard, ProducedItem, Product, SceneStep
-from .threads import closing_its_connection
+from .threads import BackgroundPool, closing_its_connection
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ PART_NAMES = {"what_it_is": "What it is", **PART_LABELS}
 # The one part the owner's correction may empty.
 EMPTIABLE_PART = "anything_else"
 
-_writing = ThreadPoolExecutor(max_workers=2, thread_name_prefix="product-look")
+_writing = BackgroundPool(max_workers=2, name="product-look", resumable=True)
 
 
 class Box(BaseModel):
@@ -522,9 +522,9 @@ def _finish_size(job: Job, product: Product) -> None:
         ).update(longest_side_status=SIZE_DONE)
 
 
-def resume_interrupted() -> None:
-    """Resume size work for the shown products whose look lines are already ready."""
-    jobs = (
+def _pending_sizes() -> QuerySet[Job]:
+    """One ad of each shown product whose size read hasn't finished."""
+    return (
         Job.with_dropped.filter(
             product__longest_side_status=SIZE_PENDING, session__deleted_at__isnull=True
         )
@@ -532,8 +532,34 @@ def resume_interrupted() -> None:
         .order_by("product_id", "number")
         .distinct("product_id")
     )
+
+
+def resume_interrupted() -> None:
+    """Resume size work for the shown products whose look lines are already ready."""
+    jobs = _pending_sizes()
     for job in jobs.iterator():
         start(job)
+
+
+def resume_lost_sizes() -> None:
+    """Resume the size reads no worker is working on, while other workers may be alive. One that
+    waits for the page's customer photos is left to them (`resume_after_customer_photos`)."""
+    from agents import page_customer_photos
+
+    jobs = _pending_sizes()
+    if settings.CUSTOMER_PHOTOS:
+        jobs = jobs.exclude(
+            product__in=page_customer_photos.accepted_runs()
+            .filter(status__in=page_customer_photos.ACTIVE)
+            .values("product")
+        )
+    for job in jobs.iterator():
+        key = str(job.product_id)
+        if not (
+            job_locks.in_use(job_locks.PRODUCT_LOOK_LOCK, key)
+            or job_locks.in_use(job_locks.PRODUCT_SIZE_LOCK, key)
+        ):
+            start(job)
 
 
 def resume_after_customer_photos(job: Job) -> None:
@@ -551,7 +577,7 @@ def resume_after_customer_photos(job: Job) -> None:
             job,
             notices.PRODUCT_SIZE_FAILED,
             f"The size read could not resume after the customer photos finished ({error}). "
-            "It stays pending for the next drawing or worker restart.",
+            "It stays pending for the next drawing or the every-minute check.",
         )
 
 
@@ -578,11 +604,7 @@ def _size_from_photos(job: Job) -> bool:
     customers: list[LibraryEntry] = []
     from_customer = False
     with charged_to(None):
-        read = (
-            body_measure.size_from_photos(reader, shop, resume_size=True)
-            if run is not None
-            else body_measure.size_from_photos(reader, shop)
-        )
+        read = body_measure.size_from_photos(reader, shop)
         if read is None:
             if (
                 run is not None
@@ -593,7 +615,7 @@ def _size_from_photos(job: Job) -> bool:
                 return False
             customers = real_pictures.customer_photos(job, option="")
             if customers:
-                read = body_measure.size_from_photos(reader, customers, resume_size=True)
+                read = body_measure.size_from_photos(reader, customers)
                 from_customer = read is not None
         if read is None:
             source = tiny_product.FROM_BESIDE

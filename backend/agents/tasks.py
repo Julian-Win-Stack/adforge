@@ -9,8 +9,9 @@ from functools import partial
 from typing import NamedTuple
 from uuid import UUID, uuid4
 
+from billiard.pool import EX_RECYCLE
 from celery import shared_task
-from celery.signals import worker_ready
+from celery.signals import worker_process_shutdown, worker_ready
 from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -55,6 +56,7 @@ from jobs.models import (
 from jobs.notices import post_notice
 from jobs.picture_rules import with_picture_answer_detail
 from jobs.reference_photos import ReferencePhotoUnusable
+from jobs.threads import finish_background_work
 
 from . import (
     asked_changes,
@@ -72,6 +74,7 @@ from . import (
     pause,
     producer_page,
     producer_summary,
+    queued_steps,
     show_pictures,
     step_signals,
 )
@@ -1316,7 +1319,7 @@ def fail_dead_steps() -> None:
     """Fail every scene step whose worker was killed: one taken, whose heartbeat hasn't been
     seen for STEP_FAILED_AFTER_SECONDS. Nothing else ever ends it, and while it runs its
     scene can't be made again (round 6). Its producer is told, as for any failed step, in
-    the same transaction. Run every minute."""
+    the same transaction. Then pick up what else a stopped worker left. Run every minute."""
     dead_since = timezone.now() - timedelta(seconds=settings.STEP_FAILED_AFTER_SECONDS)
     dead = (
         SceneStep.objects.filter(
@@ -1346,8 +1349,44 @@ def fail_dead_steps() -> None:
     _end_stopped(
         dead, "Its work stopped partway, and it was never heard from again.", _told_it_ended
     )
+    _pick_up_what_a_stopped_worker_left()
+
+
+def _pick_up_what_a_stopped_worker_left() -> None:
+    """What isn't a taken step: page watches, customer photo reads, a pending Product card or
+    size read that no worker is working on, and a step nobody took."""
     page_video_watch.recover()
     page_customer_photos.recover()
+    product_card.resume_interrupted()
+    product_look.resume_lost_sizes()
+    _send_lost_steps_again()
+
+
+def _send_lost_steps_again() -> None:
+    """Send again every scene step that no worker took and that isn't in the queue any more. A
+    worker that is killed keeps the tasks it had been handed but not started, and the queue
+    gives them back only after its visibility timeout (12 hours).
+
+    A live worker with all its places full can hold a step like that too. The copy then does
+    nothing (run_scene_step lets one taker in). Copies can't pile up without end: a worker is
+    handed only so many tasks, and once the workers hold no more, the next copy stays in the
+    queue, and a step in the queue isn't sent again."""
+    sent_before = timezone.now() - timedelta(seconds=settings.STEP_UNTAKEN_AFTER_SECONDS)
+    untaken = SceneStep.objects.filter(
+        status=SceneStep.Status.RUNNING,
+        kind__in=STEP_WORK,
+        taken_at__isnull=True,
+        seen_at__lt=sent_before,
+        tool_call__session__deleted_at__isnull=True,
+    )
+    if not untaken.exists():
+        return
+    in_queue = queued_steps.waiting()
+    for pk in untaken.exclude(pk__in=in_queue).values_list("pk", flat=True):
+        with transaction.atomic():
+            # Sent now, so the next check, or one on another worker, leaves it alone.
+            if untaken.filter(pk=pk).update(seen_at=timezone.now()):
+                transaction.on_commit(partial(run_scene_step.delay, pk))
 
 
 def carry_on_after_the_worker_starts() -> None:
@@ -1356,8 +1395,10 @@ def carry_on_after_the_worker_starts() -> None:
     Beside another live worker, one finishing its last tasks included, this does nothing:
     what is marked running may be that worker's, and would be made and paid for twice. If that
     worker dies later, the every-minute checks (fail_dead_steps, restart_dead_producers) find
-    its Producers, taken steps, page watches and photo reads. They miss a step nobody took, a
-    pending Product card or size read, and a "working on" line or picture frame left showing.
+    its Producers, its steps (taken or not), page watches, photo reads, and a pending Product
+    card or size read. They miss a look line cut short, which the first drawing of the product
+    writes, a "working on" line, which stays in the database but isn't shown, and a
+    picture frame, which closed by itself within 3 minutes in the test of Dec 26 2026.
 
     A worker that starts alone knows nothing from before can still be running. Checkpointed
     scene steps resume; any remaining steps fail and their producer is told. Each producer that
@@ -1443,6 +1484,13 @@ def _owner_unanswered_on_hold(session: Session) -> bool:
         .exclude(text="")
         .exists()
     )
+
+
+@worker_process_shutdown.connect
+def _finish_what_the_process_reads(exitcode: int | None = None, **_: object) -> None:
+    """A worker told to stop, as by a deploy, lets a Product card or size read under way finish.
+    Its tasks are done by now, but these run in threads, which would end with the process."""
+    finish_background_work(recycled=exitcode == EX_RECYCLE)
 
 
 @worker_ready.connect

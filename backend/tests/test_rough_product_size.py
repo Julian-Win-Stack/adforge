@@ -340,6 +340,22 @@ def test_the_size_steps_try_shop_photos_before_customer_photos(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_photo_measure_interrupted_by_a_stopped_worker_isnt_paid_for_again(
+    listing_job: Job, fake_model: FakeModel
+) -> None:
+    fake_model.respond(body_measure.PURPOSE, WorkerStopped())
+    with pytest.raises(WorkerStopped):
+        product_look.ensure(listing_job)
+
+    product_look.ensure(listing_job)
+
+    listing_job.product.refresh_from_db()
+    assert listing_job.product.longest_side_status == product_look.SIZE_DONE
+    [call] = ModelCall.objects.filter(purpose=body_measure.PURPOSE)
+    assert call.outcome == ModelCall.Outcome.STARTED
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("failed_call", [False, True])
 def test_size_can_resume_when_customer_photos_arrive_after_the_look_line(
     listing_job: Job, fake_model: FakeModel, failed_call: bool
