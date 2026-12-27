@@ -104,6 +104,8 @@ function fakeBackend() {
     const requested = new URL(url, "http://chat.example");
     const messages = requested.pathname.match(/^\/api\/sessions\/([\w-]+)\/messages\/$/);
     if (messages) {
+      if (!sessions.some((one) => one.id === messages[1]))
+        return Response.json({ detail: "Not found." }, { status: 404 });
       const session = find(messages[1]);
       if (method === "POST") {
         if (heldSends) await heldSends;
@@ -273,6 +275,11 @@ function fakeBackend() {
       session.folder = folder;
       for (const [role, text] of said) add(session, role, text);
       return session.id;
+    },
+    /** The session called `name` is deleted from another tab: the server has it no more. */
+    deletedElsewhere(name: string) {
+      const at = sessions.findIndex((one) => one.name === name);
+      return sessions.splice(at, 1)[0].id;
     },
     setWorking(sessionId: string, working: boolean) {
       find(sessionId).producerWorking = working;
@@ -1117,6 +1124,27 @@ test("says when polling loses the server, and stops saying so once it answers ag
   await act(() => vi.advanceTimersByTimeAsync(2000));
   await findSaid("I read your mug's page.");
   expect(screen.queryByText("Lost contact with the server. Still trying...")).toBeNull();
+});
+
+test("an open chat deleted elsewhere is left for a new chat, and never asked for again", async () => {
+  const backend = fakeBackend();
+  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await renderApp();
+  await user.click(await screen.findByRole("button", { name: "Mug ad" }));
+  await findSaid("Make me an ad for my mug");
+
+  const gone = backend.deletedElsewhere("Mug ad");
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  await screen.findByRole("heading", { name: "What are we making today?" });
+  expect(sessionNames()).toEqual(["Kettle ad"]);
+  expect(screen.queryByText("Lost contact with the server. Still trying...")).toBeNull();
+
+  const asked = () => backend.requests.filter((one) => one.includes(gone)).length;
+  const before = asked();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(asked()).toBe(before);
 });
 
 test("a poll still on its way when another session is opened doesn't land in it", async () => {
