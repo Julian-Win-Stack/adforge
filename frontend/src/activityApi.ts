@@ -52,21 +52,105 @@ export type ActivityPerson = {
   thread?: number | null;
 };
 
+/** The kinds of thing a row can be, each a chip that shows or hides them. */
+export type RowGroup =
+  | "videos"
+  | "presses"
+  | "typing"
+  | "looking"
+  | "messages"
+  | "app"
+  | "money"
+  | "problems"
+  | "staff"
+  | "visitors";
+
+type RowChat = { id: string; name: string; hidden: boolean };
+
+/** A page load's kept screen recording, and the moment to open it at. */
+export type RecordingMoment = { page: string; at: string };
+
+/** One thing on the timeline (spec #2138, "K. Reading"). The keys with a `?` are missing only
+ * from an older server's answer, while a deploy goes on. */
 export type ActivityRow = {
   at: string;
   kind: string;
   by: "owner" | "app" | "staff" | "visitor";
   label: string;
   text: string | null;
-  session: { id: string; name: string; hidden: boolean } | null;
+  session: RowChat | null;
   details: Record<string, unknown>;
+  /** From the end of the row before it. */
   gap: { seconds: number; on_page_seconds: number | null } | null;
+  id?: string;
+  group?: RowGroup;
+  /** The `number` of its sitting. */
+  sitting?: number | null;
+  /** The page load it happened in. */
+  page?: string | null;
+  recording?: RecordingMoment | null;
+  warn?: boolean;
+  by_staff?: boolean;
+  main_step?: boolean;
+  /** The next three only on a row that folds others. */
+  count?: number | null;
+  over_seconds?: number | null;
+  folded?: ActivityRow[] | null;
+};
+
+/** What was done with one video or sound, all visits together. */
+export type ActivityVideo = {
+  key: string;
+  kind: "finished_ad" | "clip" | "own_video" | "sound" | "video";
+  name: string;
+  ad: number | null;
+  scene: number | null;
+  session: RowChat | null;
+  shown_at: string | null;
+  seen_at: string | null;
+  plays: number;
+  never_started: number;
+  failed_loads: number;
+  watched_seconds: number | null;
+  furthest: number | null;
+  length: number | null;
+  to_the_end: number;
+  first_played_at: string | null;
+  last_played_at: string | null;
+  downloads: string[];
+  downloads_stopped: number;
+  links_made: number;
+  /** It wouldn't load or start, and never played after. */
+  warn: boolean;
+  /** Starts with the name and ": ", its parts joined by " · ". */
+  sentence: string;
+};
+
+/** One stretch of using the app, with no 30 minutes away inside it. */
+export type Sitting = {
+  number: number;
+  start: string;
+  end: string;
+  length_seconds: number;
+  on_page_seconds: number | null;
+  active_seconds: number | null;
+  devices: string[];
+  counts: Record<RowGroup, number>;
+  sentence: string;
+  recordings: RecordingMoment[];
+  by_staff: boolean;
+  live: boolean;
 };
 
 export type PersonActivity = {
   person: ActivityPerson;
   more: boolean;
   rows: ActivityRow[];
+  videos?: ActivityVideo[];
+  /** Oldest first, covering the whole history, also where `rows` doesn't reach yet. */
+  sittings?: Sitting[];
+  /** What in it can't be trusted, in words. */
+  notes?: string[];
 };
 
 export type SignUpLinkActivity = {
@@ -212,6 +296,8 @@ export type WholeShop = {
   /** Why there is no person, in words. */
   no_person: string | null;
   cant_know: string[];
+  /** What was done on its own link's page, while it has no account. */
+  link_page_rows?: ActivityRow[];
 };
 
 async function answer<T>(response: Response): Promise<T> {
@@ -219,16 +305,30 @@ async function answer<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
 
-/** One person's rows, oldest first: the newest `limit` older than `before` (default now). */
+/** One person's rows, oldest first: the newest `limit` older than `before` (default now).
+ * `raw` gives every stored row, none folded into another. */
 export async function personActivity(
   id: number,
-  page: { before?: string; limit?: number } = {},
+  page: { before?: string; limit?: number; raw?: boolean } = {},
 ): Promise<PersonActivity> {
   const query = new URLSearchParams();
   if (page.before) query.set("before", page.before);
   if (page.limit) query.set("limit", String(page.limit));
+  if (page.raw) query.set("raw", "1");
   const asked = query.size > 0 ? `?${query.toString()}` : "";
   return answer<PersonActivity>(await apiFetch(`/api/activity/${id}/${asked}`));
+}
+
+/** Where the browser shows the timeline's own JSON. */
+export function activityJsonAddress(id: number, raw: boolean): string {
+  return `/api/activity/${id}/${raw ? "?raw=1" : ""}`;
+}
+
+/** The whole timeline as plain text, to paste to an agent. */
+export async function activityText(id: number, raw: boolean): Promise<string> {
+  const response = await apiFetch(`/api/activity/${id}/?as=text${raw ? "&raw=1" : ""}`);
+  if (!response.ok) throw new ApiError(`The server answered ${response.status}.`);
+  return response.text();
 }
 
 /** Parts of a recording fetched at once. */

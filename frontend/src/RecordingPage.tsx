@@ -10,7 +10,7 @@ import { stretchAt, withoutAway, type Stretch } from "./recordingTimes";
 const SPEEDS = [1, 2, 4, 8];
 
 /** The recording an address names: `/activity/<user id>/recordings/<page load>?at=<time>`,
- * where `at` is the visit it was opened from. */
+ * where `at` is the visit or the moment it was opened from. */
 export type RecordingLink = { person: number; page: string; at: string | null };
 
 export function recordingInPath(): RecordingLink | null {
@@ -25,12 +25,21 @@ export function recordingAddress({ person, page, at }: RecordingLink): string {
   return `/activity/${person}/recordings/${page}${asked}`;
 }
 
-/** The stretch that began nearest to `at`: the visit the recording was opened from. */
-function nearest(stretches: Stretch[], at: string | null): Stretch {
+/** How long before the asked moment the player opens, so what led to it is seen too. */
+const LEAD_MS = 2_000;
+
+/** Where in the player the recording opens: just before the moment `at`, a visit or anything
+ * done in one, or at the nearest time the page was on screen. */
+function startAt(stretches: Stretch[], at: string | null): number {
   const wanted = at === null ? NaN : new Date(at).getTime();
-  if (Number.isNaN(wanted)) return stretches[0];
-  const off = (one: Stretch) => Math.abs(one.began - wanted);
-  return stretches.reduce((best, one) => (off(one) < off(best) ? one : best));
+  if (Number.isNaN(wanted)) return stretches[0].at;
+  const off = (one: Stretch) => Math.max(one.began - wanted, wanted - (one.began + one.length), 0);
+  const {
+    began,
+    length,
+    at: place,
+  } = stretches.reduce((best, one) => (off(one) < off(best) ? one : best));
+  return place + Math.max(0, Math.min(length, wanted - began) - LEAD_MS);
 }
 
 type Loaded = { events: eventWithTime[]; stretches: Stretch[]; start: number };
@@ -49,7 +58,7 @@ export function RecordingPage({ link }: { link: RecordingLink }) {
         const cut = withoutAway(events);
         // The player needs a picture of the page and one thing after it.
         if (cut.events.length < 2) return setError("This recording is empty.");
-        setLoaded({ ...cut, start: nearest(cut.stretches, link.at).at });
+        setLoaded({ ...cut, start: startAt(cut.stretches, link.at) });
       })
       .catch((e: unknown) => {
         if (!stale) setError(e instanceof ApiError ? e.message : "Couldn't load the recording.");

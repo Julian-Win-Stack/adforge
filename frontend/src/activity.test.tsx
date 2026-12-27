@@ -10,10 +10,13 @@ import type {
   ActivityPerson,
   ActivityRow,
   ActivityStep,
+  ActivityVideo,
+  RowGroup,
   SentVideo,
   SharedLinkRow,
   ShopGroup,
   ShopRow,
+  Sitting,
   Watcher,
   WholeShop,
 } from "./activityApi";
@@ -272,8 +275,140 @@ const WHOLE: WholeShop = {
   cant_know: ["A person who opened it on a phone and a laptop counts as two people."],
 };
 
+/** A row as the server gives it now, with its id, group and sitting. */
+function told(
+  id: string,
+  at: string,
+  group: RowGroup,
+  label: string,
+  more: Partial<ActivityRow> = {},
+): ActivityRow {
+  return {
+    ...row(at, "click", label),
+    id,
+    group,
+    sitting: 2,
+    page: "load-2",
+    recording: null,
+    warn: false,
+    by_staff: false,
+    main_step: false,
+    count: null,
+    over_seconds: null,
+    folded: null,
+    ...more,
+  };
+}
+
+const NEXT_PRESSES = ["09:00:05", "09:00:08"].map((time, index) =>
+  told(`row-${index}`, `2026-12-16T${time}Z`, "presses", "Pressed “Next” in Ideas card"),
+);
+const FIRST_SITTING = [
+  told("row-10", "2026-12-15T21:50:00Z", "looking", "Opened the app at /", { sitting: 1 }),
+  told("row-11", "2026-12-15T21:51:00Z", "problems", "The app answered 502", {
+    sitting: 1,
+    warn: true,
+  }),
+];
+const SECOND_SITTING = [
+  told("fold-1", "2026-12-16T09:00:05Z", "presses", "Pressed “Next” 2 times in Ideas card", {
+    by_staff: true,
+    count: 2,
+    over_seconds: 3,
+    folded: NEXT_PRESSES,
+  }),
+  told("row-12", "2026-12-16T09:01:00Z", "videos", "Played scene 1's clip of ad 1 to 0:02", {
+    kind: "play",
+    details: { furthest: 2, length: 5, sound: true, rate: null },
+    recording: { page: "load-2", at: "2026-12-16T09:01:00Z" },
+    main_step: true,
+  }),
+];
+
+const NO_COUNTS: Sitting["counts"] = {
+  videos: 0,
+  presses: 0,
+  typing: 0,
+  looking: 0,
+  messages: 0,
+  app: 0,
+  money: 0,
+  problems: 0,
+  staff: 0,
+  visitors: 0,
+};
+const SITTINGS: Sitting[] = [
+  {
+    number: 1,
+    start: "2026-12-15T21:50:00Z",
+    end: "2026-12-15T22:12:00Z",
+    length_seconds: 1320,
+    on_page_seconds: 900,
+    active_seconds: 125,
+    devices: ["phone, Safari"],
+    counts: { ...NO_COUNTS, looking: 1, problems: 1 },
+    sentence: "Looked around",
+    recordings: [{ page: "load-1", at: "2026-12-15T21:50:00Z" }],
+    by_staff: false,
+    live: false,
+  },
+  {
+    number: 2,
+    start: "2026-12-16T09:00:05Z",
+    end: "2026-12-16T09:01:10Z",
+    length_seconds: 70,
+    on_page_seconds: 70,
+    active_seconds: null,
+    devices: ["computer, Chrome"],
+    counts: { ...NO_COUNTS, presses: 1, videos: 1 },
+    sentence: "Played scene 1's clip of ad 1",
+    recordings: [],
+    by_staff: true,
+    live: false,
+  },
+];
+const FINISHED: ActivityVideo = {
+  key: "finished_ad:1",
+  kind: "finished_ad",
+  name: "Finished ad 1",
+  ad: 1,
+  scene: null,
+  session: CHAT,
+  shown_at: "2026-12-15T22:09:00Z",
+  seen_at: null,
+  plays: 0,
+  never_started: 0,
+  failed_loads: 0,
+  watched_seconds: null,
+  furthest: null,
+  length: 21.4,
+  to_the_end: 0,
+  first_played_at: null,
+  last_played_at: null,
+  downloads: ["2026-12-15T22:09:06Z"],
+  downloads_stopped: 0,
+  links_made: 0,
+  warn: false,
+  sentence: "Finished ad 1: never played in the app · downloaded Dec 15, 2:09 PM",
+};
+
+/** The server's whole answer now. `paged` gives the first sitting's rows only when asked. */
+function story(asked: URL, paged: boolean) {
+  const raw = asked.searchParams.has("raw");
+  const before = asked.searchParams.has("before");
+  const second = raw ? [...NEXT_PRESSES, SECOND_SITTING[1]] : SECOND_SITTING;
+  return {
+    person: SHOP,
+    videos: [FINISHED],
+    sittings: SITTINGS,
+    notes: ["Nothing came from their browser for 12 min: it may block the app's records."],
+    more: paged && !before,
+    rows: before ? FIRST_SITTING : paged ? second : [...FIRST_SITTING, ...second],
+  };
+}
+
 /** Stands in for the server: who is signed in, their chats, and the Activity reads. */
-function fakeBackend({ staff }: { staff: boolean }) {
+function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }) {
   const requests: string[] = [];
   const shops = [COPPERLINE, BIRCH];
   const count = (group: ShopGroup) => shops.filter((one) => one.groups.includes(group)).length;
@@ -329,7 +464,8 @@ function fakeBackend({ staff }: { staff: boolean }) {
       const seen = mine.has(OPENED.id)
         ? { ...VIDEO, opened: false, said: "not opened yet", people: [], mine: [OPENED] }
         : VIDEO;
-      return Response.json({ ...WHOLE, ask, videos: [seen] });
+      const link_page_rows = now ? FIRST_SITTING.map((one) => ({ ...one, sitting: null })) : [];
+      return Response.json({ ...WHOLE, ask, videos: [seen], link_page_rows });
     }
     if (path === "/api/outreach/threads/4/ask/") {
       asks.push({ path, body: JSON.parse(init?.body as string) });
@@ -346,6 +482,10 @@ function fakeBackend({ staff }: { staff: boolean }) {
       return new Response(null, { status: 204 });
     }
     if (path === "/api/activity/links/") return Response.json(LINKS);
+    if (path === "/api/activity/12/" && now) {
+      if (asked.searchParams.get("as") === "text") return new Response("Finished ad 1: never");
+      return Response.json(story(asked, now === "paged"));
+    }
     if (path === "/api/activity/12/") {
       const before = asked.searchParams.get("before");
       if (before) return Response.json({ person: SHOP, more: false, rows: OLDER });
@@ -660,6 +800,148 @@ test("the timeline asks again every 30 s while open, keeping the earlier rows", 
 
   expect(await timeline.findByText("Played finished ad 1 to 0:12 of 0:19")).toBeTruthy();
   expect(timeline.getByText("Started a chat")).toBeTruthy();
+});
+
+/** The page of a shop whose server tells sittings and videos. */
+async function wholeStory(now: "whole" | "paged" = "whole") {
+  const backend = fakeBackend({ staff: true, now });
+  window.history.replaceState(null, "", "/activity/12");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  await dialog.findByRole("region", { name: "Sitting 2" });
+  const sitting = (number: number) =>
+    within(dialog.getByRole("region", { name: `Sitting ${number}` }));
+  const heading = (number: number) =>
+    within(sitting(number).getByRole("heading", { name: /#/ })).getByRole("button");
+  return { backend, user, dialog, sitting, heading };
+}
+
+test("a video's line says what was done with it, and the notes say what can't be told", async () => {
+  const { dialog } = await wholeStory();
+  const videos = within(dialog.getByRole("list", { name: "Videos" }));
+  expect(videos.getByText("Finished ad 1")).toBeTruthy();
+  expect(videos.getByText("never played in the app")).toBeTruthy();
+  expect(videos.getByText(/downloaded Dec 15, 2:09 PM/)).toBeTruthy();
+  expect(dialog.getByText(/Nothing came from their browser for 12 min/)).toBeTruthy();
+});
+
+test("the newest sitting is open, and one the reader opens stays open", async () => {
+  const { dialog, sitting, heading, user } = await wholeStory();
+  expect(
+    sitting(1).getByText(/22 min · 15 min on the page · 2 min 5 s doing something/),
+  ).toBeTruthy();
+  expect(sitting(1).getByText("1 problem", { exact: false })).toBeTruthy();
+  expect(dialog.getByText("10 h 48 min away")).toBeTruthy();
+  expect(sitting(1).getByRole("link", { name: "Watch recording" }).getAttribute("href")).toBe(
+    "/activity/12/recordings/load-1?at=2026-12-15T21%3A50%3A00Z",
+  );
+  expect(sitting(1).queryByText("Opened the app at /")).toBeNull();
+  expect(sitting(2).getByText("Pressed “Next” 2 times in Ideas card")).toBeTruthy();
+  expect(sitting(2).getAllByText("probably you")).toHaveLength(2);
+
+  await user.click(heading(1));
+  await user.click(heading(2));
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+
+  expect(sitting(1).getByText("Opened the app at /")).toBeTruthy();
+  expect(heading(2).getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a folded row opens to its rows, and any row to what is stored about it", async () => {
+  const { sitting, user } = await wholeStory();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText");
+  await user.click(sitting(2).getByRole("button", { name: /^Show the 2 rows inside/ }));
+  const inside = within(sitting(2).getByRole("list", { name: "Rows inside" }));
+  expect(inside.getAllByText("Pressed “Next” in Ideas card")).toHaveLength(2);
+
+  await user.click(sitting(2).getByRole("button", { name: /^Details of “Played/ }));
+  const details = sitting(2).getByLabelText("Stored details");
+  expect([...details.children].map((one) => one.textContent)).toEqual([
+    "furthest2",
+    "length5",
+    "soundtrue",
+    "ratenull",
+  ]);
+  const facts = sitting(2).getByLabelText("The row").textContent;
+  for (const fact of ["row-12", "load-2", "2026-12-16T09:01:00.000Z"])
+    expect(facts).toContain(fact);
+  for (const link of sitting(2).getAllByRole("link", { name: "Watch from here" })) {
+    expect(link.getAttribute("href")).toBe(
+      "/activity/12/recordings/load-2?at=2026-12-16T09%3A01%3A00Z",
+    );
+  }
+
+  await user.click(sitting(2).getByRole("button", { name: "Copy JSON" }));
+  expect(await sitting(2).findByText("Copied")).toBeTruthy();
+  expect(JSON.parse(await copied(writeText))).toMatchObject({ id: "row-12", kind: "play" });
+});
+
+/** What was put on the clipboard, by whichever way the browser offers. */
+async function copied(writeText: { mock: { calls: unknown[][] } }): Promise<string> {
+  const written = writeText.mock.calls.at(-1)?.[0];
+  return typeof written === "string" ? written : navigator.clipboard.readText();
+}
+
+test("a kind's chip hides its rows, and the search narrows every sitting by words", async () => {
+  const { dialog, sitting, user } = await wholeStory();
+  await user.click(dialog.getByRole("button", { name: "Presses 1" }));
+  expect(sitting(2).queryByText(/^Pressed “Next”/)).toBeNull();
+  expect(sitting(2).getByText(/^Played scene 1's clip of ad 1 to/)).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Presses 1" }));
+  expect(sitting(2).getByText(/^Pressed “Next”/)).toBeTruthy();
+
+  const search = dialog.getByRole("searchbox", { name: "Search the timeline" });
+  await user.type(search, "OPENED the app");
+  expect(sitting(1).getByText("Opened the app at /")).toBeTruthy();
+  expect(dialog.queryByRole("region", { name: "Sitting 2" })).toBeNull();
+  await user.type(search, " nowhere");
+  expect(dialog.getByText("Nothing fits.")).toBeTruthy();
+});
+
+test("Problems only and a sitting opened late bring the rows not loaded yet", async () => {
+  const { backend, dialog, sitting, heading, user } = await wholeStory("paged");
+  const earlier = () => backend.requests.filter((url) => url.includes("before=")).length;
+  expect(earlier()).toBe(0);
+  await user.click(heading(1));
+  expect(await sitting(1).findByText("Opened the app at /")).toBeTruthy();
+  expect(earlier()).toBe(1);
+
+  await user.click(dialog.getByRole("button", { name: "Problems only" }));
+  expect(sitting(1).getByText("The app answered 502")).toBeTruthy();
+  expect(sitting(1).queryByText("Opened the app at /")).toBeNull();
+  expect(dialog.queryByRole("region", { name: "Sitting 2" })).toBeNull();
+});
+
+test("a look for something goes through the rows not loaded yet", async () => {
+  const { dialog, user } = await wholeStory("paged");
+  await user.click(dialog.getByRole("button", { name: "Problems only" }));
+  expect(await dialog.findByText("The app answered 502")).toBeTruthy();
+});
+
+test("a shop's panel lists what was done on its own link's page", async () => {
+  fakeBackend({ staff: true, now: "whole" });
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+  const done = within(await dialog.findByRole("list", { name: "On its own link's page" }));
+  expect(done.getByText("Opened the app at /")).toBeTruthy();
+});
+
+test("Raw rows shows every stored row, and the whole can be copied as text", async () => {
+  const { dialog, sitting, user } = await wholeStory();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText");
+  const json = () => dialog.getByRole("link", { name: "Open JSON" }).getAttribute("href");
+  expect(json()).toBe("/api/activity/12/");
+  await user.click(dialog.getByRole("button", { name: "Copy as text" }));
+  expect(await dialog.findByText("Copied")).toBeTruthy();
+  expect(await copied(writeText)).toBe("Finished ad 1: never");
+
+  await user.click(dialog.getByRole("button", { name: "Raw rows" }));
+  await waitFor(() =>
+    expect(sitting(2).getAllByText("Pressed “Next” in Ideas card")).toHaveLength(2),
+  );
+  expect(json()).toBe("/api/activity/12/?raw=1");
 });
 
 test("the Sign-up links tab lists each link, and a row unfolds its opens", async () => {
