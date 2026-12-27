@@ -2,6 +2,8 @@
 
 import re
 
+from .try_on_notes import TRY_ON_BEFORE_IDEAS
+
 UNSEEN_STATE_FACT = (
     "The picture model and the video model know this product only from the pictures they are "
     "given. A part or state of the product that none of those pictures shows is invented by "
@@ -331,6 +333,8 @@ BEFORE_IDEAS = (
     "state of the product that no picture shows cannot be filmed right. "
     f"{PEOPLE_BEFORE_IDEAS}"
 )
+# In place of BEFORE_IDEAS when the page sells clothes a person wears.
+CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
 OLD_BEFORE_IDEAS_ALL = (
     PARTS_BEFORE_IDEAS,
     DEC25_BEFORE_IDEAS,
@@ -572,7 +576,13 @@ def split_picture_answer(answer: str) -> tuple[str, str]:
     # Keep recognizing previously shipped wording if a closing line changes, so answers
     # already given present their text and pictures in the same order on replay.
     if separator and (
-        closing in (BEFORE_IDEAS, *OLD_BEFORE_IDEAS_ALL, *FILM_CLOSINGS)
+        closing
+        in (
+            BEFORE_IDEAS,
+            CLOTHES_BEFORE_IDEAS,
+            *OLD_BEFORE_IDEAS_ALL,
+            *FILM_CLOSINGS,
+        )
         or (
             closing.startswith(BEFORE_PICTURES_PREFIX)
             and closing.endswith((f" {PEOPLE_BEFORE_PICTURES}", f" {DEC24_PEOPLE_BEFORE_PICTURES}"))

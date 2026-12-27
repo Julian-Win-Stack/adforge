@@ -161,6 +161,7 @@ limits.
   - `film` gets a `product_words_shot` box (coming with #1438), asked only when the picture's drawing request listed words: "words must be read" (product still, last frame pinned with the same words) or "action shot" (the product moves freely; its words are read in another shot).
   - On-screen words the Producer plans or the owner asks for (a headline, a price) go on the words page (`write_words_page`) without refilming. It never stands in for words printed on the product.
   - Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_prompts.py:prose_video_prompt`).
+  - In a try-on of clothes, a print, lace or a logo is shown close while worn: the camera moves in, the fabric stays still, and at most fingers run lightly along it. Hands never pull the fabric, because H3 redraws pulled fabric (`jobs/try_on_notes.py`, spec #2148).
   - The scene playbooks advise describing the product's printed words in the drawing prompt and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
   - The planner and talking-scene playbook suggest bringing the label closer for a show-only shot (`jobs/picture_rules.py:LABEL_RULE`).

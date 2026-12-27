@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from agents import playbooks
 from agents.models import ToolCall
-from agents.plan_tools import OneAgentReplannedScene
+from agents.plan_tools import TRY_ON_ADVICE, OneAgentReplannedScene
 from agents.plan_words import ROOM_FOR_WORDS, WORDS_NEED_ROOM, room_for_words
 from agents.producer import PRODUCER
 from gateway.fake import FakeModel, turn
@@ -105,6 +105,7 @@ def test_the_approved_plan_saves_and_returns_its_story_with_the_scene_detail(
     assert saved.startswith("Saved 1 scene")
     assert story in saved
     assert "a container holds or hides the product" not in saved
+    assert TRY_ON_ADVICE not in saved
     assert "Does the first second stop the scroll?" not in saved
     job.refresh_from_db()
     assert job.look == saved_look

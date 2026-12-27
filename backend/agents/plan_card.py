@@ -43,12 +43,14 @@ from jobs.picture_rules import (
     UNSEEN_STATE_FACT,
 )
 from jobs.tasks import prepare_real_pictures_later
+from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
-from . import free_ads
+from . import free_ads, try_on
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
 from .producer_common import AdTool, _keep_job, _the_ad
+from .try_on import is_try_on
 
 USE_THE_PICKS = "Use the agent's picks."
 # A draft whose chosen option has no photo is still waiting on the owner's choice.
@@ -120,6 +122,10 @@ OLD_STORY_SHOTS_NOTE = (
     "makes it look different from the other one and the camera far enough back to see where we "
     "are."
 )
+# What a picked try-on's detail says in place of the story's shape and scenes.
+A_TRY_ON = "This idea is a try-on, not a story."
+TRY_ON_SPECIAL = "What is special about this piece, and what the buyer gets from it"
+TRY_ON_SHOWN = "How the scenes show it"
 SHOOTING_NOTE_SHORT = (
     "Keep the story readable when it is filmed: each shot's must-be-seen list goes into its "
     "picture request, large and in the foreground; words on a phone, card, note or sign go on "
@@ -1060,7 +1066,9 @@ class OneAgentShowPlanCard(ShowPlanCard):
         card = super()._card(job, changed=changed)
         questions = card["questions"]
         given = _page_length(job)
-        questions[0]["choices"] = [_saved_idea(made, given) for made in self.ideas]
+        questions[0]["choices"] = [
+            try_on.mark(_saved_idea(made, given), job.session) for made in self.ideas
+        ]
         card[WHOLE_AD] = True
         if given is not None:
             card[LENGTH_TARGET] = given
@@ -1285,7 +1293,7 @@ class ChangeIdeas(Tool):
             new = copy.deepcopy(card.card)
             choices = new["questions"][0]["choices"]
             for number, idea in ideas:
-                choices[number - 1] = _saved_idea(idea, given)
+                choices[number - 1] = try_on.mark(_saved_idea(idea, given), session)
             new[CHANGED] = sorted(number - 1 for number, _ in ideas)
             draft = new.get(OWNER_DRAFT, {})
             kept_ticks = draft.get("ideas", []) if draft.get(OWN_TICKS, True) else []
@@ -1378,7 +1386,9 @@ class ChangeIdeas(Tool):
                 Message.Level.PROBLEM,
             )
             raise Refused(f"the ideas can't be shown: {problem} Fix it and call it again.")
-        rewritten = {number - 1: _saved_idea(idea, given) for number, idea in ideas}
+        rewritten = {
+            number - 1: try_on.mark(_saved_idea(idea, given), session) for number, idea in ideas
+        }
         new = {
             key: copy.deepcopy(value)
             for key, value in card.card.items()
@@ -2534,11 +2544,18 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
-    if shape := idea.get("story_shape"):
+    a_try_on = is_try_on(idea)
+    if a_try_on:
+        detail += f" {A_TRY_ON}"
+    elif shape := idea.get("story_shape"):
         detail += f" The story's shape: {shape}."
     older = _in_the_older_form(idea)
-    story_scenes = _older_story_scenes(idea) if older else _story_scenes(idea)
-    detail += story_scenes
+    story_scenes = ""
+    if a_try_on:
+        detail += _try_on_specials(idea)
+    else:
+        story_scenes = _older_story_scenes(idea) if older else _story_scenes(idea)
+        detail += story_scenes
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
@@ -2546,11 +2563,11 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
             + _shot_story_lines(shot)
             for number, shot in enumerate(shots, start=1)
         )
-        if any(_written(shot.get("must_be_seen")) for shot in shots):
+        if not a_try_on and any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
         if story_scenes and not older:
             detail += f" {STORY_SCENES_NOTE}"
-        if any(
+        if not a_try_on and any(
             _written(shot.get(box))
             for shot in shots
             for box in ("does_for_story", "different_at_end", "done_because")
@@ -2588,9 +2605,27 @@ def _story_scenes(idea: dict[str, Any]) -> str:
         ("proof", "The scene that shows why to buy it at this price"),
     ):
         words = _written(idea.get(box))
-        if words and not words.lstrip("'\"“‘").casefold().startswith("product shots, no story"):
+        if words and not _says_no_story(words):
             said += f" {label}: {words}."
     return said
+
+
+def _try_on_specials(idea: dict[str, Any]) -> str:
+    """What is special about the clothes and how the try-on shows each, from the boxes that
+    hold a story's need and proof in the other ideas."""
+    said = ""
+    for box, label in (
+        ("why_it_matters", TRY_ON_SPECIAL),
+        ("proof", TRY_ON_SHOWN),
+    ):
+        words = _written(idea.get(box))
+        if words and not _says_no_story(words):
+            said += f" {label}: {words}."
+    return said
+
+
+def _says_no_story(words: str) -> bool:
+    return words.lstrip("'\"“‘").casefold().startswith("product shots, no story")
 
 
 def _older_story_scenes(idea: dict[str, Any]) -> str:
@@ -2743,7 +2778,13 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
             guidance.append(real_pictures.SHOP_PERSON_PLAN_FACT)
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     # The idea's shots carry no picture: each gets its own here, once the idea is picked.
-    guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
+    try_ons = [idea for idea in ideas if idea is not None and is_try_on(idea)]
+    if not try_ons or len(try_ons) < len(ideas):
+        guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
+    if try_ons:
+        titles = ", ".join(f"“{idea.get('title', '')}”" for idea in try_ons)
+        which = f"For {titles}. " if len(ideas) > 1 else ""
+        guidance.append(f"{which}{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}")
     if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
         guidance.append(PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)
@@ -3159,7 +3200,7 @@ class TakeOwnersIdea(AdTool):
             if problem := _ideas_problem([(change.replaces, idea)], given):
                 raise _ChangeNotKept(problem)
             checked.append((change.replaces, idea))
-            kept[str(change.replaces - 1)] = _saved_idea(idea, given)
+            kept[str(change.replaces - 1)] = try_on.mark(_saved_idea(idea, given), job.session)
         return kept, _not_real_lines(job, checked)
 
     def _choices(

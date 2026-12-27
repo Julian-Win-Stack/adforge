@@ -26,7 +26,12 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    sentence, then the shots. The note says what goes on the card: one product-shot idea and two
    stories when how the product looks is what sells it, three stories when what it does sells
    it, and three product-shot ideas when the owner asked for product shots. These are tips; code
-   does not count or check them. The first Ideas card's tool
+   does not count or check them. The step that sorts the page's text also answers whether the
+   page sells clothes a person wears (`jobs/page_text.py:FilterAnswer.clothes_worn`, no when it
+   is not said). Only then does the note go on with the **try-on** (`jobs/try_on_notes.py`):
+   idea 1 and the agent's pick is one person in one room, wearing the clothes in every scene and
+   checking the fit, with a selling line on each special thing. The owner's words still decide.
+   A try-on idea is marked on the card (`agents/try_on.py:mark`). The first Ideas card's tool
    reply carries the sound tips, which the Producer reads with the owner's go. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
 2. **Save the plan.** The Producer writes the idea sentence and the purpose of each scene.
    The Producer chooses one look for the ad’s light, place, colours and movement from its
@@ -75,7 +80,11 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    `take_owners_idea` list the shop's real pictures usable for the product option, with in-use
    pictures first, then ask the Producer to give each shot its picture
    (`plan_card.py:PICK_PICTURES_NOTE`) and to keep the story readable when it is filmed
-   (`SHOOTING_NOTE`). A card saved while its shots still named pictures repeats those numbers
+   (`SHOOTING_NOTE`). A picked try-on gets its special things and how each is shown instead of
+   the story's boxes and reminders, and its own two notes in place of those two
+   (`jobs/try_on_notes.py`): every shot is drawn on the ad's person, and the shop's photo is what
+   the drawing starts from. The saved try-on plan's reply adds one tip: say where the clothes end
+   on the body in the same words in every picture request. A card saved while its shots still named pictures repeats those numbers
    shot by shot before the list ([Story first](adr/0053-write-the-story-first-and-pick-pictures-at-the-plan.md)).
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. A story that moves to another place on purpose
@@ -648,7 +657,8 @@ After all eight tip files, the first full page reply gives the unseen-state fact
 Producer writes ideas. The picture and video models invent product states they haven't seen.
 A kept real picture brings its own people and place, so the Producer builds each story from
 the photographed moments. The closing then gives the advice about people already in the
-middle of an action (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`). A summary that cuts away
+middle of an action (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`), and the try-on when the
+page sells clothes a person wears (`CLOTHES_BEFORE_IDEAS`). A summary that cuts away
 that advice puts the current closing after the restored tips. Retained older closings still
 count as advice the Producer has read.
 
