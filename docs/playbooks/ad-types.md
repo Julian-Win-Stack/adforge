@@ -6,7 +6,7 @@ This playbook gives advice. A line that code checks says so.
 
 - Build each idea on something buyers want, never on a bare feature.
 - What an idea says about the product needs evidence on the product page. What the buyer wants need not be on it.
-- Let a creator present page facts without posing as a customer.
+- Let a creator present page facts. An owner who asks for a customer-style ad gets one.
 
 ## Ad types are starting points
 
@@ -40,8 +40,11 @@ are all easy to follow on one watch.
 Skip social proof without review text and skip an offer ad without a live offer. Give the reason in one line
 when it helps the owner choose.
 
-A creator presents the product and says only what the page says. She never poses as a
-customer or gives a review.
+By default a creator presents the product and says only what the page says; don't invent a
+customer on your own. When the owner asks for a customer-style line or a review-style ad, make
+it, and take its claims from the page or the owner. A person playing a customer because the owner
+asked does not make the ad false, even on a page with no reviews. A name, rating or quote shown as
+a real buyer's still comes from a real review, word for word.
 
 ## How long the ad is
 
