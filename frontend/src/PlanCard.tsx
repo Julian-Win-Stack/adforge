@@ -218,6 +218,7 @@ export function OtherIdeas({
               <IdeaRow
                 key={index}
                 place={`other:${index}`}
+                thing={`Idea ${index + 1} of ${plans.choices.length}`}
                 choice={plans.choices[index]}
                 showLength={!asksLength}
                 why=""
@@ -640,8 +641,15 @@ export function PlanCardView({
     goOn();
   }
 
+  const formHidden = folded || (readOnly && !expanded);
   return (
-    <div className="plan-card" data-plan-card={card.id} data-area="Ideas card">
+    <div
+      className="plan-card"
+      data-plan-card={card.id}
+      data-area="Ideas card"
+      data-seen={formHidden ? undefined : "Ideas card"}
+      data-seen-key={card.id}
+    >
       {card.opening && <AgentProse text={card.opening} />}
       {folded && (
         <p
@@ -705,8 +713,9 @@ export function PlanCardView({
         id={label}
         className={atStop ? "plan-card-form plan-card-stopped" : "plan-card-form"}
         ref={form}
-        hidden={folded || (readOnly && !expanded)}
+        hidden={formHidden}
         aria-label={modern ? "Ideas card" : "Plan card"}
+        data-thing={steps > 1 ? `Question ${step + 1} of ${steps}` : undefined}
         onSubmit={submit}
       >
         {steps > 1 && (
@@ -755,6 +764,7 @@ export function PlanCardView({
                 <IdeaRow
                   key={index}
                   place={`${plans.key}:${index}`}
+                  thing={`Idea ${index + 1} of ${plans.choices.length}`}
                   choice={choice}
                   showLength={!length}
                   why={
@@ -941,6 +951,7 @@ type IdeaOffer = {
 
 function IdeaRow({
   place,
+  thing,
   choice,
   showLength,
   why,
@@ -958,6 +969,8 @@ function IdeaRow({
 }: {
   /** The row's place on the card: its question and choice. */
   place: string;
+  /** Which idea it is, for the page's record: "Idea 3 of 5". */
+  thing: string;
   choice: CardPlan;
   showLength: boolean;
   /** Why the agent picked it: only on the agent's pick. */
@@ -1258,6 +1271,7 @@ function IdeaRow({
         role="button"
         tabIndex={disabled ? -1 : 0}
         className="plan-card-row"
+        data-thing={thing}
         data-picked={picked}
         aria-label={choice.title}
         aria-pressed={picked}
@@ -1278,13 +1292,14 @@ function IdeaRow({
     );
   }
   return readOnly ? (
-    <div className="plan-card-row" data-picked={picked}>
+    <div className="plan-card-row" data-thing={thing} data-picked={picked}>
       {content}
     </div>
   ) : (
     <button
       type="button"
       className="plan-card-row"
+      data-thing={thing}
       data-picked={picked}
       aria-label={choice.title}
       aria-pressed={picked}

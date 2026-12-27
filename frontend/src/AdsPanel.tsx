@@ -369,8 +369,14 @@ function AdView({
     setNow(0);
   }
 
+  // Which ad, and which version of it when there are more, for the page's record.
+  const thing =
+    showingVersion === null || videos.length < 2
+      ? `Ad ${entry.ad}`
+      : `Ad ${entry.ad}, version ${showingVersion}`;
+
   return (
-    <div className="results-panel-item">
+    <div className="results-panel-item" data-thing={thing}>
       {showing && newest ? (
         <>
           <FullscreenFrame
@@ -389,6 +395,7 @@ function AdView({
               preload="auto"
               src={src}
               data-video={showing.attachment.url}
+              data-seen="Finished ad"
               autoPlay={!isNewest}
               aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
               onPlay={() => setPlaying(true)}
@@ -547,6 +554,7 @@ function AdView({
         <div
           className="panel-scene"
           data-area="Scene panel"
+          data-thing={`Scene ${openedNumber ?? card.scene} of ad ${entry.ad}`}
           key={`${work.ad}:${work.revision}:${card.scene}`}
         >
           {showing && <SceneHead work={work} scene={card.scene} time={openedTime} noted={noted} />}

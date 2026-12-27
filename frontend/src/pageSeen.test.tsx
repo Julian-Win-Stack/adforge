@@ -64,7 +64,9 @@ function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
 
-const rows = (sent: Sent[]) => sent.flatMap((call) => call.body.rows);
+/** Everything told but the page load itself, which every recording starts with. */
+const rows = (sent: Sent[]) =>
+  sent.flatMap((call) => call.body.rows).filter((row) => row.kind !== "page_loaded");
 
 /** Lets the queued rows go out: the 5 s flush, and the fake server's answer. */
 async function flush() {
@@ -193,7 +195,8 @@ test("typing again in the same box after a minute's quiet sends another row", as
   fireEvent.input(box, { target: { value: "htt" } });
   await flush();
 
-  expect(rows(sent).filter((row) => row.kind === "typing")).toHaveLength(2);
+  const typed = rows(sent).filter((row) => row.kind === "typing");
+  expect(new Set(typed.map((row) => row.id)).size).toBe(2);
 });
 
 test("a failed apiFetch call sends a failed_call with the server's words", async () => {
@@ -386,6 +389,9 @@ function fakeScreen() {
     observe(element: Element) {
       this.elements.push(element);
     }
+    unobserve(element: Element) {
+      this.elements = this.elements.filter((one) => one !== element);
+    }
     disconnect() {
       this.elements = [];
     }
@@ -499,24 +505,25 @@ test("hiding the tab sends visible false at once, and nothing after until it com
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(sent).toHaveLength(2);
-  expect(sent[1].body.visible).toBe(false);
+  expect(sent).toHaveLength(3);
+  expect(sent[1].body).toMatchObject({ visible: false, left: "hidden" });
   expect(sent[1].keepalive).toBe(true);
   expect(sent[1].body.rows).toEqual([expect.objectContaining({ name: "Pause" })]);
+  expect(sent[2].body).toMatchObject({ visible: false, left: "closed", rows: [] });
 
   fireEvent.click(screen.getByText("Pause"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(120_000);
   });
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(3);
 
   setVisibility("visible");
   fireEvent(document, new Event("visibilitychange"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(sent).toHaveLength(3);
-  expect(sent[2].body).toMatchObject({
+  expect(sent).toHaveLength(4);
+  expect(sent[3].body).toMatchObject({
     visible: true,
     rows: [expect.objectContaining({ name: "Pause" })],
   });

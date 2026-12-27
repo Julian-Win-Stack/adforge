@@ -1,6 +1,8 @@
 /** What the page's record calls things (spec #1766): a control's name and role, the region it is
  * in, and the nearest named thing inside that region. Never what is in a text box. */
 
+import { linkTo } from "./pagePaths";
+
 /** Longest name, area or thing a row carries. */
 export const NAME_LIMIT = 80;
 
@@ -44,9 +46,28 @@ export function typedBox(element: Element): boolean {
   return element instanceof HTMLElement && element.isContentEditable;
 }
 
+/** The words `aria-labelledby` points to. */
+function labelledBy(element: Element): string {
+  const ids = element.getAttribute("aria-labelledby")?.split(/\s+/) ?? [];
+  return ids.map((id) => (id && document.getElementById(id)?.textContent) || "").join(" ");
+}
+
+/** What to call an element whose own words must not be kept, as a picked file's name: the
+ * nearest `data-said` around it. */
+export function saidInstead(element: Element): string | null {
+  return element.closest("[data-said]")?.getAttribute("data-said") ?? null;
+}
+
+/** What a picture or an icon inside the element is of. */
+export function pictureWords(element: Element): string {
+  const pictures = [...(element.matches("img") ? [element] : element.querySelectorAll("img"))];
+  const alt = pictures.map((one) => one.getAttribute("alt")?.trim()).find(Boolean);
+  return alt || element.closest("svg")?.querySelector("title")?.textContent || "";
+}
+
 /** A text box's label: never what is in it. */
 export function boxLabel(element: Element): string {
-  const aria = element.getAttribute("aria-label");
+  const aria = element.getAttribute("aria-label") || labelledBy(element).trim();
   if (aria) return aria;
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     const label = element.labels?.[0];
@@ -67,22 +88,27 @@ function labelWords(label: HTMLLabelElement): string {
   return copy.textContent ?? "";
 }
 
+/** A control's name: the first there is of its label for screen readers, its own words, its
+ * picture's or icon's, its title, and, for a link, the last part of where it leads. */
 export function controlName(control: Element): string {
+  const said = saidInstead(control);
+  if (said !== null) return said;
   if (typedBox(control) || control instanceof HTMLSelectElement) return boxLabel(control);
   if (control instanceof HTMLInputElement) {
-    if (control.type === "file") return boxLabel(control);
     if (["button", "submit", "reset"].includes(control.type)) {
-      return control.getAttribute("aria-label") || control.value;
+      return control.getAttribute("aria-label") || labelledBy(control).trim() || control.value;
     }
     return boxLabel(control);
   }
-  if (control instanceof HTMLLabelElement) {
-    return control.getAttribute("aria-label") || labelWords(control);
-  }
+  const aria = control.getAttribute("aria-label") || labelledBy(control).trim();
+  if (aria) return aria;
+  if (control instanceof HTMLLabelElement) return labelWords(control);
   return (
-    control.getAttribute("aria-label") ||
     cut(control.textContent, NAME_LIMIT) ||
+    pictureWords(control) ||
+    control.querySelector("svg title")?.textContent ||
     control.getAttribute("title") ||
+    (control instanceof HTMLAnchorElement && linkTo(control).split("/").filter(Boolean).at(-1)) ||
     ""
   );
 }

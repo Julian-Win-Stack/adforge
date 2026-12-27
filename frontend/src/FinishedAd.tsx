@@ -38,7 +38,14 @@ export function AdReady({
   const length = attachment.seconds ?? null;
   const said = earlier ? "Earlier version" : "Watch";
   return (
-    <button type="button" className="finished-card" onClick={onOpen}>
+    <button
+      type="button"
+      className="finished-card"
+      data-thing={label}
+      data-seen="Finished ad card"
+      data-seen-key={attachment.url}
+      onClick={onOpen}
+    >
       {picture ? (
         <img className="finished-card-picture" src={picture} alt="" loading="lazy" />
       ) : (

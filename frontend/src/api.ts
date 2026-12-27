@@ -487,6 +487,29 @@ function callFailed(method: string, url: string, response: Response | null) {
   });
 }
 
+const answeredListeners = new Set<
+  (method: string, url: string, ms: number, status: number) => void
+>();
+
+/** Calls `listener` when each call that carried no file ends, with how long it took and its
+ * answer's status (0 for no answer). Returns a way to stop listening. */
+export function onCallAnswered(
+  listener: (method: string, url: string, ms: number, status: number) => void,
+): () => void {
+  answeredListeners.add(listener);
+  return () => answeredListeners.delete(listener);
+}
+
+function callAnswered(method: string, url: string, ms: number, status: number) {
+  answeredListeners.forEach((listener) => {
+    try {
+      listener(method, url, ms, status);
+    } catch {
+      // A listener never breaks the call.
+    }
+  });
+}
+
 /** The CSRF token Django put in the `csrftoken` cookie, or null before it has. */
 export function csrfToken(): string | null {
   for (const part of document.cookie.split(";")) {
@@ -505,14 +528,21 @@ export async function apiFetch(url: string, init?: RequestInit): Promise<Respons
     token === null
       ? fetch(url, init)
       : fetch(url, { ...init, headers: withHeader(init?.headers, "X-CSRFToken", token) });
+  const began = Date.now();
+  const ended = (status: number) => {
+    if (init?.body instanceof FormData || init?.body instanceof Blob) return;
+    callAnswered(method, url, Date.now() - began, status);
+  };
   let response: Response;
   try {
     // A send or an upload holds off the reload after a deploy until it is done (newVersion.ts).
     response = init?.body != null ? await whileSending(send) : await send();
   } catch (error) {
+    ended(0);
     callFailed(method, url, null);
     throw error;
   }
+  ended(response.status);
   if (response.status >= 400) callFailed(method, url, response);
   if (response.status === 401) signedOutListeners.forEach((listener) => listener());
   return response;

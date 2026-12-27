@@ -73,7 +73,7 @@ export function WaitBox({ wait, otherwise }: { wait: AdsWait; otherwise: ReactNo
   const one = wait.ads === 1;
   const headline = waitHeadline(wait.ads, seconds);
   return (
-    <div className="wait-box" role="group" aria-label="Your wait">
+    <div className="wait-box" role="group" aria-label="Your wait" data-seen="Wait box">
       <div className="wait-box-head">
         <p className="wait-box-title">{headline}</p>
         {/* Screen readers hear the change to the late line, not the range again. */}

@@ -1,43 +1,38 @@
-/** The page's own record of what a shop owner does (spec #1766, "What the page records"):
- * each visit, every click and tap, the first keystroke in a text box, calls that failed,
- * video plays and how far, downloads, and the founding offer coming on screen. Page-wide
- * listeners do it all, so the app's pieces only name their regions (`data-area`).
+/** The page's own record of what a shop owner does (specs #1766 and #2138): the queue, the
+ * calls, and starting and stopping. What is recorded comes from page-wide listeners, each group
+ * in its own module beside this one (`startGroups`), so the app's pieces only name their regions
+ * (`data-area`), the thing they are about (`data-thing`) and what counts as seen (`data-seen`).
  *
  * It runs only for an account the server says to record (`records_activity`), and on a
  * shared video's page for its plays and downloads. Nothing typed is ever read: a text box
- * gives only its label. Any failure in here is swallowed, so the app works as before.
+ * gives only its label and how many characters it holds. Any failure in here is swallowed, so
+ * the app works as before.
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
-import { csrfToken, onCallFailed, type FounderVideo, type WrittenIn } from "./api";
+import { csrfToken, type FounderVideo, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
-import {
-  areaOf,
-  boxLabel,
-  CONTROLS,
-  controlName,
-  controlRole,
-  cut,
-  NAME_LIMIT,
-  ownWords,
-  typedBox,
-} from "./pageNames";
+import { startDoing, startScrolling, startSeen } from "./pageLooks";
+import { forgetPageLoad, startPages } from "./pageLoads";
+import { cutPath, queryKeys } from "./pagePaths";
+import { startPresses } from "./pagePresses";
+import { startCalls, startConnection, startErrors } from "./pageProblems";
+import { startCopying, startFiles, startTyping } from "./pageTyping";
+import { keepUnsent, ownerSign, takeUnsent } from "./pageUnsent";
 
 /** One thing that happened. Its `id` is made for it when it has none; a row that grows (a play)
  * is queued again with the same one. */
 export type Row = Record<string, unknown> & { kind: string; id?: string };
-type Queued = { row: Row; at: number };
+export type Queued = { row: Row; at: number };
 
 /** Most rows one call carries (the server takes no more), and most kept after failed sends. */
 const PER_CALL = 200;
 const KEPT = 500;
 const FLUSH_MS = 5_000;
 const PING_MS = 30_000;
-const TYPING_QUIET_MS = 60_000;
-const SAID_LIMIT = 200;
 
-/** One recording: the app's (with visits and clicks), or a shared video page's. */
-type Recording = {
+/** One recording: the app's (with visits), or another page's. */
+export type Recording = {
   address: string;
   /** The app's recording pings and sends visits; a shared page sends only plays, downloads,
    * presses of the round play button, videos that failed to load, its question seen and the
@@ -47,11 +42,27 @@ type Recording = {
    * #1971), the app's which account the same browser uses. */
   viewer: string;
   page: string;
+  /** More that every call of this recording says. */
+  extra: Record<string, unknown>;
+  /** Whose unsent rows are kept for their next page load; null keeps none. */
+  owner: string | null;
+  /** Time doing something not told yet, or null when it isn't counted (`startDoing`). */
+  activeMs: number | null;
+  /** When the last call that went through was made. */
+  calledAt: number;
   queue: Queued[];
+  /** The chat each row that may grow began in, by its id: a later report keeps it. */
+  chats: Map<string, unknown>;
+  /** Rows of calls still on their way. */
+  flying: Queued[];
   timer: ReturnType<typeof setTimeout> | null;
   sending: boolean;
   /** A call with `visible: false` went out and the tab has not come back since. */
   away: boolean;
+  /** Stopped: nothing more may be queued for it. */
+  over: boolean;
+  /** Each group's last word before the page leaves the screen. */
+  leaving: (() => void)[];
   stops: (() => void)[];
 };
 
@@ -99,8 +110,13 @@ export function viewerId(): string {
   }
 }
 
-function visible(): boolean {
+export function visible(): boolean {
   return document.visibilityState !== "hidden";
+}
+
+/** The chat now open, or null for none. */
+export function chatOpen(): string | null {
+  return openChat;
 }
 
 /** Puts a row in the queue, sent within 5 s, under its own `id`. The later report of a row that
@@ -108,43 +124,72 @@ function visible(): boolean {
 export function queue(row: Row, at = Date.now()) {
   const now = recording;
   if (!now) return;
-  const fields = { ...row, id: row.id ?? pageId(), session: row.session ?? openChat };
-  const waiting = now.queue.findIndex((one) => one.row.id === fields.id);
+  const id = row.id ?? pageId();
+  const began = now.chats.has(id) ? now.chats.get(id) : (row.session ?? openChat);
+  if (row.id !== undefined) now.chats.set(id, began);
+  const fields = { ...row, id, session: began };
+  const waiting = now.queue.findIndex((one) => one.row.id === id);
   if (waiting >= 0) {
     const [earlier] = now.queue.splice(waiting, 1);
     at = earlier.at;
-    fields.session = earlier.row.session as string | null;
   }
   // A row known late (a failed call's words) goes in at its own time.
   let place = now.queue.length;
   while (place > 0 && now.queue[place - 1].at > at) place -= 1;
   now.queue.splice(place, 0, { row: fields, at });
   if (now.queue.length > KEPT) now.queue.splice(0, now.queue.length - KEPT);
+  sendSoon(now);
+}
+
+function sendSoon(now: Recording) {
   now.timer ??= setTimeout(
     swallow(() => {
       if (recording !== now) return;
       now.timer = null;
-      if (visible()) void send(now, true);
+      if (visible()) void send(now);
     }),
     FLUSH_MS,
   );
 }
 
-/** One call: a ping that the page is open (or, with `shown` false, that it was hidden), with
- * the waiting rows. Rows of a call that fails wait for the next. */
-async function send(now: Recording, shown: boolean, keepalive = false) {
-  if (now.sending && !keepalive) return;
+/** Keeps what has not arrived yet for the account's next page load. */
+function keep(now: Recording) {
+  if (now.owner === null) return;
+  keepUnsent(now.owner, now.page, [...now.flying, ...now.queue].slice(-KEPT));
+}
+
+/** Time doing something since the last call, never more than has passed since it. The rest of a
+ * slice begun just now goes with the next call. */
+function activeSince(now: Recording, sentAt: number): number {
+  return Math.max(0, Math.min(now.activeMs ?? 0, sentAt - now.calledAt));
+}
+
+/** One call: a ping that the page is open (or, with `left`, why it no longer is), with the
+ * waiting rows. Rows of a call that fails wait for the next. */
+async function send(now: Recording, left: "hidden" | "closed" | null = null) {
+  if (now.sending && left === null) return;
   if (!now.app && now.queue.length === 0) return;
   const taken = now.queue.splice(0, PER_CALL);
+  now.flying.push(...taken);
   const sentAt = Date.now();
+  const active = activeSince(now, sentAt);
   const body: Record<string, unknown> = {
     page: now.page,
-    visible: shown,
+    visible: left === null,
+    ...(left !== null && { left }),
     width: window.innerWidth,
+    height: window.innerHeight,
+    ...(now.activeMs !== null && { active_ms: active }),
     session: openChat,
     viewer: now.viewer,
+    ...now.extra,
     rows: taken.map(({ row, at }) => ({ ...row, ago_ms: Math.max(0, sentAt - at) })),
   };
+  if (now.activeMs !== null) now.activeMs -= active;
+  const calledBefore = now.calledAt;
+  now.calledAt = sentAt;
+  // The page may be gone before this call is answered.
+  if (left !== null) keep(now);
   const token = csrfToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token !== null) headers["X-CSRFToken"] = token;
@@ -155,68 +200,44 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      keepalive,
+      keepalive: left !== null,
     });
-    ok = response.ok;
+    // A call the server can't read or finds too long would be refused again: its rows go.
+    ok = response.ok || response.status === 400 || response.status === 413;
   } catch {
     // Not sent: its rows wait for the next call.
   } finally {
     now.sending = false;
   }
+  now.flying = now.flying.filter((one) => !taken.includes(one));
   if (!ok) {
-    now.queue.unshift(...taken);
+    for (const one of taken.reverse()) {
+      const grown = now.queue.find(({ row }) => row.id === one.row.id);
+      // One that grew meanwhile already waits as it is now, but began when it began.
+      if (grown) Object.assign(grown, { at: Math.min(grown.at, one.at) });
+      else now.queue.unshift(one);
+    }
     if (now.queue.length > KEPT) now.queue.splice(0, now.queue.length - KEPT);
-  } else if (now.queue.length > 0 && recording === now && visible()) {
-    void send(now, true);
+    if (now.activeMs !== null && left === null) {
+      now.activeMs += active;
+      now.calledAt = calledBefore;
+    }
   }
+  keep(now);
+  if (ok && now.queue.length > 0 && recording === now && visible()) void send(now);
 }
 
-// --- Presses ---------------------------------------------------------------------------------
-
-const onClick = swallow((event: MouseEvent) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const area = cut(areaOf(target), NAME_LIMIT);
-  if (target instanceof HTMLVideoElement) {
-    queue({ kind: "click", name: "video", role: "video", area, control: false });
-    return;
+/** Sends what waits at once, before the person signs out: afterwards it can't be. */
+export function sendWaiting() {
+  const now = recording;
+  if (!now) return;
+  try {
+    now.leaving.forEach((tell) => swallow(tell)());
+    void send(now);
+  } catch {
+    // Recording never breaks the app.
   }
-  const control = target.closest(CONTROLS);
-  if (!control) {
-    const own = typedBox(target) ? "" : ownWords(target);
-    queue({ kind: "click", name: cut(own, NAME_LIMIT), role: "", area, control: false });
-    return;
-  }
-  const row: Row = {
-    kind: "click",
-    name: cut(controlName(control), NAME_LIMIT),
-    role: controlRole(control),
-    area,
-    control: true,
-  };
-  if (control instanceof HTMLAnchorElement && control.hasAttribute("download")) {
-    row.download = control.getAttribute("href") ?? "";
-  }
-  queue(row);
-});
-
-// --- Typing --------------------------------------------------------------------------------
-
-const lastKey = new WeakMap<Element, number>();
-
-const onInput = swallow((event: Event) => {
-  const box = event.target;
-  if (!(box instanceof Element) || !typedBox(box)) return;
-  const now = Date.now();
-  const before = lastKey.get(box);
-  lastKey.set(box, now);
-  if (before !== undefined && now - before < TYPING_QUIET_MS) return;
-  queue({
-    kind: "typing",
-    name: cut(boxLabel(box), NAME_LIMIT),
-    area: cut(areaOf(box), NAME_LIMIT),
-  });
-});
+}
 
 // --- Plays ---------------------------------------------------------------------------------
 
@@ -307,48 +328,27 @@ function reportPlaysGoing() {
   plays.forEach((play, video) => reportPlay(video, play, false));
 }
 
-// --- Failed calls ----------------------------------------------------------------------------
-
-function reportFailedCall(method: string, url: string, response: Response | null) {
-  const path = url.split(/[?#]/)[0];
-  const status = response?.status ?? 0;
-  if (status === 401 && path === "/api/auth/me/") return;
-  const at = Date.now();
-  const row: Row = { kind: "failed_call", method: method.toUpperCase(), path, status, said: "" };
-  const now = recording;
-  const put = () => {
-    if (recording === now) queue(row, at);
-  };
-  if (!response) {
-    put();
-    return;
-  }
-  response
-    .clone()
-    .json()
-    .then(
-      (answer: { detail?: unknown; code?: unknown }) => {
-        if (typeof answer?.detail === "string") row.said = cut(answer.detail, SAID_LIMIT);
-        if (typeof answer?.code === "string") row.code = cut(answer.code, NAME_LIMIT);
-      },
-      () => undefined,
-    )
-    .finally(swallow(put));
-}
-
 // --- Starting and stopping -------------------------------------------------------------------
 
-function listen<K extends keyof DocumentEventMap>(
+/** Listens on the whole page until the recording stops. */
+export function listen<K extends keyof DocumentEventMap>(
   now: Recording,
   kind: K,
   handler: (event: DocumentEventMap[K]) => void,
-  capture = true,
+  options: boolean | AddEventListenerOptions = true,
 ) {
-  document.addEventListener(kind, handler, capture);
-  now.stops.push(() => document.removeEventListener(kind, handler, capture));
+  document.addEventListener(kind, handler, options);
+  now.stops.push(() => document.removeEventListener(kind, handler, options));
 }
 
-function begin(address: string, app: boolean): Recording {
+type Begin = {
+  /** It keeps visits: it says so every 30 s, and when the page leaves the screen. */
+  app: boolean;
+  extra?: Record<string, unknown>;
+  owner?: string | null;
+};
+
+function begin(address: string, { app, extra = {}, owner = null }: Begin): Recording {
   stopRecording();
   looks.clear();
   const now: Recording = {
@@ -356,59 +356,113 @@ function begin(address: string, app: boolean): Recording {
     app,
     viewer: viewerId(),
     page: pageId(),
+    extra,
+    owner,
+    activeMs: null,
+    calledAt: Date.now(),
     queue: [],
+    chats: new Map(),
+    flying: [],
     timer: null,
     sending: false,
     away: false,
+    over: false,
+    leaving: [],
     stops: [],
   };
   recording = now;
   for (const kind of ["play", "pause", "ended", "timeupdate"] as const) {
     listen(now, kind, onMedia);
   }
-  const hidden = swallow(() => {
-    if (now.away) return;
+  now.leaving.push(reportPlaysGoing);
+  watchLeaving(now);
+  return now;
+}
+
+/** Tells when the page leaves the screen, and why, and when it is back. */
+function watchLeaving(now: Recording) {
+  let closed = false;
+  const leave = (left: "hidden" | "closed") => {
     now.away = true;
-    reportPlaysGoing();
+    now.leaving.forEach((tell) => swallow(tell)());
     if (now.timer !== null) clearTimeout(now.timer);
     now.timer = null;
-    void send(now, false, true);
-  });
+    void send(now, left);
+    if (now.activeMs !== null) now.activeMs = 0;
+  };
+  const back = () => {
+    if (!now.away && !closed) return;
+    now.away = false;
+    closed = false;
+    now.calledAt = Date.now();
+    if (now.activeMs !== null) now.activeMs = 0;
+    void send(now);
+  };
   listen(
     now,
     "visibilitychange",
     swallow(() => {
-      if (visible()) {
-        now.away = false;
-        void send(now, true);
-      } else {
-        hidden();
-      }
+      if (visible()) back();
+      else if (!now.away) leave("hidden");
     }),
     false,
   );
-  window.addEventListener("pagehide", hidden);
-  now.stops.push(() => window.removeEventListener("pagehide", hidden));
-  return now;
+  // Some browsers say "hidden" just before a tab closes: the page going is told all the same.
+  const going = swallow(() => {
+    if (closed) return;
+    closed = true;
+    leave("closed");
+  });
+  // Out of the browser's back-forward store, the page carries on.
+  const returned = swallow((event: PageTransitionEvent) => {
+    if (event.persisted && visible()) back();
+  });
+  window.addEventListener("pagehide", going);
+  window.addEventListener("pageshow", returned);
+  now.stops.push(() => window.removeEventListener("pagehide", going));
+  now.stops.push(() => window.removeEventListener("pageshow", returned));
 }
 
-/** Starts recording the app for an account the server says to record. Returns a way to stop. */
-export function startRecording(): () => void {
+/** Everything a page records beside plays and visits. One that can't start stops no other. */
+export function startGroups(now: Recording) {
+  for (const start of [
+    startPages,
+    startPresses,
+    startTyping,
+    startFiles,
+    startCopying,
+    startScrolling,
+    startSeen,
+    startCalls,
+    startErrors,
+    startConnection,
+  ]) {
+    swallow(start)(now);
+  }
+}
+
+/** Starts recording the app for an account the server says to record. What an earlier page load
+ * of the same `email` could not send goes first. Returns a way to stop. */
+export function startRecording(email?: string): () => void {
   try {
-    const now = begin("/api/seen/", true);
-    listen(now, "click", onClick);
-    listen(now, "input", onInput);
+    const owner = email ? ownerSign(email) : null;
+    const now = begin("/api/seen/", { app: true, owner });
+    if (owner !== null) {
+      now.queue = takeUnsent(owner).slice(-KEPT);
+      keep(now);
+    }
+    startGroups(now);
+    swallow(startDoing)(now);
     listen(now, "error", onVideoError);
-    now.stops.push(onCallFailed(swallow(reportFailedCall)));
     const ping = setInterval(
       swallow(() => {
-        if (recording === now && visible()) void send(now, true);
+        if (recording === now && visible()) void send(now);
       }),
       PING_MS,
     );
     now.stops.push(() => clearInterval(ping));
     if (openChat !== null) queue({ kind: "chat_shown", session: openChat });
-    if (visible()) void send(now, true);
+    if (visible()) void send(now);
     else now.away = true;
     return () => stopIf(now);
   } catch {
@@ -420,7 +474,7 @@ export function startRecording(): () => void {
  * #2116). Returns a way to stop. */
 export function startPayRecording(): () => void {
   try {
-    const now = begin("/api/pay/seen/", false);
+    const now = begin("/api/pay/seen/", { app: false });
     return () => stopIf(now);
   } catch {
     return () => undefined;
@@ -432,7 +486,7 @@ export function startPayRecording(): () => void {
  * Downloads come through `sharedVideoTaken`. Returns a way to stop. */
 export function startSharedRecording(token: string): () => void {
   try {
-    const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, false);
+    const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, { app: false });
     const pressed = new Set<string>();
     listen(now, "error", onVideoError);
     listen(
@@ -462,7 +516,10 @@ function stopIf(now: Recording) {
 function stopRecording() {
   const now = recording;
   if (!now) return;
+  now.leaving.forEach((tell) => swallow(tell)());
+  keep(now);
   recording = null;
+  now.over = true;
   if (now.timer !== null) clearTimeout(now.timer);
   now.stops.forEach((stop) => {
     try {
@@ -474,13 +531,38 @@ function stopRecording() {
   plays.clear();
 }
 
-/** The chat now open (null for none). A change, and the open chat when recording starts,
- * makes a `chat_shown` row. */
+/** The page now shown that is not a chat, or null while a chat is. */
+let openPage: string | null = null;
+
+/** The page is at `path`, with nothing to tell. */
+export function pageIs(path: string) {
+  openPage = openChat === null ? path : null;
+}
+
+/** The app moved to a page that is not a chat, by its address. */
+export function showPage(address: string) {
+  try {
+    const [path, search = ""] = address.split("#")[0].split("?");
+    if (path === openPage) return;
+    openPage = path;
+    queue({ kind: "page_shown", path: cutPath(path), keys: queryKeys(search) });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
+/** The chat now open (null for none, which is the new chat's page). A change, and the open chat
+ * when recording starts, makes a `chat_shown` row. */
 export function showChat(sessionId: string | null) {
   try {
     if (sessionId === openChat) return;
     openChat = sessionId;
-    if (sessionId !== null) queue({ kind: "chat_shown", session: sessionId });
+    if (sessionId === null) {
+      showPage("/");
+      return;
+    }
+    openPage = null;
+    queue({ kind: "chat_shown", session: sessionId });
   } catch {
     // Recording never breaks the app.
   }
@@ -675,6 +757,8 @@ export function outOfAdsSeen() {
 export function forgetForTests() {
   stopRecording();
   openChat = null;
+  openPage = null;
+  forgetPageLoad();
   looks.clear();
   stopsSeen.clear();
   questionsSeen.clear();
