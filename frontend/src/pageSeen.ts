@@ -11,8 +11,21 @@
 
 import { csrfToken, onCallFailed, type FounderVideo, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
+import {
+  areaOf,
+  boxLabel,
+  CONTROLS,
+  controlName,
+  controlRole,
+  cut,
+  NAME_LIMIT,
+  ownWords,
+  typedBox,
+} from "./pageNames";
 
-type Row = Record<string, unknown> & { kind: string };
+/** One thing that happened. Its `id` is made for it when it has none; a row that grows (a play)
+ * is queued again with the same one. */
+export type Row = Record<string, unknown> & { kind: string; id?: string };
 type Queued = { row: Row; at: number };
 
 /** Most rows one call carries (the server takes no more), and most kept after failed sends. */
@@ -21,38 +34,7 @@ const KEPT = 500;
 const FLUSH_MS = 5_000;
 const PING_MS = 30_000;
 const TYPING_QUIET_MS = 60_000;
-const NAME_LIMIT = 80;
 const SAID_LIMIT = 200;
-
-const CONTROLS = [
-  "button",
-  "a[href]",
-  "input",
-  "select",
-  "textarea",
-  "label",
-  "summary",
-  ...["button", "link", "menuitem", "tab", "checkbox", "radio", "switch", "option"].map(
-    (role) => `[role="${role}"]`,
-  ),
-].join(",");
-
-/** Input types that take typed words: a press or a keystroke in one gives only its label. */
-const TYPED = new Set([
-  "",
-  "text",
-  "search",
-  "email",
-  "url",
-  "tel",
-  "password",
-  "number",
-  "date",
-  "time",
-  "datetime-local",
-  "month",
-  "week",
-]);
 
 /** One recording: the app's (with visits and clicks), or a shared video page's. */
 type Recording = {
@@ -87,7 +69,7 @@ const boxesWritten = new Set<string>();
 /** Our videos already reported as failing to load this page load. */
 const videosFailed = new Set<string>();
 
-function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
+export function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
   return (...args) => {
     try {
       work(...args);
@@ -95,10 +77,6 @@ function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) 
       // Recording never breaks the app.
     }
   };
-}
-
-function cut(words: string | null | undefined, limit: number): string {
-  return (words ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
 /** Where the watch page keeps its viewer id: no privacy-blocker words in the name. */
@@ -125,15 +103,17 @@ function visible(): boolean {
   return document.visibilityState !== "hidden";
 }
 
-/** Puts a row in the queue, sent within 5 s. The later report of a play, or of a look at the
- * offer's box, takes the place of its earlier one still waiting. */
-function queue(row: Row, at = Date.now()) {
+/** Puts a row in the queue, sent within 5 s, under its own `id`. The later report of a row that
+ * grows takes the place of its earlier one still waiting, and keeps that one's time and chat. */
+export function queue(row: Row, at = Date.now()) {
   const now = recording;
   if (!now) return;
-  const fields = { ...row, session: row.session ?? openChat };
-  if (row.play !== undefined) {
-    const earlier = now.queue.findIndex((one) => one.row.play === row.play);
-    if (earlier >= 0) now.queue.splice(earlier, 1);
+  const fields = { ...row, id: row.id ?? pageId(), session: row.session ?? openChat };
+  const waiting = now.queue.findIndex((one) => one.row.id === fields.id);
+  if (waiting >= 0) {
+    const [earlier] = now.queue.splice(waiting, 1);
+    at = earlier.at;
+    fields.session = earlier.row.session as string | null;
   }
   // A row known late (a failed call's words) goes in at its own time.
   let place = now.queue.length;
@@ -191,99 +171,7 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
   }
 }
 
-// --- What a press landed on -------------------------------------------------------------
-
-function typedBox(element: Element): boolean {
-  if (element instanceof HTMLTextAreaElement) return true;
-  if (element instanceof HTMLInputElement) return TYPED.has(element.type);
-  return element instanceof HTMLElement && element.isContentEditable;
-}
-
-/** A text box's label: never what is in it. */
-function boxLabel(element: Element): string {
-  const aria = element.getAttribute("aria-label");
-  if (aria) return aria;
-  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-    const label = element.labels?.[0];
-    if (label) return labelWords(label);
-    if (element.placeholder) return element.placeholder;
-  }
-  if (element instanceof HTMLSelectElement) {
-    const label = element.labels?.[0];
-    if (label) return labelWords(label);
-  }
-  return element.getAttribute("title") ?? "";
-}
-
-/** A label's own words, leaving out any box inside it. */
-function labelWords(label: HTMLLabelElement): string {
-  const copy = label.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll("input, textarea, select").forEach((box) => box.remove());
-  return copy.textContent ?? "";
-}
-
-function controlName(control: Element): string {
-  if (typedBox(control) || control instanceof HTMLSelectElement) return boxLabel(control);
-  if (control instanceof HTMLInputElement) {
-    if (control.type === "file") return boxLabel(control);
-    if (["button", "submit", "reset"].includes(control.type)) {
-      return control.getAttribute("aria-label") || control.value;
-    }
-    return boxLabel(control);
-  }
-  if (control instanceof HTMLLabelElement) {
-    return control.getAttribute("aria-label") || labelWords(control);
-  }
-  return (
-    control.getAttribute("aria-label") ||
-    cut(control.textContent, NAME_LIMIT) ||
-    control.getAttribute("title") ||
-    ""
-  );
-}
-
-function controlRole(control: Element): string {
-  const role = control.getAttribute("role");
-  if (role) return role;
-  if (control instanceof HTMLInputElement) {
-    if (["button", "submit", "reset", "image"].includes(control.type)) return "button";
-    if (["checkbox", "radio", "file", "range", "color"].includes(control.type)) {
-      return control.type;
-    }
-    return "textbox";
-  }
-  if (control instanceof HTMLTextAreaElement) return "textbox";
-  if (control instanceof HTMLSelectElement) return "select";
-  if (control instanceof HTMLAnchorElement) return "link";
-  return control.tagName.toLowerCase();
-}
-
-/** The region a press landed in: its `data-area`, or a dialog's title. */
-function areaOf(element: Element): string {
-  const region = element.closest(
-    '[data-area], dialog, [role="dialog"], [role="alertdialog"], [role="menu"]',
-  );
-  if (!region) return "";
-  const named = region.getAttribute("data-area");
-  if (named) return named;
-  const label = region.getAttribute("aria-label");
-  if (label) return label;
-  const by = region.getAttribute("aria-labelledby");
-  const title = by ? document.getElementById(by) : region.querySelector("h1, h2, h3");
-  return title?.textContent ?? "";
-}
-
-/** The words of the pressed element itself: its own text, or all of it when that is short,
- * so a press on a wide region doesn't name everything in it. */
-function ownWords(element: Element): string {
-  const own = [...element.childNodes]
-    .filter((node) => node.nodeType === Node.TEXT_NODE)
-    .map((node) => node.textContent)
-    .join(" ");
-  if (own.trim()) return own;
-  const all = cut(element.textContent, NAME_LIMIT + 1);
-  return all.length <= NAME_LIMIT ? all : "";
-}
+// --- Presses ---------------------------------------------------------------------------------
 
 const onClick = swallow((event: MouseEvent) => {
   const target = event.target;
@@ -364,7 +252,7 @@ function reportPlay(video: HTMLVideoElement, play: Play, ended: boolean) {
   play.furthest = Math.max(play.furthest, video.currentTime || 0);
   queue({
     kind: "play",
-    play: play.id,
+    id: play.id,
     video: play.video,
     from: seconds(play.from),
     furthest: seconds(ended && Number.isFinite(video.duration) ? video.duration : play.furthest),
@@ -612,9 +500,9 @@ export type OfferPlace = "stop" | "meter" | "download" | "sent_ad" | "pay";
 export const FOUNDER_VIDEO = "data-founder-video";
 
 /** One look at the offer's box: a page load, a place and a chat, and what Julian's video did in
- * it. The same `play` id each time it is reported updates one row. */
+ * it. The same `id` each time it is reported updates one row. */
 type Look = {
-  play: string;
+  id: string;
   where: OfferPlace;
   session: string | null;
   video: FounderVideo | null;
@@ -636,7 +524,7 @@ function lookAt(where: OfferPlace, video: FounderVideo | null): Look {
   let look = looks.get(key);
   if (!look) {
     const nothing = { silent: 0, sound: false, furthest: 0, ended: false, told: "" };
-    look = { play: pageId(), where, session: openChat, video, ...nothing };
+    look = { id: pageId(), where, session: openChat, video, ...nothing };
     looks.set(key, look);
     reportLook(look);
   }
@@ -655,7 +543,7 @@ function reportLook(look: Look) {
   const told = JSON.stringify(did);
   if (told === look.told) return;
   look.told = told;
-  queue({ kind: "offer_seen", play: look.play, where: look.where, session: look.session, ...did });
+  queue({ kind: "offer_seen", id: look.id, where: look.where, session: look.session, ...did });
 }
 
 /** The founding offer's box was at least half on screen: one row per page load, place and
