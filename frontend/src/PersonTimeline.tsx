@@ -1,87 +1,31 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import {
+  activityJsonAddress,
+  activityText,
   personActivity,
   type ActivityPerson,
   type ActivityRow,
   type ActivityShop,
+  type ActivityVideo,
+  type RowGroup,
+  type Sitting,
 } from "./activityApi";
-import {
-  ACTIVITY_REFRESH_MS,
-  duration,
-  fullTime,
-  StepsStrip,
-  timeOfDay,
-  When,
-} from "./activityParts";
-import { ChatLink } from "./ChatLink";
-import { recordingAddress } from "./RecordingPage";
-import { sessionTitle } from "./sessionTitle";
+import { ACTIVITY_REFRESH_MS, StepsStrip, When } from "./activityParts";
+import { CopyText } from "./CopyText";
 import { OpenThread } from "./ShopThread";
-
-// The rows "Main steps" leaves out.
-const DETAIL_KINDS = new Set(["click", "typing", "chat_shown", "visit_started", "visit_ended"]);
-
-// A gap this long or longer gets its own line between rows.
-const GAP_LINE_SECONDS = 60;
-
-/** The quiet line between two rows a minute or more apart, from how much of the gap the
- * page was on the person's screen; only the length when that is not known. */
-export function gapLine(gap: { seconds: number; on_page_seconds: number | null }): string {
-  const length = duration(gap.seconds);
-  const onPage = gap.on_page_seconds;
-  if (onPage === null) return length;
-  if (onPage >= gap.seconds) return `${length} on the page`;
-  if (onPage < gap.seconds / 10) return `${length} away`;
-  return `${length}, ${duration(onPage)} of it on the page`;
-}
-
-/** The heading that starts a day on the timeline: "Tue Dec 15". */
-export function dayHeading(at: string): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  }).formatToParts(new Date(at));
-  const part = (type: string) => parts.find((one) => one.type === type)?.value ?? "";
-  return `${part("weekday")} ${part("month")} ${part("day")}`;
-}
-
-function dayOf(at: string): string {
-  return new Date(at).toDateString();
-}
-
-/** The rows "Main steps" shows: a hidden row's gap is added to the next row shown, so each
- * gap line still says how long it was since the row above it. */
-function mainSteps(rows: ActivityRow[]): ActivityRow[] {
-  const shown: ActivityRow[] = [];
-  let carried: { seconds: number; on_page_seconds: number | null } | null = null;
-  for (const one of rows) {
-    if (DETAIL_KINDS.has(one.kind)) {
-      if (shown.length > 0 && one.gap) carried = addGaps(carried, one.gap);
-      continue;
-    }
-    const gap =
-      shown.length === 0 ? null : carried && one.gap ? addGaps(carried, one.gap) : one.gap;
-    shown.push({ ...one, gap });
-    carried = null;
-  }
-  return shown;
-}
-
-function addGaps(
-  a: { seconds: number; on_page_seconds: number | null } | null,
-  b: { seconds: number; on_page_seconds: number | null },
-) {
-  if (a === null) return b;
-  return {
-    seconds: a.seconds + b.seconds,
-    on_page_seconds:
-      a.on_page_seconds === null || b.on_page_seconds === null
-        ? null
-        : a.on_page_seconds + b.on_page_seconds,
-  };
-}
+import { TimelineFilters } from "./TimelineFilters";
+import { TimelineRows } from "./TimelineRow";
+import {
+  bySitting,
+  isFinding,
+  isProblem,
+  mayHaveMore,
+  narrowed,
+  type Filters,
+} from "./timelineRows";
+import { TimelineSitting } from "./TimelineSitting";
+import { TimelineNotes, VideoLines } from "./TimelineSummary";
 
 /** Where Julian wrote to a shop: "You wrote to hello@shop.com · Instantly". */
 function WroteTo({ shop }: { shop: ActivityShop }) {
@@ -97,7 +41,42 @@ function WroteTo({ shop }: { shop: ActivityShop }) {
   );
 }
 
-/** Everything one account did in the app, newest at the bottom, on staff's Activity. */
+/** What the server says of the whole history, beside the rows. */
+type Story = {
+  person: ActivityPerson;
+  videos: ActivityVideo[];
+  notes: string[];
+  /** Null from an older server, while a deploy goes on: the rows then stand in one list. */
+  sittings: Sitting[] | null;
+};
+
+const NO_FILTERS: Filters = {
+  mainOnly: false,
+  problemsOnly: false,
+  hidden: new Set<RowGroup>(),
+  search: "",
+};
+
+/** What the next render does to the scroll: go to the newest row, or keep what is at the top
+ * of the view where it is. */
+type ScrollPlan = { kind: "bottom" } | { kind: "keep"; piece: Element; top: number };
+
+/** The box whose scroll moves the rows: their own, or on a narrow screen the whole page's. */
+function scrollBox(rows: HTMLElement | null): HTMLElement | null {
+  if (rows === null) return null;
+  return getComputedStyle(rows).overflowY === "auto" ? rows : rows.parentElement!.parentElement;
+}
+
+/** The first row or sitting still in view, to hold in its place. */
+function keptPiece(box: HTMLElement): ScrollPlan | null {
+  const top = box.getBoundingClientRect().top;
+  const pieces = box.querySelectorAll(".activity-row, .activity-sitting-about");
+  const piece = [...pieces].find((one) => one.getBoundingClientRect().bottom > top);
+  return piece ? { kind: "keep", piece, top: piece.getBoundingClientRect().top } : null;
+}
+
+/** Everything one account did in the app, on staff's Activity: each video and what can't be
+ * told, then its sittings with their rows, newest at the bottom. */
 export function PersonTimeline({
   id,
   back,
@@ -110,38 +89,62 @@ export function PersonTimeline({
   onBack: () => void;
   onOpenChat: (sessionId: string) => void;
 }) {
-  const [person, setPerson] = useState<ActivityPerson | null>(null);
+  const [story, setStory] = useState<Story | null>(null);
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [more, setMore] = useState(false);
-  const [onlyMain, setOnlyMain] = useState(false);
+  const [raw, setRaw] = useState(false);
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [error, setError] = useState<string | null>(null);
+  // "Show earlier" was pressed and its rows are on their way.
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
-  // What the next render does to the scroll: go to the newest row, or keep the rows in view
-  // where they were after older ones were put above them.
-  const scrollPlan = useRef<{ kind: "bottom" } | { kind: "keep"; fromBottom: number } | null>({
-    kind: "bottom",
-  });
-  // Once older rows were loaded, a refresh keeps them above the newest page.
-  const loadedEarlier = useRef(false);
+  // The sittings the reader sees open, and those closed while looking for something, when
+  // every sitting with a find is open.
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+  const [closedFinds, setClosedFinds] = useState<ReadonlySet<number>>(new Set());
+  const rowsBox = useRef<HTMLDivElement>(null);
+  const scrollPlan = useRef<ScrollPlan | null>(null);
+  // Once there are rows, a refresh keeps the older ones above the newest page.
+  const hasRows = useRef(false);
+  // The newest sitting seen: a newer one opens by itself, once.
+  const newestSeen = useRef(0);
+  // Marks this timeline, asked for this way (raw or not), so an answer to the one before it
+  // is dropped; and the one older rows are on their way for.
+  const asking = useRef({});
+  const earlierFor = useRef<object | null>(null);
 
   useEffect(() => {
     let stale = false;
+    asking.current = {};
     const load = () =>
-      personActivity(id)
+      personActivity(id, { raw })
         .then((found) => {
           if (stale) return;
-          const box = scroller.current;
-          const atBottom = box === null || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
-          if (atBottom) scrollPlan.current = { kind: "bottom" };
-          setPerson(found.person);
-          if (loadedEarlier.current) {
+          const box = scrollBox(rowsBox.current);
+          const ownBox = box === rowsBox.current;
+          const room = box === null ? 0 : box.scrollHeight - box.clientHeight;
+          const atBottom = box !== null && room - box.scrollTop < 8 && (ownBox || room > 8);
+          if (box) scrollPlan.current = atBottom ? { kind: "bottom" } : keptPiece(box);
+          const sittings = found.sittings ?? null;
+          setStory({
+            person: found.person,
+            videos: found.videos ?? [],
+            notes: found.notes ?? [],
+            sittings,
+          });
+          const newest = sittings?.at(-1)?.number ?? 0;
+          if (newest > newestSeen.current) {
+            newestSeen.current = newest;
+            setOpened((now) => new Set(now).add(newest));
+          }
+          setError(null);
+          if (hasRows.current) {
             const from = found.rows[0]?.at;
             setRows((now) => [
               ...(now ?? []).filter((one) => from === undefined || one.at < from),
               ...found.rows,
             ]);
           } else {
+            hasRows.current = true;
             setRows(found.rows);
             setMore(found.more);
           }
@@ -155,190 +158,216 @@ export function PersonTimeline({
       stale = true;
       window.clearInterval(timer);
     };
-  }, [id]);
-
-  const shown = rows === null ? null : onlyMain ? mainSteps(rows) : rows;
+  }, [id, raw]);
 
   useLayoutEffect(() => {
-    const box = scroller.current;
+    const box = scrollBox(rowsBox.current);
     const plan = scrollPlan.current;
-    if (box === null || plan === null || shown === null) return;
+    if (box === null || plan === null || rows === null) return;
     scrollPlan.current = null;
-    box.scrollTop = plan.kind === "bottom" ? box.scrollHeight : box.scrollHeight - plan.fromBottom;
+    if (plan.kind === "bottom") box.scrollTop = box.scrollHeight;
+    else if (plan.piece.isConnected) {
+      box.scrollTop += plan.piece.getBoundingClientRect().top - plan.top;
+    }
   });
 
-  async function showEarlier() {
-    if (rows === null || rows.length === 0 || loadingEarlier) return;
-    setLoadingEarlier(true);
-    try {
-      const found = await personActivity(id, { before: rows[0].at });
-      const box = scroller.current;
-      if (box) scrollPlan.current = { kind: "keep", fromBottom: box.scrollHeight - box.scrollTop };
-      setRows((now) => [...found.rows, ...(now ?? [])]);
-      setMore(found.more);
-      loadedEarlier.current = true;
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't load the earlier rows.");
-    } finally {
-      setLoadingEarlier(false);
-    }
+  function loadEarlier(): Promise<void> {
+    const mine = asking.current;
+    if (rows === null || rows.length === 0 || earlierFor.current === mine) return Promise.resolve();
+    earlierFor.current = mine;
+    return personActivity(id, { before: rows[0].at, raw })
+      .then((found) => {
+        if (asking.current !== mine) return;
+        earlierFor.current = null;
+        const box = scrollBox(rowsBox.current);
+        if (box) scrollPlan.current = keptPiece(box);
+        setRows((now) => [...found.rows, ...(now ?? [])]);
+        setMore(found.more);
+      })
+      .catch((e: unknown) => {
+        if (asking.current !== mine) return;
+        earlierFor.current = null;
+        setError(e instanceof ApiError ? e.message : "Couldn't load the earlier rows.");
+      });
   }
 
+  async function showEarlier() {
+    setLoadingEarlier(true);
+    await loadEarlier();
+    setLoadingEarlier(false);
+  }
+
+  const finding = isFinding(filters);
+  const isOpen = (one: number) => (finding ? !closedFinds.has(one) : opened.has(one));
+  const sittings = story?.sittings?.length ? story.sittings : null;
+  const lacksRows = (one: Sitting) => mayHaveMore(one, rows ?? [], more);
+
+  // A sitting opened before its rows came, and a look for something, bring the older rows by
+  // themselves, a page at a time.
+  const wantsEarlier =
+    sittings !== null &&
+    rows !== null &&
+    more &&
+    error === null &&
+    (finding || sittings.some((one) => opened.has(one.number) && lacksRows(one)));
+  useEffect(() => {
+    if (wantsEarlier) void loadEarlier();
+  });
+
+  function toggle(one: number) {
+    const flipped = (now: ReadonlySet<number>) => {
+      const next = new Set(now);
+      if (!next.delete(one)) next.add(one);
+      return next;
+    };
+    if (finding) setClosedFinds(flipped);
+    else setOpened(flipped);
+  }
+
+  function filter(next: Filters) {
+    const box = scrollBox(rowsBox.current);
+    if (box !== null && box === rowsBox.current) scrollPlan.current = { kind: "bottom" };
+    if (!isFinding(next)) setClosedFinds(new Set());
+    setFilters(next);
+  }
+
+  function askRaw(next: boolean) {
+    scrollPlan.current = null;
+    hasRows.current = false;
+    setRows(null);
+    setMore(false);
+    setRaw(next);
+  }
+
+  const person = story?.person ?? null;
+  const shown = rows === null ? null : narrowed(rows, filters);
   return (
-    <section className="activity-timeline" aria-label={person?.email ?? "Their activity"}>
-      <div className="activity-timeline-head">
+    <section
+      className="activity-timeline activity-whole"
+      aria-label={person?.email ?? "Their activity"}
+    >
+      <div className="activity-whole-top">
         <button type="button" className="text-button activity-back tap-area" onClick={onBack}>
           {back}
         </button>
-        {person && (
+        {sittings && (
+          <span className="activity-whole-copy">
+            <CopyText words="Copy as text" text={() => activityText(id, raw)} />
+            <a
+              className="text-button tap-area"
+              href={activityJsonAddress(id, raw)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open JSON
+            </a>
+          </span>
+        )}
+      </div>
+      <div className="activity-story">
+        {story && (
           <>
-            <h3 className="activity-timeline-email">
-              {person.shop ? `${person.shop.name}, ${person.email}` : person.email}
-            </h3>
-            <p className="activity-person-facts">
-              {person.joined_at && (
-                <span>
-                  Joined <When at={person.joined_at} />
-                </span>
-              )}
-              {person.joined_by && <span> by {person.joined_by}</span>}
-            </p>
-            {person.shop && (
-              <p className="activity-person-facts">
-                <WroteTo shop={person.shop} />
-                <OpenThread shop={person.shop.name} url={person.shop.thread?.url ?? null} />
-              </p>
-            )}
-            <StepsStrip person={person} />
+            <PersonHead person={story.person} />
+            <VideoLines videos={story.videos} onOpenChat={onOpenChat} />
+            <TimelineNotes notes={story.notes} />
           </>
         )}
-        <div className="activity-filter" role="group" aria-label="Rows">
-          {(
-            [
-              [false, "Everything"],
-              [true, "Main steps"],
-            ] as const
-          ).map(([main, words]) => (
-            <button
-              key={words}
-              type="button"
-              className="activity-filter-choice tap-area"
-              aria-pressed={onlyMain === main}
-              onClick={() => {
-                scrollPlan.current = { kind: "bottom" };
-                setOnlyMain(main);
-              }}
-            >
-              {words}
-            </button>
-          ))}
-        </div>
       </div>
-      <div className="activity-rows" ref={scroller}>
-        {more && (
-          <button
-            type="button"
-            className="text-button activity-earlier tap-area"
-            disabled={loadingEarlier}
-            onClick={() => void showEarlier()}
-          >
-            Show earlier
-          </button>
-        )}
-        {shown === null && !error && (
-          <p className="invite-dialog-text" role="status">
-            Getting their activity...
-          </p>
-        )}
-        {shown !== null && shown.length === 0 && <p className="invite-dialog-text">Nothing yet.</p>}
-        {shown !== null && shown.length > 0 && (
-          <ol className="activity-row-list" aria-label="Timeline">
-            {shown.map((one, index) => (
-              <TimelineRow
-                key={`${one.at} ${one.kind} ${index}`}
-                person={id}
-                row={one}
-                newDay={index === 0 || dayOf(shown[index - 1].at) !== dayOf(one.at)}
-                onOpenChat={onOpenChat}
-              />
-            ))}
-          </ol>
-        )}
-        {error && (
-          <p role="alert" className="activity-error">
-            {error}
-          </p>
-        )}
+      <div className="activity-happened">
+        <TimelineFilters
+          filters={filters}
+          onFilters={filter}
+          sittings={sittings}
+          raw={raw}
+          onRaw={askRaw}
+        />
+        <div className="activity-rows" ref={rowsBox}>
+          {more && sittings === null && (
+            <button
+              type="button"
+              className="text-button activity-earlier tap-area"
+              disabled={loadingEarlier}
+              onClick={() => void showEarlier()}
+            >
+              Show earlier
+            </button>
+          )}
+          {shown === null && !error && (
+            <p className="invite-dialog-text" role="status">
+              Getting their activity...
+            </p>
+          )}
+          {finding && wantsEarlier && (
+            <p className="activity-quiet" role="status">
+              Looking through the earlier rows...
+            </p>
+          )}
+          {shown !== null &&
+            shown.length === 0 &&
+            (sittings === null || (finding && !wantsEarlier)) && (
+              <p className="invite-dialog-text">{finding ? "Nothing fits." : "Nothing yet."}</p>
+            )}
+          {shown !== null && sittings === null && shown.length > 0 && (
+            <TimelineRows label="Timeline" rows={shown} person={id} onOpenChat={onOpenChat} />
+          )}
+          {rows !== null &&
+            sittings !== null &&
+            [...bySitting(rows, sittings)].map(([number, all], index) => {
+              const fitting = narrowed(all, filters);
+              if (finding && fitting.length === 0) return null;
+              return (
+                <TimelineSitting
+                  key={number}
+                  person={id}
+                  sitting={sittings[index]}
+                  before={finding ? undefined : sittings[index - 1]}
+                  rows={fitting}
+                  open={isOpen(number)}
+                  loading={!finding && error === null && lacksRows(sittings[index])}
+                  // Its group counts miss a play that never started, which is a video's row.
+                  problems={
+                    raw || lacksRows(sittings[index])
+                      ? sittings[index].counts.problems
+                      : all.filter(isProblem).length
+                  }
+                  onToggle={() => toggle(number)}
+                  onOpenChat={onOpenChat}
+                />
+              );
+            })}
+          {error && (
+            <p role="alert" className="activity-error">
+              {error}
+            </p>
+          )}
+        </div>
       </div>
     </section>
   );
 }
 
-function TimelineRow({
-  person,
-  row,
-  newDay,
-  onOpenChat,
-}: {
-  /** The account whose timeline it is. */
-  person: number;
-  row: ActivityRow;
-  newDay: boolean;
-  onOpenChat: (sessionId: string) => void;
-}) {
-  const gap = row.gap;
-  const longGap = gap !== null && gap.seconds >= GAP_LINE_SECONDS;
-  const { recording } = row.details;
-  const replay = row.kind === "visit_started" ? row.details.replay : undefined;
-  const warn =
-    row.kind === "failed_call" || row.kind === "video_failed" || row.kind === "problem_shown";
-  const session = row.session;
-
+/** Who it is, where Julian wrote to them, and the steps they reached. */
+function PersonHead({ person }: { person: ActivityPerson }) {
   return (
-    <>
-      {longGap && <li className="activity-gap">{gapLine(gap)}</li>}
-      {newDay && (
-        <li className="activity-day">
-          <h4>{dayHeading(row.at)}</h4>
-        </li>
-      )}
-      <li className="activity-row" data-by={row.by} data-warn={warn || undefined}>
-        <time className="activity-row-time" dateTime={row.at} title={fullTime(row.at)}>
-          {timeOfDay(row.at)}
-        </time>
-        <div className="activity-row-words">
-          <span className="activity-row-label">{row.label}</span>
-          {row.text && <span className="activity-row-text">{row.text}</span>}
-          {(session || typeof recording === "string" || typeof replay === "string") && (
-            <span className="activity-row-links">
-              {session && (
-                <ChatLink id={session.id} onOpen={onOpenChat}>
-                  {sessionTitle(session, { staff: true })}
-                  {session.hidden && " (deleted)"}
-                </ChatLink>
-              )}
-              {typeof recording === "string" && (
-                <a
-                  className="tap-area"
-                  href={recordingAddress({ person, page: recording, at: row.at })}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Watch recording
-                </a>
-              )}
-              {typeof replay === "string" && (
-                <a className="tap-area" href={replay} target="_blank" rel="noreferrer">
-                  Watch replay
-                </a>
-              )}
-            </span>
-          )}
-        </div>
-        {gap !== null && !longGap && gap.seconds >= 1 && (
-          <span className="activity-row-gap">+{duration(gap.seconds)}</span>
+    <div className="activity-timeline-head">
+      <h3 className="activity-timeline-email">
+        {person.shop ? `${person.shop.name}, ${person.email}` : person.email}
+      </h3>
+      <p className="activity-person-facts">
+        {person.joined_at && (
+          <span>
+            Joined <When at={person.joined_at} />
+          </span>
         )}
-      </li>
-    </>
+        {person.joined_by && <span> by {person.joined_by}</span>}
+      </p>
+      {person.shop && (
+        <p className="activity-person-facts">
+          <WroteTo shop={person.shop} />
+          <OpenThread shop={person.shop.name} url={person.shop.thread?.url ?? null} />
+        </p>
+      )}
+      <StepsStrip person={person} />
+    </div>
   );
 }

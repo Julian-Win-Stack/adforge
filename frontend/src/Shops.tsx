@@ -87,7 +87,11 @@ export function ShopsTab({
           {error}
         </p>
       )}
-      <div className="activity-body" data-picked={picked !== null || undefined}>
+      <div
+        className="activity-body"
+        data-picked={picked !== null || undefined}
+        data-timeline={timeline !== null || undefined}
+      >
         <div className="activity-people">
           {list === null ? (
             !error && (

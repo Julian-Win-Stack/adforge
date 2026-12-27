@@ -12,7 +12,7 @@ export function adLinksText(links: string[]): string {
 
 /** Puts the text on the clipboard. Safari allows a write only inside the click, so where
  * the browser takes a text still on its way, the write starts at once and waits for it. */
-async function writeWhenReady(text: Promise<string>): Promise<void> {
+export async function writeWhenReady(text: Promise<string>): Promise<void> {
   if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
     const blob = text.then((ready) => new Blob([ready], { type: "text/plain" }));
     await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
