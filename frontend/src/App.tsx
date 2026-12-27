@@ -7,7 +7,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { sendWaiting, showChat, startRecording } from "./pageSeen";
+import { sendWaiting, showChat, startDoorRecording, startRecording } from "./pageSeen";
 import { keepScreen } from "./screenKeeper";
 import { RecordingPage, recordingInPath } from "./RecordingPage";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
@@ -223,6 +223,15 @@ function AccountApp() {
   }, [openId]);
   const recorded = records ? account.email : undefined;
   useEffect(() => (recorded === undefined ? undefined : startRecording(recorded)), [recorded]);
+  // And what a shop does before it signs in: never what staff do, nor a shared video's page,
+  // which has its own recording.
+  const door =
+    account !== undefined &&
+    !records &&
+    !kept?.is_staff &&
+    (account === null ? opened !== null || emailed === null : account.records_activity === true);
+  const doorLink = opened?.kind === "start" ? opened.token : undefined;
+  useEffect(() => (door ? startDoorRecording(doorLink) : undefined), [door, doorLink]);
   // The shop's screen too, under the same page load, so after startRecording.
   const keepsScreen = records && account.records_screen === true;
   useEffect(() => (keepsScreen ? keepScreen() : undefined), [keepsScreen]);

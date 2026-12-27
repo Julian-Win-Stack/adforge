@@ -17,6 +17,7 @@ import { forgetPageLoad, startPages } from "./pageLoads";
 import { cutPath, queryKeys } from "./pagePaths";
 import { startPresses } from "./pagePresses";
 import { startCalls, startConnection, startErrors } from "./pageProblems";
+import { startSharedPresses, startStay } from "./pageStay";
 import { startCopying, startFiles, startTyping } from "./pageTyping";
 import { keepUnsent, ownerSign, takeUnsent } from "./pageUnsent";
 import { watchDownloads } from "./pageDownloads";
@@ -61,6 +62,10 @@ export type Recording = {
   sending: boolean;
   /** A call with `visible: false` went out and the tab has not come back since. */
   away: boolean;
+  /** Before sign-in: an email in the page's words (the one just typed) is never told. */
+  door: boolean;
+  /** How many steps its shared page has told by name, each press of which is that row. */
+  steps: number;
   /** Stopped: nothing more may be queued for it. */
   over: boolean;
   /** Each group's last word before the page leaves the screen. */
@@ -119,6 +124,14 @@ export function chatOpen(): string | null {
   return openChat;
 }
 
+function withoutEmails(row: Row): Row {
+  const said = Object.entries(row).map(([key, value]) => [
+    key,
+    typeof value === "string" ? value.replace(/[^\s@]+@[^\s@]+/g, "…") : value,
+  ]);
+  return Object.fromEntries(said) as Row;
+}
+
 /** Puts a row in the queue, sent within 5 s, under its own `id`. The later report of a row that
  * grows takes the place of its earlier one still waiting, and keeps that one's time and chat. */
 export function queue(row: Row, at = Date.now()) {
@@ -127,7 +140,7 @@ export function queue(row: Row, at = Date.now()) {
   const id = row.id ?? pageId();
   const began = now.chats.has(id) ? now.chats.get(id) : (row.session ?? openChat);
   if (row.id !== undefined) now.chats.set(id, began);
-  const fields = { ...row, id, session: began };
+  const fields: Row = { ...(now.door ? withoutEmails(row) : row), id, session: began };
   const waiting = now.queue.findIndex((one) => one.row.id === id);
   if (waiting >= 0) {
     const [earlier] = now.queue.splice(waiting, 1);
@@ -267,9 +280,10 @@ type Begin = {
   app: boolean;
   extra?: Record<string, unknown>;
   owner?: string | null;
+  door?: boolean;
 };
 
-function begin(address: string, { app, extra = {}, owner = null }: Begin): Recording {
+function begin(address: string, { app, extra = {}, owner = null, door = false }: Begin): Recording {
   stopRecording();
   looks.clear();
   const now: Recording = {
@@ -287,6 +301,8 @@ function begin(address: string, { app, extra = {}, owner = null }: Begin): Recor
     timer: null,
     sending: false,
     away: false,
+    door,
+    steps: 0,
     over: false,
     leaving: [],
     stops: [],
@@ -390,6 +406,23 @@ export function startRecording(email?: string): () => void {
   }
 }
 
+/** Records a page anyone may open before signing in (spec #2138): a shop's own link's page, with
+ * the link's token, or the sign-in, password and Terms pages. No visits, as there is no account to
+ * keep one on. Returns a way to stop. */
+export function startDoorRecording(link?: string): () => void {
+  try {
+    const now = begin("/api/door/seen/", { app: false, door: true, extra: link ? { link } : {} });
+    startGroups(now);
+    // Signing in stops it: what still waits goes at once, to this address.
+    now.stops.push(() => {
+      if (now.queue.length > 0) void send(now, "closed");
+    });
+    return () => stopIf(now);
+  } catch {
+    return () => undefined;
+  }
+}
+
 /** Records the pay link's page, for anyone: only its looks at the offer's box are kept (ticket
  * #2116). Returns a way to stop. */
 export function startPayRecording(): () => void {
@@ -402,7 +435,8 @@ export function startPayRecording(): () => void {
 }
 
 /** Starts recording on a shared video's page: plays, presses of the round play button (once
- * per video per page load) and a video that fails to load, each with the browser's viewer id.
+ * per video per page load), a video that fails to load, how long the page was on screen and its
+ * other presses, each with the browser's viewer id.
  * Downloads come through `sharedVideoTaken`. Returns a way to stop. */
 export function startSharedRecording(token: string): () => void {
   try {
@@ -423,6 +457,8 @@ export function startSharedRecording(token: string): () => void {
         queue({ kind: "pressed", video: address });
       }),
     );
+    swallow(startStay)(now);
+    swallow(startSharedPresses)(now);
     return () => stopIf(now);
   } catch {
     return () => undefined;
@@ -596,6 +632,7 @@ export function sharedVideoTaken(address: string) {
 export function lockedDownloadPressed() {
   try {
     if (!recording || recording.app) return;
+    recording.steps += 1;
     queue({ kind: "download_locked" });
   } catch {
     // Recording never breaks the app.
@@ -653,6 +690,7 @@ export function wroteIn(box: WrittenIn) {
 function reportBoxStep(said: { step: string; box?: string }) {
   try {
     if (!recording || recording.app) return;
+    recording.steps += 1;
     queue({ kind: "box_step", video_at: sharedVideoAt(), ...said });
   } catch {
     // Recording never breaks the app.

@@ -19,13 +19,18 @@ const SLICE_MS = 5_000;
  * takes from. */
 export function startDoing(now: Recording) {
   now.activeMs = 0;
+  watchDoing(now, (ms) => (now.activeMs = (now.activeMs ?? 0) + ms));
+}
+
+/** Tells `add` of each 5-second slice the person did something in. */
+export function watchDoing(now: Recording, add: (ms: number) => void) {
   let sliceEnds = 0;
   const did = () => {
     const at = Date.now();
     // The clock may have been set back.
     if ((at < sliceEnds && at >= sliceEnds - SLICE_MS) || !visible()) return;
     sliceEnds = at + SLICE_MS;
-    now.activeMs = (now.activeMs ?? 0) + SLICE_MS;
+    add(SLICE_MS);
   };
   for (const kind of ["pointerdown", "keydown", "input", "wheel", "touchmove"] as const) {
     listen(now, kind, swallow(did), QUIETLY);

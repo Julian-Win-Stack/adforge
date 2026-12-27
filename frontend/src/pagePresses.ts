@@ -42,7 +42,7 @@ function isOff(control: Element): boolean {
   return control.matches(':disabled, [aria-disabled="true"]');
 }
 
-function controlRow(control: Element): Row {
+export function controlRow(control: Element): Row {
   return {
     kind: "click",
     name: cut(controlName(control), NAME_LIMIT),
@@ -53,7 +53,7 @@ function controlRow(control: Element): Row {
   };
 }
 
-function linkDetails(link: HTMLAnchorElement, event: MouseEvent) {
+export function linkDetails(link: HTMLAnchorElement, event: MouseEvent) {
   const newTab =
     !link.hasAttribute("download") &&
     (link.target === "_blank" ||

@@ -536,7 +536,9 @@ test("every unsafe call carries the CSRF token from the cookie", async () => {
   await (await shownSidebar()).findByRole("button", { name: "Studs" });
 
   const unsafe = backend.requests.filter((r) => r.method !== "GET");
-  expect(unsafe.map((r) => `${r.method} ${r.url}`)).toEqual([
+  // The page's record of what was done before sign-in (spec #2138) has its own tests.
+  const asked = unsafe.filter((r) => r.url !== "/api/door/seen/");
+  expect(asked.map((r) => `${r.method} ${r.url}`)).toEqual([
     "POST /api/auth/sign-in/",
     "PATCH /api/sessions/session-1/",
   ]);

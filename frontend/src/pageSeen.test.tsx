@@ -572,7 +572,7 @@ test("a failed send keeps its rows for the next", async () => {
   expect(rows(sent)).toEqual([expect.objectContaining({ name: "Pause" })]);
 });
 
-test("a shared video's page sends only its plays and downloads, to the link's address", async () => {
+test("a shared video's page sends its plays, downloads and presses, to the link's address", async () => {
   const sent = serve();
   render(
     <main data-area="Shared video page">
@@ -603,6 +603,7 @@ test("a shared video's page sends only its plays and downloads, to the link's ad
   expect(rows(sent)).toEqual([
     expect.objectContaining({ kind: "play", video: "/shared/code-1/video.mp4" }),
     expect.objectContaining({ kind: "click", download: "/shared/code-1/video.mp4" }),
+    expect.objectContaining({ kind: "click", name: "Play", area: "Shared video page" }),
   ]);
 });
 

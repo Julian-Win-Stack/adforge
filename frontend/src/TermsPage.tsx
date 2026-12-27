@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { readTerms } from "./api";
+import { me, readTerms } from "./api";
+import { startDoorRecording, startRecording } from "./pageSeen";
 
 /** Whether the page was opened at `/terms`: the Terms are for anyone, signed in or not. */
 export function termsInPath(): boolean {
@@ -75,10 +76,28 @@ export function TermsPage() {
     };
   }, []);
 
+  // What a reader does here is recorded as in the app, or as before sign-in when nobody is
+  // signed in (spec #2138); never what staff do.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    me()
+      .then((who) => {
+        if (gone || who?.is_staff) return;
+        if (who === null) stop = startDoorRecording();
+        else if (who.records_activity) stop = startRecording(who.email);
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+
   const blocks = terms ? termsBlocks(terms.text) : [];
   const title = blocks.find((block) => block.kind === "title");
   return (
-    <main className="terms-page">
+    <main className="terms-page" data-area="Terms page">
       {terms === undefined ? (
         <p className="terms-said" role="status">
           Opening the Terms...
