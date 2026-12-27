@@ -115,16 +115,6 @@ def _mailed(kind: str) -> QuerySet[Mailed, Any]:
     return Mailed.objects.filter(kind=kind).values("user")
 
 
-# Kinds of row that say a shop is coming back, not that it was here already.
-_COMING_BACK = (
-    Row.Kind.SIGN_IN_FAILED,
-    Row.Kind.RESET_ASKED,
-    Row.Kind.PASSWORD_SET,
-    Row.Kind.PAGE_LOADED,
-    Row.Kind.PAGE_SHOWN,
-)
-
-
 def _came_back(now: datetime) -> list[_Due]:
     """Visits started in the last day at least timeline.AWAY after the account's previous
     visit or own action ended (or after it signed up): one a day per account, in UTC. A
@@ -139,7 +129,7 @@ def _came_back(now: datetime) -> list[_Due]:
     )
     row = (
         Row.objects.filter(user=OuterRef("user"), at__lt=before)
-        .exclude(kind__in=(*timeline.NOT_ACTIONS, *_COMING_BACK))
+        .exclude(kind__in=timeline.NOT_ACTIONS)
         .order_by("-at")
         .values("at")
     )

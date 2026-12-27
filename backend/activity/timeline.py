@@ -66,6 +66,8 @@ NOT_ACTIONS = (
     Row.Kind.SIGN_IN_FAILED,
     Row.Kind.RESET_ASKED,
     Row.Kind.PASSWORD_SET,
+    Row.Kind.PAGE_LOADED,
+    Row.Kind.PAGE_SHOWN,
     Row.Kind.SEEN,
     Row.Kind.APP_ERROR,
     Row.Kind.SLOW_CALL,
