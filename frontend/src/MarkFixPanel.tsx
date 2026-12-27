@@ -412,6 +412,7 @@ export function MarkFixPanel({
                     <button
                       type="button"
                       className="mark-fix-jump"
+                      data-said="A marked fix"
                       onClick={() => seek(fix.at, fix.boxes)}
                     >
                       <span className="mark-fix-thumbnail" aria-hidden="true">
@@ -442,6 +443,7 @@ export function MarkFixPanel({
                     <button
                       type="button"
                       className="mark-fix-remove tap-area"
+                      data-said="Remove a marked fix"
                       aria-label={`Remove fix: ${fix.words}`}
                       onClick={() => {
                         releasePhotos(fix.photos);

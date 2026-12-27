@@ -145,15 +145,15 @@ def test_a_play_stored_by_another_call_meanwhile_never_goes_backwards(
     # an earlier second of the same play is still being stored.
     owner = signed_in_client()
     ping(owner, rows=[played(0)])
-    looking_up = recording._OwnVideos.look_up
+    looking_up = recording._OwnFiles.look_up
 
-    def meanwhile(videos: recording._OwnVideos, rows: list[Row]) -> None:
+    def meanwhile(videos: recording._OwnFiles, rows: list[Row]) -> None:
         Row.objects.filter(play="play-1").update(
             details={"furthest": 19.0, "ended": True, "length": 19.0, "what": "video"}
         )
         looking_up(videos, rows)
 
-    monkeypatch.setattr(recording._OwnVideos, "look_up", meanwhile)
+    monkeypatch.setattr(recording._OwnFiles, "look_up", meanwhile)
 
     ping(owner, rows=[played(5.0)])
 
@@ -910,7 +910,7 @@ def test_a_visit_keeps_time_doing_something_the_window_and_why_it_ended() -> Non
     assert visit.by_staff is False
 
 
-def test_a_visit_ended_by_an_older_page_was_hidden_and_by_silence_says_nothing() -> None:
+def test_a_visit_ended_by_an_older_page_or_by_silence_says_no_reason() -> None:
     owner = signed_in_client()
     ping(owner)
     ping(owner, visible=False)
@@ -919,7 +919,7 @@ def test_a_visit_ended_by_an_older_page_was_hidden_and_by_silence_says_nothing()
     ping(owner)
 
     ended = Visit.objects.filter(ended_at__isnull=False).order_by("pk")
-    assert [one.ended_how for one in ended] == ["hidden", ""]
+    assert [one.ended_how for one in ended] == ["", ""]
 
 
 def test_a_tab_that_says_hidden_just_before_it_closes_was_closed() -> None:

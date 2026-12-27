@@ -24,7 +24,7 @@ from accounts.models import (
     SignUpLink,
     TermsVersion,
 )
-from activity import timeline
+from activity import answer_mail, reported, timeline
 from activity.models import (
     FixPointerEnd,
     Mailed,
@@ -1706,7 +1706,8 @@ def test_the_story_of_a_video_with_every_number() -> None:
     assert video["warn"] is True
     assert video["sentence"] == (
         "Finished ad 1: played twice, 24 s watched, to the end once, last Dec 10, 4:22 AM ·"
-        " pressed play once but it never started · wouldn't load once · started a download once"
+        " first came on their screen Dec 10, 4:20 AM · pressed play once but"
+        " it never started · wouldn't load once · started a download once"
         " without finishing it"
     )
 
@@ -1786,3 +1787,64 @@ def test_an_older_page_of_rows_keeps_the_whole_storys_videos_and_sittings() -> N
 
     assert page["rows"] == whole["rows"][-8:-3]
     assert (page["videos"], page["sittings"]) == (whole["videos"], whole["sittings"])
+
+
+def test_an_absurd_number_breaks_no_page() -> None:
+    owner = shop(joined=1)
+    huge = 1e300
+    session = chat(owner, 2)
+    link = SharedVideo.objects.create(attachment=finished_attachment(session), made_by=owner)
+    kinds = (Row.Kind.TYPING, Row.Kind.SCROLL, Row.Kind.OFFLINE, Row.Kind.FAILED_CALL)
+    for kind in kinds:
+        did(owner, kind, 3, seconds=huge, times=2)
+        did(owner, kind, 4, seconds=huge, times=2)
+    did(owner, Row.Kind.PLAY, 5, started=False, waited=huge)
+    row(
+        None, Row.Kind.SHARED_STAY, 6, session=session, shared_video=link, details={"seconds": huge}
+    )
+
+    assert len(labels(owner)) > 5
+    assert reported.amount(huge) == reported.MOST
+
+
+def finished_attachment(session: Session) -> Attachment:
+    message = messages.add(session, role=Message.Role.AGENT, text="Your ad")
+    return Attachment.objects.create(
+        message=message, file="a/ad.mp4", kind=Attachment.Kind.VIDEO, position=1, ad=1
+    )
+
+
+def test_a_shared_play_that_never_started_is_told_once_and_counts_as_none() -> None:
+    owner = shop(joined=1)
+    session = chat(owner, 2)
+    link = SharedVideo.objects.create(attachment=finished_attachment(session), made_by=owner)
+    of_link: dict[str, Any] = {"session": session, "shared_video": link, "viewer": "v", "page": "p"}
+    row(None, Row.Kind.SHARED_PRESSED, 3, **of_link)
+    row(None, Row.Kind.SHARED_PLAY, 3, **of_link, play="x", details={"started": False})
+
+    (video,) = timeline.links("https://x.test")["shared_videos"]
+
+    assert video["plays"] == 0
+    assert [one["what"] for one in video["seen"]] == ["pressed play, but it never started"]
+    assert answer_mail.watched(Row.objects.all()) == "no play recorded"
+
+
+def test_a_video_the_browser_kept_from_playing_by_itself_was_not_pressed() -> None:
+    owner = shop(joined=1)
+    did(owner, Row.Kind.PLAY, 2, **CLIP, auto=True, started=False, waited=4.0)
+
+    story = timeline.person_timeline(owner)
+
+    assert "tried to play by itself" in story["rows"][-1]["label"]
+    assert story["videos"] == []
+    assert "pressed play" not in story["sittings"][-1]["sentence"]
+
+
+def test_a_raw_press_keeps_its_exact_time() -> None:
+    owner = shop(joined=1)
+    row(owner, Row.Kind.SIGNED_OUT, 3)
+    pressed = did(owner, Row.Kind.CLICK, 3 + SECOND / 4, name="Sign out")
+
+    rows = timeline.person_timeline(owner, raw=True)["rows"]
+
+    assert rows[-1]["at"] == pressed.at

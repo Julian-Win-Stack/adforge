@@ -12,9 +12,12 @@ from jobs.models import ProducedItem
 
 from . import box_steps, founder_video
 from .models import Row, Visit
+from .reported import MOST
 
 # A wait or a stop to load shorter than this is not worth a word.
 WORTH_SAYING = 1.0
+# A play this close to the end, in seconds, reached it.
+NEAR_END = 1.0
 # How a row starts that a shop left on our pages before it had an account or signed in.
 BEFORE_SIGN_IN = "Before signing in: "
 # How a visit ended that signing out ended.
@@ -477,7 +480,12 @@ def count(many: int, what: str) -> str:
 
 
 def seconds_words(seconds: float) -> str:
-    return duration(timedelta(seconds=round(seconds)))
+    return duration(length_of(seconds))
+
+
+def length_of(seconds: float | None) -> timedelta:
+    """A row's seconds as a length. A stored number no real length has breaks no page."""
+    return timedelta(seconds=round(min(max(seconds or 0.0, 0.0), MOST)))
 
 
 def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = frozenset()) -> str:
@@ -523,6 +531,13 @@ def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = froze
 def moved(said: dict[str, Any]) -> bool:
     """Whether a play really played. One from before `started` was kept did."""
     return said.get("started") is not False
+
+
+def reached_the_end(said: dict[str, Any]) -> bool:
+    """Whether a play came to the end, or so near it that its last moment was not reported."""
+    length = float(said.get("length") or 0.0)
+    near = length > 0 and (said.get("furthest") or 0.0) >= length - NEAR_END
+    return bool(said.get("ended")) or near
 
 
 def played_to(said: dict[str, Any]) -> str:

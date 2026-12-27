@@ -23,9 +23,8 @@ from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 from . import answer_mail, box_steps, shared_question, staff_looks, stuck_alerts, timeline
 from .lines import ALL_SHARED
 from .models import Row, SharedAnswer, Visit
+from .words import reached_the_end
 
-# A play this close to the video's end reached it: the last moment is often not reported.
-NEAR_END = 1.0
 ANSWER_CUT = 80
 # An email thread's link in a chat's name says nothing to a reader (frontend: sessionTitle.ts).
 _THREAD_LINK = re.compile(
@@ -174,7 +173,7 @@ class _Shop:
 
     def groups(self) -> list[str]:
         plays = self.plays
-        ended = any(_to_the_end(one) for one in plays)
+        ended = any(reached_the_end(one.details) for one in plays)
         saw = any(
             one.asks and (one.answers or one.of(Row.Kind.SHARED_ASKED)) for one in self.videos
         )
@@ -195,20 +194,13 @@ class _Shop:
         return [group for group in GROUPS if holds[group]]
 
 
-def _to_the_end(play: Row) -> bool:
-    length = play.details.get("length")
-    return bool(play.details.get("ended")) or (
-        bool(length) and (play.details.get("furthest") or 0.0) >= length - NEAR_END
-    )
-
-
 def _best(plays: list[Row]) -> Row:
     """The play that got the furthest through its video."""
 
     def reached(play: Row) -> tuple[bool, float, float]:
         furthest = float(play.details.get("furthest") or 0.0)
         length = play.details.get("length")
-        return _to_the_end(play), furthest / length if length else 0.0, furthest
+        return reached_the_end(play.details), furthest / length if length else 0.0, furthest
 
     return max(plays, key=reached)
 
@@ -593,7 +585,7 @@ def _video_line(shop: _Shop, began: _Began) -> dict[str, Any]:
 def _how_far(plays: list[Row], to_the_end: str, before: str = "") -> dict[str, Any]:
     """The furthest play in words, and as two numbers for a bar when it stopped partway."""
     best = _best(plays)
-    if _to_the_end(best):
+    if reached_the_end(best.details):
         return {"words": to_the_end, "furthest": None, "length": None}
     return {
         "words": f"{before}{timeline.played_to(best.details)}",
@@ -936,7 +928,7 @@ def _person_steps(
     plays = [row for row in rows if row.kind == Row.Kind.SHARED_PLAY]
     if plays:
         watched = _how_far(plays, "To the end")
-        if len(plays) > 1 and any(_to_the_end(one) for one in plays):
+        if len(plays) > 1 and any(reached_the_end(one.details) for one in plays):
             watched["words"] += f" · {len(plays)} plays"
     else:
         wrong = next(

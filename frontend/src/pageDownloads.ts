@@ -5,7 +5,7 @@ import { areaOf, controlName, cut, NAME_LIMIT, thingOf } from "./pageNames";
 import { ownFile, ownPath } from "./pagePlays";
 import { pageRecorded, queue, swallow, type Row } from "./pageSeen";
 
-/** A finger held this long on a picture opens the phone's menu. iPhones tell no page about it. */
+/** A finger held this long on a picture or a video opens the phone's menu. iPhones tell no page about it. */
 const HOLD_MS = 500;
 /** A finger that moves this many pixels scrolls instead. */
 const HOLD_MOVED = 10;
@@ -111,13 +111,14 @@ export function watchDownloads(): () => void {
   });
   const touched = swallow((event: TouchEvent) => {
     letGo();
-    const picture = event.target;
-    if (event.touches.length !== 1 || !(picture instanceof HTMLImageElement)) return;
+    const file = event.target;
+    const ours = file instanceof HTMLImageElement || file instanceof HTMLMediaElement;
+    if (event.touches.length !== 1 || !ours) return;
     held = { x: event.touches[0].clientX, y: event.touches[0].clientY };
     holding = setTimeout(
       swallow(() => {
         toldAt = Date.now();
-        menuOpened(picture, false);
+        menuOpened(file, false);
       }),
       HOLD_MS,
     );

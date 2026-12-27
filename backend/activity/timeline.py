@@ -660,7 +660,8 @@ def _story(
     ]
     lines.sort(key=lambda line: line.at)
     _name_lines(lines)
-    _presses_first(lines)
+    if not raw:
+        _presses_first(lines)
     _place_in_visits(lines, visits, recorded_pages)
     began = recorded_from()
     now = timezone.now()
@@ -1324,6 +1325,11 @@ def started(rows: Iterable[Row]) -> set[tuple[int | None, str]]:
     }
 
 
+def shared_and_played(row: Row) -> bool:
+    """Whether this row is a play of a shared video that really started."""
+    return row.kind == Row.Kind.SHARED_PLAY and moved(row.details)
+
+
 def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
     """Whether a press of a shared video's play button got no play in its page load. Read
     when shown, never stored: a play reported later makes it read as that play."""
@@ -1512,7 +1518,16 @@ def _shared(
     counted = [one for one in seen if staff_looks.counts(one, viewers)]
     unsent = box_steps.unsent(seen)
     opens = [one for one in counted if one.kind == Row.Kind.SHARED_OPENED]
-    plays = [one for one in counted if one.kind == Row.Kind.SHARED_PLAY]
+    plays = [one for one in counted if shared_and_played(one)]
+    # A press says itself that it never started.
+    pressed = {(one.viewer, one.page) for one in seen if one.kind == Row.Kind.SHARED_PRESSED}
+    listed = [
+        one
+        for one in seen
+        if one.kind != Row.Kind.SHARED_PLAY
+        or shared_and_played(one)
+        or (one.viewer, one.page) not in pressed
+    ]
     furthest = [float(one.details["furthest"]) for one in plays if one.details.get("furthest")]
     lengths = [float(one.details["length"]) for one in plays if one.details.get("length")]
     steps = (
@@ -1563,6 +1578,6 @@ def _shared(
                 "device": one.details.get("device", ""),
                 "browser": one.details.get("browser", ""),
             }
-            for one in seen[:NESTED]
+            for one in listed[:NESTED]
         ],
     }

@@ -78,7 +78,7 @@ class _Folding:
             if not before:
                 continue
             press = before[-1]
-            loading = timedelta(seconds=said.get("waited") or 0.0)
+            loading = words.length_of(said.get("waited"))
             again = [one for one in its if press.at < one.at <= play.at + loading + _JUST_AFTER]
             used |= {id(one) for one in (press, *again)}
             label = play.label
@@ -309,4 +309,4 @@ def _names_a_control(line: Line) -> bool:
 
 
 def _until(line: Line) -> datetime:
-    return line.at + timedelta(seconds=line.details.get("seconds") or 0.0)
+    return line.at + words.length_of(line.details.get("seconds"))

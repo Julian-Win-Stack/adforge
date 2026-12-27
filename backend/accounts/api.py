@@ -327,15 +327,16 @@ class InviteByToken(ThrottlePostsOnly, APIView):
             except ValidationError as refused:
                 return _refused("password", list(refused.messages))
             # An invite can also set a new password for an account that exists.
-            changed = user.pk is not None and user.has_usable_password()
+            how = "changed" if user.has_usable_password() else "first"
+            is_new = user.pk is None
             user.set_password(password)
             user.save()
             # A card kept from the pay link for this email joins the account (ticket #1989).
             founding_offer.take_waiting_card(user)
             invite.used_at = timezone.now()
             invite.save(update_fields=["used_at"])
-        if changed:
-            _record(request, Row.Kind.PASSWORD_SET, user, "changed")
+        if not is_new:
+            _record(request, Row.Kind.PASSWORD_SET, user, how)
         auth.login(request._request, user)
         return Response(account_body(user))
 

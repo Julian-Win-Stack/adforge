@@ -43,11 +43,14 @@ afterEach(() => {
 });
 
 /** A server that answers every call; it keeps the recording calls it got. */
-function serve({ fail = () => false }: { fail?: () => boolean } = {}) {
+function serve({
+  fail = () => false,
+  status = 502,
+}: { fail?: () => boolean; status?: number } = {}) {
   const sent: Sent[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.endsWith("/seen/")) {
-      if (fail()) return new Response("", { status: 502 });
+      if (fail()) return new Response("", { status });
       sent.push({
         url,
         body: JSON.parse(init!.body as string) as SeenBody,
@@ -570,6 +573,40 @@ test("a failed send keeps its rows for the next", async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(rows(sent)).toEqual([expect.objectContaining({ name: "Pause" })]);
+});
+
+test.each([400, 413])("rows the server refuses with %i go, and never come back", async (status) => {
+  let failing = true;
+  const sent = serve({ fail: () => failing, status });
+  render(<button type="button">Pause</button>);
+  stop = startRecording();
+  fireEvent.click(screen.getByText("Pause"));
+  await flush();
+
+  failing = false;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(rows(sent)).toEqual([]);
+});
+
+test("a picked file's name is in no row, also when a refusal says it", async () => {
+  const sent = serve();
+  render(
+    <>
+      <input type="file" aria-label="Photos" />
+      <p>my-ring.png is over 5 MB.</p>
+    </>,
+  );
+  stop = startRecording();
+  fireEvent.change(screen.getByLabelText("Photos"), {
+    target: { files: [new File(["x"], "my-ring.png", { type: "image/png" })] },
+  });
+  fireEvent.click(screen.getByText(/over 5 MB/));
+  await flush();
+
+  expect(JSON.stringify(sent)).not.toContain("my-ring");
+  expect(rows(sent)).toContainEqual(expect.objectContaining({ name: "a file is over 5 MB." }));
 });
 
 test("a shared video's page sends its plays, downloads and presses, to the link's address", async () => {

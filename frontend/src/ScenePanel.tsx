@@ -345,7 +345,7 @@ export function SceneCardView({
         </p>
       ) : null}
       {error && (
-        <p role="alert" className="notice info inline">
+        <p role="alert" className="notice info inline" data-said="A line about a problem">
           {error}
         </p>
       )}

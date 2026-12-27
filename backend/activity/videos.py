@@ -14,8 +14,6 @@ from .lines import Line
 from .models import Row
 
 FINISHED_AD = str(ProducedItem.Kind.FINISHED_AD)
-# A play this close to the end reached it: the last moment is often not reported.
-_NEAR_END = 1.0
 # A download this soon after the ad was shown says how soon.
 _SOON = timedelta(days=1)
 _KINDS = (FINISHED_AD, "clip", "own_video", "sound", "video")
@@ -64,19 +62,13 @@ class _Video:
 
     @property
     def to_the_end(self) -> int:
-        return sum(_reached_the_end(one.details) for one in self.plays)
+        return sum(words.reached_the_end(one.details) for one in self.plays)
 
     @property
     def warn(self) -> bool:
         """It went wrong, and they have not played it since."""
         wrong = max([*self.never_started, *self.failed_loads], default=None)
         return wrong is not None and not any(one.at >= wrong for one in self.plays)
-
-
-def _reached_the_end(said: dict[str, Any]) -> bool:
-    length = float(said.get("length") or 0.0)
-    near = length > 0 and (said.get("furthest") or 0.0) >= length - _NEAR_END
-    return bool(said.get("ended")) or near
 
 
 def told(lines: list[Line]) -> list[dict[str, Any]]:
@@ -111,7 +103,8 @@ def told(lines: list[Line]) -> list[dict[str, Any]]:
                 at(line, "clip" if said.get("scene") else FINISHED_AD).links_made += 1
             case Row.Kind.PLAY if words.moved(said):
                 at(line, kind).plays.append(line)
-            case Row.Kind.PLAY:
+            # The browser stopping a video that plays by itself is no press that failed.
+            case Row.Kind.PLAY if not said.get("auto"):
                 at(line, kind).never_started.append(line.at)
             case Row.Kind.VIDEO_FAILED:
                 at(line, kind).failed_loads.append(line.at)
@@ -205,6 +198,8 @@ def _sentence(video: _Video) -> str:
         said.append(f"{played}, last {_when(video.plays[-1].at)}")
     else:
         said.append("never played in the app")
+    if video.seen_at:
+        said.append(f"first came on their screen {_when(video.seen_at)}")
     if tries := len(video.never_started):
         said.append(f"pressed play {words.times(tries)} but it never started")
     if fails := len(video.failed_loads):

@@ -135,7 +135,10 @@ def _sentence(own: list[Line], lines: list[Line]) -> str:
         if line.details.get("what") == "clip":
             clips.add(name)
         if line.kind == Row.Kind.PLAY:
-            files["played" if words.moved(line.details) else "tried"][name] += 1
+            if words.moved(line.details):
+                files["played"][name] += 1
+            elif not line.details.get("auto"):
+                files["tried"][name] += 1
         elif line.kind == Row.Kind.DOWNLOAD:
             files["took"][name] += 1
     said = _counted(kinds, _SAID)

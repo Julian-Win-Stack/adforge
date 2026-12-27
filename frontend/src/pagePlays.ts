@@ -8,7 +8,7 @@
 import { withRealAddresses } from "./copyAddresses";
 import { pageId } from "./lastTouch";
 import { areaOf, cut, NAME_LIMIT, thingOf } from "./pageNames";
-import { FOUNDER_VIDEO, queue, swallow } from "./pageSeen";
+import { FOUNDER_VIDEO, queue, seconds, swallow } from "./pageSeen";
 import { isPreparing } from "./usePlayThrough";
 
 /** How often the plays going are looked at: a player that leaves the page, a waiting start that
@@ -101,10 +101,6 @@ export function ownFile(player: HTMLMediaElement): string | null {
   );
 }
 
-function tenths(value: number): number | null {
-  return Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
-}
-
 function hidden(): boolean {
   return document.visibilityState === "hidden";
 }
@@ -126,19 +122,19 @@ function tell(play: Play, now: number, stopped = stoppedNow(play)) {
       video: play.video,
       area: play.area,
       thing: play.thing,
-      from: tenths(play.from),
-      furthest: tenths(play.furthest),
-      length: tenths(play.length),
+      from: seconds(play.from),
+      furthest: seconds(play.furthest),
+      length: seconds(play.length),
       ended: play.ended,
       started: play.started,
       auto: play.auto,
-      watched: tenths(play.watched),
+      watched: seconds(play.watched),
       starts: play.starts,
       pauses: play.pauses,
       seeks: play.seeks,
       back: play.back,
-      waited: tenths(play.waited / 1000),
-      stalled: tenths(play.stalled / 1000),
+      waited: seconds(play.waited / 1000),
+      stalled: seconds(play.stalled / 1000),
       sound: play.sound,
       fullscreen: play.fullscreen,
       ...(play.rate !== 1 && { rate: play.rate }),

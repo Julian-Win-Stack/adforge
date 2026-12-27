@@ -480,12 +480,14 @@ test("a player that throws at every look keeps working", async () => {
       throw new Error("broken");
     },
   });
-  const heard = vi.fn();
-  element.addEventListener("play", heard);
+  // A listener that throws is told to the window.
+  const broke = vi.fn();
+  window.addEventListener("error", broke);
   video.play();
   await pass(1000);
+  window.removeEventListener("error", broke);
 
-  expect(heard).toHaveBeenCalledOnce();
+  expect(broke).not.toHaveBeenCalled();
 });
 
 // --- Downloads and saving ----------------------------------------------------------------------
@@ -562,6 +564,15 @@ test("a right-click on a locked video is told as blocked, and its menu stays off
       blocked: false,
     }),
   ]);
+});
+
+test("a finger held on a video is told, where the browser tells no menu", async () => {
+  stop = startRecording();
+  const { element } = oneVideo();
+  fireEvent.touchStart(element, { touches: [{ clientX: 0, clientY: 0 }] });
+  await pass(6000);
+
+  expect(sentRows("menu_opened")).toEqual([expect.objectContaining({ on: "video" })]);
 });
 
 test("a finger held on a picture is told once, and one that scrolls never", async () => {

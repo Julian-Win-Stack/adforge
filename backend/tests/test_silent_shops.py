@@ -684,6 +684,8 @@ def test_how_far_the_shop_watched() -> None:
     StaffViewer.objects.create(viewer="staff")
     played(first, viewer="staff")
     assert silence.watched(video).last_at is None  # Staff looked, not the shop.
+    played(first, started=False, furthest=0.0, ended=False)
+    assert silence.watched(video).last_at is None  # Pressed, but it never started.
     played(first, furthest=12.0, ended=False)
     words = silence.watched_words(video)
     assert words.startswith("Watched 1 of the 2 videos ")

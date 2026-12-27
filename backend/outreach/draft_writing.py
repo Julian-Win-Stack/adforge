@@ -13,6 +13,7 @@ from django.conf import settings
 from django.utils import timezone
 from pydantic import BaseModel
 
+from activity import timeline
 from activity.models import Row
 from adforge import monitoring
 from gateway.gateway import call_model
@@ -365,7 +366,8 @@ def _watched(thread: OutreachThread) -> bool | None:
     links = chats.emailed_links(thread)
     if not links:
         return None
-    return Row.objects.filter(shared_video__in=links, kind=Row.Kind.SHARED_PLAY).exists()
+    plays = Row.objects.filter(shared_video__in=links, kind=Row.Kind.SHARED_PLAY)
+    return any(timeline.moved(row.details) for row in plays)
 
 
 def whole_thread(thread: OutreachThread) -> tuple[list[Said], int]:

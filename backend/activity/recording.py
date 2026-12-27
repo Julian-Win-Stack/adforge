@@ -180,7 +180,7 @@ def page_report(
         rows = _page_rows(report, _FROM_THE_APP, page, user_agent, now)
         for row in rows:
             row.user = user
-        _store(rows, _OwnVideos(user))
+        _store(rows, _OwnFiles(user))
 
 
 def door_report(report: Mapping[str, Any], user_agent: str = "") -> None:
@@ -370,9 +370,9 @@ def _ping(
     open_visit = Visit.objects.filter(user=user, page=page, ended_at__isnull=True)
     active = _active_seconds(report)
     if report.get("visible") is not True:
-        # A page from before spec #2138 says only that it is off the screen.
+        # A page from before spec #2138 says only that it is off the screen, not why.
         left = report.get("left")
-        how = left if left in Visit.EndedHow.values else Visit.EndedHow.HIDDEN
+        how = left if left in Visit.EndedHow.values else ""
         ended = open_visit.update(
             ended_at=now,
             last_seen_at=now,
@@ -488,9 +488,9 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 return None
             details |= {
                 "video": reported.address(raw.get("video")),
-                "from": _number(raw.get("from")),
-                "furthest": _number(raw.get("furthest")) or 0.0,
-                "length": _number(raw.get("length")),
+                "from": reported.amount(raw.get("from")),
+                "furthest": reported.amount(raw.get("furthest")) or 0.0,
+                "length": reported.amount(raw.get("length")),
                 "ended": raw.get("ended") is True,
                 # When the page last reported the play: watch emails wait until it stops.
                 "reported": now.isoformat(timespec="microseconds"),
@@ -545,7 +545,7 @@ _MADE: dict[str, str] = {
 }
 
 
-class _OwnVideos:
+class _OwnFiles:
     """The chats an account owns among those its rows name, and what each file its rows
     played, downloaded or opened is: finished ad N, scene N's clip, a video the owner sent, a
     sound or a picture, by matching the file to the chat's attachments and what the ads made.
@@ -621,7 +621,7 @@ def _file_key(address: str) -> str:
     return path.removeprefix(settings.MEDIA_URL) if path.startswith(settings.MEDIA_URL) else ""
 
 
-def _store(rows: list[Row], files: _OwnVideos | None) -> None:
+def _store(rows: list[Row], files: _OwnFiles | None) -> None:
     """Keep each row once. One whose id is stored already makes no second row; if it is of a kind
     that grows, its stored row takes what the later report adds (_GROW). One whose id another
     account or link already holds is left alone. A row naming a chat that isn't the account's
@@ -751,7 +751,7 @@ def _insert(rows: list[Row]) -> None:
         cursor.execute(sql + _GROW, values)
 
 
-def _place(row: Row, files: _OwnVideos | None) -> None:
+def _place(row: Row, files: _OwnFiles | None) -> None:
     """Put the row in its chat, say what its file is, and cut where its link leads unless that is
     a file of the account's own."""
     chat = row.details.pop("session", None)

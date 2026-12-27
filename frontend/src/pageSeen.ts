@@ -10,6 +10,7 @@
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
+import { forgetNames, NAMING_EVENTS, noteNames, withoutNames } from "./pickedNames";
 import { csrfToken, type FounderVideo, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
 import { startDoing, startScrolling, startSeen } from "./pageLooks";
@@ -124,11 +125,17 @@ export function chatOpen(): string | null {
   return openChat;
 }
 
-function withoutEmails(row: Row): Row {
-  const said = Object.entries(row).map(([key, value]) => [
-    key,
-    typeof value === "string" ? value.replace(/[^\s@]+@[^\s@]+/g, "…") : value,
-  ]);
+/** Which file of ours a row is about: the server finds it by its whole address. */
+const ADDRESSES = new Set(["video", "file", "to"]);
+
+/** The row with nothing in its words that may not leave: a picked file's name, and before
+ * signing in an email. */
+function cleaned(row: Row, door: boolean): Row {
+  const said = Object.entries(row).map(([key, value]) => {
+    if (typeof value !== "string") return [key, value];
+    const words = ADDRESSES.has(key) ? value : withoutNames(value);
+    return [key, door ? words.replace(/[^\s@]+@[^\s@]+/g, "…") : words];
+  });
   return Object.fromEntries(said) as Row;
 }
 
@@ -140,7 +147,7 @@ export function queue(row: Row, at = Date.now()) {
   const id = row.id ?? pageId();
   const began = now.chats.has(id) ? now.chats.get(id) : (row.session ?? openChat);
   if (row.id !== undefined) now.chats.set(id, began);
-  const fields: Row = { ...(now.door ? withoutEmails(row) : row), id, session: began };
+  const fields: Row = { ...cleaned(row, now.door), id, session: began };
   const waiting = now.queue.findIndex((one) => one.row.id === id);
   if (waiting >= 0) {
     const [earlier] = now.queue.splice(waiting, 1);
@@ -252,7 +259,7 @@ export function sendWaiting() {
   }
 }
 
-function seconds(value: number): number | null {
+export function seconds(value: number): number | null {
   return Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
 }
 
@@ -311,6 +318,8 @@ function begin(address: string, { app, extra = {}, owner = null, door = false }:
   now.stops.push(watchPlays());
   now.leaving.push(reportGoing);
   watchLeaving(now);
+  // First of all listeners, so a name is known before anything tells it.
+  for (const kind of NAMING_EVENTS) listen(now, kind, swallow(noteNames));
   return now;
 }
 
@@ -721,5 +730,6 @@ export function forgetForTests() {
   questionsSeen.clear();
   boxesWritten.clear();
   forgetPlays();
+  forgetNames();
   viewerThisLoad = null;
 }

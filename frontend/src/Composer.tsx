@@ -368,7 +368,9 @@ export function Composer({
               key={line}
               role="alert"
               className="notice info inline"
-              data-said={line === refused ? "A line about a refused file" : undefined}
+              data-said={
+                line === refused ? "A line about a refused file" : "A line about a problem"
+              }
             >
               {line}
             </p>
@@ -570,7 +572,11 @@ export function ChipRow({
       >
         <CloseIcon size={12} />
       </button>
-      {note && <span className="passage-row-note">{note}</span>}
+      {note && (
+        <span className="passage-row-note" data-said="A note on a passage">
+          {note}
+        </span>
+      )}
     </div>
   );
 }
@@ -646,6 +652,7 @@ function SceneNoteRow({
         <button
           type="button"
           className="scene-note-row-words"
+          data-said="A scene note"
           title="Tap to change"
           disabled={disabled}
           onClick={() => {

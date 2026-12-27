@@ -44,6 +44,11 @@ def text(value: object, limit: int) -> str:
     return value[:limit].replace("\x00", "").encode("utf-8", "ignore").decode()
 
 
+# More than this is no real number of seconds, characters or presses (it is 300 years), and a
+# sum or a time made from much more fails.
+MOST = 10_000_000_000
+
+
 def number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
@@ -81,13 +86,13 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-def _amount(value: object) -> float | None:
+def amount(value: object) -> float | None:
     found = number(value)
-    return found if found is not None and found >= 0 else None
+    return min(found, MOST) if found is not None and found >= 0 else None
 
 
 def _count(value: object) -> int | None:
-    found = _amount(value)
+    found = amount(value)
     return int(found) if found is not None else None
 
 
@@ -142,7 +147,7 @@ def _where(value: object) -> str | None:
 
 
 def _moved(value: object) -> bool | float | None:
-    return value if isinstance(value, bool) else _amount(value)
+    return value if isinstance(value, bool) else amount(value)
 
 
 _name = _words(NAME_LIMIT)
@@ -152,16 +157,16 @@ _DETAILS: dict[str, dict[str, _Reader]] = {
     Row.Kind.PLAY: {
         "started": _flag,
         "auto": _flag,
-        "watched": _amount,
+        "watched": amount,
         "starts": _count,
         "pauses": _count,
         "seeks": _count,
         "back": _count,
-        "waited": _amount,
-        "stalled": _amount,
+        "waited": amount,
+        "stalled": amount,
         "sound": _flag,
         "fullscreen": _flag,
-        "rate": _amount,
+        "rate": amount,
         "stopped": _one_of("ended", "paused", "left", "switched", ""),
         "area": _name,
         "thing": _name,
@@ -193,7 +198,7 @@ _DETAILS: dict[str, dict[str, _Reader]] = {
     },
     Row.Kind.PICKED: {"name": _name, "choice": _name, "area": _name, "thing": _name},
     Row.Kind.KEY: {"key": _one_of("Escape"), "area": _name},
-    Row.Kind.TYPING: {"seconds": _amount, "chars": _count, "pasted": _flag},
+    Row.Kind.TYPING: {"seconds": amount, "chars": _count, "pasted": _flag},
     Row.Kind.FILES_PICKED: {
         "name": _name,
         "area": _name,
@@ -212,7 +217,7 @@ _DETAILS: dict[str, dict[str, _Reader]] = {
     },
     Row.Kind.SCROLL: {
         "area": _name,
-        "seconds": _amount,
+        "seconds": amount,
         "up": _flag,
         "reached": _one_of("top", "bottom", ""),
     },
@@ -222,10 +227,10 @@ _DETAILS: dict[str, dict[str, _Reader]] = {
         "path": _path,
         "keys": _keys,
         "from": _host,
-        "ready_ms": _amount,
+        "ready_ms": amount,
         "screen_w": _count,
         "screen_h": _count,
-        "ratio": _amount,
+        "ratio": amount,
         "touch": _flag,
         "zone": _words(ZONE_LIMIT),
         "language": _words(ZONE_LIMIT),
@@ -238,11 +243,11 @@ _DETAILS: dict[str, dict[str, _Reader]] = {
         "how": _one_of("error", "promise"),
         "times": _count,
     },
-    Row.Kind.SLOW_CALL: {"method": _word, "path": _path, "ms": _amount, "status": _count},
-    Row.Kind.OFFLINE: {"seconds": _amount},
-    Row.Kind.FAILED_CALL: {"times": _count, "seconds": _amount},
+    Row.Kind.SLOW_CALL: {"method": _word, "path": _path, "ms": amount, "status": _count},
+    Row.Kind.OFFLINE: {"seconds": amount},
+    Row.Kind.FAILED_CALL: {"times": _count, "seconds": amount},
     Row.Kind.VIDEO_FAILED: {"area": _name},
-    Row.Kind.SHARED_STAY: {"seconds": _amount, "active_seconds": _amount, "scrolled": _moved},
+    Row.Kind.SHARED_STAY: {"seconds": amount, "active_seconds": amount, "scrolled": _moved},
 }
 # Kinds whose rows are all in the table above. The others keep what they always did
 # (recording.py:_row), with these beside it.

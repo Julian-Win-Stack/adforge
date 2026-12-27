@@ -12,6 +12,7 @@
 import { csrfToken } from "./api";
 import { withRealAddresses } from "./copyAddresses";
 import { pageRecorded } from "./pageSeen";
+import { withoutNames } from "./pickedNames";
 
 const FLUSH_MS = 5_000;
 /** The page was asleep (a closed laptop) when nothing ran in it for this long. */
@@ -73,26 +74,6 @@ function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) 
   };
 }
 
-const FILE_NAME = /.\.[a-z0-9]{2,5}$/i;
-
-/** The names of the files the person picks, drops or pastes, which the page then shows. */
-function pickedNames(names: Set<string>): () => void {
-  const picked = swallow((event: Event) => {
-    const files =
-      (event.target instanceof HTMLInputElement && event.target.files) ||
-      (event as DragEvent).dataTransfer?.files ||
-      (event as ClipboardEvent).clipboardData?.files;
-    for (const { name } of files ?? []) {
-      // As it stands inside JSON.
-      if (FILE_NAME.test(name)) names.add(JSON.stringify(name).slice(1, -1));
-    }
-  });
-  const kinds = ["input", "change", "drop", "paste"];
-  // From the window: rrweb hears the same press of a file box from the document.
-  kinds.forEach((kind) => window.addEventListener(kind, picked, true));
-  return () => kinds.forEach((kind) => window.removeEventListener(kind, picked, true));
-}
-
 /** Starts keeping the screen of the page load that `startRecording` (pageSeen.ts) began.
  * Returns a way to stop, on signing out. */
 export function keepScreen(): () => void {
@@ -112,12 +93,8 @@ export function keepScreen(): () => void {
   let alive = Date.now();
   let waking = false;
 
-  const names = new Set<string>();
-  const forgetNames = pickedNames(names);
-
   const keep = (event: unknown) => {
-    let json = withRealAddresses(JSON.stringify(event));
-    for (const name of names) json = json.replaceAll(name, "a file");
+    const json = withoutNames(withRealAddresses(JSON.stringify(event)), { json: true });
     waiting.push(json);
     length += json.length;
   };
@@ -245,7 +222,6 @@ export function keepScreen(): () => void {
     stopped = true;
     leave();
     clearInterval(tick);
-    forgetNames();
     document.removeEventListener("visibilitychange", seen);
     window.removeEventListener("pagehide", left);
   });

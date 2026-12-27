@@ -45,7 +45,7 @@ export function TimelineSitting({
         data-open={open || undefined}
       >
         <h4 className="activity-sitting-when" data-keep={`sitting ${sitting.number}`}>
-          <button type="button" aria-expanded={open} onClick={onToggle}>
+          <button type="button" className="tap-area" aria-expanded={open} onClick={onToggle}>
             <ChevronIcon size={14} />
             <span title={`${fullTime(sitting.start)} to ${fullTime(sitting.end)}`}>
               {dayHeading(sitting.start)}, {hours(sitting)}

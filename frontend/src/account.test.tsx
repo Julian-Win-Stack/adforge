@@ -827,6 +827,26 @@ test("a server that can't be reached shows the sign-in page and says so", async 
   expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
 });
 
+test("what waits to be recorded goes before the sign-out: afterwards it can't", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.signIn("aryi@shop.example");
+  const account = { email: "aryi@shop.example", is_staff: false, records_activity: true };
+  backend.answerOnce("GET /api/auth/me/", 200, account);
+  const user = setup();
+  render(<App />);
+
+  await user.click(await (await shownSidebar()).findByRole("button", { name: "Account options" }));
+  const seen = () => backend.requests.filter((r) => r.url === "/api/seen/").length;
+  const before = seen();
+  await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+  await screen.findByRole("button", { name: "Sign in" });
+
+  const asked = backend.requests.map((r) => r.url);
+  const first = asked.slice(0, asked.indexOf("/api/auth/sign-out/"));
+  expect(first.filter((url) => url === "/api/seen/").length).toBeGreaterThan(before);
+});
+
 test("a failed sign-out says so, and a second try that works clears it", async () => {
   const backend = fakeBackend();
   backend.account("aryi@shop.example", "pearls-forever");
