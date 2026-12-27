@@ -110,6 +110,21 @@ def is_staff_viewer(viewer: str) -> bool:
     return bool(viewer) and StaffViewer.objects.filter(viewer=viewer).exists()
 
 
+def probably_staff(viewer: str, network: str, now: datetime) -> tuple[str, list[str | datetime]]:
+    """The SQL that says whether a visit is probably staff's own, tried out in a shop's account:
+    its viewer id is staff's, or its address is one staff used within COUNTS_FOR. SQL, so the
+    insert of the visit asks it with no call to the database of its own (recording.py:_ping).
+    Marks nobody."""
+    sql = f"""(
+        EXISTS (SELECT 1 FROM "{StaffViewer._meta.db_table}" WHERE "viewer" = %s AND %s <> '')
+        OR EXISTS (
+            SELECT 1 FROM "{StaffAddress._meta.db_table}"
+            WHERE "network" = %s AND %s <> '' AND "last_seen_at" >= %s
+        )
+    )"""
+    return sql, [viewer, viewer, network, network, now - COUNTS_FOR]
+
+
 def _add_viewer(viewer: str, now: datetime) -> None:
     try:
         with transaction.atomic():

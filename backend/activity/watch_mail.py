@@ -129,7 +129,7 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
 
 def _last_report(row: Row) -> datetime:
     """When the row last heard from its page: a play is reported again as it goes on, and
-    keeps the time of its latest report (recording.py:_PLAY_AGAIN)."""
+    keeps the time of its latest report (recording.py:_GROW)."""
     reported = parse_datetime(str(row.details.get("reported") or ""))
     return max(row.at, reported) if reported else row.at
 

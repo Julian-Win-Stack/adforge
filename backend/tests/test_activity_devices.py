@@ -71,3 +71,19 @@ def test_device(user_agent: str, width: int | None, expected: str) -> None:
 )
 def test_browser(user_agent: str, expected: str) -> None:
     assert devices.browser(user_agent) == expected
+
+
+@pytest.mark.parametrize(
+    ("user_agent", "expected"),
+    [
+        (WINDOWS_EDGE, "Windows"),
+        (MAC_FIREFOX, "Mac"),
+        (IPHONE_CHROME, "iPhone"),
+        (IPAD, "iPad"),
+        (ANDROID_PHONE, "Android"),
+        ("Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/133.0", "Linux"),
+        ("curl/8.0", "other"),
+    ],
+)
+def test_system(user_agent: str, expected: str) -> None:
+    assert devices.system(user_agent) == expected
