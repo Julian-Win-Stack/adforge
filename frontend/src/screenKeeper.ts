@@ -5,13 +5,14 @@
  * One recording is one page load, from opening the app to leaving it. While the tab is hidden
  * nothing is recorded; coming back carries on the same recording from a fresh picture of the
  * page. Quiet waits are recorded like anything else. Every text box is masked before anything
- * leaves the browser. Any failure is swallowed: the app goes on without a recording.
+ * leaves the browser, and a picked file's name goes as "a file". Any failure is swallowed: the app goes on without a recording.
  *
  * No name in here holds a word that privacy blockers match. */
 
 import { csrfToken } from "./api";
 import { withRealAddresses } from "./copyAddresses";
 import { pageRecorded } from "./pageSeen";
+import { withoutNames } from "./pickedNames";
 
 const FLUSH_MS = 5_000;
 /** The page was asleep (a closed laptop) when nothing ran in it for this long. */
@@ -93,7 +94,7 @@ export function keepScreen(): () => void {
   let waking = false;
 
   const keep = (event: unknown) => {
-    const json = withRealAddresses(JSON.stringify(event));
+    const json = withoutNames(withRealAddresses(JSON.stringify(event)), { json: true });
     waiting.push(json);
     length += json.length;
   };
@@ -106,7 +107,14 @@ export function keepScreen(): () => void {
   const begin = () => {
     if (stopped || stopRecord || !record || document.visibilityState === "hidden") return;
     alive = Date.now();
-    stopRecord = record({ emit: happened, maskAllInputs: true, sampling: { scroll: 150 } }) ?? null;
+    stopRecord =
+      record({
+        emit: happened,
+        maskAllInputs: true,
+        // Masking leaves out a file box, whose value is the picked file's name.
+        blockSelector: 'input[type="file"]',
+        sampling: { scroll: 150 },
+      }) ?? null;
     // The first picture of the page goes at once: without it the rest shows nothing.
     void flush();
   };

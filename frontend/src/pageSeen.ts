@@ -1,61 +1,42 @@
-/** The page's own record of what a shop owner does (spec #1766, "What the page records"):
- * each visit, every click and tap, the first keystroke in a text box, calls that failed,
- * video plays and how far, downloads, and the founding offer coming on screen. Page-wide
- * listeners do it all, so the app's pieces only name their regions (`data-area`).
+/** The page's own record of what a shop owner does (specs #1766 and #2138): the queue, the
+ * calls, and starting and stopping. What is recorded comes from page-wide listeners, each group
+ * in its own module beside this one (`startGroups`), so the app's pieces only name their regions
+ * (`data-area`), the thing they are about (`data-thing`) and what counts as seen (`data-seen`).
  *
  * It runs only for an account the server says to record (`records_activity`), and on a
  * shared video's page for its plays and downloads. Nothing typed is ever read: a text box
- * gives only its label. Any failure in here is swallowed, so the app works as before.
+ * gives only its label and how many characters it holds. Any failure in here is swallowed, so
+ * the app works as before.
  *
  * The address holds none of the words privacy blockers match (see the spec's Write API). */
 
-import { csrfToken, onCallFailed, type FounderVideo, type WrittenIn } from "./api";
+import { forgetNames, NAMING_EVENTS, noteNames, withoutNames } from "./pickedNames";
+import { csrfToken, type FounderVideo, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
+import { startDoing, startScrolling, startSeen } from "./pageLooks";
+import { forgetPageLoad, startPages } from "./pageLoads";
+import { cutPath, queryKeys } from "./pagePaths";
+import { startPresses } from "./pagePresses";
+import { startCalls, startConnection, startErrors } from "./pageProblems";
+import { startSharedPresses, startStay } from "./pageStay";
+import { startCopying, startFiles, startTyping } from "./pageTyping";
+import { keepUnsent, ownerSign, takeUnsent } from "./pageUnsent";
+import { watchDownloads } from "./pageDownloads";
+import { forgetPlays, mediaFailed, ownFile, playsLeft, watchPlays } from "./pagePlays";
 
-type Row = Record<string, unknown> & { kind: string };
-type Queued = { row: Row; at: number };
+/** One thing that happened. Its `id` is made for it when it has none; a row that grows (a play)
+ * is queued again with the same one. */
+export type Row = Record<string, unknown> & { kind: string; id?: string };
+export type Queued = { row: Row; at: number };
 
 /** Most rows one call carries (the server takes no more), and most kept after failed sends. */
 const PER_CALL = 200;
 const KEPT = 500;
 const FLUSH_MS = 5_000;
 const PING_MS = 30_000;
-const TYPING_QUIET_MS = 60_000;
-const NAME_LIMIT = 80;
-const SAID_LIMIT = 200;
 
-const CONTROLS = [
-  "button",
-  "a[href]",
-  "input",
-  "select",
-  "textarea",
-  "label",
-  "summary",
-  ...["button", "link", "menuitem", "tab", "checkbox", "radio", "switch", "option"].map(
-    (role) => `[role="${role}"]`,
-  ),
-].join(",");
-
-/** Input types that take typed words: a press or a keystroke in one gives only its label. */
-const TYPED = new Set([
-  "",
-  "text",
-  "search",
-  "email",
-  "url",
-  "tel",
-  "password",
-  "number",
-  "date",
-  "time",
-  "datetime-local",
-  "month",
-  "week",
-]);
-
-/** One recording: the app's (with visits and clicks), or a shared video page's. */
-type Recording = {
+/** One recording: the app's (with visits), or another page's. */
+export type Recording = {
   address: string;
   /** The app's recording pings and sends visits; a shared page sends only plays, downloads,
    * presses of the round play button, videos that failed to load, its question seen and the
@@ -65,11 +46,31 @@ type Recording = {
    * #1971), the app's which account the same browser uses. */
   viewer: string;
   page: string;
+  /** More that every call of this recording says. */
+  extra: Record<string, unknown>;
+  /** Whose unsent rows are kept for their next page load; null keeps none. */
+  owner: string | null;
+  /** Time doing something not told yet, or null when it isn't counted (`startDoing`). */
+  activeMs: number | null;
+  /** When the last call that went through was made. */
+  calledAt: number;
   queue: Queued[];
+  /** The chat each row that may grow began in, by its id: a later report keeps it. */
+  chats: Map<string, unknown>;
+  /** Rows of calls still on their way. */
+  flying: Queued[];
   timer: ReturnType<typeof setTimeout> | null;
   sending: boolean;
   /** A call with `visible: false` went out and the tab has not come back since. */
   away: boolean;
+  /** Before sign-in: an email in the page's words (the one just typed) is never told. */
+  door: boolean;
+  /** How many steps its shared page has told by name, each press of which is that row. */
+  steps: number;
+  /** Stopped: nothing more may be queued for it. */
+  over: boolean;
+  /** Each group's last word before the page leaves the screen. */
+  leaving: (() => void)[];
   stops: (() => void)[];
 };
 
@@ -84,10 +85,8 @@ const stopsSeen = new Set<string>();
 const questionsSeen = new Set<string>();
 /** Boxes of a shared page already reported as written in this page load. */
 const boxesWritten = new Set<string>();
-/** Our videos already reported as failing to load this page load. */
-const videosFailed = new Set<string>();
 
-function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
+export function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
   return (...args) => {
     try {
       work(...args);
@@ -95,10 +94,6 @@ function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) 
       // Recording never breaks the app.
     }
   };
-}
-
-function cut(words: string | null | undefined, limit: number): string {
-  return (words ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
 /** Where the watch page keeps its viewer id: no privacy-blocker words in the name. */
@@ -121,50 +116,100 @@ export function viewerId(): string {
   }
 }
 
-function visible(): boolean {
+export function visible(): boolean {
   return document.visibilityState !== "hidden";
 }
 
-/** Puts a row in the queue, sent within 5 s. The later report of a play, or of a look at the
- * offer's box, takes the place of its earlier one still waiting. */
-function queue(row: Row, at = Date.now()) {
+/** The chat now open, or null for none. */
+export function chatOpen(): string | null {
+  return openChat;
+}
+
+/** Which file of ours a row is about: the server finds it by its whole address. */
+const ADDRESSES = new Set(["video", "file", "to"]);
+
+/** The row with nothing in its words that may not leave: a picked file's name, and before
+ * signing in an email. */
+function cleaned(row: Row, door: boolean): Row {
+  const said = Object.entries(row).map(([key, value]) => {
+    if (typeof value !== "string") return [key, value];
+    const words = ADDRESSES.has(key) ? value : withoutNames(value);
+    return [key, door ? words.replace(/[^\s@]+@[^\s@]+/g, "…") : words];
+  });
+  return Object.fromEntries(said) as Row;
+}
+
+/** Puts a row in the queue, sent within 5 s, under its own `id`. The later report of a row that
+ * grows takes the place of its earlier one still waiting, and keeps that one's time and chat. */
+export function queue(row: Row, at = Date.now()) {
   const now = recording;
   if (!now) return;
-  const fields = { ...row, session: row.session ?? openChat };
-  if (row.play !== undefined) {
-    const earlier = now.queue.findIndex((one) => one.row.play === row.play);
-    if (earlier >= 0) now.queue.splice(earlier, 1);
+  const id = row.id ?? pageId();
+  const began = now.chats.has(id) ? now.chats.get(id) : (row.session ?? openChat);
+  if (row.id !== undefined) now.chats.set(id, began);
+  const fields: Row = { ...cleaned(row, now.door), id, session: began };
+  const waiting = now.queue.findIndex((one) => one.row.id === id);
+  if (waiting >= 0) {
+    const [earlier] = now.queue.splice(waiting, 1);
+    at = earlier.at;
   }
   // A row known late (a failed call's words) goes in at its own time.
   let place = now.queue.length;
   while (place > 0 && now.queue[place - 1].at > at) place -= 1;
   now.queue.splice(place, 0, { row: fields, at });
   if (now.queue.length > KEPT) now.queue.splice(0, now.queue.length - KEPT);
+  sendSoon(now);
+}
+
+function sendSoon(now: Recording) {
   now.timer ??= setTimeout(
     swallow(() => {
       if (recording !== now) return;
       now.timer = null;
-      if (visible()) void send(now, true);
+      if (visible()) void send(now);
     }),
     FLUSH_MS,
   );
 }
 
-/** One call: a ping that the page is open (or, with `shown` false, that it was hidden), with
- * the waiting rows. Rows of a call that fails wait for the next. */
-async function send(now: Recording, shown: boolean, keepalive = false) {
-  if (now.sending && !keepalive) return;
+/** Keeps what has not arrived yet for the account's next page load. */
+function keep(now: Recording) {
+  if (now.owner === null) return;
+  keepUnsent(now.owner, now.page, [...now.flying, ...now.queue].slice(-KEPT));
+}
+
+/** Time doing something since the last call, never more than has passed since it. The rest of a
+ * slice begun just now goes with the next call. */
+function activeSince(now: Recording, sentAt: number): number {
+  return Math.max(0, Math.min(now.activeMs ?? 0, sentAt - now.calledAt));
+}
+
+/** One call: a ping that the page is open (or, with `left`, why it no longer is), with the
+ * waiting rows. Rows of a call that fails wait for the next. */
+async function send(now: Recording, left: "hidden" | "closed" | null = null) {
+  if (now.sending && left === null) return;
   if (!now.app && now.queue.length === 0) return;
   const taken = now.queue.splice(0, PER_CALL);
+  now.flying.push(...taken);
   const sentAt = Date.now();
+  const active = activeSince(now, sentAt);
   const body: Record<string, unknown> = {
     page: now.page,
-    visible: shown,
+    visible: left === null,
+    ...(left !== null && { left }),
     width: window.innerWidth,
+    height: window.innerHeight,
+    ...(now.activeMs !== null && { active_ms: active }),
     session: openChat,
     viewer: now.viewer,
+    ...now.extra,
     rows: taken.map(({ row, at }) => ({ ...row, ago_ms: Math.max(0, sentAt - at) })),
   };
+  if (now.activeMs !== null) now.activeMs -= active;
+  const calledBefore = now.calledAt;
+  now.calledAt = sentAt;
+  // The page may be gone before this call is answered.
+  if (left !== null) keep(now);
   const token = csrfToken();
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (token !== null) headers["X-CSRFToken"] = token;
@@ -175,292 +220,77 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      keepalive,
+      keepalive: left !== null,
     });
-    ok = response.ok;
+    // A call the server can't read or finds too long would be refused again: its rows go.
+    ok = response.ok || response.status === 400 || response.status === 413;
   } catch {
     // Not sent: its rows wait for the next call.
   } finally {
     now.sending = false;
   }
+  now.flying = now.flying.filter((one) => !taken.includes(one));
   if (!ok) {
-    now.queue.unshift(...taken);
+    for (const one of taken.reverse()) {
+      const grown = now.queue.find(({ row }) => row.id === one.row.id);
+      // One that grew meanwhile already waits as it is now, but began when it began.
+      if (grown) Object.assign(grown, { at: Math.min(grown.at, one.at) });
+      else now.queue.unshift(one);
+    }
     if (now.queue.length > KEPT) now.queue.splice(0, now.queue.length - KEPT);
-  } else if (now.queue.length > 0 && recording === now && visible()) {
-    void send(now, true);
-  }
-}
-
-// --- What a press landed on -------------------------------------------------------------
-
-function typedBox(element: Element): boolean {
-  if (element instanceof HTMLTextAreaElement) return true;
-  if (element instanceof HTMLInputElement) return TYPED.has(element.type);
-  return element instanceof HTMLElement && element.isContentEditable;
-}
-
-/** A text box's label: never what is in it. */
-function boxLabel(element: Element): string {
-  const aria = element.getAttribute("aria-label");
-  if (aria) return aria;
-  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
-    const label = element.labels?.[0];
-    if (label) return labelWords(label);
-    if (element.placeholder) return element.placeholder;
-  }
-  if (element instanceof HTMLSelectElement) {
-    const label = element.labels?.[0];
-    if (label) return labelWords(label);
-  }
-  return element.getAttribute("title") ?? "";
-}
-
-/** A label's own words, leaving out any box inside it. */
-function labelWords(label: HTMLLabelElement): string {
-  const copy = label.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll("input, textarea, select").forEach((box) => box.remove());
-  return copy.textContent ?? "";
-}
-
-function controlName(control: Element): string {
-  if (typedBox(control) || control instanceof HTMLSelectElement) return boxLabel(control);
-  if (control instanceof HTMLInputElement) {
-    if (control.type === "file") return boxLabel(control);
-    if (["button", "submit", "reset"].includes(control.type)) {
-      return control.getAttribute("aria-label") || control.value;
+    if (now.activeMs !== null && left === null) {
+      now.activeMs += active;
+      now.calledAt = calledBefore;
     }
-    return boxLabel(control);
   }
-  if (control instanceof HTMLLabelElement) {
-    return control.getAttribute("aria-label") || labelWords(control);
-  }
-  return (
-    control.getAttribute("aria-label") ||
-    cut(control.textContent, NAME_LIMIT) ||
-    control.getAttribute("title") ||
-    ""
-  );
+  keep(now);
+  if (ok && now.queue.length > 0 && recording === now && visible()) void send(now);
 }
 
-function controlRole(control: Element): string {
-  const role = control.getAttribute("role");
-  if (role) return role;
-  if (control instanceof HTMLInputElement) {
-    if (["button", "submit", "reset", "image"].includes(control.type)) return "button";
-    if (["checkbox", "radio", "file", "range", "color"].includes(control.type)) {
-      return control.type;
-    }
-    return "textbox";
-  }
-  if (control instanceof HTMLTextAreaElement) return "textbox";
-  if (control instanceof HTMLSelectElement) return "select";
-  if (control instanceof HTMLAnchorElement) return "link";
-  return control.tagName.toLowerCase();
-}
-
-/** The region a press landed in: its `data-area`, or a dialog's title. */
-function areaOf(element: Element): string {
-  const region = element.closest(
-    '[data-area], dialog, [role="dialog"], [role="alertdialog"], [role="menu"]',
-  );
-  if (!region) return "";
-  const named = region.getAttribute("data-area");
-  if (named) return named;
-  const label = region.getAttribute("aria-label");
-  if (label) return label;
-  const by = region.getAttribute("aria-labelledby");
-  const title = by ? document.getElementById(by) : region.querySelector("h1, h2, h3");
-  return title?.textContent ?? "";
-}
-
-/** The words of the pressed element itself: its own text, or all of it when that is short,
- * so a press on a wide region doesn't name everything in it. */
-function ownWords(element: Element): string {
-  const own = [...element.childNodes]
-    .filter((node) => node.nodeType === Node.TEXT_NODE)
-    .map((node) => node.textContent)
-    .join(" ");
-  if (own.trim()) return own;
-  const all = cut(element.textContent, NAME_LIMIT + 1);
-  return all.length <= NAME_LIMIT ? all : "";
-}
-
-const onClick = swallow((event: MouseEvent) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const area = cut(areaOf(target), NAME_LIMIT);
-  if (target instanceof HTMLVideoElement) {
-    queue({ kind: "click", name: "video", role: "video", area, control: false });
-    return;
-  }
-  const control = target.closest(CONTROLS);
-  if (!control) {
-    const own = typedBox(target) ? "" : ownWords(target);
-    queue({ kind: "click", name: cut(own, NAME_LIMIT), role: "", area, control: false });
-    return;
-  }
-  const row: Row = {
-    kind: "click",
-    name: cut(controlName(control), NAME_LIMIT),
-    role: controlRole(control),
-    area,
-    control: true,
-  };
-  if (control instanceof HTMLAnchorElement && control.hasAttribute("download")) {
-    row.download = control.getAttribute("href") ?? "";
-  }
-  queue(row);
-});
-
-// --- Typing --------------------------------------------------------------------------------
-
-const lastKey = new WeakMap<Element, number>();
-
-const onInput = swallow((event: Event) => {
-  const box = event.target;
-  if (!(box instanceof Element) || !typedBox(box)) return;
-  const now = Date.now();
-  const before = lastKey.get(box);
-  lastKey.set(box, now);
-  if (before !== undefined && now - before < TYPING_QUIET_MS) return;
-  queue({
-    kind: "typing",
-    name: cut(boxLabel(box), NAME_LIMIT),
-    area: cut(areaOf(box), NAME_LIMIT),
-  });
-});
-
-// --- Plays ---------------------------------------------------------------------------------
-
-type Play = { id: string; video: string; from: number; furthest: number };
-const plays = new Map<HTMLVideoElement, Play>();
-
-/** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). A
- * player that plays a saved `blob:` copy names its real address in `data-video`. */
-function ownVideo(video: HTMLVideoElement): string | null {
-  // Julian's own video in the offer's box is no ad: its looks say how far it played.
-  if (video.hasAttribute(FOUNDER_VIDEO)) return null;
-  const raw =
-    video.getAttribute("data-video") ||
-    video.currentSrc ||
-    video.getAttribute("src") ||
-    video.querySelector("source")?.src;
-  if (!raw) return null;
-  let path = raw;
+/** Sends what waits at once, before the person signs out: afterwards it can't be. */
+export function sendWaiting() {
+  const now = recording;
+  if (!now) return;
   try {
-    const url = new URL(raw, window.location.href);
-    if (url.origin === window.location.origin) path = url.pathname;
+    now.leaving.forEach((tell) => swallow(tell)());
+    void send(now);
   } catch {
-    // Kept as written.
+    // Recording never breaks the app.
   }
-  return path.startsWith("/media/") || path.startsWith("/shared/") ? path : null;
 }
 
-function seconds(value: number): number | null {
+export function seconds(value: number): number | null {
   return Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
 }
 
-function reportPlay(video: HTMLVideoElement, play: Play, ended: boolean) {
-  play.furthest = Math.max(play.furthest, video.currentTime || 0);
-  queue({
-    kind: "play",
-    play: play.id,
-    video: play.video,
-    from: seconds(play.from),
-    furthest: seconds(ended && Number.isFinite(video.duration) ? video.duration : play.furthest),
-    length: seconds(video.duration),
-    ended,
-  });
-}
-
-const onMedia = swallow((event: Event) => {
-  const video = event.target;
-  if (!(video instanceof HTMLVideoElement)) return;
-  let play = plays.get(video);
-  if (event.type === "timeupdate") {
-    if (play) play.furthest = Math.max(play.furthest, video.currentTime || 0);
-    return;
-  }
-  if (event.type === "play") {
-    if (play) return;
-    const address = ownVideo(video);
-    if (address === null) return;
-    const from = video.currentTime || 0;
-    play = { id: pageId(), video: address, from, furthest: from };
-    plays.set(video, play);
-    reportPlay(video, play, false);
-    return;
-  }
-  if (!play) return;
-  reportPlay(video, play, event.type === "ended");
-  if (event.type === "ended") plays.delete(video);
-});
-
-/** One of our videos failed to load (spec #1830): once per address per page load. An error
- * on a `<source>` is its video's. */
-const onVideoError = swallow((event: Event) => {
-  const target = event.target;
-  const video =
-    target instanceof HTMLVideoElement
-      ? target
-      : target instanceof HTMLSourceElement && target.parentElement instanceof HTMLVideoElement
-        ? target.parentElement
-        : null;
-  if (!video) return;
-  const address = ownVideo(video);
-  if (address === null || videosFailed.has(address)) return;
-  videosFailed.add(address);
-  queue({ kind: "video_failed", video: address, error: video.error?.code ?? null });
-});
-
-/** Reports how far each play still going has reached, before the tab goes. */
-function reportPlaysGoing() {
+/** Reports how far each look and play still going has reached, before the tab goes. */
+function reportGoing() {
   looks.forEach(reportLook);
-  plays.forEach((play, video) => reportPlay(video, play, false));
-}
-
-// --- Failed calls ----------------------------------------------------------------------------
-
-function reportFailedCall(method: string, url: string, response: Response | null) {
-  const path = url.split(/[?#]/)[0];
-  const status = response?.status ?? 0;
-  if (status === 401 && path === "/api/auth/me/") return;
-  const at = Date.now();
-  const row: Row = { kind: "failed_call", method: method.toUpperCase(), path, status, said: "" };
-  const now = recording;
-  const put = () => {
-    if (recording === now) queue(row, at);
-  };
-  if (!response) {
-    put();
-    return;
-  }
-  response
-    .clone()
-    .json()
-    .then(
-      (answer: { detail?: unknown; code?: unknown }) => {
-        if (typeof answer?.detail === "string") row.said = cut(answer.detail, SAID_LIMIT);
-        if (typeof answer?.code === "string") row.code = cut(answer.code, NAME_LIMIT);
-      },
-      () => undefined,
-    )
-    .finally(swallow(put));
+  playsLeft();
 }
 
 // --- Starting and stopping -------------------------------------------------------------------
 
-function listen<K extends keyof DocumentEventMap>(
+/** Listens on the whole page until the recording stops. */
+export function listen<K extends keyof DocumentEventMap>(
   now: Recording,
   kind: K,
   handler: (event: DocumentEventMap[K]) => void,
-  capture = true,
+  options: boolean | AddEventListenerOptions = true,
 ) {
-  document.addEventListener(kind, handler, capture);
-  now.stops.push(() => document.removeEventListener(kind, handler, capture));
+  document.addEventListener(kind, handler, options);
+  now.stops.push(() => document.removeEventListener(kind, handler, options));
 }
 
-function begin(address: string, app: boolean): Recording {
+type Begin = {
+  /** It keeps visits: it says so every 30 s, and when the page leaves the screen. */
+  app: boolean;
+  extra?: Record<string, unknown>;
+  owner?: string | null;
+  door?: boolean;
+};
+
+function begin(address: string, { app, extra = {}, owner = null, door = false }: Begin): Recording {
   stopRecording();
   looks.clear();
   const now: Recording = {
@@ -468,60 +298,134 @@ function begin(address: string, app: boolean): Recording {
     app,
     viewer: viewerId(),
     page: pageId(),
+    extra,
+    owner,
+    activeMs: null,
+    calledAt: Date.now(),
     queue: [],
+    chats: new Map(),
+    flying: [],
     timer: null,
     sending: false,
     away: false,
+    door,
+    steps: 0,
+    over: false,
+    leaving: [],
     stops: [],
   };
   recording = now;
-  for (const kind of ["play", "pause", "ended", "timeupdate"] as const) {
-    listen(now, kind, onMedia);
-  }
-  const hidden = swallow(() => {
-    if (now.away) return;
+  now.stops.push(watchPlays());
+  now.leaving.push(reportGoing);
+  watchLeaving(now);
+  // First of all listeners, so a name is known before anything tells it.
+  for (const kind of NAMING_EVENTS) listen(now, kind, swallow(noteNames));
+  return now;
+}
+
+/** Tells when the page leaves the screen, and why, and when it is back. */
+function watchLeaving(now: Recording) {
+  let closed = false;
+  const leave = (left: "hidden" | "closed") => {
     now.away = true;
-    reportPlaysGoing();
+    now.leaving.forEach((tell) => swallow(tell)());
     if (now.timer !== null) clearTimeout(now.timer);
     now.timer = null;
-    void send(now, false, true);
-  });
+    void send(now, left);
+    if (now.activeMs !== null) now.activeMs = 0;
+  };
+  const back = () => {
+    if (!now.away && !closed) return;
+    now.away = false;
+    closed = false;
+    now.calledAt = Date.now();
+    if (now.activeMs !== null) now.activeMs = 0;
+    void send(now);
+  };
   listen(
     now,
     "visibilitychange",
     swallow(() => {
-      if (visible()) {
-        now.away = false;
-        void send(now, true);
-      } else {
-        hidden();
-      }
+      if (visible()) back();
+      else if (!now.away) leave("hidden");
     }),
     false,
   );
-  window.addEventListener("pagehide", hidden);
-  now.stops.push(() => window.removeEventListener("pagehide", hidden));
-  return now;
+  // Some browsers say "hidden" just before a tab closes: the page going is told all the same.
+  const going = swallow(() => {
+    if (closed) return;
+    closed = true;
+    leave("closed");
+  });
+  // Out of the browser's back-forward store, the page carries on.
+  const returned = swallow((event: PageTransitionEvent) => {
+    if (event.persisted && visible()) back();
+  });
+  window.addEventListener("pagehide", going);
+  window.addEventListener("pageshow", returned);
+  now.stops.push(() => window.removeEventListener("pagehide", going));
+  now.stops.push(() => window.removeEventListener("pageshow", returned));
 }
 
-/** Starts recording the app for an account the server says to record. Returns a way to stop. */
-export function startRecording(): () => void {
+/** Everything a page records beside plays and visits. One that can't start stops no other. */
+export function startGroups(now: Recording) {
+  for (const start of [
+    startPages,
+    startPresses,
+    startTyping,
+    startFiles,
+    startCopying,
+    startScrolling,
+    startSeen,
+    startCalls,
+    startErrors,
+    startConnection,
+  ]) {
+    swallow(start)(now);
+  }
+}
+
+/** Starts recording the app for an account the server says to record. What an earlier page load
+ * of the same `email` could not send goes first. Returns a way to stop. */
+export function startRecording(email?: string): () => void {
   try {
-    const now = begin("/api/seen/", true);
-    listen(now, "click", onClick);
-    listen(now, "input", onInput);
-    listen(now, "error", onVideoError);
-    now.stops.push(onCallFailed(swallow(reportFailedCall)));
+    const owner = email ? ownerSign(email) : null;
+    const now = begin("/api/seen/", { app: true, owner });
+    if (owner !== null) {
+      now.queue = takeUnsent(owner).slice(-KEPT);
+      keep(now);
+    }
+    startGroups(now);
+    swallow(startDoing)(now);
+    listen(now, "error", swallow(mediaFailed));
+    now.stops.push(watchDownloads());
     const ping = setInterval(
       swallow(() => {
-        if (recording === now && visible()) void send(now, true);
+        if (recording === now && visible()) void send(now);
       }),
       PING_MS,
     );
     now.stops.push(() => clearInterval(ping));
     if (openChat !== null) queue({ kind: "chat_shown", session: openChat });
-    if (visible()) void send(now, true);
+    if (visible()) void send(now);
     else now.away = true;
+    return () => stopIf(now);
+  } catch {
+    return () => undefined;
+  }
+}
+
+/** Records a page anyone may open before signing in (spec #2138): a shop's own link's page, with
+ * the link's token, or the sign-in, password and Terms pages. No visits, as there is no account to
+ * keep one on. Returns a way to stop. */
+export function startDoorRecording(link?: string): () => void {
+  try {
+    const now = begin("/api/door/seen/", { app: false, door: true, extra: link ? { link } : {} });
+    startGroups(now);
+    // Signing in stops it: what still waits goes at once, to this address.
+    now.stops.push(() => {
+      if (now.queue.length > 0) void send(now, "closed");
+    });
     return () => stopIf(now);
   } catch {
     return () => undefined;
@@ -532,7 +436,7 @@ export function startRecording(): () => void {
  * #2116). Returns a way to stop. */
 export function startPayRecording(): () => void {
   try {
-    const now = begin("/api/pay/seen/", false);
+    const now = begin("/api/pay/seen/", { app: false });
     return () => stopIf(now);
   } catch {
     return () => undefined;
@@ -540,13 +444,14 @@ export function startPayRecording(): () => void {
 }
 
 /** Starts recording on a shared video's page: plays, presses of the round play button (once
- * per video per page load) and a video that fails to load, each with the browser's viewer id.
+ * per video per page load), a video that fails to load, how long the page was on screen and its
+ * other presses, each with the browser's viewer id.
  * Downloads come through `sharedVideoTaken`. Returns a way to stop. */
 export function startSharedRecording(token: string): () => void {
   try {
-    const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, false);
+    const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, { app: false });
     const pressed = new Set<string>();
-    listen(now, "error", onVideoError);
+    listen(now, "error", swallow(mediaFailed));
     listen(
       now,
       "click",
@@ -555,12 +460,14 @@ export function startSharedRecording(token: string): () => void {
         if (!(target instanceof Element)) return;
         const button = target.closest('button[aria-label="Play video"]');
         const video = button?.closest(".play-through-frame")?.querySelector("video");
-        const address = video ? ownVideo(video) : null;
+        const address = video ? ownFile(video) : null;
         if (address === null || pressed.has(address)) return;
         pressed.add(address);
         queue({ kind: "pressed", video: address });
       }),
     );
+    swallow(startStay)(now);
+    swallow(startSharedPresses)(now);
     return () => stopIf(now);
   } catch {
     return () => undefined;
@@ -574,7 +481,10 @@ function stopIf(now: Recording) {
 function stopRecording() {
   const now = recording;
   if (!now) return;
+  now.leaving.forEach((tell) => swallow(tell)());
+  keep(now);
   recording = null;
+  now.over = true;
   if (now.timer !== null) clearTimeout(now.timer);
   now.stops.forEach((stop) => {
     try {
@@ -583,16 +493,40 @@ function stopRecording() {
       // Recording never breaks the app.
     }
   });
-  plays.clear();
 }
 
-/** The chat now open (null for none). A change, and the open chat when recording starts,
- * makes a `chat_shown` row. */
+/** The page now shown that is not a chat, or null while a chat is. */
+let openPage: string | null = null;
+
+/** The page is at `path`, with nothing to tell. */
+export function pageIs(path: string) {
+  openPage = openChat === null ? path : null;
+}
+
+/** The app moved to a page that is not a chat, by its address. */
+export function showPage(address: string) {
+  try {
+    const [path, search = ""] = address.split("#")[0].split("?");
+    if (path === openPage) return;
+    openPage = path;
+    queue({ kind: "page_shown", path: cutPath(path), keys: queryKeys(search) });
+  } catch {
+    // Recording never breaks the app.
+  }
+}
+
+/** The chat now open (null for none, which is the new chat's page). A change, and the open chat
+ * when recording starts, makes a `chat_shown` row. */
 export function showChat(sessionId: string | null) {
   try {
     if (sessionId === openChat) return;
     openChat = sessionId;
-    if (sessionId !== null) queue({ kind: "chat_shown", session: sessionId });
+    if (sessionId === null) {
+      showPage("/");
+      return;
+    }
+    openPage = null;
+    queue({ kind: "chat_shown", session: sessionId });
   } catch {
     // Recording never breaks the app.
   }
@@ -612,9 +546,9 @@ export type OfferPlace = "stop" | "meter" | "download" | "sent_ad" | "pay";
 export const FOUNDER_VIDEO = "data-founder-video";
 
 /** One look at the offer's box: a page load, a place and a chat, and what Julian's video did in
- * it. The same `play` id each time it is reported updates one row. */
+ * it. The same `id` each time it is reported updates one row. */
 type Look = {
-  play: string;
+  id: string;
   where: OfferPlace;
   session: string | null;
   video: FounderVideo | null;
@@ -636,7 +570,7 @@ function lookAt(where: OfferPlace, video: FounderVideo | null): Look {
   let look = looks.get(key);
   if (!look) {
     const nothing = { silent: 0, sound: false, furthest: 0, ended: false, told: "" };
-    look = { play: pageId(), where, session: openChat, video, ...nothing };
+    look = { id: pageId(), where, session: openChat, video, ...nothing };
     looks.set(key, look);
     reportLook(look);
   }
@@ -655,7 +589,7 @@ function reportLook(look: Look) {
   const told = JSON.stringify(did);
   if (told === look.told) return;
   look.told = told;
-  queue({ kind: "offer_seen", play: look.play, where: look.where, session: look.session, ...did });
+  queue({ kind: "offer_seen", id: look.id, where: look.where, session: look.session, ...did });
 }
 
 /** The founding offer's box was at least half on screen: one row per page load, place and
@@ -707,6 +641,7 @@ export function sharedVideoTaken(address: string) {
 export function lockedDownloadPressed() {
   try {
     if (!recording || recording.app) return;
+    recording.steps += 1;
     queue({ kind: "download_locked" });
   } catch {
     // Recording never breaks the app.
@@ -764,6 +699,7 @@ export function wroteIn(box: WrittenIn) {
 function reportBoxStep(said: { step: string; box?: string }) {
   try {
     if (!recording || recording.app) return;
+    recording.steps += 1;
     queue({ kind: "box_step", video_at: sharedVideoAt(), ...said });
   } catch {
     // Recording never breaks the app.
@@ -787,10 +723,13 @@ export function outOfAdsSeen() {
 export function forgetForTests() {
   stopRecording();
   openChat = null;
+  openPage = null;
+  forgetPageLoad();
   looks.clear();
   stopsSeen.clear();
   questionsSeen.clear();
   boxesWritten.clear();
-  videosFailed.clear();
+  forgetPlays();
+  forgetNames();
   viewerThisLoad = null;
 }

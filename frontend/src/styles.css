@@ -8452,12 +8452,42 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 .activity-row {
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) auto;
-  gap: 10px;
-  padding: 5px 0;
   color: var(--text);
   font-size: var(--font-size-13);
+}
+
+/* The arrow that opens a row, its time, its words, and the gap with the way to watch it. */
+.activity-row-line {
+  display: grid;
+  grid-template-columns: 20px 84px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 4px 6px 4px 0;
+  border-radius: var(--radius-8);
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.activity-row-line:hover {
+  background: var(--surface-2);
+}
+
+.activity-row-open {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 19px;
+  color: var(--text-3);
+}
+
+.activity-row-open svg,
+.activity-row-count svg,
+.activity-sitting-when svg {
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+}
+
+[aria-expanded="true"] > svg {
+  transform: none;
 }
 
 .activity-row[data-by="app"],
@@ -8484,8 +8514,133 @@ button.watch-question-choice:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
+.activity-row-label,
+.activity-row-words .watch-bar {
+  margin-right: 8px;
+}
+
 .activity-row-text {
   color: var(--text-2);
+}
+
+/* How many rows are folded in this one. */
+.activity-row-count {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  margin-right: 8px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  white-space: nowrap;
+}
+
+.activity-row-count:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.activity-by-staff {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-weight: 400;
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.activity-row-side {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+/* Gaps line up whether or not the row can be watched. */
+.activity-row-gap:last-child {
+  margin-right: 28px;
+}
+
+.activity-row-watch {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 19px;
+  color: var(--text-3);
+}
+
+.activity-row-watch:hover,
+.activity-row-line:hover .activity-row-open {
+  color: var(--text);
+}
+
+.activity-folded {
+  margin: 0 0 6px 28px;
+  padding: 0 0 0 8px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+}
+
+.activity-folded li[data-warn="true"] {
+  color: var(--warn);
+}
+
+/* What is stored about a row, by its stored names. */
+.activity-stored {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 8px 28px;
+  padding: 10px 12px;
+  border-radius: var(--radius-8);
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.activity-stored .activity-row-links {
+  align-items: center;
+  margin: 0;
+}
+
+.activity-stored .text-button {
+  border: 1px solid var(--border-strong);
+}
+
+.activity-values {
+  margin: 0;
+  columns: 260px 2;
+  column-gap: 24px;
+  font-family: var(--mono);
+  font-size: var(--font-size-12);
+  line-height: 1.6;
+}
+
+.activity-values + .activity-values {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.activity-values > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  break-inside: avoid;
+}
+
+.activity-values dt {
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.activity-values dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.activity-values dd[data-blank="true"] {
+  color: var(--text-3);
 }
 
 .activity-row-links {
@@ -8501,7 +8656,7 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 .activity-gap {
-  margin: 4px 0 4px 94px;
+  margin: 4px 0 4px 120px;
   padding: 2px 0 2px 10px;
   border-left: 2px solid var(--border-strong);
   color: var(--text-3);
@@ -8575,12 +8730,317 @@ button.watch-question-choice:hover:not(:disabled) {
     border-left: 0;
   }
 
-  .activity-row {
-    grid-template-columns: 76px minmax(0, 1fr) auto;
+  /* The words get a line of their own, under the time. */
+  .activity-row-line {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    gap: 0 6px;
+    padding: 6px 0;
+  }
+
+  .activity-row-words {
+    grid-row: 2;
+    grid-column: 2 / -1;
   }
 
   .activity-gap {
-    margin-left: 86px;
+    margin-left: 26px;
+  }
+
+  .activity-folded,
+  .activity-stored {
+    margin-left: 7px;
+  }
+}
+
+/* One account's whole timeline takes the list's place too: who it is, the videos and what
+   can't be told on the left, what happened on the right. */
+.activity-body[data-timeline="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.activity-body[data-timeline="true"] .activity-people {
+  display: none;
+}
+
+.activity-whole {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 340px) minmax(0, 1fr);
+  gap: 10px 24px;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.activity-whole-top {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.activity-whole-top .text-button {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.activity-whole-top .activity-back {
+  margin-left: -10px;
+}
+
+.activity-whole-copy {
+  display: flex;
+  gap: 4px;
+  margin-right: -10px;
+}
+
+.activity-story {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.activity-story > * {
+  flex-shrink: 0;
+}
+
+.activity-happened {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.activity-happened > .activity-rows {
+  flex: 1;
+  /* PersonTimeline keeps the reader's place itself. */
+  overflow-anchor: none;
+}
+
+.activity-part h4 {
+  margin: 0 0 6px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.activity-videos,
+.activity-notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  line-height: 1.45;
+}
+
+.activity-videos li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.activity-video-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+}
+
+.activity-video-first {
+  color: var(--text);
+  font-weight: 550;
+}
+
+.activity-videos li[data-warn="true"] .activity-video-first {
+  color: var(--warn);
+}
+
+.activity-notes {
+  color: var(--text-3);
+}
+
+.activity-notes li + li {
+  margin-top: 6px;
+}
+
+.activity-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.activity-filter-line,
+.activity-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+
+.activity-filters .activity-search {
+  flex: 1 1 160px;
+  padding: 6px 12px;
+  font-size: var(--font-size-13);
+}
+
+.activity-group {
+  padding: 2px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-size: var(--font-size-12);
+}
+
+.activity-group span {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-group[aria-pressed="false"] {
+  border-color: var(--border);
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+.activity-group:hover {
+  background: var(--surface-3);
+}
+
+.activity-group-all {
+  padding: 2px 4px;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.activity-between {
+  margin: 6px 0 6px 28px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.activity-sitting {
+  border-top: 1px solid var(--border);
+}
+
+.activity-rows > .activity-sitting:first-child {
+  border-top: 0;
+}
+
+.activity-sitting-when {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  background: var(--surface);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+/* Which sitting the rows are of stays in view while they go by. */
+.activity-sitting[data-open="true"] .activity-sitting-when {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+
+.activity-sitting-when button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 8px 0 3px;
+  border-radius: var(--radius-8);
+  color: var(--text);
+  text-align: left;
+}
+
+.activity-sitting-when button:hover {
+  background: var(--surface-2);
+}
+
+.activity-sitting-when svg {
+  color: var(--text-3);
+}
+
+.activity-sitting-number {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-weight: 400;
+}
+
+.activity-sitting-about {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 10px 28px;
+  font-size: var(--font-size-13);
+  line-height: 1.45;
+}
+
+.activity-sitting-about p {
+  margin: 0;
+}
+
+.activity-sitting-facts {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.activity-sitting-problems {
+  color: var(--warn);
+}
+
+.activity-sitting-said {
+  color: var(--text-2);
+}
+
+.activity-sitting-rows {
+  padding-bottom: 14px;
+}
+
+/* No room for two columns: all of it scrolls as one page. */
+@media (max-width: 960px) {
+  .activity-whole {
+    display: block;
+    overflow: hidden auto;
+    overflow-anchor: none;
+  }
+
+  .activity-story,
+  .activity-happened > .activity-rows {
+    overflow: visible;
+  }
+
+  .activity-happened {
+    margin-top: 18px;
+  }
+
+  /* Its edges would be cut off by the page's own scroll. */
+  .activity-whole-top .activity-back,
+  .activity-whole-copy {
+    margin-inline: 0;
+  }
+
+  .activity-whole-top .text-button {
+    padding-inline: 0;
+  }
+
+  .activity-whole-copy {
+    gap: 16px;
+
+    --tap-room-x: 8px;
   }
 }
 
@@ -10995,8 +11455,20 @@ button.shop-words-chip {
 
   /* Activity's tabs and filter choices sit 4px apart, a row's links 12px. */
   .activity-tabs,
-  .activity-filter {
+  .activity-filter,
+  .activity-whole-copy {
     --tap-room-x: 2px;
+  }
+
+  /* Its kinds of rows wrap 6px apart, and a timeline's rows are a line high each. */
+  .activity-groups {
+    --tap-room-x: 4px;
+    --tap-room-y: 3px;
+  }
+
+  .activity-row-line {
+    --tap-room-x: 4px;
+    --tap-room-y: 4px;
   }
 
   .activity-row-links {

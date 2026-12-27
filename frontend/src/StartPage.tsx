@@ -77,7 +77,7 @@ export function StartPage({
 
   if (error !== null) {
     return (
-      <Gate>
+      <Gate area="Shop's own link page">
         <p role="alert" className="gate-lead start-said">
           {error}
         </p>
@@ -86,7 +86,7 @@ export function StartPage({
   }
   if (answer === undefined || answer.state === "in") {
     return (
-      <Gate>
+      <Gate area="Shop's own link page">
         <p role="status" className="gate-lead start-said">
           Opening your page...
         </p>
@@ -95,7 +95,7 @@ export function StartPage({
   }
   if (answer.state === "off") {
     return (
-      <Gate>
+      <Gate area="Shop's own link page">
         <h1 className="gate-title">This link is off</h1>
         <p className="gate-lead start-said">Reply to the email it came in and ask for a new one.</p>
       </Gate>
@@ -103,7 +103,7 @@ export function StartPage({
   }
   if (answer.state === "staff" || answer.state === "sign_in") {
     return (
-      <Gate>
+      <Gate area="Shop's own link page">
         <p className="gate-lead">{answer.detail}</p>
         <a className="gate-link tap-area" href="/">
           {answer.state === "staff" ? "Open AdForge" : "Sign in"}
@@ -168,7 +168,7 @@ function StartForm({
   }
 
   return (
-    <Gate>
+    <Gate area="Shop's own link page">
       <h1 className="gate-title start-title">Make a free video ad for {opened.shop}</h1>
       <p className="gate-lead start-lead">It makes the ad for you from your product page.</p>
       <form className="gate-form" onSubmit={(event) => void submit(event)}>

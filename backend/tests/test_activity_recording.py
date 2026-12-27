@@ -1,27 +1,32 @@
 """Recording what a shop owner does (spec #1766, ticket #1767): what the page reports to
 POST /api/seen/, what a shared link's page reports, and what the server records itself."""
 
+import threading
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts.api import account_body
 from accounts.auth import machine_user
 from accounts.models import Invite, SignUpLink
-from activity import recording
-from activity.models import Row, Visit
+from activity import recording, watch_mail
+from activity.models import Row, StaffAddress, StaffViewer, Visit
 from adforge import monitoring
 from chat import messages
 from chat.models import Attachment, Message, Session, SharedVideo
 from jobs.models import Job, ProducedItem, Product
+from outreach.models import ShopLink
 
 from .conftest import shop_owner, signed_in_client
 
@@ -140,15 +145,15 @@ def test_a_play_stored_by_another_call_meanwhile_never_goes_backwards(
     # an earlier second of the same play is still being stored.
     owner = signed_in_client()
     ping(owner, rows=[played(0)])
-    looking_up = recording._OwnVideos.look_up
+    looking_up = recording._OwnFiles.look_up
 
-    def meanwhile(videos: recording._OwnVideos, rows: list[Row]) -> None:
+    def meanwhile(videos: recording._OwnFiles, rows: list[Row]) -> None:
         Row.objects.filter(play="play-1").update(
             details={"furthest": 19.0, "ended": True, "length": 19.0, "what": "video"}
         )
         looking_up(videos, rows)
 
-    monkeypatch.setattr(recording._OwnVideos, "look_up", meanwhile)
+    monkeypatch.setattr(recording._OwnFiles, "look_up", meanwhile)
 
     ping(owner, rows=[played(5.0)])
 
@@ -291,7 +296,7 @@ def test_a_failing_write_still_answers_204_and_is_reported(
     def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("the database is gone")
 
-    monkeypatch.setattr(Visit.objects, "bulk_create", broken)
+    monkeypatch.setattr(recording, "_open_visit", broken)
 
     assert ping(signed_in_client(), rows=[{"kind": "chat_shown", "ago_ms": 0}]) == 204
 
@@ -402,7 +407,7 @@ def test_opening_a_sign_up_link_makes_a_row() -> None:
     assert rows[0].details == {"device": "phone", "browser": "Safari"}
 
 
-def test_a_shared_videos_page_reports_only_plays_and_downloads() -> None:
+def test_a_shared_videos_page_reports_only_its_own_kinds() -> None:
     link = shared_video()
     download = {"kind": "click", "ago_ms": 0, "name": "Download", "download": "/shared/x.mp4"}
     rows = [
@@ -419,6 +424,7 @@ def test_a_shared_videos_page_reports_only_plays_and_downloads() -> None:
     assert answer.status_code == 204
     kept = Row.objects.order_by("kind")
     assert [(row.kind, row.user, row.shared_video) for row in kept] == [
+        ("shared_click", None, link),
         ("shared_download", None, link),
         ("shared_play", None, link),
     ]
@@ -544,3 +550,508 @@ def test_a_shared_plays_later_report_keeps_when_it_was_last_heard() -> None:
     kept = Row.objects.get().details
     assert kept["furthest"] == 9.0
     assert kept["reported"] > first
+
+
+# --- Every report once, and all of it (spec #2138, ticket #2139) ----------------------------
+
+SAID: list[tuple[str, dict[str, Any]]] = [
+    (
+        "play",
+        {
+            "video": "/media/ad.mp4",
+            "area": "Chat",
+            "thing": "Scene 3 clip",
+            "from": 0.0,
+            "furthest": 5.0,
+            "length": 5.0,
+            "ended": True,
+            "started": True,
+            "auto": False,
+            "watched": 7.5,
+            "starts": 2,
+            "pauses": 1,
+            "seeks": 1,
+            "back": 1,
+            "waited": 1.5,
+            "stalled": 0.5,
+            "sound": True,
+            "fullscreen": False,
+            "rate": 1.5,
+            "stopped": "ended",
+        },
+    ),
+    ("download", {"video": "/media/ad.mp4", "how": "share_menu", "name": "Download", "area": "A"}),
+    ("download_stopped", {"video": "/media/ad.mp4", "why": "closed", "area": "Ads"}),
+    ("menu_opened", {"on": "video", "file": "/media/…", "blocked": True, "area": "Chat"}),
+    (
+        "click",
+        {
+            "name": "Next",
+            "role": "link",
+            "area": "Ideas card",
+            "control": True,
+            "thing": "Idea 3 of 5",
+            "to": "/chats/12",
+            "new_tab": True,
+            "state": "opened",
+            "off": True,
+        },
+    ),
+    ("picked", {"name": "Language", "choice": "French", "area": "Chat", "thing": "Ad 2"}),
+    ("key", {"key": "Escape", "area": "Pricing"}),
+    ("typing", {"name": "Message", "area": "Chat", "seconds": 4.5, "chars": 12, "pasted": True}),
+    ("typing", {"name": "Password", "area": "", "seconds": 4.0, "chars": None}),
+    (
+        "files_picked",
+        {
+            "name": "Attach",
+            "area": "Chat",
+            "how": "drop",
+            "count": 3,
+            "pictures": 1,
+            "videos": 1,
+            "others": 1,
+            "bytes": 5_000_000_000,
+        },
+    ),
+    ("copied", {"how": "cut", "from": "box", "chars": 40, "area": "Chat"}),
+    ("scroll", {"area": "Chat", "seconds": 2.5, "up": True, "reached": "top"}),
+    ("seen", {"name": "Ideas card", "area": "Chat", "thing": "Ad 1"}),
+    ("page_shown", {"path": "/activity/12", "keys": ["tab"]}),
+    (
+        "app_error",
+        {"message": "x is undefined", "where": "index-a1.js:12", "how": "promise", "times": 2},
+    ),
+    ("slow_call", {"method": "POST", "path": "/api/sessions/", "ms": 6100.0, "status": 200}),
+    ("offline", {"seconds": 12.0}),
+    (
+        "failed_call",
+        {
+            "method": "GET",
+            "path": "/api/sessions/",
+            "status": 500,
+            "said": "",
+            "code": "",
+            "times": 20,
+            "seconds": 57.0,
+        },
+    ),
+    ("video_failed", {"video": "/media/ad.mp4", "error": 4, "area": "Chat"}),
+]
+
+
+@pytest.mark.parametrize(("kind", "said"), SAID, ids=[kind for kind, _ in SAID])
+def test_every_kind_keeps_exactly_its_details(kind: str, said: dict[str, Any]) -> None:
+    row = stored(rows=[{"kind": kind, "id": "row-1", "ago_ms": 0, "typed": "secret", **said}])
+
+    row.details.pop("reported", None)  # The server's own, on a play.
+    assert (row.kind, row.play, row.page, row.details) == (kind, "row-1", PAGE, said)
+
+
+def test_a_page_load_also_keeps_what_it_was_on() -> None:
+    said = {
+        "how": "reload",
+        "path": "/",
+        "keys": ["utm_source"],
+        "from": "mail.google.com",
+        "ready_ms": 812.0,
+        "screen_w": 390,
+        "screen_h": 844,
+        "ratio": 3.0,
+        "touch": True,
+        "zone": "America/Los_Angeles",
+        "language": "en-US",
+        "connection": "4g",
+    }
+    owner = signed_in_client()
+    owner.credentials(HTTP_USER_AGENT=IPHONE)
+
+    ping(owner, rows=[{"kind": "page_loaded", "id": "row-1", "ago_ms": 0, **said}])
+
+    on = {"device": "phone", "browser": "Safari", "system": "iPhone"}
+    assert Row.objects.get().details == said | on
+
+
+@pytest.mark.parametrize("wrong", [["a"], {"a": 1}, "\ud83d nonsense \x00", -1, 1e999, 10**400])
+def test_a_detail_of_the_wrong_type_is_dropped_and_the_rest_of_the_call_kept(wrong: Any) -> None:
+    # Straight in: a test client can't send half an emoji or a number past the biggest.
+    rows: list[dict[str, Any]] = [
+        {"kind": kind, "id": f"row-{n}", **dict.fromkeys(said, wrong)}
+        for n, (kind, said) in enumerate(SAID)
+    ]
+
+    rows += [{"kind": wrong}, {"kind": "chat_shown", "ago_ms": wrong}]
+    recording.page_report(shop_owner(), {"page": PAGE, "visible": True, "rows": rows}, "")
+
+    assert Row.objects.filter(kind="chat_shown").count() == 1
+    assert Row.objects.count() == len(SAID) + 1
+    assert "off" not in Row.objects.get(kind="click").details
+    assert "how" not in Row.objects.get(kind="copied").details
+
+
+def test_a_report_in_the_old_shape_is_stored_as_it_was() -> None:
+    owner = signed_in_client()
+    click = {"kind": "click", "ago_ms": 0, "name": "Download", "role": "link", "area": "Ads"}
+
+    ping(
+        owner,
+        rows=[
+            played(3.0),
+            {**click, "download": "/media/ad.mp4"},
+            click,
+            {"kind": "typing", "ago_ms": 0, "name": "Message", "area": "Chat"},
+        ],
+    )
+
+    kept = {row.kind: row.details for row in Row.objects.all()}
+    assert kept["play"].pop("reported")
+    assert kept == {
+        "play": {
+            "video": "/media/ad.mp4",
+            "from": None,
+            "furthest": 3.0,
+            "length": 19.0,
+            "ended": False,
+        },
+        "download": {"video": "/media/ad.mp4", "name": "Download", "area": "Ads"},
+        "click": {"name": "Download", "role": "link", "area": "Ads", "control": True},
+        "typing": {"name": "Message", "area": "Chat"},
+    }
+
+
+def test_a_row_sent_twice_is_stored_once() -> None:
+    owner = signed_in_client()
+    click = {"kind": "click", "id": "row-1", "ago_ms": 9000, "name": "Next"}
+
+    ping(owner, rows=[click, click])
+    ping(owner, rows=[{**click, "ago_ms": 0, "name": "Back", "thing": "Idea 2"}])
+
+    assert "thing" not in Row.objects.get().details
+    assert Row.objects.get().details["name"] == "Next"
+
+
+def test_a_row_that_grows_takes_only_what_is_later() -> None:
+    owner = signed_in_client()
+    play = {**played(5.0), "id": "row-1", "ago_ms": 9000, "watched": 5.0, "starts": 1, "pauses": 1}
+    ping(owner, rows=[{**play, "stopped": "paused", "sound": True}])
+    first = Row.objects.get()
+
+    later = {**play, "ago_ms": 0, "watched": 8.0, "starts": 2, "furthest": 8.0, "sound": False}
+    ping(owner, rows=[{**later, "stopped": "", "length": 19.5}])
+    grown = Row.objects.get()
+    ping(owner, rows=[{**play, "stopped": "paused", "length": 18.0, "watched": 1.0}])
+    unchanged = Row.objects.get()
+
+    assert first.at == grown.at == unchanged.at
+    said = grown.details
+    assert (said["watched"], said["starts"], said["pauses"], said["furthest"]) == (8.0, 2, 1, 8.0)
+    assert (said["sound"], said["stopped"], said["length"]) == (True, "", 19.5)
+    assert said["reported"] > first.details["reported"]
+    assert unchanged.details | {"reported": ""} == said | {"reported": ""}
+
+
+def test_the_call_that_ended_a_play_is_not_undone_by_a_slower_one_as_far_on() -> None:
+    owner = signed_in_client()
+    play = {**played(5.0), "watched": 5.0, "starts": 1}
+
+    ping(owner, rows=[{**play, "stopped": "ended", "ended": True}])
+    ping(owner, rows=[{**play, "stopped": ""}])
+
+    assert Row.objects.get().details["stopped"] == "ended"
+
+
+def test_words_typed_and_taken_away_leave_the_newest_count() -> None:
+    owner = signed_in_client()
+    typing = {"kind": "typing", "id": "row-1", "ago_ms": 0, "name": "Message"}
+
+    ping(owner, rows=[{**typing, "seconds": 5, "chars": 40, "pasted": True}])
+    ping(owner, rows=[{**typing, "seconds": 9, "chars": 3, "pasted": False}])
+    ping(owner, rows=[{**typing, "seconds": 5, "chars": 40, "pasted": False}])
+
+    said = Row.objects.get().details
+    assert (said["seconds"], said["chars"], said["pasted"]) == (9, 3, True)
+
+
+def test_a_growing_row_twice_in_one_call_and_another_accounts_or_kinds_id() -> None:
+    call = {"kind": "failed_call", "id": "row-1", "method": "GET", "path": "/api/", "status": 404}
+    ping(signed_in_client(), rows=[{**call, "times": 1}, {**call, "times": 20}])
+
+    ping(signed_in_client(), rows=[{"kind": "offline", "id": "row-1", "seconds": 99}])
+    other = User.objects.create(username="other@shop.test")
+    ping(signed_in_client(other), rows=[{**call, "times": 99}])
+
+    row = Row.objects.get()
+    assert (row.kind, row.user, row.details["times"]) == ("failed_call", shop_owner(), 20)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_calls_at_once_lose_nothing_a_growing_row_or_a_visit_was_told() -> None:
+    owner = shop_owner()
+    began = threading.Barrier(8)
+
+    def call(told: int) -> None:
+        try:
+            began.wait()
+            scroll = {"kind": "scroll", "id": "row-1", "seconds": told, "up": told == 3}
+            report = {"page": PAGE, "visible": True, "active_ms": 1000, "rows": [scroll]}
+            recording.page_report(owner, report, "")
+        finally:
+            connection.close()
+
+    calls = [threading.Thread(target=call, args=(told,)) for told in range(8)]
+    for one in calls:
+        one.start()
+    for one in calls:
+        one.join()
+
+    said = Row.objects.get().details
+    assert (said["seconds"], said["up"]) == (7, True)
+    assert Visit.objects.get().active_seconds == 8.0
+
+
+def test_a_row_names_its_own_page_load() -> None:
+    left = {"kind": "key", "id": "row-1", "page": "page-before", "ago_ms": 60_000, "key": "Escape"}
+
+    ping(signed_in_client(), rows=[left, {"kind": "key", "id": "row-2", "ago_ms": 0}])
+
+    assert list(Row.objects.order_by("at").values_list("page", flat=True)) == ["page-before", PAGE]
+
+
+TOKEN = "Xk3-_f9QzT8aLm2Rw7YpB5cVn1Hs4Jd6Ug0EiKoPqAr"
+CHAT = "4b0c6f0e-7d1a-4f0e-9a51-2f7c3e1d9a10"
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        (f"/start/{TOKEN}", "/start/…"),
+        (f"/chats/{CHAT}/?ad=secret#more", f"/chats/{CHAT}/"),
+        (f"/api/auth/password-reset/MTI/{TOKEN}/", "/api/auth/password-reset/…/…/"),
+        ("/activity/12", "/activity/12"),
+        ("/watch/…", "/watch/…"),
+        ("https://checkout.stripe.com/c/pay/secret?key=secret", "checkout.stripe.com"),
+        ("//Shop.test:8443/secret", "shop.test"),
+        ("shop.test", "shop.test"),
+        ("shop.test/secret?a=b", "shop.test"),
+        ("mailto:someone@shop.test", None),
+        ("someone@shop.test", None),
+    ],
+)
+def test_a_link_keeps_no_token_no_query_and_of_another_site_only_its_host(
+    given: str, kept: str | None
+) -> None:
+    row = stored(rows=[{"kind": "click", "ago_ms": 0, "to": given}])
+
+    assert row.details.get("to") == kept
+
+
+def test_a_token_or_a_querys_value_is_in_no_row() -> None:
+    path = f"/start/{TOKEN}?email=secret"
+    site = f"https://shop.test{path}"
+    rows = [
+        {"kind": "page_loaded", "path": path, "from": site, "keys": ["email", TOKEN]},
+        {"kind": "page_shown", "path": path},
+        {"kind": "slow_call", "path": path},
+        {"kind": "failed_call", "path": path},
+        {"kind": "menu_opened", "file": path},
+        {"kind": "app_error", "message": f"No {site} or {path}, {TOKEN}", "where": f"{site}:12"},
+    ]
+
+    ping(signed_in_client(), rows=rows)
+
+    kept = str(list(Row.objects.values_list("details", flat=True)))
+    assert Row.objects.count() == len(rows)
+    assert TOKEN not in kept and "secret" not in kept
+    loaded = Row.objects.get(kind="page_loaded").details
+    assert (loaded["keys"], loaded["from"]) == (["email", "…"], "shop.test")
+
+
+def test_a_sound_and_a_picture_are_named_as_videos_are() -> None:
+    chat = Session.objects.create(owner=shop_owner())
+    job = Job.objects.create(
+        session=chat, number=1, product=Product.objects.create(product_url="https://s.test/p")
+    )
+    ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.VOICE, file="ads/voice.mp3")
+    message = messages.add(
+        chat,
+        role=Message.Role.AGENT,
+        text="The picture",
+        carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, "ads/Scene-2.png")],
+    )
+    message.attachments.update(ad=1, scene=2)
+
+    ping(
+        signed_in_client(),
+        rows=[
+            {**played(3.0), "video": "/media/ads/voice.mp3"},
+            {"kind": "click", "ago_ms": 0, "to": "/media/ads/Scene-2.png?v=2"},
+            {"kind": "menu_opened", "ago_ms": 0, "on": "picture", "file": "/media/ads/Scene-2.png"},
+        ],
+    )
+
+    kept = {row.kind: row for row in Row.objects.all()}
+    assert (kept["play"].details["what"], kept["play"].details["ad"]) == ("sound", 1)
+    for kind, name in (("click", "to"), ("menu_opened", "file")):
+        said = kept[kind].details
+        assert (said["what"], said["ad"], said["scene"]) == ("picture", 1, 2)
+        assert (said[name], kept[kind].session) == ("/media/ads/Scene-2.png", chat)
+
+
+def test_a_visit_keeps_time_doing_something_the_window_and_why_it_ended() -> None:
+    owner = signed_in_client()
+
+    ping(owner, active_ms=5000, height=700)
+    ping(owner, active_ms=2500)
+    ping(owner, active_ms="long")
+    ping(owner, visible=False, left="closed", active_ms=1000)
+
+    visit = Visit.objects.get()
+    assert (visit.active_seconds, visit.height, visit.ended_how) == (8.5, 700, "closed")
+    assert visit.by_staff is False
+
+
+def test_a_visit_ended_by_an_older_page_or_by_silence_says_no_reason() -> None:
+    owner = signed_in_client()
+    ping(owner)
+    ping(owner, visible=False)
+    ping(owner)
+    Visit.objects.filter(ended_at=None).update(last_seen_at=timezone.now() - timedelta(hours=1))
+    ping(owner)
+
+    ended = Visit.objects.filter(ended_at__isnull=False).order_by("pk")
+    assert [one.ended_how for one in ended] == ["", ""]
+
+
+def test_a_tab_that_says_hidden_just_before_it_closes_was_closed() -> None:
+    owner = signed_in_client()
+    ping(owner)
+    ping(owner, visible=False, left="hidden")
+    ping(owner, visible=False, left="closed")
+    closed = Visit.objects.get()
+    assert closed.ended_how == "closed"
+
+    # One closed long after it was hidden left the screen by hiding.
+    long_ago = timezone.now() - timedelta(minutes=5)
+    Visit.objects.update(ended_how="hidden", ended_at=long_ago)
+    ping(owner, visible=False, left="closed")
+    assert Visit.objects.get().ended_how == "hidden"
+
+
+def test_a_visit_from_a_browser_or_address_of_staff_is_kept_and_marked() -> None:
+    now = timezone.now()
+    StaffAddress.objects.create(network="203.0.113.7", last_seen_at=now)
+    StaffAddress.objects.create(network="203.0.113.8", last_seen_at=now - timedelta(days=31))
+    StaffViewer.objects.create(viewer="staffs")
+
+    def visit(page: str, address: str, viewer: str) -> bool:
+        client = APIClient(REMOTE_ADDR=address)
+        client.force_authenticate(shop_owner())
+        ping(client, page=page, viewer=viewer, rows=[{"kind": "chat_shown", "ago_ms": 0}])
+        return Visit.objects.get(page=page).by_staff
+
+    assert visit("a", "203.0.113.7", "a-shop") is True
+    assert visit("b", "203.0.113.8", "a-shop") is False
+    assert visit("c", "198.51.100.1", "staffs") is True
+    assert visit("d", "198.51.100.1", "") is False
+    assert Row.objects.count() == 4
+    assert list(StaffViewer.objects.values_list("viewer", flat=True)) == ["staffs"]
+
+
+def test_a_failed_sign_in_a_reset_asked_and_a_password_set_make_rows() -> None:
+    owner = User.objects.create_user("owner@shop.test", "owner@shop.test", "a long password 1")
+    User.objects.create_user("s@adforge.test", "s@adforge.test", "a long password 1", is_staff=True)
+    browser = APIClient(HTTP_USER_AGENT=IPHONE)
+
+    for email in ("Owner@shop.test", "s@adforge.test", "nobody@shop.test"):
+        given = {"email": email, "password": "wrong"}
+        assert browser.post("/api/auth/sign-in/", given, format="json").status_code == 400
+        browser.post("/api/auth/password-reset/", {"email": email}, format="json")
+    uid = urlsafe_base64_encode(force_bytes(owner.pk))
+    address = f"/api/auth/password-reset/{uid}/{default_token_generator.make_token(owner)}/"
+    reset = browser.post(address, {"password": "another long one 2"}, format="json")
+    assert reset.status_code == 200
+
+    on = {"device": "phone", "browser": "Safari"}
+    assert [(row.kind, row.user, row.details) for row in Row.objects.order_by("pk")] == [
+        ("sign_in_failed", owner, on),
+        ("reset_asked", owner, on),
+        ("password_set", owner, on | {"how": "reset"}),
+        ("signed_in", owner, on),
+    ]
+
+
+def at_the_door(address: str = "198.51.100.1", **given: Any) -> int:
+    report = {"page": PAGE, "viewer": VIEWER, **given}
+    client = APIClient(REMOTE_ADDR=address, HTTP_USER_AGENT=IPHONE)
+    return client.post("/api/door/seen/", report, format="json").status_code
+
+
+def test_a_page_before_sign_in_keeps_its_rows_with_the_viewer_and_the_shops_link() -> None:
+    link = ShopLink.objects.create(shop_name="Ring", email="ring@shop.test")
+    typing = {"kind": "typing", "id": "row-1", "name": "Email", "seconds": 1, "chars": 4}
+    rows = [
+        {"kind": "page_loaded", "path": f"/start/{link.token}"},
+        {"kind": "click", "name": "Make my ad", "to": f"/media/{TOKEN}"},
+        typing,
+        {"kind": "chat_shown"},
+        {"kind": "click", "download": "/media/ad.mp4"},
+        played(3.0),
+    ]
+
+    assert at_the_door(link=link.token, rows=rows) == 204
+    assert at_the_door(link="unknown", rows=[{"kind": "key", "key": "Escape"}]) == 204
+    assert at_the_door(viewer="someone-else", rows=[{**typing, "chars": 9, "seconds": 9}]) == 204
+    assert at_the_door(rows="nothing") == 204
+
+    kept = {row.kind: row for row in Row.objects.all()}
+    assert sorted(kept) == ["click", "key", "page_loaded", "typing"]
+    assert {(row.user, row.viewer, row.page) for row in kept.values()} == {(None, VIEWER, PAGE)}
+    assert [kept[kind].shop_link for kind in sorted(kept)] == [link, None, link, link]
+    assert kept["page_loaded"].details["path"] == "/start/…"
+    assert kept["page_loaded"].details["system"] == "iPhone"
+    assert kept["click"].details["to"] == "/media/…"
+    assert kept["typing"].details["chars"] == 4
+    assert Visit.objects.count() == 0
+
+
+def test_a_staff_look_at_the_door_stores_nothing(settings: Settings) -> None:
+    StaffAddress.objects.create(network="203.0.113.7")
+    rows = [{"kind": "key", "key": "Escape"}]
+
+    assert at_the_door("203.0.113.7", rows=rows) == 204
+    settings.ACTIVITY_RECORDING = False
+    assert at_the_door(viewer="a-shop", rows=rows) == 204
+
+    assert Row.objects.count() == 0
+
+
+def test_a_shared_page_keeps_how_long_it_was_on_screen_and_its_other_presses() -> None:
+    link = shared_video()
+    client = APIClient(HTTP_USER_AGENT=IPHONE)
+
+    def report(*rows: dict[str, Any]) -> None:
+        said = {"page": PAGE, "viewer": VIEWER, "rows": rows}
+        client.post(f"/api/shared/{link.token}/seen/", said, format="json")
+
+    stay = {"kind": "stay", "id": "row-1", "ago_ms": 0}
+    report({**stay, "seconds": 5, "active_seconds": 5, "scrolled": True})
+    report(
+        {**stay, "seconds": 20, "active_seconds": 10, "scrolled": False},
+        {"kind": "click", "name": "Try it", "role": "link", "area": "Box", "to": "/start/Abc"},
+    )
+
+    on = {"device": "phone", "browser": "Safari"}
+    kept = {row.kind: row for row in Row.objects.all()}
+    assert kept["shared_stay"].details == on | {
+        "seconds": 20,
+        "active_seconds": 10,
+        "scrolled": True,
+    }
+    assert kept["shared_click"].details == on | {
+        "name": "Try it",
+        "role": "link",
+        "area": "Box",
+        "to": "/start/…",
+    }
+    assert {(row.shared_video, row.viewer) for row in kept.values()} == {(link, VIEWER)}
+    assert watch_mail._due(timezone.now(), every=True) == []

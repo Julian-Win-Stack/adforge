@@ -117,7 +117,7 @@ def name_without_thread(session: Session, product: Product | None) -> str:
 
 def watched(rows: Iterable[Row]) -> str:
     """ "watched 2 times, to the end", from what one viewer did on a link."""
-    plays = [row.details for row in rows if row.kind == Row.Kind.SHARED_PLAY]
+    plays = [row.details for row in rows if timeline.shared_and_played(row)]
     if not plays:
         return "no play recorded"
     times = "1 time" if len(plays) == 1 else f"{len(plays)} times"

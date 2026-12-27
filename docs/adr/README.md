@@ -65,6 +65,7 @@ so you can follow how the design changed.
 | [0063](0063-a-person-asks-for-the-card.md) | Dec 25 | Every offer box opens with a note from Julian asking for the card himself, because the problem is trust, not price | |
 | [0064](0064-a-storys-length-comes-from-its-parts.md) | Dec 25 | A story's length comes from its parts, every shot changes something, and the feeling shows in what someone does after the change | Amends 0062; amended by [0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) |
 | [0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) | Dec 26 | What the buyer misses and why to buy at this price are decided before the story, and each shot says what it is for before it is written | Amends 0064 |
+| [0066](0066-fold-activity-when-it-is-read-never-when-it-is-stored.md) | Dec 26 | Everything a shop does is stored as it happened and joined only when read; typed words, copied text and file names are never kept | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

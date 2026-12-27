@@ -24,8 +24,16 @@ from accounts.models import (
     SignUpLink,
     TermsVersion,
 )
-from activity import timeline
-from activity.models import Row, SharedAnswer, StaffViewer, Visit
+from activity import answer_mail, reported, timeline
+from activity.models import (
+    FixPointerEnd,
+    Mailed,
+    Row,
+    ScreenPart,
+    SharedAnswer,
+    StaffViewer,
+    Visit,
+)
 from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, MarkedFix, MarkedVideo, Message, Session, SharedVideo
@@ -39,6 +47,7 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
+from outreach.models import ShopLink
 
 from .conftest import signed_in_client
 
@@ -1072,3 +1081,770 @@ def test_a_link_made_before_recording_began_says_so() -> None:
 
     assert found[0]["not_recorded_before"] == "Dec 10, 4:00 AM PT"
     assert old.pk
+
+
+# --- A shop's story: videos, sittings, folded rows (spec #2138, ticket #2142) -------------------
+
+
+def visits(user: User, page: str, *stretches: tuple[float, float], **kw: Any) -> list[Visit]:
+    """One page load on screen for each of these stretches, in minutes."""
+    return [
+        Visit.objects.create(
+            user=user,
+            page=page,
+            started_at=at(start),
+            last_seen_at=at(end),
+            ended_at=at(end),
+            device="phone",
+            browser="Safari",
+            **kw,
+        )
+        for start, end in stretches
+    ]
+
+
+def did(user: User | None, kind: Row.Kind, minutes: float, page: str = "p", **details: Any) -> Row:
+    return row(user, kind, minutes, page=page, details=details)
+
+
+def labels(user: User, **asked: Any) -> list[str]:
+    return [one["label"] for one in timeline.person_timeline(user, **asked)["rows"]]
+
+
+def words_of(kind: Row.Kind, **details: Any) -> str:
+    return timeline.row_words(Row(kind=kind, details=details))
+
+
+SECOND = 1 / 60
+CLIP: dict[str, Any] = {"what": "clip", "ad": 1, "scene": 2}
+PLAY_BUTTON: dict[str, Any] = {"name": "Play video", "role": "button", "area": "Chat"}
+
+
+def a_shop_that_watched_the_scenes_and_took_the_ad() -> User:
+    """The timeline #2138 starts from, as it was stored before that shipped: three scene clips
+    played nine times, the finished ad shown, downloaded 6 s later and never played, and 33
+    visits, most of them a look at another tab."""
+    owner = shop(joined=1)
+    ring = chat(owner, 2)
+    said(ring, 3)
+    visits(owner, "load-1", *((2 + n * 0.5, 2 + n * 0.5 + 5 * SECOND) for n in range(20)))
+    visits(owner, "load-2", *((13 + n * 0.5, 13 + n * 0.5 + 0.4) for n in range(12)))
+    visits(owner, "load-3", (90, 90))
+    for n in range(9):
+        minutes = 13 + n * 0.5
+        did(owner, Row.Kind.CLICK, minutes, "load-2", **PLAY_BUTTON)
+        details = {"what": "clip", "ad": 1, "scene": n % 3 + 1, "ended": True}
+        details |= {"furthest": 5.0, "length": 5.0}
+        row(
+            owner,
+            Row.Kind.PLAY,
+            minutes + SECOND,
+            session=ring,
+            page="load-2",
+            play=str(n),
+            details=details,
+        )
+    finished(ring, 18, picked=5)
+    took = {"what": "finished_ad", "ad": 1, "name": "Download"}
+    row(owner, Row.Kind.DOWNLOAD, 18 + 6 * SECOND, session=ring, page="load-2", details=took)
+    return owner
+
+
+def test_the_story_says_the_ad_was_never_played_and_when_it_was_downloaded() -> None:
+    owner = a_shop_that_watched_the_scenes_and_took_the_ad()
+
+    story = timeline.person_timeline(owner)
+    stored = timeline.person_timeline(owner, raw=True)["rows"]
+
+    ad_video, *clips = story["videos"]
+    assert ad_video["sentence"] == (
+        "Finished ad 1: never played in the app · downloaded Dec 10, 4:18 AM, 6 s after it was"
+        " shown (what plays after a download can't be seen)"
+    )
+    assert (ad_video["plays"], ad_video["downloads"]) == (0, [at(18 + 6 * SECOND)])
+    assert (ad_video["shown_at"], ad_video["seen_at"]) == (at(18), None)
+    assert ad_video["session"]["name"] == "Double Knot Ring"
+    assert {one["name"]: (one["plays"], one["to_the_end"]) for one in clips} == {
+        "Scene 1's clip of ad 1": (3, 3),
+        "Scene 2's clip of ad 1": (3, 3),
+        "Scene 3's clip of ad 1": (3, 3),
+    }
+    assert clips[0]["sentence"] == (
+        "Scene 3's clip of ad 1: played 3 times, to the end 3 times, last Dec 10, 4:17 AM"
+    )
+    # 33 visits were 66 rows; nine presses are part of their plays.
+    assert len(stored) == 66 + 9 + 9 + 1 + 6
+    assert not any("after 0 s" in one["label"] for one in story["rows"])
+    folded = by_kind(story["rows"])
+    assert (len(folded["visit_started"]), len(folded.get("visit_ended", []))) == (3, 2)
+    assert "click" not in folded and len(story["rows"]) < len(stored) / 2
+    # The message at minute 3 and each play part the looks away.
+    first, second, *_ = folded["away"]
+    assert (first["label"], first["count"]) == (
+        "Away from the tab twice, 50 s in all",
+        2,
+    )
+    assert (second["label"], second["count"], len(second["folded"])) == (
+        "Away from the tab 17 times, 7 min 5 s in all",
+        17,
+        34,
+    )
+    assert folded["visit_ended"][0]["label"] == "Left the app after 1 min 40 s on the page"
+    assert [one["number"] for one in story["sittings"]] == [1, 2]
+    assert story["sittings"][0]["sentence"] == (
+        "Made their account, sent a message, played 3 scene clips (9 times), downloaded finished"
+        " ad 1"
+    )
+
+
+def test_a_hidden_and_shown_tab_is_one_row_with_the_link_that_hid_it() -> None:
+    owner = shop(joined=1)
+    visits(owner, "p", (2, 3), (3 + 13 * SECOND, 4), (4 + 8 * SECOND, 5), ended_how="hidden")
+    picture: dict[str, Any] = {"name": "Scene 2", "role": "link", "area": "Chat", "new_tab": True}
+    picture |= {"to": "/media/a.png", "what": "picture", "ad": 1, "scene": 2}
+    did(owner, Row.Kind.CLICK, 4 - SECOND, **picture)
+
+    rows = timeline.person_timeline(owner)["rows"]
+
+    assert [(one["kind"], one["label"]) for one in rows] == [
+        ("signed_up", "Made their account"),
+        ("visit_started", "Opened the app on a phone in Safari"),
+        ("away", "Away from the tab for 13 s"),
+        ("click", "Opened scene 2's picture of ad 1 in a new tab, back after 8 s"),
+        ("visit_ended", "Switched away after 2 min 39 s on the page"),
+    ]
+    assert [len(one["folded"] or []) for one in rows] == [0, 0, 2, 3, 0]
+    assert (rows[2]["over_seconds"], rows[3]["over_seconds"]) == (13, 9)
+    assert rows[4]["gap"]["seconds"] == 52  # From the return, not from the press.
+
+
+def test_a_long_time_away_from_a_page_is_a_leave_not_a_tab_switch() -> None:
+    owner = shop(joined=1)
+    visits(owner, "p", (2, 3), (40, 41), ended_how="hidden")
+
+    assert labels(owner)[1:] == [
+        "Opened the app on a phone in Safari",
+        "Switched away after 1 min",
+        "Opened the app on a phone in Safari",
+        "Switched away after 1 min",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("how", "active", "ending"),
+    [
+        ("closed", 5, "Closed or left the page after 1 min"),
+        ("hidden", 5, "Switched away after 1 min"),
+        ("", 5, "Lost contact after 1 min"),
+        ("", 0, "Left the app after 1 min"),  # From before a page said how it ended.
+    ],
+)
+def test_a_visit_says_how_it_ended(how: str, active: float, ending: str) -> None:
+    owner = shop(joined=1)
+    visits(owner, "p", (2, 3), ended_how=how, active_seconds=active)
+    did(owner, Row.Kind.SCROLL, 2.5)
+
+    assert labels(owner)[-1] == ending
+
+
+def test_signing_out_comes_after_its_press_and_ends_the_visit() -> None:
+    owner = shop(joined=1)
+    Visit.objects.create(
+        user=owner,
+        page="p",
+        started_at=at(2),
+        last_seen_at=at(3),
+        device="phone",
+        browser="Safari",
+        active_seconds=5,
+    )
+    did(owner, Row.Kind.CLICK, 3 - SECOND / 2, name="Account options", role="button")
+    row(owner, Row.Kind.SIGNED_OUT, 3)
+    # The press's own call reached the server a moment later.
+    did(owner, Row.Kind.CLICK, 3 + SECOND / 4, name="Sign out", role="menuitem")
+
+    assert labels(owner)[-3:] == ["Pressed “Sign out”", "Signed out", "Left the app after 1 min"]
+
+
+def test_the_same_press_again_and_again_is_one_row_that_holds_them() -> None:
+    owner = shop(joined=1)
+    press: dict[str, Any] = {
+        "name": "Next",
+        "role": "button",
+        "area": "Ideas card",
+        "control": True,
+    }
+    for n in range(4):
+        did(owner, Row.Kind.CLICK, 2 + n * 3 * SECOND, **press, thing=f"Idea {n + 1} of 5")
+        did(owner, Row.Kind.SEEN, 2 + n * 3 * SECOND + SECOND, name="Ideas card")
+    did(owner, Row.Kind.CLICK, 3, **press | {"name": "Back"})
+    did(owner, Row.Kind.CLICK, 3.05, **press)
+
+    presses = by_kind(timeline.person_timeline(owner)["rows"])["click"]
+
+    assert [one["label"] for one in presses] == [
+        "Pressed “Next” 4 times in Ideas card, over 9 s",
+        "Pressed “Back” in Ideas card",
+        "Pressed “Next” in Ideas card",
+    ]
+    assert (presses[0]["count"], presses[0]["over_seconds"]) == (4, 9)
+    assert [one["label"] for one in presses[0]["folded"]][1] == (
+        "Pressed “Next” on Idea 2 of 5 in Ideas card"
+    )
+    assert presses[1]["folded"] is None
+
+
+def test_quick_taps_on_a_spot_that_is_no_button_are_one_row() -> None:
+    owner = shop(joined=1)
+    for n in range(4):
+        did(owner, Row.Kind.CLICK, 2 + n * 0.5 * SECOND, area="Chat", name="", control=False)
+    for n in range(2):
+        did(owner, Row.Kind.CLICK, 3 + n * 0.5 * SECOND, area="Chat", name="", control=False)
+
+    assert labels(owner)[1:] == [
+        "Tapped the same spot 4 times, nothing there to press",
+        "Tapped an empty spot in Chat (not a button)",
+        "Tapped an empty spot in Chat (not a button)",
+    ]
+
+
+def test_the_same_failed_call_for_hours_is_one_problem_and_asks_no_more_queries() -> None:
+    owner = shop(joined=1)
+    ring = chat(owner, 1.5)
+    failed: dict[str, Any] = {
+        "method": "GET",
+        "path": f"/api/sessions/{ring.pk}/",
+        "status": 404,
+        "said": "",
+    }
+    did(owner, Row.Kind.FAILED_CALL, 2, **failed)
+    with CaptureQueriesContext(connection) as one:
+        timeline.person_timeline(owner)
+    Row.objects.bulk_create(
+        Row(user=owner, kind="failed_call", at=at(2 + n * 0.05), details=failed)
+        for n in range(1, 483)
+    )
+    did(owner, Row.Kind.CLICK, 10, name="Menu", role="button")
+    did(owner, Row.Kind.FAILED_CALL, 11, **failed | {"status": 500})
+
+    with CaptureQueriesContext(connection) as many:
+        rows = timeline.person_timeline(owner)["rows"]
+
+    assert len(many) == len(one)
+    problem, other = by_kind(rows)["failed_call"]
+    assert problem["label"] == (
+        "The app answered 404 to loading the chat, 483 times over 24 min 6 s"
+    )
+    assert (problem["count"], problem["over_seconds"]) == (483, 24 * 60 + 6)
+    assert (problem["group"], problem["warn"], len(problem["folded"])) == ("problems", True, 483)
+    assert other["folded"] is None
+
+
+def test_a_row_of_a_failed_call_that_grew_adds_its_times() -> None:
+    owner = shop(joined=1)
+    failed: dict[str, Any] = {"method": "GET", "path": "/api/usage/", "status": 502}
+    did(owner, Row.Kind.FAILED_CALL, 2, **failed, times=20, seconds=57)
+    did(owner, Row.Kind.FAILED_CALL, 3, **failed, times=5, seconds=12)
+
+    (problem,) = by_kind(timeline.person_timeline(owner)["rows"])["failed_call"]
+
+    assert (problem["count"], problem["over_seconds"]) == (25, 72)
+
+
+def test_a_press_of_play_is_part_of_the_play_it_began() -> None:
+    owner = shop(joined=1)
+    did(owner, Row.Kind.CLICK, 2, **PLAY_BUTTON)
+    did(owner, Row.Kind.PLAY, 2, **CLIP, area="Chat", started=True, furthest=5.0, length=5.0)
+    did(owner, Row.Kind.CLICK, 3, **PLAY_BUTTON)
+    did(owner, Row.Kind.CLICK, 3 + 4 * SECOND, **PLAY_BUTTON)
+    did(owner, Row.Kind.PLAY, 3, **CLIP, area="Chat", started=False, waited=4.0, stopped="paused")
+    did(owner, Row.Kind.CLICK, 4, **PLAY_BUTTON | {"area": "Your ads panel"})
+    did(owner, Row.Kind.PLAY, 4, **CLIP, area="Chat", started=True, auto=True)
+
+    rows = timeline.person_timeline(owner)["rows"][1:]
+
+    assert [(one["kind"], one["label"]) for one in rows] == [
+        ("play", "Played scene 2's clip of ad 1 to 0:05 of 0:05"),
+        (
+            "play",
+            "Pressed play on scene 2's clip of ad 1, but it never started (waited 4 s), pressed"
+            " again while it loaded, which stopped it",
+        ),
+        ("click", "Pressed “Play video” in Your ads panel"),
+        ("play", "Played scene 2's clip of ad 1 to 0:00, started by itself"),
+    ]
+    assert [len(one["folded"] or []) for one in rows] == [2, 3, 0, 0]
+    assert rows[1]["warn"] is True and rows[1]["details"]["started"] is False
+
+
+def test_a_press_on_the_video_itself_is_part_of_its_play_or_said_alone() -> None:
+    owner = shop(joined=1)
+    video: dict[str, Any] = {"name": "video", "role": "video", "control": False, "area": "Chat"}
+    did(owner, Row.Kind.CLICK, 2, **video)
+    did(owner, Row.Kind.PLAY, 2, **CLIP, area="Chat", started=True, furthest=5.0, length=5.0)
+    for moment in range(3):
+        did(owner, Row.Kind.CLICK, 3 + moment * SECOND, **video, thing="Ad 1")
+
+    assert labels(owner)[1:] == [
+        "Played scene 2's clip of ad 1 to 0:05 of 0:05",
+        *["Pressed on the video itself on Ad 1 in Chat"] * 3,
+    ]
+
+
+def test_a_play_reads_as_it_really_went() -> None:
+    ended = {"started": True, "ended": True, "furthest": 5.0, "length": 5.0, "watched": 5.0}
+    clip = {"what": "clip", "ad": 1, "scene": 1}
+    assert words_of(Row.Kind.PLAY, **clip, **ended, sound=True, waited=16.2) == (
+        "Played scene 1's clip of ad 1 to the end (0:05), watched 5 s, sound on, after waiting"
+        " 16 s for it to start"
+    )
+    never = {"what": "finished_ad", "ad": 1, "started": False, "waited": 7.0, "stopped": "left"}
+    assert words_of(Row.Kind.PLAY, **never) == (
+        "Pressed play on finished ad 1, but it never started (left after 7 s)"
+    )
+    busy = {"started": True, "furthest": 12.0, "length": 20.0, "watched": 9.0, "sound": False}
+    busy |= {"fullscreen": True, "rate": 1.5, "stalled": 3.0, "pauses": 3, "back": 1}
+    assert words_of(Row.Kind.PLAY, what="sound", ad=1, scene=3, stopped="paused", **busy) == (
+        "Played scene 3's sound of ad 1 to 0:12 of 0:20, watched 9 s, no sound, full screen,"
+        " at 1.5 times the speed, stopped 3 s to load, paused twice, went back once"
+    )
+
+
+NEW_WORDS: list[tuple[Row.Kind, dict[str, Any], str]] = [
+    (
+        Row.Kind.DOWNLOAD,
+        {"what": "finished_ad", "ad": 1, "how": "share_menu"},
+        "Downloaded finished ad 1 through the share menu",
+    ),
+    (
+        Row.Kind.DOWNLOAD_STOPPED,
+        {"what": "finished_ad", "ad": 1, "why": "closed"},
+        "Opened the share menu to save finished ad 1, then closed it without saving",
+    ),
+    (
+        Row.Kind.DOWNLOAD_STOPPED,
+        {"what": "finished_ad", "ad": 1, "why": "failed"},
+        "Tried to download finished ad 1, but it failed",
+    ),
+    (
+        Row.Kind.MENU_OPENED,
+        {"on": "video", "what": "finished_ad", "ad": 1, "blocked": True, "area": "Chat"},
+        "Right-clicked or held finished ad 1 in Chat, where the app keeps the save menu off",
+    ),
+    (
+        Row.Kind.CLICK,
+        {"name": "Terms", "role": "link", "to": "/terms", "new_tab": True, "area": "Menu"},
+        "Pressed “Terms” in Menu, which leads to /terms in a new tab",
+    ),
+    (
+        Row.Kind.CLICK,
+        {"name": "Sound", "role": "switch", "state": "on", "off": False},
+        "Pressed “Sound”, now on",
+    ),
+    (
+        Row.Kind.CLICK,
+        {"name": "Send", "role": "button", "off": True},
+        "Pressed “Send”, which was switched off",
+    ),
+    (
+        Row.Kind.CLICK,
+        {"name": "", "role": "link", "area": "Chat"},
+        "Pressed a link with no name in Chat",
+    ),
+    (Row.Kind.CLICK, {"name": "", "role": "button"}, "Pressed a button with no name"),
+    (
+        Row.Kind.PICKED,
+        {"name": "Language", "choice": "Spanish", "area": "Chat", "thing": "Ad 2"},
+        "Picked “Spanish” for “Language” on Ad 2 in Chat",
+    ),
+    (Row.Kind.KEY, {"key": "Escape", "area": "Offer box"}, "Pressed the Escape key in Offer box"),
+    (
+        Row.Kind.TYPING,
+        {"name": "Message", "area": "Chat", "seconds": 12, "chars": 43, "pasted": True},
+        "Typed in “Message” in Chat for 12 s, 43 characters in it, pasted some of it",
+    ),
+    (
+        Row.Kind.TYPING,
+        {"name": "Password", "area": "", "seconds": 4, "chars": None, "pasted": False},
+        "Typed in “Password” for 4 s",
+    ),
+    (
+        Row.Kind.FILES_PICKED,
+        {"how": "drop", "count": 3, "pictures": 2, "videos": 1, "others": 0, "bytes": 4_200_000}
+        | {"area": "Message box"},
+        "Dropped 3 files (2 pictures, 1 video, 4.2 MB) in Message box",
+    ),
+    (
+        Row.Kind.COPIED,
+        {"how": "copy", "from": "page", "chars": 43, "area": "Chat"},
+        "Copied 43 characters from the page in Chat",
+    ),
+    (
+        Row.Kind.SCROLL,
+        {"area": "Chat", "seconds": 6, "up": True, "reached": "top"},
+        "Scrolled up in Chat for 6 s, to the top",
+    ),
+    (
+        Row.Kind.SEEN,
+        {"name": "finished ad", "thing": "Ad 2", "area": "Your ads panel"},
+        "Finished ad (Ad 2) came on their screen in Your ads panel",
+    ),
+    (
+        Row.Kind.SEEN,
+        {"name": "Ideas card", "area": "Ideas card"},
+        "Ideas card came on their screen",
+    ),
+    (
+        Row.Kind.PAGE_LOADED,
+        {"how": "navigate", "path": "/terms", "keys": [], "from": "google.com", "ready_ms": 1240}
+        | {"device": "phone", "browser": "Safari"},
+        "Loaded the page /terms, from google.com, ready in 1.2 s on a phone in Safari",
+    ),
+    (Row.Kind.PAGE_LOADED, {"how": "reload", "path": "/"}, "Reloaded the start page"),
+    (
+        Row.Kind.PAGE_LOADED,
+        {"how": "navigate", "path": "/start/…"},
+        "Loaded their own link's page",
+    ),
+    (
+        Row.Kind.PAGE_LOADED,
+        {"how": "navigate", "path": "/", "keys": ["card"], "from": "checkout.stripe.com"},
+        "Came back from Stripe's card page, with a card saved",
+    ),
+    (
+        Row.Kind.PAGE_LOADED,
+        {"how": "navigate", "path": "/", "keys": [], "from": "checkout.stripe.com"},
+        "Came back from Stripe's card page, without saving a card",
+    ),
+    (Row.Kind.PAGE_SHOWN, {"path": "/account"}, "Went to the page /account"),
+    (
+        Row.Kind.APP_ERROR,
+        {"message": "x is undefined", "where": "Chat.js:12", "how": "error", "times": 3},
+        "The app hit an error: x is undefined (Chat.js:12), 3 times",
+    ),
+    (
+        Row.Kind.SLOW_CALL,
+        {"method": "POST", "path": "/api/sessions/", "ms": 7100, "status": 201},
+        "The app took 7 s for starting a chat",
+    ),
+    (
+        Row.Kind.FAILED_CALL,
+        {"method": "POST", "path": "/api/sessions/x/plan-cards/2/answer/", "status": 500},
+        "The app answered 500 to picking an idea",
+    ),
+    (
+        Row.Kind.FAILED_CALL,
+        {"method": "POST", "path": "/api/auth/password/", "status": 400},
+        "The app answered 400 to setting a password",
+    ),
+    (Row.Kind.OFFLINE, {"seconds": 70}, "Lost the internet connection for 1 min 10 s"),
+    (
+        Row.Kind.VIDEO_FAILED,
+        {"what": "sound", "ad": 1, "scene": 2, "area": "Chat"},
+        "Scene 2's sound of ad 1 wouldn't load in Chat",
+    ),
+    (
+        Row.Kind.SIGN_IN_FAILED,
+        {"device": "phone", "browser": "Safari"},
+        "Tried to sign in, but it failed on a phone in Safari",
+    ),
+    (Row.Kind.RESET_ASKED, {}, "Asked to reset their password"),
+    (Row.Kind.PASSWORD_SET, {"how": "first"}, "Set their first password"),
+    (
+        Row.Kind.SHARED_STAY,
+        {"seconds": 63, "active_seconds": 20, "scrolled": True},
+        "Someone on the page of the shared a video: stayed 1 min 3 s on the page (doing something"
+        " for 20 s, scrolled)",
+    ),
+    (
+        Row.Kind.SHARED_CLICK,
+        {"name": "Make an ad", "role": "link", "to": "/"},
+        "Someone on the page of the shared a video: Pressed “Make an ad”, which leads to /",
+    ),
+]
+
+
+@pytest.mark.parametrize(("kind", "details", "label"), NEW_WORDS)
+def test_new_rows_read_as_plain_sentences(
+    kind: Row.Kind, details: dict[str, Any], label: str
+) -> None:
+    assert words_of(kind, **details) == label
+
+
+@pytest.mark.parametrize("kind", list(Row.Kind))
+def test_every_kind_has_words_and_none_quotes_nothing(kind: Row.Kind) -> None:
+    label = words_of(kind)
+
+    assert "“”" not in label and "None" not in label
+    if kind not in (Row.Kind.SIGNED_IN, Row.Kind.SIGNED_OUT):
+        assert label != kind.replace("_", " ").capitalize()
+
+
+def test_a_shared_pages_new_rows_show_in_the_shops_words() -> None:
+    assert timeline.shared_words(Row(kind="shared_stay", details={"seconds": 20})) == (
+        "stayed 20 s on the page"
+    )
+    pressed = Row(kind="shared_click", details={"name": "Make an ad", "role": "link"})
+    assert timeline.shared_words(pressed) == "pressed “Make an ad”"
+
+
+def test_sittings_split_after_30_minutes_and_count_what_was_in_them() -> None:
+    owner = shop(joined=1)
+    ring = chat(owner, 2)
+    first = visits(owner, "p", (2, 10), active_seconds=120)[0]
+    ScreenPart.objects.create(user=owner, page="p", number=0, data=b"x", size=1)
+    said(ring, 5)
+    finished(ring, 25)
+    visits(owner, "q", (39.5, 41), ended_how="closed")
+    did(owner, Row.Kind.OFFER_SEEN, 40, "q", where="stop")
+    visits(owner, "r", (71, 72))
+
+    story = timeline.person_timeline(owner)
+
+    one, two = story["sittings"]
+    assert (one["start"], one["end"], one["length_seconds"]) == (at(1), at(41), 40 * 60)
+    assert (one["on_page_seconds"], one["active_seconds"]) == (9.5 * 60, 120)
+    assert (two["number"], two["active_seconds"], two["sentence"]) == (2, None, "Only looked")
+    assert one["devices"] == ["phone, Safari"]
+    assert one["recordings"] == [{"page": "p", "at": first.started_at}]
+    assert one["counts"]["money"] == 1 and set(one["counts"]) == {
+        *("videos", "presses", "typing", "looking", "messages"),
+        *("app", "money", "problems", "staff", "visitors"),
+    }
+    assert one["sentence"] == "Made their account, sent a message, saw the offer"
+    assert {row["sitting"] for row in story["rows"]} == {1, 2}
+    message = by_kind(story["rows"])["message"][0]
+    assert message["recording"] == {"page": "p", "at": at(5)}
+
+
+def test_a_message_with_no_visit_at_that_time_makes_a_note() -> None:
+    owner = shop(joined=-10)
+    ring = chat(owner, -9)
+    said(ring, -8)  # Before recording began: nothing to miss.
+    said(ring, 5)
+    said(ring, 15)
+    visits(owner, "p", (100, 110))
+    said(ring, 105)
+
+    assert timeline.person_timeline(owner)["notes"] == [
+        "Visits, presses and plays from before recording began, Dec 10, 4:00 AM PT, were never"
+        " kept.",
+        "Nothing came from their browser between Dec 10, 4:05 AM PT and Dec 10, 4:15 AM PT,"
+        " though they used the app then: it may block the app's records.",
+    ]
+
+
+def test_a_visit_from_staffs_browser_is_marked_on_its_rows_and_noted() -> None:
+    owner = shop(joined=1)
+    ring = chat(owner, 1.5)
+    visits(owner, "theirs", (2, 3))
+    did(owner, Row.Kind.CHAT_SHOWN, 2.5, "theirs")
+    visits(owner, "mine", (60, 70), by_staff=True)
+    did(owner, Row.Kind.CHAT_SHOWN, 61, "mine")
+    said(ring, 62)
+    finished(ring, 63)
+
+    story = timeline.person_timeline(owner)
+
+    assert story["notes"] == [
+        "1 visit was probably you: from a browser or network that staff use, last on Dec 10,"
+        " 5:00 AM PT."
+    ]
+    assert [one["by_staff"] for one in story["sittings"]] == [False, True]
+    marked = [one["kind"] for one in story["rows"] if one["by_staff"]]
+    assert marked == ["visit_started", "chat_shown", "message", "visit_ended"]
+
+
+def test_words_left_in_the_message_box_say_they_were_not_sent() -> None:
+    owner = shop(joined=1)
+    ring = chat(owner, 1.5)
+    visits(owner, "p", (2, 10), ended_how="closed")
+    box: dict[str, Any] = {"name": "Message", "area": "Message box", "seconds": 5, "chars": 20}
+    did(owner, Row.Kind.TYPING, 3, **box)
+    said(ring, 4)
+    did(owner, Row.Kind.TYPING, 8, **box)
+
+    typed = by_kind(timeline.person_timeline(owner)["rows"])["typing"]
+
+    assert [one["label"].endswith("not sent") for one in typed] == [False, True]
+
+
+def test_a_play_that_never_started_is_not_watched() -> None:
+    owner = shop(joined=1)
+    finished(chat(owner, 2), 20)
+    played_ad(owner, 22, started=False)
+    assert steps_of(owner)["watched"].at is None
+
+    played_ad(owner, 23, started=True)
+    assert steps_of(owner)["watched"].at == at(23)
+
+
+def test_the_story_of_a_video_with_every_number() -> None:
+    owner = shop(joined=1)
+    ring = chat(owner, 2)
+    finished(ring, 20)
+    ad_one: dict[str, Any] = {"what": "finished_ad", "ad": 1}
+    seen: dict[str, Any] = {"name": "finished ad", "thing": "Ad 1", "area": "Your ads panel"}
+    row(owner, Row.Kind.SEEN, 20.5, session=ring, details=seen)
+    reports: list[dict[str, Any]] = [
+        {"started": True, "watched": 9.0, "furthest": 9.0},
+        {"started": True, "watched": 15.0, "furthest": 15.0, "ended": True},
+        {"started": False},
+    ]
+    for n, more in enumerate(reports):
+        details = ad_one | {"length": 15.0} | more
+        row(owner, Row.Kind.PLAY, 21 + n, play=str(n), session=ring, details=details)
+    row(owner, Row.Kind.VIDEO_FAILED, 24, session=ring, details=ad_one)
+    row(owner, Row.Kind.DOWNLOAD_STOPPED, 25, session=ring, details=ad_one | {"why": "closed"})
+
+    (video,) = timeline.person_timeline(owner)["videos"]
+
+    assert video["seen_at"] == at(20.5)
+    assert (video["plays"], video["never_started"], video["failed_loads"]) == (2, 1, 1)
+    assert (video["watched_seconds"], video["furthest"], video["length"]) == (24.0, 15.0, 15.0)
+    assert (video["first_played_at"], video["last_played_at"]) == (at(21), at(22))
+    assert video["warn"] is True
+    assert video["sentence"] == (
+        "Finished ad 1: played twice, 24 s watched, to the end once, last Dec 10, 4:22 AM ·"
+        " first came on their screen Dec 10, 4:20 AM · pressed play once but"
+        " it never started · wouldn't load once · started a download once"
+        " without finishing it"
+    )
+
+
+def test_what_the_app_already_saves_shows_too() -> None:
+    owner = shop(joined=1)
+    ring = chat(owner, 2)
+    dated(messages.add(ring, role=Message.Role.AGENT, text="Which photo? " * 40), 3)
+    Mailed.objects.create(user=owner, kind="ads_ready", key=f"{ring.pk}:1.5", at=at(4))
+    Mailed.objects.create(user=owner, kind="ads_ready", key=f"{ring.pk}:2", at=at(5), sent=False)
+    FixPointerEnd.objects.create(
+        user=owner, job=ad(ring), session=ring, how="closed", ended_at=at(6)
+    )
+
+    rows = by_kind(timeline.person_timeline(owner)["rows"])
+
+    (wrote,) = rows["agent_said"]
+    assert (wrote["by"], wrote["group"], wrote["main_step"]) == ("app", "app", False)
+    assert len(wrote["text"]) == 300
+    (mailed,) = rows["ready_email"]
+    assert mailed["session"]["id"] == str(ring.pk)
+    assert rows["fix_pointer_ended"][0]["label"] == "Closed the pointer at Mark a fix on ad 1"
+
+
+def test_rows_from_before_sign_in_are_the_accounts_own_when_its_browser_or_link_made_them() -> None:
+    owner = shop(joined=10)
+    link = ShopLink.objects.create(
+        shop_name="Ring shop", email="shop@example.com", account=owner, made_at=at(0.5)
+    )
+    visits(owner, "p", (11, 12), viewer="their-browser")
+    press: dict[str, Any] = {"name": "Make my ad", "role": "button"}
+    row(None, Row.Kind.LINK_OPENED, 1, shop_link=link, viewer="phone")
+    row(None, Row.Kind.CLICK, 2, shop_link=link, viewer="", details=press)
+    row(None, Row.Kind.CLICK, 3, viewer="phone", details=press | {"name": "Terms"})
+    row(None, Row.Kind.CLICK, 4, viewer="their-browser", details=press | {"name": "Sign in"})
+    row(None, Row.Kind.CLICK, 5, viewer="a-stranger", details=press)
+
+    rows = timeline.person_timeline(owner)["rows"]
+
+    assert [(one["label"], one["group"]) for one in rows][:5] == [
+        ("Their own link was made", "staff"),
+        ("Opened their own link", "visitors"),
+        ("Before signing in: Pressed “Make my ad”", "visitors"),
+        ("Before signing in: Pressed “Terms”", "visitors"),
+        ("Before signing in: Pressed “Sign in”", "visitors"),
+    ]
+    assert sum("Before signing in" in one["label"] for one in rows) == 3
+
+
+def test_raw_gives_each_stored_row_and_text_the_folded_story() -> None:
+    owner = a_shop_that_watched_the_scenes_and_took_the_ad()
+    client = signed_in_client(staff())
+
+    raw = client.get(f"/api/activity/{owner.pk}/?raw=1").json()
+    text = client.get(f"/api/activity/{owner.pk}/?as=text")
+
+    stored = {one["id"] for one in raw["rows"] if one["id"].startswith("row-")}
+    assert stored == {f"row-{pk}" for pk in Row.objects.values_list("pk", flat=True)}
+    assert len({one["id"] for one in raw["rows"]}) == len(raw["rows"])
+    assert all(one["folded"] is None and one["count"] is None for one in raw["rows"])
+    folded = timeline.person_timeline(owner)["rows"]
+    inside = {one["id"] for row in folded for one in (row["folded"] or [row])}
+    assert inside == {one["id"] for one in raw["rows"]}
+
+    assert text["Content-Type"] == "text/plain; charset=utf-8"
+    written = text.content.decode()
+    assert written.index("Finished ad 1: never played") < written.index("Sitting 1, ")
+    assert "Dec 10, 4:18 AM PT  Downloaded finished ad 1\n" in written
+    assert "Sent a message: “https://shop.example.com/ring”" in written
+
+
+def test_an_older_page_of_rows_keeps_the_whole_storys_videos_and_sittings() -> None:
+    owner = a_shop_that_watched_the_scenes_and_took_the_ad()
+
+    whole = timeline.person_timeline(owner)
+    page = timeline.person_timeline(owner, before=whole["rows"][-3]["at"], limit=5)
+
+    assert page["rows"] == whole["rows"][-8:-3]
+    assert (page["videos"], page["sittings"]) == (whole["videos"], whole["sittings"])
+
+
+def test_an_absurd_number_breaks_no_page() -> None:
+    owner = shop(joined=1)
+    huge = 1e300
+    session = chat(owner, 2)
+    link = SharedVideo.objects.create(attachment=finished_attachment(session), made_by=owner)
+    kinds = (Row.Kind.TYPING, Row.Kind.SCROLL, Row.Kind.OFFLINE, Row.Kind.FAILED_CALL)
+    for kind in kinds:
+        did(owner, kind, 3, seconds=huge, times=2)
+        did(owner, kind, 4, seconds=huge, times=2)
+    did(owner, Row.Kind.PLAY, 5, started=False, waited=huge)
+    row(
+        None, Row.Kind.SHARED_STAY, 6, session=session, shared_video=link, details={"seconds": huge}
+    )
+
+    assert len(labels(owner)) > 5
+    assert reported.amount(huge) == reported.MOST
+
+
+def finished_attachment(session: Session) -> Attachment:
+    message = messages.add(session, role=Message.Role.AGENT, text="Your ad")
+    return Attachment.objects.create(
+        message=message, file="a/ad.mp4", kind=Attachment.Kind.VIDEO, position=1, ad=1
+    )
+
+
+def test_a_shared_play_that_never_started_is_told_once_and_counts_as_none() -> None:
+    owner = shop(joined=1)
+    session = chat(owner, 2)
+    link = SharedVideo.objects.create(attachment=finished_attachment(session), made_by=owner)
+    of_link: dict[str, Any] = {"session": session, "shared_video": link, "viewer": "v", "page": "p"}
+    row(None, Row.Kind.SHARED_PRESSED, 3, **of_link)
+    row(None, Row.Kind.SHARED_PLAY, 3, **of_link, play="x", details={"started": False})
+
+    (video,) = timeline.links("https://x.test")["shared_videos"]
+
+    assert video["plays"] == 0
+    assert [one["what"] for one in video["seen"]] == ["pressed play, but it never started"]
+    assert answer_mail.watched(Row.objects.all()) == "no play recorded"
+
+
+def test_a_video_the_browser_kept_from_playing_by_itself_was_not_pressed() -> None:
+    owner = shop(joined=1)
+    did(owner, Row.Kind.PLAY, 2, **CLIP, auto=True, started=False, waited=4.0)
+
+    story = timeline.person_timeline(owner)
+
+    assert "tried to play by itself" in story["rows"][-1]["label"]
+    assert story["videos"] == []
+    assert "pressed play" not in story["sittings"][-1]["sentence"]
+
+
+def test_a_raw_press_keeps_its_exact_time() -> None:
+    owner = shop(joined=1)
+    row(owner, Row.Kind.SIGNED_OUT, 3)
+    pressed = did(owner, Row.Kind.CLICK, 3 + SECOND / 4, name="Sign out")
+
+    rows = timeline.person_timeline(owner, raw=True)["rows"]
+
+    assert rows[-1]["at"] == pressed.at

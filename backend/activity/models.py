@@ -16,6 +16,10 @@ class Visit(models.Model):
         TABLET = "tablet"
         COMPUTER = "computer"
 
+    class EndedHow(models.TextChoices):
+        HIDDEN = "hidden", "The tab was hidden or the window minimised"
+        CLOSED = "closed", "The page was closed, reloaded or moved on"
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     page = models.CharField(
         max_length=64, help_text="The random id the browser made once for this page load."
@@ -39,6 +43,29 @@ class Visit(models.Model):
     device = models.CharField(max_length=10, choices=Device.choices)
     browser = models.CharField(max_length=10)
     width = models.PositiveIntegerField(null=True, blank=True, help_text="Screen width in CSS px.")
+    height = models.PositiveIntegerField(
+        null=True, blank=True, help_text="The window's height in CSS px. Blank before spec #2138."
+    )
+    active_seconds = models.FloatField(
+        default=0,
+        db_default=0,
+        help_text="How long the person was doing something in it, as the page counted.",
+    )
+    ended_how = models.CharField(
+        max_length=10,
+        choices=EndedHow.choices,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Why the page said it was no longer on screen. Blank while open, when no call "
+        "came for 90 s, and on visits before spec #2138.",
+    )
+    by_staff = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="From a browser or an internet address staff use, so probably no shop. Counted "
+        "all the same.",
+    )
     viewer = models.CharField(
         max_length=64,
         blank=True,
@@ -125,6 +152,28 @@ class Row(models.Model):
         # The offer's box on that ad's page came on screen, and what Julian's video in it did
         # (activity/founder_video.py). Everywhere else that is `offer_seen`.
         SHARED_OFFER = "shared_offer"
+        # Everything else a shop does (spec #2138), as activity/reported.py keeps it.
+        DOWNLOAD_STOPPED = "download_stopped"
+        MENU_OPENED = "menu_opened"
+        PICKED = "picked"
+        KEY = "key"
+        FILES_PICKED = "files_picked"
+        COPIED = "copied"
+        SCROLL = "scroll"
+        SEEN = "seen"
+        PAGE_LOADED = "page_loaded"
+        PAGE_SHOWN = "page_shown"
+        APP_ERROR = "app_error"
+        SLOW_CALL = "slow_call"
+        OFFLINE = "offline"
+        # The server's own: a sign-in that failed for an account that exists, a password reset
+        # asked for, and a password set.
+        SIGN_IN_FAILED = "sign_in_failed"
+        RESET_ASKED = "reset_asked"
+        PASSWORD_SET = "password_set"
+        # How long a shared video's page was on screen, and a press there that is no download.
+        SHARED_STAY = "shared_stay"
+        SHARED_CLICK = "shared_click"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -151,8 +200,9 @@ class Row(models.Model):
         null=True,
         blank=True,
         unique=True,
-        help_text="The own random id of a play, or of a look at the offer's box, so later reports "
-        "of the same one update this row.",
+        help_text="The own random id the page gave this row, so it is stored once however often it "
+        "is sent, and a row that grows (a play) is updated. Named after plays, the first to have "
+        "one. Blank on the server's own rows and on most rows before spec #2138.",
     )
     details = models.JSONField(default=dict, blank=True)
     shared_video = models.ForeignKey(
@@ -176,7 +226,8 @@ class Row(models.Model):
         max_length=64,
         blank=True,
         default="",
-        help_text="On the row of a shared link or a shop's own link: the random id the viewer's "
+        help_text="On the row of a shared link, a shop's own link or a page before sign-in: the "
+        "random id the viewer's "
         "browser keeps for every shared link of this site, so one person is told apart from "
         "another. Blank before spec #1971 or when the browser sent none.",
     )

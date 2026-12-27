@@ -161,7 +161,7 @@ def watched(video: OutreachMessage) -> Watched:
     plays = [
         row
         for row in Row.objects.filter(shared_video__in=links, kind=Row.Kind.SHARED_PLAY)
-        if staff_looks.counts(row, viewers)
+        if staff_looks.counts(row, viewers) and timeline.moved(row.details)
     ]
     furthest = max(plays, key=lambda row: row.details.get("furthest") or 0.0, default=None)
     return Watched(

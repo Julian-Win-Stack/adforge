@@ -118,7 +118,8 @@ def _mailed(kind: str) -> QuerySet[Mailed, Any]:
 def _came_back(now: datetime) -> list[_Due]:
     """Visits started in the last day at least timeline.AWAY after the account's previous
     visit or own action ended (or after it signed up): one a day per account, in UTC. A
-    sign-in or sign-out is no action: signing in is how a shop comes back."""
+    sign-in or sign-out is no action: signing in is how a shop comes back, and so are the tries
+    before it and the page load that starts the visit."""
     before = OuterRef("started_at")
     visit_end = (
         Visit.objects.filter(user=OuterRef("user"), started_at__lt=before)

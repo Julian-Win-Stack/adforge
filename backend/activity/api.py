@@ -38,6 +38,7 @@ from . import (
     timeline,
     touches,
 )
+from .lines import ALL_SHARED
 from .models import FixPointerEnd, PostAnswer, Row, ScreenPart, SharedAnswer
 
 
@@ -53,7 +54,8 @@ class Seen(APIView):
     throttle_scope = "seen"
 
     def post(self, request: Request) -> Response:
-        recording.page_report(request.user, request.data, _user_agent(request))
+        network = staff_looks.network(request._request)
+        recording.page_report(request.user, request.data, _user_agent(request), network)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -101,8 +103,8 @@ class Touched(APIView):
 
 
 class SharedSeen(APIView):
-    """POST /api/shared/<token>/seen/: plays, downloads, presses of the play button and
-    failed loads on a shared video's page, with no sign-in and no CSRF, as the page's other
+    """POST /api/shared/<token>/seen/: plays, downloads, presses, failed loads and how long
+    it was on screen, for a shared video's page, with no sign-in and no CSRF, as the page's other
     call (chat/sharing.py:shared). A stopped or unknown link is not found. Nothing is kept
     when the look is staff's own (activity/staff_looks.py)."""
 
@@ -116,6 +118,24 @@ class SharedSeen(APIView):
         said = request.data if isinstance(request.data, dict) else {}
         if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
             recording.shared_report(link, request.data, _user_agent(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DoorSeen(APIView):
+    """POST /api/door/seen/: what a visitor did on a page before sign-in (a shop's own link, the
+    sign-in and sign-up page, the Terms), in the body of POST /api/seen/ with the shop's own
+    link's token as "link" when the page is one. No sign-in and no CSRF. Nothing is kept when the
+    look is staff's own."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "door-seen"
+
+    def post(self, request: Request) -> Response:
+        said = request.data if isinstance(request.data, dict) else {}
+        if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
+            recording.door_report(said, _user_agent(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -239,12 +259,13 @@ class Everyone(APIView):
 
 
 class PersonTimeline(APIView):
-    """GET /api/activity/<user id>/?before=&limit=: one shop's timeline, oldest first. A
-    staff account or an unknown id is not found."""
+    """GET /api/activity/<user id>/?before=&limit=: one shop's story: its videos, sittings and
+    rows, oldest first. With `raw=1` every stored row by itself; with `as=text` as plain text, all
+    of it unless a limit is given. A staff account or an unknown id is not found."""
 
     permission_classes = [permissions.IsAdminUser]
 
-    def get(self, request: Request, user_id: int) -> Response:
+    def get(self, request: Request, user_id: int) -> HttpResponse:
         person = get_object_or_404(timeline.shops(), pk=user_id)
         asked_before = request.query_params.get("before")
         before = parse_datetime(asked_before) if asked_before else None
@@ -253,8 +274,16 @@ class PersonTimeline(APIView):
         asked_limit = request.query_params.get("limit", "")
         if asked_limit and not asked_limit.isdigit():
             raise ValidationError({"limit": "Give a whole number."})
-        limit = int(asked_limit) if asked_limit else timeline.DEFAULT_LIMIT
-        return Response(timeline.person_timeline(person, before=before, limit=limit))
+        limit = int(asked_limit) if asked_limit else None
+        raw = request.query_params.get("raw") == "1"
+        if request.query_params.get("as") == "text":
+            text = timeline.person_text(person, before=before, limit=limit, raw=raw)
+            return HttpResponse(text, content_type="text/plain; charset=utf-8")
+        return Response(
+            timeline.person_timeline(
+                person, before=before, limit=limit or timeline.DEFAULT_LIMIT, raw=raw
+            )
+        )
 
 
 class Recording(APIView):
@@ -324,7 +353,7 @@ class Mine(APIView):
     permission_classes = [permissions.IsAdminUser]
 
     def post(self, request: Request, row_id: int) -> Response:
-        row = get_object_or_404(Row, pk=row_id, kind__in=timeline.SHARED_KINDS)
+        row = get_object_or_404(Row, pk=row_id, kind__in=ALL_SHARED)
         mine = request.data.get("mine") if isinstance(request.data, dict) else None
         if not isinstance(mine, bool):
             raise ValidationError({"mine": "Give true or false."})

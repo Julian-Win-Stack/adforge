@@ -106,6 +106,9 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
         # back.
         if row.kind == Row.Kind.SHARED_OFFER or box_steps.step(row):
             continue
+        # A play that never started is told by its press.
+        if row.kind == Row.Kind.SHARED_PLAY and not timeline.moved(row.details):
+            continue
         if staff_looks.counts(row, viewers):
             by_chat[row.session_id].append(row)  # type: ignore[index]
     found = []
@@ -129,7 +132,7 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
 
 def _last_report(row: Row) -> datetime:
     """When the row last heard from its page: a play is reported again as it goes on, and
-    keeps the time of its latest report (recording.py:_PLAY_AGAIN)."""
+    keeps the time of its latest report (recording.py:_GROW)."""
     reported = parse_datetime(str(row.details.get("reported") or ""))
     return max(row.at, reported) if reported else row.at
 

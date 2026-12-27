@@ -24,6 +24,7 @@ from rest_framework.test import APIClient
 
 from accounts import ad_limit, emails
 from accounts.models import Invite, MoreAdsAsk, PendingSignUp, SignUp
+from activity.models import Row
 from chat.models import Folder, Session
 from jobs.models import Job
 
@@ -112,6 +113,16 @@ def test_a_new_invite_for_an_account_sets_a_new_password() -> None:
     )
     assert chosen.status_code == 200
     assert User.objects.get(username="aryi@shop.test").check_password("a brand new password")
+    assert Row.objects.get(kind=Row.Kind.PASSWORD_SET).details == {"how": "changed"}
+
+
+def test_an_invite_that_gives_an_account_its_first_password_says_so() -> None:
+    user = User(username="aryi@shop.test", email="aryi@shop.test")
+    user.set_unusable_password()
+    user.save()
+    invite = Invite.objects.create(email="aryi@shop.test")
+    APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": "a brand new password"})
+    assert Row.objects.get(kind=Row.Kind.PASSWORD_SET).details == {"how": "first"}
 
 
 def test_an_expired_invite_is_refused() -> None:

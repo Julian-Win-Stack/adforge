@@ -322,7 +322,7 @@ export function InvitePage({
   );
 
   return (
-    <Gate>
+    <Gate area="Invite page">
       <h1 className="gate-title">Welcome to AdForge</h1>
       {checkEmail !== null ? (
         <CheckYourEmail email={checkEmail} />
@@ -420,7 +420,7 @@ export function ConfirmPage({
   }, [token]);
 
   return (
-    <Gate>
+    <Gate area="Confirm email page">
       <h1 className="gate-title">Welcome to AdForge</h1>
       {error === null ? (
         <p className="gate-lead" role="status">
@@ -491,7 +491,7 @@ export function ResetPage({
   }
 
   return (
-    <Gate>
+    <Gate area="New password page">
       <h1 className="gate-title">{link?.first ? "Set a password" : "New password"}</h1>
       {link === undefined ? (
         <p className="gate-lead" role="status">

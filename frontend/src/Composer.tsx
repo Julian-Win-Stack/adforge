@@ -311,7 +311,7 @@ export function Composer({
       {photos.length > 0 && (
         <div className="composer-previews">
           {photos.map(({ id, file }) => (
-            <figure className="composer-preview" key={id}>
+            <figure className="composer-preview" key={id} data-said="A picked file">
               <AttachmentPreview file={file} />
               {upload && isVideoFile(file) && (
                 <UploadRing percent={uploaded(upload, file).percent} />
@@ -319,6 +319,7 @@ export function Composer({
               <button
                 type="button"
                 className="composer-preview-remove"
+                data-said="Remove a picked file"
                 aria-label={`Remove ${file.name}`}
                 disabled={sending}
                 onClick={() => dropPhoto(id)}
@@ -336,7 +337,7 @@ export function Composer({
             const seconds = photos.find((photo) => photo.file === file)?.seconds ?? null;
             return (
               <li key={index}>
-                <span className="composer-upload-name">
+                <span className="composer-upload-name" data-said="A file being sent">
                   {file.name}
                   {seconds !== null && (
                     <span className="composer-upload-length"> · {lengthWords(seconds)}</span>
@@ -363,7 +364,14 @@ export function Composer({
       {[refused, error].map(
         (line) =>
           line && (
-            <p key={line} role="alert" className="notice info inline">
+            <p
+              key={line}
+              role="alert"
+              className="notice info inline"
+              data-said={
+                line === refused ? "A line about a refused file" : "A line about a problem"
+              }
+            >
               {line}
             </p>
           ),
@@ -564,7 +572,11 @@ export function ChipRow({
       >
         <CloseIcon size={12} />
       </button>
-      {note && <span className="passage-row-note">{note}</span>}
+      {note && (
+        <span className="passage-row-note" data-said="A note on a passage">
+          {note}
+        </span>
+      )}
     </div>
   );
 }
@@ -640,6 +652,7 @@ function SceneNoteRow({
         <button
           type="button"
           className="scene-note-row-words"
+          data-said="A scene note"
           title="Tap to change"
           disabled={disabled}
           onClick={() => {

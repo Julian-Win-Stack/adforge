@@ -89,6 +89,15 @@ test("a recording opens at the visit it was opened from, its parts in order, and
 });
 
 test.each([
+  ["inside a visit, two seconds early", "2026-12-24T20:10:03.500Z", 7_500],
+  ["just after the page was left", "2026-12-24T20:00:06Z", 3_000],
+])("a recording opens at a moment %s", async (_what, at, place) => {
+  serve(VISITS);
+  render(<RecordingPage link={{ ...LINK, at }} />);
+  await waitFor(() => expect(player.pause).toHaveBeenLastCalledWith(place));
+});
+
+test.each([
   ["an empty recording", [[]], "This recording is empty."],
   ["one the server doesn't have", null, "The server answered 404."],
 ])("%s says so", async (_what, parts, words) => {

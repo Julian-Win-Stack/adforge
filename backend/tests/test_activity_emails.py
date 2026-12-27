@@ -158,7 +158,9 @@ def test_came_back_goes_when_the_shop_returns_by_signing_in() -> None:
     Row.objects.create(user=ring, kind=Row.Kind.SIGNED_OUT, at=at(10))
     run(11)
 
+    Row.objects.create(user=ring, kind=Row.Kind.SIGN_IN_FAILED, at=at(79.8))
     Row.objects.create(user=ring, kind=Row.Kind.SIGNED_IN, at=at(79.9))
+    Row.objects.create(user=ring, kind=Row.Kind.PAGE_LOADED, at=at(79.95))
     visit(ring, 80, 85)
 
     assert subjects(run(86)) == ["shop@example.com came back"]

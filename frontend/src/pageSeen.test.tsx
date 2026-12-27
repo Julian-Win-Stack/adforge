@@ -43,11 +43,14 @@ afterEach(() => {
 });
 
 /** A server that answers every call; it keeps the recording calls it got. */
-function serve({ fail = () => false }: { fail?: () => boolean } = {}) {
+function serve({
+  fail = () => false,
+  status = 502,
+}: { fail?: () => boolean; status?: number } = {}) {
   const sent: Sent[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.endsWith("/seen/")) {
-      if (fail()) return new Response("", { status: 502 });
+      if (fail()) return new Response("", { status });
       sent.push({
         url,
         body: JSON.parse(init!.body as string) as SeenBody,
@@ -64,7 +67,9 @@ function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
 
-const rows = (sent: Sent[]) => sent.flatMap((call) => call.body.rows);
+/** Everything told but the page load itself, which every recording starts with. */
+const rows = (sent: Sent[]) =>
+  sent.flatMap((call) => call.body.rows).filter((row) => row.kind !== "page_loaded");
 
 /** Lets the queued rows go out: the 5 s flush, and the fake server's answer. */
 async function flush() {
@@ -193,7 +198,8 @@ test("typing again in the same box after a minute's quiet sends another row", as
   fireEvent.input(box, { target: { value: "htt" } });
   await flush();
 
-  expect(rows(sent).filter((row) => row.kind === "typing")).toHaveLength(2);
+  const typed = rows(sent).filter((row) => row.kind === "typing");
+  expect(new Set(typed.map((row) => row.id)).size).toBe(2);
 });
 
 test("a failed apiFetch call sends a failed_call with the server's words", async () => {
@@ -294,6 +300,8 @@ test("the out-of-ads stop box sends out_of_ads_shown once per chat", async () =>
 /** A video whose time and length the test sets, as jsdom plays nothing. */
 function fakeVideo(video: HTMLVideoElement, length: number) {
   let time = 0;
+  let paused = true;
+  Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
   Object.defineProperty(video, "duration", { configurable: true, get: () => length });
   Object.defineProperty(video, "currentTime", {
     configurable: true,
@@ -302,6 +310,7 @@ function fakeVideo(video: HTMLVideoElement, length: number) {
   });
   return (at: number, event?: string) => {
     time = at;
+    if (event) paused = event !== "play";
     fireEvent(video, new Event(event ?? "timeupdate"));
   };
 }
@@ -350,7 +359,7 @@ test("a video from anywhere else, or one that never plays, makes no play row", a
   expect(rows(sent).filter((row) => row.kind === "play")).toEqual([]);
 });
 
-test("the download link's click carries its address", async () => {
+test("a download link the browser took is a plain click and a download", async () => {
   const sent = serve();
   render(
     <section data-area="Your ads panel">
@@ -359,9 +368,7 @@ test("the download link's click carries its address", async () => {
   );
   stop = startRecording();
 
-  const link = screen.getByText("Download");
-  link.addEventListener("click", (event) => event.preventDefault());
-  fireEvent.click(link);
+  fireEvent.click(screen.getByText("Download"));
   await flush();
 
   expect(rows(sent)).toEqual([
@@ -370,9 +377,16 @@ test("the download link's click carries its address", async () => {
       name: "Download",
       role: "link",
       area: "Your ads panel",
-      download: "/media/sessions/s1/ad.mp4",
+    }),
+    expect.objectContaining({
+      kind: "download",
+      how: "link",
+      name: "Download",
+      area: "Your ads panel",
+      video: "/media/sessions/s1/ad.mp4",
     }),
   ]);
+  expect(rows(sent)[0]).not.toHaveProperty("download");
 });
 
 /** An IntersectionObserver the test drives: `show(ratio)` tells every watcher. */
@@ -385,6 +399,9 @@ function fakeScreen() {
     }
     observe(element: Element) {
       this.elements.push(element);
+    }
+    unobserve(element: Element) {
+      this.elements = this.elements.filter((one) => one !== element);
     }
     disconnect() {
       this.elements = [];
@@ -499,24 +516,25 @@ test("hiding the tab sends visible false at once, and nothing after until it com
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(sent).toHaveLength(2);
-  expect(sent[1].body.visible).toBe(false);
+  expect(sent).toHaveLength(3);
+  expect(sent[1].body).toMatchObject({ visible: false, left: "hidden" });
   expect(sent[1].keepalive).toBe(true);
   expect(sent[1].body.rows).toEqual([expect.objectContaining({ name: "Pause" })]);
+  expect(sent[2].body).toMatchObject({ visible: false, left: "closed", rows: [] });
 
   fireEvent.click(screen.getByText("Pause"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(120_000);
   });
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(3);
 
   setVisibility("visible");
   fireEvent(document, new Event("visibilitychange"));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
-  expect(sent).toHaveLength(3);
-  expect(sent[2].body).toMatchObject({
+  expect(sent).toHaveLength(4);
+  expect(sent[3].body).toMatchObject({
     visible: true,
     rows: [expect.objectContaining({ name: "Pause" })],
   });
@@ -557,7 +575,41 @@ test("a failed send keeps its rows for the next", async () => {
   expect(rows(sent)).toEqual([expect.objectContaining({ name: "Pause" })]);
 });
 
-test("a shared video's page sends only its plays and downloads, to the link's address", async () => {
+test.each([400, 413])("rows the server refuses with %i go, and never come back", async (status) => {
+  let failing = true;
+  const sent = serve({ fail: () => failing, status });
+  render(<button type="button">Pause</button>);
+  stop = startRecording();
+  fireEvent.click(screen.getByText("Pause"));
+  await flush();
+
+  failing = false;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(rows(sent)).toEqual([]);
+});
+
+test("a picked file's name is in no row, also when a refusal says it", async () => {
+  const sent = serve();
+  render(
+    <>
+      <input type="file" aria-label="Photos" />
+      <p>my-ring.png is over 5 MB.</p>
+    </>,
+  );
+  stop = startRecording();
+  fireEvent.change(screen.getByLabelText("Photos"), {
+    target: { files: [new File(["x"], "my-ring.png", { type: "image/png" })] },
+  });
+  fireEvent.click(screen.getByText(/over 5 MB/));
+  await flush();
+
+  expect(JSON.stringify(sent)).not.toContain("my-ring");
+  expect(rows(sent)).toContainEqual(expect.objectContaining({ name: "a file is over 5 MB." }));
+});
+
+test("a shared video's page sends its plays, downloads and presses, to the link's address", async () => {
   const sent = serve();
   render(
     <main data-area="Shared video page">
@@ -588,6 +640,7 @@ test("a shared video's page sends only its plays and downloads, to the link's ad
   expect(rows(sent)).toEqual([
     expect.objectContaining({ kind: "play", video: "/shared/code-1/video.mp4" }),
     expect.objectContaining({ kind: "click", download: "/shared/code-1/video.mp4" }),
+    expect.objectContaining({ kind: "click", name: "Play", area: "Shared video page" }),
   ]);
 });
 

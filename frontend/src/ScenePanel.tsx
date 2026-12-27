@@ -345,7 +345,7 @@ export function SceneCardView({
         </p>
       ) : null}
       {error && (
-        <p role="alert" className="notice info inline">
+        <p role="alert" className="notice info inline" data-said="A line about a problem">
           {error}
         </p>
       )}
@@ -607,10 +607,11 @@ function NoteBox({
         <div className="scene-note-photos">
           {attachments.map((file, index) =>
             isVideoFile(file) ? (
-              <span className="chip" key={index}>
+              <span className="chip" key={index} data-said="A picked file">
                 <span>{file.name}</span>
                 <button
                   type="button"
+                  data-said="Remove a picked file"
                   aria-label={`Remove ${file.name}`}
                   onClick={() => onRemoveAttachment(index)}
                 >

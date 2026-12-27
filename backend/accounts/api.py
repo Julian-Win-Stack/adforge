@@ -71,6 +71,14 @@ def account_body(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
     return account
 
 
+def _record(request: Request, kind: Row.Kind, user: User | None, how: str = "") -> None:
+    """Keeps what happened to this account's sign-in or password on its timeline (spec #2138).
+    An email with no account makes no row."""
+    if user is not None:
+        agent = request.headers.get("User-Agent", "")
+        recording.record(kind, user=user, user_agent=agent, how=how)
+
+
 def check_csrf(request: Request) -> None:
     """DRF checks CSRF only for a signed-in person, and these are for people not signed in
     yet, so check it here (behaviour 9)."""
@@ -140,6 +148,8 @@ class SignIn(APIView):
             for pending in _open_pending(email):
                 if check_password(password, pending.password):
                     return _confirm_first(request, pending)
+            known = User.objects.filter(username=email).first()
+            _record(request, Row.Kind.SIGN_IN_FAILED, known)
             return Response({"detail": WRONG_SIGN_IN}, status=status.HTTP_400_BAD_REQUEST)
         auth.login(request._request, user)
         return Response(account_body(user))
@@ -316,12 +326,17 @@ class InviteByToken(ThrottlePostsOnly, APIView):
                 validate_password(password, user)
             except ValidationError as refused:
                 return _refused("password", list(refused.messages))
+            # An invite can also set a new password for an account that exists.
+            how = "changed" if user.has_usable_password() else "first"
+            is_new = user.pk is None
             user.set_password(password)
             user.save()
             # A card kept from the pay link for this email joins the account (ticket #1989).
             founding_offer.take_waiting_card(user)
             invite.used_at = timezone.now()
             invite.save(update_fields=["used_at"])
+        if not is_new:
+            _record(request, Row.Kind.PASSWORD_SET, user, how)
         auth.login(request._request, user)
         return Response(account_body(user))
 
@@ -437,6 +452,7 @@ class PasswordReset(APIView):
         if user is not None:
             with suppress(CouldNotSend):  # Logged; 204 either way, as above.
                 emails.send_reset_email(_site(request), user)
+            _record(request, Row.Kind.RESET_ASKED, user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -471,10 +487,12 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
                 validate_password(password, user)
             except ValidationError as refused:
                 return _refused("password", list(refused.messages))
+            how = "reset" if user.has_usable_password() else "first"
             user.set_password(password)
             user.save()
             # One kept while a shop's own link had only typed this email (ADR 0055).
             founding_offer.take_waiting_card(user)
+        _record(request, Row.Kind.PASSWORD_SET, user, how)
         auth.login(request._request, user)
         return Response(account_body(user))
 
@@ -514,6 +532,7 @@ class SetPassword(APIView):
             # open chat asks every second or two, and a new cookie would often sign it out.
             request.session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
             request.session.save()
+        _record(request, Row.Kind.PASSWORD_SET, user, "first")
         return Response(account_body(user))
 
 

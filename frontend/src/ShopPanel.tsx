@@ -25,6 +25,7 @@ import { askForEmail } from "./outreachApi";
 import { ReplyPile } from "./ReplyPile";
 import { sessionTitle } from "./sessionTitle";
 import { OpenThread } from "./ShopThread";
+import { TimelineRows } from "./TimelineRow";
 import { WatchBar } from "./WatchBar";
 
 /** Everything about one shop, beside staff's list of them: the videos it was sent with every
@@ -108,6 +109,17 @@ export function ShopPanel({
           <Videos found={found} onMark={mark} />
           <OwnLinks videos={found.own_videos} />
           <InTheApp found={found} onOpenTimeline={onOpenTimeline} />
+          {(found.link_page_rows ?? []).length > 0 && (
+            <>
+              <h4>On its own link's page</h4>
+              <TimelineRows
+                label="On its own link's page"
+                rows={found.link_page_rows!}
+                person={null}
+                onOpenChat={onOpenChat}
+              />
+            </>
+          )}
           <h4>What we can't know</h4>
           <ul className="shop-cant-know">
             {found.cant_know.map((words) => (

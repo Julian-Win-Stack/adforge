@@ -475,7 +475,11 @@ export function MorePhotosPanel({
       </div>
 
       {refused && (
-        <p role="alert" className="notice info page-panel-error">
+        <p
+          role="alert"
+          className="notice info page-panel-error"
+          data-said="A line about a refused file"
+        >
           {refused}
         </p>
       )}

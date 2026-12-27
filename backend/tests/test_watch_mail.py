@@ -278,3 +278,12 @@ def test_a_play_still_reporting_waits_until_its_reports_stop() -> None:
 
     assert len(sent) == 1
     assert "played to 0:22 of 0:22, to the end" in str(sent[0].body)
+
+
+def test_a_play_that_never_started_and_a_stay_never_mail_by_themselves() -> None:
+    shared = link(chat(), 1)
+    seen(shared, Row.Kind.SHARED_PLAY, 1, details={"started": False})
+    seen(shared, Row.Kind.SHARED_STAY, 1)
+    seen(shared, Row.Kind.SHARED_CLICK, 1)
+
+    assert run(20) == []
