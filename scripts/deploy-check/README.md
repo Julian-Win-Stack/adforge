@@ -6,7 +6,7 @@ It runs from a laptop or a cloud coding container with only the machine's addres
 
 ## Run it around a deploy
 
-1. Pick a **staff chat made only for testing, with a finished video**. The robot opens its video about 3 times a minute, and those opens would count as a shop's. It refuses a chat a shop owns and one staff made for a shop. It can't tell when a chat fits two shops, or when its link was emailed to a shop from elsewhere, so never pick one that was sent to anybody.
+1. Pick a **staff chat made only for testing, with a finished video**. The robot may make a shared link for it, which would show on Activity as sent to that shop. It refuses a chat a shop owns and one staff made for a shop. It can't tell when a chat fits two shops, or when its link was emailed to a shop from elsewhere, so never pick one that was sent to anybody.
 2. Start it, with a new run folder outside the repo:
 
    ```sh
@@ -69,7 +69,7 @@ It starts no agent, sends no email and spends nothing. Each was checked in the c
 - **It writes only to an empty chat it makes itself** ("Deploy check (robot)"), hidden again when it stops. In the chat you give it, it only makes a shared link when there is none.
 - **The note** is `PUT /api/sessions/<id>/notes/` with text and no status (`backend/chat/notes.py:session_note`). It saves one row that only staff read. Only a status reaches the outreach code.
 - **The upload is never kept.** A message the app keeps always starts the agent (`backend/chat/api.py:_send`), so the robot sends files of a type the app refuses, which it does after reading the whole request and before saving anything (`SendSerializer`). The last few bytes sent are a second tiny file with a new random name. Only an app that read the upload to its end can name it, and the robot counts any other refusal as a failure. **Not covered:** the copy from the temporary file to the media folder, which the app makes within the same request.
-- **The browser only reads.** Every other call of the page is answered inside the browser, because a shared page's report of a play emails staff (`backend/activity/watch_mail.py`). It opens the shared page about 3 times a minute, always with the viewer id `deploy-check-robot`, which the app takes for staff's, so none of its opens is recorded or shown on Activity (`backend/activity/staff_looks.py`).
+- **The browser only reads.** Every other call of the page is answered inside the browser, because a shared page's report of a play emails staff (`backend/activity/watch_mail.py`). It opens the shared page about 3 times a minute, always with the viewer id `deploy-check-robot`, which the app takes for staff's, so none of its opens is recorded or shown on Activity (`backend/activity/staff_looks.py`). **Not covered:** recording an open and reading a viewer's earlier answer, which the app skips for the robot, so a shop's page could fail there while the robot's opens.
 - The machine key goes only to the machine, over https, and neither it nor a shared link's code is written to the record.
 
 Its tests, with a fake machine: `backend/tests/test_deploy_check.py`.

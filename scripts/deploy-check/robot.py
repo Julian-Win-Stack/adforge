@@ -48,7 +48,7 @@ def options(given: list[str]) -> argparse.Namespace:
 
 def look_up(machine: Machine, chat_id: str, read_only: bool) -> dict[str, Any]:
     """The chat's newest finished video and a working shared link's code, after making sure the
-    chat is no shop's, nor one staff made for a shop: an opened link shows as that shop's."""
+    chat is no shop's, nor one staff made for a shop: its link shows as sent to that shop."""
     found = machine.send("setup", "GET", f"/api/sessions/{quote(chat_id, safe='')}/")
     everyone = machine.send("setup", "GET", "/api/activity/", may_be_slow=True)
     made_for = machine.send("setup", "GET", f"/api/outreach/chats/{quote(chat_id, safe='')}/")
