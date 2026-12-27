@@ -9014,7 +9014,7 @@ button.watch-question-choice:hover:not(:disabled) {
 @media (max-width: 960px) {
   .activity-whole {
     display: block;
-    overflow-y: auto;
+    overflow: hidden auto;
     overflow-anchor: none;
   }
 

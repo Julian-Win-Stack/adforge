@@ -5,7 +5,7 @@
  * One recording is one page load, from opening the app to leaving it. While the tab is hidden
  * nothing is recorded; coming back carries on the same recording from a fresh picture of the
  * page. Quiet waits are recorded like anything else. Every text box is masked before anything
- * leaves the browser. Any failure is swallowed: the app goes on without a recording.
+ * leaves the browser, and a picked file's name goes as "a file". Any failure is swallowed: the app goes on without a recording.
  *
  * No name in here holds a word that privacy blockers match. */
 
@@ -73,6 +73,26 @@ function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) 
   };
 }
 
+const FILE_NAME = /.\.[a-z0-9]{2,5}$/i;
+
+/** The names of the files the person picks, drops or pastes, which the page then shows. */
+function pickedNames(names: Set<string>): () => void {
+  const picked = swallow((event: Event) => {
+    const files =
+      (event.target instanceof HTMLInputElement && event.target.files) ||
+      (event as DragEvent).dataTransfer?.files ||
+      (event as ClipboardEvent).clipboardData?.files;
+    for (const { name } of files ?? []) {
+      // As it stands inside JSON.
+      if (FILE_NAME.test(name)) names.add(JSON.stringify(name).slice(1, -1));
+    }
+  });
+  const kinds = ["input", "change", "drop", "paste"];
+  // From the window: rrweb hears the same press of a file box from the document.
+  kinds.forEach((kind) => window.addEventListener(kind, picked, true));
+  return () => kinds.forEach((kind) => window.removeEventListener(kind, picked, true));
+}
+
 /** Starts keeping the screen of the page load that `startRecording` (pageSeen.ts) began.
  * Returns a way to stop, on signing out. */
 export function keepScreen(): () => void {
@@ -92,8 +112,12 @@ export function keepScreen(): () => void {
   let alive = Date.now();
   let waking = false;
 
+  const names = new Set<string>();
+  const forgetNames = pickedNames(names);
+
   const keep = (event: unknown) => {
-    const json = withRealAddresses(JSON.stringify(event));
+    let json = withRealAddresses(JSON.stringify(event));
+    for (const name of names) json = json.replaceAll(name, "a file");
     waiting.push(json);
     length += json.length;
   };
@@ -106,7 +130,14 @@ export function keepScreen(): () => void {
   const begin = () => {
     if (stopped || stopRecord || !record || document.visibilityState === "hidden") return;
     alive = Date.now();
-    stopRecord = record({ emit: happened, maskAllInputs: true, sampling: { scroll: 150 } }) ?? null;
+    stopRecord =
+      record({
+        emit: happened,
+        maskAllInputs: true,
+        // Masking leaves out a file box, whose value is the picked file's name.
+        blockSelector: 'input[type="file"]',
+        sampling: { scroll: 150 },
+      }) ?? null;
     // The first picture of the page goes at once: without it the rest shows nothing.
     void flush();
   };
@@ -214,6 +245,7 @@ export function keepScreen(): () => void {
     stopped = true;
     leave();
     clearInterval(tick);
+    forgetNames();
     document.removeEventListener("visibilitychange", seen);
     window.removeEventListener("pagehide", left);
   });

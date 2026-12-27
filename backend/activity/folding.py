@@ -58,7 +58,7 @@ class _Folding:
         """A press of a play button with the play it began, and further presses while it loaded."""
         presses: dict[str, list[Line]] = defaultdict(list)
         for one in self.lines:
-            if one.kind == Row.Kind.CLICK and one.details.get("name") in _PLAY_NAMES and one.page:
+            if one.kind == Row.Kind.CLICK and _on_a_player(one) and one.page:
                 presses[one.page].append(one)
         used: set[int] = set()
         taken, made = [], []
@@ -172,6 +172,8 @@ class _Folding:
         for one in self.lines:
             if one.kind != Row.Kind.CLICK or one.folded or one.details.get("control") is not False:
                 continue
+            if _on_a_player(one):
+                continue
             last = runs[-1] if runs else None
             if last and _spot(last[-1]) == _spot(one) and one.at - last[-1].at <= JUST_BEFORE:
                 last.append(one)
@@ -261,6 +263,12 @@ class _Folding:
                 left(waiting)
                 waiting = None
         self._swap(taken, made)
+
+
+def _on_a_player(line: Line) -> bool:
+    """A press of our play button, or on the video itself."""
+    name = line.details.get("name")
+    return name in _PLAY_NAMES or (name == "video" and line.details.get("control") is False)
 
 
 def _opens_a_tab(line: Line) -> bool:

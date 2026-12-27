@@ -1233,7 +1233,7 @@ def test_a_long_time_away_from_a_page_is_a_leave_not_a_tab_switch() -> None:
 @pytest.mark.parametrize(
     ("how", "active", "ending"),
     [
-        ("closed", 5, "Closed the tab after 1 min"),
+        ("closed", 5, "Closed or left the page after 1 min"),
         ("hidden", 5, "Switched away after 1 min"),
         ("", 5, "Lost contact after 1 min"),
         ("", 0, "Left the app after 1 min"),  # From before a page said how it ended.
@@ -1245,6 +1245,25 @@ def test_a_visit_says_how_it_ended(how: str, active: float, ending: str) -> None
     did(owner, Row.Kind.SCROLL, 2.5)
 
     assert labels(owner)[-1] == ending
+
+
+def test_signing_out_comes_after_its_press_and_ends_the_visit() -> None:
+    owner = shop(joined=1)
+    Visit.objects.create(
+        user=owner,
+        page="p",
+        started_at=at(2),
+        last_seen_at=at(3),
+        device="phone",
+        browser="Safari",
+        active_seconds=5,
+    )
+    did(owner, Row.Kind.CLICK, 3 - SECOND / 2, name="Account options", role="button")
+    row(owner, Row.Kind.SIGNED_OUT, 3)
+    # The press's own call reached the server a moment later.
+    did(owner, Row.Kind.CLICK, 3 + SECOND / 4, name="Sign out", role="menuitem")
+
+    assert labels(owner)[-3:] == ["Pressed “Sign out”", "Signed out", "Left the app after 1 min"]
 
 
 def test_the_same_press_again_and_again_is_one_row_that_holds_them() -> None:
@@ -1358,6 +1377,20 @@ def test_a_press_of_play_is_part_of_the_play_it_began() -> None:
     assert rows[1]["warn"] is True and rows[1]["details"]["started"] is False
 
 
+def test_a_press_on_the_video_itself_is_part_of_its_play_or_said_alone() -> None:
+    owner = shop(joined=1)
+    video: dict[str, Any] = {"name": "video", "role": "video", "control": False, "area": "Chat"}
+    did(owner, Row.Kind.CLICK, 2, **video)
+    did(owner, Row.Kind.PLAY, 2, **CLIP, area="Chat", started=True, furthest=5.0, length=5.0)
+    for moment in range(3):
+        did(owner, Row.Kind.CLICK, 3 + moment * SECOND, **video, thing="Ad 1")
+
+    assert labels(owner)[1:] == [
+        "Played scene 2's clip of ad 1 to 0:05 of 0:05",
+        *["Pressed on the video itself on Ad 1 in Chat"] * 3,
+    ]
+
+
 def test_a_play_reads_as_it_really_went() -> None:
     ended = {"started": True, "ended": True, "furthest": 5.0, "length": 5.0, "watched": 5.0}
     clip = {"what": "clip", "ad": 1, "scene": 1}
@@ -1457,12 +1490,22 @@ NEW_WORDS: list[tuple[Row.Kind, dict[str, Any], str]] = [
         "Finished ad (Ad 2) came on their screen in Your ads panel",
     ),
     (
+        Row.Kind.SEEN,
+        {"name": "Ideas card", "area": "Ideas card"},
+        "Ideas card came on their screen",
+    ),
+    (
         Row.Kind.PAGE_LOADED,
         {"how": "navigate", "path": "/terms", "keys": [], "from": "google.com", "ready_ms": 1240}
         | {"device": "phone", "browser": "Safari"},
         "Loaded the page /terms, from google.com, ready in 1.2 s on a phone in Safari",
     ),
     (Row.Kind.PAGE_LOADED, {"how": "reload", "path": "/"}, "Reloaded the start page"),
+    (
+        Row.Kind.PAGE_LOADED,
+        {"how": "navigate", "path": "/start/…"},
+        "Loaded their own link's page",
+    ),
     (
         Row.Kind.PAGE_LOADED,
         {"how": "navigate", "path": "/", "keys": ["card"], "from": "checkout.stripe.com"},
@@ -1483,6 +1526,16 @@ NEW_WORDS: list[tuple[Row.Kind, dict[str, Any], str]] = [
         Row.Kind.SLOW_CALL,
         {"method": "POST", "path": "/api/sessions/", "ms": 7100, "status": 201},
         "The app took 7 s for starting a chat",
+    ),
+    (
+        Row.Kind.FAILED_CALL,
+        {"method": "POST", "path": "/api/sessions/x/plan-cards/2/answer/", "status": 500},
+        "The app answered 500 to picking an idea",
+    ),
+    (
+        Row.Kind.FAILED_CALL,
+        {"method": "POST", "path": "/api/auth/password/", "status": 400},
+        "The app answered 400 to setting a password",
     ),
     (Row.Kind.OFFLINE, {"seconds": 70}, "Lost the internet connection for 1 min 10 s"),
     (

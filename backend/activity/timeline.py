@@ -71,6 +71,31 @@ NOT_ACTIONS = (
     Row.Kind.SLOW_CALL,
     Row.Kind.OFFLINE,
 )
+# How much later than it happened a press can be stamped: its own way to the server.
+_LATE = timedelta(seconds=1)
+# An open page calls every 30 seconds.
+_NEXT_CALL = timedelta(seconds=35)
+# What the server saves the moment a button is pressed.
+_DONE_BY_A_PRESS = {
+    "signed_up",
+    "signed_in",
+    "signed_out",
+    "sign_in_failed",
+    "reset_asked",
+    "password_set",
+    "chat_opened",
+    "chat_hidden",
+    "message",
+    "idea_picked",
+    "fixes_sent",
+    "sent_now",
+    "question_answered",
+    "post_answer",
+    "link_made",
+    "link_stopped",
+    "card_tapped",
+    "more_ads_asked",
+}
 DEFAULT_LIMIT = 500
 MOST_LIMIT = 2000
 TEXT_LIMIT = 300
@@ -622,6 +647,7 @@ def _story(
     }
     visits = list(Visit.objects.filter(user=user).order_by("started_at", "pk"))
     told = _pages_that_tell(visits)
+    _left_by_signing_out(user, visits)
     recorded_pages = set(
         ScreenPart.objects.filter(user=user).order_by().values_list("page", flat=True).distinct()
     )
@@ -632,6 +658,7 @@ def _story(
     ]
     lines.sort(key=lambda line: line.at)
     _name_lines(lines)
+    _presses_first(lines)
     _place_in_visits(lines, visits, recorded_pages)
     began = recorded_from()
     now = timezone.now()
@@ -663,6 +690,35 @@ def _pages_that_tell(visits: list[Visit]) -> set[str]:
     """The page loads that say why they leave the screen and how long the person did something
     (spec #2138); one opened before that shipped says neither."""
     return {one.page for one in visits if one.ended_how or one.active_seconds}
+
+
+def _left_by_signing_out(user: User, visits: list[Visit]) -> None:
+    """Signing out ends the visits of that time: their pages can't say so any more."""
+    outs = list(
+        Row.objects.filter(user=user, kind=Row.Kind.SIGNED_OUT).values_list("at", flat=True)
+    )
+    for one in visits:
+        since, until = one.last_seen_at - _LATE, one.last_seen_at + _NEXT_CALL
+        out = next((at for at in outs if since <= at <= until), None)
+        if out and not one.ended_how:
+            one.ended_how = words.SIGNED_OUT
+            one.ended_at = out + timedelta(microseconds=1)
+
+
+def _presses_first(lines: list[Line]) -> None:
+    """A press reaches the server on its own, sometimes just after what it did: it is told
+    first. The lines stay in time order."""
+    pressed = [one for one in lines if one.kind == Row.Kind.CLICK and one.by == "owner"]
+    times = [one.at for one in pressed]
+    for done in lines:
+        if done.kind not in _DONE_BY_A_PRESS or done.by != "owner":
+            continue
+        after = bisect_left(times, done.at)
+        late = times[after] - done.at if after < len(times) else _LATE * 2
+        # The press nearest to it is the one that did it.
+        if late <= _LATE and not (after and done.at - times[after - 1] < late):
+            pressed[after].at = times[after] = done.at - timedelta(microseconds=1)
+    lines.sort(key=lambda line: line.at)
 
 
 def _name_lines(lines: list[Line]) -> None:

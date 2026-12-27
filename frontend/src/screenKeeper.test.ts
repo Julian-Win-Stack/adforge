@@ -201,3 +201,19 @@ test("signing out stops it", async () => {
   hide(false);
   expect(record).toHaveBeenCalledTimes(1);
 });
+
+test("a picked file's name never leaves the browser, wherever the page shows it", async () => {
+  await keep();
+  const box = document.createElement("input");
+  box.type = "file";
+  document.body.append(box);
+  Object.defineProperty(box, "files", { value: [new File(["x"], 'my "own" ring.png')] });
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+  happens('C:\\fakepath\\my "own" ring.png');
+  happens('Remove my "own" ring.png');
+  await wait(5_000);
+  await vi.waitFor(() => expect(sent.length).toBe(2));
+
+  expect(said()).toEqual(["picture", "C:\\fakepath\\a file", "Remove a file"]);
+  box.remove();
+});

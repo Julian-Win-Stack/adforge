@@ -17,7 +17,8 @@ from .models import Row, Visit
 WORTH_SAYING = 1.0
 # How a row starts that a shop left on our pages before it had an account or signed in.
 BEFORE_SIGN_IN = "Before signing in: "
-
+# How a visit ended that signing out ended.
+SIGNED_OUT = "signed_out"
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
@@ -55,6 +56,8 @@ def recorded_label(
         case Row.Kind.CHAT_SHOWN:
             return "Opened the chat", None
         case Row.Kind.CLICK if said.get("control") is False:
+            if name in ("video", "sound"):
+                return f"Pressed on the {name} itself{_on(said)}{area}", None
             pressed = f"“{name}”" if name else "an empty spot"
             return f"Tapped {pressed}{_on(said)}{area} (not a button)", name or None
         case Row.Kind.CLICK:
@@ -81,7 +84,8 @@ def recorded_label(
             seen = name[:1].upper() + name[1:] if name else "Something with no name"
             thing = str(said.get("thing") or "")
             thing = f" ({thing})" if thing and thing.lower() != name.lower() else ""
-            return f"{seen}{thing} came on their screen{area}", None
+            where = "" if said.get("area") == seen else area
+            return f"{seen}{thing} came on their screen{where}", None
         case Row.Kind.PAGE_LOADED:
             return _page_loaded(said), None
         case Row.Kind.PAGE_SHOWN:
@@ -109,7 +113,7 @@ def recorded_label(
             return _play(said), None
         case Row.Kind.DOWNLOAD:
             how = " through the share menu" if said.get("how") == "share_menu" else ""
-            return f"Downloaded {file_name(said)}{how}", name or None
+            return f"Downloaded {file_name(said)}{how}", None
         case Row.Kind.DOWNLOAD_STOPPED if said.get("why") == "closed":
             return (
                 f"Opened the share menu to save {file_name(said)}, then closed it without saving",
@@ -196,6 +200,15 @@ _CALLS = (
     ("POST", re.compile(r"^/api/sessions/[^/]+/messages/$"), "sending a message"),
     ("POST", re.compile(r"^/api/sessions/$"), "starting a chat"),
     ("GET", re.compile(r"^/api/sessions/[^/]+/"), "loading the chat"),
+    ("POST", re.compile(r"^/api/sessions/[^/]+/plan-cards/[^/]+/answer/$"), "picking an idea"),
+    ("POST", re.compile(r"^/api/sessions/[^/]+/pause/$"), "stopping the agent"),
+    ("POST", re.compile(r"^/api/sessions/.+/share/$"), "making a shared link"),
+    ("DELETE", re.compile(r"^/api/sessions/[^/]+/$"), "deleting the chat"),
+    ("POST", re.compile(r"^/api/auth/sign-out/$"), "signing out"),
+    ("POST", re.compile(r"^/api/auth/password-reset/$"), "asking to reset the password"),
+    ("POST", re.compile(r"^/api/auth/password(-reset/.+)?/$"), "setting a password"),
+    ("POST", re.compile(r"^/api/auth/terms/$"), "agreeing to the Terms"),
+    ("POST", re.compile(r"^/api/auth/pay-link/"), "opening the card page"),
     ("POST", re.compile(r"^/api/auth/"), "signing in"),
 )
 
@@ -386,7 +399,19 @@ def _page_loaded(said: dict[str, Any]) -> str:
     return words + _device(said)
 
 
+# The pages a link leads to, whose address has its secret cut.
+_PAGES = {
+    "start": "their own link's page",
+    "invite": "the invite page",
+    "confirm": "the confirm email page",
+    "reset": "the new password page",
+}
+
+
 def _page_name(path: object) -> str:
+    named = _PAGES.get(str(path or "").strip("/").split("/")[0])
+    if named:
+        return named
     return "the start page" if path in (None, "", "/") else f"the page {path}"
 
 
@@ -417,9 +442,11 @@ def visit_ended(how: str, told: bool, length: timedelta, *, on_page: bool = Fals
     """How a visit ended. `told`: its page says why it leaves, so no reason means the calls
     just stopped; a page from before that says only that they left. With `on_page`, `length`
     is all the time on screen, the times away left out."""
-    did = {"closed": "Closed the tab", "hidden": "Switched away"}.get(
-        how, "Lost contact" if told else "Left the app"
-    )
+    did = {
+        "closed": "Closed or left the page",
+        "hidden": "Switched away",
+        SIGNED_OUT: "Left the app",
+    }.get(how, "Lost contact" if told else "Left the app")
     return f"{did} after {duration(length)}{' on the page' if on_page else ''}"
 
 
