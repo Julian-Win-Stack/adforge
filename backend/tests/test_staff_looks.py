@@ -116,6 +116,22 @@ def test_a_viewer_id_once_seen_from_a_staff_address_is_skipped_on_any_address() 
     assert [row.viewer for row in Row.objects.all()] == ["a-shop"]
 
 
+def test_the_deploy_robots_opens_are_not_recorded_and_ones_already_kept_do_not_count() -> None:
+    shared = link()
+
+    open_from(shared, "198.51.100.9", viewer=staff_looks.ROBOT_VIEWER)
+    assert not Row.objects.exists()
+
+    Row.objects.create(
+        kind=Row.Kind.SHARED_OPENED,
+        at=timezone.now(),
+        shared_video=shared,
+        viewer=staff_looks.ROBOT_VIEWER,
+    )
+    (video,) = timeline.links("https://a.test/")["shared_videos"]
+    assert (video["opens"], video["people"]) == (0, 0)
+
+
 def test_ipv6_addresses_match_by_their_64_and_behind_caddy_the_last_forwarded_one(
     settings: Settings,
 ) -> None:
