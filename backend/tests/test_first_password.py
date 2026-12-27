@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts import emails
+from activity.models import Row
 from outreach.models import ShopLink
 
 pytestmark = pytest.mark.django_db
@@ -67,6 +68,7 @@ def test_a_shop_sets_its_password_in_the_app_and_keeps_its_link() -> None:
     saved = set_password(app)
     assert saved.status_code == 200, saved.json()
     assert "set_password" not in saved.json()
+    assert Row.objects.get(kind=Row.Kind.PASSWORD_SET).details == {"how": "first"}
     here = app.get("/api/auth/me/")
     assert here.status_code == 200  # Still signed in here, with nothing left to set.
     assert here.json()["email"] == EMAIL and "set_password" not in here.json()

@@ -24,6 +24,7 @@ from rest_framework.test import APIClient
 
 from accounts import ad_limit, emails
 from accounts.models import Invite, MoreAdsAsk, PendingSignUp, SignUp
+from activity.models import Row
 from chat.models import Folder, Session
 from jobs.models import Job
 
@@ -112,6 +113,7 @@ def test_a_new_invite_for_an_account_sets_a_new_password() -> None:
     )
     assert chosen.status_code == 200
     assert User.objects.get(username="aryi@shop.test").check_password("a brand new password")
+    assert Row.objects.get(kind=Row.Kind.PASSWORD_SET).details == {"how": "changed"}
 
 
 def test_an_expired_invite_is_refused() -> None:

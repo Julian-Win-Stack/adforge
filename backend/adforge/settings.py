@@ -113,6 +113,8 @@ REST_FRAMEWORK = {
         # Parts of a screen recording (activity/screens.py), per account: one every 5 s a tab.
         "seen-screen": "120/min",
         "shared-seen": "60/min",
+        # The same from the pages before sign-in (activity/api.py:DoorSeen), per IP address.
+        "door-seen": "60/min",
         # Someone is using a page (activity/api.py:Touched), per IP address: 3 a minute a tab.
         "touch": "60/min",
         # Answers under a shared video (activity/api.py:SharedQuestion): each mails staff.

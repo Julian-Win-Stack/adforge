@@ -7,7 +7,7 @@ downloads are recorded whoever made the link, unless the viewer is signed in as 
 
 import re
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Set
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,19 +26,18 @@ from django.utils import timezone
 from accounts.auth import MACHINE_USERNAME
 from accounts.models import Invite, SignUpLink
 from adforge import monitoring
-from chat.models import Attachment, Session, SharedVideo
+from chat.models import Attachment, Message, Session, SharedVideo
 from jobs import preview_copy
 from jobs.models import ProducedItem
 from outreach.models import ShopLink
 
-from . import box_steps, devices, founder_video, timeline
+from . import box_steps, devices, founder_video, reported, staff_looks, timeline
 from .models import Row, Visit
+from .reported import ADDRESS_LIMIT, NAME_LIMIT, SAID_LIMIT, WORD_LIMIT
+from .reported import number as _number
+from .reported import text as _text
 
 MOST_ROWS = 200
-NAME_LIMIT = 80
-SAID_LIMIT = 200
-ADDRESS_LIMIT = 500
-WORD_LIMIT = 20
 ID_LIMIT = 64
 # A page keeps rows it could not send for its next call; one older than this is junk.
 OLDEST = timedelta(days=1)
@@ -46,18 +45,36 @@ OLDEST = timedelta(days=1)
 # when the video was changed meanwhile.
 MOST_PAY_LOOKS = 5
 
-# What the page may report. Anything else is skipped.
-_FROM_THE_APP = {
-    Row.Kind.CHAT_SHOWN,
+# What a page before sign-in may report. Anything else is skipped.
+_FROM_THE_DOOR = {
+    Row.Kind.PAGE_LOADED,
+    Row.Kind.PAGE_SHOWN,
     Row.Kind.CLICK,
+    Row.Kind.PICKED,
+    Row.Kind.KEY,
     Row.Kind.TYPING,
+    Row.Kind.FILES_PICKED,
+    Row.Kind.COPIED,
+    Row.Kind.SCROLL,
+    Row.Kind.SEEN,
+    Row.Kind.APP_ERROR,
+    Row.Kind.SLOW_CALL,
+    Row.Kind.OFFLINE,
     Row.Kind.FAILED_CALL,
+}
+# What the app's page may report.
+_FROM_THE_APP = _FROM_THE_DOOR | {
+    Row.Kind.CHAT_SHOWN,
     Row.Kind.PLAY,
+    Row.Kind.DOWNLOAD,
+    Row.Kind.DOWNLOAD_STOPPED,
+    Row.Kind.MENU_OPENED,
     Row.Kind.OFFER_SEEN,
     Row.Kind.VIDEO_FAILED,
     Row.Kind.OUT_OF_ADS_SHOWN,
 }
-# What a shared video's page may report, and the kind each is stored as.
+# What a shared video's page may report, and the kind each is stored as. A click that carries no
+# download is a `shared_click`.
 _FROM_A_SHARED_PAGE = {
     "play": Row.Kind.SHARED_PLAY,
     "click": Row.Kind.SHARED_DOWNLOAD,
@@ -67,7 +84,9 @@ _FROM_A_SHARED_PAGE = {
     "download_locked": Row.Kind.SHARED_LOCKED,
     "box_step": Row.Kind.SHARED_ASKED,
     "offer_seen": Row.Kind.SHARED_OFFER,
+    "stay": Row.Kind.SHARED_STAY,
 }
+_SHARED_CLICK_KEEPS = ("session", "name", "role", "area", "to")
 # A viewer id is a plain id the watch page made (a UUID, or its fallback); anything else is
 # kept blank.
 _PLAIN_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -101,10 +120,12 @@ def record(
     sign_up_link: SignUpLink | Invite | None = None,
     shop_link: ShopLink | None = None,
     viewer: object = None,
+    how: str = "",
 ) -> None:
-    """One row the server records itself, now: a sign-in or sign-out of `user`, a shared
-    link opened, a sign-up or invite link or a shop's own link opened. With `user_agent`,
-    the row keeps the device and browser; with `viewer`, the row of a shared link or a
+    """One row the server records itself, now: a sign-in or sign-out of `user`, one that failed,
+    a password reset asked for or a password set (`how`), a shared link opened, a sign-up or
+    invite link or a shop's own link opened. With `user_agent`, the row keeps the device and
+    browser; with `viewer`, the row of a shared link or a
     shop's own link keeps who opened it (spec #1971).
     A link's rows have no account; staff's own are left out."""
     if not settings.ACTIVITY_RECORDING:
@@ -125,6 +146,8 @@ def record(
         )
         if user_agent:
             row.details = _device(user_agent)
+        if how:
+            row.details["how"] = how
         row.save()
 
 
@@ -133,14 +156,17 @@ def viewer_id(given: object) -> str:
     return given if isinstance(given, str) and _PLAIN_ID.fullmatch(given) else ""
 
 
-def _device(user_agent: str) -> dict[str, str]:
-    return {"device": devices.device(user_agent), "browser": devices.browser(user_agent)}
+def _device(user_agent: str, width: int | None = None) -> dict[str, str]:
+    return {"device": devices.device(user_agent, width), "browser": devices.browser(user_agent)}
 
 
-def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_agent: str) -> None:
+def page_report(
+    user: AbstractBaseUser | AnonymousUser, report: object, user_agent: str, network: str = ""
+) -> None:
     """What the app's page reports in one call to POST /api/seen/: a ping that starts,
     extends or ends the visit of its page load, and the rows it queued. At most three
-    queries and one insert of rows."""
+    queries and one insert of rows. `network` is the address it came from, only compared with
+    the ones staff use (activity/staff_looks.py)."""
     if not records(user) or not isinstance(report, Mapping):
         return
     assert isinstance(user, User)
@@ -148,24 +174,53 @@ def page_report(user: AbstractBaseUser | AnonymousUser, report: object, user_age
         now = timezone.now()
         page = _text(report.get("page"), ID_LIMIT)
         if page:
-            _ping(user, page, report, user_agent, now)
-        given = [
-            _row(raw, now, page, report.get("session"))
-            for raw in _listed(report.get("rows"))
-            if raw.get("kind") in _FROM_THE_APP
-        ]
-        rows = [row for row in given if row is not None]
+            _ping(user, page, report, user_agent, network, now)
+        rows = _page_rows(report, _FROM_THE_APP, page, user_agent, now)
         for row in rows:
             row.user = user
         _store(rows, _OwnVideos(user))
 
 
+def door_report(report: Mapping[str, Any], user_agent: str = "") -> None:
+    """What a page before sign-in reports to POST /api/door/seen/ (spec #2138): its rows, with no
+    account, the browser's viewer id and the shop's own link its page is about, if any."""
+    if not settings.ACTIVITY_RECORDING:
+        return
+    with never_breaks("door_seen"):
+        now = timezone.now()
+        page = _text(report.get("page"), ID_LIMIT)
+        rows = _page_rows(report, _FROM_THE_DOOR, page, user_agent, now)
+        token = _text(report.get("link"), ID_LIMIT)
+        link = ShopLink.objects.filter(token=token).first() if rows and token else None
+        for row in rows:
+            row.viewer = viewer_id(report.get("viewer"))
+            row.shop_link = link
+        _store(rows, None)
+
+
+def _page_rows(
+    report: Mapping[str, Any], kinds: Set[str], page: str, user_agent: str, now: datetime
+) -> list[Row]:
+    """The rows of these kinds a page of ours queued. A page load says on what it was."""
+    rows = []
+    for raw in _listed(report.get("rows")):
+        row = _row(raw, now, page, report.get("session")) if _kind(raw) in kinds else None
+        # A click that carries a download is one, so the kind is looked at again.
+        if row is None or row.kind not in kinds:
+            continue
+        if row.kind == Row.Kind.PAGE_LOADED:
+            row.details |= _device(user_agent, _pixels(report.get("width")))
+            row.details["system"] = devices.system(user_agent)
+        rows.append(row)
+    return rows
+
+
 def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> None:
     """What a shared video's page reports to POST /api/shared/<token>/seen/: its plays,
-    downloads, presses of the round play button, videos that failed to load, its question
-    coming on screen, steps in its feedback box (activity/box_steps.py), presses of a locked
-    Download and looks at the box it opens, stored on the link with no account, with the viewer's
-    id, device and browser (spec #1971)."""
+    downloads, presses of the round play button and other presses, videos that failed to load,
+    its question coming on screen, steps in its feedback box (activity/box_steps.py), presses of
+    a locked Download, looks at the box it opens and how long it was on screen, stored on the
+    link with no account, with the viewer's id, device and browser (spec #1971)."""
     if not settings.ACTIVITY_RECORDING or not isinstance(report, Mapping):
         return
     with never_breaks("shared_seen"):
@@ -174,9 +229,11 @@ def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> No
         viewer = viewer_id(report.get("viewer"))
         rows = []
         for raw in _listed(report.get("rows")):
-            kind = _FROM_A_SHARED_PAGE.get(str(raw.get("kind")))
-            if kind is None or (kind == Row.Kind.SHARED_DOWNLOAD and not raw.get("download")):
+            kind = _FROM_A_SHARED_PAGE.get(_kind(raw))
+            if kind is None:
                 continue
+            if kind == Row.Kind.SHARED_DOWNLOAD and not raw.get("download"):
+                kind = Row.Kind.SHARED_CLICK
             row = _row(raw, now, page, None)
             if row is None:
                 continue
@@ -184,7 +241,12 @@ def shared_report(link: SharedVideo, report: object, user_agent: str = "") -> No
             row.shared_video = link
             row.session_id = link.attachment.message.session_id
             row.viewer = viewer
-            row.details.pop("session", None)
+            if kind == Row.Kind.SHARED_CLICK:
+                row.details = {
+                    name: value
+                    for name, value in row.details.items()
+                    if name in _SHARED_CLICK_KEEPS
+                }
             if kind == Row.Kind.SHARED_OFFER:
                 row.details["where"] = founder_video.SENT_AD
             if user_agent:
@@ -206,7 +268,7 @@ def pay_report(
         account = user if isinstance(user, User) and records(user) else None
         rows = []
         for raw in _listed(report.get("rows"))[:MOST_PAY_LOOKS]:
-            row = _row(raw, now, page, None) if raw.get("kind") == Row.Kind.OFFER_SEEN else None
+            row = _row(raw, now, page, None) if _kind(raw) == Row.Kind.OFFER_SEEN else None
             if row is None or row.play is None or not founder_video.is_ours(row.details):
                 continue
             row.user = account
@@ -270,14 +332,8 @@ def _listed(rows: object) -> list[Mapping[str, Any]]:
     return [row for row in rows[:MOST_ROWS] if isinstance(row, Mapping)]
 
 
-def _text(value: object, limit: int) -> str:
-    return value[:limit] if isinstance(value, str) else ""
-
-
-def _number(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return float(value)
+def _kind(raw: Mapping[str, Any]) -> str:
+    return _text(raw.get("kind"), WORD_LIMIT)
 
 
 def _chat_id(value: object) -> uuid.UUID | None:
@@ -287,58 +343,106 @@ def _chat_id(value: object) -> uuid.UUID | None:
         return None
 
 
-def _ping(user: User, page: str, report: Mapping[str, Any], user_agent: str, now: datetime) -> None:
+def _pixels(value: object) -> int | None:
+    size = _number(value)
+    return int(size) if size is not None and 0 < size < 100_000 else None
+
+
+def _active_seconds(report: Mapping[str, Any]) -> float:
+    active = _number(report.get("active_ms")) or 0.0
+    return min(max(active, 0.0) / 1000, OLDEST.total_seconds())
+
+
+def _ping(
+    user: User,
+    page: str,
+    report: Mapping[str, Any],
+    user_agent: str,
+    network: str,
+    now: datetime,
+) -> None:
     """Start or extend the page load's open visit when it says it is on screen, else end it.
     An open visit is unique per page load, so starting one that is already open extends it
     instead; one with no call for timeline.LIVE ended when it was last seen (its hide call
     was lost: a phone locked, a laptop slept), so the page starts a new one."""
     open_visit = Visit.objects.filter(user=user, page=page, ended_at__isnull=True)
+    active = _active_seconds(report)
     if report.get("visible") is not True:
-        open_visit.update(ended_at=now, last_seen_at=now)
+        # A page from before spec #2138 says only that it is off the screen.
+        left = report.get("left")
+        how = left if left in Visit.EndedHow.values else Visit.EndedHow.HIDDEN
+        open_visit.update(
+            ended_at=now,
+            last_seen_at=now,
+            ended_how=how,
+            active_seconds=F("active_seconds") + active,
+        )
         return
     open_visit.filter(last_seen_at__lt=now - timeline.LIVE).update(ended_at=F("last_seen_at"))
-    width = _number(report.get("width"))
-    width_px = int(width) if width is not None and 0 < width < 100_000 else None
-    viewer = viewer_id(report.get("viewer"))
-    visit = Visit(
-        user=user,
-        page=page,
-        started_at=now,
-        last_seen_at=now,
-        device=devices.device(user_agent, width_px),
-        browser=devices.browser(user_agent),
-        width=width_px,
-        viewer=viewer,
+    width = _pixels(report.get("width"))
+    _open_visit(
+        Visit(
+            user=user,
+            page=page,
+            started_at=now,
+            last_seen_at=now,
+            device=devices.device(user_agent, width),
+            browser=devices.browser(user_agent),
+            width=width,
+            height=_pixels(report.get("height")),
+            active_seconds=active,
+            viewer=viewer_id(report.get("viewer")),
+        ),
+        network,
     )
-    Visit.objects.bulk_create(
-        [visit],
-        update_conflicts=True,
-        unique_fields=["user", "page", "ended_at"],
-        update_fields=[
-            "last_seen_at",
-            "device",
-            "browser",
-            "width",
-            *(["viewer"] * bool(viewer)),
-        ],
-    )
+
+
+# A call on a visit already open adds the time the person was doing something, in the database, so
+# two at once both count. An older page's call, with no viewer id or height, blanks neither.
+_EXTEND = """
+ON CONFLICT ("user_id", "page", "ended_at") DO UPDATE SET
+    "last_seen_at" = GREATEST("activity_visit"."last_seen_at", EXCLUDED."last_seen_at"),
+    "device" = EXCLUDED."device",
+    "browser" = EXCLUDED."browser",
+    "width" = EXCLUDED."width",
+    "height" = COALESCE(EXCLUDED."height", "activity_visit"."height"),
+    "viewer" = COALESCE(NULLIF(EXCLUDED."viewer", ''), "activity_visit"."viewer"),
+    "active_seconds" = "activity_visit"."active_seconds" + EXCLUDED."active_seconds",
+    "by_staff" = "activity_visit"."by_staff" OR EXCLUDED."by_staff"
+"""
+
+
+def _open_visit(visit: Visit, network: str) -> None:
+    given = [field for field in Visit._meta.concrete_fields if not field.primary_key]
+    given = [field for field in given if field.name != "by_staff"]
+    columns = ", ".join(f'"{field.column}"' for field in given)
+    values = [
+        field.get_db_prep_save(field.pre_save(visit, add=True), connection) for field in given
+    ]
+    by_staff, asked = staff_looks.probably_staff(visit.viewer, network, visit.started_at)
+    marks = ", ".join(["%s"] * len(given))
+    sql = f'INSERT INTO "activity_visit" ({columns}, "by_staff") VALUES ({marks}, {by_staff})'
+    with connection.cursor() as cursor:
+        cursor.execute(sql + _EXTEND, [*values, *asked])
 
 
 def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row | None:
-    """The row one reported thing makes, before its video and chat are checked. Every
-    string is cut to its limit; what a person typed is never among them."""
-    ago = _number(raw.get("ago_ms")) or 0.0
-    at = now - min(timedelta(milliseconds=max(ago, 0.0)), OLDEST)
+    """The row one reported thing makes, before its file and chat are checked. Every
+    string is cut to its limit; what a person typed is never among them. A row kept from an
+    earlier page load names its own `page`."""
+    ago = max(_number(raw.get("ago_ms")) or 0.0, 0.0)
+    at = now - timedelta(seconds=min(ago / 1000, OLDEST.total_seconds()))
     kind: Row.Kind | None = None
     details: dict[str, Any] = {"session": _chat_id(raw.get("session", chat))}
-    play: str | None = None
-    match raw.get("kind"):
+    # A row's own id, by its old name on a page from before spec #2138.
+    play = _text(raw.get("id"), ID_LIMIT) or _text(raw.get("play"), ID_LIMIT) or None
+    match given := _kind(raw):
         case "click" if raw.get("download"):
             kind = Row.Kind.DOWNLOAD
             details |= {
                 "name": _text(raw.get("name"), NAME_LIMIT),
                 "area": _text(raw.get("area"), NAME_LIMIT),
-                "video": _text(raw.get("download"), ADDRESS_LIMIT),
+                "video": reported.address(raw.get("download")),
             }
         case "click":
             details |= {
@@ -346,45 +450,47 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
                 "role": _text(raw.get("role"), WORD_LIMIT),
                 "area": _text(raw.get("area"), NAME_LIMIT),
                 "control": raw.get("control") is not False,
-            }
+            } | reported.details(given, raw)
         case "typing":
             details |= {
                 "name": _text(raw.get("name"), NAME_LIMIT),
                 "area": _text(raw.get("area"), NAME_LIMIT),
-            }
+            } | reported.details(given, raw)
         case "failed_call":
             status = _number(raw.get("status"))
             details |= {
                 "method": _text(raw.get("method"), WORD_LIMIT),
-                "path": _text(raw.get("path"), ADDRESS_LIMIT).split("?", 1)[0],
+                "path": reported.cut_path(_text(raw.get("path"), ADDRESS_LIMIT)),
                 "status": int(status) if status is not None else 0,
                 "said": _text(raw.get("said"), SAID_LIMIT),
                 "code": _text(raw.get("code"), WORD_LIMIT),
-            }
+            } | reported.details(given, raw)
         case "video_failed":
             error = _number(raw.get("error"))
             details |= {
-                "video": _text(raw.get("video"), ADDRESS_LIMIT),
+                "video": reported.address(raw.get("video")),
                 "error": int(error) if error is not None else None,
-            }
+            } | reported.details(given, raw)
         case "out_of_ads_shown":
             pass
         case "pressed":
             kind = Row.Kind.SHARED_PRESSED
-            details["video"] = _text(raw.get("video"), ADDRESS_LIMIT)
+            details["video"] = reported.address(raw.get("video"))
         case "play":
-            play = _text(raw.get("play"), ID_LIMIT)
-            if not play:
+            if play is None:
                 return None
             details |= {
-                "video": _text(raw.get("video"), ADDRESS_LIMIT),
+                "video": reported.address(raw.get("video")),
                 "from": _number(raw.get("from")),
                 "furthest": _number(raw.get("furthest")) or 0.0,
                 "length": _number(raw.get("length")),
                 "ended": raw.get("ended") is True,
                 # When the page last reported the play: watch emails wait until it stops.
-                "reported": now.isoformat(),
-            }
+                "reported": now.isoformat(timespec="microseconds"),
+            } | reported.details(given, raw)
+        case "stay":
+            kind = Row.Kind.SHARED_STAY
+            details |= reported.details(kind, raw)
         case "question_seen":
             kind = Row.Kind.SHARED_ASKED
         case "box_step":
@@ -397,37 +503,55 @@ def _row(raw: Mapping[str, Any], now: datetime, page: str, chat: object) -> Row 
         case "download_locked":
             kind = Row.Kind.SHARED_LOCKED
         case "offer_seen":
-            play = _text(raw.get("play"), ID_LIMIT) or None
             details["where"] = _text(raw.get("where"), WORD_LIMIT)
             details |= founder_video.details(raw, _number)
         case "chat_shown":
             pass
+        case _ if given in reported.WHOLE:
+            details |= reported.details(given, raw)
         case _:
             return None
-    return Row(kind=kind or Row.Kind(raw["kind"]), at=at, page=page, play=play, details=details)
+    return Row(
+        kind=kind or Row.Kind(given),
+        at=at,
+        page=_text(raw.get("page"), ID_LIMIT) or page,
+        play=play,
+        details=details,
+    )
 
 
 @dataclass
-class _Video:
+class _File:
     session_id: uuid.UUID
     what: str
     ad: int | None
     scene: int | None
 
 
+# What a file an ad made is, by its kind. Every kind not here is a picture.
+_MADE: dict[str, str] = {
+    ProducedItem.Kind.FINISHED_AD: "finished_ad",
+    ProducedItem.Kind.CLIP: "clip",
+    ProducedItem.Kind.VOICE: "sound",
+    ProducedItem.Kind.LINE_AUDIO: "sound",
+    ProducedItem.Kind.MUSIC: "sound",
+}
+
+
 class _OwnVideos:
-    """The chats an account owns among those its rows name, and what each video its rows
-    played or downloaded is: finished ad N, scene N's clip, or a video the owner sent, by
-    matching the file to the chat's attachments and what the ads made. One query."""
+    """The chats an account owns among those its rows name, and what each file its rows
+    played, downloaded or opened is: finished ad N, scene N's clip, a video the owner sent, a
+    sound or a picture, by matching the file to the chat's attachments and what the ads made.
+    One query."""
 
     def __init__(self, user: User) -> None:
         self.user = user
         self.chats: set[uuid.UUID] = set()
-        self.videos: dict[str, _Video] = {}
+        self.files: dict[str, _File] = {}
 
     def look_up(self, rows: list[Row]) -> None:
         chats = {row.details["session"] for row in rows if row.details.get("session")}
-        files = {_file_key(row.details["video"]) for row in rows if row.details.get("video")}
+        files = {_file_key(_file_of(row.details)) for row in rows}
         files.discard("")
         # A preview copy played is its finished ad played.
         previews = [file for file in files if preview_copy.is_preview(file)]
@@ -447,35 +571,41 @@ class _OwnVideos:
         owned = (
             Session.objects.filter(owner=self.user, pk__in=chats)
             .order_by()
-            .values_list("pk", Value(""), nothing, nothing, Value("session"))
+            .values_list("pk", Value(""), nothing, nothing, Value("session"), Value(""))
         )
         made = (
             ProducedItem.objects.filter(job__session__owner=self.user, file__in=files)
             .order_by()
-            .values_list("job__session_id", "file", "job__number", "scene__number", "kind")
+            .values_list(
+                "job__session_id", "file", "job__number", "scene__number", "kind", Value("")
+            )
         )
         shown = (
-            Attachment.objects.filter(
-                message__session__owner=self.user, kind=Attachment.Kind.VIDEO, file__in=files
-            )
+            Attachment.objects.filter(message__session__owner=self.user, file__in=files)
             .order_by()
-            .values_list("message__session_id", "file", "ad", "scene", "message__role")
+            .values_list("message__session_id", "file", "ad", "scene", "message__role", "kind")
         )
-        found: list[tuple[uuid.UUID, str, int | None, int | None, str]] = list(
+        found: list[tuple[uuid.UUID, str, int | None, int | None, str, str]] = list(
             owned.union(made, shown, all=True).order_by()
         )
-        for chat, file, number, scene, what in found:
+        for chat, file, number, scene, what, kind in found:
             if what == "session":
                 self.chats.add(chat)
             elif what in ProducedItem.Kind.values:
-                self.videos[file] = _Video(chat, what, number, scene)
-            elif file not in self.videos:
-                self.videos[file] = _Video(
-                    chat, "own_video" if what == "user" else "video", number, scene
-                )
+                self.files[file] = _File(chat, _MADE.get(what, "picture"), number, scene)
+            elif file not in self.files:
+                if kind == Attachment.Kind.VIDEO:
+                    kind = "own_video" if what == Message.Role.USER else "video"
+                self.files[file] = _File(chat, kind, number, scene)
         for preview, clean in clean_of.items():
-            if clean in self.videos:
-                self.videos[preview] = self.videos[clean]
+            if clean in self.files:
+                self.files[preview] = self.files[clean]
+
+
+def _file_of(details: Mapping[str, Any]) -> str:
+    """The address of the file a row is about: what it played or downloaded, whose menu it opened,
+    or where its link leads."""
+    return str(details.get("video") or details.get("file") or details.get("to") or "")
 
 
 def _file_key(address: str) -> str:
@@ -484,75 +614,120 @@ def _file_key(address: str) -> str:
     return path.removeprefix(settings.MEDIA_URL) if path.startswith(settings.MEDIA_URL) else ""
 
 
-def _store(rows: list[Row], videos: _OwnVideos | None) -> None:
-    """Keep the rows in one insert. A play, or a look at the offer's box, reported again updates
-    its row instead, keeping
-    the furthest second reached and that it ended, merged in the database so two calls at
-    once never take it backwards; one whose id another account or link already holds is
-    left alone. A row naming a chat that isn't the account's keeps no chat."""
-    plays: dict[str, Row] = {}
-    kept: list[Row] = []
+def _store(rows: list[Row], files: _OwnVideos | None) -> None:
+    """Keep each row once. One whose id is stored already makes no second row; if it is of a kind
+    that grows, its stored row takes what the later report adds (_GROW). One whose id another
+    account or link already holds is left alone. A row naming a chat that isn't the account's
+    keeps no chat."""
+    if files is not None:
+        files.look_up(rows)
     for row in rows:
-        if row.play is None:
-            kept.append(row)
-            continue
-        earlier = plays.get(row.play)
-        if earlier is None:
-            plays[row.play] = row
-            kept.append(row)
-            continue
-        earlier.details |= _further(earlier.details, row.details)
-    if videos is not None:
-        videos.look_up(kept)
-    for row in kept:
-        _place(row, videos)
-    if kept:
-        _insert(kept)
-
-
-def _further(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
-    """What a later report of the same play or look changes, as _PLAY_AGAIN does in the database."""
-    kept: dict[str, Any] = {
-        name: max(before.get(name) or 0.0, after[name])
-        for name in ("furthest", "silent")
-        if name in after
-    }
-    kept |= {
-        name: bool(before.get(name)) or after[name] for name in ("ended", "sound") if name in after
-    }
-    for name in ("length", "reported"):
-        if after.get(name):
-            kept[name] = after[name]
-    return kept
+        _place(row, files)
+    # One insert can't meet the same id twice, so a second report of a row goes in the next one.
+    waiting = rows
+    while waiting:
+        given: dict[str, Row] = {}
+        again = [row for row in waiting if row.play and given.setdefault(row.play, row) is not row]
+        second = {id(row) for row in again}
+        _insert([row for row in waiting if id(row) not in second])
+        waiting = again
 
 
 _FIELDS = [field for field in Row._meta.concrete_fields if not field.primary_key]
-# A play's row already kept takes only how far and whether it ended from a later report,
-# and only from the account or link that played it. A look at the offer's box also takes how long
-# its video played with no sound, and whether they tapped for sound.
-_PLAY_AGAIN = """
-ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || jsonb_build_object(
-    'furthest', GREATEST(
-        COALESCE(("activity_row"."details"->>'furthest')::float, 0),
-        COALESCE((EXCLUDED."details"->>'furthest')::float, 0)
-    ),
-    'ended', COALESCE(("activity_row"."details"->>'ended')::boolean, false)
-        OR COALESCE((EXCLUDED."details"->>'ended')::boolean, false),
-    'length', COALESCE(
-        NULLIF(EXCLUDED."details"->'length', 'null'::jsonb), "activity_row"."details"->'length'
-    ),
-    'reported', COALESCE(EXCLUDED."details"->'reported', "activity_row"."details"->'reported')
-) || CASE WHEN EXCLUDED."details" ? 'silent' THEN jsonb_build_object(
-    'silent', GREATEST(
-        COALESCE(("activity_row"."details"->>'silent')::float, 0),
-        COALESCE((EXCLUDED."details"->>'silent')::float, 0)
-    ),
-    'sound', COALESCE(("activity_row"."details"->>'sound')::boolean, false)
-        OR COALESCE((EXCLUDED."details"->>'sound')::boolean, false)
-) ELSE '{}'::jsonb END
+# The kinds sent again with the same id as they change. Every other kind is stored once.
+_GROWING = (
+    Row.Kind.PLAY,
+    Row.Kind.SHARED_PLAY,
+    Row.Kind.OFFER_SEEN,
+    Row.Kind.SHARED_OFFER,
+    Row.Kind.TYPING,
+    Row.Kind.SCROLL,
+    Row.Kind.FAILED_CALL,
+    Row.Kind.APP_ERROR,
+    Row.Kind.OFFLINE,
+    Row.Kind.SHARED_STAY,
+)
+# Numbers that only go up while a row grows, so they also say which of two reports is the later.
+_COUNTED = (
+    "furthest",
+    "watched",
+    "starts",
+    "pauses",
+    "seeks",
+    "back",
+    "waited",
+    "stalled",
+    "silent",
+    "seconds",
+    "active_seconds",
+    "times",
+)
+# What else keeps the greatest: `true` is greater than `false` and a later time than an earlier.
+_GREATEST = (
+    *_COUNTED,
+    "rate",
+    "ended",
+    "started",
+    "sound",
+    "fullscreen",
+    "pasted",
+    "up",
+    "scrolled",
+    "reported",
+)
+_NEWEST = ("length", "chars", "stopped", "reached")
+
+
+def _sql_words(words: Iterable[str]) -> str:
+    return ", ".join(f"'{word}'" for word in words)
+
+
+# How a stored row takes a later report of itself, in the database, where the row is locked, so
+# two calls at once never take it backwards. Any other detail stays as it was first told, and so
+# do the row's time, chat and page. The details that take the newest are left alone by a report
+# that is `behind` (a slow call landing after a faster one), which one of its counted numbers
+# being smaller says; the furthest second may differ by a rounding. A blank `stopped` says the
+# play goes on, which only a report that got further can say.
+_GROW = f"""
+ON CONFLICT ("play") DO UPDATE SET "details" = "activity_row"."details" || (
+    SELECT COALESCE(jsonb_object_agg(said."key", CASE
+        WHEN COALESCE("activity_row"."details"->said."key", 'null') = 'null' THEN said."value"
+        WHEN said."key" IN ({_sql_words(_GREATEST)})
+            THEN GREATEST("activity_row"."details"->said."key", said."value")
+        WHEN said."key" IN ({_sql_words(_NEWEST)})
+            AND said."value" <> 'null'
+            AND NOT COALESCE(count.behind, false)
+            AND (
+                said."value" <> '""'
+                OR (said."key" = 'stopped' AND COALESCE(count.further, false))
+            )
+            THEN said."value"
+        ELSE "activity_row"."details"->said."key"
+    END), '{{}}')
+    FROM jsonb_each(EXCLUDED."details") AS said
+    CROSS JOIN (
+        SELECT
+            bool_or(
+                (EXCLUDED."details"->>"name")::float
+                < ("activity_row"."details"->>"name")::float
+                    - CASE "name" WHEN 'furthest' THEN 1 ELSE 0 END
+            ) AS behind,
+            bool_or(
+                (EXCLUDED."details"->>"name")::float
+                > ("activity_row"."details"->>"name")::float
+            ) AS further
+        FROM unnest(ARRAY[{_sql_words(_COUNTED)}]) AS "name"
+    ) AS count
+)
 WHERE "activity_row"."kind" = EXCLUDED."kind"
+    AND EXCLUDED."kind" IN ({_sql_words(_GROWING)})
     AND "activity_row"."user_id" IS NOT DISTINCT FROM EXCLUDED."user_id"
     AND "activity_row"."shared_video_id" IS NOT DISTINCT FROM EXCLUDED."shared_video_id"
+    AND (
+        EXCLUDED."user_id" IS NOT NULL
+        OR EXCLUDED."shared_video_id" IS NOT NULL
+        OR "activity_row"."viewer" = EXCLUDED."viewer"
+    )
 """
 
 
@@ -566,16 +741,20 @@ def _insert(rows: list[Row]) -> None:
     ]
     sql = f'INSERT INTO "activity_row" ({columns}) VALUES {", ".join([one] * len(rows))}'
     with connection.cursor() as cursor:
-        cursor.execute(sql + _PLAY_AGAIN, values)
+        cursor.execute(sql + _GROW, values)
 
 
-def _place(row: Row, videos: _OwnVideos | None) -> None:
-    """Put the row in its chat, and say what its video is."""
+def _place(row: Row, files: _OwnVideos | None) -> None:
+    """Put the row in its chat, say what its file is, and cut where its link leads unless that is
+    a file of the account's own."""
     chat = row.details.pop("session", None)
-    if videos is None:
-        return
-    row.session_id = chat if chat in videos.chats else None
-    video = videos.videos.get(_file_key(row.details.get("video", "")))
-    if video is not None:
-        row.session_id = video.session_id
-        row.details |= {"what": video.what, "ad": video.ad, "scene": video.scene}
+    if files is not None:
+        row.session_id = chat if chat in files.chats else None
+        file = files.files.get(_file_key(_file_of(row.details)))
+        if file is not None:
+            row.session_id = file.session_id
+            row.details |= {"what": file.what, "ad": file.ad, "scene": file.scene}
+            return
+    for name in ("file", "to"):
+        if (address := row.details.get(name, "")).startswith("/"):
+            row.details[name] = reported.cut_path(address)

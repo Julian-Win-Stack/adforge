@@ -53,7 +53,8 @@ class Seen(APIView):
     throttle_scope = "seen"
 
     def post(self, request: Request) -> Response:
-        recording.page_report(request.user, request.data, _user_agent(request))
+        network = staff_looks.network(request._request)
+        recording.page_report(request.user, request.data, _user_agent(request), network)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -101,8 +102,8 @@ class Touched(APIView):
 
 
 class SharedSeen(APIView):
-    """POST /api/shared/<token>/seen/: plays, downloads, presses of the play button and
-    failed loads on a shared video's page, with no sign-in and no CSRF, as the page's other
+    """POST /api/shared/<token>/seen/: plays, downloads, presses, failed loads and how long
+    it was on screen, for a shared video's page, with no sign-in and no CSRF, as the page's other
     call (chat/sharing.py:shared). A stopped or unknown link is not found. Nothing is kept
     when the look is staff's own (activity/staff_looks.py)."""
 
@@ -116,6 +117,24 @@ class SharedSeen(APIView):
         said = request.data if isinstance(request.data, dict) else {}
         if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
             recording.shared_report(link, request.data, _user_agent(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DoorSeen(APIView):
+    """POST /api/door/seen/: what a visitor did on a page before sign-in (a shop's own link, the
+    sign-in and sign-up page, the Terms), in the body of POST /api/seen/ with the shop's own
+    link's token as "link" when the page is one. No sign-in and no CSRF. Nothing is kept when the
+    look is staff's own."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "door-seen"
+
+    def post(self, request: Request) -> Response:
+        said = request.data if isinstance(request.data, dict) else {}
+        if not staff_looks.is_staff_look(request._request, recording.viewer_id(said.get("viewer"))):
+            recording.door_report(said, _user_agent(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
