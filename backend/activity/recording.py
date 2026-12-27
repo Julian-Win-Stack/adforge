@@ -41,6 +41,8 @@ MOST_ROWS = 200
 ID_LIMIT = 64
 # A page keeps rows it could not send for its next call; one older than this is junk.
 OLDEST = timedelta(days=1)
+# A tab that closes this soon after it was hidden was hidden by closing.
+JUST_HIDDEN = timedelta(seconds=5)
 # The pay link's page takes reports from anyone, and holds one box: a call brings one look, or two
 # when the video was changed meanwhile.
 MOST_PAY_LOOKS = 5
@@ -371,12 +373,17 @@ def _ping(
         # A page from before spec #2138 says only that it is off the screen.
         left = report.get("left")
         how = left if left in Visit.EndedHow.values else Visit.EndedHow.HIDDEN
-        open_visit.update(
+        ended = open_visit.update(
             ended_at=now,
             last_seen_at=now,
             ended_how=how,
             active_seconds=F("active_seconds") + active,
         )
+        if not ended and how == Visit.EndedHow.CLOSED:
+            # A browser says a tab is hidden just before it says it closes.
+            Visit.objects.filter(
+                user=user, page=page, ended_at__gte=now - JUST_HIDDEN, ended_how="hidden"
+            ).update(ended_how=how)
         return
     open_visit.filter(last_seen_at__lt=now - timeline.LIVE).update(ended_at=F("last_seen_at"))
     width = _pixels(report.get("width"))

@@ -922,6 +922,21 @@ def test_a_visit_ended_by_an_older_page_was_hidden_and_by_silence_says_nothing()
     assert [one.ended_how for one in ended] == ["hidden", ""]
 
 
+def test_a_tab_that_says_hidden_just_before_it_closes_was_closed() -> None:
+    owner = signed_in_client()
+    ping(owner)
+    ping(owner, visible=False, left="hidden")
+    ping(owner, visible=False, left="closed")
+    closed = Visit.objects.get()
+    assert closed.ended_how == "closed"
+
+    # One closed long after it was hidden left the screen by hiding.
+    long_ago = timezone.now() - timedelta(minutes=5)
+    Visit.objects.update(ended_how="hidden", ended_at=long_ago)
+    ping(owner, visible=False, left="closed")
+    assert Visit.objects.get().ended_how == "hidden"
+
+
 def test_a_visit_from_a_browser_or_address_of_staff_is_kept_and_marked() -> None:
     now = timezone.now()
     StaffAddress.objects.create(network="203.0.113.7", last_seen_at=now)
