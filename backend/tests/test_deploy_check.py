@@ -536,13 +536,27 @@ def test_a_tabs_bad_and_slow_requests_are_failures(
         fetch("/bad"); fetch("/slow").then((answer) => answer.text()); fetch("/held");
         const dropping = new AbortController();
         fetch("/dropped", { signal: dropping.signal }).catch(() => {});
-        setTimeout(() => dropping.abort(), 600);
+        window.drop = () => dropping.abort();
         """,
     )
     httpserver.expect_request("/bad").respond_with_data("", 502)
     httpserver.expect_request(re.compile("/(slow|held|dropped)")).respond_with_handler(slow)
     tab = tabs()
     until = time.monotonic() + 10
+
+    def waited_too_long() -> set[str]:
+        # By the robot's own clock, which hears of a request late on a busy machine.
+        now = time.monotonic()
+        return {
+            urlsplit(request.url).path
+            for request, began in tab.open_requests.items()
+            if now - began > browsers.SLOWEST_SECONDS
+        }
+
+    while "/dropped" not in waited_too_long():
+        assert time.monotonic() < until
+        tab.page.wait_for_timeout(100)
+    tab.page.evaluate("drop()")
     while {urlsplit(request.url).path for request in tab.open_requests} != {"/held"}:
         assert time.monotonic() < until
         tab.page.wait_for_timeout(100)
