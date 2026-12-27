@@ -10,18 +10,18 @@ same words.
 `people` computes steps for many accounts at once in a fixed handful of queries; other code
 (the staff emails) calls it outside a request."""
 
-import re
 import uuid
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterable, Sequence, Set
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Substr
 from django.utils import timezone
 
 from accounts.auth import MACHINE_USERNAME
@@ -40,15 +40,37 @@ from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
 from outreach import sorting
 from outreach.models import Mailbox, OutreachMessage, OutreachThread, ShopLink
 
-from . import box_steps, founder_video, shared_question, staff_looks
-from .models import PostAnswer, Row, ScreenPart, SharedAnswer, Visit
+from . import box_steps, folding, shared_question, sittings, staff_looks, videos, words
+from .lines import ALL_SHARED, Line
+from .lines import SHARED_KINDS as SHARED_KINDS
+from .models import FixPointerEnd, Mailed, PostAnswer, Row, ScreenPart, SharedAnswer, Visit
+from .words import PACIFIC as PACIFIC
+from .words import clock as clock
+from .words import duration as duration
+from .words import moved as moved
+from .words import pacific as pacific
+from .words import played_to as played_to
+from .words import row_words as row_words
+from .words import shared_words as shared_words
+from .words import video_name as video_name
 
 # A visit with no call for this long is read as ended at its last call.
 LIVE = timedelta(seconds=90)
 # A return: starting this long after the first finished ad and after the last visit or action.
 AWAY = timedelta(minutes=30)
-# Rows that are no own action for came_back: signing in is how a shop comes back.
-NOT_ACTIONS = (Row.Kind.SIGNED_IN, Row.Kind.SIGNED_OUT)
+# Rows that are no own action for came_back: signing in is how a shop comes back, a page left
+# open reports these by itself, and anyone can try to sign in.
+NOT_ACTIONS = (
+    Row.Kind.SIGNED_IN,
+    Row.Kind.SIGNED_OUT,
+    Row.Kind.SIGN_IN_FAILED,
+    Row.Kind.RESET_ASKED,
+    Row.Kind.PASSWORD_SET,
+    Row.Kind.SEEN,
+    Row.Kind.APP_ERROR,
+    Row.Kind.SLOW_CALL,
+    Row.Kind.OFFLINE,
+)
 DEFAULT_LIMIT = 500
 MOST_LIMIT = 2000
 TEXT_LIMIT = 300
@@ -84,25 +106,6 @@ _NEEDS_RECORDS = {
     "came_back": "ad_finished",
     "offer_seen": "signed_up",
 }
-SHARED_KINDS = (
-    Row.Kind.SHARED_OPENED,
-    Row.Kind.SHARED_PLAY,
-    Row.Kind.SHARED_DOWNLOAD,
-    Row.Kind.SHARED_PRESSED,
-    Row.Kind.SHARED_FAILED,
-    Row.Kind.SHARED_ASKED,
-    Row.Kind.SHARED_LOCKED,
-    Row.Kind.SHARED_CARD,
-    Row.Kind.SHARED_OFFER,
-)
-PACIFIC = ZoneInfo("America/Los_Angeles")
-
-
-def pacific(when: datetime) -> str:
-    """`when` in Pacific time, like "Dec 18, 12:19 AM PT"."""
-    local = when.astimezone(PACIFIC)
-    hour = local.strftime("%I").lstrip("0")
-    return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
 
 
 def recorded_from(migration: str = "0001_initial") -> datetime:
@@ -369,15 +372,16 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
         mine.newest_visit = one
         mine.acts.append((one.started_at, one.ended_at or one.last_seen_at))
         mine.seen.append((one.started_at, one.last_seen_at))
-    for user, kind, when, what in Row.objects.filter(user__in=ids).values_list(
-        "user_id", "kind", "at", "details__what"
+    for user, kind, when, what, started_ in Row.objects.filter(user__in=ids).values_list(
+        "user_id", "kind", "at", "details__what", "details__started"
     ):
         mine = facts[user]
         if kind not in NOT_ACTIONS:
             mine.acts.append((when, when))
         mine.seen.append((when, when))
         if kind == Row.Kind.PLAY and what == ProducedItem.Kind.FINISHED_AD:
-            mine.saw("watched", when)
+            if started_ is not False:
+                mine.saw("watched", when)
         elif kind == Row.Kind.DOWNLOAD and what == ProducedItem.Kind.FINISHED_AD:
             mine.saw("took_it", when)
         elif kind == Row.Kind.OFFER_SEEN:
@@ -493,6 +497,7 @@ class _Shown:
     at: datetime
     ad: int
     picked_at: datetime | None
+    seconds: float | None
 
 
 def _finished_ads_shown(owners: Q) -> list[_Shown]:
@@ -511,6 +516,7 @@ def _finished_ads_shown(owners: Q) -> list[_Shown]:
         .annotate(
             ad_number=Subquery(made.values("job__number")[:1]),
             picked_at=Subquery(made.values("job__picked_at")[:1]),
+            seconds=Subquery(made.values("seconds")[:1]),
         )
         .filter(ad_number__isnull=False)
         .values_list(
@@ -519,6 +525,7 @@ def _finished_ads_shown(owners: Q) -> list[_Shown]:
             "message__created_at",
             "ad_number",
             "picked_at",
+            "seconds",
         )
     )
     return [_Shown(*one) for one in found]
@@ -561,23 +568,51 @@ def everyone(*, now: datetime | None = None) -> dict[str, Any]:
 # --- One person's timeline ---------------------------------------------------------------
 
 
-@dataclass
-class _Line:
-    at: datetime
-    kind: str
-    by: str
-    label: str
-    text: str | None = None
-    session: uuid.UUID | None = None
-    details: dict[str, Any] = field(default_factory=dict)
-
-
 def person_timeline(
-    user: User, *, before: datetime | None = None, limit: int = DEFAULT_LIMIT
+    user: User,
+    *,
+    before: datetime | None = None,
+    limit: int | None = DEFAULT_LIMIT,
+    raw: bool = False,
 ) -> dict[str, Any]:
-    """GET /api/activity/<id>/: the person, and their newest `limit` rows older than
-    `before` (default now), oldest first; `more` says older rows exist."""
-    limit = max(1, min(limit, MOST_LIMIT))
+    """GET /api/activity/<id>/: the person, what they did with each video, their sittings, notes on
+    what the records can't be trusted for, and their newest `limit` rows older than `before`
+    (default now), oldest first; `more` says older rows exist. What belongs together is one row
+    (activity/folding.py), unless `raw`."""
+    person, shown, more, story = _story(user, before, limit, raw)
+    chats = story.chats
+    return {
+        "person": person.as_json(),
+        "more": more,
+        "videos": [
+            one | {"session": _chat_json(chats.get(one["session"]))} for one in story.videos
+        ],
+        "sittings": story.sittings,
+        "notes": story.notes,
+        "rows": [
+            _row_json(line, gap, chats, sittings.number_at(story.spans, line.at))
+            for line, gap in shown
+        ],
+    }
+
+
+type _Gap = dict[str, Any] | None
+
+
+@dataclass
+class _Story:
+    """Everything told of one person besides the rows, over their whole history."""
+
+    chats: dict[uuid.UUID, Session]
+    spans: list[sittings.Sitting]
+    videos: list[dict[str, Any]]
+    sittings: list[dict[str, Any]]
+    notes: list[str]
+
+
+def _story(
+    user: User, before: datetime | None, limit: int | None, raw: bool
+) -> tuple[Person, list[tuple[Line, _Gap]], bool, _Story]:
     (person,) = people([user])
     chats = {
         chat.pk: chat
@@ -585,18 +620,92 @@ def person_timeline(
             "pk", "name", "created_at", "deleted_at"
         )
     }
-    visits = list(Visit.objects.filter(user=user).order_by("started_at"))
-    lines = sorted(
-        _saved_lines(user, person, chats) + _recorded_lines(user, visits),
-        key=lambda line: line.at,
+    visits = list(Visit.objects.filter(user=user).order_by("started_at", "pk"))
+    told = _pages_that_tell(visits)
+    recorded_pages = set(
+        ScreenPart.objects.filter(user=user).order_by().values_list("page", flat=True).distinct()
     )
+    lines = [
+        *_saved_lines(user, person, chats),
+        *_visit_lines(visits, told, recorded_pages),
+        *_recorded_lines(user, visits, raw=raw),
+    ]
+    lines.sort(key=lambda line: line.at)
+    _name_lines(lines)
+    _place_in_visits(lines, visits, recorded_pages)
     began = recorded_from()
-    on_screen = _merged([(v.started_at, v.ended_at or v.last_seen_at) for v in visits])
-    rows = []
-    for index, line in enumerate(lines):
+    now = timezone.now()
+    spans = sittings.split(lines, visits, AWAY)
+    folded = folding.folded(lines, visits, told, AWAY)
+    story = _Story(
+        chats,
+        spans,
+        videos.told(lines),
+        sittings.as_json(
+            spans,
+            folded,
+            told=told,
+            recorded_pages=recorded_pages,
+            began=began,
+            live=next((one for one in reversed(visits) if _live(one, now)), None),
+        ),
+        sittings.notes(lines, visits, joined=user.date_joined, began=began, away=AWAY),
+    )
+    on_screen = sittings.merged((one.started_at, sittings.end_of(one)) for one in visits)
+    rows = _with_gaps(lines if raw else folded, on_screen, began)
+    if before is not None:
+        rows = [one for one in rows if one[0].at < before]
+    shown = rows if limit is None else rows[-max(1, min(limit, MOST_LIMIT)) :]
+    return person, shown, len(rows) > len(shown), story
+
+
+def _pages_that_tell(visits: list[Visit]) -> set[str]:
+    """The page loads that say why they leave the screen and how long the person did something
+    (spec #2138); one opened before that shipped says neither."""
+    return {one.page for one in visits if one.ended_how or one.active_seconds}
+
+
+def _name_lines(lines: list[Line]) -> None:
+    """An id for each line from what the app saved, the same at every ask."""
+    given: dict[str, int] = defaultdict(int)
+    for line in lines:
+        if line.id:
+            continue
+        name = f"{line.kind}-{line.session or 'account'}-{line.at.timestamp():.6f}"
+        given[name] += 1
+        line.id = name if given[name] == 1 else f"{name}-{given[name]}"
+
+
+def _place_in_visits(lines: list[Line], visits: list[Visit], recorded_pages: set[str]) -> None:
+    """Which screen recording shows each line, and whether staff probably did it: by its page load,
+    else by the visit it happened in."""
+    by_staff = {one.page for one in visits if one.by_staff}
+    going = iter(visits)
+    coming = next(going, None)
+    open_ones: list[Visit] = []
+    for line in lines:
+        while coming and coming.started_at <= line.at:
+            open_ones.append(coming)
+            coming = next(going, None)
+        open_ones = [one for one in open_ones if sittings.end_of(one) >= line.at]
+        if line.by == "visitor" or line.before_sign_in:
+            continue
+        pages = [line.page] if line.page else [one.page for one in reversed(open_ones)]
+        line.recording = next((page for page in pages if page in recorded_pages), "")
+        line.by_staff = line.by == "owner" and bool(pages) and by_staff.issuperset(pages)
+
+
+def _with_gaps(
+    lines: list[Line], on_screen: list[tuple[datetime, datetime]], began: datetime
+) -> list[tuple[Line, _Gap]]:
+    """Each line with how long after the one before it ended it came, and how much of that the
+    page was on the person's screen."""
+    rows: list[tuple[Line, _Gap]] = []
+    reached: datetime | None = None
+    for line in lines:
         gap = None
-        if index > 0:
-            since = lines[index - 1].at
+        if reached is not None:
+            since = min(reached, line.at)
             gap = {
                 "seconds": round((line.at - since).total_seconds()),
                 "on_page_seconds": (
@@ -604,52 +713,93 @@ def person_timeline(
                 ),
             }
         rows.append((line, gap))
-    if before is not None:
-        rows = [one for one in rows if one[0].at < before]
-    shown = rows[-limit:]
-    return {
-        "person": person.as_json(),
-        "more": len(rows) > len(shown),
-        "rows": [_row_json(line, gap, chats) for line, gap in shown],
-    }
+        # A failure that went on for hours went on beside everything else.
+        end = line.at if line.group == "problems" else line.at + line.over
+        reached = end if reached is None else max(reached, end)
+    return rows
 
 
 def _row_json(
-    line: _Line, gap: dict[str, Any] | None, chats: dict[uuid.UUID, Session]
+    line: Line, gap: _Gap, chats: dict[uuid.UUID, Session], sitting: int | None
 ) -> dict[str, Any]:
-    chat = chats.get(line.session) if line.session else None
     return {
+        "id": line.id,
         "at": line.at,
         "kind": line.kind,
         "by": line.by,
+        "group": line.group,
         "label": line.label,
         "text": line.text,
-        "session": (
-            {"id": str(chat.pk), "name": chat.name, "hidden": chat.deleted_at is not None}
-            if chat
-            else None
-        ),
+        "session": _chat_json(chats.get(line.session) if line.session else None),
+        "sitting": sitting,
+        "page": line.page or None,
+        "recording": {"page": line.recording, "at": line.at} if line.recording else None,
+        "warn": line.warn,
+        "by_staff": line.by_staff,
+        "main_step": line.main_step,
         "details": line.details,
         "gap": gap,
+        "count": line.count,
+        "over_seconds": round(line.over.total_seconds()) if line.folded else None,
+        "folded": (
+            [_row_json(one, None, chats, sitting) for one in line.folded] if line.folded else None
+        ),
     }
 
 
-def _merged(spans: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
-    """The times the page was on screen, with overlapping visits (two tabs) joined."""
-    joined: list[tuple[datetime, datetime]] = []
-    for start, end in sorted(spans):
-        if joined and start <= joined[-1][1]:
-            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
-        else:
-            joined.append((start, end))
-    return joined
+def _chat_json(chat: Session | None) -> dict[str, Any] | None:
+    if chat is None:
+        return None
+    return {"id": str(chat.pk), "name": chat.name, "hidden": chat.deleted_at is not None}
+
+
+def person_text(
+    user: User, *, before: datetime | None = None, limit: int | None = None, raw: bool = False
+) -> str:
+    """GET /api/activity/<id>/?as=text: the same story to paste to an agent, one line per row in
+    Pacific time, the videos' sentences and the notes on top."""
+    _, shown, more, story = _story(user, before, limit, raw)
+    said = [f"{email_of(user)} in AdForge. All times are Pacific.", ""]
+    said += ["Videos:", *([one["sentence"] for one in story.videos] or ["None yet."]), ""]
+    if story.notes:
+        said += ["Notes:", *story.notes, ""]
+    if more:
+        said += ["Older rows are left out.", ""]
+    number = None
+    for line, _ in shown:
+        now_in = sittings.number_at(story.spans, line.at)
+        if now_in != number:
+            number = now_in
+            its = story.sittings[number - 1]
+            length = duration(its["end"] - its["start"])
+            said += [
+                "",
+                f"Sitting {number}, {pacific(its['start'])} to {pacific(its['end'])}, {length}: "
+                f"{its['sentence']}",
+            ]
+        said.append(_text_row(line))
+    return "\n".join(said) + "\n"
+
+
+def _text_row(line: Line) -> str:
+    text = " ".join((line.text or "").split())
+    # A control's name is in the label already.
+    told = f": “{text}”" if text and text not in line.label else ""
+    tag = " (probably staff)" if line.by_staff else ""
+    return f"{pacific(line.at)}  {line.label}{told}{tag}"
 
 
 def _inside(spans: list[tuple[datetime, datetime]], start: datetime, end: datetime) -> float:
-    return sum(max((min(end, to) - max(start, since)).total_seconds(), 0.0) for since, to in spans)
+    # The spans are in order and never overlap, so those before `start` are skipped at once.
+    found = 0.0
+    for since, to in spans[bisect_left(spans, start, key=lambda one: one[1]) :]:
+        if since >= end:
+            break
+        found += (min(end, to) - max(start, since)).total_seconds()
+    return found
 
 
-def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) -> list[_Line]:
+def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) -> list[Line]:
     """Rows from what the app already saves, for every chat of the person's, hidden ones
     included."""
     how = {
@@ -658,18 +808,16 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         "one-person link": " through a one-person sign-up link",
         "their own link": " by pressing Make my ad on their own link",
     }.get(person.joined_by or "", "")
-    lines = [_Line(user.date_joined, "signed_up", "owner", f"Made their account{how}")]
+    lines = [Line(user.date_joined, "signed_up", "owner", f"Made their account{how}")]
     if person.shop_link:
         lines.append(
-            _Line(person.shop_link.made_at, "shop_link_made", "staff", "Their own link was made")
+            Line(person.shop_link.made_at, "shop_link_made", "staff", "Their own link was made")
         )
     for chat in chats.values():
-        lines.append(
-            _Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk)
-        )
+        lines.append(Line(chat.created_at, "chat_opened", "owner", "Started a chat", None, chat.pk))
         if chat.deleted_at:
             lines.append(
-                _Line(chat.deleted_at, "chat_hidden", "owner", "Deleted the chat", None, chat.pk)
+                Line(chat.deleted_at, "chat_hidden", "owner", "Deleted the chat", None, chat.pk)
             )
     said = (
         Message.objects.filter(session__owner=user)
@@ -688,13 +836,13 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
     for session, shown in PlanCard.objects.filter(session__owner=user).values_list(
         "session_id", "created_at"
     ):
-        lines.append(_Line(shown, "ideas_shown", "app", "Showed the Ideas card", None, session))
+        lines.append(Line(shown, "ideas_shown", "app", "Showed the Ideas card", None, session))
     for job in Job.with_dropped.filter(session__owner=user).filter(
         Q(picked_at__isnull=False) | Q(dropped_at__isnull=False)
     ):
         if job.picked_at:
             lines.append(
-                _Line(
+                Line(
                     job.picked_at,
                     "ad_picked",
                     "app",
@@ -705,7 +853,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
             )
         if job.dropped_at:
             lines.append(
-                _Line(
+                Line(
                     job.dropped_at,
                     "ad_dropped",
                     "owner",
@@ -719,14 +867,14 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         picked = finished.picked_at
         after = f", {duration(finished.at - picked)} after it was picked" if picked else ""
         lines.append(
-            _Line(
+            Line(
                 finished.at,
                 "ad_finished",
                 "app",
                 f"Showed finished ad {finished.ad}{after}",
                 None,
                 finished.session,
-                {"ad": finished.ad},
+                {"ad": finished.ad, "length": finished.seconds},
             )
         )
     for question in OwnerQuestion.objects.filter(scene__job__session__owner=user).select_related(
@@ -735,7 +883,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         job = question.scene.job
         where = f"scene {question.scene.number} of ad {job.number}"
         lines.append(
-            _Line(
+            Line(
                 question.asked_at,
                 "question_asked",
                 "app",
@@ -747,7 +895,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         if question.answered_at:
             words = (question.answer or {}).get("words") if question.answer else None
             lines.append(
-                _Line(
+                Line(
                     question.answered_at,
                     "question_answered",
                     "owner",
@@ -757,6 +905,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
                 )
             )
     lines += _post_answer_lines(user)
+    lines += _app_told_lines(user)
     for link in SharedVideo.objects.filter(attachment__message__session__owner=user).select_related(
         "attachment__message"
     ):
@@ -767,13 +916,22 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         else:
             by, who = "staff", "Staff made"
         video = video_name(link.attachment.ad, link.attachment.scene)
+        which = {"ad": link.attachment.ad, "scene": link.attachment.scene}
         session = link.attachment.message.session_id
         lines.append(
-            _Line(link.made_at, "link_made", by, f"{who} a shared link for {video}", None, session)
+            Line(
+                link.made_at,
+                "link_made",
+                by,
+                f"{who} a shared link for {video}",
+                None,
+                session,
+                which,
+            )
         )
         if link.stopped_at:
             lines.append(
-                _Line(
+                Line(
                     link.stopped_at,
                     "link_stopped",
                     by,
@@ -785,7 +943,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
     for page in CardPage.objects.filter(user=user):
         what = "pay" if page.kind == CardPage.PAY else "save a card"
         lines.append(
-            _Line(
+            Line(
                 page.opened_at,
                 "card_tapped",
                 "owner",
@@ -796,14 +954,14 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
         )
     for card in Card.objects.filter(user=user).select_related("page"):
         paid_in = card.page.session_id if card.page else None
-        lines.append(_Line(card.saved_at, "card_saved", "owner", "Saved a card", None, paid_in))
+        lines.append(Line(card.saved_at, "card_saved", "owner", "Saved a card", None, paid_in))
         if card.paid_at:
             lines.append(
-                _Line(card.paid_at, "paid", "app", f"Was charged ${card.price}", None, paid_in)
+                Line(card.paid_at, "paid", "app", f"Was charged ${card.price}", None, paid_in)
             )
         if card.failed_at:
             lines.append(
-                _Line(
+                Line(
                     card.failed_at,
                     "charge_failed",
                     "app",
@@ -814,7 +972,7 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
             )
         if card.removed_at:
             lines.append(
-                _Line(
+                Line(
                     card.removed_at,
                     "card_removed",
                     "staff",
@@ -825,20 +983,54 @@ def _saved_lines(user: User, person: Person, chats: dict[uuid.UUID, Session]) ->
             )
     for ask in MoreAdsAsk.objects.filter(user=user):
         lines.append(
-            _Line(
+            Line(
                 ask.asked_at, "more_ads_asked", "owner", "Asked for more ads", None, ask.session_id
             )
         )
         if ask.answered_at:
             lines.append(
-                _Line(
-                    ask.answered_at, "ads_added", "staff", "Staff added ads", None, ask.session_id
-                )
+                Line(ask.answered_at, "ads_added", "staff", "Staff added ads", None, ask.session_id)
             )
     return lines
 
 
-def _post_answer_lines(user: User) -> list[_Line]:
+def _app_told_lines(user: User) -> list[Line]:
+    """What the agent wrote to them, the email that their ads are ready, and how the pointer at
+    Mark a fix ended."""
+    from .ready_mail import ADS_READY  # It reads this one.
+
+    lines = [
+        Line(when, "agent_said", "app", "The agent wrote", _cut(text), chat)
+        for chat, when, text in Message.objects.filter(session__owner=user, role=Message.Role.AGENT)
+        .exclude(text="")
+        .values_list("session_id", "created_at", Substr("text", 1, TEXT_LIMIT))
+    ]
+    for key, at in Mailed.objects.filter(user=user, kind=ADS_READY, sent=True).values_list(
+        "key", "at"
+    ):
+        try:
+            chat_id = uuid.UUID(key.split(":")[0])
+        except ValueError:
+            chat_id = None
+        lines.append(
+            Line(at, "ready_email", "app", "Emailed them that their ads are ready", None, chat_id)
+        )
+    for end in FixPointerEnd.objects.filter(user=user).select_related("job"):
+        ad = end.job.number
+        label = (
+            f"Pressed Mark a fix where the pointer showed it, on ad {ad}"
+            if end.how == FixPointerEnd.How.MARKED_FIX
+            else f"Closed the pointer at Mark a fix on ad {ad}"
+        )
+        lines.append(
+            Line(
+                end.ended_at, "fix_pointer_ended", "owner", label, None, end.session_id, {"ad": ad}
+            )
+        )
+    return lines
+
+
+def _post_answer_lines(user: User) -> list[Line]:
     """The owner's answers to the Post question under their first ads (ticket #1774)."""
     lines = []
     for answer in PostAnswer.objects.filter(user=user).select_related("job"):
@@ -847,7 +1039,7 @@ def _post_answer_lines(user: User) -> list[_Line]:
         if answer.answer == PostAnswer.Answer.CLOSED:
             label = f"Closed {question} for ad {answer.job.number} without answering"
             lines.append(
-                _Line(
+                Line(
                     answer.answered_at,
                     "post_question_closed",
                     "owner",
@@ -860,7 +1052,7 @@ def _post_answer_lines(user: User) -> list[_Line]:
             continue
         picked = PostAnswer.Answer(answer.answer).label
         lines.append(
-            _Line(
+            Line(
                 answer.answered_at,
                 "post_answer",
                 "owner",
@@ -873,13 +1065,13 @@ def _post_answer_lines(user: User) -> list[_Line]:
     return lines
 
 
-def _message_lines(message: Any) -> list[_Line]:
+def _message_lines(message: Any) -> list[Line]:
     """An owner's message, or a problem notice; `message` carries the `files` and `fixes`
     it was counted with."""
     session = message.session_id
     if message.role == Message.Role.NOTICE:
         return [
-            _Line(
+            Line(
                 message.created_at,
                 "problem_shown",
                 "app",
@@ -890,7 +1082,7 @@ def _message_lines(message: Any) -> list[_Line]:
         ]
     text = _cut(message.text) or None
     if message.answers_plan_card_id:
-        line = _Line(
+        line = Line(
             message.created_at,
             "idea_picked",
             "owner",
@@ -901,219 +1093,145 @@ def _message_lines(message: Any) -> list[_Line]:
     elif hasattr(message, "marked_video"):  # False when the message marks no video.
         count = message.fixes
         label = f"Sent {count} fix{'es' if count != 1 else ''} on {message.marked_video.label}"
-        line = _Line(message.created_at, "fixes_sent", "owner", label, text, session)
+        line = Line(message.created_at, "fixes_sent", "owner", label, text, session)
     elif message.pasted_page:
-        line = _Line(
+        line = Line(
             message.created_at, "page_pasted", "owner", "Pasted their product page", None, session
         )
     else:
         files = message.files
         with_files = f" with {files} file{'s' if files != 1 else ''}" if files else ""
-        line = _Line(
+        line = Line(
             message.created_at, "message", "owner", f"Sent a message{with_files}", text, session
         )
     lines = [line]
     if message.sent_now_at:
         lines.append(
-            _Line(message.sent_now_at, "sent_now", "owner", "Pressed Send now", None, session)
+            Line(message.sent_now_at, "sent_now", "owner", "Pressed Send now", None, session)
         )
     return lines
 
 
-def _recorded_lines(user: User, visits: list[Visit]) -> list[_Line]:
-    """Rows from the activity app's records: the person's visits and rows, and what
-    visitors did with the shared links of the person's chats."""
+def _visit_lines(visits: list[Visit], told: set[str], recorded_pages: set[str]) -> list[Line]:
     now = timezone.now()
     lines = []
-    with_recording = set(
-        ScreenPart.objects.filter(user=user).order_by().values_list("page", flat=True).distinct()
-    )
     for one in visits:
         details: dict[str, Any] = {"device": one.device, "browser": one.browser, "width": one.width}
         if one.replay:
             details["replay"] = one.replay
-        if one.page in with_recording:
+        if one.page in recorded_pages:
             details["recording"] = one.page
+        name = f"visit-{one.pk}"
         lines.append(
-            _Line(
+            Line(
                 one.started_at,
                 "visit_started",
                 "owner",
-                f"Opened the app on {_a(one.device)} in {one.browser}",
+                words.visit_opened(one),
                 None,
                 None,
                 details,
+                id=f"{name}-start",
+                page=one.page,
             )
         )
         if not _live(one, now):
-            ended = one.ended_at or one.last_seen_at
+            ended = sittings.end_of(one)
+            says = one.page in told
             lines.append(
-                _Line(
+                Line(
                     ended,
                     "visit_ended",
                     "owner",
-                    f"Left the app after {duration(ended - one.started_at)}",
+                    words.visit_ended(one.ended_how, says, ended - one.started_at),
+                    details=(
+                        {"how": one.ended_how, "active_seconds": one.active_seconds} if says else {}
+                    ),
+                    id=f"{name}-end",
+                    page=one.page,
                 )
             )
-    recorded = list(
-        Row.objects.filter(
-            Q(user=user)
-            | Q(kind__in=SHARED_KINDS, session__owner=user)
-            | Q(kind=Row.Kind.LINK_OPENED, shop_link__account=user)
-        ).select_related("shared_video__attachment")
-    )
-    viewers = staff_looks.staff_viewers()
-    recorded = [
-        done
-        for done in recorded
-        if done.kind not in SHARED_KINDS or staff_looks.counts(done, viewers)
-    ]
-    shared = [done for done in recorded if done.kind in SHARED_KINDS]
-    numbers = person_numbers(shared)
-    played = started(shared)
-    unsent = box_steps.unsent(shared)
-    for done in recorded:
-        if done.kind == Row.Kind.SHARED_PRESSED and not never_started(done, played):
-            continue
-        label, text = _recorded_label(done, person_name(done, numbers), unsent)
-        details = {key: value for key, value in done.details.items() if key != "session"}
-        by = "visitor" if done.kind in SHARED_KINDS else "owner"
-        lines.append(_Line(done.at, done.kind, by, label, text, done.session_id, details))
     return lines
 
 
-def row_words(row: Row) -> str:
-    """What a recorded row says happened, as the Activity page words it."""
-    return _recorded_label(row)[0]
-
-
-def _recorded_label(
-    row: Row, person: str | None = None, unsent: Set[int] = frozenset()
-) -> tuple[str, str | None]:
-    """The sentence a recorded row reads as, and the control's name or what was said. A
-    shared link's row names `person` ("Person 2"), or "Someone". `unsent`: see `shared_words`."""
-    said = row.details
-    who = person or "Someone"
-    name = str(said.get("name") or "")
-    area = f" in {said['area']}" if said.get("area") else ""
-    match row.kind:
-        case Row.Kind.SIGNED_IN:
-            return "Signed in", None
-        case Row.Kind.SIGNED_OUT:
-            return "Signed out", None
-        case Row.Kind.LINK_OPENED if row.shop_link_id:
-            on = f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
-            return f"Opened their own link{on}", None
-        case Row.Kind.CHAT_SHOWN:
-            return "Opened the chat", None
-        case Row.Kind.CLICK if said.get("control") is False:
-            pressed = f"“{name}”" if name else "an empty spot"
-            return f"Tapped {pressed}{area} (not a button)", name or None
-        case Row.Kind.CLICK:
-            return f"Pressed “{name}”{area}", name or None
-        case Row.Kind.TYPING:
-            return f"Started typing in “{name}”{area}", name or None
-        case Row.Kind.FAILED_CALL:
-            what = _call_words(str(said.get("method", "")), str(said.get("path", "")))
-            told = said.get("said") or None
-            if not said.get("status"):
-                return f"The app got no answer to {what}", told
-            ending = f": “{told}”" if told else ""
-            return f"The app answered {said['status']} to {what}{ending}", told
-        case Row.Kind.PLAY:
-            return f"Played {_recorded_video(said)} to {played_to(said)}", None
-        case Row.Kind.DOWNLOAD:
-            return f"Downloaded {_recorded_video(said)}", name or None
-        case Row.Kind.VIDEO_FAILED:
-            return f"{_recorded_video(said).capitalize()} wouldn't load", None
-        case Row.Kind.OUT_OF_ADS_SHOWN:
-            return "Saw the out-of-ads box", None
-        case Row.Kind.OFFER_SEEN:
-            where = {
-                "stop": " in the out-of-ads stop",
-                "meter": " in the usage meter",
-                "download": " after pressing Download",
-                founder_video.PAY_LINK: " on the pay link's page",
-            }.get(str(said.get("where")), "")
-            return f"Saw the founding offer{where}{founder_video.words(said)}", None
-        case Row.Kind.SHARED_OPENED:
-            on = f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
-            return f"{who} opened the shared link to {_shared_video(row)}{on}", None
-        case Row.Kind.SHARED_PLAY:
-            return f"{who} played the shared {_shared_video(row)} to {played_to(said)}", None
-        case Row.Kind.SHARED_DOWNLOAD:
-            return f"{who} downloaded the shared {_shared_video(row)}", None
-        case Row.Kind.SHARED_PRESSED:
-            return (
-                f"{who} pressed play on the shared {_shared_video(row)}, but it never started",
-                None,
+def _recorded_lines(user: User, visits: list[Visit], *, raw: bool) -> list[Line]:
+    """Rows from the activity app's records: what the person did, also before signing in, and what
+    visitors did with the shared links of the person's chats."""
+    recorded = list(
+        Row.objects.filter(
+            Q(user=user) | Q(kind__in=ALL_SHARED, session__owner=user) | Q(shop_link__account=user)
+        ).select_related("shared_video__attachment")
+    )
+    viewers = staff_looks.staff_viewers()
+    own = {one.viewer for one in visits if not one.by_staff}
+    own |= {one.viewer for one in recorded if one.kind == Row.Kind.LINK_OPENED}
+    # Another shop's own link opened in the same browser is that shop's story.
+    recorded += Row.objects.filter(
+        user=None, shop_link=None, viewer__in=own - {""} - viewers
+    ).exclude(kind__in=ALL_SHARED)
+    recorded = [
+        done for done in recorded if done.user_id == user.pk or staff_looks.counts(done, viewers)
+    ]
+    shared = [done for done in recorded if done.kind in ALL_SHARED]
+    numbers = person_numbers(shared)
+    # A press has its play, which says itself whether it started.
+    played = {(one.shared_video_id, one.page) for one in shared if _is_a_play(one)}
+    unsent = box_steps.unsent(shared)
+    lines = []
+    for done in recorded:
+        pressed_and_played = done.kind == Row.Kind.SHARED_PRESSED and not never_started(
+            done, played
+        )
+        if pressed_and_played and not raw:
+            continue
+        visitor = done.kind in ALL_SHARED
+        line = recorded_line(done, person_name(done, numbers), unsent)
+        if pressed_and_played:
+            line.label = line.label.removesuffix(", but it never started")
+        lines.append(
+            replace(
+                line,
+                by="visitor" if visitor else "owner",
+                before_sign_in=done.user_id is None and not visitor,
             )
-        case Row.Kind.SHARED_FAILED:
-            return f"The shared {_shared_video(row)} wouldn't load for {person or 'someone'}", None
-        case Row.Kind.SHARED_ASKED if box_steps.step(row):
-            return (
-                f"{who} under the shared {_shared_video(row)} · {box_steps.words(row, unsent)}",
-                None,
-            )
-        case Row.Kind.SHARED_ASKED:
-            return f"{who} saw the question under the shared {_shared_video(row)}", None
-        case Row.Kind.SHARED_LOCKED:
-            return (
-                f"{who} pressed Download on the shared {_shared_video(row)} and was asked for a"
-                " card",
-                None,
-            )
-        case Row.Kind.SHARED_CARD:
-            return f"{who} opened the card page from the shared {_shared_video(row)}", None
-        case Row.Kind.SHARED_OFFER:
-            return (
-                f"{who} saw the founding offer under the shared {_shared_video(row)}"
-                f"{founder_video.words(said)}",
-                None,
-            )
-        case _:
-            return row.kind.replace("_", " ").capitalize(), None
+        )
+    return lines
 
 
-# What a failed call was doing, in words, by its method and path.
-_CALLS = (
-    ("POST", re.compile(r"^/api/sessions/[^/]+/messages/$"), "sending a message"),
-    ("POST", re.compile(r"^/api/sessions/$"), "starting a chat"),
-    ("GET", re.compile(r"^/api/sessions/[^/]+/"), "loading the chat"),
-    ("POST", re.compile(r"^/api/auth/"), "signing in"),
-)
+def _is_a_play(row: Row) -> bool:
+    return row.kind == Row.Kind.SHARED_PLAY and bool(row.page)
 
 
-def _call_words(method: str, path: str) -> str:
-    for asked, pattern, words in _CALLS:
-        if method == asked and pattern.match(path):
-            return words
-    return f"{method} {path}".strip() or "a call"
+def recorded_line(row: Row, person: str | None = None, unsent: Set[int] = frozenset()) -> Line:
+    """A stored row as a line by the person themselves."""
+    label, text = words.recorded_label(row, person, unsent)
+    # Opening their own link says itself that it comes first.
+    before = row.user_id is None and row.kind not in (*ALL_SHARED, Row.Kind.LINK_OPENED)
+    return Line(
+        row.at,
+        row.kind,
+        "owner",
+        f"{words.BEFORE_SIGN_IN}{label}" if before else label,
+        text,
+        row.session_id,
+        {key: value for key, value in row.details.items() if key != "session"},
+        id=f"row-{row.pk}",
+        page=row.page,
+        before_sign_in=before,
+    )
 
 
-def _recorded_video(said: dict[str, Any]) -> str:
-    ad, scene = said.get("ad"), said.get("scene")
-    match said.get("what"):
-        case ProducedItem.Kind.FINISHED_AD:
-            return f"finished ad {ad}"
-        case ProducedItem.Kind.CLIP:
-            return f"scene {scene}'s clip of ad {ad}"
-        case "own_video":
-            return "their own video"
-        case _:
-            return "a video"
-
-
-def _shared_video(row: Row) -> str:
-    link = row.shared_video
-    return video_name(link.attachment.ad, link.attachment.scene) if link else "a video"
-
-
-def video_name(ad: int | None, scene: int | None) -> str:
-    """A shared video in words: "ad 1", "scene 2 of ad 1"."""
-    if ad is None:
-        return "a video"
-    return f"scene {scene} of ad {ad}" if scene else f"ad {ad}"
+def link_page_rows(links: Iterable[int]) -> list[dict[str, Any]]:
+    """What was done on the pages of these shops' own links, folded, oldest first: for a shop with
+    no account yet, which has no timeline."""
+    viewers = staff_looks.staff_viewers()
+    found = Row.objects.filter(user=None, shop_link__in=list(links)).order_by("at", "pk")
+    lines = [
+        replace(recorded_line(row), before_sign_in=True)
+        for row in found
+        if staff_looks.counts(row, viewers)
+    ]
+    return [_row_json(line, None, {}, None) for line in folding.folded(lines, [], set(), AWAY)]
 
 
 # --- People on shared links (spec #1971) ---------------------------------------------------
@@ -1144,7 +1262,7 @@ def started(rows: Iterable[Row]) -> set[tuple[int | None, str]]:
     return {
         (row.shared_video_id, row.page)
         for row in rows
-        if row.kind == Row.Kind.SHARED_PLAY and row.page
+        if row.kind == Row.Kind.SHARED_PLAY and row.page and moved(row.details)
     }
 
 
@@ -1152,71 +1270,6 @@ def never_started(press: Row, played: set[tuple[int | None, str]]) -> bool:
     """Whether a press of a shared video's play button got no play in its page load. Read
     when shown, never stored: a play reported later makes it read as that play."""
     return (press.shared_video_id, press.page) not in played
-
-
-def shared_words(row: Row, *, to_the_end: bool = False, unsent: Set[int] = frozenset()) -> str:
-    """What happened on a shared link, as the Activity page says it: "opened", "played to 0:22 of
-    0:22" (with `to_the_end`, ", to the end" when it ended), "downloaded", "pressed play, but
-    it never started", "the video wouldn't load", "saw the question", "pressed Download, asked
-    for a card", "opened the card page", "saw the founding offer" with what Julian's video did, or
-    a step in the feedback box as `box_steps.words` says it (`unsent`: the writing rows that
-    `box_steps.unsent` found)."""
-    match row.kind:
-        case Row.Kind.SHARED_OPENED:
-            return "opened"
-        case Row.Kind.SHARED_PLAY:
-            ended = ", to the end" if to_the_end and row.details.get("ended") else ""
-            return f"played to {played_to(row.details)}{ended}"
-        case Row.Kind.SHARED_DOWNLOAD:
-            return "downloaded"
-        case Row.Kind.SHARED_PRESSED:
-            return "pressed play, but it never started"
-        case Row.Kind.SHARED_FAILED:
-            return "the video wouldn't load"
-        case Row.Kind.SHARED_ASKED if box_steps.step(row):
-            return box_steps.words(row, unsent)
-        case Row.Kind.SHARED_ASKED:
-            return "saw the question"
-        case Row.Kind.SHARED_LOCKED:
-            return "pressed Download, asked for a card"
-        case Row.Kind.SHARED_CARD:
-            return "opened the card page"
-        case Row.Kind.SHARED_OFFER:
-            return f"saw the founding offer{founder_video.words(row.details)}"
-        case _:
-            return row.kind.replace("_", " ")
-
-
-def played_to(said: dict[str, Any]) -> str:
-    """How far a play's details say it got: "0:12 of 0:22"."""
-    furthest = clock(said.get("furthest") or 0.0)
-    length = said.get("length")
-    return f"{furthest} of {clock(length)}" if length else furthest
-
-
-def clock(seconds: float) -> str:
-    """0:12, 1:05: how a video's place is said."""
-    whole = int(seconds)
-    return f"{whole // 60}:{whole % 60:02d}"
-
-
-def duration(length: timedelta) -> str:
-    """12 min 4 s, 3 h 12 min, 2 d 5 h."""
-    seconds = max(int(length.total_seconds()), 0)
-    days, rest = divmod(seconds, 86400)
-    hours, rest = divmod(rest, 3600)
-    minutes, seconds = divmod(rest, 60)
-    if days:
-        return f"{days} d {hours} h" if hours else f"{days} d"
-    if hours:
-        return f"{hours} h {minutes} min" if minutes else f"{hours} h"
-    if minutes:
-        return f"{minutes} min {seconds} s" if seconds else f"{minutes} min"
-    return f"{seconds} s"
-
-
-def _a(device: str) -> str:
-    return f"a {device}" if device else "a device"
 
 
 def _cut(text: str | None) -> str:

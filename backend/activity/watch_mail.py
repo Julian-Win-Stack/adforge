@@ -106,6 +106,9 @@ def _due(now: datetime, *, every: bool = False) -> list[tuple[Session, list[Row]
         # back.
         if row.kind == Row.Kind.SHARED_OFFER or box_steps.step(row):
             continue
+        # A play that never started is told by its press.
+        if row.kind == Row.Kind.SHARED_PLAY and not timeline.moved(row.details):
+            continue
         if staff_looks.counts(row, viewers):
             by_chat[row.session_id].append(row)  # type: ignore[index]
     found = []

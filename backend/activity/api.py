@@ -38,6 +38,7 @@ from . import (
     timeline,
     touches,
 )
+from .lines import ALL_SHARED
 from .models import FixPointerEnd, PostAnswer, Row, ScreenPart, SharedAnswer
 
 
@@ -258,12 +259,13 @@ class Everyone(APIView):
 
 
 class PersonTimeline(APIView):
-    """GET /api/activity/<user id>/?before=&limit=: one shop's timeline, oldest first. A
-    staff account or an unknown id is not found."""
+    """GET /api/activity/<user id>/?before=&limit=: one shop's story: its videos, sittings and
+    rows, oldest first. With `raw=1` every stored row by itself; with `as=text` as plain text, all
+    of it unless a limit is given. A staff account or an unknown id is not found."""
 
     permission_classes = [permissions.IsAdminUser]
 
-    def get(self, request: Request, user_id: int) -> Response:
+    def get(self, request: Request, user_id: int) -> HttpResponse:
         person = get_object_or_404(timeline.shops(), pk=user_id)
         asked_before = request.query_params.get("before")
         before = parse_datetime(asked_before) if asked_before else None
@@ -272,8 +274,16 @@ class PersonTimeline(APIView):
         asked_limit = request.query_params.get("limit", "")
         if asked_limit and not asked_limit.isdigit():
             raise ValidationError({"limit": "Give a whole number."})
-        limit = int(asked_limit) if asked_limit else timeline.DEFAULT_LIMIT
-        return Response(timeline.person_timeline(person, before=before, limit=limit))
+        limit = int(asked_limit) if asked_limit else None
+        raw = request.query_params.get("raw") == "1"
+        if request.query_params.get("as") == "text":
+            text = timeline.person_text(person, before=before, limit=limit, raw=raw)
+            return HttpResponse(text, content_type="text/plain; charset=utf-8")
+        return Response(
+            timeline.person_timeline(
+                person, before=before, limit=limit or timeline.DEFAULT_LIMIT, raw=raw
+            )
+        )
 
 
 class Recording(APIView):
@@ -343,7 +353,7 @@ class Mine(APIView):
     permission_classes = [permissions.IsAdminUser]
 
     def post(self, request: Request, row_id: int) -> Response:
-        row = get_object_or_404(Row, pk=row_id, kind__in=timeline.SHARED_KINDS)
+        row = get_object_or_404(Row, pk=row_id, kind__in=ALL_SHARED)
         mine = request.data.get("mine") if isinstance(request.data, dict) else None
         if not isinstance(mine, bool):
             raise ValidationError({"mine": "Give true or false."})

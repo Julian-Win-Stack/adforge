@@ -21,6 +21,7 @@ from outreach import chats, drafts, sorting
 from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 
 from . import answer_mail, box_steps, shared_question, staff_looks, stuck_alerts, timeline
+from .lines import ALL_SHARED
 from .models import Row, SharedAnswer, Visit
 
 # A play this close to the video's end reached it: the last moment is often not reported.
@@ -383,13 +384,16 @@ class _Everything:
             .defer(f"{chat}__product__page_text", f"{chat}__product__page_text_full")
         }
         rows = list(
-            Row.objects.filter(kind__in=timeline.SHARED_KINDS, shared_video__isnull=False).order_by(
+            Row.objects.filter(kind__in=ALL_SHARED, shared_video__isnull=False).order_by(
                 "-at", "-pk"
             )
         )
         played = timeline.started(rows)
         for row in rows:
             if row.kind == Row.Kind.SHARED_PRESSED and not timeline.never_started(row, played):
+                continue
+            # Its press is here already, and says that it never started.
+            if row.kind == Row.Kind.SHARED_PLAY and not timeline.moved(row.details):
                 continue
             one = videos.get(row.shared_video_id or 0)
             if one is None:  # Its link was made since the links were read.
@@ -723,6 +727,9 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
         "own_videos": [_own_video(one) for one in sorted(shop.own_videos, key=_newest_sent_first)],
         "person": steps,
         "no_person": None if steps else _why_no_person(shop),
+        "link_page_rows": (
+            [] if shop.person else timeline.link_page_rows([one.pk for one in shop.links])
+        ),
         "cant_know": _cant_know(shop, people, found.began),
     }
 

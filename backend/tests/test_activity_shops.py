@@ -565,3 +565,47 @@ def test_only_staff_read_the_shops(julian: User, settings: Settings) -> None:
     assert [staff.get(path).status_code for path in paths] == [200, 200]
     assert [shop.get(path).status_code for path in paths] == [403, 403]
     assert staff.get("/api/activity/shops/one/?key=shop:nobody").status_code == 404
+
+
+def test_a_play_that_never_started_counts_as_its_press(julian: User) -> None:
+    sent = video(julian, thread())
+    did(Row.Kind.SHARED_OPENED, sent, 3)
+    did(Row.Kind.SHARED_PRESSED, sent, 4)
+    played(sent, 0, started=False)
+
+    assert "watched" not in row()["groups"]
+    assert "never started" in row()["note"]["words"]
+
+
+def test_a_stay_and_a_press_on_a_shared_page_show_with_the_persons_rows(julian: User) -> None:
+    sent = video(julian, thread())
+    did(Row.Kind.SHARED_OPENED, sent, 3)
+    did(Row.Kind.SHARED_STAY, sent, 4, seconds=20)
+    did(Row.Kind.SHARED_CLICK, sent, 5, name="Make an ad", role="link")
+
+    (person,) = opened()["videos"][0]["people"]
+    assert [one["what"] for one in person["rows"]] == [
+        "pressed “Make an ad”",
+        "stayed 20 s on the page",
+        "opened",
+    ]
+
+
+def test_a_shop_with_no_account_shows_what_it_did_on_its_own_links_page(julian: User) -> None:
+    own = ShopLink.objects.create(shop_name="Oakridge", email="hi@oak.test", opened_at=at(1))
+    for minutes in (2, 2.05):
+        Row.objects.create(
+            kind=Row.Kind.CLICK,
+            at=at(minutes),
+            shop_link=own,
+            page="p",
+            details={"name": "Make my ad", "role": "button"},
+        )
+
+    (pressed,) = opened(f"link:{own.pk}")["link_page_rows"]
+
+    assert (pressed["label"], pressed["count"], pressed["group"]) == (
+        "Before signing in: Pressed “Make my ad” twice, over 3 s",
+        2,
+        "visitors",
+    )
