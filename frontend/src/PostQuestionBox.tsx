@@ -46,6 +46,8 @@ export function PostQuestionBox({ box, question }: { box: PostBox; question: Pos
       role="group"
       aria-labelledby={headingId}
       data-area="Post question"
+      data-thing={`Ad ${box.ad}`}
+      data-seen="Post question"
     >
       <div className="post-question-head">
         <div className="post-question-ask">

@@ -7,7 +7,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { showChat, startRecording } from "./pageSeen";
+import { sendWaiting, showChat, startRecording } from "./pageSeen";
 import { keepScreen } from "./screenKeeper";
 import { RecordingPage, recordingInPath } from "./RecordingPage";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
@@ -221,7 +221,8 @@ function AccountApp() {
   useEffect(() => {
     showChat(openId);
   }, [openId]);
-  useEffect(() => (records ? startRecording() : undefined), [records]);
+  const recorded = records ? account.email : undefined;
+  useEffect(() => (recorded === undefined ? undefined : startRecording(recorded)), [recorded]);
   // The shop's screen too, under the same page load, so after startRecording.
   const keepsScreen = records && account.records_screen === true;
   useEffect(() => (keepsScreen ? keepScreen() : undefined), [keepsScreen]);
@@ -259,6 +260,7 @@ function AccountApp() {
 
   async function leave() {
     try {
+      sendWaiting();
       await signOut();
     } catch {
       setError("Couldn't sign out. Try again.");

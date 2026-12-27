@@ -1,10 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
 
 /** Every tenth, so one taller than the screen is heard from as more of it comes on. */
-const STEPS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+export const HALF_STEPS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
 
 /** Half of it is on screen, or, for one taller than the screen, it fills half the screen. */
-function halfOn(entry: IntersectionObserverEntry): boolean {
+export function halfOn(entry: IntersectionObserverEntry): boolean {
   if (!entry.isIntersecting) return false;
   const screen = entry.rootBounds?.height ?? 0;
   return (
@@ -31,7 +31,7 @@ export function useHalfOnScreen(
       (entries) => {
         if (entries.some(halfOn)) latest.current();
       },
-      { threshold: STEPS },
+      { threshold: HALF_STEPS },
     );
     watcher.observe(target);
     return () => watcher.disconnect();

@@ -40,6 +40,7 @@ export function FixPointerBubble({
       className="fix-pointer"
       role="note"
       data-area={FIX_POINTER_AREA}
+      data-seen="Fix pointer"
       style={{ "--fix-pointer-arrow": "50%" } as CSSProperties}
     >
       <p className="fix-pointer-words">

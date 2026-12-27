@@ -156,7 +156,7 @@ export function Thumb({
     };
   }, [file]);
   return (
-    <figure className="photo-thumb">
+    <figure className="photo-thumb" data-said="A picked photo">
       <img
         ref={picture}
         src={previewUrl ?? ("url" in photo ? photo.url : undefined)}
@@ -167,6 +167,7 @@ export function Thumb({
         <button
           type="button"
           className="tap-area"
+          data-said="Remove a picked photo"
           aria-label={`Remove ${photo.name}`}
           onClick={onRemove}
         >

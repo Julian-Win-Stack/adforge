@@ -94,7 +94,7 @@ function TryView({
   const saveMenus = useSaveMenus();
   const title = clipFixTitle(clipFixName(scene, adLabel), attempt.version);
   return (
-    <li className="try" aria-label={attempt.name}>
+    <li className="try" aria-label={attempt.name} data-thing={`Scene ${scene}, ${attempt.name}`}>
       <FullscreenFrame video={player} name={`Watch Scene ${scene}, ${attempt.name} full screen`}>
         <video
           ref={player}
@@ -223,17 +223,19 @@ export function NoticeText({
   ) : (
     first
   );
+  // A problem is told once it was on screen (pageLooks.ts); its words only tell two apart there.
+  const seen = tone === "needs-you" && { "data-seen": "Problem notice", "data-seen-key": first };
   const checked = ownerCheck && <span>You checked it: looks {ownerCheck}.</span>;
   if (rest.length === 0) {
     return (
-      <p role="status" className={`notice ${tone}`}>
+      <p role="status" className={`notice ${tone}`} {...seen}>
         {line}
         {checked}
       </p>
     );
   }
   return (
-    <div role="status" className={`notice ${tone} notice-long`}>
+    <div role="status" className={`notice ${tone} notice-long`} {...seen}>
       <span>{line}</span>
       {checked}
       {open && <span className="notice-details">{rest.join("\n")}</span>}

@@ -144,7 +144,7 @@ export function AttachmentView({
     label === null && footage === null ? (
       media
     ) : (
-      <figure className="chat-media">
+      <figure className="chat-media" data-thing={label ?? undefined}>
         {media}
         {footage === null ? (
           <figcaption title={label!}>{label}</figcaption>
