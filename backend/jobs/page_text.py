@@ -62,7 +62,12 @@ footer, pop-ups and sign-up forms, and the site's cart, login and wishlist panel
 show their destination paths so you can tell when a row leads to other product pages. \
 When unsure, keep the block.
 
-Mark buyers' reviews and shoppers' questions and their answers as buyers' words."""
+Mark buyers' reviews and shoppers' questions and their answers as buyers' words.
+
+Also answer clothes_worn: is the product this page sells clothes a person wears? True for a \
+top, a shirt, a jersey, a hoodie, trousers, jeans, a skirt, a dress, a jacket, a coat, a \
+uniform or a set of these. False for everything else, including jewelry, watches, bags, \
+shoes, hats, scarves, gloves, underwear, socks, and clothes for a pet or a doll."""
 
 FILTER_INSTRUCTIONS = (
     _FILTER_BLOCK_RULES
@@ -95,6 +100,8 @@ class FilterAnswer(BaseModel):
 
     distractions: list[StrictInt]
     buyers_words: list[StrictInt]
+    # Whether the page sells clothes a person wears, which brings the try-on note.
+    clothes_worn: bool = False
 
 
 class ComparisonFilterAnswer(FilterAnswer):

@@ -68,6 +68,7 @@ from .producer_common import (
     whole_ad_reminder,
 )
 from .replan_go import owner_wrote_since_first_plan
+from .try_on import is_try_on
 
 
 class ReplannedScene(ScenePlan):
@@ -760,6 +761,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
         if self._container_advice:
             result += CONTAINER_ADVICE
+        if is_try_on((job.chosen_plan or {}).get("idea")):
+            result += TRY_ON_ADVICE
         result += self._words_advice
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
@@ -801,6 +804,14 @@ CONTAINER_ADVICE = (
     "show, so a container that first comes into view in the middle of a clip gets a size and "
     "look nobody chose. Start every shot that shows the container with it already in the "
     "starting picture."
+)
+
+TRY_ON_ADVICE = (
+    "\n\nThis plan is a try-on, so one fact about the picture model matters for it: it draws "
+    "each starting picture on its own, so the same clothes can come out longer or shorter from "
+    "shot to shot. Read in the shop's photos where the clothes end on the body (the hem, the "
+    "sleeves, the legs), and say it in the same words in every picture request that shows them "
+    "worn, such as 'the hem ends at mid-thigh, the sleeves end at the wrist'."
 )
 
 

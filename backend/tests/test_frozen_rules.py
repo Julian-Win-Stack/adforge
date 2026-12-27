@@ -1186,3 +1186,89 @@ def test_the_word_sizes_and_the_order_for_no_room_match_the_agreed_words() -> No
         "review keep every word, so they wrap, move or go smaller instead. A line never covers a "
         "face or the product to make room. "
     )
+
+
+# Julian judged the try-on on 3 paid ads and gave one fix, Dec 26 2026 (spec #2148): the person
+# wears the clothes in every scene, and no scene is the shop's own photo. The first note also
+# closes saved page answers, so it stays recognizable on replay.
+def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
+    from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS
+    from jobs.try_on_notes import (
+        TRY_ON_BEFORE_IDEAS,
+        TRY_ON_PICK_PICTURES_NOTE,
+        TRY_ON_PLAN_NOTE,
+    )
+
+    assert CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
+    assert TRY_ON_BEFORE_IDEAS == (
+        "This product is clothes a person wears, so idea 1 on the card is a try-on, and it is "
+        "your pick. A try-on is one person in one ordinary room, already dressed in the clothes, "
+        "checking how they fit. It is a fit check at a mirror that stands where the camera is: "
+        "they look at the clothes and move in them for themselves, and never show them to a "
+        "viewer. No mirror is seen, nobody talks, and music plays. It sells the piece one special "
+        "thing at a time: the viewer sees each one up close, sees it work, and reads what they "
+        "get from it.\n"
+        "First find what is special about this piece, before you write a shot. Read the page's "
+        "words and look at its photos: the photos show things the words leave out, such as the "
+        "cut, a trim, the stitching or how a collar sits. For each one, note where you found it. "
+        "How a part looks may come from a photo. A claim (a fabric, stretch, a number, what it "
+        "does) comes only from the page's words. Keep the 3 or 4 that make a buyer want this "
+        "piece over another like it, and only those a shop photo shows.\n"
+        "Its 5 or 6 scenes, 2 to 3 seconds each, about 14 seconds in all, 17 to 18 with the end "
+        "card. The same person wears the clothes in every one of them, in the same room, and "
+        "every scene is a new picture drawn with the clothes on that person:\n"
+        "1. Full length, already moving in the clothes, which are on from the first frame. Its "
+        "line on screen is the hook: what the buyer gets from this piece.\n"
+        "2. Then 3 or 4 close scenes, one for each special thing. The camera is close on that "
+        "part and it fills the frame. The person's hands prove it with one small action that gets "
+        "done within the scene. For an invented rain jacket: a hand slides into the hidden inside "
+        "pocket, a thumb goes through the loop at the cuff, fingers run along the taped seam. The "
+        "hands never pull or stretch the fabric, because the video model redraws fabric that is "
+        "pulled. A print, lace or a logo is shown the same way, worn: the camera moves in close "
+        "on it, the fabric stays still, and at most fingers run lightly along it. The shop's "
+        "photo of that part is what its picture is drawn from.\n"
+        "3. Last, full length: they walk toward the camera and stop.\n"
+        "Every line on screen sells. It takes a fact from the page and says what the buyer gets "
+        "from it, in a few words, with claims, numbers and materials in the shop's own wording. "
+        "It never names what the picture already shows. For the invented jacket, 'Thumb loops at "
+        "the cuff' is a label; 'Thumb loops keep your sleeves down' sells. The first scene and "
+        "each close scene have a line. When the page has reviews, one line in the ad is a real "
+        "review, or a part of one, word for word; it fits well on the last scene.\n"
+        "A try-on has no story, so the story order, the two pictures test, what the person misses "
+        "and the change do not apply to it. In its boxes: write 'Try-on' in kind and 'product "
+        "shots' in story_shape. In why_it_matters, list the special things you kept, and for each "
+        "one where you found it (the page's words or which photo) and what the buyer gets from "
+        "it. In proof, say for each one how its scene shows it on the person: the action, or the "
+        "camera moving in. Write 'product shots, no story' in buyer_moment, belief, change, "
+        "sentence and two_pictures_test, and tell the scenes in story. Its title starts with "
+        "'Try-on'.\n"
+        "The other two ideas are chosen as said above, with the try-on in the place of one story. "
+        "When the shop owner asked for something else, such as product shots only or no people, "
+        "their words decide."
+    )
+    assert TRY_ON_PICK_PICTURES_NOTE == (
+        "Now give each shot of the picked idea its picture, without rewriting the idea around the "
+        "pictures. In this ad every shot, the close ones too, is made the fifth way above: a new "
+        "picture drawn with draw_product_shots, showing the ad's own person wearing the clothes "
+        "in the ad's own room. The shop's photo that best shows the part the shot is about goes "
+        "in photo_this_way: the drawing starts from it and is checked against it, and the photo "
+        "itself is not the shot. This holds also when that photo shows the clothes flat, on a "
+        "stand or on another person: draw them worn by the ad's person. In every scene the "
+        "clothes fill the frame: full length means the person in the clothes takes up the height "
+        "of the frame, and close means the part does."
+    )
+    assert TRY_ON_PLAN_NOTE == (
+        "Planning the try-on. It is a fit check, as if the mirror stood where the camera is: the "
+        "person is seeing how the clothes sit, not showing them to a viewer. One person and one "
+        "ordinary room with light from a window, the same in every scene, and the person wears "
+        "the clothes in every scene. The first scene and the last show the clothes full length, "
+        "with the person as tall as the frame allows. In each close scene the camera is close on "
+        "its one special part, the part fills the frame, and the hands do that scene's one small "
+        "action, started and finished within its seconds. When eyes are in view, they are on the "
+        "clothes. The video model redraws fabric that is pulled hard, so the hands slide, smooth "
+        "and trace, and do not tug or stretch. In a close scene of a print, lace or a logo, the "
+        "camera moves in on it while it is worn, the fabric stays still, and at most fingers run "
+        "lightly along it. When the clothes carry a print, the viewer reads it in its close "
+        "scene; in the other scenes it stays flat and toward the camera. Keep the idea's lines on "
+        "screen, each on the scene it was written for, and a review line word for word."
+    )

@@ -11,9 +11,14 @@ from chat.models import Attachment, Message, Session
 from gateway.types import Happened, StepFinished, ToolUse
 from jobs import ad_words, end_card_example
 from jobs.models import PlanCard, ProducedItem, Scene
-from jobs.picture_rules import BEFORE_IDEAS, OLD_BEFORE_IDEAS_ALL, split_picture_answer
+from jobs.picture_rules import (
+    BEFORE_IDEAS,
+    CLOTHES_BEFORE_IDEAS,
+    OLD_BEFORE_IDEAS_ALL,
+    split_picture_answer,
+)
 
-from . import one_agent_note, plan_card, playbooks
+from . import one_agent_note, plan_card, playbooks, try_on
 from .loop import NO_WHY
 from .models import ProducerSummary, SystemNote, ToolCall
 from .plan_words import planned_lines
@@ -129,7 +134,12 @@ def append_to(call: ToolCall) -> str:
     if fresh:
         call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh
-    return BEFORE_IDEAS if first_page else closing
+    return _before_ideas(call.session) if first_page else closing
+
+
+def _before_ideas(session: Session) -> str:
+    """The note before the ideas, with the try-on when the page sells clothes a person wears."""
+    return CLOTHES_BEFORE_IDEAS if try_on.sells_clothes(session) else BEFORE_IDEAS
 
 
 def _gave_page_advice(session: Session) -> bool:
@@ -233,7 +243,7 @@ def for_summary(
         for words in (*tool_texts, *recovery_texts)
         for closing in (BEFORE_IDEAS, *OLD_BEFORE_IDEAS_ALL)
     ):
-        final_guidance = BEFORE_IDEAS
+        final_guidance = _before_ideas(session)
     return pages, recovery_pages, final_guidance
 
 
