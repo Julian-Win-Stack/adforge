@@ -14,7 +14,7 @@ from django.utils import timezone
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
-from agents import tasks
+from agents import queued_steps, tasks
 from agents.models import ToolCall
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -227,8 +227,10 @@ def test_a_live_or_waiting_step_is_never_failed_as_dead(
     checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     step = queued_film(fake_model, steps, say)
+    monkeypatch.setattr(queued_steps, "waiting", lambda: {step.pk})
     long_ago = timezone.now() - timedelta(minutes=30)
     # Queued even for a long time is safe: no worker has taken the step.
     SceneStep.objects.filter(pk=step.pk).update(seen_at=long_ago)
