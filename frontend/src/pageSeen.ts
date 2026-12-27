@@ -1,7 +1,8 @@
 /** The page's own record of what a shop owner does (spec #1766, "What the page records"):
  * each visit, every click and tap, the first keystroke in a text box, calls that failed,
- * video plays and how far, downloads, and the founding offer coming on screen. Page-wide
- * listeners do it all, so the app's pieces only name their regions (`data-area`).
+ * plays (`pagePlays.ts`), downloads (`pageDownloads.ts`), and the founding offer coming on
+ * screen. Page-wide listeners do it all, so the app's pieces only name their regions
+ * (`data-area`).
  *
  * It runs only for an account the server says to record (`records_activity`), and on a
  * shared video's page for its plays and downloads. Nothing typed is ever read: a text box
@@ -11,6 +12,7 @@
 
 import { csrfToken, onCallFailed, type FounderVideo, type WrittenIn } from "./api";
 import { pageId } from "./lastTouch";
+import { clickIsApps, watchDownloads } from "./pageDownloads";
 import {
   areaOf,
   boxLabel,
@@ -22,6 +24,7 @@ import {
   ownWords,
   typedBox,
 } from "./pageNames";
+import { forgetPlays, mediaFailed, ownFile, playsLeft, watchPlays } from "./pagePlays";
 
 /** One thing that happened. Its `id` is made for it when it has none; a row that grows (a play)
  * is queued again with the same one. */
@@ -66,8 +69,6 @@ const stopsSeen = new Set<string>();
 const questionsSeen = new Set<string>();
 /** Boxes of a shared page already reported as written in this page load. */
 const boxesWritten = new Set<string>();
-/** Our videos already reported as failing to load this page load. */
-const videosFailed = new Set<string>();
 
 export function swallow<A extends unknown[]>(work: (...args: A) => void): (...args: A) => void {
   return (...args) => {
@@ -174,6 +175,7 @@ async function send(now: Recording, shown: boolean, keepalive = false) {
 // --- Presses ---------------------------------------------------------------------------------
 
 const onClick = swallow((event: MouseEvent) => {
+  if (clickIsApps()) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
   const area = cut(areaOf(target), NAME_LIMIT);
@@ -187,17 +189,13 @@ const onClick = swallow((event: MouseEvent) => {
     queue({ kind: "click", name: cut(own, NAME_LIMIT), role: "", area, control: false });
     return;
   }
-  const row: Row = {
+  queue({
     kind: "click",
     name: cut(controlName(control), NAME_LIMIT),
     role: controlRole(control),
     area,
     control: true,
-  };
-  if (control instanceof HTMLAnchorElement && control.hasAttribute("download")) {
-    row.download = control.getAttribute("href") ?? "";
-  }
-  queue(row);
+  });
 });
 
 // --- Typing --------------------------------------------------------------------------------
@@ -218,93 +216,14 @@ const onInput = swallow((event: Event) => {
   });
 });
 
-// --- Plays ---------------------------------------------------------------------------------
-
-type Play = { id: string; video: string; from: number; furthest: number };
-const plays = new Map<HTMLVideoElement, Play>();
-
-/** The video's address on this site, when it is one of ours (`/media/` or `/shared/`). A
- * player that plays a saved `blob:` copy names its real address in `data-video`. */
-function ownVideo(video: HTMLVideoElement): string | null {
-  // Julian's own video in the offer's box is no ad: its looks say how far it played.
-  if (video.hasAttribute(FOUNDER_VIDEO)) return null;
-  const raw =
-    video.getAttribute("data-video") ||
-    video.currentSrc ||
-    video.getAttribute("src") ||
-    video.querySelector("source")?.src;
-  if (!raw) return null;
-  let path = raw;
-  try {
-    const url = new URL(raw, window.location.href);
-    if (url.origin === window.location.origin) path = url.pathname;
-  } catch {
-    // Kept as written.
-  }
-  return path.startsWith("/media/") || path.startsWith("/shared/") ? path : null;
-}
-
 function seconds(value: number): number | null {
   return Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
 }
 
-function reportPlay(video: HTMLVideoElement, play: Play, ended: boolean) {
-  play.furthest = Math.max(play.furthest, video.currentTime || 0);
-  queue({
-    kind: "play",
-    id: play.id,
-    video: play.video,
-    from: seconds(play.from),
-    furthest: seconds(ended && Number.isFinite(video.duration) ? video.duration : play.furthest),
-    length: seconds(video.duration),
-    ended,
-  });
-}
-
-const onMedia = swallow((event: Event) => {
-  const video = event.target;
-  if (!(video instanceof HTMLVideoElement)) return;
-  let play = plays.get(video);
-  if (event.type === "timeupdate") {
-    if (play) play.furthest = Math.max(play.furthest, video.currentTime || 0);
-    return;
-  }
-  if (event.type === "play") {
-    if (play) return;
-    const address = ownVideo(video);
-    if (address === null) return;
-    const from = video.currentTime || 0;
-    play = { id: pageId(), video: address, from, furthest: from };
-    plays.set(video, play);
-    reportPlay(video, play, false);
-    return;
-  }
-  if (!play) return;
-  reportPlay(video, play, event.type === "ended");
-  if (event.type === "ended") plays.delete(video);
-});
-
-/** One of our videos failed to load (spec #1830): once per address per page load. An error
- * on a `<source>` is its video's. */
-const onVideoError = swallow((event: Event) => {
-  const target = event.target;
-  const video =
-    target instanceof HTMLVideoElement
-      ? target
-      : target instanceof HTMLSourceElement && target.parentElement instanceof HTMLVideoElement
-        ? target.parentElement
-        : null;
-  if (!video) return;
-  const address = ownVideo(video);
-  if (address === null || videosFailed.has(address)) return;
-  videosFailed.add(address);
-  queue({ kind: "video_failed", video: address, error: video.error?.code ?? null });
-});
-
-/** Reports how far each play still going has reached, before the tab goes. */
-function reportPlaysGoing() {
+/** Reports how far each look and play still going has reached, before the tab goes. */
+function reportGoing() {
   looks.forEach(reportLook);
-  plays.forEach((play, video) => reportPlay(video, play, false));
+  playsLeft();
 }
 
 // --- Failed calls ----------------------------------------------------------------------------
@@ -363,13 +282,11 @@ function begin(address: string, app: boolean): Recording {
     stops: [],
   };
   recording = now;
-  for (const kind of ["play", "pause", "ended", "timeupdate"] as const) {
-    listen(now, kind, onMedia);
-  }
+  now.stops.push(watchPlays());
   const hidden = swallow(() => {
     if (now.away) return;
     now.away = true;
-    reportPlaysGoing();
+    reportGoing();
     if (now.timer !== null) clearTimeout(now.timer);
     now.timer = null;
     void send(now, false, true);
@@ -398,7 +315,8 @@ export function startRecording(): () => void {
     const now = begin("/api/seen/", true);
     listen(now, "click", onClick);
     listen(now, "input", onInput);
-    listen(now, "error", onVideoError);
+    listen(now, "error", swallow(mediaFailed));
+    now.stops.push(watchDownloads());
     now.stops.push(onCallFailed(swallow(reportFailedCall)));
     const ping = setInterval(
       swallow(() => {
@@ -434,7 +352,7 @@ export function startSharedRecording(token: string): () => void {
   try {
     const now = begin(`/api/shared/${encodeURIComponent(token)}/seen/`, false);
     const pressed = new Set<string>();
-    listen(now, "error", onVideoError);
+    listen(now, "error", swallow(mediaFailed));
     listen(
       now,
       "click",
@@ -443,7 +361,7 @@ export function startSharedRecording(token: string): () => void {
         if (!(target instanceof Element)) return;
         const button = target.closest('button[aria-label="Play video"]');
         const video = button?.closest(".play-through-frame")?.querySelector("video");
-        const address = video ? ownVideo(video) : null;
+        const address = video ? ownFile(video) : null;
         if (address === null || pressed.has(address)) return;
         pressed.add(address);
         queue({ kind: "pressed", video: address });
@@ -471,7 +389,6 @@ function stopRecording() {
       // Recording never breaks the app.
     }
   });
-  plays.clear();
 }
 
 /** The chat now open (null for none). A change, and the open chat when recording starts,
@@ -679,6 +596,6 @@ export function forgetForTests() {
   stopsSeen.clear();
   questionsSeen.clear();
   boxesWritten.clear();
-  videosFailed.clear();
+  forgetPlays();
   viewerThisLoad = null;
 }

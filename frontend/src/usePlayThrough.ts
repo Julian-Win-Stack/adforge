@@ -77,13 +77,19 @@ const AT_REST: PlayThroughState = {
   fullscreen: false,
 };
 
-/** The way to drop each waiting video's pending start. */
-const pendings = new WeakMap<HTMLVideoElement, () => void>();
+/** For each watched video, whether a start is waiting and the way to drop it. */
+const pendings = new WeakMap<HTMLMediaElement, { waiting: () => boolean; drop: () => void }>();
+
+/** Whether a start of this video waits until it can play through, for the page's record of its
+ * plays: held like that it is paused, though nobody paused it. */
+export function isPreparing(video: HTMLMediaElement): boolean {
+  return pendings.get(video)?.waiting() ?? false;
+}
 
 /** Drops a video's pending start, for a control that takes the viewer away from it (Mark a
  * fix). A waiting video is already paused, so its `pause()` alone changes nothing. */
 export function cancelPreparing(video: HTMLVideoElement | null) {
-  if (video) pendings.get(video)?.();
+  if (video) pendings.get(video)?.drop();
 }
 
 /**
@@ -281,8 +287,11 @@ export function usePlayThrough(
       refresh();
     }
 
-    pendings.set(player, () => {
-      if (pending) stop();
+    pendings.set(player, {
+      waiting: () => pending,
+      drop: () => {
+        if (pending) stop();
+      },
     });
     if (player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) pictured = true;
     document.addEventListener("fullscreenchange", refresh);

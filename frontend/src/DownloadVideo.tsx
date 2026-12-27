@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import { DownloadLock } from "./downloadLock";
+import { clickForApp, sharedFromMenu, shareStopped } from "./pageDownloads";
 import { isPreviewCopy } from "./previewCopy";
 import { isTouchScreen } from "./touchScreen";
 
@@ -91,16 +92,18 @@ function OpenDownload({
 
   function downloadPlainly() {
     plain.current = true;
-    link.current?.click();
+    clickForApp(link.current);
   }
 
   async function share(file: File, waited: boolean) {
     try {
       await navigator.share({ files: [file] });
       setMode("rest");
+      sharedFromMenu(url, link.current, label ?? "Download");
       onDownloaded?.();
     } catch (error) {
       const kind = error instanceof DOMException ? error.name : "";
+      shareStopped(url, link.current, kind === "AbortError" ? "closed" : "failed");
       if (kind === "AbortError") {
         setMode("rest");
       } else if (kind === "NotAllowedError" && waited) {

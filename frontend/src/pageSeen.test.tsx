@@ -294,6 +294,8 @@ test("the out-of-ads stop box sends out_of_ads_shown once per chat", async () =>
 /** A video whose time and length the test sets, as jsdom plays nothing. */
 function fakeVideo(video: HTMLVideoElement, length: number) {
   let time = 0;
+  let paused = true;
+  Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
   Object.defineProperty(video, "duration", { configurable: true, get: () => length });
   Object.defineProperty(video, "currentTime", {
     configurable: true,
@@ -302,6 +304,7 @@ function fakeVideo(video: HTMLVideoElement, length: number) {
   });
   return (at: number, event?: string) => {
     time = at;
+    if (event) paused = event !== "play";
     fireEvent(video, new Event(event ?? "timeupdate"));
   };
 }
@@ -350,7 +353,7 @@ test("a video from anywhere else, or one that never plays, makes no play row", a
   expect(rows(sent).filter((row) => row.kind === "play")).toEqual([]);
 });
 
-test("the download link's click carries its address", async () => {
+test("a download link the browser took is a plain click and a download", async () => {
   const sent = serve();
   render(
     <section data-area="Your ads panel">
@@ -359,9 +362,7 @@ test("the download link's click carries its address", async () => {
   );
   stop = startRecording();
 
-  const link = screen.getByText("Download");
-  link.addEventListener("click", (event) => event.preventDefault());
-  fireEvent.click(link);
+  fireEvent.click(screen.getByText("Download"));
   await flush();
 
   expect(rows(sent)).toEqual([
@@ -370,9 +371,16 @@ test("the download link's click carries its address", async () => {
       name: "Download",
       role: "link",
       area: "Your ads panel",
-      download: "/media/sessions/s1/ad.mp4",
+    }),
+    expect.objectContaining({
+      kind: "download",
+      how: "link",
+      name: "Download",
+      area: "Your ads panel",
+      video: "/media/sessions/s1/ad.mp4",
     }),
   ]);
+  expect(rows(sent)[0]).not.toHaveProperty("download");
 });
 
 /** An IntersectionObserver the test drives: `show(ratio)` tells every watcher. */
