@@ -19,6 +19,8 @@ import pytest
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
+from activity import staff_looks
+
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts/deploy-check"
 sys.path.insert(0, str(SCRIPTS))
 records: Any = importlib.import_module("record")
@@ -511,6 +513,18 @@ def test_a_tab_sends_the_machine_only_reads_even_while_it_closes(
     asked = {(request.method, request.path) for request, _ in httpserver.log}
     assert asked - {("GET", "/favicon.ico")} == {("GET", "/tab"), ("GET", "/api/news/")}
     assert kept.close()["failures"] == 0
+
+
+def test_a_shared_page_is_opened_with_the_viewer_id_the_app_leaves_out(
+    tabs: Any, httpserver: HTTPServer
+) -> None:
+    shows(httpserver)
+    tab = tabs()
+
+    # The key is the page's and the id the app's, or the robot counts as a person.
+    page = (SCRIPTS.parents[1] / "frontend/src/pageSeen.ts").read_text()
+    (key,) = re.findall(r'VIEWER_KEY = "(.+)"', page)
+    assert tab.page.evaluate("key => localStorage.getItem(key)", key) == staff_looks.ROBOT_VIEWER
 
 
 def test_a_tabs_bad_and_slow_requests_are_failures(

@@ -41,6 +41,12 @@ _ONLY_READS = """(() => {
   };
   navigator.sendBeacon = () => true;
 })()"""
+# The viewer id a shared page sends, kept where the page keeps it (frontend/src/pageSeen.ts). The
+# app knows it as the robot's and counts no open of it (backend/activity/staff_looks.py).
+ROBOT_VIEWER = "deploy-check-robot"
+_IS_THE_ROBOT = f"""(() => {{
+  try {{ localStorage.setItem("adforge.watcher", "{ROBOT_VIEWER}"); }} catch {{}}
+}})()"""
 _WHERE_THE_VIDEO_IS = """() => {
   const video = document.querySelector("video");
   if (!video) return null;
@@ -72,6 +78,7 @@ class Tab:
         headers = {"Authorization": f"Bearer {machine.key}"} if part == "chat tab" else {}
         self.context = browser.new_context(extra_http_headers=headers)
         self.context.add_init_script(_ONLY_READS)
+        self.context.add_init_script(_IS_THE_ROBOT)
         self.context.route("**/*", self._only_reads)
         self.page: Page = self.context.new_page()
         self.page.on("request", self._asked)
@@ -265,7 +272,7 @@ def browse(
 
         chat = opened("chat tab", f"/chats/{chat_id}")
         while not stopping.soon.is_set():
-            # A new viewer each time: the page plays a video it has saved from the browser's
+            # A new browser store each time: the page plays a video it has saved from the browser's
             # own store, with no request at all.
             shared = opened("video tab", f"/watch/{link_code}")
             watching = Watching()

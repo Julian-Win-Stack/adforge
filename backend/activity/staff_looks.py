@@ -2,7 +2,8 @@
 is left out already (`recording.viewer_is_staff`). On top of that, every internet address a
 signed-in staff account uses is remembered, and a shared link's open or report from one seen
 within COUNTS_FOR is not recorded; the viewer id it came with becomes staff's from then on,
-on any address. Staff can also press This was me on a row (`hide`). Viewer addresses are
+on any address. Staff can also press This was me on a row (`hide`). The robot that plays a user
+during a deploy (scripts/deploy-check) is staff too, by its viewer id. Viewer addresses are
 only compared, never stored."""
 
 import ipaddress
@@ -26,6 +27,9 @@ from .models import Row, StaffAddress, StaffViewer
 COUNTS_FOR = timedelta(days=30)
 # Each process writes an address's time at most this often.
 REMEMBER_EVERY = timedelta(minutes=5)
+
+# The viewer id the deploy robot's browser sends (scripts/deploy-check/browser.py).
+ROBOT_VIEWER = "deploy-check-robot"
 
 _written: dict[str, datetime] = {}
 _lock = threading.Lock()
@@ -107,6 +111,8 @@ def is_staff_look(request: HttpRequest, viewer: str, *, now: datetime | None = N
 
 def is_staff_viewer(viewer: str) -> bool:
     """Whether this viewer id is staff's already. Unlike `is_staff_look`, marks nobody."""
+    if viewer == ROBOT_VIEWER:
+        return True
     return bool(viewer) and StaffViewer.objects.filter(viewer=viewer).exists()
 
 
@@ -134,7 +140,7 @@ def _add_viewer(viewer: str, now: datetime) -> None:
 
 
 def staff_viewers() -> set[str]:
-    return set(StaffViewer.objects.values_list("viewer", flat=True))
+    return {ROBOT_VIEWER, *StaffViewer.objects.values_list("viewer", flat=True)}
 
 
 def counts(row: Row, viewers: set[str]) -> bool:
