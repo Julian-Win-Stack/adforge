@@ -971,6 +971,7 @@ function Workspace({
                 : all,
             );
           }}
+          onGone={(id) => forgetSessions(new Set([id]))}
           onAdsReady={(id, ads) => {
             setReady((before) => {
               const kept = before !== null && before.session === id ? before.ads : [];

@@ -442,6 +442,9 @@ export type Sent = { session: Session; message: Message };
 /** A request the server refused. The message is the server's reason, ready to show. */
 export class ApiError extends Error {}
 
+/** The chat asked for was deleted, or isn't this person's: asking again can't bring it back. */
+export class ChatGone extends ApiError {}
+
 /** A request refused because the chat's owner has no ads left to start, or is paused. */
 export class LimitReachedError extends ApiError {
   constructor(
@@ -1643,6 +1646,7 @@ export async function getMessagesSince(
       headers: { "X-Step-Line-Format": "parts" },
     },
   );
+  if (response.status === 404) throw new ChatGone("This chat was deleted.");
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
   const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   INITIAL_SCENE_PLAN,
+  ChatGone,
   LimitReachedError,
   type FreeAdsLimit,
   answerPlanCard,
@@ -95,6 +96,7 @@ export function Chat({
   onMultipleAds,
   onWaitingChanged,
   onAdsReady,
+  onGone,
   onFinishedAdShown,
   copiedFrom = null,
   someoneElses = false,
@@ -130,6 +132,8 @@ export function Chat({
   /** The ads whose finished videos a poll brought while the browser tab was hidden, so the
    * tab can call the owner back. Never the ads a chat already had when it was opened. */
   onAdsReady?: (sessionId: string, ads: number[]) => void;
+  /** The server has this chat no more (deleted in another tab, say): the app leaves it. */
+  onGone?: (sessionId: string) => void;
   /** A finished ad is in the chat, shown on opening or just arrived. */
   onFinishedAdShown?: (sessionId: string) => void;
   /** For a copy just made, the name of the session it was copied from. */
@@ -292,6 +296,7 @@ export function Chat({
   }
   // Asks the server for what's new now, instead of at the next tick; set while polling runs.
   const pollNow = useRef<() => void>(() => {});
+  const leaveGone = useEffectEvent((id: string) => onGone?.(id));
   const showTitle = useEffectEvent((id: string, name: string) => onTitleChanged?.(id, name));
 
   /** Opens the ads panel on an ad, and on one of its scenes when the app asks about it. */
@@ -491,8 +496,14 @@ export function Chat({
         );
         setTaken(polled.taken);
         setPollError(null);
-      } catch {
+      } catch (error) {
         if (stopped) return;
+        if (error instanceof ChatGone) {
+          // No next poll: every later one would answer the same.
+          stopped = true;
+          leaveGone(sessionId as string);
+          return;
+        }
         setPollError("Lost contact with the server. Still trying...");
       } finally {
         asking = false;
