@@ -139,6 +139,15 @@ def _written(
         "id": str(session.pk),
         "name": session.name,
         "owner_email": owner.email if owner is not None else None,
+        # An account has another id on another deployment, so who sent a message goes by email.
+        "senders": {
+            str(pk): email
+            for pk, email in session.messages.exclude(sent_by=None)
+            .order_by()
+            .values_list("sent_by", "sent_by__email")
+            .distinct()
+            if email
+        },
         "folder": session.folder.name if session.folder is not None else None,
         "rows": counts,
         "files": sorted(named),

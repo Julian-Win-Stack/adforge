@@ -172,7 +172,7 @@ function Block({
         <p key={one.email} className="story-warn">
           This browser is also {one.email}:{" "}
           {one.did.map((did, index) => (
-            <span key={did.what}>
+            <span key={index}>
               {index > 0 && "; "}
               {did.what}, <When at={did.at} words={exactTime(did.at)} />
             </span>

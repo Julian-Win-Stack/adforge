@@ -31,7 +31,7 @@ from . import (
 )
 from .lines import ALL_SHARED
 from .models import Row, SharedAnswer, Visit
-from .words import best_play, reached_the_end
+from .words import best_play, reached_the_end, why_not_played
 
 ANSWER_CUT = 80
 # An account this close to a visit was made in it.
@@ -753,8 +753,9 @@ def _story(shop: _Shop, found: _Everything) -> dict[str, Any]:
 def _other_shops(
     shop: _Shop, found: _Everything, viewers: set[str]
 ) -> dict[str, list[dict[str, Any]]]:
-    """What proves that these browsers are another shop's too, by browser: it opened a video that
-    shop was sent, or used its account. Each with its first time."""
+    """What proves that these browsers are another shop's too, by browser: it made or used that
+    shop's account. Its opens of a video that shop was sent are told with it, but prove nothing
+    alone: a video can be forwarded. Each with its first time."""
     viewers = viewers - found.viewers
     known: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -763,17 +764,6 @@ def _other_shops(
         one = known.setdefault((viewer, other.key), {"email": email or other.name, "did": []})
         one["did"].append({"what": what, "at": at})
 
-    for other in found.shops.values():
-        if other is shop or not other.known:
-            continue
-        opened: dict[str, tuple[datetime, str]] = {}
-        for one in other.videos:
-            for row in one.rows:
-                if row.viewer in viewers:
-                    first = (row.at, one.name)
-                    opened[row.viewer] = min(opened.get(row.viewer, first), first)
-        for viewer, (at, name) in opened.items():
-            add(viewer, other, f"opened the {name} you sent that shop", at)
     used: set[tuple[str, int]] = set()
     for visit in (
         Visit.objects.filter(viewer__in=viewers, user__in=timeline.shops(), by_staff=False)
@@ -792,6 +782,14 @@ def _other_shops(
             ("made that account", joined) if made else ("used that account", visit.started_at)
         )
         add(visit.viewer, its, what, at)
+    for viewer, key in known:
+        other = found.shops[key]
+        opens = [
+            (row.at, one.name) for one in other.videos for row in one.rows if row.viewer == viewer
+        ]
+        if opens:
+            at, name = min(opens)
+            add(viewer, other, f"opened the {name} you sent that shop", at)
     by_viewer: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for (viewer, _), its_shop in known.items():
         its_shop["did"].sort(key=lambda did: did["at"])
@@ -1006,9 +1004,7 @@ def _person_steps(
         if len(plays) > 1 and any(reached_the_end(one.details) for one in plays):
             watched["words"] += f" · {len(plays)} plays"
     else:
-        wrong = next(
-            (r for r in rows if r.kind in (Row.Kind.SHARED_FAILED, Row.Kind.SHARED_PRESSED)), None
-        )
+        wrong = why_not_played(rows)
         words = timeline.shared_words(wrong) if wrong else "didn't press play"
         watched = {"words": words[0].upper() + words[1:], "warn": wrong is not None}
     steps = [

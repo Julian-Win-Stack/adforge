@@ -268,7 +268,6 @@ export type SentVideo = {
   mine: SharedLinkRow[];
 };
 
-/** Everything about one shop. */
 /** What one shop did, told from the start: the videos it was sent, and each time it came. */
 export type ShopStory = {
   videos: StoryVideo[];
@@ -345,10 +344,12 @@ export type ShopChatMessage = {
   id: number;
   at: string;
   what: string;
-  text: string;
+  /** Null on one the shop took back: its words are gone. */
+  text: string | null;
   by_staff: boolean;
 };
 
+/** Everything about one shop. */
 export type WholeShop = {
   key: string;
   account: number | null;

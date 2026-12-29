@@ -9,7 +9,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.db.migrations.recorder import MigrationRecorder
 
-from activity import shops, story, timeline
+from activity import shops, story, timeline, words
 from activity.lines import Line
 from activity.models import Row, SharedAnswer, Visit
 from chat import messages
@@ -90,7 +90,7 @@ def test_what_was_said_is_told_with_its_words_and_files() -> None:
         line(0, "message", "Sent a message with 1 file", message=1),
         line(5, "message", "Sent a message with 2 files", message=2),
         line(10, "agent_said", by="app", message=3),
-        line(20, "message", "Sent a message, written by julian@example.com", "staff", message=4),
+        line(20, "message", "Sent a message", "staff", message=4),
         line(30, "fixes_sent", "Sent 2 fixes on Ad 1", message=5),
     ]
     said = {
@@ -118,11 +118,28 @@ def test_what_staff_wrote_after_they_left_is_no_part_of_a_block() -> None:
     lines = [
         line(0, "message", message=1),
         line(100, "agent_said", by="app", message=2),
+        line(200, "link_made", "Made a shared link", by="staff"),
+        line(300, "ad_finished", "Finished ad 1", by="app"),
         line(4000, "message", by="staff", message=3),
         line(4010, "agent_said", by="app", message=4),
     ]
     said = {1: story.Said("hi"), 2: story.Said("done"), 3: story.Said("x"), 4: story.Said("y")}
-    assert told(lines, said=said) == ["Shop wrote “hi”", "Agent answered “done”"]
+    assert told(lines, said=said) == [
+        "Shop wrote “hi”",
+        "Agent answered “done”",
+        "Finished ad 1",
+    ]
+
+
+def test_a_question_and_its_answer_are_told() -> None:
+    lines = [
+        line(0, "question_asked", "Asked about scene 2", by="app", text="Red or blue?"),
+        line(9, "question_answered", "Answered the question", text="Blue"),
+    ]
+    assert told(lines) == [
+        "Asked about scene 2 “Red or blue?”",
+        "Shop answered the question “Blue”",
+    ]
 
 
 def test_scrolls_taps_and_short_looks_away_are_left_out() -> None:
@@ -147,11 +164,35 @@ def test_scrolls_taps_and_short_looks_away_are_left_out() -> None:
             ),
         )
     ]
-    # 10 s away, and then 1 min 5 s.
+    # 10 s away, which is never told, and then 1 min 5 s.
     assert told(lines, visits) == [
         "Shop wrote “hi”",
         "Came to the app",
-        "Away from the tab twice, 1 min 15 s in all",
+        "Away from the tab for 1 min 5 s",
+        "Left: closed the page or moved on",
+    ]
+
+
+def hidden(start: float, end: float) -> list[Line]:
+    """The page left the screen, and came back."""
+    return [line(start, "visit_ended", page="p1"), line(end, "visit_started", page="p1")]
+
+
+def test_a_long_look_away_is_told_also_when_a_press_led_to_it() -> None:
+    twice = line(0, "away", "", folded=[*hidden(0, 70), *hidden(80, 200)], count=2)
+    terms = press(300, "Terms", new_tab=True)
+    terms.folded = hidden(301, 601)
+    assert told([twice]) == ["Away from the tab twice, 3 min 10 s in all"]
+    assert told([terms, line(610, "message", text="ok")]) == [
+        "Away from the tab for 5 min",
+        "Shop wrote “ok”",
+    ]
+
+
+def test_closing_the_page_and_opening_it_again_later_is_told() -> None:
+    visits = [visit(0, 60, pk=1), visit(30, 90, pk=2, page="p2"), visit(390, 400, pk=3, page="p3")]
+    assert told([], visits) == [
+        "Away from the app for 5 min",
         "Left: closed the page or moved on",
     ]
 
@@ -193,12 +234,23 @@ def test_the_same_problem_is_one_row_in_a_block() -> None:
         failed(2, 401, 15, 41),
         failed(50, 404, 1, 0),
         line(60, "app_error", details={"message": "x is undefined"}),
+        line(70, "slow_call", details={"ms": 9000}),
+        line(80, "offline"),
+        line(90, "video_failed", details={"what": "finished_ad", "ad": 1}),
     ]
     assert told(lines)[1:] == [
         "Problem: the app refused to load the chat 24 times in 42 s (not signed in)",
         "Problem: the app refused to load the chat (not found)",
         "Problem: the app hit an error: x is undefined",
+        "Problem: the app was slow, 9 s",
+        "Problem: they lost the internet connection",
+        "Problem: finished ad 1 wouldn't load",
     ]
+
+
+def test_every_call_the_app_names_can_be_told_as_refused() -> None:
+    for _, _, doing in words._CALLS:
+        assert doing.split()[0] in words._TO, doing
 
 
 def test_a_play_says_how_far_it_got_and_an_old_one_reads_as_before() -> None:
@@ -222,6 +274,7 @@ def test_how_a_block_ended() -> None:
     now = visit(0, 60, "")
     assert told([], [now], live=now) == ["Still here"]
     assert told([], [visit(0, 60, "hidden")]) == ["Left: switched away and didn't come back"]
+    assert told([], [visit(0, 60, "")]) == ["Left: the page stopped answering"]
     # They did something on the sign-in page after the app's page was gone.
     assert told([line(90, "page_shown")], [visit(0, 60, "hidden")]) == ["Left"]
     assert told([line(60, "signed_out")], [visit(0, 60, "signed_out")]) == ["Signed out and left"]
@@ -239,6 +292,18 @@ def test_a_block_says_which_other_shop_its_browser_is() -> None:
     assert blocks([], [visit(0, 60, viewer="b1")], also=also)[0]["also"] == [known]
     assert blocks([], [visit(0, 60, viewer="b2")], also=also)[0]["also"] == []
     assert blocks([], [visit(0, 60, viewer="b1", by_staff=True)], also=also)[0]["also"] == []
+
+
+def test_what_shows_the_other_shop_is_joined_from_all_browsers_of_a_block() -> None:
+    first, last = {"what": "opened", "at": at(1)}, {"what": "made that account", "at": at(9)}
+    also = {
+        "b1": [{"email": "info@other.example", "did": [last]}],
+        "b2": [{"email": "info@other.example", "did": [first]}],
+    }
+    visits = [visit(0, 60, viewer="b1"), visit(10, 60, viewer="b2", page="p2")]
+    for _ in range(2):  # What the blocks share is not changed.
+        (joined,) = blocks([], visits, also=also)[0]["also"]
+        assert joined == {"email": "info@other.example", "did": [first, last]}
 
 
 def shared(kind: Row.Kind, seconds: float, viewer: str = "b1", **said: Any) -> Row:
@@ -270,6 +335,20 @@ def test_a_sent_video_says_what_each_browser_did_with_it() -> None:
     ]
     assert second["watched"] == "watched to 0:05 of 0:15"
     assert second["did"] == ["pressed Download and was asked for a card"]
+
+
+def test_a_sent_video_nobody_played_says_why() -> None:
+    opened = shared(Row.Kind.SHARED_OPENED, 1)
+    pressed = shared(Row.Kind.SHARED_PRESSED, 9)
+    failed = shared(Row.Kind.SHARED_FAILED, 5)
+    for rows, watched, warn in (
+        ([opened], "didn't press play", False),
+        ([failed, opened], "the video wouldn't load", True),
+        # The last thing that went wrong, as the steps under the story say.
+        ([pressed, failed, opened], "pressed play, but it never started", True),
+    ):
+        (person,) = story.sent_video(rows, [], None)["people"]
+        assert (person["watched"], person["warn"]) == (watched, warn)
 
 
 def test_a_sent_video_nobody_opened_says_so_only_when_it_can_be_known() -> None:
@@ -322,6 +401,16 @@ def test_a_browser_of_two_shops_is_told_on_the_shops_own_page(julian: User) -> N
         session=link.attachment.message.session,
         viewer="b1",
     )
+    # Another shop's video that was forwarded to this one says nothing of whose browser it is.
+    other = sent_to("hello@mugs.example", julian)
+    User.objects.create_user("hello@mugs.example", date_joined=at(3))
+    Row.objects.create(
+        kind=Row.Kind.SHARED_OPENED,
+        at=at(60),
+        shared_video=other,
+        session=other.attachment.message.session,
+        viewer="b1",
+    )
     found = shops.one("shop:hello@pearls.example", "https://app.example/")
     assert found is not None
     (video,) = found["story"]["videos"]
@@ -344,9 +433,24 @@ def test_a_message_staff_wrote_in_a_shops_chat_is_not_the_shops(julian: User) ->
     messages.add(session, role=Message.Role.USER, text="I fixed it", sent_by=julian)
     found = timeline.gathered(shop)
     (wrote,) = [one for one in found.lines if one.kind == "message"]
-    assert (wrote.by, wrote.label) == (
+    assert (wrote.by, wrote.told) == (
         "staff",
         "Sent a message, written by julian@example.com",
     )
     first_message = next(one for one in found.person.steps if one.key == "first_message")
     assert first_message.at is None
+
+
+@pytest.mark.django_db
+def test_a_browser_that_used_another_shops_older_account_is_told(julian: User) -> None:
+    sent_to("hello@pearls.example", julian)
+    pearls = User.objects.create_user("hello@pearls.example", date_joined=at(3))
+    libas = User.objects.create_user("info@libas.example", date_joined=at(4))
+    about = {"last_seen_at": at(9000), "device": "computer", "browser": "Chrome", "viewer": "b1"}
+    Visit.objects.create(user=pearls, page="p1", started_at=at(8000), **about)
+    Visit.objects.create(user=libas, page="p2", started_at=at(8500), **about)
+    found = shops.one("shop:hello@pearls.example", "https://app.example/")
+    assert found is not None
+    assert found["story"]["blocks"][0]["also"] == [
+        {"email": "info@libas.example", "did": [{"what": "used that account", "at": at(8500)}]}
+    ]

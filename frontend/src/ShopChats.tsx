@@ -25,7 +25,8 @@ export function ShopChatsTab({
   const [chats, setChats] = useState<ShopChat[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(start.chat ?? null);
-  const [ownShown, setOwnShown] = useState(false);
+  // Null until the fold is pressed: it starts open only on the way back to one of its chats.
+  const [ownPressed, setOwnPressed] = useState<boolean | null>(null);
   // Counts up to ask again at once.
   const [asked, setAsked] = useState(0);
 
@@ -50,6 +51,7 @@ export function ShopChatsTab({
   }, [asked]);
 
   const own = chats?.filter((one) => one.own) ?? [];
+  const ownShown = ownPressed ?? own.some((one) => one.chat.id === start.chat);
   const table = (rows: ShopChat[], label: string) => (
     <ChatsTable
       label={label}
@@ -95,7 +97,7 @@ export function ShopChatsTab({
                 type="button"
                 className="text-button shop-unfold tap-area"
                 aria-expanded={ownShown}
-                onClick={() => setOwnShown(!ownShown)}
+                onClick={() => setOwnPressed(!ownShown)}
               >
                 Yours · {own.length} {own.length === 1 ? "chat" : "chats"}
               </button>

@@ -301,7 +301,7 @@ const SHOP_CHATS: Omit<ShopChat, "own">[] = [
 ];
 const SHOP_CHAT_MESSAGES: ShopChatMessage[] = [
   { id: 1, at: "2026-12-15T21:50:09Z", what: "Shop wrote", text: "video", by_staff: false },
-  { id: 2, at: "2026-12-16T09:33:14Z", what: "Sent, then removed", text: "", by_staff: false },
+  { id: 2, at: "2026-12-16T09:33:14Z", what: "Sent, then removed", text: null, by_staff: false },
 ];
 
 const STORY_ROW: StoryRow = {
@@ -667,6 +667,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 test("staff open Activity from the menu, before Free ads and cards", async () => {
@@ -825,10 +826,16 @@ test("an open shop starts with its story, to the second, and opens the timeline 
   expect(older.getByText("(probably you)")).toBeTruthy();
   expect(older.queryByRole("list")).toBeNull();
   await user.click(older.getByRole("button", { name: /Tue Dec 15/ }));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const first = this.matches(".activity-row") && this.textContent!.includes("9:50:00 PM");
+    return new DOMRect(0, first ? 500 : 0, 0, 0);
+  });
   await user.click(older.getByRole("button", { name: /Show every tap and scroll/ }));
 
   const sitting = await dialog.findByRole("region", { name: "Sitting 1" });
   await waitFor(() => expect(sitting.getAttribute("data-open")).toBe("true"));
+  // The timeline stands on the moment the block began, not on its newest row.
+  await waitFor(() => expect(sitting.closest("section.activity-whole")!.scrollTop).toBe(500));
   expect(dialog.getByRole("region", { name: "Sitting 2" }).getAttribute("data-open")).toBeNull();
 });
 

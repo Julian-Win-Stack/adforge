@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from chat import messages
 from chat.models import Attachment, Message, Session
 
 from . import box_steps, folding, sittings, stuck_alerts, timeline, words
@@ -146,7 +147,7 @@ def _said(lines: Iterable[Line]) -> dict[int, Said]:
             one.text,
             files[one.pk].count(Attachment.Kind.PICTURE),
             files[one.pk].count(Attachment.Kind.VIDEO),
-            timeline.email_of(staff) if (staff := timeline.by_staff(one)) else "",
+            timeline.email_of(staff) if (staff := messages.staff_sender(one)) else "",
         )
         for one in Message.objects.filter(pk__in=ids)
         .select_related("sent_by")
@@ -179,7 +180,6 @@ def blocks(
         here = live is not None and live in span.visits
         rows = _Block(span, own, said or {}, pages_that_tell or set(), here).rows()
         browsers = {one.viewer for one in span.visits if not one.by_staff}
-        known = {shop["email"]: shop for one in sorted(browsers) for shop in also.get(one, [])}
         found.append(
             {
                 "start": span.start,
@@ -192,7 +192,7 @@ def blocks(
                 "sentence": sittings.sentence([one for one in own if one.by == "owner"], own),
                 "by_staff": sittings.by_staff(span.visits),
                 "live": here,
-                "also": list(known.values()),
+                "also": _joined(shop for one in sorted(browsers) for shop in also.get(one, [])),
                 "rows": [one.as_json(chats) for one in rows],
             }
         )
@@ -204,9 +204,25 @@ def _theirs(lines: list[Line], span: sittings.Sitting) -> list[Line]:
     """A block's lines without what staff wrote in the chat after the shop left, and what came of
     that."""
     after = next(
-        (at for at, one in enumerate(lines) if one.by == "staff" and one.at > span.end), None
+        (
+            at
+            for at, one in enumerate(lines)
+            if one.by == "staff" and one.kind in _WRITTEN and one.at > span.end
+        ),
+        None,
     )
     return lines[:after]
+
+
+def _joined(shops: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The other shops two or more browsers are known as, each shop once with all that shows it."""
+    did: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for one in shops:
+        did[one["email"]] += one["did"]
+    return [
+        {"email": email, "did": sorted(its, key=lambda one: one["at"])}
+        for email, its in did.items()
+    ]
 
 
 @dataclass
@@ -231,6 +247,7 @@ class _Block:
         self.found: list[_Told] = []
         # Whether they are signed in, the chat they have open, and how they came to it.
         self.inside = False
+        self.out: _Told | None = None
         self.chat: uuid.UUID | None = None
         self.came: _Told | None = None
         # A press of New chat that nothing was sent after yet.
@@ -247,6 +264,7 @@ class _Block:
                 continue
             self._read(line)
         self._nothing_sent()
+        self._closed_for_long()
         for problem in self.problems.values():
             problem.row.what = f"Problem: {_problem(problem.lines)}"
         self._ended()
@@ -297,11 +315,11 @@ class _Block:
                 case Row.Kind.PLAY if words.moved(details) or not details.get("auto"):
                     brief = words.play_briefly(details) if "started" in details else line.label
                     self._add(line, "shop", brief, warn=line.warn)
-                case "away" if _gone(line) >= LONG_AWAY:
-                    self._add(line, "shop", line.label)
+                case "away":
+                    self._away(line)
                 case Row.Kind.SIGNED_OUT:
                     self.inside, self.chat = False, None
-                    self._add(line, "shop", "Signed out")
+                    self.out = self._add(line, "shop", "Signed out")
 
     def _words(self, line: Line) -> str:
         its = self.said.get(line.message or 0)
@@ -342,7 +360,7 @@ class _Block:
         elif line.kind == "idea_picked":
             what = f"{who} picked an idea"
         else:
-            what = f"{who} {_small(line.label.removesuffix(f', written by {its.staff}'))}"
+            what = f"{who} {_small(line.label)}"
         if line.kind == "page_pasted":  # Its words are a whole page.
             text = ""
         after = f"with {files}" if files and text else ""
@@ -354,7 +372,9 @@ class _Block:
         name = str(said.get("name") or "")
         if folding.opens_a_file(line):
             self._opened_a_file(line, name)
-        elif said.get("control") is False:
+            return
+        self._away(line)
+        if said.get("control") is False:
             return
         elif name == "New chat":
             self._nothing_sent()
@@ -368,6 +388,24 @@ class _Block:
                 for one in self.lines
             ):
                 self._add(line, "shop", line.label)
+
+    def _away(self, line: Line) -> None:
+        """The long looks away a line folds, as those a press led to, are told; short ones never."""
+        long = [(at, gone) for at, gone in _aways(line) if gone >= LONG_AWAY]
+        if long:
+            what = line.label if line.kind == "away" and not line.count else _away_for(long)
+            self.found.append(_Told(f"{line.id}-away", long[0][0], "shop", what))
+
+    def _closed_for_long(self) -> None:
+        """The page was closed and another one opened later: no page load tells of that alone."""
+        until, seen = self.span.start, set[str]()
+        for visit in self.span.visits:
+            gone = visit.started_at - until
+            if seen and visit.page not in seen and gone >= LONG_AWAY:
+                what = f"Away from the app for {words.duration(gone)}"
+                self.found.append(_Told(f"visit-{visit.pk}-away", until, "shop", what))
+            seen.add(visit.page)
+            until = max(until, sittings.end_of(visit))
 
     def _opened_a_file(self, line: Line, name: str) -> None:
         # The page names it "Photo you attached (1)".
@@ -383,9 +421,8 @@ class _Block:
             self.found.append(_Told("end", self.span.end, "shop", "Still here"))
             return
         near = self.span.end - _AT_THE_END
-        out = [one for one in self.found if one.what == "Signed out" and one.at >= near]
-        if out:
-            out[-1].what = "Signed out and left"
+        if self.out and self.out.at >= near:
+            self.out.what = "Signed out and left"
             return
         if not self.span.visits:
             return
@@ -433,15 +470,23 @@ def _problem(lines: list[Line]) -> str:
             return f"signing in failed{how_often}"
 
 
-def _gone(line: Line) -> timedelta:
-    """How long a line of looks away was away in all."""
-    gone, left = timedelta(0), None
+def _aways(line: Line) -> list[tuple[datetime, timedelta]]:
+    """Each look away a line folds: when it began and how long it was."""
+    aways, left = [], None
     for one in line.folded or []:
         if one.kind == "visit_ended":
             left = one.at
         elif one.kind == "visit_started" and left:
-            gone, left = gone + (one.at - left), None
-    return gone
+            aways.append((left, one.at - left))
+            left = None
+    return aways
+
+
+def _away_for(aways: list[tuple[datetime, timedelta]]) -> str:
+    gone = words.duration(sum((gone for _, gone in aways), timedelta(0)))
+    if len(aways) == 1:
+        return f"Away from the tab for {gone}"
+    return f"Away from the tab {words.times(len(aways))}, {gone} in all"
 
 
 def _until(line: Line) -> datetime:
@@ -475,14 +520,13 @@ def _viewer(rows: list[Row], answer: SharedAnswer | None) -> dict[str, Any]:
         return [one for one in rows if box_steps.is_a(one, kind)]
 
     plays = [one for one in of(Row.Kind.SHARED_PLAY) if words.moved(one.details)]
-    # A press with no play of its own never started.
-    wrong = [*of(Row.Kind.SHARED_FAILED), *of(Row.Kind.SHARED_PRESSED)]
+    wrong = words.why_not_played(rows)
     best = words.best_play(plays).details if plays else None
     to_the_end = best is not None and words.reached_the_end(best)
     if best is not None:
         watched = f"watched to {'the end' if to_the_end else words.played_to(best)}"
     else:
-        watched = words.shared_words(wrong[0]) if wrong else "didn't press play"
+        watched = words.shared_words(wrong) if wrong else "didn't press play"
     did = [f"played {words.times(len(plays))}"] if len(plays) > 1 else []
     if of(Row.Kind.SHARED_DOWNLOAD):
         did.append("downloaded")
@@ -505,6 +549,6 @@ def _viewer(rows: list[Row], answer: SharedAnswer | None) -> dict[str, Any]:
         "not_told_apart": bool(rows) and not rows[0].viewer,
         "watched": watched,
         "to_the_end": to_the_end,
-        "warn": best is None and bool(wrong),
+        "warn": best is None and wrong is not None,
         "did": did,
     }

@@ -34,6 +34,7 @@ from accounts.models import (
     PendingSignUp,
     SignUpLink,
 )
+from chat import messages
 from chat.models import Attachment, Message, Session, SharedVideo
 from chat.sharing import watch_link
 from jobs.models import Job, OwnerQuestion, PlanCard, ProducedItem
@@ -381,7 +382,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
         facts[owner].acts += [(created, created)] + ([(deleted, deleted)] if deleted else [])
     # One staff wrote in the shop's chat is not the shop's.
     for owner, created, sent_now in Message.objects.filter(
-        ~Q(sent_by__is_staff=True), session__owner__in=ids, role=Message.Role.USER
+        messages.not_by_staff(), session__owner__in=ids, role=Message.Role.USER
     ).values_list("session__owner_id", "created_at", "sent_now_at"):
         facts[owner].saw("first_message", created)
         facts[owner].seen.append((created, created))
@@ -811,7 +812,7 @@ def _row_json(
         "kind": line.kind,
         "by": line.by,
         "group": line.group,
-        "label": line.label,
+        "label": line.told,
         "text": line.text,
         "session": chat_json(chats.get(line.session) if line.session else None),
         "sitting": sitting,
@@ -869,7 +870,7 @@ def _text_row(line: Line) -> str:
     # A control's name is in the label already.
     told = f": “{text}”" if text and text not in line.label else ""
     tag = " (probably staff)" if line.by_staff else ""
-    return f"{pacific(line.at)}  {line.label}{told}{tag}"
+    return f"{pacific(line.at)}  {line.told}{told}{tag}"
 
 
 def _inside(spans: list[tuple[datetime, datetime]], start: datetime, end: datetime) -> float:
@@ -1141,12 +1142,6 @@ def _post_answer_lines(user: User) -> list[Line]:
     return lines
 
 
-def by_staff(message: Message) -> User | None:
-    """The staff account that wrote this message in a shop's chat, if one did. One from before
-    `sent_by` was kept reads as the shop's."""
-    return message.sent_by if message.sent_by and message.sent_by.is_staff else None
-
-
 def counted(said: QuerySet[Message]) -> QuerySet[Message]:
     """Messages with what `message_lines` reads of each."""
     return said.annotate(
@@ -1160,10 +1155,10 @@ def message_lines(message: Any) -> list[Line]:
     from `counted`."""
     lines = _message_lines(message)
     lines[0].message = message.pk
-    if staff := by_staff(message):
+    if staff := messages.staff_sender(message):
         for line in lines:
             line.by = "staff"
-        lines[0].label += f", written by {email_of(staff)}"
+        lines[0].writer = email_of(staff)
     return lines
 
 

@@ -1,6 +1,6 @@
 """Staff's Chats tab: every chat of a shop's account, with exactly when the shop last wrote in it,
-and all it wrote in one of them. What staff wrote there is marked and never counted as the shop's
-(timeline.by_staff). An account staff marked as their own is listed apart (OwnAccount)."""
+and all it wrote in one of them. What staff wrote there is marked and never counted as the
+shop's (chat/messages.py:staff_sender). An account that is staff's own is apart (OwnAccount)."""
 
 import uuid
 from typing import Any
@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.db.models import Count, Max, Q
 from django.db.models.functions import Coalesce
 
+from chat import messages
 from chat.models import Message, Session
 
 from . import timeline
@@ -18,10 +19,7 @@ from .models import OwnAccount
 def every_chat() -> list[dict[str, Any]]:
     """GET /api/activity/chats/: newest message of the shop first; a chat it wrote nothing in goes
     by its start."""
-    # A message from before `sent_by` was kept has none, and is the shop's.
-    by_the_shop = Q(messages__role=Message.Role.USER) & (
-        Q(messages__sent_by=None) | Q(messages__sent_by__is_staff=False)
-    )
+    by_the_shop = Q(messages__role=Message.Role.USER) & messages.not_by_staff("messages__")
     own = set(OwnAccount.objects.values_list("user_id", flat=True))
     found = (
         Session.objects.filter(owner__in=timeline.shops())
@@ -60,16 +58,14 @@ def one_chat(session_id: uuid.UUID) -> list[dict[str, Any]] | None:
 
 def _written(message: Message) -> dict[str, Any]:
     line = timeline.message_lines(message)[0]
-    staff = timeline.by_staff(message)
     if message.role == Message.Role.WITHDRAWN:
         line.label = "Sent, then removed"
-        line.label += f", written by {timeline.email_of(staff)}" if staff else ""
     return {
         "id": message.pk,
         "at": message.created_at,
-        "what": line.label,
+        "what": line.told,
         "text": line.text,
-        "by_staff": staff is not None,
+        "by_staff": line.by == "staff",
     }
 
 

@@ -573,6 +573,13 @@ def best_play(plays: list[Row]) -> Row:
     return max(plays, key=reached)
 
 
+def why_not_played(rows: list[Row]) -> Row | None:
+    """The last thing that went wrong with a shared video nobody played, from its rows, newest
+    first."""
+    wrong = (Row.Kind.SHARED_FAILED, Row.Kind.SHARED_PRESSED)
+    return next((one for one in rows if one.kind in wrong), None)
+
+
 def play_briefly(said: dict[str, Any]) -> str:
     """A play in the app, and only how far it got."""
     video = file_name(said)

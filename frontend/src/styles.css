@@ -11703,6 +11703,12 @@ button.shop-words-chip {
     --tap-room-x: 2px;
   }
 
+  /* A story's rows sit 13px apart, and one line high each. */
+  .story-row,
+  .story-every {
+    --tap-room-y: 6px;
+  }
+
   /* Its kinds of rows wrap 6px apart, and a timeline's rows are a line high each. */
   .activity-groups {
     --tap-room-x: 4px;

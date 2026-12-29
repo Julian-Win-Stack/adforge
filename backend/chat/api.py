@@ -423,8 +423,8 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         if instance.change:
             data["change"] = instance.change
         # Only staff are told that staff, or a script, wrote in a shop's chat.
-        sender = instance.sent_by
-        if sender and sender.is_staff and sender.pk != instance.session.owner_id and self._staff():
+        sender = messages.staff_sender(instance)
+        if sender and sender.pk != instance.session.owner_id and self._staff():
             data["written_by"] = sender.email or sender.username
         return data
 
