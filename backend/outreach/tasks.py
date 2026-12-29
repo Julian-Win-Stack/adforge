@@ -15,6 +15,7 @@ from . import (
     mailboxes,
     shop_links,
     sorting,
+    wrong_links,
 )
 from .models import OutreachMessage, OutreachThread, ShopLink
 
@@ -34,6 +35,8 @@ _SEARCH_LOCK = 20202
 # "One look at the ads to start by themselves at a time", and the same for each one under way.
 _START_ADS_LOCK = 20203
 _LOOK_AFTER_LOCK = 20204
+# "One look through Julian's emails for another shop's link at a time".
+_WRONG_LINKS_LOCK = 20205
 # The worker makes the ads too, so many drafts at once wait for each other, not the ads for them.
 _WRITTEN_AT_ONCE = 5
 
@@ -42,13 +45,23 @@ _WRITTEN_AT_ONCE = 5
 def check_mailboxes() -> None:
     """Every 30 seconds (adforge/settings.py:CELERY_BEAT_SCHEDULE): take in new emails. A
     failed check says so in the log and the next one makes up for it. Then sort and answer
-    whatever still waits for it, and bring the drafts on To send up to date."""
+    whatever still waits for it, look for links sent to the wrong shop, and bring the drafts on
+    To send up to date."""
     try:
         if instantly.has_key():
             _check_instantly()
     finally:
+        catch_wrong_links.apply_async(expires=_UNTIL_NEXT_CHECK)
         sort_and_answer_waiting()
         keep_drafts.apply_async(expires=_UNTIL_NEXT_CHECK)
+
+
+@shared_task
+def catch_wrong_links() -> None:
+    """Tell Julian of each email of his that carries another shop's link (wrong_links.py)."""
+    with try_one_at_a_time(_WRONG_LINKS_LOCK, "all") as ours:
+        if ours:
+            wrong_links.catch()
 
 
 def _check_instantly() -> None:

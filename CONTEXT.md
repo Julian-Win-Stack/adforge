@@ -40,7 +40,8 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Outreach thread**: one email conversation with one shop, in Instantly or Gmail.
 - **Mailbox**: Instantly as a whole, or one Gmail account.
 - **Pile**: what a shop's reply was sorted into: clear yes, no, machine reply, or anything else. A thread's pile comes from the shop's newest email that is not a machine reply. Not Instantly's own interest label.
-- **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off. Not an invite.
+- **Shop's own link**: `/start/<token>`, one per shop that replied. It makes the shop's account and signs in whoever holds it. Never expires; staff can switch it off, or lock it once it went to another shop: then it asks for the shop's email. Not an invite.
+- **Wrong link**: one shop's own link, or its video's link, in Julian's email to another shop. A line on To send tells him; only his press does anything ([ADR 0067](docs/adr/0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md)).
 - **Automatic reply**: the only email AdForge sends to a shop by itself: Julian's words with the shop's own link, once per shop, to a clear yes ([ADR 0056](docs/adr/0056-one-automatic-email-only-and-code-decides-if-it-goes.md)).
 - **Draft**: an email that goes out only when Julian presses Send. The kind "video owed" has no text; it reminds him to make the video.
 - **Note**: what Julian told AdForge about one shop, on its draft's row or when he asked for an email. An instruction for the email it was typed for, only background for later ones ([ADR 0060](docs/adr/0060-julian-steers-a-draft-with-a-note-per-shop.md)). Not a staff note on a session.

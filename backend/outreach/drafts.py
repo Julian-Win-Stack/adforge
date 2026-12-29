@@ -26,7 +26,7 @@ from chat.models import Session
 from chat.session_copy import running_steps
 from chat.sharing import watch_link
 
-from . import chats, letters, mailboxes, shop_links, silence, sorting, writing
+from . import chats, letters, link_owners, mailboxes, shop_links, silence, sorting, writing
 from .errors import MailboxDown, NotSent
 from .models import (
     Draft,
@@ -513,9 +513,10 @@ def _waiting_email(draft_id: int) -> Draft:
 
 
 def edit(draft_id: int, text: str, *, shown: str, problem: str = "") -> None:
-    """Julian's own words: they go as he wrote them, links and all. `shown` and `problem` are
-    the text he started from and the line under it: a draft that changed since is not written
-    over, or an ad finished meanwhile would never go."""
+    """Julian's own words: they go as he wrote them, links and all, but another shop's start link
+    keeps the email here (link_owners.problems). `shown` and `problem` are the text he started
+    from and the line under it: a draft that changed since is not written over, or an ad finished
+    meanwhile would never go."""
     text = text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         raise Refused("The email is empty.")
@@ -733,8 +734,9 @@ def _may_go(draft: Draft, shown: str, again: bool) -> None:
         raise Refused("This draft is being written again.")
     if being_changed([draft]):
         raise Refused(BEING_CHANGED)
-    if draft.problem:
-        raise Refused(draft.problem)
+    # Read from the words each time: Julian's and his notes' links go as he typed them.
+    if problem := draft.problem or link_owners.problems([(draft.thread, draft.text)])[0]:
+        raise Refused(problem)
     if draft.kind == Kind.FOLLOW_UP and silence.unanswered_video(draft.thread) is None:
         raise Refused("This shop isn't silent any more. Look at the page again.")
     if draft.text != shown:

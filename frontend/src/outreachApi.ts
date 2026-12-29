@@ -168,8 +168,35 @@ export type ByItselfRow = Row & { kind: "being_made" | "needs_you"; reason: stri
 
 export type ToSendRow = PickRow | DraftRow | OwedRow | ByItselfRow;
 
-export async function listToSend(): Promise<ToSendRow[]> {
-  return (await read<{ rows: ToSendRow[] }>("/api/outreach/to-send/")).rows;
+/** One shop's link in staff's email to another. Nothing is locked or sent before a press. */
+export type WrongLink = {
+  id: number;
+  words: string;
+  /** The shop that got it. */
+  shop: string;
+  open_url: string;
+  at: string;
+  /** False for a video's link, which signs nobody in. */
+  can_lock: boolean;
+  locked: boolean;
+};
+
+export type ToSendList = { rows: ToSendRow[]; wrongLinks: WrongLink[] };
+
+export async function listToSend(): Promise<ToSendList> {
+  const found = await read<{ rows: ToSendRow[]; wrong_links?: WrongLink[] }>(
+    "/api/outreach/to-send/",
+  );
+  return { rows: found.rows, wrongLinks: found.wrong_links ?? [] };
+}
+
+/** `lock`: the link asks for its shop's email from now on. `write`: an email with the right link
+ * waits on To send. `dismiss`: the line goes, and a lock stays. */
+export async function decideWrongLink(
+  id: number,
+  what: "lock" | "unlock" | "write" | "dismiss",
+): Promise<void> {
+  await send("POST", `/api/outreach/wrong-links/${id}/${what}/`, {});
 }
 
 /** How many rows of To send wait for staff, and a sentence for each mailbox whose replies don't come in. */

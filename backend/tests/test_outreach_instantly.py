@@ -13,6 +13,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client
+from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
@@ -282,12 +283,15 @@ def test_an_email_cut_short_is_read_whole(fake: FakeInstantly) -> None:
     tasks.check_mailboxes()
     assert [text for _, text, _ in words()] == ["all the words", ""]
 
-    OutreachMessage.objects.filter(external_id=REPLY_ID).update(pile="other")
+    OutreachMessage.objects.filter(external_id=REPLY_ID).update(
+        pile="other", links_checked_at=timezone.now()
+    )
     fake.whole[REPLY_ID] = {"body": {"text": "Yes please"}, "body_fallback_reason": None}
     tasks.retry_emails()
     assert [text for _, text, _ in words()] == ["all the words", "Yes please"]
-    # Sorted on a part of it, it is sorted again.
-    assert OutreachMessage.objects.get(external_id=REPLY_ID).pile == "not_sorted"
+    # Sorted, and looked through for links, on a part of it: both are done again.
+    whole = OutreachMessage.objects.get(external_id=REPLY_ID)
+    assert (whole.pile, whole.links_checked_at) == ("not_sorted", None)
     assert not EmailToRetry.objects.exists()
 
 

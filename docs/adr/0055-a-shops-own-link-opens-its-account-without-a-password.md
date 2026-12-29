@@ -57,6 +57,10 @@ The account is saved on the link when it is made and can't be set by hand.
 A shop's account opened by someone it didn't share the link with, or accounts holding something
 worth more than ads, such as a saved card that can be spent from the app.
 
+The first happened on Dec 28, 2026: a link was emailed to two other shops.
+[ADR 0067](0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md) adds a warning and a
+lock staff can put on such a link.
+
 ## What it changes in the app
 
 `backend/outreach/shop_links.py` and `api.py`, `frontend/src/StartPage.tsx`, and the first steps of

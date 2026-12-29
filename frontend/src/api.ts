@@ -1326,12 +1326,14 @@ export type ShopLinkPage = {
 
 /** What opening a shop's own link gives: its page, the account it signed this browser into,
  * a word to staff, who stay staff, the way to sign in once the account is its email's owner's,
- * or a link that is off. */
+ * a locked link's ask for the shop's email (`detail` says the last one was wrong), or a link
+ * that is off. */
 export type ShopLinkAnswer =
   | ShopLinkPage
   | { state: "in"; account: Account; session: string | null }
   | { state: "staff"; detail: string }
   | { state: "sign_in"; detail: string }
+  | { state: "locked"; detail: string }
   | { state: "off" };
 
 /** The email typed on a shop's own page has an account that page can't open. */
@@ -1360,16 +1362,22 @@ async function shopLinkJson<T>(response: Response): Promise<T | null> {
   return readJson<T>(response);
 }
 
-/** Says this browser opened a shop's own link; once the shop has started, that signs it in. */
-export async function openShopLink(token: string, viewer: string): Promise<ShopLinkAnswer> {
-  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", { viewer }));
+/** Says this browser opened a shop's own link; once the shop has started, that signs it in.
+ * `email` is what was typed on a locked one. */
+export async function openShopLink(
+  token: string,
+  viewer: string,
+  email?: string,
+): Promise<ShopLinkAnswer> {
+  const body = email === undefined ? { viewer } : { viewer, email };
+  const response = await apiFetch(shopLinkUrl(token, "open/"), jsonRequest("POST", body));
   return (await shopLinkJson<ShopLinkAnswer>(response)) ?? { state: "off" };
 }
 
-/** The product as a shop's own link has it now, or null when its page is over (started, or
- * switched off). */
+/** The product as a shop's own link has it now, or null when its page is over (started, locked
+ * or switched off). */
 export async function readShopLink(token: string): Promise<ShopLinkPage["product"] | null> {
-  const page = await shopLinkJson<ShopLinkPage | { state: "started" }>(
+  const page = await shopLinkJson<ShopLinkPage | { state: "started" | "locked" }>(
     await fetch(shopLinkUrl(token)),
   );
   return page?.state === "ready" ? page.product : null;

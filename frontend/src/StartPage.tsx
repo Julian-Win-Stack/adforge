@@ -111,7 +111,78 @@ export function StartPage({
       </Gate>
     );
   }
+  if (answer.state === "locked") {
+    return (
+      <LockedLink
+        token={token}
+        onOpened={(found) => {
+          if (found.state === "in") onSignedIn(found.account, found.session);
+          else setAnswer(found);
+        }}
+      />
+    );
+  }
   return <StartForm token={token} opened={answer} onSignedIn={onSignedIn} />;
+}
+
+/** A link staff locked, in a browser it doesn't know: it opens with the shop's email. Nothing
+ * here says whose it is. */
+function LockedLink({
+  token,
+  onOpened,
+}: {
+  token: string;
+  onOpened: (answer: ShopLinkAnswer) => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (asking) return;
+    setAsking(true);
+    setRefused(null);
+    try {
+      const answer = await openShopLink(token, viewerId(), email.trim());
+      if (answer.state === "locked") setRefused(answer.detail);
+      else return onOpened(answer);
+    } catch (e) {
+      setRefused(said(e));
+    }
+    setAsking(false);
+  }
+
+  return (
+    <Gate area="Shop's own link page">
+      <h1 className="gate-title start-title">Type your email to open this link</h1>
+      <p className="gate-lead start-lead">Use the email this link was sent to.</p>
+      <form className="gate-form" onSubmit={(event) => void submit(event)}>
+        <label className="gate-field">
+          <span>Your email</span>
+          <input
+            type="email"
+            autoComplete="email"
+            required
+            autoFocus
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setRefused(null);
+            }}
+          />
+        </label>
+        {refused && (
+          <p role="alert" className="gate-error">
+            {refused}
+          </p>
+        )}
+        <button type="submit" className="gate-button" disabled={asking}>
+          {asking ? "Opening..." : "Open"}
+        </button>
+      </form>
+    </Gate>
+  );
 }
 
 function StartForm({

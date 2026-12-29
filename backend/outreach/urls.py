@@ -21,6 +21,9 @@ urlpatterns = [
     path("outreach/threads/<int:thread_id>/ask/", to_send_api.AskForEmail.as_view()),
     path("outreach/threads/<int:thread_id>/pick/", to_send_api.PickChats.as_view()),
     path("outreach/threads/<int:thread_id>/unskip/", to_send_api.UnskipPick.as_view()),
+    path(
+        "outreach/wrong-links/<int:wrong_id>/<str:button>/", to_send_api.WrongLinkButton.as_view()
+    ),
     path("outreach/shops/", to_send_api.ShopChoices.as_view()),
     path("outreach/chats/<uuid:session_id>/", to_send_api.ChatShop.as_view()),
     path("outreach/automatic-reply/", api.AutomaticReply.as_view()),
