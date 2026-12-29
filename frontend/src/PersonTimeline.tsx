@@ -75,15 +75,30 @@ function keptPiece(box: HTMLElement): ScrollPlan | null {
   return piece ? { kind: "keep", piece, top: piece.getBoundingClientRect().top } : null;
 }
 
+/** The sitting a moment is in: the last one begun by then. */
+function sittingAt(sittings: Sitting[], at: string): Sitting | undefined {
+  return sittings.filter((one) => Date.parse(one.start) <= Date.parse(at)).at(-1);
+}
+
+/** The first row shown from a moment on. */
+function rowFrom(box: HTMLElement, at: string): Element | null {
+  const times = [...box.querySelectorAll<HTMLTimeElement>("time.activity-row-time")];
+  const time = times.find((one) => Date.parse(one.dateTime) >= Date.parse(at));
+  return time?.closest(".activity-row") ?? null;
+}
+
 /** Everything one account did in the app, on staff's Activity: each video and what can't be
  * told, then its sittings with their rows, newest at the bottom. */
 export function PersonTimeline({
   id,
+  at,
   back,
   onBack,
   onOpenChat,
 }: {
   id: number;
+  /** The moment to open on; without it, the newest row. */
+  at?: string;
   /** The words of the way back: "Back to Oakridge Boards". */
   back: string;
   onBack: () => void;
@@ -107,6 +122,8 @@ export function PersonTimeline({
   const hasRows = useRef(false);
   // The newest sitting seen: a newer one opens by itself, once.
   const newestSeen = useRef(0);
+  // The moment to scroll to, until its rows are there.
+  const goTo = useRef(at ?? null);
   // Marks this timeline, asked for this way (raw or not), so an answer to the one before it
   // is dropped; and the one older rows are on their way for.
   const asking = useRef({});
@@ -133,8 +150,10 @@ export function PersonTimeline({
           });
           const newest = sittings?.at(-1)?.number ?? 0;
           if (newest > newestSeen.current) {
+            const asked = goTo.current === null ? null : sittingAt(sittings!, goTo.current);
+            const shown = asked?.number ?? newest;
             newestSeen.current = newest;
-            setOpened((now) => new Set(now).add(newest));
+            setOpened((now) => new Set(now).add(shown));
           }
           setError(null);
           if (hasRows.current) {
@@ -163,7 +182,22 @@ export function PersonTimeline({
   useLayoutEffect(() => {
     const box = scrollBox(rowsBox.current);
     const plan = scrollPlan.current;
-    if (box === null || plan === null || rows === null) return;
+    if (box === null || rows === null) return;
+    if (goTo.current !== null && story !== null) {
+      const sitting = sittingAt(story.sittings ?? [], goTo.current);
+      if (sitting && mayHaveMore(sitting, rows, more) && error === null) return;
+      const row = rowFrom(box, goTo.current);
+      goTo.current = null;
+      if (row !== null) {
+        scrollPlan.current = null;
+        // Its sitting's heading stays over the rows.
+        const heading = row.closest(".activity-sitting")?.querySelector("h4")?.clientHeight ?? 0;
+        box.scrollTop +=
+          row.getBoundingClientRect().top - box.getBoundingClientRect().top - heading;
+        return;
+      }
+    }
+    if (plan === null) return;
     scrollPlan.current = null;
     if (plan.kind === "bottom") box.scrollTop = box.scrollHeight;
     else if (plan.piece.isConnected) {

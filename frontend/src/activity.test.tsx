@@ -13,13 +13,19 @@ import type {
   ActivityVideo,
   RowGroup,
   SentVideo,
+  ShopChat,
+  ShopChatMessage,
   SharedLinkRow,
   ShopGroup,
   ShopRow,
+  ShopStory,
   Sitting,
+  StoryBlock,
+  StoryRow,
   Watcher,
   WholeShop,
 } from "./activityApi";
+import { sessionTitle } from "./sessionTitle";
 
 const NOW = "2026-12-16T12:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -275,6 +281,122 @@ const WHOLE: WholeShop = {
   cant_know: ["A person who opened it on a phone and a laptop counts as two people."],
 };
 
+const SHOP_CHATS: Omit<ShopChat, "own">[] = [
+  {
+    chat: CHAT,
+    account: 12,
+    email: "hello@copperline.example",
+    started_at: "2026-12-15T21:50:00Z",
+    last_at: "2026-12-16T09:33:14Z",
+    sent: 2,
+  },
+  {
+    chat: { id: "session-9", name: "Birch Lamp", hidden: true },
+    account: 13,
+    email: "second@example.com",
+    started_at: "2026-12-14T08:00:00Z",
+    last_at: "2026-12-14T08:00:05Z",
+    sent: 1,
+  },
+];
+const SHOP_CHAT_MESSAGES: ShopChatMessage[] = [
+  { id: 1, at: "2026-12-15T21:50:09Z", what: "Shop wrote", text: "video", by_staff: false },
+  { id: 2, at: "2026-12-16T09:33:14Z", what: "Sent, then removed", text: null, by_staff: false },
+];
+
+const STORY_ROW: StoryRow = {
+  id: "row-1",
+  at: "2026-12-16T09:00:05Z",
+  who: "shop",
+  what: "Shop wrote",
+  said: "yes",
+  whole: null,
+  after: "with 1 photo",
+  chat: null,
+  warn: false,
+};
+const STORY_BLOCK: StoryBlock = {
+  start: "2026-12-16T09:00:05Z",
+  end: "2026-12-16T09:01:10Z",
+  length_seconds: 65,
+  away_seconds: 7200,
+  devices: ["computer, Chrome"],
+  sentence: "Sent a message",
+  by_staff: false,
+  live: false,
+  also: [
+    {
+      email: "info@birch.example",
+      did: [{ what: "opened its video Ad 2", at: "2026-12-16T08:53:58Z" }],
+    },
+  ],
+  rows: [
+    STORY_ROW,
+    {
+      ...STORY_ROW,
+      id: "row-2",
+      at: "2026-12-16T09:01:00Z",
+      who: "agent",
+      what: "Agent answered",
+      said: "Which would you like?…",
+      whole: "Which would you like? A or B",
+      after: "",
+    },
+  ],
+};
+const STORY: ShopStory = {
+  videos: [
+    {
+      id: 2,
+      name: "Ad 2",
+      sent_at: "2026-12-16T06:37:49Z",
+      emailed: true,
+      not_opened: "Not opened",
+      people: [],
+    },
+    {
+      id: 1,
+      name: "Ad 1",
+      sent_at: "2026-12-15T22:20:00Z",
+      emailed: true,
+      not_opened: null,
+      people: [
+        {
+          opened_at: "2026-12-15T22:21:05Z",
+          device: "phone",
+          not_told_apart: false,
+          watched: "watched to the end",
+          to_the_end: true,
+          warn: false,
+          did: ["played twice", "downloaded"],
+        },
+        {
+          opened_at: "2026-12-16T07:00:01Z",
+          device: "computer",
+          not_told_apart: false,
+          watched: "watched to 0:05 of 0:19",
+          to_the_end: false,
+          warn: false,
+          did: [],
+        },
+      ],
+    },
+  ],
+  blocks: [
+    STORY_BLOCK,
+    {
+      ...STORY_BLOCK,
+      start: "2026-12-15T21:50:00Z",
+      end: "2026-12-15T21:59:00Z",
+      length_seconds: 540,
+      away_seconds: null,
+      sentence: "Made their account",
+      by_staff: true,
+      also: [],
+    },
+  ],
+};
+
 /** A row as the server gives it now, with its id, group and sitting. */
 function told(
   id: string,
@@ -414,6 +536,7 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
   const count = (group: ShopGroup) => shops.filter((one) => one.groups.includes(group)).length;
   let rows = [...NEWEST];
   const mine = new Set<number>();
+  const owned = new Set<number>();
   let ask = WHOLE.ask;
   const asks: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -464,8 +587,9 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
       const seen = mine.has(OPENED.id)
         ? { ...VIDEO, opened: false, said: "not opened yet", people: [], mine: [OPENED] }
         : VIDEO;
+      const told = now ? { story: STORY } : {};
       const link_page_rows = now ? FIRST_SITTING.map((one) => ({ ...one, sitting: null })) : [];
-      return Response.json({ ...WHOLE, ask, videos: [seen], link_page_rows });
+      return Response.json({ ...WHOLE, ...told, ask, videos: [seen], link_page_rows });
     }
     if (path === "/api/outreach/threads/4/ask/") {
       asks.push({ path, body: JSON.parse(init?.body as string) });
@@ -479,6 +603,21 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
       const said = JSON.parse(init.body as string) as { mine: boolean };
       if (said.mine) mine.add(Number(marking[1]));
       else mine.delete(Number(marking[1]));
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/api/activity/chats/") {
+      return Response.json({
+        chats: SHOP_CHATS.map((one) => ({ ...one, own: owned.has(one.account) })),
+      });
+    }
+    if (path === `/api/activity/chats/${CHAT.id}/`) {
+      return Response.json({ messages: SHOP_CHAT_MESSAGES });
+    }
+    const owning = path.match(/^\/api\/activity\/accounts\/(\d+)\/own\/$/);
+    if (owning && init?.method === "POST") {
+      const said = JSON.parse(init.body as string) as { own: boolean };
+      if (said.own) owned.add(Number(owning[1]));
+      else owned.delete(Number(owning[1]));
       return new Response(null, { status: 204 });
     }
     if (path === "/api/activity/links/") return Response.json(LINKS);
@@ -528,6 +667,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 test("staff open Activity from the menu, before Free ads and cards", async () => {
@@ -640,6 +780,95 @@ test("a shop opens on its videos, with each person's steps and what they said", 
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
   await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
   expect(await screen.findByRole("region", { name: "Copperline" })).toBeTruthy();
+});
+
+test("an open shop starts with its story, to the second, and opens the timeline at a stretch", async () => {
+  fakeBackend({ staff: true, now: "whole" });
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+
+  const story = within(await dialog.findByRole("region", { name: "What they did" }));
+  const videos = within(story.getByRole("list", { name: "Videos you sent, in short" }));
+  expect(
+    videos
+      .getAllByRole("listitem")
+      .map((one) => [...one.children].flatMap((part) => [part, ...part.querySelectorAll("p")]))
+      .map((parts) => parts.filter((one) => one.tagName !== "DIV").map((one) => one.textContent)),
+  ).toEqual([
+    ["Ad 2 · sent Wed Dec 16, 6:37:49 AM", "Not opened"],
+    [
+      "Ad 1 · sent Tue Dec 15, 10:20:00 PM",
+      "Watched to the end · opened Tue Dec 15, 10:21:05 PM on a phone · played twice · downloaded",
+      "Opened again Wed Dec 16, 7:00:01 AM on a computer · watched to 0:05 of 0:19",
+    ],
+  ]);
+
+  expect(story.getByText("Each time they came to the app · 2 times on 2 days")).toBeTruthy();
+  const today = within(
+    story.getByRole("region", { name: "Today, Wed Dec 16 · 9:00:05 AM to 9:01:10 AM" }),
+  );
+  expect(today.getByText("came back after 2 h")).toBeTruthy();
+  expect(today.getByText(/This browser is also info@birch.example/).textContent).toBe(
+    "This browser is also info@birch.example: opened its video Ad 2, Wed Dec 16, 8:53:58 AM",
+  );
+  expect(today.getAllByRole("listitem")[0].textContent).toBe(
+    "9:00:05 AMShop wrote: “yes” with 1 photo",
+  );
+  await user.click(today.getByRole("button", { name: "Show all" }));
+  expect(today.getByText("“Which would you like? A or B”")).toBeTruthy();
+
+  // An older day is one line until it is pressed.
+  const older = within(
+    story.getByRole("region", { name: "Tue Dec 15 · 9:50:00 PM to 9:59:00 PM" }),
+  );
+  expect(older.getByText("Made their account")).toBeTruthy();
+  expect(older.getByText("(probably you)")).toBeTruthy();
+  expect(older.queryByRole("list")).toBeNull();
+  await user.click(older.getByRole("button", { name: /Tue Dec 15/ }));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const first = this.matches(".activity-row") && this.textContent!.includes("9:50:00 PM");
+    return new DOMRect(0, first ? 500 : 0, 0, 0);
+  });
+  await user.click(older.getByRole("button", { name: /Show every tap and scroll/ }));
+
+  const sitting = await dialog.findByRole("region", { name: "Sitting 1" });
+  await waitFor(() => expect(sitting.getAttribute("data-open")).toBe("true"));
+  // The timeline stands on the moment the block began, not on its newest row.
+  await waitFor(() => expect(sitting.closest("section.activity-whole")!.scrollTop).toBe(500));
+  expect(dialog.getByRole("region", { name: "Sitting 2" }).getAttribute("data-open")).toBeNull();
+});
+
+test("Chats lists shops' chats with exact times, and staff's own go under one line", async () => {
+  fakeBackend({ staff: true });
+  const user = setup();
+  const { dialog } = await shopsList();
+  await user.click(dialog.getByRole("tab", { name: "Chats" }));
+
+  const shops = within(await dialog.findByRole("table", { name: "Shops' chats" }));
+  expect(shops.getByText("Today, 9:33:14 AM")).toBeTruthy();
+  expect(shops.getByText("Mon Dec 14, 8:00:05 AM")).toBeTruthy();
+  expect(shops.getByText("deleted by the shop")).toBeTruthy();
+
+  await user.click(shops.getByRole("button", { name: "Birch Lamp" }));
+  expect(shops.queryByRole("link", { name: "Open chat" })).toBeNull();
+  await user.click(shops.getByRole("switch", { name: "This account is mine" }));
+  await user.click(await dialog.findByRole("button", { name: "Yours · 1 chat" }));
+  expect(
+    within(dialog.getByRole("table", { name: "Your chats" })).getByText("second@example.com"),
+  ).toBeTruthy();
+  expect(shops.queryByText("second@example.com")).toBeNull();
+
+  await user.click(shops.getByRole("button", { name: sessionTitle(CHAT, { staff: true }) }));
+  const messages = within(await shops.findByRole("list", { name: "Messages" }));
+  expect(messages.getAllByRole("listitem").map((one) => one.textContent)).toEqual([
+    "Tue Dec 15, 9:50:09 PMShop wrote: “video”",
+    "Wed Dec 16, 9:33:14 AMSent, then removed",
+  ]);
+  await user.click(shops.getByRole("link", { name: "Open chat" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Activity" })).toBeNull());
+  await user.click(await screen.findByRole("button", { name: "Back to Activity" }));
+  expect(await screen.findByRole("list", { name: "Messages" })).toBeTruthy();
 });
 
 test("staff say what an email to the shop should do, and it waits on To send", async () => {

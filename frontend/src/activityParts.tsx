@@ -64,6 +64,40 @@ export function dateTime(at: string): string {
   return `${date}, ${timeOfDay(at)}`;
 }
 
+/** The heading that starts a day on the timeline: "Tue Dec 15". */
+export function dayHeading(at: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).formatToParts(new Date(at));
+  const part = (type: string) => parts.find((one) => one.type === type)?.value ?? "";
+  return `${part("weekday")} ${part("month")} ${part("day")}`;
+}
+
+export function sameDay(a: string, b: string): boolean {
+  return new Date(a).toDateString() === new Date(b).toDateString();
+}
+
+/** The day, and the time to the second: "Tue Dec 29, 11:57:21 AM". */
+export function exactTime(at: string): string {
+  return `${dayHeading(at)}, ${timeOfDay(at)}`;
+}
+
+/** The day as `exactTime` says it, "Today" for today. */
+export function dayOrToday(at: string): string {
+  return sameDay(at, new Date().toISOString()) ? "Today" : dayHeading(at);
+}
+
+/** `exactTime` with the zone it is told in: "Tue Dec 29, 11:57:21 AM PST". */
+export function exactTimeInZone(at: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(
+    new Date(at),
+  );
+  const zone = parts.find((one) => one.type === "timeZoneName")?.value ?? "";
+  return `${exactTime(at)} ${zone}`.trimEnd();
+}
+
 /** A video's second as a player shows it: "0:12". */
 export function clock(seconds: number): string {
   const whole = Math.floor(seconds);

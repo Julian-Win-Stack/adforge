@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import { activityLinks, type ActivityLinks } from "./activityApi";
 import { ACTIVITY_REFRESH_MS, When } from "./activityParts";
 import { CloseIcon } from "./icons";
+import { ShopChatsTab } from "./ShopChats";
 import { ShopsTab } from "./Shops";
 
 /** Where Activity opens: an address gives `/activity`, or `/activity/<user id>` on that person's
@@ -13,6 +14,8 @@ export type ActivityLink = {
   tab?: Tab;
   /** The key of the open shop; without it, the shop the account is. */
   shop?: string | null;
+  /** The chat whose messages are open on Chats. */
+  chat?: string;
 };
 
 export function activityInPath(): ActivityLink | null {
@@ -20,15 +23,16 @@ export function activityInPath(): ActivityLink | null {
   return found ? { person: found[1] ? Number(found[1]) : null } : null;
 }
 
-type Tab = "shops" | "links";
+type Tab = "shops" | "chats" | "links";
 
 const TABS: [Tab, string][] = [
   ["shops", "Shops"],
+  ["chats", "Chats"],
   ["links", "Sign-up links"],
 ];
 
 /** Staff only (spec #1766): every shop with what it did with the videos it was sent and in the
- * app, and the sign-up links. */
+ * app, the chats of the shops, and the sign-up links. */
 export function ActivityDialog({
   start,
   onClose,
@@ -102,6 +106,8 @@ export function ActivityDialog({
               onToSend();
             }}
           />
+        ) : tab === "chats" ? (
+          <ShopChatsTab start={start} onOpenChat={openChat} />
         ) : (
           <LinksTab />
         )}

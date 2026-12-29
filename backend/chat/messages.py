@@ -4,6 +4,7 @@ always numbered in the order they become visible."""
 from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet, Sum
 from django.utils.text import Truncator
@@ -65,6 +66,18 @@ class SuggestedNote(NamedTuple):
     text: str
 
 
+def staff_sender(message: Message) -> User | None:
+    """The staff account that sent this message, if one did. One from before `sent_by` was kept
+    counts as the owner's."""
+    return message.sent_by if message.sent_by and message.sent_by.is_staff else None
+
+
+def not_by_staff(messages: str = "") -> Q:
+    """The filter for messages `staff_sender` gives nobody for; `messages` is the way to them from
+    the rows filtered, as "messages__"."""
+    return Q(**{f"{messages}sent_by": None}) | Q(**{f"{messages}sent_by__is_staff": False})
+
+
 def add(
     session: Session,
     *,
@@ -88,6 +101,7 @@ def add(
     wants_more_ads: bool = False,
     plan_card: int | None = None,
     answers_plan_card: int | None = None,
+    sent_by: User | None = None,
 ) -> Message:
     """Say something in a session, with any files it carries, and name the session from
     the first thing the user types. A notice carries its `level`; nothing else does. A
@@ -104,6 +118,7 @@ def add(
     notice keeping one with too few photos `wants_more_photos`. A notice saying the free ad
     limit stopped an ad `wants_more_ads`. The producer's message showing
     a plan card names it, `plan_card`, and the shop owner's answer to one, `answers_plan_card`.
+    An owner's message names the account it was sent from, `sent_by`: staff can write it too.
     A passage reply includes the owner's comments in its words and keeps the selected
     passages with their sources.
 
@@ -123,6 +138,7 @@ def add(
             session=locked,
             seq=last + 1,
             role=role,
+            sent_by=sent_by,
             level=level or "",
             text=text,
             first_reply=first_reply,

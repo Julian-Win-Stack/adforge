@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
+from chat.models import Message
 from gateway.fake import turn
 from jobs.models import Job, PlanCard, ProducedItem
 
@@ -70,6 +71,7 @@ def test_a_note_on_one_idea_rewrites_only_that_idea_and_starts_nothing(
     sent = _change(api, session_id, old.pk, notes={"1": "Make it at night."}, ideas=[0])
 
     assert sent.status_code == 201, sent.json()
+    assert Message.objects.filter(session_id=session_id, role="user").latest("pk").sent_by
     assert ("user", "Change these ideas:\n“First frost”: Make it at night.") in chat(
         api, session_id
     )

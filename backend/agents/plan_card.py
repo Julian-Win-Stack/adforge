@@ -10,6 +10,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self, get_args
 
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
@@ -1477,6 +1478,7 @@ def ask_changes(
     choices: dict[str, int] | None = None,
     answered: list[str] | None = None,
     own_ticks: bool | None = None,
+    sent_by: User | None = None,
 ) -> Message:
     """Post the owner's notes on named ideas as their message, which wakes the Producer. The
     card stays open; nothing is made. What they had done on the card (ticks, typed answers,
@@ -1506,7 +1508,7 @@ def ask_changes(
         said = "Change these ideas:\n" + "\n".join(
             f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
         )
-        return messages.add(session, role=Message.Role.USER, text=said)
+        return messages.add(session, role=Message.Role.USER, text=said, sent_by=sent_by)
 
 
 def keep_draft(
@@ -1935,6 +1937,7 @@ def answer(
     *,
     ideas: list[int] | None = None,
     answers: dict[str, str] | None = None,
+    sent_by: User | None = None,
 ) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer. An answer
     typed under a question is kept in the owner's words: the Producer reads it before anything
@@ -2017,7 +2020,11 @@ def answer(
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
         message = messages.add(
-            session, role=Message.Role.USER, text=said, answers_plan_card=card.pk
+            session,
+            role=Message.Role.USER,
+            text=said,
+            answers_plan_card=card.pk,
+            sent_by=sent_by,
         )
         if option and job is not None:
             _tell_no_photo(job, option)
