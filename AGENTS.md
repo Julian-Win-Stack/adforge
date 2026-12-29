@@ -50,4 +50,5 @@ Julian, Dec 25 2026: shops are offered **unlimited** video ads, before launch an
 
 - Issues and specs are GitHub Issues on `Julian-Win-Stack/adforge` (`docs/agents/issue-tracker.md`); triage labels in `docs/agents/triage-labels.md`; domain docs in `docs/agents/domain.md`.
 - When a spec changes, edit the spec issue and every ticket it affects.
+- Handing work to a new thread: follow the `handoff` skill. One page that stands alone and replaces any earlier handoff; the new thread reads only that page.
 - When writing specs and tickets (`to-spec`, `to-ticket`), size each ticket to fit in 150k context for the implementing agent, and make as many tickets as possible buildable in parallel.
