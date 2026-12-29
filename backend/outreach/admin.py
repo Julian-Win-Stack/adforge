@@ -4,7 +4,7 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
-from . import shop_links
+from . import link_lock, shop_links
 from .models import (
     AutomaticAd,
     Draft,
@@ -117,7 +117,7 @@ class ShopLinkAdmin(admin.ModelAdmin[ShopLink]):
 
     @admin.action(description="Unlock")
     def unlock(self, request: HttpRequest, links: QuerySet[ShopLink]) -> None:
-        links.update(locked_at=None, lock_from=None)
+        link_lock.unlock(links)
 
 
 @admin.register(WrongLink)

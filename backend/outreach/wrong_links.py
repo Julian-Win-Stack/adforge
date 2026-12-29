@@ -11,7 +11,7 @@ from typing import Any
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Min, Q, QuerySet
+from django.db.models import F, Min, Q, QuerySet
 from django.utils import timezone
 
 from activity import staff_mail
@@ -20,7 +20,7 @@ from activity.stuck_alerts import cut
 from adforge import monitoring
 from chat.models import SharedVideo
 
-from . import chats, draft_writing, drafts, link_owners
+from . import chats, draft_writing, drafts, link_lock, link_owners
 from .link_owners import whose
 from .models import OutreachMessage, OutreachSettings, ShopLink, WrongLink
 from .newest_words import newest_words
@@ -131,8 +131,10 @@ def shown() -> QuerySet[WrongLink]:
 
 
 def undecided() -> int:
-    """How many of them wait for Julian: a locked link's line only holds its Unlock."""
-    return shown().filter(Q(shop_link=None) | Q(shop_link__locked_at=None)).count()
+    """How many of them wait for Julian: a line from before its link was locked only holds the
+    Unlock."""
+    locked_since = Q(shop_link__locked_at__gte=F("found_at"))
+    return shown().exclude(locked_since).count()
 
 
 # --- His buttons ---
@@ -140,7 +142,7 @@ def undecided() -> int:
 
 def lock(wrong: WrongLink) -> None:
     with transaction.atomic():
-        link = _link(wrong)
+        link = _link(wrong).select_for_update().get()
         if link.locked_at is None:
             link.locked_at = timezone.now()
             link.lock_from = link.wrong_links.aggregate(at=Min("message__at"))["at"]
@@ -148,16 +150,13 @@ def lock(wrong: WrongLink) -> None:
 
 
 def unlock(wrong: WrongLink) -> None:
-    with transaction.atomic():
-        link = _link(wrong)
-        link.locked_at = link.lock_from = None
-        link.save(update_fields=["locked_at", "lock_from"])
+    link_lock.unlock(_link(wrong))
 
 
-def _link(wrong: WrongLink) -> ShopLink:
+def _link(wrong: WrongLink) -> QuerySet[ShopLink]:
     if wrong.shop_link_id is None:
         raise drafts.Refused(NOT_LOCKABLE)
-    return ShopLink.objects.select_for_update().get(pk=wrong.shop_link_id)
+    return ShopLink.objects.filter(pk=wrong.shop_link_id)
 
 
 def dismiss(wrong: WrongLink) -> None:

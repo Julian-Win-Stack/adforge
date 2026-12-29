@@ -28,6 +28,8 @@ fault can only show a wrong warning or miss one.
   session. Before that the page says nothing of the shop, and the open is not recorded as the
   shop's. A wrong email says "This link isn't yours." and staff are emailed the email typed, at
   most 5 a day per link: the app's mail has a daily limit that sign-ups need.
+- A browser that is already signed in stays in, but can't set the account's first password in the
+  app while the link is locked: the link to choose it is mailed to the account's email.
 - **Unlock** is on the line. Dismiss takes the line away and leaves the lock; a wrong email on
   the locked link brings the line back, in case it was the shop.
 - **Write the right-link email** has an email with the shop's own link wait on To send.
@@ -35,7 +37,7 @@ fault can only show a wrong warning or miss one.
 - **A wrong video** gets the same line, with no lock: a video signs nobody in. Whose it is comes
   from its chat, else from the one shop it was emailed to before. The email in question never
   counts, since it would make the video look like the wrong shop's. With no one sure shop, nothing
-  is said.
+  is said, and another address on the shop's own site is the same shop.
 
 ## What we turned down
 

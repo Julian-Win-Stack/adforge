@@ -9,10 +9,12 @@ import pytest
 from django.contrib.auth.models import User
 from django.core import mail
 from django.core.cache import cache
+from django.test import Client
 from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 from rest_framework.test import APIClient
 
+from accounts import first_password
 from activity.models import Row, StaffViewer
 from chat import messages
 from chat.models import Attachment, Message, Session, SharedVideo
@@ -110,6 +112,19 @@ def test_another_shops_start_link_is_caught_and_told_once_and_nothing_else_happe
     assert link.locked_at is None and not Draft.objects.exists()
 
 
+def test_every_look_at_the_mailboxes_looks_for_wrong_links(
+    settings: SettingsWrapper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.INSTANTLY_API_KEY = ""
+    monkeypatch.setattr(tasks.keep_drafts, "apply_async", lambda **_: None)
+    monkeypatch.setattr(
+        tasks.catch_wrong_links, "apply_async", lambda **_: tasks.catch_wrong_links()
+    )
+    julian_wrote(a_shop("Libas"), start(its_link(a_shop("Pearls"))))
+    tasks.check_mailboxes()
+    assert WrongLink.objects.count() == 1
+
+
 def test_a_shops_own_link_in_any_of_its_threads_is_right() -> None:
     first = a_shop("Pearls", shop_email="Hello@Pearls.example")
     second = a_shop("Pearls again", shop_email="hello@pearls.example")
@@ -202,6 +217,21 @@ def test_a_video_whose_shop_is_only_known_from_an_earlier_email_is_that_shops() 
     assert caught() == [("Libas", "Pearls")]
 
 
+def test_a_video_emailed_to_another_address_of_its_shop_is_right() -> None:
+    hello = a_shop("Pearls", website="pearls.example")
+    jo = a_shop("Pearls", shop_email="jo@pearls.example", website="pearls.example")
+    julian_wrote(jo, a_video("jeans", hello))
+    assert caught() == []
+
+
+def test_the_same_wrong_video_emailed_again_is_caught_again() -> None:
+    pearls, libas = a_shop("Pearls"), a_shop("Libas")
+    video = a_video("jeans", pearls)
+    julian_wrote(libas, video, days_ago=1)
+    julian_wrote(libas, f"Did you see it? {video}")
+    assert caught() == [("Libas", "Pearls")] * 2
+
+
 def test_a_video_nobody_can_say_the_shop_of_is_left_alone() -> None:
     video = a_video("no shop in its name")
     first, second, third = a_shop("One"), a_shop("Two"), a_shop("Three")
@@ -266,6 +296,45 @@ def test_a_dismissed_line_is_gone_and_stays_gone(staff: APIClient) -> None:
     assert press(staff, wrong, "dismiss").status_code == 204
     wrong_links.catch()
     assert staff.get("/api/outreach/to-send/").json()["wrong_links"] == []
+
+
+def test_a_locked_links_line_is_counted_only_for_an_email_after_the_lock(
+    staff: APIClient,
+) -> None:
+    wrong, link = a_wrong_link()
+
+    def counted() -> int:
+        count: int = staff.get("/api/outreach/summary/").json()["to_send"]
+        return count
+
+    assert counted() == 1
+    press(staff, wrong, "lock")
+    assert counted() == 0
+    julian_wrote(a_shop("Molly"), start(link))
+    wrong_links.catch()
+    assert counted() == 1
+
+
+def test_staff_can_unlock_a_link_in_the_admin(staff: APIClient) -> None:
+    wrong, link = a_wrong_link()
+    press(staff, wrong, "lock")
+    admin = Client()
+    admin.force_login(User.objects.create(username="s", is_staff=True, is_superuser=True))
+    admin.post("/admin/outreach/shoplink/", {"action": "unlock", "_selected_action": link.pk})
+    link.refresh_from_db()
+    assert (link.locked_at, link.lock_from) == (None, None)
+
+
+def test_a_browser_signed_in_to_a_locked_links_account_cannot_set_its_password_in_the_app(
+    staff: APIClient,
+) -> None:
+    wrong, link = a_wrong_link()
+    assert link.account is not None
+    link.account.set_unusable_password()
+    link.account.save()
+    assert first_password.way(link.account) == "here"
+    press(staff, wrong, "lock")
+    assert first_password.way(User.objects.get(pk=link.account.pk)) == "by_email"
 
 
 def test_only_staff_may_press() -> None:

@@ -65,7 +65,7 @@ def other_shop_of(
 ) -> OutreachThread | None:
     """The one other shop this video is for, by what was known before the email `message` that
     carries it: its chat's shop, else the one it was emailed to earlier. None when it is this
-    shop's, when this shop got it before, and when no one shop is sure."""
+    shop's, also at another address of its own site, and when no one shop is sure."""
     earlier = {
         thread_id
         for thread_id, text in OutreachMessage.objects.filter(
@@ -75,13 +75,8 @@ def other_shop_of(
         ).values_list("thread_id", "text")
         if video.token in chats.watch_tokens(text)
     }
-    of_chat = set(shops.of(video.attachment.message.session).threads)
-    threads = OutreachThread.objects.in_bulk(of_chat | earlier)
-    this_shop = message.thread.shop_email.lower()
-    if any(
-        pk == message.thread_id or one.shop_email.lower() == this_shop
-        for pk, one in threads.items()
-    ):
+    its = set(shops.of(video.attachment.message.session).threads) or earlier
+    if its & shops.same_shop(message.thread):
         return None
-    fits = [threads[pk] for pk in sorted(of_chat or earlier) if pk in threads]
+    fits = list(OutreachThread.objects.filter(pk__in=its).order_by("pk"))
     return fits[0] if len({one.shop_email.lower() for one in fits}) == 1 else None

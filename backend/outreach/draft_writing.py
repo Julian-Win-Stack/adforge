@@ -202,7 +202,7 @@ def _written(
     by_note = bool(noted.for_this_email)
     asked_for = THEIR_LINK in rules.lower()
     needs_link = asked_for and not by_note
-    if by_note and noted.for_this_email[-1].text == RIGHT_LINK_NOTE:
+    if any(note.text == RIGHT_LINK_NOTE for note in noted.for_this_email):
         needs_link = True
     # Only his rules or a note put the shop's own link in a follow-up; the others can hold it.
     may_link = asked_for or by_note or draft.kind != Draft.Kind.FOLLOW_UP

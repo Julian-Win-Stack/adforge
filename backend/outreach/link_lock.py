@@ -2,6 +2,7 @@
 by mistake: from then on it asks for the shop's email."""
 
 from django.contrib import auth
+from django.db.models import QuerySet
 from django.http import HttpRequest
 
 from activity import recording, staff_looks
@@ -22,6 +23,10 @@ def may_enter(request: HttpRequest, link: ShopLink, viewer: str = "") -> bool:
     if link.account_id is not None and auth.get_user(request).pk == link.account_id:
         return True
     return _is_staffs(request, viewer) or _used_it_before(link, viewer)
+
+
+def unlock(links: QuerySet[ShopLink]) -> None:
+    links.update(locked_at=None, lock_from=None)
 
 
 def _is_staffs(request: HttpRequest, viewer: str) -> bool:

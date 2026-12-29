@@ -375,7 +375,7 @@ class WrongLink(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.shop}'s link, sent to {self.message.thread}"
+        return f"The link of {self.shop}, sent to {self.message.thread}"
 
 
 class ShopChat(models.Model):
