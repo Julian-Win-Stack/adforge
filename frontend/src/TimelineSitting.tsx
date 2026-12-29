@@ -1,8 +1,8 @@
 import type { ActivityRow, Sitting } from "./activityApi";
-import { dayAndMinute, duration, fullTime } from "./activityParts";
+import { dayAndMinute, dayHeading, duration, fullTime, sameDay } from "./activityParts";
 import { ChevronIcon } from "./icons";
 import { recordingAddress } from "./RecordingPage";
-import { dayHeading, sameDay, TimelineRows } from "./TimelineRow";
+import { TimelineRows } from "./TimelineRow";
 
 /** One stretch of using the app: a line that says what it was, with its rows under it. */
 export function TimelineSitting({

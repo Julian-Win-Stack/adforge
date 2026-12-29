@@ -117,6 +117,15 @@ class Line:
     folded: list[Line] | None = None
     count: int | None = None
     over: timedelta = timedelta(0)
+    # The chat message it tells of.
+    message: int | None = None
+    # The email of the staff account that wrote it in the shop's chat.
+    writer: str = ""
+
+    @property
+    def told(self) -> str:
+        """Its label as a reader sees it."""
+        return f"{self.label}, written by {self.writer}" if self.writer else self.label
 
     @property
     def group(self) -> str:

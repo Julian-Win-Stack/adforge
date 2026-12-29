@@ -1115,6 +1115,7 @@ export function Chat({
         freeAds={freeAds}
         ideasLeft={message.plan_card?.id === leftIdeas?.card.id ? leftIdeas : null}
         ideaAsks={ideaAsks}
+        showTime={staff}
       />
     );
   };

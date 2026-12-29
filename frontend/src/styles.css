@@ -1059,6 +1059,14 @@ button:disabled {
   align-items: flex-start;
 }
 
+/* When a message was sent, to the second. Only staff see it. */
+.message-time {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  font-variant-numeric: tabular-nums;
+}
+
 /* An owner's message the Producer has not read yet: the same bubble, dimmed, with no word
    beside it. Read, it brightens with a short fade. */
 .message-waiting > .bubble,
@@ -9583,6 +9591,241 @@ ol.shops-tiles li + li::before {
   align-self: flex-start;
 }
 
+/* What a shop did, told first on its panel: a line per video, a block per time it came. The rows
+   also list a chat's messages on Activity's Chats. */
+.shop-story {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shop-story p {
+  margin: 0;
+}
+
+.story-videos,
+.story-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.story-video,
+.story-block {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--bg-sidebar);
+  font-size: var(--font-size-14);
+  line-height: 1.45;
+}
+
+.story-video {
+  display: grid;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  gap: 4px 20px;
+}
+
+.story-video-sent {
+  color: var(--text-2);
+}
+
+.story-video-people {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.story-again {
+  color: var(--text-2);
+}
+
+.story-watched {
+  font-weight: 600;
+}
+
+.story-watched[data-end="true"] {
+  color: var(--ok);
+}
+
+.story-warn,
+.story-watched[data-warn="true"],
+.story-row[data-warn="true"] .story-row-words {
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.story-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+}
+
+.story-block-when {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+}
+
+.story-block-when svg {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.story-block-facts {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.story-block-back {
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.story-rows {
+  margin-top: 6px;
+}
+
+.story-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 0 14px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.story-row time {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.story-row-words {
+  overflow-wrap: anywhere;
+}
+
+.story-row[data-who="agent"] .story-row-words,
+.story-row[data-who="staff"] .story-row-words {
+  color: var(--text-2);
+}
+
+.story-row[data-who="shop"] .story-said {
+  font-weight: 600;
+}
+
+.story-row a,
+.story-every {
+  color: var(--accent-text);
+}
+
+.story-every {
+  min-height: 28px;
+  margin-left: 106px;
+  font-size: var(--font-size-13);
+}
+
+.story-whole {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Activity's Chats. The shop's email and the chat's name wrap, so the time always shows. */
+.chats-table td:nth-child(-n + 2) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chats-sent-word {
+  display: none;
+}
+
+.chats-messages {
+  margin-bottom: 8px;
+}
+
+.chats-messages .story-row {
+  grid-template-columns: 180px minmax(0, 1fr);
+}
+
+.chats-own {
+  max-width: 520px;
+  margin-top: 12px;
+}
+
+@media (max-width: 720px) {
+  .story-video,
+  .chats-messages .story-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .story-row {
+    gap: 0 8px;
+  }
+
+  .story-every {
+    margin-left: 100px;
+  }
+
+  /* No room for four columns: each chat is a small card, its count says what it counts. */
+  .chats-table,
+  .chats-table tbody,
+  .chats-table .activity-unfolded,
+  .chats-table .activity-unfolded td {
+    display: block;
+  }
+
+  .chats-table thead {
+    display: none;
+  }
+
+  .chats-table .activity-table-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .chats-table .activity-table-row td {
+    padding: 2px 4px;
+    border-top: 0;
+  }
+
+  /* The email with the count, then the name and the time on lines of their own. */
+  .chats-table .activity-table-row td:nth-child(2),
+  .chats-table .activity-table-row td:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  .chats-table .activity-table-row td:nth-child(4) {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .chats-table .activity-unfolded td {
+    padding-inline: 4px;
+  }
+
+  .chats-sent-word {
+    display: inline;
+  }
+}
+
 /* Staff's Connections page (spec #2012): one row per mailbox, with whether it works. */
 .connections-dialog {
   width: min(720px, 100%);
@@ -11471,6 +11714,12 @@ button.shop-words-chip {
   .activity-filter,
   .activity-whole-copy {
     --tap-room-x: 2px;
+  }
+
+  /* A story's rows sit 13px apart, and one line high each. */
+  .story-row,
+  .story-every {
+    --tap-room-y: 6px;
   }
 
   /* Its kinds of rows wrap 6px apart, and a timeline's rows are a line high each. */

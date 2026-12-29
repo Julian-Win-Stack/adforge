@@ -18,8 +18,8 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ReadProgress
-from chat import session_copy, session_import
-from chat.models import Folder, PictureProgress, Session, SharedVideo, StepLine
+from chat import messages, session_copy, session_import
+from chat.models import Folder, Message, PictureProgress, Session, SharedVideo, StepLine
 from jobs.models import Job, ProducedItem, Product, SceneStep
 from jobs.notices import warnings_for_ad
 
@@ -202,6 +202,27 @@ def test_an_import_beside_rows_and_files_with_the_same_ids_and_keys_leaves_both_
     mine = session_copy.rows_of(here)
     for model, pks in session_copy.rows_of(Session.objects.get(pk=OTHER_ID)).items():
         assert not pks & mine.get(model, set()), model
+
+
+def test_who_sent_a_message_moves_by_email_never_by_id(tmp_path: Path) -> None:
+    owner = User.objects.create_user("shop@move.test", "shop@move.test")
+    helper = User.objects.create_user("helper@move.test", "helper@move.test")
+    gone = User.objects.create_user("gone@move.test", "gone@move.test")
+    session = Session.objects.create(owner=owner, name="Mug")
+    for sender in (owner, helper, gone):
+        messages.add(session, role=Message.Role.USER, text=sender.email, sent_by=sender)
+    folder = tmp_path / "export"
+    export(folder, "--session", str(session.pk))
+    remove_for_good(session)
+    # Here the same ids are other accounts.
+    for one in (helper, gone):
+        User.objects.filter(pk=one.pk).update(email=f"other{one.pk}@move.test")
+    here = User.objects.create_user("helper@here.test", "Helper@move.test")
+
+    imported(folder)
+
+    sent = Message.objects.filter(session__name="Mug").order_by("seq")
+    assert [one.sent_by for one in sent] == [owner, here, None]
 
 
 def test_a_dry_run_writes_nothing(

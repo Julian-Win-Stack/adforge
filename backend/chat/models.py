@@ -346,6 +346,16 @@ class Message(models.Model):
         "asks for what has happened since."
     )
     role = models.CharField(max_length=10, choices=Role.choices)
+    sent_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="On an owner's message, the account that sent it: staff, or a script with the "
+        "machine key, can write in a shop's chat. Null on every other message and on those from "
+        "before it was kept, which read as the shop's. Told only to staff.",
+    )
     level = models.CharField(
         max_length=10,
         choices=Level.choices,

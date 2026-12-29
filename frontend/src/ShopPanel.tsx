@@ -24,6 +24,7 @@ import { NoteBox } from "./NoteBox";
 import { askForEmail } from "./outreachApi";
 import { ReplyPile } from "./ReplyPile";
 import { sessionTitle } from "./sessionTitle";
+import { ShopStoryView } from "./ShopStory";
 import { OpenThread } from "./ShopThread";
 import { TimelineRows } from "./TimelineRow";
 import { WatchBar } from "./WatchBar";
@@ -41,8 +42,8 @@ export function ShopPanel({
   shopKey: string;
   onBack: () => void;
   onOpenChat: (sessionId: string) => void;
-  /** Shows all an account did in the app, in this panel's place. */
-  onOpenTimeline: (account: number) => void;
+  /** Shows all an account did in the app, in this panel's place, at the moment `at`. */
+  onOpenTimeline: (account: number, at?: string) => void;
   onToSend: () => void;
   /** Something here changes the list too. */
   onChanged: () => void;
@@ -103,6 +104,14 @@ export function ShopPanel({
       ) : (
         <div className="activity-rows shop-panel">
           <Head found={found} onOpenChat={onOpenChat} onMoved={changed} />
+          {found.story && (
+            <ShopStoryView
+              story={found.story}
+              noPerson={found.no_person}
+              onOpenChat={onOpenChat}
+              onOpenTimeline={(at) => found.account !== null && onOpenTimeline(found.account, at)}
+            />
+          )}
           {found.ask && (
             <WriteToIt shop={found.name} ask={found.ask} onToSend={onToSend} onAsked={changed} />
           )}

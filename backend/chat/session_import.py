@@ -229,6 +229,7 @@ def _key_changer(keys: dict[str, str]) -> Callable[[Any], Any]:
 
 def _imported(planned: Plan, entry: dict[str, Any], change_keys: Callable[[Any], Any]) -> Session:
     folder = planned.folder / "sessions" / entry["id"]
+    senders = _senders(entry)
     new: dict[Model, dict[Any, Any]] = defaultdict(dict)
     left: dict[Model, dict[Any, dict[str, Any]]] = defaultdict(dict)
     for model in _in_order():
@@ -236,6 +237,9 @@ def _imported(planned: Plan, entry: dict[str, Any], change_keys: Callable[[Any],
             made = [_made(row, new) for row in chunk]
             copies = [copy for copy, _ in made]
             _keep_free_uuids(model, chunk, copies)
+            for copy in copies:
+                if isinstance(copy, Message):
+                    copy.sent_by = senders.get(copy.sent_by_id)
             if model is Session:
                 _settled(copies[0], planned.owners[entry["id"]], entry["folder"])
             model._base_manager.bulk_create(copies)
@@ -256,6 +260,16 @@ def _imported(planned: Plan, entry: dict[str, Any], change_keys: Callable[[Any],
             Message.Level.INFO,
         )
     return session
+
+
+def _senders(entry: dict[str, Any]) -> dict[int | None, User]:
+    """The account here of each one that sent a message there, by its id there. One with no account
+    here is left out: its messages then say nobody sent them, as older ones do."""
+    found = {
+        int(there): User.objects.filter(email__iexact=email).order_by("pk").first()
+        for there, email in entry.get("senders", {}).items()
+    }
+    return {there: account for there, account in found.items() if account}
 
 
 def _read(

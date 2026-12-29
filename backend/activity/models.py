@@ -271,6 +271,19 @@ class StaffViewer(models.Model):
         return self.viewer
 
 
+class OwnAccount(models.Model):
+    """An account staff marked as their own on Activity's Chats: a test account that is not
+    staff. Only that tab reads it, and lists its chats apart from the shops'."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return f"{self.user_id}"
+
+
 class Touch(models.Model):
     """When a person last clicked, scrolled, tapped or typed in the app, one row each: read
     only by a deploy, which waits until nobody has for 5 minutes (activity/touches.py). Staff

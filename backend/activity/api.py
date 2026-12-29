@@ -3,6 +3,7 @@ of them ("Read API"). The write addresses hold none of the words privacy blocker
 a shop running one would send nothing, and answer 204 whatever was stored: recording never
 changes what the person sees. The read endpoints are staff's, and the machine key's."""
 
+import uuid
 from typing import Any
 
 from django.conf import settings
@@ -33,6 +34,7 @@ from . import (
     screens,
     shared_download,
     shared_question,
+    shop_chats,
     shops,
     staff_looks,
     timeline,
@@ -344,6 +346,43 @@ class OneShop(APIView):
         if found is None:
             raise Http404
         return Response(found)
+
+
+class ShopChats(APIView):
+    """GET /api/activity/chats/: every chat of a shop's account (activity/shop_chats.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response({"chats": shop_chats.every_chat()})
+
+
+class ShopChat(APIView):
+    """GET /api/activity/chats/<id>/: all that was written in one of them. A chat of staff's own is
+    not found."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request, session_id: uuid.UUID) -> Response:
+        written = shop_chats.one_chat(session_id)
+        if written is None:
+            raise Http404
+        return Response({"messages": written})
+
+
+class OwnAccount(APIView):
+    """POST /api/activity/accounts/<id>/own/ {"own": true|false}: This account is mine, or not any
+    more: it moves that account's chats on the Chats tab and changes nothing else."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, user_id: int) -> Response:
+        account = get_object_or_404(timeline.shops(), pk=user_id)
+        own = request.data.get("own") if isinstance(request.data, dict) else None
+        if not isinstance(own, bool):
+            raise ValidationError({"own": "Give true or false."})
+        shop_chats.mark_own(account, own)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class Mine(APIView):
