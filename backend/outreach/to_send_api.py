@@ -21,7 +21,17 @@ from adforge import file_store
 from chat.models import Session
 from jobs.models import ProducedItem
 
-from . import chats, connections, drafts, notes, silence, sorting, tasks
+from . import (
+    chats,
+    connections,
+    drafts,
+    link_owners,
+    notes,
+    silence,
+    sorting,
+    tasks,
+    wrong_links,
+)
 from .models import (
     AutomaticAd,
     Draft,
@@ -32,6 +42,7 @@ from .models import (
     ShopChat,
     ShopLink,
     WritingRules,
+    WrongLink,
 )
 from .newest_words import newest_words
 
@@ -101,8 +112,9 @@ def _draft_rows() -> list[dict[str, Any]]:
     changing = drafts.being_changed(waiting)
     changed = dict(WritingRules.objects.values_list("kind", "changed_at"))
     hours = OutreachSettings.current().late_after_hours
+    wrong = link_owners.problems([(draft.thread, draft.text) for draft in waiting])
     rows = []
-    for draft in waiting:
+    for draft, wrong_link in zip(waiting, wrong, strict=True):
         found = []
         for session in sorted(draft.sessions.all(), key=lambda one: one.created_at, reverse=True):
             items = [made.get((session.pk, video["file"])) for video in draft.videos]
@@ -128,7 +140,7 @@ def _draft_rows() -> list[dict[str, Any]]:
                 "waited": silence.waited_words(since) if since else None,
                 "old_words": _old_words(draft, changed.get(draft.kind), since, hours),
                 "notes": _notes(draft),
-                "problem": draft.problem,
+                "problem": draft.problem or wrong_link,
                 "being_changed": drafts.BEING_CHANGED if draft.pk in changing else "",
                 "sending": draft.send_began_at is not None and not draft.send_problem,
                 "send_problem": draft.send_problem,
@@ -255,25 +267,63 @@ def _is_ready_video(row: dict[str, Any]) -> bool:
 class ToSend(_StaffView):
     """GET /api/outreach/to-send/: every row. The video emails Julian can send now come first,
     together (his ask, Dec 22 2026), then the questions for him, then the rest. The ads that
-    AdForge is making by itself, which need nothing from him, come last."""
+    AdForge is making by itself, which need nothing from him, come last. `wrong_links` are the
+    lines above them all: one shop's link in his email to another."""
 
     def get(self, request: Request) -> Response:
         rows = [*_pick_rows(), *_automatic_ad_rows(), *_draft_rows()]
-        return Response({"rows": sorted(rows, key=_place)})
+        lines = [_wrong_link(one) for one in wrong_links.shown()]
+        return Response({"rows": sorted(rows, key=_place), "wrong_links": lines})
+
+
+def _wrong_link(wrong: WrongLink) -> dict[str, Any]:
+    thread = wrong.message.thread
+    return {
+        "id": wrong.pk,
+        "words": wrong_links.words(wrong),
+        "shop": str(thread),
+        "open_url": thread.open_url,
+        "at": wrong.message.at,
+        "can_lock": wrong.shop_link is not None,
+        "locked": wrong.shop_link is not None and wrong.shop_link.locked_at is not None,
+    }
+
+
+class WrongLinkButton(_StaffView):
+    """POST /api/outreach/wrong-links/<id>/<lock|unlock|write|dismiss>/: what Julian decides
+    about one shop's link in his email to another."""
+
+    def post(self, request: Request, wrong_id: int, button: str) -> Response:
+        wrong = get_object_or_404(WrongLink.objects.select_related("message"), pk=wrong_id)
+        if button == "lock":
+            wrong_links.lock(wrong)
+        elif button == "unlock":
+            wrong_links.unlock(wrong)
+        elif button == "dismiss":
+            wrong_links.dismiss(wrong)
+        elif button == "write":
+            wrong_links.write_the_right_one(wrong, signed_in(request))
+            tasks.keep_drafts.delay()
+        else:
+            raise Http404
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class Summary(_StaffView):
-    """GET /api/outreach/summary/: how many rows of To send wait for Julian, and the
-    mailboxes that are not read. Staff's page asks every minute, so it calls nothing outside. A
-    deploy doesn't wait for it: only a click, scroll, tap or key counts as someone using the
-    app (activity/touches.py)."""
+    """GET /api/outreach/summary/: how many rows of To send wait for Julian, with the lines about
+    a wrong link, and the mailboxes that are not read. Staff's page asks every minute, so it calls
+    nothing outside. A deploy doesn't wait for it: only a click, scroll, tap or key counts as
+    someone using the app (activity/touches.py)."""
 
     def get(self, request: Request) -> Response:
         waiting = Draft.objects.filter(state=Draft.State.WAITING).count()
         asked = len(drafts.to_ask(chats.Shops()))
         needs_him = _automatic_ads().exclude(needs="").count()
         return Response(
-            {"to_send": waiting + asked + needs_him, "not_read": connections.not_read()}
+            {
+                "to_send": waiting + asked + needs_him + wrong_links.undecided(),
+                "not_read": connections.not_read(),
+            }
         )
 
 

@@ -80,6 +80,12 @@ def address(base: str, link: ShopLink) -> str:
     return f"{base.rstrip('/')}/start/{link.token}"
 
 
+def emails_of(link: ShopLink) -> set[str]:
+    """The emails that are this link's shop's, in small letters."""
+    known = {link.email, link.other_email, link.thread.shop_email if link.thread else ""}
+    return {email.strip().lower() for email in known} - {""}
+
+
 def way_back(account: User) -> str | None:
     """The address of the shop's own link when an email to `account` may carry it, or None.
     Not for a typed email, which may be a stranger's (ADR 0055): the link would sign them in."""

@@ -10410,6 +10410,26 @@ button.shop-words-chip {
   flex-shrink: 0;
 }
 
+/* One shop's link in an email to another, above every row, with what staff can do about it. */
+.to-send-wrong {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.to-send-wrong-buttons {
+  --tap-room-x: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.to-send-wrong-buttons .text-button {
+  padding: 8px 12px;
+}
+
 /* A quiet button that reads as a link. */
 .to-send-more {
   color: var(--text-2);

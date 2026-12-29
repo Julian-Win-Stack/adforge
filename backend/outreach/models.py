@@ -12,7 +12,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q, QuerySet
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Now
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
@@ -213,6 +213,13 @@ class OutreachMessage(models.Model):
     letter_says = models.CharField(
         max_length=300, blank=True, help_text="The words of that answer in the follow-up."
     )
+    links_checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="Julian's only: when it was looked through for another shop's link "
+        "(wrong_links.py).",
+    )
 
     class Meta:
         ordering = ["at", "id"]
@@ -304,6 +311,18 @@ class ShopLink(models.Model):
     switched_off_at = models.DateTimeField(
         null=True, blank=True, help_text="When staff switched it off. Blank while it works."
     )
+    # Staff lock it after it was emailed to another shop (link_lock.py, ADR 0067).
+    locked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Since when it asks for the shop's email before it opens. Blank: it doesn't.",
+    )
+    lock_from = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When it was first emailed to another shop. A browser that opened it before "
+        "then still gets in while it is locked.",
+    )
 
     def __str__(self) -> str:
         return self.shop_name
@@ -318,6 +337,45 @@ class ShopLink(models.Model):
         """The account is a typed email's, and that email's owner has since set a password: only
         an invite or a reset link mailed there can. It is theirs now, not the link's."""
         return self.email_typed and self.account is not None and self.account.has_usable_password()
+
+
+class WrongLink(models.Model):
+    """One shop's link found in Julian's email to another (wrong_links.py): the shop's own link,
+    or a video of its chat. It is a line on To send until he dismisses it."""
+
+    message = models.ForeignKey(
+        OutreachMessage, on_delete=models.CASCADE, related_name="wrong_links"
+    )
+    # One of the two.
+    shop_link = models.ForeignKey(
+        ShopLink, on_delete=models.CASCADE, null=True, blank=True, related_name="wrong_links"
+    )
+    shared_video = models.ForeignKey(
+        "chat.SharedVideo", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    shop = models.CharField(max_length=254, help_text="The shop the link belongs to.")
+    found_at = models.DateTimeField(default=timezone.now)
+    dismissed_at = models.DateTimeField(
+        null=True, blank=True, help_text="When staff took its line off To send."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["message", "shop_link"], name="one_wrong_shop_link_per_email"
+            ),
+            models.UniqueConstraint(
+                fields=["message", "shared_video"], name="one_wrong_video_per_email"
+            ),
+            models.CheckConstraint(
+                condition=Q(shop_link=None, shared_video__isnull=False)
+                | Q(shop_link__isnull=False, shared_video=None),
+                name="wrong_link_is_one_kind",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.shop}'s link, sent to {self.message.thread}"
 
 
 class ShopChat(models.Model):
@@ -580,6 +638,13 @@ class OutreachSettings(models.Model):
         default=24,
         validators=[MinValueValidator(1), MaxValueValidator(720)],
         help_text="An email to a shop that has waited more hours than this says sorry.",
+    )
+    links_checked_from = models.DateTimeField(
+        default=timezone.now,
+        db_default=Now(),
+        editable=False,
+        help_text="Julian's emails from before then are not looked through for another shop's "
+        "link: when that began.",
     )
 
     class Meta:

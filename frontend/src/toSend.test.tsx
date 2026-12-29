@@ -12,12 +12,14 @@ import type {
   PickRow,
   ShopChat,
   ToSendRow,
+  WrongLink,
 } from "./outreachApi";
 import { onDay, ToSendDialog } from "./ToSend";
 
 const LINK = "https://app.example/watch/one";
 
 let rows: ToSendRow[];
+let wrongLinks: WrongLink[];
 let staff: boolean;
 let sent: { method: string; path: string; body: unknown }[];
 let refuse: string | null;
@@ -73,6 +75,7 @@ const pick = (sessions: string[]): PickRow => ({
 
 beforeEach(() => {
   rows = [draft()];
+  wrongLinks = [];
   staff = true;
   sent = [];
   refuse = null;
@@ -126,7 +129,7 @@ beforeEach(() => {
       if (refuse) return Response.json({ detail: refuse }, { status: 409 });
       return new Response(null, { status: 204 });
     }
-    return Response.json({ rows });
+    return Response.json({ rows, wrong_links: wrongLinks });
   });
 });
 
@@ -192,6 +195,55 @@ test("words changed on a draft that became another one stay in the box, with why
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("Another email")).toBeTruthy();
+});
+
+test("a wrong link's line does nothing until a button is pressed", async () => {
+  const words = "Your email to Libas carries Pearls' link.";
+  const wrong = {
+    id: 3,
+    words,
+    shop: "Libas",
+    open_url: "https://mail.example/libas",
+    at: "2026-12-28T06:33:00Z",
+    can_lock: true,
+    locked: false,
+  };
+  wrongLinks = [wrong];
+  const { user } = shown();
+  const line = within(await screen.findByRole("group", { name: words }));
+  expect(sent).toEqual([]);
+  wrongLinks = [{ ...wrong, locked: true }];
+  await user.click(line.getByRole("button", { name: "Lock this link" }));
+  expect(await line.findByRole("button", { name: "Unlock" })).toBeTruthy();
+  refuse = "Its email waits on To send.";
+  await user.click(line.getByRole("button", { name: "Write the right-link email" }));
+  expect((await line.findByRole("alert")).textContent).toBe(refuse);
+  refuse = null;
+  wrongLinks = [];
+  await user.click(line.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: words })).toBeNull());
+  expect(sent.map((one) => one.path)).toEqual(
+    ["lock", "write", "dismiss"].map((what) => `/api/outreach/wrong-links/3/${what}/`),
+  );
+});
+
+test("a wrong video's line has no lock", async () => {
+  const words = "Your email to Libas carries the link to Pearls' video.";
+  wrongLinks = [
+    {
+      id: 4,
+      words,
+      shop: "Libas",
+      open_url: "",
+      at: "2026-12-28T06:33:00Z",
+      can_lock: false,
+      locked: false,
+    },
+  ];
+  shown();
+  const line = within(await screen.findByRole("group", { name: words }));
+  expect(line.queryByRole("button", { name: "Lock this link" })).toBeNull();
+  expect(line.getByRole("button", { name: "Write the right-link email" })).toBeTruthy();
 });
 
 test("a shop never sees To send", async () => {

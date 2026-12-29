@@ -13,6 +13,7 @@ import { CloseIcon, PlayIcon } from "./icons";
 import { usePreloadWhenNear } from "./nearScreen";
 import {
   addNote,
+  decideWrongLink,
   listToSend,
   pickChats,
   removeNote,
@@ -30,6 +31,7 @@ import {
   type ShopChat,
   type ShopNote,
   type ToSendRow,
+  type WrongLink,
 } from "./outreachApi";
 import { NoteBox } from "./NoteBox";
 import { ReplyPile } from "./ReplyPile";
@@ -90,6 +92,7 @@ export function ToSendDialog({
   onUseForEvery: (kind: DraftRow["kind"], text: string) => void;
 }) {
   const [rows, setRows] = useState<ToSendRow[] | null>(null);
+  const [wrongLinks, setWrongLinks] = useState<WrongLink[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** The drafts being changed, whose words are lost when the page closes. */
   const [editing, setEditing] = useState<Set<string>>(new Set());
@@ -110,7 +113,8 @@ export function ToSendDialog({
     return listToSend()
       .then((found) => {
         if (mine !== newest.current) return;
-        setRows(found);
+        setRows(found.rows);
+        setWrongLinks(found.wrongLinks);
         setError(null);
       })
       .catch((e: unknown) => {
@@ -196,6 +200,9 @@ export function ToSendDialog({
           <p className="invite-dialog-text">
             Only you see this. Nothing here goes out until you press Send.
           </p>
+          {wrongLinks.map((one) => (
+            <WrongLinkLine key={one.id} wrong={one} onActed={acted} />
+          ))}
           {notRead.map((sentence) => (
             <div key={sentence} className="notice needs-you to-send-notice" role="status">
               <span>{sentence}</span>
@@ -269,6 +276,45 @@ export function ToSendDialog({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** One shop's link went to another in staff's email. Each button does one thing, and nothing
+ * happens before a press. */
+function WrongLinkLine({ wrong, onActed }: { wrong: WrongLink; onActed: () => Promise<void> }) {
+  const { busy, failed, press } = usePress(onActed);
+  const button = (what: Parameters<typeof decideWrongLink>[1], words: string) => (
+    <button
+      type="button"
+      className="text-button outlined tap-area"
+      disabled={busy !== null}
+      onClick={() => void press(what, () => decideWrongLink(wrong.id, what))}
+    >
+      {words}
+    </button>
+  );
+  return (
+    <div className="to-send-wrong" role="group" aria-label={wrong.words}>
+      <p className="to-send-problem">
+        {wrong.words} Sent{" "}
+        <time dateTime={wrong.at} title={fullTime(wrong.at)}>
+          {onDay(wrong.at)}
+        </time>
+        .{wrong.locked && " The link is locked: it asks for the shop's email before it opens."}
+      </p>
+      <div className="to-send-wrong-buttons">
+        {wrong.can_lock &&
+          (wrong.locked ? button("unlock", "Unlock") : button("lock", "Lock this link"))}
+        {button("write", "Write the right-link email")}
+        {button("dismiss", "Dismiss")}
+        <OpenThread shop={wrong.shop} url={wrong.open_url} />
+      </div>
+      {failed && (
+        <p role="alert" className="to-send-said">
+          {failed}
+        </p>
+      )}
     </div>
   );
 }

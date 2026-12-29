@@ -300,10 +300,11 @@ def _keep(thread: OutreachThread, email: dict[str, Any]) -> bool:
     )
     if not is_new and whole and message.text != text:
         message.text = text
+        message.links_checked_at = None
         if message.pile == OutreachThread.Pile.OTHER:
             # Sorted on a part of its words. A no found there stays one.
             message.pile = OutreachThread.Pile.NOT_SORTED
-        message.save(update_fields=["text", "pile"])
+        message.save(update_fields=["text", "pile", "links_checked_at"])
     return whole
 
 
