@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
+from django.core import signing
 from django.core.cache import cache
 from django.db import connection, models, transaction
 from django.db.models import Q, Sum
@@ -207,13 +208,16 @@ def save(changes: dict[str, Any], by: User | None) -> OfferSettings:
     return offer
 
 
-def public_terms(user: User | None = None) -> dict[str, Any]:
-    """The Terms as anyone reads them: filled, with when they were last updated. A shop signed
-    in as `user` reads its own price in them."""
+def public_terms(user: User | None = None, *, priced: str = "") -> dict[str, Any]:
+    """The Terms as anyone reads them: filled, with when they were last updated. Opened from a
+    box, they say the price the box said (`priced`, from `_terms_url`); else a shop signed in
+    as `user` reads its own price in them."""
     terms, offer = current_terms(), current()
     numbers = offer.numbers_changed_at
     updated = max(terms.saved_at, numbers) if numbers else terms.saved_at
-    own = None if user is None else own_price(user)
+    own = _price_in(priced)
+    if own is None and user is not None:
+        own = own_price(user)
     return {"text": fill(terms.text, offer, **_priced(own)), "updated_at": updated}
 
 
@@ -236,6 +240,29 @@ def _priced(own: int | None) -> dict[str, str]:
     return {} if own is None else {"price": f"${own}"}
 
 
+# Signed, so nobody can make a link to Terms that say a price we never offered. The price, not
+# the shop's email: a forwarded ad's page must never show whose it is.
+_TERMS_PRICE = signing.Signer(salt="accounts.founding_offer.terms_price")
+
+
+def _terms_url(price: int) -> str:
+    """The Terms as the shop offered `price` agrees to them."""
+    return f"{TERMS_URL}?price={quote(_TERMS_PRICE.sign(str(price)))}"
+
+
+def _price_in(priced: str) -> int | None:
+    try:
+        return int(_TERMS_PRICE.unsign(priced))
+    except signing.BadSignature:
+        return None
+
+
+def _price_for(user: User | None, email: str, normal: int) -> int:
+    """What the shop is offered: its own price, else the `normal` one."""
+    own = own_price(user, email)
+    return normal if own is None else own
+
+
 class AlreadyPaid(Exception):
     """The shop paid already, so its price can't change."""
 
@@ -245,7 +272,8 @@ class AlreadyPaid(Exception):
 def set_price(user: User, price: Any, by: User) -> None:
     """Staff give the account a price of its own, or with None the Offer page's again. A card
     it saved and hasn't been charged follows, up or down: staff ask the shop themselves before
-    they raise it (Julian, Dec 29 2026). A pay page still open at the old price is closed.
+    they raise it (Julian, Dec 29 2026). So does a card page it has open; a pay page open at the
+    old price is closed.
     Refused for a price that isn't whole dollars, and AlreadyPaid once the shop has paid."""
     own = None if price is None else _number("price", price)
     payer = Payer.of(user)
@@ -260,10 +288,16 @@ def set_price(user: User, price: Any, by: User) -> None:
             ShopPrice.objects.filter(user=user).delete()
         else:
             ShopPrice.objects.update_or_create(user=user, defaults={"price": own, "set_by": by})
+        charged = current().price if own is None else own
         for card in cards:
             if card.removed_at is None:
-                card.price = current().price if own is None else own
+                card.price = charged
                 card.save(update_fields=["price"])
+        CardPage.objects.filter(
+            Q(user=user) | Q(user=None, email=payer.email),
+            kind=CardPage.CARD,
+            recorded_at=None,
+        ).update(price=charged)
         transaction.on_commit(partial(close_open_pay_pages, user.pk, payer.email), robust=True)
 
 
@@ -278,10 +312,10 @@ class Price:
 
 
 def price_of(user: User) -> Price:
-    own, normal = own_price(user), current().price
+    normal = current().price
     card = Payer.of(user).cards().filter(_taken()).order_by("-saved_at", "-pk").first()
-    pays = card.price if card is not None else normal if own is None else own
-    return Price(pays, own, normal)
+    pays = card.price if card is not None else _price_for(user, "", normal)
+    return Price(pays, own_price(user), normal)
 
 
 # Cards on file (ticket #1546).
@@ -384,13 +418,16 @@ def _box(
     founder_note: str = "",
     note: str = "",
     button_note: str = "",
+    price: int | None = None,
     **numbers: str,
 ) -> dict[str, Any]:
     """A box as the shop sees it: Julian's note at its top, with his video beside it when one is
     saved; the first line its headline and
     each other line a row, "lead | detail", which the page splits; the quiet note under the
-    rows, the button with the words beside it, and the small print."""
+    rows, the button with the words beside it, and the small print. `price` is said in place
+    of the Offer page's when the shop has another."""
     offer = current()
+    numbers |= _priced(price)
     return {
         "kind": kind,
         "founder_note": fill(founder_note, offer, **numbers),
@@ -400,11 +437,12 @@ def _box(
         "button": fill(button, offer, **numbers),
         "button_note": fill(button_note, offer, **numbers),
         "small_print": fill(small_print, offer, **numbers),
-        "terms_url": TERMS_URL,
+        "terms_url": TERMS_URL if price in (None, offer.price) else _terms_url(price),
     }
 
 
 def _agreed(card: Card) -> dict[str, str]:
+    """The numbers the card is charged by, as texts say them."""
     return {"ads": str(card.ads_a_month), "price": f"${card.price}"}
 
 
@@ -453,7 +491,8 @@ def _offer(cards: list[Card], own: int | None = None) -> dict[str, Any] | None:
             offer.failed_line,
             offer.failed_button,
             offer.after_small_print,
-            **_agreed(live),
+            price=live.price,
+            ads=str(live.ads_a_month),
         )
     if live is not None:
         return None
@@ -466,7 +505,7 @@ def _offer(cards: list[Card], own: int | None = None) -> dict[str, Any] | None:
             founder_note=offer.after_founder_note,
             note=offer.after_note,
             button_note=offer.after_button_note,
-            **_priced(own),
+            price=own,
         )
     return _box(
         "card",
@@ -476,7 +515,7 @@ def _offer(cards: list[Card], own: int | None = None) -> dict[str, Any] | None:
         founder_note=offer.before_founder_note,
         note=offer.before_note,
         button_note=offer.before_button_note,
-        **_priced(own),
+        price=own,
     )
 
 
@@ -543,7 +582,6 @@ def _open_card(payer: Payer, chat: Session | None, back: Return) -> str:
     the address to send its browser to."""
     # What the shop agrees to is what it was shown when it tapped.
     tapped, settings_now, terms = timezone.now(), current(), current_terms()
-    own = own_price(payer.user, payer.email)
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_card_page(
         email=payer.shown_as or payer.email,
@@ -552,6 +590,9 @@ def _open_card(payer: Payer, chat: Session | None, back: Return) -> str:
         cancel_url=back.cancel_url,
     )
     with transaction.atomic():
+        # Under set_price's lock: it moves this page's price once it is here, else the price it
+        # set is read here.
+        lock_email(payer.email)
         CardPage.objects.create(
             stripe_id=page.id,
             user=payer.user,
@@ -560,7 +601,7 @@ def _open_card(payer: Payer, chat: Session | None, back: Return) -> str:
             session=chat,
             stripe_customer_id=page.customer_id,
             terms_version=terms,
-            price=settings_now.price if own is None else own,
+            price=_price_for(payer.user, payer.email, settings_now.price),
             ads_a_month=settings_now.ads_a_month,
             opened_at=tapped,
             viewer=payer.viewer,
@@ -657,7 +698,6 @@ def record(page_id: str) -> Card | None:
             extra = saved.payment_method_id
             card = None
         else:
-            own = own_price(payer.user, payer.email)
             card = Card.objects.create(
                 user=payer.user,
                 email=payer.email,
@@ -667,8 +707,7 @@ def record(page_id: str) -> Card | None:
                 brand=saved.brand,
                 last4=saved.last4,
                 terms_version=page.terms_version,
-                # Staff may have set its price after the page opened.
-                price=page.price if own is None else own,
+                price=page.price,
                 ads_a_month=page.ads_a_month,
             )
             from . import tasks
@@ -692,8 +731,8 @@ def record(page_id: str) -> Card | None:
 
 def _open_pay(payer: Payer, kind: str, chat: Session | None, back: Return) -> str:
     """Opens a Stripe pay page for the payer: after launch (`kind` "pay") for the price it
-    is shown now, after a failed charge ("retry") for the price it agreed to. Answers the
-    address to send its browser to."""
+    is shown now, after a failed charge ("retry") for its card's price. Answers the address to
+    send its browser to."""
     failed = payer.cards().filter(removed_at=None).first() if kind == "retry" else None
     if failed is not None:
         terms, price, ads = failed.terms_version, failed.price, failed.ads_a_month
@@ -701,9 +740,8 @@ def _open_pay(payer: Payer, kind: str, chat: Session | None, back: Return) -> st
     else:
         # What the shop agrees to is what it was shown when it tapped.
         settings_now = current()
-        own = own_price(payer.user, payer.email)
         terms, ads = current_terms(), settings_now.ads_a_month
-        price = settings_now.price if own is None else own
+        price = _price_for(payer.user, payer.email, settings_now.price)
         customer_id = _known_customer(payer.user, payer.email)
     tapped = timezone.now()
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
@@ -714,26 +752,37 @@ def _open_pay(payer: Payer, kind: str, chat: Session | None, back: Return) -> st
         success_url=back.success_url,
         cancel_url=back.cancel_url,
     )
-    CardPage.objects.create(
-        stripe_id=page.id,
-        kind=CardPage.PAY,
-        user=payer.user,
-        email=payer.email,
-        done_token=back.done_token,
-        session=chat,
-        stripe_customer_id=page.customer_id,
-        terms_version=terms,
-        price=price,
-        ads_a_month=ads,
-        opened_at=tapped,
-        viewer=payer.viewer,
-    )
+    with transaction.atomic():
+        # Under set_price's lock: it closes this page once it is here, else its change shows here.
+        lock_email(payer.email)
+        if failed is not None:
+            now = Card.objects.values_list("price", flat=True).get(pk=failed.pk)
+        else:
+            now = _price_for(payer.user, payer.email, settings_now.price)
+        CardPage.objects.create(
+            stripe_id=page.id,
+            kind=CardPage.PAY,
+            user=payer.user,
+            email=payer.email,
+            done_token=back.done_token,
+            session=chat,
+            stripe_customer_id=page.customer_id,
+            terms_version=terms,
+            price=price,
+            ads_a_month=ads,
+            opened_at=tapped,
+            viewer=payer.viewer,
+        )
+    if now != price:
+        # Staff changed the price while Stripe opened the page: one at the new price instead.
+        close_open_pay_pages(payer.user.pk if payer.user else None, payer.email)
+        return _open_pay(payer, kind, chat, back)
     return page.url
 
 
 def open_pay_page(user: User, chat: Session | None, site: str) -> str:
     """Opens a Stripe pay page for the account (spec #1544 "Paying in the app"): after launch
-    for the price it is shown now, after a failed charge for the price it agreed to. Answers
+    for the price it is shown now, after a failed charge for its card's price. Answers
     the address to send its browser to; it comes back to `chat`, or to the start page when
     none is given."""
     offer = offer_for(user)
@@ -777,9 +826,9 @@ def _record_payment(page_id: str) -> Card | None:
                 from . import tasks
 
                 transaction.on_commit(partial(tasks.mail_card_added.delay, card.pk), robust=True)
-        elif card.failed_at is None:
-            # A card page finished after this pay page opened: the shop agreed to what this
-            # page showed, and paid it.
+        else:
+            # A card page finished after this pay page opened, or staff changed the price of a
+            # failed card: the shop agreed to what this page showed, and paid it.
             card.terms_version = page.terms_version
             card.price = page.price
             card.ads_a_month = page.ads_a_month
@@ -1060,9 +1109,9 @@ class Charged:
 
 
 def charge(card_id: int) -> Charged | None:
-    """Charges the card once, the price its shop agreed to, under a lock on it, so two runs
+    """Charges the card its price once, under a lock on it, so two runs
     never charge it twice (a run that finds it locked leaves it to the other). A charge
-    Stripe already made for it is kept, not made again. Paid: the paid month starts and the
+    Stripe already made for it is kept, at what it took. Paid: the paid month starts and the
     receipt goes. Declined, needing the cardholder, or a card Stripe can't charge: the
     failure and Stripe's reason are kept, the month ends and the shop is emailed. None when
     it is no longer to be charged."""
@@ -1082,7 +1131,7 @@ def charge(card_id: int) -> Charged | None:
                 customer_id=card.stripe_customer_id, card_ref=_card_ref(card)
             )
             done = (
-                payments.Charge(paid=True, payment_id=earlier)
+                payments.Charge(paid=True, payment_id=earlier.payment_id)
                 if earlier
                 else payments.charge_saved_card(
                     customer_id=card.stripe_customer_id,
@@ -1095,6 +1144,10 @@ def charge(card_id: int) -> Charged | None:
         except payments.StripeFailed as failed:
             logger.exception("Couldn't reach Stripe to charge %s's card", email)
             return Charged(email, "unreachable", card.price, str(failed))
+        if earlier and card.price != earlier.dollars:
+            # Staff changed the price after a charge whose answer was lost.
+            card.price = earlier.dollars
+            card.save(update_fields=["price"])
         if done.paid:
             has_paid(card, payment_id=done.payment_id)
             return Charged(email, "paid", card.price)

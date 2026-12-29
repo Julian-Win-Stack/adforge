@@ -1167,9 +1167,13 @@ export async function saveOffer(
   return readJson<Offer>(response);
 }
 
-/** The Terms anyone can read, with no sign-in: filled, with when they were last updated. */
-export async function readTerms(): Promise<{ text: string; updated_at: string }> {
-  return readJson<{ text: string; updated_at: string }>(await fetch("/api/auth/terms/"));
+/** The Terms anyone can read, with no sign-in: filled, with when they were last updated.
+ * `price` is the signed price in the link of the offer box they were opened from. */
+export async function readTerms(
+  price: string | null,
+): Promise<{ text: string; updated_at: string }> {
+  const query = price ? `?price=${encodeURIComponent(price)}` : "";
+  return readJson<{ text: string; updated_at: string }>(await fetch(`/api/auth/terms/${query}`));
 }
 
 function shareAddress(sessionId: string, message: number, position: number): string {

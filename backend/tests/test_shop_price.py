@@ -5,16 +5,19 @@ Stripe is faked at accounts/payments.py; no test calls it."""
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.test import Client
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts import founding_offer, payments
-from accounts.models import Card, CardPage, OfferSettings
+from accounts import founding_offer, pay_link, payments
+from accounts.models import Card, CardPage, OfferSettings, ShopPrice
+from outreach.models import ShopLink
 
 from .conftest import signed_in_client
 from .test_pay_in_app import FakeStripeWithPay
@@ -119,6 +122,15 @@ def test_after_launch_the_shop_pays_its_own_price(
     assert CardPage.objects.get().price == 10
 
 
+def test_a_card_page_open_when_the_price_goes_back_saves_everyones_price(
+    stripe: FakeStripeWithPay, staff: APIClient, shop: User
+) -> None:
+    _set(staff, shop, 10)
+    page_id = _open_card_page(shop)
+    _set(staff, shop, None)
+    assert _keep_card(stripe, page_id).price == 20
+
+
 @pytest.mark.parametrize("price", [10, 35])
 def test_a_card_page_opened_before_the_price_was_set_saves_the_new_price(
     stripe: FakeStripeWithPay, staff: APIClient, shop: User, price: int
@@ -138,6 +150,7 @@ def test_a_saved_card_follows_the_price_up_and_down(
     charged = founding_offer.charge(card.pk)
     assert charged is not None
     assert charged.dollars == row["price"] == (prices[-1] or 20)
+    assert row["own_price"] == prices[-1]
 
 
 def test_a_card_waiting_for_the_shops_email_follows_the_price_too(
@@ -209,6 +222,112 @@ def test_the_pay_link_filled_with_the_shops_email_shows_its_price(
     assert "$10" in _said(anyone.get(PAY, {"email": "Shop@shop.test"}).json()["box"])
     assert "$20" in _said(anyone.get(PAY, {"email": "new@shop.test"}).json()["box"])
     assert "$20" in _said(anyone.get(PAY).json()["box"])
+
+
+def test_an_email_typed_on_a_shops_own_link_is_offered_its_accounts_price(
+    staff: APIClient, shop: User
+) -> None:
+    shop.set_unusable_password()
+    shop.save()
+    ShopLink.objects.create(shop_name="Shop", email=shop.email, email_typed=True, account=shop)
+    _set(staff, shop, 10)
+    payer, box = pay_link.box_for(shop.email)
+    assert payer.user is None
+    assert "$10" in _said(box)
+
+
+def test_a_pay_link_with_a_broken_email_shows_everyones_box() -> None:
+    assert "$20" in _said(APIClient().get(PAY, {"email": "a\x00b"}).json()["box"])
+
+
+def test_the_terms_opened_signed_out_from_a_box_say_the_boxs_price(
+    staff: APIClient, shop: User
+) -> None:
+    _set(staff, shop, 35)
+    anyone = APIClient()
+    link = anyone.get(PAY, {"email": shop.email}).json()["box"]["terms_url"]
+    query = link.split("?", 1)[1]
+    assert shop.email not in unquote(link)
+    said = anyone.get(f"/api/auth/terms/?{query}").json()["text"]
+    assert "a single payment of $35 " in said
+    # A price nobody signed is not said.
+    forged = anyone.get("/api/auth/terms/", {"price": "1:forged"}).json()["text"]
+    assert "a single payment of $20 " in forged
+
+
+def test_a_retry_paid_at_the_old_price_is_recorded_at_what_stripe_took(
+    stripe: FakeStripeWithPay, staff: APIClient, shop: User
+) -> None:
+    card = _add_card(stripe, shop)
+    Card.objects.filter(pk=card.pk).update(failed_at=timezone.now())
+    page_id = founding_offer.open_pay_page(shop, None, SITE).rsplit("/", 1)[1]
+    stripe.pay(page_id)
+    _set(staff, shop, 10)
+    kept = founding_offer.record(page_id)
+    assert kept is not None and kept.paid_at is not None and kept.price == 20
+
+
+def test_a_charge_whose_answer_was_lost_is_recorded_at_what_stripe_took(
+    stripe: FakeStripeWithPay, staff: APIClient, shop: User
+) -> None:
+    card = _add_card(stripe, shop)
+    stripe.answer_lost.add(card.payment_method_id)
+    lost = founding_offer.charge(card.pk)
+    assert lost is not None and lost.outcome == "unreachable"
+    _set(staff, shop, 10)
+    charged = founding_offer.charge(card.pk)
+    assert charged is not None and (charged.outcome, charged.dollars) == ("paid", 20)
+    card.refresh_from_db()
+    assert card.price == 20 and len(stripe.charges) == 1
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_a_price_set_while_stripe_opens_the_pay_page_opens_one_at_the_new_price(
+    stripe: FakeStripeWithPay,
+    staff: APIClient,
+    shop: User,
+    monkeypatch: pytest.MonkeyPatch,
+    failed: bool,
+) -> None:
+    if failed:
+        card = _add_card(stripe, shop)
+        Card.objects.filter(pk=card.pk).update(failed_at=timezone.now())
+    else:
+        _launch()
+
+    def slowly(**asked: Any) -> payments.Page:
+        page = stripe.open_pay_page(**asked)
+        if len(stripe.pay_pages) == 1:
+            _set(staff, shop, 10)
+        return page
+
+    monkeypatch.setattr(payments, "open_pay_page", slowly)
+    page_id = founding_offer.open_pay_page(shop, None, SITE).rsplit("/", 1)[1]
+    assert stripe.pay_pages[page_id]["amount"] == 10
+    assert len(stripe.closed) == 1 and page_id not in stripe.closed
+
+
+def test_a_price_set_while_stripe_opens_the_card_page_is_the_one_saved(
+    stripe: FakeStripeWithPay, staff: APIClient, shop: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slowly(**asked: Any) -> payments.Page:
+        _set(staff, shop, 10)
+        return stripe.open_card_page(**asked)
+
+    monkeypatch.setattr(payments, "open_card_page", slowly)
+    assert _keep_card(stripe, _open_card_page(shop)).price == 10
+
+
+def test_admin_cannot_change_a_price_past_the_people_page(staff: APIClient, shop: User) -> None:
+    _set(staff, shop, 10)
+    price = ShopPrice.objects.get()
+    root = User.objects.create_superuser("root@adforge.test", "", "pw")
+    admin = Client()
+    admin.force_login(root)
+    at = f"/admin/accounts/shopprice/{price.pk}"
+    assert admin.post(f"{at}/delete/", {"post": "yes"}).status_code == 403
+    assert admin.post(f"{at}/change/", {"price": 5}).status_code == 403
+    assert admin.get("/admin/accounts/shopprice/add/").status_code == 403
 
 
 def test_a_signed_in_shop_reads_its_price_in_the_terms(staff: APIClient, shop: User) -> None:

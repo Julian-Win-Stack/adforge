@@ -496,7 +496,7 @@ class Card(models.Model):
     last4 = models.CharField(max_length=4, blank=True)
     saved_at = models.DateTimeField(default=timezone.now)
     terms_version = models.ForeignKey(TermsVersion, on_delete=models.PROTECT, related_name="cards")
-    price = models.PositiveIntegerField(help_text="US dollars the shop agreed to.")
+    price = models.PositiveIntegerField(help_text="US dollars it is charged.")
     ads_a_month = models.PositiveIntegerField(help_text="Ads a month the shop agreed to.")
     removed_at = models.DateTimeField(null=True, blank=True)
     removed_by = models.ForeignKey(

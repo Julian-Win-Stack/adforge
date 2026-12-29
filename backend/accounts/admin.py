@@ -19,7 +19,15 @@ class ShopPriceAdmin(admin.ModelAdmin[ShopPrice]):
     shop's saved card."""
 
     list_display = ["user", "price", "set_at", "set_by"]
-    readonly_fields = ["user", "price", "set_at", "set_by"]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: ShopPrice | None = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: ShopPrice | None = None) -> bool:
+        return False
 
 
 @admin.register(MoreAdsAsk)

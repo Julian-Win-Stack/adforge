@@ -700,7 +700,12 @@ class Terms(APIView):
 
     def get(self, request: Request) -> Response:
         user = request.user
-        return Response(founding_offer.public_terms(user if isinstance(user, User) else None))
+        return Response(
+            founding_offer.public_terms(
+                user if isinstance(user, User) else None,
+                priced=request.query_params.get("price", ""),
+            )
+        )
 
 
 def _offer_is_on() -> None:
@@ -927,7 +932,8 @@ class PayLink(ThrottlePostsOnly, APIView):
                     "detail": None if box else pay_link.NOTHING,
                 }
             )
-        given = request.query_params.get("email", "")
+        typed = PayLinkSerializer(data={"email": request.query_params.get("email", "")})
+        given = typed.validated_data["email"] if typed.is_valid() else ""
         return Response({"open": True, "account": None, "box": pay_link.new_account_box(given)})
 
     def post(self, request: Request) -> Response:
