@@ -95,10 +95,10 @@ class ChargingStripe(FakeStripe):
             raise payments.StripeFailed("Timed out")
         return answer
 
-    def paid_charge(self, *, customer_id: str, card_ref: str) -> str | None:
+    def paid_charge(self, *, customer_id: str, card_ref: str) -> payments.PaidCharge | None:
         for made in self.charges:
             if made["customer"] == customer_id and made["ref"] == card_ref and made["answer"].paid:
-                return str(made["answer"].payment_id)
+                return payments.PaidCharge(made["answer"].payment_id, made["dollars"])
         return None
 
 
@@ -686,10 +686,10 @@ def test_the_payments_module_answers_a_card_stripe_cannot_charge_as_unpaid(
 def test_the_payments_module_finds_a_charge_already_made_for_the_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    intents = [
-        {"id": "pi_1", "status": "succeeded", "metadata": {"card": "8"}},
+    intents: list[dict[str, Any]] = [
+        {"id": "pi_1", "status": "succeeded", "amount": 2000, "metadata": {"card": "8"}},
         {"id": "pi_2", "status": "requires_payment_method", "metadata": {"card": "7"}},
-        {"id": "pi_3", "status": "succeeded", "metadata": {"card": "7"}},
+        {"id": "pi_3", "status": "succeeded", "amount": 1000, "metadata": {"card": "7"}},
     ]
     body = {
         "object": "list",
@@ -699,7 +699,9 @@ def test_the_payments_module_finds_a_charge_already_made_for_the_card(
     }
     http = _with_http(monkeypatch, (json.dumps(body), 200))
 
-    assert payments.paid_charge(customer_id="cus_1", card_ref="7") == "pi_3"
+    assert payments.paid_charge(customer_id="cus_1", card_ref="7") == payments.PaidCharge(
+        "pi_3", 10
+    )
     assert payments.paid_charge(customer_id="cus_1", card_ref="9") is None
     method, url, _, _ = http.sent[0]
     assert method == "get" and "customer=cus_1" in url

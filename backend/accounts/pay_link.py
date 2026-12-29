@@ -48,12 +48,14 @@ def box_for(email: str, signed_in: User | None = None) -> tuple[Payer, dict[str,
     if account is not None:
         return Payer.of(account), founding_offer.offer_for(account)
     payer = _waiting_payer(email)
-    return payer, founding_offer._offer(list(payer.cards()))
+    own = founding_offer.own_price(None, payer.email)
+    return payer, founding_offer._offer(list(payer.cards()), own)
 
 
-def new_account_box() -> dict[str, Any] | None:
-    """The box a new account sees now: card before launch, pay after."""
-    return founding_offer._offer([])
+def new_account_box(email: str = "") -> dict[str, Any] | None:
+    """The box a new account sees now: card before launch, pay after. It says the price staff
+    set for the shop with this email, if any, and nothing else about the email."""
+    return founding_offer._offer([], founding_offer.own_price(None, email.strip().lower()))
 
 
 @dataclass(frozen=True)

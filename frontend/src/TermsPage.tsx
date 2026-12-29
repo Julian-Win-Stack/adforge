@@ -64,7 +64,7 @@ export function TermsPage() {
   useEffect(() => {
     document.title = "Terms";
     let stale = false;
-    readTerms()
+    readTerms(new URLSearchParams(window.location.search).get("price"))
       .then((found) => {
         if (!stale) setTerms(found);
       })

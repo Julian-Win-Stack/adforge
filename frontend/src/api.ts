@@ -995,6 +995,12 @@ export type Person = {
   asked_at: string | null;
   /** Its founding offer card; absent for an account that never had one. */
   card?: PaymentCard | null;
+  /** Dollars it pays for the founding offer: its card's price once it has one, else the price
+   * staff set for it alone (`own_price`, null when none), else everyone's (`normal_price`).
+   * All three are absent while the offer is off. */
+  price?: number;
+  own_price?: number | null;
+  normal_price?: number;
   /** A note on the last action, such as a removal Stripe didn't answer. */
   detail?: string;
 };
@@ -1042,6 +1048,12 @@ export async function removeCard(id: number): Promise<Person> {
 /** Staff change an account's free ads by 1, up or down (ticket #1988). */
 export async function changeFreeAds(id: number, by: 1 | -1): Promise<Person> {
   const response = await apiFetch(`/api/auth/people/${id}/free-ads/`, jsonRequest("POST", { by }));
+  return readJson<Person>(response);
+}
+
+/** Staff give an account a price of its own, or with null everyone's price again. */
+export async function setPrice(id: number, price: number | null): Promise<Person> {
+  const response = await apiFetch(`/api/auth/people/${id}/price/`, jsonRequest("POST", { price }));
   return readJson<Person>(response);
 }
 
@@ -1157,9 +1169,13 @@ export async function saveOffer(
   return readJson<Offer>(response);
 }
 
-/** The Terms anyone can read, with no sign-in: filled, with when they were last updated. */
-export async function readTerms(): Promise<{ text: string; updated_at: string }> {
-  return readJson<{ text: string; updated_at: string }>(await fetch("/api/auth/terms/"));
+/** The Terms anyone can read, with no sign-in: filled, with when they were last updated.
+ * `price` is the signed price in the link of the offer box they were opened from. */
+export async function readTerms(
+  price: string | null,
+): Promise<{ text: string; updated_at: string }> {
+  const query = price ? `?price=${encodeURIComponent(price)}` : "";
+  return readJson<{ text: string; updated_at: string }>(await fetch(`/api/auth/terms/${query}`));
 }
 
 function shareAddress(sessionId: string, message: number, position: number): string {

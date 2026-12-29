@@ -7,6 +7,7 @@ import {
   startPayLink,
   type PayDone,
   type PayLinkPage,
+  type ShopOffer,
 } from "./api";
 import { MIN_PASSWORD } from "./password";
 import { OfferBox } from "./OfferBox";
@@ -45,10 +46,24 @@ export function PayPage() {
  * the video, and the browser's own way would scroll past them. */
 const focusInPlace = (box: HTMLInputElement | null) => box?.focus({ preventScroll: true });
 
+/** Everything a box says: two boxes that read the same offer the same. */
+const words = (box: ShopOffer) =>
+  JSON.stringify([
+    box.kind,
+    box.founder_note,
+    box.lines,
+    box.note,
+    box.button,
+    box.button_note,
+    box.small_print,
+  ]);
+
 function PayForm({ email: given }: { email: string }) {
   // undefined while asking, null when the server couldn't be reached.
   const [page, setPage] = useState<PayLinkPage | null | undefined>(undefined);
   const [email, setEmail] = useState(given);
+  // The email the box on the page was read for: a shop can have a price of its own.
+  const [boxFor, setBoxFor] = useState(given);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nothing, setNothing] = useState<string | null>(null);
@@ -80,6 +95,18 @@ function PayForm({ email: given }: { email: string }) {
     setError(null);
     setNothing(null);
     try {
+      const typed = email.trim();
+      if (!page.account && typed.toLowerCase() !== boxFor.trim().toLowerCase()) {
+        const theirs = await readPayLink(typed);
+        setBoxFor(typed);
+        if (!theirs.open || !theirs.box || !page.box || words(theirs.box) !== words(page.box)) {
+          // Never on to Stripe from a box that says another price.
+          setPage(theirs);
+          setNothing("This is the offer for the email you typed. Press the button to go on.");
+          setBusy(false);
+          return;
+        }
+      }
       const opened = await startPayLink(page.account ? "" : email.trim(), viewerId());
       if (opened.url === null) {
         setNothing(opened.detail);

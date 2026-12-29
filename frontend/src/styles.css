@@ -11596,6 +11596,19 @@ button.shop-words-chip {
   font-size: var(--font-size-13);
 }
 
+/* Change price on a People row: the box for one shop's price with its buttons. */
+.people-price-form,
+.people-price-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.people-price-field .staff-search {
+  width: 88px;
+}
+
 /* Remove card's confirm takes its own line under the row, so the row's words keep room. */
 .people-row-actions.people-row-confirm {
   flex-basis: 100%;

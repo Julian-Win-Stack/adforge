@@ -182,6 +182,14 @@ function fakeBackend() {
       });
       return Response.json(row);
     }
+    const ownPrice = path.match(/^\/api\/auth\/people\/(\d+)\/price\/$/);
+    if (ownPrice && method === "POST") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      const row = people.find((one) => one.id === Number(ownPrice[1]))!;
+      const price = (json(init) as { price: number | null }).price;
+      Object.assign(row, { own_price: price, price: price ?? row.normal_price });
+      return Response.json(row);
+    }
     if (path === "/api/auth/people/cards/" && method === "GET") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       return totals ? Response.json(totals) : Response.json({}, { status: 404 });
@@ -1068,6 +1076,36 @@ test("staff open People, see who asked, and add 1 free ad to an account", async 
 
   expect(await aryi.findByText("3 free ads · 3 used")).toBeTruthy();
   expect(aryi.getByText("Cost so far $21.40 · pauses at $60.00")).toBeTruthy();
+});
+
+test("staff give one shop its own price on People, and take it back", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  const prices = { price: 20, own_price: null, normal_price: 20 };
+  backend.person({ ...ARYI, ...prices });
+  backend.person({ ...HILLA, ...prices });
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "Free ads and cards" }));
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+  expect(aryi.getByText("Price $20")).toBeTruthy();
+
+  await user.click(aryi.getByRole("button", { name: "Change price" }));
+  expect(aryi.queryByRole("button", { name: "Back to $20" })).toBeNull();
+  const box = aryi.getByLabelText("Price for this shop ($)");
+  await user.clear(box);
+  expect(aryi.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  await user.type(box, "10{Enter}");
+
+  expect(await aryi.findByText("Price $10 · only for this shop")).toBeTruthy();
+  const hilla = within(dialog.getByRole("listitem", { name: "hilla@shop.example" }));
+  expect(hilla.getByText("Price $20")).toBeTruthy();
+
+  await user.click(aryi.getByRole("button", { name: "Change price" }));
+  await user.click(aryi.getByRole("button", { name: "Back to $20" }));
+  expect(await aryi.findByText("Price $20")).toBeTruthy();
 });
 
 test("an account is found by its shop's name, says when it is paused, and leads to its activity", async () => {
