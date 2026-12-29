@@ -133,6 +133,28 @@ class AdAllowance(models.Model):
         return f"{self.user}: {self.free_ads} free ads"
 
 
+class ShopPrice(models.Model):
+    """A price of its own for one account, set by staff on People in place of the Offer page's.
+    An account with no row gets OfferSettings.price. Read it through
+    accounts.founding_offer.own_price()."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="shop_price"
+    )
+    price = models.PositiveIntegerField(help_text="US dollars.")
+    set_at = models.DateTimeField(auto_now=True)
+    set_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    def __str__(self) -> str:
+        return f"{self.user}: ${self.price}"
+
+
 class MoneyStopMail(models.Model):
     """That staff were emailed when the account reached its money ceiling (spec #1535): one
     email per ceiling, so another goes only once staff add ads and the new one is reached."""

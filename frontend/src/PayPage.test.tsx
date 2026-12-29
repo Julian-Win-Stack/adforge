@@ -186,3 +186,24 @@ test("People copies each pay link and lists cards waiting for an account", async
   await userEvent.click(within(waiting).getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "new@shop.test" })).toBeNull());
 });
+
+test("a typed email with another price shows its own box before Stripe opens", async () => {
+  openAt("/pay?email=ten%40shop.test");
+  answers["GET /api/auth/pay-link/?email=ten%40shop.test"] = () =>
+    Response.json({ open: true, account: null, box: { ...BOX, button_note: "$10 once." } });
+  answers["GET /api/auth/pay-link/?email=other%40shop.test"] = () =>
+    Response.json({ open: true, account: null, box: { ...BOX, button_note: "$20 once." } });
+  answers["POST /api/auth/pay-link/"] = () =>
+    Response.json({ url: "https://stripe.test/cs_1" }, { status: 201 });
+  render(<PayPage />);
+  const email = await screen.findByLabelText("Your email");
+  await userEvent.clear(email);
+  await userEvent.type(email, "other@shop.test");
+
+  await userEvent.click(screen.getByRole("button", { name: "Add your card" }));
+
+  expect(await screen.findByText("$20 once.")).toBeTruthy();
+  expect(assign).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: "Add your card" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith("https://stripe.test/cs_1"));
+});
