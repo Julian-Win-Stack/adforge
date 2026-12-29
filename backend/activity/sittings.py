@@ -98,13 +98,22 @@ def _one(
             else round(sum((end - start).total_seconds() for start, end in on_screen))
         ),
         "active_seconds": round(sum(one.active_seconds for one in visits)) if says else None,
-        "devices": list(dict.fromkeys(f"{one.device}, {one.browser}" for one in visits)),
+        "devices": devices(visits),
         "counts": {group: counts[group] for group in GROUPS},
-        "sentence": _sentence([line for line in lines if line.by == "owner"], lines),
+        "sentence": sentence([line for line in lines if line.by == "owner"], lines),
         "recordings": [{"page": page, "at": at} for page, at in recordings.items()],
-        "by_staff": bool(visits) and all(one.by_staff for one in visits),
+        "by_staff": by_staff(visits),
         "live": live,
     }
+
+
+def devices(visits: list[Visit]) -> list[str]:
+    return list(dict.fromkeys(f"{one.device}, {one.browser}" for one in visits))
+
+
+def by_staff(visits: list[Visit]) -> bool:
+    """Whether staff probably did all of it."""
+    return bool(visits) and all(one.by_staff for one in visits)
 
 
 # What a sitting is told by, in the order they are said: kinds, and the words for one and more.
@@ -125,7 +134,7 @@ _SAID_LAST: tuple[tuple[tuple[str, ...], str, str], ...] = (
 )
 
 
-def _sentence(own: list[Line], lines: list[Line]) -> str:
+def sentence(own: list[Line], lines: list[Line]) -> str:
     """What happened in a sitting, the telling things first."""
     kinds = Counter(line.kind for line in own)
     files: dict[str, Counter[str]] = {"played": Counter(), "tried": Counter(), "took": Counter()}

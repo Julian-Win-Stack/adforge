@@ -13,6 +13,7 @@ import {
 import { PlanCardView, withAsks, type IdeaAsks, type IdeasLeft } from "./PlanCard";
 import { wordCount } from "./PagePanel";
 import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
+import { exactTimeInZone } from "./activityParts";
 import { AgentProse } from "./AgentProse";
 import { MarkedFixes } from "./MarkedFixes";
 import { ownerLinks } from "./ownerLinks";
@@ -38,6 +39,7 @@ export function ChatMessage({
   freeAds = null,
   handedOver = false,
   onHandedOver,
+  showTime = false,
   ideasLeft = null,
   ideaAsks,
 }: {
@@ -68,6 +70,8 @@ export function ChatMessage({
   handedOver?: boolean;
   /** Told once the controls have faded in, so they don't fade again when shown later. */
   onHandedOver?: () => void;
+  /** Staff see exactly when it was sent, under it. */
+  showTime?: boolean;
 }) {
   const fixes = message.role === "user" ? message.fixes : null;
   const fixPhotos = new Set(fixes?.fixes.flatMap((fix) => fix.photos));
@@ -153,6 +157,12 @@ export function ChatMessage({
           onChange={onEdited}
           onRefresh={onRefresh}
         />
+      )}
+      {showTime && (
+        <p className="message-time">
+          <time dateTime={message.created_at}>{exactTimeInZone(message.created_at)}</time>
+          {message.written_by && ` · written by ${message.written_by}`}
+        </p>
       )}
     </li>
   );

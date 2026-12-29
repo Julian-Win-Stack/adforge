@@ -9,7 +9,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from accounts.models import PendingSignUp
@@ -20,12 +20,22 @@ from jobs.models import Job, ProducedItem, Product
 from outreach import chats, drafts, sorting
 from outreach.models import Draft, OutreachMessage, OutreachThread, ShopLink
 
-from . import answer_mail, box_steps, shared_question, staff_looks, stuck_alerts, timeline
+from . import (
+    answer_mail,
+    box_steps,
+    shared_question,
+    staff_looks,
+    story,
+    stuck_alerts,
+    timeline,
+)
 from .lines import ALL_SHARED
 from .models import Row, SharedAnswer, Visit
-from .words import reached_the_end
+from .words import best_play, reached_the_end
 
 ANSWER_CUT = 80
+# An account this close to a visit was made in it.
+_JUST_MADE = timedelta(minutes=2)
 # An email thread's link in a chat's name says nothing to a reader (frontend: sessionTitle.ts).
 _THREAD_LINK = re.compile(
     r"\S*(?:app\.instantly\.ai/app/unibox/|mail\.google\.com/mail/)\S*", re.IGNORECASE
@@ -192,17 +202,6 @@ class _Shop:
             "in_app": self.person is not None,
         }
         return [group for group in GROUPS if holds[group]]
-
-
-def _best(plays: list[Row]) -> Row:
-    """The play that got the furthest through its video."""
-
-    def reached(play: Row) -> tuple[bool, float, float]:
-        furthest = float(play.details.get("furthest") or 0.0)
-        length = play.details.get("length")
-        return reached_the_end(play.details), furthest / length if length else 0.0, furthest
-
-    return max(plays, key=reached)
 
 
 # --- Which shops there are ------------------------------------------------------------------
@@ -584,7 +583,7 @@ def _video_line(shop: _Shop, began: _Began) -> dict[str, Any]:
 
 def _how_far(plays: list[Row], to_the_end: str, before: str = "") -> dict[str, Any]:
     """The furthest play in words, and as two numbers for a bar when it stopped partway."""
-    best = _best(plays)
+    best = best_play(plays)
     if reached_the_end(best.details):
         return {"words": to_the_end, "furthest": None, "length": None}
     return {
@@ -709,6 +708,7 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
             for thread in shop.threads
         ],
         "ask": _ask(shop),
+        "story": _story(shop, found),
         "made_chats": [_chat(one) for one in _newest_first(shop.chats.values())],
         "own_chats": [_chat(one) for one in shop.own_chats],
         "emailed_at": min(emailed, default=None),
@@ -724,6 +724,85 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
         ),
         "cant_know": _cant_know(shop, people, found.began),
     }
+
+
+def _story(shop: _Shop, found: _Everything) -> dict[str, Any]:
+    """What the shop did, told first: the videos it was sent, then each time it came to the app."""
+    user = shop.person.user if shop.person else None
+    return {
+        "videos": [
+            {
+                "id": video.link.pk,
+                "name": video.name,
+                "sent_at": video.sent_at,
+                "emailed": video.emailed_at is not None,
+            }
+            | story.sent_video(
+                video.rows, video.answers, _not_recorded(video.link.made_at, found.began)
+            )
+            for video in sorted(shop.videos, key=_newest_sent_first)
+        ],
+        "blocks": (
+            story.told(timeline.gathered(user), lambda viewers: _other_shops(shop, found, viewers))
+            if user
+            else []
+        ),
+    }
+
+
+def _other_shops(
+    shop: _Shop, found: _Everything, viewers: set[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """What proves that these browsers are another shop's too, by browser: it opened a video that
+    shop was sent, or used its account. Each with its first time."""
+    viewers = viewers - found.viewers
+    known: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(viewer: str, other: _Shop, what: str, at: datetime) -> None:
+        email = other.email or (timeline.email_of(other.person.user) if other.person else "")
+        one = known.setdefault((viewer, other.key), {"email": email or other.name, "did": []})
+        one["did"].append({"what": what, "at": at})
+
+    for other in found.shops.values():
+        if other is shop or not other.known:
+            continue
+        opened: dict[str, tuple[datetime, str]] = {}
+        for one in other.videos:
+            for row in one.rows:
+                if row.viewer in viewers:
+                    first = (row.at, one.name)
+                    opened[row.viewer] = min(opened.get(row.viewer, first), first)
+        for viewer, (at, name) in opened.items():
+            add(viewer, other, f"opened the {name} you sent that shop", at)
+    used: set[tuple[str, int]] = set()
+    for visit in (
+        Visit.objects.filter(viewer__in=viewers, user__in=timeline.shops(), by_staff=False)
+        .exclude(user=shop.person.user if shop.person else None)
+        .select_related("user")
+        .order_by("started_at")
+    ):
+        its = found.account_shop.get(visit.user_id)
+        if its is None or its is shop or (visit.viewer, visit.user_id) in used:
+            continue
+        used.add((visit.viewer, visit.user_id))
+        joined = visit.user.date_joined
+        # The page opens a moment after the account is made in it.
+        made = visit.started_at - _JUST_MADE <= joined <= visit.started_at + _JUST_MADE
+        what, at = (
+            ("made that account", joined) if made else ("used that account", visit.started_at)
+        )
+        add(visit.viewer, its, what, at)
+    by_viewer: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for (viewer, _), its_shop in known.items():
+        its_shop["did"].sort(key=lambda did: did["at"])
+        by_viewer[viewer].append(its_shop)
+    return by_viewer
+
+
+def _not_recorded(made: datetime, began: _Began) -> str | None:
+    if made < began.opens:
+        return f"Not recorded before {timeline.pacific(began.opens)}."
+    return None
 
 
 def _ask(shop: _Shop) -> dict[str, Any] | None:
@@ -861,11 +940,7 @@ def _video(
             if video.opened
             else "not opened yet"
         ),
-        "not_recorded": (
-            f"Not recorded before {timeline.pacific(began.opens)}."
-            if link.made_at < began.opens
-            else None
-        ),
+        "not_recorded": _not_recorded(link.made_at, began),
         "people": [_person(viewer, video, people, unsent) for viewer in known],
         "not_told_apart": (
             {

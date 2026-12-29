@@ -49,8 +49,10 @@ export function ShopsTab({
   const [picked, setPicked] = useState<string | null>(
     start.shop ?? (start.person === null ? null : `account:${start.person}`),
   );
-  // The account whose timeline stands in the shop's place.
-  const [timeline, setTimeline] = useState<number | null>(start.person);
+  // The account whose timeline stands in the shop's place, and the moment it opens on.
+  const [timeline, setTimeline] = useState<{ account: number; at?: string } | null>(
+    start.person === null ? null : { account: start.person },
+  );
   // Counts up to ask again at once, as after a reply was moved to another pile.
   const [asked, setAsked] = useState(0);
 
@@ -76,7 +78,7 @@ export function ShopsTab({
 
   const isPicked = (row: ShopRow) => row.key === picked || `account:${row.account}` === picked;
   const openChat = (sessionId: string) =>
-    onOpenChat(sessionId, { person: timeline, tab: "shops", shop: picked });
+    onOpenChat(sessionId, { person: timeline?.account ?? null, tab: "shops", shop: picked });
   const askAgain = () => setAsked((times) => times + 1);
   const pickedName = list?.shops.find(isPicked)?.name ?? "the shop";
 
@@ -126,8 +128,9 @@ export function ShopsTab({
         </div>
         {timeline !== null ? (
           <PersonTimeline
-            key={timeline}
-            id={timeline}
+            key={timeline.account}
+            id={timeline.account}
+            at={timeline.at}
             back={`Back to ${pickedName}`}
             onBack={() => setTimeline(null)}
             onOpenChat={openChat}
@@ -139,7 +142,7 @@ export function ShopsTab({
               shopKey={picked}
               onBack={() => setPicked(null)}
               onOpenChat={openChat}
-              onOpenTimeline={setTimeline}
+              onOpenTimeline={(account, at) => setTimeline({ account, at })}
               onToSend={onToSend}
               onChanged={askAgain}
             />

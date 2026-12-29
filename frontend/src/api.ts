@@ -184,6 +184,8 @@ export type Message = {
   text_after_passages?: string;
   fixes?: MessageFixes | null;
   created_at: string;
+  /** Told to staff only: the email of the staff account that wrote it in a shop's chat. */
+  written_by?: string;
   attachments: Attachment[];
   step: SceneStep | null;
   /** A note the message suggests for a scene's card, as when the check of a fix found the

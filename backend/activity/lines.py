@@ -117,6 +117,8 @@ class Line:
     folded: list[Line] | None = None
     count: int | None = None
     over: timedelta = timedelta(0)
+    # The chat message it tells of.
+    message: int | None = None
 
     @property
     def group(self) -> str:

@@ -422,7 +422,15 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             data["plan_card_answer"] = plan_card.answer_shown(instance.answers_plan_card)
         if instance.change:
             data["change"] = instance.change
+        # Only staff are told that staff, or a script, wrote in a shop's chat.
+        sender = instance.sent_by
+        if sender and sender.is_staff and sender.pk != instance.session.owner_id and self._staff():
+            data["written_by"] = sender.email or sender.username
         return data
+
+    def _staff(self) -> bool:
+        viewer = self.context.get("viewer") or getattr(self.context.get("request"), "user", None)
+        return bool(getattr(viewer, "is_staff", False))
 
     def get_plan_card(self, message: Message) -> dict[str, object] | None:
         """The plan card the producer's message shows, as it stands now, or null."""
@@ -702,7 +710,7 @@ def session(request: Request, session_id: str) -> Response:
     found = _session_for_view(request, session_id)
     history = (
         found.messages.exclude(_ASK_TO_WATCH)
-        .select_related("owner_question__scene", "watch_clip__scene")
+        .select_related("owner_question__scene", "watch_clip__scene", "sent_by")
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
     return Response(
@@ -1213,6 +1221,7 @@ def session_messages(request: Request, session_id: str) -> Response:
             "tries_of__scene",
             "plan_card",
             "answers_plan_card",
+            "sent_by",
         )
         .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     )
@@ -1385,6 +1394,7 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 choices=changing.validated_data["choices"],
                 answered=changing.validated_data["answered"],
                 own_ticks=changing.validated_data["own_ticks"],
+                sent_by=signed_in(request),
             )
         except plan_card.Replaced:
             post_notice(
@@ -1611,6 +1621,7 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
             replying_to=passages,
             ad=ad,
             pasted_page=pasted,
+            sent_by=actor,
         )
         if checked is not None:
             checked.save(message)
@@ -2225,6 +2236,7 @@ def _answer(
                 answering.validated_data["idea"],
                 ideas=answering.validated_data.get("ideas"),
                 answers=answering.validated_data["answers"],
+                sent_by=actor,
             )
         except ad_limit.LimitReached as reached:
             return Response(reached.response_body(), status=status.HTTP_409_CONFLICT)
