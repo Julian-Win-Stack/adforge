@@ -3235,7 +3235,12 @@ class TakeOwnersIdea(AdTool):
             if problem := _ideas_problem([(change.replaces, idea)], given):
                 raise _ChangeNotKept(problem)
             checked.append((change.replaces, idea))
-            kept[str(change.replaces - 1)] = try_on.mark(_saved_idea(idea, given), job.session)
+            index = change.replaces - 1
+            kept[str(index)] = try_on.mark(_saved_idea(idea, given), job.session)
+            replaced = card.card["questions"][0]["choices"][index]
+            if try_on.holds_older_clothes_ad([replaced]):
+                # No new card is shown, so the idea keeps the words its chat was given.
+                kept[str(index)].pop(LONGER_SHOTS, None)
         return kept, _not_real_lines(job, checked)
 
     def _choices(

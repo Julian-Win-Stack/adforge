@@ -1487,63 +1487,23 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
 
 # Until Dec 30 2026 the clothes ad had about 8 shots, some of 1 second. An ad from an idea saved
 # before then keeps every word its chat was given (ADR 0026).
-def test_an_older_clothes_ad_keeps_the_five_sentences_it_was_given() -> None:
-    from agents.beat_note import BEATS_NOTE, DEC29_BEATS_NOTE
+def test_an_older_clothes_ad_keeps_every_word_it_was_given() -> None:
+    from hashlib import sha256
+
+    from agents.beat_note import DEC29_BEATS_NOTE
     from jobs import clothes_ad_notes, picture_rules
 
-    def swapped(note: str, *sentences: tuple[str, str]) -> str:
-        for new, old in sentences:
-            assert note.count(new) == 1
-            note = note.replace(new, old)
-        return note
-
-    assert clothes_ad_notes.DEC29_CLOTHES_AD_BEFORE_IDEAS == swapped(
-        clothes_ad_notes.CLOTHES_AD_BEFORE_IDEAS,
-        (
-            "Its shots: 6 or 7, a look on screen for 2 to 3 seconds and a close shot or a proof "
-            "for 1.5 to 2, about 14 seconds in all, 17 to 18 with the end card. No shot plays "
-            "under 1.5 seconds: a viewer needs that long to take a shot in, and an ad of shorter "
-            "shots feels rushed. The same",
-            "Its shots: about 8, a look on screen for about 2 seconds and a close shot or a proof "
-            "for about 1, about 14 seconds in all, 17 to 18 with the end card. The same",
-        ),
-        ("the best 1.5 to 3 seconds of each clip.", "the best second or two of each clip."),
-    )
-    assert clothes_ad_notes.DEC29_CLOTHES_AD_PLAN_NOTE == swapped(
-        clothes_ad_notes.CLOTHES_AD_PLAN_NOTE,
-        (
-            "Plan each look at 2.5 seconds and each close shot or proof at 1.5 to 2: the video "
-            "model's shortest clip is 3 seconds, and at the edit you keep 2 to 3 seconds of a "
-            "look's clip and 1.5 to 2 of a close shot's or a proof's, and cut on the beat. So",
-            "Plan each shot at 2 seconds: the video model's shortest clip is 3 seconds, and at the "
-            "edit you keep the best 1 to 2.5 seconds of each clip and cut on the beat. So",
-        ),
-    )
-    assert picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM == swapped(
-        picture_rules.CLOTHES_AD_PEOPLE_BEFORE_FILM,
-        ("only the best 1.5 to 3 seconds of", "only the best 1 to 2.5 seconds of"),
-    )
-    assert DEC29_BEATS_NOTE == swapped(
-        BEATS_NOTE,
-        (
-            "You choose the beats, and you count a shot's length in seconds, not in beats: a look "
-            "plays 2 to 3 seconds and a close shot or a proof 1.5 to 2, each from one beat to a "
-            "later beat. No shot plays under 1.5 seconds, a few hundredths less to land on its "
-            "beat aside: an ad of shorter shots feels rushed. A line on screen shows while its own "
-            "shot plays, so the shot that carries a line plays long enough for a viewer to read "
-            "the line. That",
-            "You choose the beats: a look can hold 3 or 4 beats, a close shot or a proof 2, and no "
-            "shot is so short that its movement can't be read. A line on screen shows while its "
-            "own shot plays, so the shot that carries a line needs enough beats for a viewer to "
-            "read the line. In this ad a shot may play as short as 1 second. That",
-        ),
-    )
-    assert picture_rules.DEC29_CLOTHES_BEFORE_IDEAS == (
-        f"{picture_rules.BEFORE_IDEAS}\n{clothes_ad_notes.DEC29_CLOTHES_AD_BEFORE_IDEAS}"
-    )
-    assert picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT == (
-        f"{picture_rules.BEFORE_FILM_FACT}\n{picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
-    )
+    # A changed hash means an edit to a current text reached its older copy: write that copy out
+    # in full as it was, and leave the hash here.
+    sent = {
+        picture_rules.DEC29_CLOTHES_BEFORE_IDEAS: "9c8d8e132957858c",
+        clothes_ad_notes.DEC29_CLOTHES_AD_PLAN_NOTE: "ff2e98120bd7ec45",
+        picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT: "2c66cf56e66a2385",
+        picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM: "e109ad7bf8aeb469",
+        DEC29_BEATS_NOTE: "871c0e96b27521a1",
+    }
+    for words, was in sent.items():
+        assert sha256(words.encode()).hexdigest()[:16] == was, words[:80]
 
 
 # Julian approved a key moment that does not block a short cut in the clothes ad, and its first

@@ -19,7 +19,7 @@ from chat.models import Message, Session
 from gateway.types import Happened
 from jobs import ad_beats, assembly, beats, notices, picture_rules, work
 from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
-from jobs.clothes_ad_notes import DEC29_CLOTHES_AD_PLAN_NOTE
+from jobs.clothes_ad_notes import CLOTHES_AD_PLAN_NOTE, DEC29_CLOTHES_AD_PLAN_NOTE
 from jobs.models import Job, PlanCard, ProducedItem, Scene, SceneStep
 
 from .test_beats import track
@@ -412,6 +412,12 @@ def test_a_chat_given_the_older_words_reads_the_same_on_its_next_turn(ad: Job) -
     said = "\n".join(str(item) for item in map(vars, given))
     for words in (older_go, *older_closings, *_notes(given)):
         assert repr(words)[1:-1] in said
+    for words in (
+        CLOTHES_AD_PLAN_NOTE,
+        picture_rules.CLOTHES_BEFORE_IDEAS,
+        picture_rules.CLOTHES_AD_PEOPLE_FILM_FACT,
+        beat_note.BEATS_NOTE.partition("{tempo}")[2],
+    ):
+        assert repr(words)[1:-1] not in said
     [note] = _notes(given)
     assert note.endswith(beat_note.DEC29_BEATS_NOTE.partition("{tempo}")[2])
-    assert "1.5 to 2," not in said and "under 1.5 seconds" not in said

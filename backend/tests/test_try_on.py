@@ -226,6 +226,35 @@ def test_an_idea_changed_as_the_owner_takes_it_is_marked_as_its_kind(
     assert kept["1"]["story_shape"] == shape
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("longer", [False, True], ids=["an older idea", "a new idea"])
+def test_a_clothes_ad_changed_as_the_owner_takes_it_keeps_the_words_of_its_card(
+    ad: Job,  # noqa: F811
+    longer: bool,
+) -> None:
+    _page_read(ad, clothes_worn=True)
+    card = deepcopy(CARD)
+    card["ideas"][1]["kind"] = "Clothes ad"
+    _shown(ad, card)
+    saved = PlanCard.objects.get()
+    if not longer:
+        del saved.card["questions"][0]["choices"][1][clothes_ad.LONGER_SHOTS]
+        saved.save(update_fields=["card"])
+    take = plan_card.TakeOwnersIdea.model_validate(
+        {
+            "idea": None,
+            "idea_number": 2,
+            "option_named": "",
+            "changed_ideas": [{**REWRITE, "kind": "Clothes ad"}],
+        }
+    )
+
+    kept, _ = take._changed_ideas(saved, [], job=ad)
+
+    assert clothes_ad.is_clothes_ad(kept["1"])
+    assert clothes_ad.has_longer_shots(kept["1"]) is longer
+
+
 @pytest.mark.parametrize(
     ("plan", "a_clothes_ad", "a_try_on"),
     [
