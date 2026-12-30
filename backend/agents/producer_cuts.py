@@ -7,7 +7,7 @@ from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field
 
 from chat.models import Message
-from jobs import ad_words, assembly, key_moment, notices, work
+from jobs import ad_beats, ad_words, assembly, key_moment, notices, work
 from jobs.models import Job, ProducedItem, Scene
 
 from .loop import Refused
@@ -167,7 +167,7 @@ class SetCutWindows(AdTool):
                 reply.append("The ad needs a new join. Call assemble_ad to show it.")
             if job.words_page and job.words_page["timings"] != ad_words.timings_of(timeline):
                 reply.append(ad_words.TIMELINE_MOVED)
-            reply.extend(timeline.describe())
+            reply.extend(ad_beats.timeline_lines(timeline, music))
             call.result = "\n".join(reply)
             call.answer = "made"
             call.save(update_fields=["result", "answer"])

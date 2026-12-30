@@ -232,7 +232,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (MarkedFix, "close_ups"),
     *(
         (ProducedItem, name)
-        for name in ("words", "captions", "end_card", "music_beat_cuts", "music_ending")
+        for name in ("words", "captions", "end_card", "music_beat_cuts", "music_ending", "beats")
     ),
     (ProductPhoto, "copy_links"),
     (ProductVideo, "frames"),
