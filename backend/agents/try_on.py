@@ -1,11 +1,12 @@
-"""The try-on ad for clothes: which chats are told about it, and how a try-on idea is marked.
-Its words are in jobs/try_on_notes.py."""
+"""The try-on ad for clothes: which chats are told about it, and how the clothes ad and a
+try-on are marked on the card. The try-on's words are in jobs/try_on_notes.py."""
 
 from typing import Any
 
 from chat.models import Session
 from gateway.models import ModelCall
 from jobs import page_text
+from jobs.clothes_ad import CLOTHES_AD
 
 # What a try-on idea's story_shape holds on a saved card.
 TRY_ON = "try-on"
@@ -25,11 +26,12 @@ def sells_clothes(session: Session | None) -> bool:
 
 
 def mark(idea: dict[str, Any], session: Session | None) -> dict[str, Any]:
-    """The saved idea, its story_shape set to TRY_ON when the Producer wrote it as a try-on.
-    The Producer's form is the same for every product, so it says so in `kind`."""
+    """The saved idea, its story_shape set to CLOTHES_AD or TRY_ON when the Producer wrote it as
+    one. The Producer's form is the same for every product, so it says so in `kind`."""
     kind = str(idea.get("kind", "")).strip().casefold().replace(" ", "-")
-    if kind.startswith(TRY_ON) and sells_clothes(session):
-        idea["story_shape"] = TRY_ON
+    for shape in (CLOTHES_AD, TRY_ON):
+        if kind.startswith(shape) and sells_clothes(session):
+            idea["story_shape"] = shape
     return idea
 
 

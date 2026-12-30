@@ -11,7 +11,7 @@ from agents import plan_card, producer_tips, try_on
 from agents.models import ToolCall
 from gateway.models import ModelCall
 from gateway.types import ToolUse
-from jobs import page_text
+from jobs import clothes_ad, page_text
 from jobs.models import Job, PlanCard
 from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS, split_picture_answer
 from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
@@ -102,20 +102,25 @@ def test_the_clothes_closing_is_split_from_the_page_answer() -> None:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("kind", "clothes", "marked"),
+    ("kind", "clothes", "shape"),
     [
-        ("Try-on", True, True),
-        ("try on", True, True),
-        ("TRY-ON: the pocket", True, True),
-        ("Try-on", False, False),
-        ("Product hero", True, False),
+        ("Try-on", True, "try-on"),
+        ("try on", True, "try-on"),
+        ("TRY-ON: the pocket", True, "try-on"),
+        ("Try-on", False, "product shots"),
+        ("Clothes ad", True, "clothes-ad"),
+        ("clothes-ad", True, "clothes-ad"),
+        ("CLOTHES AD: out the door", True, "clothes-ad"),
+        ("Clothes ad (short shots)", True, "clothes-ad"),
+        ("Clothes ad", False, "product shots"),
+        ("Product hero", True, "product shots"),
     ],
 )
-def test_the_first_card_marks_a_try_on_idea_only_for_clothes(
+def test_the_first_card_marks_the_clothes_ad_and_a_try_on_only_for_clothes(
     ad: Job,  # noqa: F811
     kind: str,
     clothes: bool,
-    marked: bool,
+    shape: str,
 ) -> None:
     _page_read(ad, clothes_worn=clothes)
     card = deepcopy(CARD)
@@ -124,17 +129,23 @@ def test_the_first_card_marks_a_try_on_idea_only_for_clothes(
     _shown(ad, card)
 
     idea = _saved(ad)["questions"][0]["choices"][0]
-    assert idea["story_shape"] == ("try-on" if marked else "product shots")
+    assert idea["story_shape"] == shape
 
 
-REWRITE = {**CARD["ideas"][1], "kind": "Try-on", "replaces": 2}
+REWRITE = {**CARD["ideas"][1], "replaces": 2}
+KINDS = pytest.mark.parametrize(
+    ("kind", "shape"), [("Try-on", "try-on"), ("Clothes ad", "clothes-ad")]
+)
 
 
 @pytest.mark.django_db
+@KINDS
 @pytest.mark.parametrize("answer", [None, {"plan": 0}], ids=["open card", "answered card"])
-def test_a_changed_idea_is_marked_as_a_try_on(
+def test_a_changed_idea_is_marked_as_its_kind(
     ad: Job,  # noqa: F811
     answer: dict[str, int] | None,
+    kind: str,
+    shape: str,
 ) -> None:
     _page_read(ad, clothes_worn=True)
     _shown(ad, deepcopy(CARD))
@@ -142,7 +153,7 @@ def test_a_changed_idea_is_marked_as_a_try_on(
     if answer is not None:
         card.answer, card.answered_at = answer, timezone.now()
         card.save(update_fields=["answer", "answered_at"])
-    arguments = {"ideas": [REWRITE], "ideas_pick": None, "pick_why": ""}
+    arguments = {"ideas": [{**REWRITE, "kind": kind}], "ideas_pick": None, "pick_why": ""}
     assert ad.session is not None
     call = ToolCall.objects.create(
         session=ad.session,
@@ -155,20 +166,50 @@ def test_a_changed_idea_is_marked_as_a_try_on(
     plan_card.ChangeIdeas.model_validate(arguments).run(call)
 
     choices = PlanCard.objects.exclude(pk=card.pk).get().card["questions"][0]["choices"]
-    assert [idea.get("story_shape") for idea in choices if idea["kind"] == "Try-on"] == ["try-on"]
+    assert [idea.get("story_shape") for idea in choices if idea["kind"] == kind] == [shape]
 
 
 @pytest.mark.django_db
-def test_an_idea_changed_as_the_owner_takes_it_is_marked_as_a_try_on(ad: Job) -> None:  # noqa: F811
+@KINDS
+def test_an_idea_changed_as_the_owner_takes_it_is_marked_as_its_kind(
+    ad: Job,  # noqa: F811
+    kind: str,
+    shape: str,
+) -> None:
     _page_read(ad, clothes_worn=True)
     _shown(ad, deepcopy(CARD))
     take = plan_card.TakeOwnersIdea.model_validate(
-        {"idea": None, "idea_number": 2, "option_named": "", "changed_ideas": [REWRITE]}
+        {
+            "idea": None,
+            "idea_number": 2,
+            "option_named": "",
+            "changed_ideas": [{**REWRITE, "kind": kind}],
+        }
     )
 
     kept, _ = take._changed_ideas(PlanCard.objects.get(), [], job=ad)
 
-    assert kept["1"]["story_shape"] == "try-on"
+    assert kept["1"]["story_shape"] == shape
+
+
+@pytest.mark.parametrize(
+    ("plan", "a_clothes_ad", "a_try_on"),
+    [
+        (None, False, False),
+        ({}, False, False),
+        ({"idea": None}, False, False),
+        ({"idea": STORY}, False, False),
+        # Saved before the clothes ad: it stays a try-on.
+        ({"idea": TRY_ON}, False, True),
+        ({"idea": {"kind": "Clothes ad", "story_shape": "clothes-ad"}}, True, False),
+    ],
+    ids=["no plan", "an empty plan", "no idea", "a story", "a try-on", "the clothes ad"],
+)
+def test_only_an_ad_made_from_a_clothes_ad_idea_is_a_clothes_ad(
+    plan: dict[str, Any] | None, a_clothes_ad: bool, a_try_on: bool
+) -> None:
+    assert clothes_ad.makes_clothes_ad(Job(chosen_plan=plan)) is a_clothes_ad
+    assert try_on.is_try_on((plan or {}).get("idea")) is a_try_on
 
 
 def _idea(**boxes: Any) -> dict[str, Any]:
