@@ -46,6 +46,8 @@ from jobs.models import (
 )
 from jobs.picture_rules import (
     BEFORE_FILM_FACT,
+    CLOTHES_PEOPLE_BEFORE_FILM,
+    CLOTHES_PEOPLE_FILM_FACT,
     OPEN_RULE,
     PACKAGING_FACT,
     PEOPLE_BEFORE_FILM,
@@ -83,6 +85,7 @@ from .scene_agent.draw_starting_picture import (
     result,
 )
 from .scene_agent.photos import REPLACEMENT_PHOTO, SelectedPhoto
+from .try_on import makes_try_on
 
 MAKING_STEPS = (
     SceneStep.Kind.DRAW_SCENE_PICTURE,
@@ -1153,7 +1156,10 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
     if shows_product and (polished := polished_not_filmed(scene.job)):
         answer = f"{answer}\n\n{polished}"
     if one_agent_note.is_people_shot(scene):
-        closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
+        if makes_try_on(scene.job):
+            closing = CLOTHES_PEOPLE_FILM_FACT if shows_product else CLOTHES_PEOPLE_BEFORE_FILM
+        else:
+            closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
         return f"{answer}\n\n{closing}"
     return f"{answer}\n\n{BEFORE_FILM_FACT}" if shows_product else answer
 

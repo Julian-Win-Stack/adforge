@@ -34,6 +34,8 @@ from jobs import library_items, notices, pace, product_look, product_options, re
 from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
+    CLOTHES_ACTION,
+    CLOTHES_PEOPLE_BEFORE_PLAN,
     LAST_RESORT_FACT,
     ONE_PHOTO_PLAN_FACT,
     PEOPLE_BEFORE_PLAN,
@@ -124,7 +126,7 @@ OLD_STORY_SHOTS_NOTE = (
     "are."
 )
 # What a picked try-on's detail says in place of the story's shape and scenes.
-A_TRY_ON = "This idea is a try-on, not a story."
+A_TRY_ON = "This idea is the clothes ad: short shots, not a story."
 TRY_ON_SPECIAL = "What is special about this piece, and what the buyer gets from it"
 TRY_ON_SHOWN = "How the scenes show it"
 SHOOTING_NOTE_SHORT = (
@@ -2786,14 +2788,19 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     # The idea's shots carry no picture: each gets its own here, once the idea is picked.
     try_ons = [idea for idea in ideas if idea is not None and is_try_on(idea)]
-    if not try_ons or len(try_ons) < len(ideas):
+    only_clothes = bool(try_ons) and len(try_ons) == len(ideas)
+    people = not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas)
+    if not only_clothes:
         guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
     if try_ons:
         titles = ", ".join(f"“{idea.get('title', '')}”" for idea in try_ons)
         which = f"For {titles}. " if len(ideas) > 1 else ""
         guidance.append(f"{which}{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}")
-    if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
-        guidance.append(PEOPLE_BEFORE_PLAN)
+        if people and not only_clothes:
+            # The general people note below stays for the other ideas.
+            guidance.append(f"{which}{CLOTHES_ACTION}")
+    if people:
+        guidance.append(CLOTHES_PEOPLE_BEFORE_PLAN if only_clothes else PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)
 
 

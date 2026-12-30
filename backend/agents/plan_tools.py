@@ -807,11 +807,17 @@ CONTAINER_ADVICE = (
 )
 
 TRY_ON_ADVICE = (
-    "\n\nThis plan is a try-on, so one fact about the picture model matters for it: it draws "
+    "\n\n"
+    "This plan is the clothes ad, so two facts about the picture model matter for it. It draws "
     "each starting picture on its own, so the same clothes can come out longer or shorter from "
-    "shot to shot. Read in the shop's photos where the clothes end on the body (the hem, the "
+    "shot to shot: read in the shop's photos where the clothes end on the body (the hem, the "
     "sleeves, the legs), and say it in the same words in every picture request that shows them "
-    "worn, such as 'the hem ends at mid-thigh, the sleeves end at the wrist'."
+    "worn, such as 'the hem ends at mid-thigh, the sleeves end at the wrist'. And it draws the "
+    "rest of the person afresh too, so across places the hair, the shoes and whatever else they "
+    "wear with the piece can change: describe those once, in plain words, and repeat the same "
+    "words in every picture request. In each request say what the person is in the middle of "
+    "doing and where they are heading, with the head up and the eyes on that, off to one side of "
+    "the camera."
 )
 
 

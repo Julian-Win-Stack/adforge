@@ -10,6 +10,8 @@ from jobs.models import Job
 
 # What a try-on idea's story_shape holds on a saved card.
 TRY_ON = "try-on"
+# How the Producer names it in the idea's kind: today's words, and those of older chats.
+_KINDS = ("clothes-ad", TRY_ON)
 
 
 def sells_clothes(session: Session | None) -> bool:
@@ -26,10 +28,10 @@ def sells_clothes(session: Session | None) -> bool:
 
 
 def mark(idea: dict[str, Any], session: Session | None) -> dict[str, Any]:
-    """The saved idea, its story_shape set to TRY_ON when the Producer wrote it as a try-on.
+    """The saved idea, its story_shape set to TRY_ON when the Producer wrote it as the clothes ad.
     The Producer's form is the same for every product, so it says so in `kind`."""
     kind = str(idea.get("kind", "")).strip().casefold().replace(" ", "-")
-    if kind.startswith(TRY_ON) and sells_clothes(session):
+    if kind.startswith(_KINDS) and sells_clothes(session):
         idea["story_shape"] = TRY_ON
     return idea
 

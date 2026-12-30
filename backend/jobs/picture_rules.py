@@ -2,7 +2,14 @@
 
 import re
 
-from .try_on_notes import TRY_ON_BEFORE_IDEAS
+from .try_on_notes import OLD_TRY_ON_BEFORE_IDEAS, TRY_ON_BEFORE_IDEAS
+
+
+def _with_one_change(note: str, old: str, new: str) -> str:
+    """The clothes ad's copy of a note: the same words with one passage changed."""
+    assert note.count(old) == 1
+    return note.replace(old, new)
+
 
 UNSEEN_STATE_FACT = (
     "The picture model and the video model know this product only from the pictures they are "
@@ -85,6 +92,19 @@ PEOPLE_BEFORE_PLAN = (
     "person; a slow camera move toward the product "
     "while the person carries on. A shot of someone watching, waiting or admiring has no "
     "movement in it and films as a still pose, so give them something visible to do."
+)
+
+# At the go of a clothes ad, whose shots are cut out of the middle of a movement.
+CLOTHES_ACTION = (
+    "Each action is one real movement that is going on through the whole shot (walking, "
+    "climbing, reaching, riding): a shot written as noticing, hesitating, checking or not "
+    "managing films as mime."
+)
+CLOTHES_PEOPLE_BEFORE_PLAN = _with_one_change(
+    PEOPLE_BEFORE_PLAN,
+    "Each action is something that gets done within the shot's seconds: a shot written as "
+    "noticing, hesitating, checking or not managing films as mime.",
+    CLOTHES_ACTION,
 )
 
 PASTE_FITS = (
@@ -335,7 +355,9 @@ BEFORE_IDEAS = (
 )
 # In place of BEFORE_IDEAS when the page sells clothes a person wears.
 CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
+OLD_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{OLD_TRY_ON_BEFORE_IDEAS}"
 OLD_BEFORE_IDEAS_ALL = (
+    OLD_CLOTHES_BEFORE_IDEAS,
     PARTS_BEFORE_IDEAS,
     DEC25_BEFORE_IDEAS,
     REASONS_BEFORE_IDEAS,
@@ -456,14 +478,27 @@ PEOPLE_BEFORE_FILM = (
     "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
     "decide."
 )
+# Before each film request of a clothes ad, whose edit keeps a second or two of the clip.
+CLOTHES_PEOPLE_BEFORE_FILM = _with_one_change(
+    PEOPLE_BEFORE_FILM,
+    "Fill the clip's seconds with small real movements in time order (a breath, a shift of "
+    "weight, a hand pushing hair back, reaching for the next thing).",
+    "In this ad the edit keeps only the best 1 to 2.5 seconds of the clip, so write one simple "
+    "movement that is going from the first frame to the last at an even pace, with no start, no "
+    "stop and no second action. The head stays up and the eyes stay on where the person is "
+    "heading.",
+)
 # One block (single line break), so split_picture_answer sees one closing.
 PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
+CLOTHES_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{CLOTHES_PEOPLE_BEFORE_FILM}"
 DEC25_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC25_PEOPLE_BEFORE_FILM}"
 DEC24_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC24_PEOPLE_BEFORE_FILM}"
 FILM_CLOSINGS = (
     BEFORE_FILM_FACT,
     PEOPLE_FILM_FACT,
     PEOPLE_BEFORE_FILM,
+    CLOTHES_PEOPLE_FILM_FACT,
+    CLOTHES_PEOPLE_BEFORE_FILM,
     DEC25_PEOPLE_FILM_FACT,
     DEC25_PEOPLE_BEFORE_FILM,
     DEC24_PEOPLE_FILM_FACT,
