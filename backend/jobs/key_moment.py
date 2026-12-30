@@ -71,6 +71,18 @@ def kept_seconds(moment: tuple[float, float]) -> float:
     return float(min(Decimal("1"), duration))
 
 
+def trim_fact(scene: int, moment: tuple[float, float], cut: tuple[float, float]) -> str:
+    """What a cut leaves of the key moment, for an ad whose cuts may trim it: "" when
+    window_problem would find enough of it kept."""
+    if not window_problem(scene, moment, cut):
+        return ""
+    plays = max(0.0, round(min(moment[1], cut[1]) - max(moment[0], cut[0]), 3))
+    return (
+        f"Scene {scene}'s key moment is at clip seconds {moment[0]:g} to {moment[1]:g}, and "
+        f"this window plays {plays:g} seconds of it. The window is kept."
+    )
+
+
 def window_problem(
     scene: int,
     moment: tuple[float, float],

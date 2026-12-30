@@ -17,7 +17,7 @@ from gateway.types import Image
 from jobs import assembly, card_versions, work
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
-from . import picture_budget
+from . import picture_budget, try_on
 from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
 from .see import clip_frames, fitted
@@ -102,11 +102,13 @@ def hand_over(scene: Scene, cut: Shot | None, *, room: int) -> tuple[str, list[I
         else f'Call see with what "clip" and scene {scene.number} to see its frames.'
     )
     first = scene.job.scenes.values_list("pk", flat=True).first()
+    minimum = assembly.minimum_film_seconds(
+        opening=first == scene.pk, clothes_ad=try_on.makes_try_on(scene.job)
+    )
     lines = [
         f"Scene {scene.number}'s current clip is {clip.seconds or 0:g} seconds long. {shown}",
         *_playing(scene, clip),
-        f"A filmed shot plays at least "
-        f"{assembly.minimum_film_seconds(opening=first == scene.pk):g} seconds.",
+        f"A filmed shot plays at least {minimum:g} seconds.",
         ADVICE.format(around=AD_AROUND_SECONDS),
     ]
     return "\n".join(lines), pictures

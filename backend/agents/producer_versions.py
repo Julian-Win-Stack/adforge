@@ -62,7 +62,7 @@ from jobs.work import (
     versions,
 )
 
-from . import one_agent_scenes
+from . import one_agent_scenes, try_on
 from .ad_approvals import VERSION_RESTORED, ReadsOldApprovalCalls
 from .loop import Failed, Refused
 from .models import PLAN_DETAIL, ToolCall
@@ -736,7 +736,10 @@ def _assemble_current(
             scenes, music = assembly_inputs(job)
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
-            if problem := work.key_moment_cut_problem(job, scenes, timeline):
+            # The clothes ad's cuts may trim the key moment: set_cut_windows says so.
+            if not try_on.makes_try_on(job) and (
+                problem := work.key_moment_cut_problem(job, scenes, timeline)
+            ):
                 raise Refused(problem)
             if words_and_product is not None:
                 _answer_words_and_product(job, scenes, timeline, words_and_product)
