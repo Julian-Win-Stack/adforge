@@ -7,18 +7,22 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.beat_note import BEATS_NOTE
 from agents.plan_card import Shot
 from gateway.fake import FakeModel, turn
 from jobs import assembly, notices, pace, words_page
+from jobs.clothes_ad import CLOTHES_AD
 from jobs.models import Job, ProducedItem
 
-from .conftest import ScriptedProducer, recorded, results_of
+from .conftest import ScriptedProducer, given_to_the_producer, recorded, results_of
 from .test_ad_words import _stub_join
 from .test_cut_windows import _keep_music
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_write_plan import write_through_chat
+
+BEATS_OPENING = BEATS_NOTE.split("{beats}")[0]
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -109,7 +113,11 @@ def test_a_chosen_window_plays_exactly_even_with_beats_inside_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = _filmed(producer, fake_model, product_page_url, settings)
+    # In the clothes ad the Producer has the beats before it cuts, and cuts alone (#2163).
+    job.chosen_plan = {**(job.chosen_plan or {}), "idea": {"story_shape": CLOTHES_AD}}
+    job.save(update_fields=["chosen_plan"])
     producer.told("Keep both clips.", keep(1), keep(2))
+    fake_model.music_beat_every = 0.75
 
     ad = _joined(
         producer,
@@ -123,6 +131,19 @@ def test_a_chosen_window_plays_exactly_even_with_beats_inside_it(
     told = results_of("set_cut_windows")[-1]
     assert "Scene 1 uses clip seconds 0.5 to 2.7" in told
     assert "move to the beat" not in told
+    assert "In the ad it plays from 0 to 2.2. This cut is at 2.20, " in told
+    assert "the beat at" in told.splitlines()[-1]
+    assert BEATS_OPENING not in told
+    answered = len(fake_model.turns_taken)
+    [cutting] = [
+        turn_given
+        for number in range(1, answered)
+        if BEATS_OPENING in (turn_given := given_to_the_producer(number))[-1].get("text", "")
+    ]
+    assert not any(item.get("result") == told for item in cutting)
+    after = given_to_the_producer(answered)
+    assert after[: len(cutting)] == cutting
+    assert sum(BEATS_OPENING in item.get("text", "") for item in after) == 1
 
 
 def test_a_reused_clip_plays_its_whole_kept_stretch(

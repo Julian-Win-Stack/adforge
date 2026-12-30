@@ -1188,6 +1188,33 @@ def test_the_word_sizes_and_the_order_for_no_room_match_the_agreed_words() -> No
     )
 
 
+# The words the 5 judged clothes ads were cut with, Dec 29 2026 (spec #2160).
+def test_the_clothes_ads_cutting_notes_match_the_tested_words() -> None:
+    from agents.beat_note import BEATS_NOTE, NO_BEAT_NOTE
+
+    assert BEATS_NOTE == (
+        "Cutting the clothes ad. The beats of this ad's music, in seconds from the start of the "
+        "ad: {beats}. That is about {tempo} beats a minute.\n"
+        "Give every shot a cut window with set_cut_windows, so that every cut between two "
+        "shots, and the start of the end card, lands on one of these beats. A shot's length is "
+        "the time from the beat it starts on (the first shot starts at 0) to the beat it ends "
+        "on. You choose the beats: a look can hold 3 or 4 beats, a close shot or a proof 2, and "
+        "no shot is so short that its movement can't be read. A line on screen shows while its "
+        "own shot plays, so the shot that carries a line needs enough beats for a viewer to "
+        "read the line. In this ad a shot may play as short as 1 second. That takes the place "
+        "of the general advice of 2 clean seconds a shot and 1.5 for the opening. Inside each "
+        "clip, choose the stretch where the piece looks best and the movement is clearest, and "
+        "leave out a first or last moment that looks stiff or wrong.\n"
+        "The app never moves a cut. Its answer says how far each cut is from the nearest beat, "
+        "so you can adjust and call it again. In this ad a cut may trim the key moment: the app "
+        "says so and keeps your cut."
+    )
+    assert NO_BEAT_NOTE == (
+        "The app found no steady beat in this track. You can make a new track with a clearer "
+        "beat, or cut by eye."
+    )
+
+
 # Julian judged the try-on on 3 paid ads and gave one fix, Dec 26 2026 (spec #2148): the person
 # wears the clothes in every scene, and no scene is the shop's own photo. The first note also
 # closes saved page answers, so it stays recognizable on replay.
