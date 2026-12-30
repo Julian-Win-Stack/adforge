@@ -10,7 +10,7 @@ from agents.models import ToolCall
 from agents.plan_card import PICK_PICTURES_NOTE, SHOOTING_NOTE
 from agents.plan_tools import CLOTHES_AD_ADVICE
 from gateway.fake import turn
-from jobs.clothes_ad import CLOTHES_AD
+from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
 from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
 from jobs.models import Job, PlanCard
 from jobs.picture_rules import CLOTHES_BEFORE_IDEAS
@@ -111,7 +111,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     for box in ("want", "special", "buyers", "buy_reasons"):
         assert saved_card.card[box] == CARD[box] and box not in card
     assert saved_card.card["questions"][0]["choices"] == [
-        {**ideas[0], "seconds": 15, "story_shape": CLOTHES_AD},
+        {**ideas[0], "seconds": 15, "story_shape": CLOTHES_AD, LONGER_SHOTS: True},
         *({**idea, "seconds": 15} for idea in ideas[1:]),
     ]
     assert card["questions"][0]["choices"] == [
@@ -176,6 +176,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
         **ideas[0],
         "seconds": 15,
         "story_shape": CLOTHES_AD,
+        LONGER_SHOTS: True,
     }
     assert job.idea == sentence and job.scenes.count() == 3
     assert job.key_moment_action == ideas[0]["key_moment"]

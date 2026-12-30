@@ -31,8 +31,12 @@ from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import library_items, notices, pace, product_look, product_options, real_pictures
-from jobs.clothes_ad import is_clothes_ad
-from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
+from jobs.clothes_ad import LONGER_SHOTS, has_longer_shots, is_clothes_ad
+from jobs.clothes_ad_notes import (
+    CLOTHES_AD_PICK_PICTURES_NOTE,
+    CLOTHES_AD_PLAN_NOTE,
+    DEC29_CLOTHES_AD_PLAN_NOTE,
+)
 from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
@@ -1782,6 +1786,7 @@ _NOT_SHOWN = {
     "special_shot",
     "reason_seen",
     "shows_gift_box",
+    LONGER_SHOTS,
 }
 
 
@@ -2800,12 +2805,13 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
     if try_ons:
         which = _for_titles(try_ons, ideas)
         guidance.append(f"{which}{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}")
-    if clothes_ads:
-        which = _for_titles(clothes_ads, ideas)
-        guidance.append(f"{which}{CLOTHES_AD_PICK_PICTURES_NOTE}\n{CLOTHES_AD_PLAN_NOTE}")
-        if people and not only_clothes_ads:
-            # The general people note below stays for the other ideas.
-            guidance.append(f"{which}{CLOTHES_AD_ACTION}")
+    for longer, plan_note in ((False, DEC29_CLOTHES_AD_PLAN_NOTE), (True, CLOTHES_AD_PLAN_NOTE)):
+        if told := [idea for idea in clothes_ads if has_longer_shots(idea) is longer]:
+            which = _for_titles(told, ideas)
+            guidance.append(f"{which}{CLOTHES_AD_PICK_PICTURES_NOTE}\n{plan_note}")
+    if clothes_ads and people and not only_clothes_ads:
+        # The general people note below stays for the other ideas.
+        guidance.append(f"{_for_titles(clothes_ads, ideas)}{CLOTHES_AD_ACTION}")
     if people:
         guidance.append(CLOTHES_AD_PEOPLE_BEFORE_PLAN if only_clothes_ads else PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)

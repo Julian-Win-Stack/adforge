@@ -7,6 +7,12 @@ from .models import Job
 
 # What a clothes-ad idea's story_shape holds on a saved card.
 CLOTHES_AD = "clothes-ad"
+# Set on a clothes-ad idea saved since Dec 30, 2026, when its shots got longer. An idea without it,
+# and the ad made from it, keep the words their chat was already given (ADR 0026).
+LONGER_SHOTS = "longer_shots"
+# What the Producer is told a clothes ad's shot plays at least. The app's own floor is lower
+# (assembly.py:minimum_film_seconds).
+SHORTEST_SHOT_TOLD = 1.5
 
 
 def is_clothes_ad(idea: dict[str, Any] | str | None) -> bool:
@@ -17,3 +23,13 @@ def is_clothes_ad(idea: dict[str, Any] | str | None) -> bool:
 def makes_clothes_ad(job: Job) -> bool:
     """Whether the idea this ad is made from is the clothes ad."""
     return is_clothes_ad((job.chosen_plan or {}).get("idea"))
+
+
+def has_longer_shots(idea: dict[str, Any] | str | None) -> bool:
+    """Whether a clothes-ad idea was saved since its shots got longer."""
+    return isinstance(idea, dict) and is_clothes_ad(idea) and idea.get(LONGER_SHOTS) is True
+
+
+def makes_longer_shots(job: Job) -> bool:
+    """Whether the clothes-ad idea this ad is made from was saved since its shots got longer."""
+    return has_longer_shots((job.chosen_plan or {}).get("idea"))

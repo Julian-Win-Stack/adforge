@@ -102,8 +102,12 @@ def hand_over(scene: Scene, cut: Shot | None, *, room: int) -> tuple[str, list[I
         else f'Call see with what "clip" and scene {scene.number} to see its frames.'
     )
     first = scene.job.scenes.values_list("pk", flat=True).first()
-    minimum = assembly.minimum_film_seconds(
-        opening=first == scene.pk, clothes_ad=clothes_ad.makes_clothes_ad(scene.job)
+    minimum = (
+        clothes_ad.SHORTEST_SHOT_TOLD
+        if clothes_ad.makes_longer_shots(scene.job)
+        else assembly.minimum_film_seconds(
+            opening=first == scene.pk, clothes_ad=clothes_ad.makes_clothes_ad(scene.job)
+        )
     )
     lines = [
         f"Scene {scene.number}'s current clip is {clip.seconds or 0:g} seconds long. {shown}",

@@ -1,6 +1,18 @@
 """What the Producer is told about the clothes ad (jobs/clothes_ad.py) before the ideas and at the
 go. Julian judged these words on real ads (spec #2160): a new wording needs his yes. The people
-notes it changes are in jobs/picture_rules.py."""
+notes it changes are in jobs/picture_rules.py.
+
+Each DEC29_ text is what was sent before Julian made the shots longer on Dec 30, 2026. An ad from
+an idea saved before then still gets it (jobs/clothes_ad.py:has_longer_shots), so to change one of
+the current texts, first write its DEC29_ text out in full."""
+
+
+def with_one_change(note: str, old: str, new: str) -> str:
+    """A copy of a note: the same words with one passage changed. A later edit to the note that
+    touches the passage fails here instead of dropping the change."""
+    assert note.count(old) == 1
+    return note.replace(old, new)
+
 
 # Follows the note before the ideas when the page sells clothes a person wears.
 CLOTHES_AD_BEFORE_IDEAS = (
@@ -32,10 +44,11 @@ CLOTHES_AD_BEFORE_IDEAS = (
     "best: what the page says it is for, and a background whose colours and light set the piece "
     "off. The place can change during the ad when that shows the piece better, and one place is "
     "fine when it does not.\n"
-    "Its shots: about 8, a look on screen for about 2 seconds and a close shot or a proof for "
-    "about 1, about 14 seconds in all, 17 to 18 with the end card. The same person wears the "
-    "same clothes in every one, and every shot is a new picture drawn with the clothes on that "
-    "person in that shot's place. Each shot is one of three kinds:\n"
+    "Its shots: 6 or 7, a look on screen for 2 to 3 seconds and a close shot or a proof for 1.5 "
+    "to 2, about 14 seconds in all, 17 to 18 with the end card. No shot plays under 1.5 seconds: "
+    "a viewer needs that long to take a shot in, and an ad of shorter shots feels rushed. The same "
+    "person wears the same clothes in every one, and every shot is a new picture drawn with the "
+    "clothes on that person in that shot's place. Each shot is one of three kinds:\n"
     "- A look: the whole piece on the person as they move through the place, full length or from "
     "the knees up. The first shot is a look and the last is a look.\n"
     "- A close shot of one thing the eye can see, worn, while the person carries on. The camera "
@@ -49,10 +62,10 @@ CLOTHES_AD_BEFORE_IDEAS = (
     "kinds, and end on the piece seen whole.\n"
     "Each shot is one simple movement that is already under way in its first frame and still "
     "going in its last: walking, taking the stairs, pushing a door open, swinging a leg over a "
-    "bike. Nothing has to start or finish inside a shot, because the edit keeps the best second "
-    "or two of each clip. The person is alive in it: head up, eyes on where they are going or on "
-    "what they are doing, never down at the clothes or the floor. Nobody turns within a shot: "
-    "the video model invents any side that the starting picture does not show, so the camera "
+    "bike. Nothing has to start or finish inside a shot, because the edit keeps the best 1.5 "
+    "to 3 seconds of each clip. The person is alive in it: head up, eyes on where they are going "
+    "or on what they are doing, never down at the clothes or the floor. Nobody turns within a "
+    "shot: the video model invents any side that the starting picture does not show, so the camera "
     "sees only a side a shop photo shows.\n"
     "Lines on screen: one or two in the whole ad, and the end card. A line goes only on the shot "
     "whose picture proves it while it is read, such as '4-way stretch' over the crouch. It is a "
@@ -73,6 +86,19 @@ CLOTHES_AD_BEFORE_IDEAS = (
     "story. When the shop owner asked for something else, such as product shots only or no "
     "people, their words decide."
 )
+DEC29_CLOTHES_AD_BEFORE_IDEAS = with_one_change(
+    with_one_change(
+        CLOTHES_AD_BEFORE_IDEAS,
+        "Its shots: 6 or 7, a look on screen for 2 to 3 seconds and a close shot or a proof for "
+        "1.5 to 2, about 14 seconds in all, 17 to 18 with the end card. No shot plays under 1.5 "
+        "seconds: a viewer needs that long to take a shot in, and an ad of shorter shots feels "
+        "rushed.",
+        "Its shots: about 8, a look on screen for about 2 seconds and a close shot or a proof for "
+        "about 1, about 14 seconds in all, 17 to 18 with the end card.",
+    ),
+    "the edit keeps the best 1.5 to 3 seconds of each clip.",
+    "the edit keeps the best second or two of each clip.",
+)
 
 # At the go, in place of plan_card.py:PICK_PICTURES_NOTE.
 CLOTHES_AD_PICK_PICTURES_NOTE = (
@@ -91,9 +117,10 @@ CLOTHES_AD_PICK_PICTURES_NOTE = (
 CLOTHES_AD_PLAN_NOTE = (
     "Planning the clothes ad. One person, the same in every shot, wearing the clothes in every "
     "shot, in the idea's place or places. Describe each place once and use the same words for "
-    "every shot in it, so the pictures of one place match. Plan each shot at 2 seconds: the "
-    "video model's shortest clip is 3 seconds, and at the edit you keep the best 1 to 2.5 "
-    "seconds of each clip and cut on the beat. So each shot's action is one simple movement "
+    "every shot in it, so the pictures of one place match. Plan each look at 2.5 seconds and "
+    "each close shot or proof at 1.5 to 2: the video model's shortest clip is 3 seconds, and at "
+    "the edit you keep 2 to 3 seconds of a look's clip and 1.5 to 2 of a close shot's or a "
+    "proof's, and cut on the beat. So each shot's action is one simple movement "
     "already under way in the first frame and still going at the end, with nothing that has to "
     "start or finish. In a look, the person is as tall as the frame allows and moves through the "
     "place. In a close shot, the camera is close on the one part, the part fills the frame, the "
@@ -113,4 +140,12 @@ CLOTHES_AD_PLAN_NOTE = (
     "advice to say what changes at which second and to lift on the key moment: the beat stays "
     "even from start to end. When the track is made, the app finds its beats and gives you their "
     "times before you choose the cuts."
+)
+DEC29_CLOTHES_AD_PLAN_NOTE = with_one_change(
+    CLOTHES_AD_PLAN_NOTE,
+    "Plan each look at 2.5 seconds and each close shot or proof at 1.5 to 2: the video model's "
+    "shortest clip is 3 seconds, and at the edit you keep 2 to 3 seconds of a look's clip and 1.5 "
+    "to 2 of a close shot's or a proof's, and cut on the beat.",
+    "Plan each shot at 2 seconds: the video model's shortest clip is 3 seconds, and at the edit "
+    "you keep the best 1 to 2.5 seconds of each clip and cut on the beat.",
 )

@@ -10,17 +10,20 @@ import pytest
 from django.utils import timezone
 
 from adforge import file_store
-from agents import beat_note, changing_facts
+from agents import beat_note, changing_facts, plan_card
 from agents.loop import _conversation
 from agents.models import ToolCall
 from agents.producer import PRODUCER
-from chat.models import Session
+from chat import messages
+from chat.models import Message, Session
 from gateway.types import Happened
-from jobs import ad_beats, assembly, beats, notices, work
-from jobs.clothes_ad import CLOTHES_AD
-from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs import ad_beats, assembly, beats, notices, picture_rules, work
+from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
+from jobs.clothes_ad_notes import DEC29_CLOTHES_AD_PLAN_NOTE
+from jobs.models import Job, PlanCard, ProducedItem, Scene, SceneStep
 
 from .test_beats import track
+from .test_plan_card import CARD
 from .test_plan_card_checks import ad  # noqa: F401 (a fixture)
 
 OPENING = beat_note.BEATS_NOTE.split("{beats}")[0]
@@ -67,8 +70,9 @@ def _film(scene: Scene) -> None:
     )
 
 
-def _clothes(job: Job, story_shape: str = CLOTHES_AD) -> Session:
-    job.chosen_plan = {"idea": {"title": "Clothes", "story_shape": story_shape}}
+def _clothes(job: Job, story_shape: str = CLOTHES_AD, *, longer: bool = True) -> Session:
+    idea = {"title": "Clothes", "story_shape": story_shape}
+    job.chosen_plan = {"idea": {**idea, LONGER_SHOTS: True} if longer else idea}
     job.save(update_fields=["chosen_plan"])
     assert job.session is not None
     return job.session
@@ -227,6 +231,19 @@ def test_a_note_a_summary_cut_away_comes_back(ad: Job) -> None:  # noqa: F811
 
 
 @pytest.mark.django_db
+def test_an_ad_from_an_older_idea_gets_the_older_note_again(ad: Job) -> None:  # noqa: F811
+    """Cut with the older words, it is not told to cut longer shots when a summary took them."""
+    session = _clothes(ad, longer=False)
+    _short_track(ad)
+    _scene(ad, 1, filmed=True)
+    older = beat_note.DEC29_BEATS_NOTE.partition("{tempo}")[2]
+
+    first, again = _told(session)[-1], _told(session)[-1]
+
+    assert first == again and first.endswith(older)
+
+
+@pytest.mark.django_db
 def test_music_used_again_keeps_the_beats_already_found(
     ad: Job,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -351,3 +368,50 @@ def test_beats_the_finder_skipped_are_spaced_evenly_and_other_gaps_are_left() ->
     assert ad_beats.with_skipped_beats(found) == [
         *(0.0, 0.5, 1.0, 1.52, 2.04, 2.54, 3.027, 3.513, 4.0, 4.5, 5.25, 5.75, 8.25)
     ]
+
+
+@pytest.mark.django_db
+def test_a_chat_given_the_older_words_reads_the_same_on_its_next_turn(ad: Job) -> None:  # noqa: F811
+    """An 8-shot ad made before the shots got longer: every word it was sent stays, and nothing
+    new tells it about the longer ones."""
+    session = _clothes(ad, longer=False)
+    assert ad.chosen_plan is not None
+    older_go = DEC29_CLOTHES_AD_PLAN_NOTE
+    older_closings = [
+        picture_rules.DEC29_CLOTHES_BEFORE_IDEAS,
+        picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
+    ]
+    calls = [
+        ToolCall.objects.create(
+            session=session,
+            agent="producer",
+            tool=tool,
+            call_id=tool,
+            arguments={},
+            finished_at=timezone.now(),
+            result=f"Done.\n\n{closing}",
+        )
+        for tool, closing in zip(("read_page", "check_steps"), older_closings, strict=True)
+    ]
+    idea = {**CARD["ideas"][0], "seconds": 15, **ad.chosen_plan["idea"]}
+    plan = {"key": "plan", "asks": "Which idea?", "choices": [idea], "pick": 0}
+    card = PlanCard.objects.create(
+        session=session,
+        tool_call=calls[0],
+        card={"questions": [plan], "pick_why": ""},
+        answer={"plan": 0, "ads": [ad.number], plan_card._PLAN_GUIDANCE: older_go},
+        answered_at=timezone.now(),
+    )
+    messages.add(session, role=Message.Role.USER, text="Go.", answers_plan_card=card.pk)
+    _music(ad)
+    _scene(ad, 1, filmed=True, kept=True)
+
+    given = _before_a_turn(session)
+
+    assert _before_a_turn(session) == given
+    said = "\n".join(str(item) for item in map(vars, given))
+    for words in (older_go, *older_closings, *_notes(given)):
+        assert repr(words)[1:-1] in said
+    [note] = _notes(given)
+    assert note.endswith(beat_note.DEC29_BEATS_NOTE.partition("{tempo}")[2])
+    assert "1.5 to 2," not in said and "under 1.5 seconds" not in said

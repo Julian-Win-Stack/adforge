@@ -9,7 +9,7 @@ from adforge import file_store
 from agents import cut_or_refilm, producer_cuts, producer_versions
 from chat.models import Session
 from gateway.fake import FakeModel
-from jobs import assembly, clothes_ad, key_moment, work
+from jobs import assembly, clothes_ad, key_moment, pace, work
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import READABLE, REVIEW_FIRST_AD, ScriptedProducer, picture_at, results_of
@@ -17,7 +17,8 @@ from .test_assembly import generate, music, video_frame_count
 from .test_mixed_assembly import _finished_clip, _two_product_views
 from .test_write_plan import free_plan_from, plan
 
-CLOTHES_PLAN = {"idea": {"title": "Out the door", "story_shape": clothes_ad.CLOTHES_AD}}
+OLDER_CLOTHES_PLAN = {"idea": {"title": "Out the door", "story_shape": clothes_ad.CLOTHES_AD}}
+CLOTHES_PLAN = {"idea": {**OLDER_CLOTHES_PLAN["idea"], clothes_ad.LONGER_SHOTS: True}}
 # Start and length in the clip, one window a shot, some off the ad's 25 fps frame grid.
 WINDOWS = [
     (0.4, 2.5),
@@ -49,6 +50,8 @@ def test_the_clothes_ad_keeps_a_one_second_window_and_other_ads_widen_it() -> No
     assert _fitted(1, 1, clothes_ad=True, opening=True) == (1, 2)
     assert _fitted(1, 0.4, clothes_ad=True) == (1, 2)
     assert _fitted(1, 1, clothes_ad=True, clean=(1.2, 1.9)) == (1.2, 1.9)
+    # Under the 1.5 seconds the Producer is told, on a measured beat: it stays there.
+    assert _fitted(0.5, 1.44, clothes_ad=True) == (0.5, 1.94)
     assert _fitted(1, 1) == (1, 3)
     assert _fitted(1, 1, opening=True) == (1, 2.5)
 
@@ -77,13 +80,13 @@ def _clip(scene: Scene) -> ProducedItem:
     )
 
 
-def _make_clothes_ad(job: Job) -> None:
-    job.chosen_plan = CLOTHES_PLAN
+def _make_clothes_ad(job: Job, plan: dict[str, Any] = CLOTHES_PLAN) -> None:
+    job.chosen_plan = plan
     job.save(update_fields=["chosen_plan"])
 
 
 @pytest.mark.django_db
-def test_the_hand_over_names_the_clothes_ads_one_second_floor(
+def test_the_hand_over_names_the_shortest_shot_the_ad_was_told(
     shot: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clip = shot.produced.get()
@@ -94,7 +97,13 @@ def test_the_hand_over_names_the_clothes_ads_one_second_floor(
 
     assert f" {assembly.minimum_film_seconds(opening=False):g} " in floor_fact()
     _make_clothes_ad(shot.job)
+    assert f" {clothes_ad.SHORTEST_SHOT_TOLD:g} " in floor_fact()
+    _make_clothes_ad(shot.job, OLDER_CLOTHES_PLAN)
     assert f" {assembly.minimum_film_seconds(opening=False, clothes_ad=True):g} " in floor_fact()
+
+
+def test_a_look_and_a_close_shot_are_each_filmed_as_a_three_second_clip() -> None:
+    assert [pace.h3_planned_clip_seconds(planned) for planned in (2.5, 1.5)] == [3, 3]
 
 
 @pytest.mark.django_db

@@ -34,7 +34,7 @@ from jobs import (
     scene_references,
 )
 from jobs import cast as ad_cast
-from jobs.clothes_ad import makes_clothes_ad
+from jobs.clothes_ad import makes_clothes_ad, makes_longer_shots
 from jobs.library import LibraryEntry
 from jobs.models import (
     PLAN_CHOICES,
@@ -49,6 +49,8 @@ from jobs.picture_rules import (
     BEFORE_FILM_FACT,
     CLOTHES_AD_PEOPLE_BEFORE_FILM,
     CLOTHES_AD_PEOPLE_FILM_FACT,
+    DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
     OPEN_RULE,
     PACKAGING_FACT,
     PEOPLE_BEFORE_FILM,
@@ -1157,9 +1159,12 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
         answer = f"{answer}\n\n{polished}"
     if one_agent_note.is_people_shot(scene):
         if makes_clothes_ad(scene.job):
-            closing = (
-                CLOTHES_AD_PEOPLE_FILM_FACT if shows_product else CLOTHES_AD_PEOPLE_BEFORE_FILM
-            )
+            if makes_longer_shots(scene.job):
+                fact, people = CLOTHES_AD_PEOPLE_FILM_FACT, CLOTHES_AD_PEOPLE_BEFORE_FILM
+            else:
+                fact = DEC29_CLOTHES_AD_PEOPLE_FILM_FACT
+                people = DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM
+            closing = fact if shows_product else people
         else:
             closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
         return f"{answer}\n\n{closing}"

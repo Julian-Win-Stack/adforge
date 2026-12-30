@@ -16,6 +16,7 @@ from jobs.models import Job, PlanCard
 from jobs.picture_rules import (
     BEFORE_IDEAS,
     CLOTHES_BEFORE_IDEAS,
+    DEC29_CLOTHES_BEFORE_IDEAS,
     OLD_CLOTHES_BEFORE_IDEAS,
     split_picture_answer,
 )
@@ -76,7 +77,9 @@ def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_clothes_ad_note(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("told", [CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS])
+@pytest.mark.parametrize(
+    "told", [CLOTHES_BEFORE_IDEAS, DEC29_CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS]
+)
 def test_a_summary_that_cut_the_page_away_gives_the_clothes_ad_note(
     ad: Job,  # noqa: F811
     told: str,
@@ -102,7 +105,30 @@ def test_a_summary_that_cut_the_page_away_gives_the_clothes_ad_note(
     assert (cut_away, in_view) == (CLOTHES_BEFORE_IDEAS, "")
 
 
-@pytest.mark.parametrize("closing", [CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS])
+@pytest.mark.django_db
+@pytest.mark.parametrize("longer", [False, True], ids=["an older card", "a new card"])
+def test_a_card_made_before_the_longer_shots_gets_its_own_note_after_a_summary(
+    ad: Job,  # noqa: F811
+    longer: bool,
+) -> None:
+    _page_read(ad, clothes_worn=True)
+    card = deepcopy(CARD)
+    card["ideas"][0]["kind"] = "Clothes ad"
+    _shown(ad, card)
+    saved = PlanCard.objects.get()
+    if not longer:
+        del saved.card["questions"][0]["choices"][0][clothes_ad.LONGER_SHOTS]
+        saved.save(update_fields=["card"])
+    assert ad.session is not None
+
+    assert producer_tips._before_ideas(ad.session) == (
+        CLOTHES_BEFORE_IDEAS if longer else DEC29_CLOTHES_BEFORE_IDEAS
+    )
+
+
+@pytest.mark.parametrize(
+    "closing", [CLOTHES_BEFORE_IDEAS, DEC29_CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS]
+)
 def test_a_clothes_closing_new_or_saved_is_split_from_the_page_answer(closing: str) -> None:
     assert split_picture_answer(f"Page and advice.\n\n{closing}") == ("Page and advice.", closing)
 
@@ -137,6 +163,7 @@ def test_the_first_card_marks_the_clothes_ad_and_a_try_on_only_for_clothes(
 
     idea = _saved(ad)["questions"][0]["choices"][0]
     assert idea["story_shape"] == shape
+    assert clothes_ad.has_longer_shots(idea) is (shape == "clothes-ad")
 
 
 REWRITE = {**CARD["ideas"][1], "replaces": 2}

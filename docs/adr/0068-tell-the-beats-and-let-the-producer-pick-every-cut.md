@@ -2,6 +2,8 @@
 
 Decided by Julian on Dec 29, 2026. [Spec #2160](https://github.com/Julian-Win-Stack/adforge/issues/2160).
 Adds to [ADR 0028](0028-silent-clips-play-to-the-kept-end.md), which stays: the music never moves a cut.
+Amended by [ADR 0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md): the Producer is now told that no shot plays under 1.5 seconds. The 1
+second below is the app's own floor.
 
 ## What we saw
 

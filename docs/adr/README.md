@@ -67,7 +67,8 @@ so you can follow how the design changed.
 | [0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) | Dec 26 | What the buyer misses and why to buy at this price are decided before the story, and each shot says what it is for before it is written | Amends 0064 |
 | [0066](0066-fold-activity-when-it-is-read-never-when-it-is-stored.md) | Dec 26 | Everything a shop does is stored as it happened and joined only when read; typed words, copied text and file names are never kept | |
 | [0067](0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md) | Dec 29 | One shop's link in an email to another is told to Julian; only his press locks the link or writes the right email | |
-| [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) | Dec 29 | The app finds the music's beats and tells them, and the Producer picks every cut; the clothes ad takes the try-on's place in new chats | Adds to [0028](0028-silent-clips-play-to-the-kept-end.md) |
+| [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) | Dec 29 | The app finds the music's beats and tells them, and the Producer picks every cut; the clothes ad takes the try-on's place in new chats | Adds to [0028](0028-silent-clips-play-to-the-kept-end.md); amended by [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) |
+| [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) | Dec 30 | The clothes ad has 6 or 7 shots and the Producer is told none plays under 1.5 seconds; the app's floor stays 1 second | Amends [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

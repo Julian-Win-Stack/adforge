@@ -29,7 +29,7 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    does not count or check them. The step that sorts the page's text also answers whether the
    page sells clothes a person wears (`jobs/page_text.py:FilterAnswer.clothes_worn`, no when it
    is not said). Only then does the note go on with the **clothes ad** (`jobs/clothes_ad_notes.py`):
-   idea 1 and the agent's pick is one person wearing the piece in about 8 short shots, in the place
+   idea 1 and the agent's pick is one person wearing the piece in 6 or 7 short shots, in the place
    or places where it looks its best, cut on the music's beat, with one or two lines on screen. The
    owner's words still decide. The idea is marked on the card (`agents/try_on.py:mark`). Older chats
    can still hold the ad it replaced, the **try-on**, which keeps its own mark and words
@@ -86,7 +86,8 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    (`SHOOTING_NOTE`). A picked clothes ad gets its special things and how each is shown instead of
    the story's boxes and reminders, and its own two notes in place of those two
    (`jobs/clothes_ad_notes.py`). Every shot is drawn on the ad's person from the shop's photo and
-   planned at 2 seconds as one movement that is already going. The strongest look is the key moment,
+   planned at 2.5 seconds for a look and 1.5 to 2 for a close shot or a proof, as one movement that
+   is already going. The strongest look is the key moment,
    and the music has a clear, steady beat. Its people note asks for a movement that goes on through
    the whole shot. The saved plan's reply adds one tip: in every picture request, say in the same
    words where the clothes end on the body and what else the person wears. A picked try-on keeps
@@ -293,7 +294,11 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    beats once for each track (`jobs/ad_beats.py`). When the music and every clip are ready, it tells
    the Producer their times, on the ad's own clock, in a note at the end of the conversation
    (`agents/beat_note.py`). The Producer picks every cut, and the answer says how far each one is
-   from the nearest beat. A shot in this ad can play for 1 second, the opening too. A cut that trims
+   from the nearest beat. The Producer is told to play a look for 2 to 3
+   seconds and a close shot or a proof for 1.5 to 2, and no shot under 1.5. The app's own floor for
+   this ad is 1 second, the opening too, so a window put on a beat stays there. An ad from an idea
+   saved before the shots got longer keeps its older words (`jobs/clothes_ad.py:has_longer_shots`,
+   [ADR 0069](adr/0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md)). A cut that trims
    the key moment is kept and said, and a key moment nobody marked doesn't stop the join. The first
    look at the joined ad doesn't ask about its length.
    When a video is shown, the owner hears once per length if a filmed scene plays more than
@@ -722,7 +727,7 @@ For each people shot, even without the product, the Producer also gets guidance 
 the pictured action with small movements, the eyes resting on what the hands do
 (`PEOPLE_BEFORE_FILM`, combined with the product fact as `PEOPLE_FILM_FACT` when both apply).
 For a clothes ad that guidance asks for one simple movement at an even pace from the first frame
-to the last, with no second action and the head up, because the edit keeps only 1 to 2.5 seconds
+to the last, with no second action and the head up, because the edit keeps only 1.5 to 3 seconds
 of the clip (`CLOTHES_AD_PEOPLE_BEFORE_FILM`, `CLOTHES_AD_PEOPLE_FILM_FACT`).
 Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
 ends its answer by naming those scenes and explaining how to draw people caught mid-action

@@ -7,7 +7,11 @@ import pytest
 
 from agents import one_agent_scenes, plan_card, plan_tools
 from jobs import picture_rules
-from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
+from jobs.clothes_ad_notes import (
+    CLOTHES_AD_PICK_PICTURES_NOTE,
+    CLOTHES_AD_PLAN_NOTE,
+    DEC29_CLOTHES_AD_PLAN_NOTE,
+)
 from jobs.models import Job, Scene
 from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
@@ -15,12 +19,14 @@ from .test_plan_card_checks import _handed_over
 
 STORY = {"title": "The first frost", "kind": "Original", "story_shape": "a problem solved"}
 TRY_ON = {"title": "Try-on: the pocket", "kind": "Try-on", "story_shape": "try-on"}
-CLOTHES = {"title": "Out the door", "kind": "Clothes ad", "story_shape": "clothes-ad"}
+OLDER_CLOTHES = {"title": "On the bike", "kind": "Clothes ad", "story_shape": "clothes-ad"}
+CLOTHES = {**OLDER_CLOTHES, "title": "Out the door", "longer_shots": True}
 
 STORY_NOTES = f"{plan_card.PICK_PICTURES_NOTE}\n{plan_card.SHOOTING_NOTE}"
 TRY_ON_NOTES = f"{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}"
 CLOTHES_NOTES = f"{CLOTHES_AD_PICK_PICTURES_NOTE}\n{CLOTHES_AD_PLAN_NOTE}"
 PEOPLE = picture_rules.PEOPLE_BEFORE_PLAN
+OLDER_NOTES = f"{CLOTHES_AD_PICK_PICTURES_NOTE}\n{DEC29_CLOTHES_AD_PLAN_NOTE}"
 CLOTHES_PEOPLE = picture_rules.CLOTHES_AD_PEOPLE_BEFORE_PLAN
 ACTION = picture_rules.CLOTHES_AD_ACTION
 
@@ -74,6 +80,15 @@ def test_only_a_box_that_says_no_story_is_left_out(words: str, told: bool) -> No
         ([STORY, TRY_ON], [STORY_NOTES, f"For “Try-on: the pocket”. {TRY_ON_NOTES}", PEOPLE]),
         ([CLOTHES], [CLOTHES_NOTES, CLOTHES_PEOPLE]),
         ([{**CLOTHES, "face_on_screen": "no_one"}], [CLOTHES_NOTES]),
+        ([OLDER_CLOTHES], [OLDER_NOTES, CLOTHES_PEOPLE]),
+        (
+            [OLDER_CLOTHES, CLOTHES],
+            [
+                f"For “On the bike”. {OLDER_NOTES}",
+                f"For “Out the door”. {CLOTHES_NOTES}",
+                CLOTHES_PEOPLE,
+            ],
+        ),
         (
             [CLOTHES, {**CLOTHES, "title": "On the stairs"}],
             [f"For “Out the door”, “On the stairs”. {CLOTHES_NOTES}", CLOTHES_PEOPLE],
@@ -117,6 +132,8 @@ def test_only_a_box_that_says_no_story_is_left_out(words: str, told: bool) -> No
         "a story and a try-on",
         "a clothes ad",
         "a clothes ad with no one on screen",
+        "a clothes ad saved before its shots got longer",
+        "a clothes ad saved before its shots got longer and one saved since",
         "two clothes ads",
         "a clothes ad and a story",
         "a clothes ad and a story with no one on screen",
@@ -151,26 +168,33 @@ def test_a_saved_plan_gets_the_tip_of_its_own_kind(plan: dict[str, Any] | None, 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("fields", "clothes_closing", "closing"),
+    ("fields", "clothes_closing", "older_closing", "closing"),
     [
         (
             {"saved_person_in_shot": True},
             picture_rules.CLOTHES_AD_PEOPLE_FILM_FACT,
+            picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
             picture_rules.PEOPLE_FILM_FACT,
         ),
         (
             {"saved_person_in_shot": True, "product_motion": "not shown"},
             picture_rules.CLOTHES_AD_PEOPLE_BEFORE_FILM,
+            picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
             picture_rules.PEOPLE_BEFORE_FILM,
         ),
-        ({}, picture_rules.BEFORE_FILM_FACT, picture_rules.BEFORE_FILM_FACT),
+        ({}, *[picture_rules.BEFORE_FILM_FACT] * 3),
     ],
     ids=["product and person", "person", "product"],
 )
 def test_a_clothes_ads_person_shot_closes_with_its_own_film_words(
-    fields: dict[str, Any], clothes_closing: str, closing: str
+    fields: dict[str, Any], clothes_closing: str, older_closing: str, closing: str
 ) -> None:
-    for idea, expected in ((CLOTHES, clothes_closing), (TRY_ON, closing), (STORY, closing)):
+    for idea, expected in (
+        (CLOTHES, clothes_closing),
+        (OLDER_CLOTHES, older_closing),
+        (TRY_ON, closing),
+        (STORY, closing),
+    ):
         job = Job(chosen_plan={"idea": idea})
         scene = Scene(job=job, number=1, kind=Scene.Kind.BROLL, **fields)
 

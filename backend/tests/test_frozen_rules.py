@@ -1188,7 +1188,8 @@ def test_the_word_sizes_and_the_order_for_no_room_match_the_agreed_words() -> No
     )
 
 
-# The words the 5 judged clothes ads were cut with, Dec 29 2026 (spec #2160).
+# The words the 5 judged clothes ads were cut with, Dec 29 2026, with the longer shots Julian
+# asked for on Dec 30 (spec #2160).
 def test_the_clothes_ads_cutting_notes_match_the_tested_words() -> None:
     from agents.beat_note import BEATS_NOTE, NO_BEAT_NOTE
 
@@ -1198,13 +1199,14 @@ def test_the_clothes_ads_cutting_notes_match_the_tested_words() -> None:
         "Give every shot a cut window with set_cut_windows, so that every cut between two "
         "shots, and the start of the end card, lands on one of these beats. A shot's length is "
         "the time from the beat it starts on (the first shot starts at 0) to the beat it ends "
-        "on. You choose the beats: a look can hold 3 or 4 beats, a close shot or a proof 2, and "
-        "no shot is so short that its movement can't be read. A line on screen shows while its "
-        "own shot plays, so the shot that carries a line needs enough beats for a viewer to "
-        "read the line. In this ad a shot may play as short as 1 second. That takes the place "
-        "of the general advice of 2 clean seconds a shot and 1.5 for the opening. Inside each "
-        "clip, choose the stretch where the piece looks best and the movement is clearest, and "
-        "leave out a first or last moment that looks stiff or wrong.\n"
+        "on. You choose the beats, and you count a shot's length in seconds, not in beats: a "
+        "look plays 2 to 3 seconds and a close shot or a proof 1.5 to 2, each from one beat to a "
+        "later beat. No shot plays under 1.5 seconds, a few hundredths less to land on its beat "
+        "aside: an ad of shorter shots feels rushed. A line on screen shows while its own shot "
+        "plays, so the shot that carries a line plays long enough for a viewer to read the "
+        "line. That takes the place of the general advice of 2 clean seconds a shot and 1.5 for "
+        "the opening. Inside each clip, choose the stretch where the piece looks best and the "
+        "movement is clearest, and leave out a first or last moment that looks stiff or wrong.\n"
         "The app never moves a cut. Its answer says how far each cut is from the nearest beat, "
         "so you can adjust and call it again. In this ad a cut may trim the key moment: the app "
         "says so and keeps your cut."
@@ -1302,7 +1304,7 @@ def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
 
 
 # Julian judged the clothes ad's words on 5 real ads beside their try-ons, Dec 29 2026 (spec
-# #2160): the new way won on at least 4 of the 5 products.
+# #2160): the new way won on at least 4 of the 5 products. The longer shots are his of Dec 30.
 def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
     from agents.plan_card import A_CLOTHES_AD
     from agents.plan_tools import CLOTHES_AD_ADVICE
@@ -1345,8 +1347,10 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "its best: what the page says it is for, and a background whose colours and light set "
         "the piece off. The place can change during the ad when that shows the piece better, "
         "and one place is fine when it does not.\n"
-        "Its shots: about 8, a look on screen for about 2 seconds and a close shot or a proof "
-        "for about 1, about 14 seconds in all, 17 to 18 with the end card. The same person "
+        "Its shots: 6 or 7, a look on screen for 2 to 3 seconds and a close shot or a proof for "
+        "1.5 to 2, about 14 seconds in all, 17 to 18 with the end card. No shot plays under 1.5 "
+        "seconds: a viewer needs that long to take a shot in, and an ad of shorter shots feels "
+        "rushed. The same person "
         "wears the same clothes in every one, and every shot is a new picture drawn with the "
         "clothes on that person in that shot's place. Each shot is one of three kinds:\n"
         "- A look: the whole piece on the person as they move through the place, full length or "
@@ -1363,7 +1367,7 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
         "Each shot is one simple movement that is already under way in its first frame and "
         "still going in its last: walking, taking the stairs, pushing a door open, swinging a "
         "leg over a bike. Nothing has to start or finish inside a shot, because the edit keeps "
-        "the best second or two of each clip. The person is alive in it: head up, eyes on where "
+        "the best 1.5 to 3 seconds of each clip. The person is alive in it: head up, eyes on where "
         "they are going or on what they are doing, never down at the clothes or the floor. "
         "Nobody turns within a shot: the video model invents any side that the starting picture "
         "does not show, so the camera sees only a side a shop photo shows.\n"
@@ -1401,18 +1405,19 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
     assert CLOTHES_AD_PLAN_NOTE == (
         "Planning the clothes ad. One person, the same in every shot, wearing the clothes in every "
         "shot, in the idea's place or places. Describe each place once and use the same words for "
-        "every shot in it, so the pictures of one place match. Plan each shot at 2 seconds: the "
-        "video model's shortest clip is 3 seconds, and at the edit you keep the best 1 to 2.5 "
-        "seconds of each clip and cut on the beat. So each shot's action is one simple movement "
-        "already under way in the first frame and still going at the end, with nothing that has to "
-        "start or finish. In a look, the person is as tall as the frame allows and moves through "
-        "the place. In a close shot, the camera is close on the one part, the part fills the "
-        "frame, the fabric stays still and the person carries on. In a proof, the body does the "
-        "one movement that shows the claim, seen wide enough to read. The person's head is up and "
-        "their eyes are on where they are going or on what they are doing, off to one side of the "
-        "camera, never on the clothes or the floor. Nobody turns within a shot. When the clothes "
-        "carry a print, the viewer reads it in its close shot; in the other shots it stays flat "
-        "and toward the camera.\n"
+        "every shot in it, so the pictures of one place match. Plan each look at 2.5 "
+        "seconds and each close shot or proof at 1.5 to 2: the video model's shortest clip is 3 "
+        "seconds, and at the edit you keep 2 to 3 seconds of a look's clip and 1.5 to 2 of a "
+        "close shot's or a proof's, and cut on the beat. So each shot's action is one simple "
+        "movement already under way in the first frame and still going at the end, with nothing "
+        "that has to start or finish. In a look, the person is as tall as the frame allows and "
+        "moves through the place. In a close shot, the camera is close on the one part, the part "
+        "fills the frame, the fabric stays still and the person carries on. In a proof, the body "
+        "does the one movement that shows the claim, seen wide enough to read. The person's head "
+        "is up and their eyes are on where they are going or on what they are doing, off to one "
+        "side of the camera, never on the clothes or the floor. Nobody turns within a shot. When "
+        "the clothes carry a print, the viewer reads it in its close shot; in the other shots it "
+        "stays flat and toward the camera.\n"
         "Lines: keep the idea's one or two lines, each on the shot that proves it, and a review "
         "line word for word. Every other shot stays clean. In this ad that takes the place of the "
         "general advice about a line on the first shot and about 3 to 5 lines an ad.\n"
@@ -1439,8 +1444,8 @@ def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
     )
 
 
-# The general people notes with one passage changed, because the clothes ad's edit keeps a second
-# or two out of the middle of each clip (spec #2160).
+# The general people notes with one passage changed, because the clothes ad's edit keeps only a
+# part of each clip (spec #2160).
 def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
     from jobs.picture_rules import (
         BEFORE_FILM_FACT,
@@ -1472,12 +1477,73 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
     assert PEOPLE_BEFORE_FILM.count(general_seconds) == 1
     assert CLOTHES_AD_PEOPLE_BEFORE_FILM == PEOPLE_BEFORE_FILM.replace(
         general_seconds,
-        "In this ad the edit keeps only the best 1 to 2.5 seconds of the clip, so write one simple "
+        "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
         "movement that is going from the first frame to the last at an even pace, with no start, "
         "no stop and no second action. The head stays up and the eyes stay on where the person is "
         "heading.",
     )
     assert CLOTHES_AD_PEOPLE_FILM_FACT == f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+
+
+# Until Dec 30 2026 the clothes ad had about 8 shots, some of 1 second. An ad from an idea saved
+# before then keeps every word its chat was given (ADR 0026).
+def test_an_older_clothes_ad_keeps_the_five_sentences_it_was_given() -> None:
+    from agents.beat_note import BEATS_NOTE, DEC29_BEATS_NOTE
+    from jobs import clothes_ad_notes, picture_rules
+
+    def swapped(note: str, *sentences: tuple[str, str]) -> str:
+        for new, old in sentences:
+            assert note.count(new) == 1
+            note = note.replace(new, old)
+        return note
+
+    assert clothes_ad_notes.DEC29_CLOTHES_AD_BEFORE_IDEAS == swapped(
+        clothes_ad_notes.CLOTHES_AD_BEFORE_IDEAS,
+        (
+            "Its shots: 6 or 7, a look on screen for 2 to 3 seconds and a close shot or a proof "
+            "for 1.5 to 2, about 14 seconds in all, 17 to 18 with the end card. No shot plays "
+            "under 1.5 seconds: a viewer needs that long to take a shot in, and an ad of shorter "
+            "shots feels rushed. The same",
+            "Its shots: about 8, a look on screen for about 2 seconds and a close shot or a proof "
+            "for about 1, about 14 seconds in all, 17 to 18 with the end card. The same",
+        ),
+        ("the best 1.5 to 3 seconds of each clip.", "the best second or two of each clip."),
+    )
+    assert clothes_ad_notes.DEC29_CLOTHES_AD_PLAN_NOTE == swapped(
+        clothes_ad_notes.CLOTHES_AD_PLAN_NOTE,
+        (
+            "Plan each look at 2.5 seconds and each close shot or proof at 1.5 to 2: the video "
+            "model's shortest clip is 3 seconds, and at the edit you keep 2 to 3 seconds of a "
+            "look's clip and 1.5 to 2 of a close shot's or a proof's, and cut on the beat. So",
+            "Plan each shot at 2 seconds: the video model's shortest clip is 3 seconds, and at the "
+            "edit you keep the best 1 to 2.5 seconds of each clip and cut on the beat. So",
+        ),
+    )
+    assert picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM == swapped(
+        picture_rules.CLOTHES_AD_PEOPLE_BEFORE_FILM,
+        ("only the best 1.5 to 3 seconds of", "only the best 1 to 2.5 seconds of"),
+    )
+    assert DEC29_BEATS_NOTE == swapped(
+        BEATS_NOTE,
+        (
+            "You choose the beats, and you count a shot's length in seconds, not in beats: a look "
+            "plays 2 to 3 seconds and a close shot or a proof 1.5 to 2, each from one beat to a "
+            "later beat. No shot plays under 1.5 seconds, a few hundredths less to land on its "
+            "beat aside: an ad of shorter shots feels rushed. A line on screen shows while its own "
+            "shot plays, so the shot that carries a line plays long enough for a viewer to read "
+            "the line. That",
+            "You choose the beats: a look can hold 3 or 4 beats, a close shot or a proof 2, and no "
+            "shot is so short that its movement can't be read. A line on screen shows while its "
+            "own shot plays, so the shot that carries a line needs enough beats for a viewer to "
+            "read the line. In this ad a shot may play as short as 1 second. That",
+        ),
+    )
+    assert picture_rules.DEC29_CLOTHES_BEFORE_IDEAS == (
+        f"{picture_rules.BEFORE_IDEAS}\n{clothes_ad_notes.DEC29_CLOTHES_AD_BEFORE_IDEAS}"
+    )
+    assert picture_rules.DEC29_CLOTHES_AD_PEOPLE_FILM_FACT == (
+        f"{picture_rules.BEFORE_FILM_FACT}\n{picture_rules.DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+    )
 
 
 # Julian approved a key moment that does not block a short cut in the clothes ad, and its first
