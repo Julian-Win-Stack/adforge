@@ -93,12 +93,14 @@ def maybe_silent(silent_for: timedelta = FOLLOWS_UP_AFTER) -> QuerySet[OutreachT
 
 
 def unanswered_video(
-    thread: OutreachThread, silent_for: timedelta = FOLLOWS_UP_AFTER
+    thread: OutreachThread,
+    silent_for: timedelta = FOLLOWS_UP_AFTER,
+    of_shop: QuerySet[OutreachThread] | None = None,
 ) -> OutreachMessage | None:
     """Julian's email with the video, when the shop has been silent about it for so long and
     never got a follow-up. Anything he wrote after it was his follow-up, the same link again
-    too."""
-    shops = same_shop(thread)
+    too. `of_shop` are the shop's threads, when more than those at the same address."""
+    shops = same_shop(thread) if of_shop is None else of_shop
     emails = OutreachMessage.objects.filter(thread__in=shops).exclude(pile=Pile.MACHINE)
     video = emails.order_by("at", "pk").last()
     if (
@@ -152,14 +154,15 @@ def is_too_late_by_itself(video: OutreachMessage) -> bool:
     return timezone.now() > due_by_itself(video)[0] + GIVES_UP_AFTER
 
 
-def wants_no_follow_up(thread: OutreachThread) -> str:
-    """Why this silent shop gets no follow-up at all, or ""."""
-    shops = same_shop(thread)
+def wants_no_follow_up(shops: QuerySet[OutreachThread]) -> str:
+    """Why the silent shop of these threads gets no follow-up at all, or ""."""
+    if shops.filter(never_write=True).exists():
+        return "the shop said no"
     if _followed_up_by_hand(shops):
         return "Julian already followed up in his own mailbox"
-    if _came_to_the_app(thread, shops):
+    if _came_to_the_app(shops):
         return "the shop came to the app"
-    if _bounced(thread, shops):
+    if _bounced(shops):
         return "its email bounced"
     return ""
 
@@ -183,19 +186,25 @@ def _followed_up_by_hand(shops: QuerySet[OutreachThread]) -> bool:
     return False
 
 
-def _came_to_the_app(thread: OutreachThread, shops: QuerySet[OutreachThread]) -> bool:
+def _came_to_the_app(shops: QuerySet[OutreachThread]) -> bool:
     """Whether the shop opened its link, or has an account or a card under its address or
-    another at its own domain."""
+    another at its own domain, or made an ad on its own site from any other address."""
     came = Q(opened_at__isnull=False) | Q(started_at__isnull=False) | Q(account__isnull=False)
     if ShopLink.objects.filter(came, thread__in=shops).exists():
         return True
-    email = thread.shop_email
-    accounts, cards = Q(username__iexact=email) | Q(email__iexact=email), Q(email__iexact=email)
-    if domain := shop_domain(email):
-        ending = f"@{domain}"
-        accounts |= Q(username__iendswith=ending) | Q(email__iendswith=ending)
-        cards |= Q(email__iendswith=ending)
-    return User.objects.filter(accounts).exists() or Card.objects.filter(cards).exists()
+    accounts, cards = Q(), Q()
+    for email in {email.lower() for email in shops.values_list("shop_email", flat=True)}:
+        accounts |= Q(username__iexact=email) | Q(email__iexact=email)
+        cards |= Q(email__iexact=email)
+        if domain := shop_domain(email):
+            ending = f"@{domain}"
+            accounts |= Q(username__iendswith=ending) | Q(email__iendswith=ending)
+            cards |= Q(email__iendswith=ending)
+    return (
+        User.objects.filter(accounts).exists()
+        or Card.objects.filter(cards).exists()
+        or chats.of_shops_own(shops) is not None
+    )
 
 
 # What a mail server writes when an email didn't arrive.
@@ -207,7 +216,7 @@ _NOT_DELIVERED = (
 )
 
 
-def _bounced(thread: OutreachThread, shops: QuerySet[OutreachThread]) -> bool:
+def _bounced(shops: QuerySet[OutreachThread]) -> bool:
     """Whether a machine said that the last email to the shop didn't arrive."""
     julians = OutreachMessage.objects.filter(thread__in=shops, sender=Sender.JULIAN)
     last = julians.aggregate(at=Max("at"))["at"]
@@ -225,11 +234,11 @@ def _bounced(thread: OutreachThread, shops: QuerySet[OutreachThread]) -> bool:
     )
 
 
-def several_videos(thread: OutreachThread) -> bool:
+def several_videos(shops: QuerySet[OutreachThread]) -> bool:
     """Whether the shop was emailed more than one video."""
-    texts = OutreachMessage.objects.filter(
-        thread__in=same_shop(thread), sender=Sender.JULIAN
-    ).values_list("text", flat=True)
+    texts = OutreachMessage.objects.filter(thread__in=shops, sender=Sender.JULIAN).values_list(
+        "text", flat=True
+    )
     return len(_videos_in([newest_words(text) for text in texts])) > 1
 
 
@@ -249,10 +258,11 @@ def _videos_in(texts: Iterable[str]) -> set[str]:
     return {found for text in texts for found in re.findall(_VIDEO, text, re.IGNORECASE)}
 
 
-def is_followed(thread: OutreachThread) -> bool:
+def is_followed(thread: OutreachThread, of_shop: QuerySet[OutreachThread] | None = None) -> bool:
     """Whether every mailbox the shop was written to from was looked into lately, so that no
     answer in one is news."""
-    looked = same_shop(thread).values_list("mailbox__last_checked_at", flat=True)
+    shops = same_shop(thread) if of_shop is None else of_shop
+    looked = shops.values_list("mailbox__last_checked_at", flat=True)
     return all(at is not None and at > timezone.now() - _LOOKED_WITHIN for at in looked)
 
 

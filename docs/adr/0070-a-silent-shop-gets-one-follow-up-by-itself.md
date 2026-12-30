@@ -16,12 +16,13 @@ decides anything; code decides when it goes, and every rule has to hold:
 
 - The switch is on, and the video email went after it came on. **It starts on** (Julian: "switch it
   on after building it. i will switch it off later"), unlike the other two switches.
-- The shop wrote nothing in any thread, answered nothing under the video, never said no, and didn't
+- The shop, at any address with the same site, wrote nothing in any thread, answered nothing under the video, never said no, and didn't
   open its app link, make an account or save a card. Its email didn't bounce.
 - Julian wrote nothing after the video, and no other email to the shop waits on To send.
 - It is 8 AM to 5 PM at the shop. Its store says where it is, else its address ending; with neither,
   the time of day it last wrote is used.
-- Its inbox sent fewer than 30 emails today, everything counted, campaigns too.
+- Its inbox sent fewer than 30 emails today, everything counted, campaigns too, and an Instantly
+  inbox at most 5 of these: a campaign that goes on later doesn't know of them.
 - Its threads were read again just before. A mailbox that can't be read means wait.
 
 **At most once beats at least once**, as in ADR 0056: it is kept as being sent before it goes, and

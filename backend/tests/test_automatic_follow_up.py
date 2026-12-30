@@ -2,7 +2,7 @@
 a fake; nothing is sent to a shop."""
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -202,6 +202,65 @@ def _bounced(thread: OutreachThread, link: SharedVideo) -> None:
     said(thread, "Your message wasn't delivered to tom@oakridge.example", pile="machine")
 
 
+def _said_no_from_another_address(thread: OutreachThread, link: SharedVideo) -> None:
+    a_thread("other", shop_email="hello@oakridge.example", never_write=True)
+
+
+def _made_an_ad_from_its_gmail(thread: OutreachThread, link: SharedVideo) -> None:
+    owner = User.objects.create_user(username="tom.b@gmail.com")
+    a_chat(name="Mine", owner=owner, page="https://oakridge.example/products/board")
+
+
+def _followed_up_by_hand_before(thread: OutreachThread, link: SharedVideo) -> None:
+    wrote(thread, "Hi,\n\nA: Good\nB: Bad\n\nJulian", at=timezone.now() - 1.5 * DAY)
+
+
+def _another_machines_video(thread: OutreachThread, link: SharedVideo) -> None:
+    text = f"{video_of(thread).text} https://app.example/watch/not-known-here"
+    OutreachMessage.objects.filter(pk=video_of(thread).pk).update(text=text)
+
+
+def _bounced_in_gmail(thread: OutreachThread, link: SharedVideo) -> None:
+    gmail = Mailbox.objects.create(
+        kind="gmail", address="j@gmail.com", last_checked_at=timezone.now()
+    )
+    OutreachThread.objects.filter(pk=thread.pk).update(mailbox=gmail)
+    said(thread, "Address rejected", pile="machine")
+
+
+def _asked_which_ads_go(thread: OutreachThread, link: SharedVideo) -> None:
+    a_chat("Ready to send")
+    a_chat("Ready to send")
+
+
+def _wrong_link_dismissed(thread: OutreachThread, link: SharedVideo) -> None:
+    WrongLink.objects.create(
+        message=video_of(thread), shared_video=link, dismissed_at=timezone.now()
+    )
+
+
+def _only_a_machine_answered(thread: OutreachThread, link: SharedVideo) -> None:
+    thread.messages.filter(sender="shop").update(pile="machine")
+
+
+def _its_inbox_sent_5_follow_ups(thread: OutreachThread, link: SharedVideo) -> None:
+    for n in range(5):
+        Draft.objects.create(
+            thread=a_thread(f"f{n}", shop_email=f"a@s{n}.example", website="", inbox=thread.inbox),
+            kind="follow_up",
+            state="sent",
+            automatic=True,
+            send_began_at=timezone.now(),
+        )
+
+
+def _one_from_its_inbox_may_have_gone(thread: OutreachThread, link: SharedVideo) -> None:
+    other = a_thread("busy", shop_email="a@b.example", website="", inbox=thread.inbox)
+    Draft.objects.create(
+        thread=other, kind="follow_up", automatic=True, send_began_at=timezone.now()
+    )
+
+
 def _another_email_waits(thread: OutreachThread, link: SharedVideo) -> None:
     Draft.objects.create(thread=thread, kind="unclear_reply")
 
@@ -237,6 +296,16 @@ def _mailbox_unread(thread: OutreachThread, link: SharedVideo) -> None:
         _opened_its_link,
         _has_an_account,
         _bounced,
+        _said_no_from_another_address,
+        _made_an_ad_from_its_gmail,
+        _followed_up_by_hand_before,
+        _another_machines_video,
+        _bounced_in_gmail,
+        _asked_which_ads_go,
+        _wrong_link_dismissed,
+        _only_a_machine_answered,
+        _its_inbox_sent_5_follow_ups,
+        _one_from_its_inbox_may_have_gone,
         _another_email_waits,
         _an_ad_is_made,
         _wrong_link,
@@ -256,6 +325,12 @@ def test_what_keeps_it_from_going(
 
 def test_a_machine_reply_a_card_elsewhere_or_a_public_address_keeps_nothing() -> None:
     thread, _ = watched(shop_email="tom@gmail.com")
+    Card.objects.create(
+        email="someone.else@gmail.com",
+        terms_version=founding_offer.current_terms(),
+        price=20,
+        ads_a_month=30,
+    )
     said(thread, "We got your message, ticket 4", pile="machine")
     User.objects.create_user(username="someone.else@gmail.com")
     assert not keeps(thread)
@@ -300,9 +375,72 @@ def test_an_answer_that_came_in_just_now_or_an_unread_thread_stops_it(mail: Fake
     assert (mail.sent, Draft.objects.count()) == ([], 0)
 
 
-def test_an_inbox_sends_30_a_day_and_one_follow_up_at_a_time(
+def other_shop(n: int, **more: Any) -> None:
+    """Another shop that watched: no video link of its own is needed."""
+    facts = {
+        "shop_email": f"a@s{n}.example",
+        "website": f"s{n}.example",
+        "inbox": f"i{n}@a.example",
+    }
+    thread = a_thread(f"t{n}", **{**facts, **more})
+    thread.messages.update(at=timezone.now() - 5 * DAY)
+    wrote(thread, f"https://drive.google.com/file/d/{n}", at=timezone.now() - 3.1 * DAY)
+
+
+def test_one_shop_with_two_addresses_gets_one(mail: FakeMail) -> None:
+    other_shop(1, inbox="one@a.example", website="s.example")
+    other_shop(2, inbox="two@a.example", website="s.example")
+    automatic_follow_up.send_due()
+    automatic_follow_up.send_due()
+    drafts.keep()
+    assert (len(mail.sent), Draft.objects.count()) == (1, 1)
+
+
+def test_a_no_that_comes_as_it_is_marked_stops_it(mail: FakeMail) -> None:
+    thread, _ = watched()
+    _said_no_from_another_address(thread, SharedVideo.objects.get())
+    automatic_follow_up._send(thread, chats.Shops())
+    assert mail.sent == []
+
+
+def test_gmail_answers_the_shop_and_never_a_ticket_robot(mail: FakeMail) -> None:
+    thread, _ = watched()
+    gmail = Mailbox.objects.create(
+        kind="gmail", address="j@gmail.com", last_checked_at=timezone.now()
+    )
+    OutreachThread.objects.filter(pk=thread.pk).update(mailbox=gmail)
+    thread.messages.filter(sender="shop").update(pile="machine", answer_to="noreply@desk.example")
+    automatic_follow_up.send_due()
+    assert len(mail.sent) == 1 and mail.answered is None
+
+
+def test_one_inbox_sends_one_a_round_and_a_round_reads_4_shops(mail: FakeMail) -> None:
+    for n in range(2):
+        other_shop(n, inbox="same@a.example")
+    automatic_follow_up.send_due()
+    assert len(mail.sent) == 1
+    for n in range(2, 8):
+        other_shop(n)
+    automatic_follow_up.send_due()
+    assert len(mail.sent) == 5
+
+
+def test_one_shops_trouble_never_stops_the_others(
     mail: FakeMail, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def is_open(thread: OutreachThread, now: datetime) -> bool:
+        if thread.external_id == "t1":
+            raise ValueError
+        return True
+
+    monkeypatch.setattr(shop_time, "is_open", is_open)
+    for n in range(3):
+        other_shop(n)
+    automatic_follow_up.send_due()
+    assert {thread.external_id for thread, _ in mail.sent} == {"t0", "t2"}
+
+
+def test_an_inbox_sends_30_a_day(mail: FakeMail, monkeypatch: pytest.MonkeyPatch) -> None:
     watched()
     monkeypatch.setattr(mail, "sent_since", lambda thread, since: 30)
     automatic_follow_up.send_due()
@@ -310,6 +448,20 @@ def test_an_inbox_sends_30_a_day_and_one_follow_up_at_a_time(
     monkeypatch.setattr(mail, "sent_since", lambda thread, since: 29)
     automatic_follow_up.send_due()
     assert len(mail.sent) == 1
+
+
+def test_our_own_count_holds_when_the_mailbox_is_behind(
+    mail: FakeMail, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread, _ = watched()
+    today = timezone.now() - timedelta(seconds=1)
+    monkeypatch.setattr(automatic_follow_up, "_today", lambda: today)
+    monkeypatch.setattr(automatic_follow_up, "_wrote_lately", lambda thread, now: False)
+    busy = a_thread("busy", shop_email="a@b.example", website="", inbox=thread.inbox)
+    for _ in range(30):
+        wrote(busy, "Hello", at=timezone.now())
+    automatic_follow_up.send_due()
+    assert mail.sent == []
 
 
 # --- At most once ---
@@ -333,6 +485,18 @@ def test_one_that_may_have_gone_is_never_sent_again_and_is_told(
     drafts.keep()
     draft.refresh_from_db()
     assert (draft.state, draft.automatic) == ("sent", True)
+
+
+def test_a_crash_while_sending_is_told_and_never_sent_again(
+    mail: FakeMail, sentry_events: list[dict[str, Any]]
+) -> None:
+    watched()
+    mail.fails = RuntimeError("?")
+    automatic_follow_up.send_due()
+    mail.fails = None
+    automatic_follow_up.send_due()
+    assert mail.sent == [] and Draft.objects.get().send_problem == drafts.STOPPED
+    assert "automatic_follow_up_may_not_have_gone" in str(sentry_events)
 
 
 def test_one_that_surely_did_not_go_is_tried_again(mail: FakeMail) -> None:

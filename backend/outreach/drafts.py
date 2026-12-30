@@ -116,7 +116,7 @@ def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
         if asked := waiting.get(Kind.ASKED_FOR):
             _keep_words(asked)
         if Kind.FOLLOW_UP not in held:
-            _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP))
+            _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP), shops)
         _keep_no_page(thread, waiting.get(Kind.NO_PAGE), shops)
         _keep_owed(thread, waiting.get(Kind.VIDEO_OWED), shops)
 
@@ -332,7 +332,7 @@ def _keep_reply(thread: OutreachThread, draft: Draft | None) -> None:
         _again_if_it_no_longer_fits(draft)
 
 
-def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
+def _keep_follow_up(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:
     """The one follow-up to a video nobody answered for 3 days, for the shops that get none by
     itself (automatic_follow_up.py). Another video on its way to the shop comes first. An email of
     the shop that isn't sorted yet can be a robot's, so the draft stays until it is; `send`
@@ -343,7 +343,7 @@ def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
     if video is None or _waits(thread, Kind.VIDEO_READY) or _is_asked_for_instead(thread, draft):
         if draft:
             draft.delete()
-    elif silence.goes_by_itself(video) and silence.wants_no_follow_up(thread):
+    elif silence.goes_by_itself(video) and _is_done_with(thread, shops):
         if draft:
             draft.delete()
     elif draft is None:
@@ -359,6 +359,15 @@ def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
         # The shop watched after it was written. Julian's own words stay his.
         if silence.wrong_with(draft.text, video):
             _write_again(draft)
+
+
+def _is_done_with(thread: OutreachThread, shops: chats.Shops) -> bool:
+    """Whether the shop wants no follow-up, or answered or got one at another of its addresses."""
+    of_shop = OutreachThread.objects.filter(pk__in=shops.same_shop(thread))
+    return bool(
+        silence.wants_no_follow_up(of_shop)
+        or silence.unanswered_video(thread, of_shop=of_shop) is None
+    )
 
 
 def _keep_owed(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:

@@ -89,3 +89,7 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   part of a big photo, rather than from its centre, top, bottom or sides, can miss that match,
   so the same shot is kept twice. Not measured on a real shop; the 12-product test on main
   looks for a photo kept twice. (Spec #1688 part 1.5, 2026-12-14.)
+
+- **A video sent to a shop as an attached file gets no follow-up**, by itself or on To send:
+  attachments aren't kept, so the app sees no video in that email. A watch link, a Drive link or
+  an .mp4 link is seen. (Spec #2174 review, 2026-12-30.)

@@ -8,6 +8,7 @@ from functools import cache
 from importlib.resources import files
 from zoneinfo import ZoneInfo
 
+import httpx
 from django.utils import timezone
 
 from adforge.retry import OutsideServiceDown
@@ -22,6 +23,10 @@ OPENS, CLOSES = 8, 17
 _AROUND = timedelta(hours=2)
 # For a shop that never wrote: most of them are here.
 _USUAL = "America/New_York"
+
+# A store that doesn't answer is asked again this much later, and given up on after so many tries.
+_ASKS_AGAIN_AFTER = timedelta(hours=1)
+_TRIES = 3
 
 # Countries with more than one time zone, by where most people live.
 _LARGE = {
@@ -73,7 +78,9 @@ _NOT_A_PLACE = frozenset(
 
 def is_open(thread: OutreachThread, now: datetime) -> bool:
     """Whether now is a fine time to write to this shop."""
-    zone = _zone(thread)
+    if not _is_looked_up(thread):
+        return False
+    zone = thread.time_zone
     if not zone:
         wrote = _last_wrote(thread)
         if wrote is not None:
@@ -82,13 +89,23 @@ def is_open(thread: OutreachThread, now: datetime) -> bool:
     return OPENS <= now.astimezone(ZoneInfo(zone)).hour < CLOSES
 
 
-def _zone(thread: OutreachThread) -> str:
-    """The shop's time zone, looked up once; blank when nothing tells."""
-    if thread.time_zone_looked_at is None:
-        thread.time_zone = _from_store(thread) or _from_ending(thread)
-        thread.time_zone_looked_at = timezone.now()
-        thread.save(update_fields=["time_zone", "time_zone_looked_at"])
-    return thread.time_zone
+def _is_looked_up(thread: OutreachThread) -> bool:
+    """Finds the shop's time zone once; blank when nothing tells. False while its store is down:
+    its address ending alone can be hours off."""
+    asked = thread.time_zone_looked_at
+    if asked and not thread.time_zone_tries:
+        return True
+    if asked and timezone.now() < asked + _ASKS_AGAIN_AFTER:
+        return False
+    try:
+        zone, tries = _from_store(thread), 0
+    except OutsideServiceDown:
+        zone, tries = "", (thread.time_zone_tries + 1) % _TRIES
+    thread.time_zone = zone if zone or tries else _from_ending(thread)
+    thread.time_zone_tries = tries
+    thread.time_zone_looked_at = timezone.now()
+    thread.save(update_fields=["time_zone", "time_zone_tries", "time_zone_looked_at"])
+    return not tries
 
 
 def _last_wrote(thread: OutreachThread) -> datetime | None:
@@ -99,6 +116,7 @@ def _last_wrote(thread: OutreachThread) -> datetime | None:
 
 
 def _from_store(thread: OutreachThread) -> str:
+    """Raises OutsideServiceDown when the store may answer later."""
     site = thread.website or shop_domain(thread.shop_email)
     if not site or is_shared_site(site):
         return ""
@@ -107,7 +125,7 @@ def _from_store(thread: OutreachThread) -> str:
             f"https://{site}/meta.json", max_bytes=200_000, what="store's address", retry_delays=()
         )
         said = json.loads(found.content)
-    except page.PageUnreadable, OutsideServiceDown, ValueError:
+    except page.PageUnreadable, httpx.HTTPError, httpx.InvalidURL, ValueError:
         return ""
     if not isinstance(said, dict):
         return ""

@@ -150,6 +150,13 @@ class OutreachThread(models.Model):
         db_default="",
         help_text="The shop's time zone (shop_time.py). Blank: not looked up yet, or not known.",
     )
+    time_zone_tries = models.PositiveSmallIntegerField(
+        default=0,
+        db_default=0,
+        editable=False,
+        help_text="How many times in a row its store didn't answer when asked. 0: it did, or "
+        "the time zone is settled without it.",
+    )
     time_zone_looked_at = models.DateTimeField(
         null=True, blank=True, editable=False, help_text="When its time zone was looked up."
     )

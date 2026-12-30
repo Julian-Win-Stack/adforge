@@ -1,16 +1,19 @@
 """The time of day at a shop (outreach/shop_time.py). Its store's page is a fake."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
+from django.utils import timezone
 
+from adforge.retry import OutsideServiceDown
 from jobs import page
 from outreach import shop_time
 from outreach.models import OutreachThread
 
-from .test_to_send import a_thread, mail
+from .test_to_send import NOW, a_thread, mail
 
 __all__ = ["mail"]  # A fixture.
 
@@ -23,12 +26,21 @@ def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     says: dict[str, Any] = {}
 
     def download(url: str, **more: Any) -> page.Download:
+        if says.get(url) == "down":
+            raise OutsideServiceDown("503")
+        if says.get(url) == "odd":
+            raise httpx.InvalidURL("Not a host")
         if url not in says:
             raise page.PageUnreadable("The site refused.")
         return page.Download(url, json.dumps(says[url]).encode(), "application/json", None)
 
     monkeypatch.setattr(page, "download", download)
     return says
+
+
+def zone_of(thread: OutreachThread) -> str:
+    shop_time.is_open(thread, NOW)
+    return thread.time_zone
 
 
 @pytest.mark.parametrize(
@@ -49,7 +61,7 @@ def test_a_store_says_where_it_is(
     store: dict[str, Any], country: str, province: str | None, zone: str
 ) -> None:
     store["https://oakridge.example/meta.json"] = {"country": country, "province": province}
-    assert shop_time._zone(a_thread()) == zone
+    assert zone_of(a_thread()) == zone
 
 
 @pytest.mark.parametrize(
@@ -62,14 +74,42 @@ def test_a_store_says_where_it_is(
     ],
 )
 def test_else_its_address_does(store: dict[str, Any], website: str, email: str, zone: str) -> None:
-    assert shop_time._zone(a_thread(website=website, shop_email=email)) == zone
+    assert zone_of(a_thread(website=website, shop_email=email)) == zone
 
 
 def test_it_is_looked_up_once(store: dict[str, Any]) -> None:
     thread = a_thread()
-    assert shop_time._zone(thread) == ""
+    assert zone_of(thread) == ""
     store["https://oakridge.example/meta.json"] = {"country": "FR"}
-    assert shop_time._zone(OutreachThread.objects.get()) == ""
+    assert zone_of(OutreachThread.objects.get()) == ""
+
+
+def test_a_store_that_is_down_is_asked_again_and_then_its_address_decides(
+    store: dict[str, Any],
+) -> None:
+    store["https://lamps.ca/meta.json"] = "down"
+    thread = a_thread(website="lamps.ca", shop_email="a@lamps.ca")
+
+    def an_hour_later() -> bool:
+        OutreachThread.objects.update(time_zone_looked_at=timezone.now() - timedelta(minutes=61))
+        thread.refresh_from_db()
+        return shop_time.is_open(thread, at(18))
+
+    assert not shop_time.is_open(thread, at(18)) and thread.time_zone == ""
+    assert not an_hour_later()
+    assert an_hour_later() and thread.time_zone == "America/Toronto"
+
+    # Asked no more than once an hour, and what it says wins once it is up again.
+    OutreachThread.objects.update(time_zone="", time_zone_tries=1, time_zone_looked_at=NOW)
+    store["https://lamps.ca/meta.json"] = {"country": "CA", "province": "British Columbia"}
+    thread.refresh_from_db()
+    assert not shop_time.is_open(thread, at(18))
+    assert an_hour_later() and thread.time_zone == "America/Vancouver"
+
+
+def test_a_site_that_is_no_address_is_like_one_that_says_nothing(store: dict[str, Any]) -> None:
+    store["https://lamps.de/meta.json"] = "odd"
+    assert zone_of(a_thread(website="lamps.de")) == "Europe/Berlin"
 
 
 def at(hour: int, minute: int = 0) -> datetime:
