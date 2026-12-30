@@ -185,7 +185,9 @@ def _known(draft: Draft) -> dict[str, str] | None:
     if draft.kind == Draft.Kind.VIDEO_OWED:
         words, end = silence.owed_words(draft.thread)
         return {"words": words, "end": end}
-    if draft.kind == Draft.Kind.FOLLOW_UP and (video := silence.unanswered_video(draft.thread)):
+    if draft.kind == Draft.Kind.FOLLOW_UP and (
+        video := silence.unanswered_video(draft.thread, silence.quiet_for(draft))
+    ):
         return {"words": silence.watched_words(video), "end": "No reply, no tap."}
     return None
 

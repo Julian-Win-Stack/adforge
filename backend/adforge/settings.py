@@ -366,6 +366,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": 15.0,
         "options": {"expires": 15},
     },
+    "send-follow-ups": {
+        "task": "outreach.tasks.send_follow_ups",
+        "schedule": 300.0,
+        "options": {"expires": 300},
+    },
     "retry-outreach-emails": {
         "task": "outreach.tasks.retry_emails",
         "schedule": 600.0,

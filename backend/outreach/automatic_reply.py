@@ -1,6 +1,6 @@
-"""The automatic reply to a clear yes (ticket #2019, ADR 0056): the one email AdForge sends to
-a shop by itself, once per shop. The model only says yes (sorting.py); whether the reply may go
-is decided here, in code."""
+"""The automatic reply to a clear yes (ticket #2019, ADR 0056), once per shop. It and the
+follow-up to a silent shop (automatic_follow_up.py) are the only emails AdForge sends to a shop by
+itself. The model only says yes (sorting.py); whether the reply may go is decided here, in code."""
 
 import logging
 from datetime import timedelta

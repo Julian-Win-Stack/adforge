@@ -55,7 +55,7 @@ so you can follow how the design changed.
 | [0053](0053-write-the-story-first-and-pick-pictures-at-the-plan.md) | Dec 22 | The Producer writes the ideas story first and gives shots their pictures at the plan | [0062](0062-build-every-story-on-the-buyers-want.md), in part |
 | [0054](0054-find-a-shops-product-page-by-web-search.md) | Dec 22 | A shop's product page is found by AI web search, checked by code, with the shop's own list as backup | |
 | [0055](0055-a-shops-own-link-opens-its-account-without-a-password.md) | Dec 22 | A shop's own link signs any browser into the one account it made, with no password, and into no other | |
-| [0056](0056-one-automatic-email-only-and-code-decides-if-it-goes.md) | Dec 22 | The reply to a clear yes is the only email sent to a shop without Julian, and code, not the model, decides if it goes | |
+| [0056](0056-one-automatic-email-only-and-code-decides-if-it-goes.md) | Dec 22 | The reply to a clear yes is the only email sent to a shop without Julian, and code, not the model, decides if it goes  Its "only email" part: [0070](0070-a-silent-shop-gets-one-follow-up-by-itself.md) |
 | [0057](0057-an-email-to-a-shop-waits-as-a-draft-and-code-puts-its-links-in.md) | Dec 22 | Every other email waits as a draft for Julian; a model writes the words, code puts in the links, and Julian picks between chats | [0060](0060-julian-steers-a-draft-with-a-note-per-shop.md), in part |
 | [0058](0058-one-ad-by-itself-for-a-shop-that-wants-its-video.md) | Dec 22 | A shop that wants its video and starts no ad in 10 minutes gets one made by itself, once ever; it waits on To send | |
 | [0059](0059-two-products-shown-together-are-one-product-with-two-pieces.md) | Dec 22 | A second product page joins the chat's one product as a second piece, so both get every photo, look and check the product gets | |
@@ -69,6 +69,7 @@ so you can follow how the design changed.
 | [0067](0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md) | Dec 29 | One shop's link in an email to another is told to Julian; only his press locks the link or writes the right email | |
 | [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) | Dec 29 | The app finds the music's beats and tells them, and the Producer picks every cut; the clothes ad takes the try-on's place in new chats | Adds to [0028](0028-silent-clips-play-to-the-kept-end.md); amended by [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) |
 | [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) | Dec 30 | The clothes ad has 6 or 7 shots and the Producer is told none plays under 1.5 seconds; the app's floor stays 1 second | Amends [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) |
+| [0070](0070-a-silent-shop-gets-one-follow-up-by-itself.md) | Dec 30 | A shop silent after its video gets one follow-up by itself, with fixed words and code deciding when | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

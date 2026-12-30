@@ -1,17 +1,20 @@
 """The shops that wait on Julian because time passed (ticket #2021): one that didn't answer its
 video for 3 days gets a follow-up, and one that said yes 2 days ago and has no video is owed it.
-drafts.py keeps their rows on To send; here is who is due, and what is known of them. Also how
-long a shop has waited for the email Julian owes it, so that a late one says sorry."""
+drafts.py keeps their rows on To send, and automatic_follow_up.py sends the follow-ups that go by
+themselves; here is who is due, and what is known of them. Also how long a shop has waited for the
+email Julian owes it, so that a late one says sorry."""
 
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from django.contrib.auth.models import User
 from django.db.models import Exists, F, Max, Min, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from accounts.models import Card
 from activity import staff_looks, timeline
 from activity.models import Row, SharedAnswer
 from chat.models import SharedVideo
@@ -20,14 +23,20 @@ from . import chats, letters
 from .models import (
     AutomaticAd,
     Draft,
+    Mailbox,
     OutreachMessage,
     OutreachSettings,
     OutreachThread,
     ShopLink,
 )
 from .newest_words import newest_words
+from .shop_names import shop_domain
 
 FOLLOWS_UP_AFTER = timedelta(days=3)
+# The follow-up that goes by itself (Julian, Dec 30 2026): so long after the shop first watched,
+# or FOLLOWS_UP_AFTER when it didn't. One that couldn't go for GIVES_UP_AFTER waits on To send.
+AFTER_WATCHING = timedelta(hours=2)
+GIVES_UP_AFTER = timedelta(days=2)
 OWED_AFTER = timedelta(days=2)
 # A mailbox nobody could look into for this long may hold an answer we don't know of.
 _LOOKED_WITHIN = timedelta(hours=1)
@@ -47,7 +56,7 @@ _VIDEO = r"/watch/[\w-]+|drive\.google\.com/[^\s?#>)]+|[^\s/]+\.mp4"
 def due() -> set[int]:
     """The threads that may be due for either row: a wide net, read every half minute.
     `unanswered_video` and `owed_since` decide."""
-    return set(_maybe_silent()) | set(_maybe_owed())
+    return set(maybe_silent()) | set(_maybe_owed())
 
 
 def same_shop(thread: OutreachThread) -> QuerySet[OutreachThread]:
@@ -58,7 +67,7 @@ def same_shop(thread: OutreachThread) -> QuerySet[OutreachThread]:
 # --- No answer for 3 days ---
 
 
-def _maybe_silent() -> QuerySet[OutreachThread, int]:
+def maybe_silent(silent_for: timedelta = FOLLOWS_UP_AFTER) -> QuerySet[OutreachThread, int]:
     newest = (
         OutreachMessage.objects.filter(thread=OuterRef("pk"))
         .exclude(pile=Pile.MACHINE)
@@ -76,15 +85,17 @@ def _maybe_silent() -> QuerySet[OutreachThread, int]:
         )
         .filter(
             last_by=Sender.JULIAN,
-            last_at__lte=timezone.now() - FOLLOWS_UP_AFTER,
+            last_at__lte=timezone.now() - silent_for,
             last_text__iregex=_VIDEO,
         )
         .values_list("pk", flat=True)
     )
 
 
-def unanswered_video(thread: OutreachThread) -> OutreachMessage | None:
-    """Julian's email with the video, when the shop has been silent about it for 3 days and
+def unanswered_video(
+    thread: OutreachThread, silent_for: timedelta = FOLLOWS_UP_AFTER
+) -> OutreachMessage | None:
+    """Julian's email with the video, when the shop has been silent about it for so long and
     never got a follow-up. Anything he wrote after it was his follow-up, the same link again
     too."""
     shops = same_shop(thread)
@@ -94,7 +105,7 @@ def unanswered_video(thread: OutreachThread) -> OutreachMessage | None:
         video is None
         or video.thread_id != thread.pk
         or video.sender != Sender.JULIAN
-        or video.at > timezone.now() - FOLLOWS_UP_AFTER
+        or video.at > timezone.now() - silent_for
     ):
         return None
     earlier = [
@@ -112,6 +123,114 @@ def unanswered_video(thread: OutreachThread) -> OutreachMessage | None:
         shared_video__in=chats.links_in([newest_words(video.text), *earlier])
     ).exclude(viewer__in=staff_looks.staff_viewers())
     return None if answered.exists() else video
+
+
+def quiet_for(draft: Draft) -> timedelta:
+    """How long a shop must have been silent for this follow-up to fit."""
+    return AFTER_WATCHING if draft.automatic else FOLLOWS_UP_AFTER
+
+
+def goes_by_itself(video: OutreachMessage) -> bool:
+    """Whether the follow-up to this video email is one AdForge sends by itself: the switch was
+    on when the email went, and this machine made the videos in it, so that it knows who watched
+    or answered."""
+    on_since = OutreachSettings.current().automatic_follow_ups_on_since
+    if on_since is None or video.at <= on_since:
+        return False
+    return _links(video).count() == len(set(chats.watch_tokens(newest_words(video.text))))
+
+
+def due_by_itself(video: OutreachMessage) -> tuple[datetime, bool]:
+    """When the automatic follow-up to this email is due, and whether the shop watched."""
+    seen = [row.at for row in _plays(_links(video)) if row.at >= video.at]
+    if seen:
+        return min(seen) + AFTER_WATCHING, True
+    return video.at + FOLLOWS_UP_AFTER, False
+
+
+def is_too_late_by_itself(video: OutreachMessage) -> bool:
+    return timezone.now() > due_by_itself(video)[0] + GIVES_UP_AFTER
+
+
+def wants_no_follow_up(thread: OutreachThread) -> str:
+    """Why this silent shop gets no follow-up at all, or ""."""
+    shops = same_shop(thread)
+    if _followed_up_by_hand(shops):
+        return "Julian already followed up in his own mailbox"
+    if _came_to_the_app(thread, shops):
+        return "the shop came to the app"
+    if _bounced(thread, shops):
+        return "its email bounced"
+    return ""
+
+
+def _followed_up_by_hand(shops: QuerySet[OutreachThread]) -> bool:
+    """Whether Julian ever wrote lettered answers to the shop, or wrote again after a video it
+    had not answered."""
+    unanswered = False
+    sent: set[str] = set()
+    emails = OutreachMessage.objects.filter(thread__in=shops).exclude(pile=Pile.MACHINE)
+    for email in emails.order_by("at", "pk"):
+        if email.sender == Sender.SHOP:
+            unanswered = False
+            continue
+        words = newest_words(email.text)
+        new = _videos_in([words]) - sent
+        if not new and (unanswered or letters.answers(words)):
+            return True
+        unanswered = unanswered or bool(new)
+        sent |= new
+    return False
+
+
+def _came_to_the_app(thread: OutreachThread, shops: QuerySet[OutreachThread]) -> bool:
+    """Whether the shop opened its link, or has an account or a card under its address or
+    another at its own domain."""
+    came = Q(opened_at__isnull=False) | Q(started_at__isnull=False) | Q(account__isnull=False)
+    if ShopLink.objects.filter(came, thread__in=shops).exists():
+        return True
+    email = thread.shop_email
+    accounts, cards = Q(username__iexact=email) | Q(email__iexact=email), Q(email__iexact=email)
+    if domain := shop_domain(email):
+        ending = f"@{domain}"
+        accounts |= Q(username__iendswith=ending) | Q(email__iendswith=ending)
+        cards |= Q(email__iendswith=ending)
+    return User.objects.filter(accounts).exists() or Card.objects.filter(cards).exists()
+
+
+# What a mail server writes when an email didn't arrive.
+_NOT_DELIVERED = (
+    r"mailer-daemon|undeliver(?:ed|able)|delivery status notification|delivery has failed|"
+    r"delivery to the following|(?:wasn['’]t|couldn['’]t be|could not be) delivered|"
+    r"address (?:not|couldn['’]t be|could not be) found|recipient address rejected|user unknown|"
+    r"mailbox (?:is )?(?:full|unavailable|not found)"
+)
+
+
+def _bounced(thread: OutreachThread, shops: QuerySet[OutreachThread]) -> bool:
+    """Whether a machine said that the last email to the shop didn't arrive."""
+    julians = OutreachMessage.objects.filter(thread__in=shops, sender=Sender.JULIAN)
+    last = julians.aggregate(at=Max("at"))["at"]
+    # Gmail's own "not delivered" is the one email with nobody to answer (gmail.py:_keep).
+    from_gmail = Q(thread__mailbox__kind=Mailbox.Kind.GMAIL, answer_to="")
+    return (
+        OutreachMessage.objects.filter(
+            from_gmail | Q(text__iregex=_NOT_DELIVERED),
+            thread__in=shops,
+            pile=Pile.MACHINE,
+            at__gte=last,
+        ).exists()
+        if last
+        else False
+    )
+
+
+def several_videos(thread: OutreachThread) -> bool:
+    """Whether the shop was emailed more than one video."""
+    texts = OutreachMessage.objects.filter(
+        thread__in=same_shop(thread), sender=Sender.JULIAN
+    ).values_list("text", flat=True)
+    return len(_videos_in([newest_words(text) for text in texts])) > 1
 
 
 def video_was_emailed(threads: QuerySet[OutreachThread]) -> bool:
@@ -155,14 +274,19 @@ class Watched:
     known: bool
 
 
-def watched(video: OutreachMessage) -> Watched:
-    links = list(_links(video))
+def _plays(links: Iterable[SharedVideo]) -> list[Row]:
+    """The real plays of these videos: ones that moved, and not staff's."""
     viewers = staff_looks.staff_viewers()
-    plays = [
+    return [
         row
         for row in Row.objects.filter(shared_video__in=links, kind=Row.Kind.SHARED_PLAY)
         if staff_looks.counts(row, viewers) and timeline.moved(row.details)
     ]
+
+
+def watched(video: OutreachMessage) -> Watched:
+    links = list(_links(video))
+    plays = _plays(links)
     furthest = max(plays, key=lambda row: row.details.get("furthest") or 0.0, default=None)
     return Watched(
         videos=len(links),

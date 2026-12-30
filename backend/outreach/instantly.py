@@ -428,6 +428,22 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
     return keep_sent(thread, sent["id"], text, at)
 
 
+def sent_since(thread: OutreachThread, since: datetime) -> int:
+    """How many emails went out since then from the inbox this thread is in, a campaign's own
+    included."""
+    sent = _pages(
+        "emails",
+        eaccount=thread.inbox,
+        min_timestamp_created=since.astimezone(UTC).isoformat(),
+        fields="id,ue_type",
+    )
+    return sum(
+        _SENDERS.get(one.get("ue_type") or 0) == OutreachMessage.Sender.JULIAN
+        for page in sent
+        for one in page
+    )
+
+
 # --- Being told at once ---
 
 

@@ -46,6 +46,8 @@ export type Boxes = Record<WritingKind, string>;
 export type Writing = {
   boxes: Boxes;
   automatic_reply_on: boolean;
+  /** An older server, while a deploy goes on, has none. */
+  automatic_follow_ups_on?: boolean;
   ad_by_itself_on: boolean;
   /** An email to a shop that waited longer says sorry. */
   late_after_hours: number;
@@ -72,6 +74,10 @@ export async function saveWriting(changes: {
 
 export async function switchAutomaticReply(on: boolean): Promise<void> {
   await send("POST", "/api/outreach/automatic-reply/", { on });
+}
+
+export async function switchAutomaticFollowUps(on: boolean): Promise<void> {
+  await send("POST", "/api/outreach/automatic-follow-ups/", { on });
 }
 
 export async function switchAdByItself(on: boolean): Promise<void> {

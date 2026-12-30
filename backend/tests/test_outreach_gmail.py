@@ -9,7 +9,7 @@ import ssl
 import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from email import message_from_bytes
 from pathlib import Path
 from threading import Thread
@@ -681,6 +681,19 @@ def test_an_email_that_went_but_was_not_kept_may_have_gone(
         mailboxes.reply(OutreachThread.objects.get(), "Hi")
     assert failed.value.may_have_gone is True
     assert len(fake.mails) == 2
+
+
+@pytest.mark.django_db
+def test_what_an_account_sent_is_counted_without_opening_any(fake: FakeGmail) -> None:
+    mailbox = an_account()
+    fake.put(THREAD, ME, SHOP, FIRST)
+    fake.put(THREAD, SHOP, ADDRESS, "Yes")
+    fake.put(99, ME, "friend@mail.example", "Lunch?")
+    thread = OutreachThread.objects.create(mailbox=mailbox, external_id="1", shop_email=SHOP)
+    now = datetime.now(UTC)
+    assert mailboxes.sent_since(thread, now - timedelta(days=1)) == 2
+    assert mailboxes.sent_since(thread, now) == 0
+    assert fake.opened == []
 
 
 @pytest.mark.django_db

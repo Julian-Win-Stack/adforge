@@ -92,6 +92,35 @@ E: They're good, I just haven't posted yet
 One letter is all I need. Thank you!
 Julian"""
 
+# The follow-up AdForge sends by itself, in Julian's words of Dec 30 2026, word for word.
+_LETTERS = "ABCDE"
+
+
+def automatic_follow_up(*, watched: bool, several: bool, price: int) -> str:
+    if several:
+        ads, them, were = "ads", "them", "were"
+        good = "They're good, I just haven't posted them yet"
+    else:
+        ads, them, were = "ad", "it", "was"
+        good = "It's good, I just haven't posted it yet"
+    answers = [
+        f"Haven't watched {them} yet",
+        f"Watched {them}, the {ads} {were}n't good enough",
+        f"The {ads} {were} fine, I just don't need video ads",
+        f"${price} is too much (tell me and I'll give you a discount)",
+        good,
+    ][1 if watched else 0 :]
+    lettered = "\n".join(
+        f"{letter}: {answer}" for letter, answer in zip(_LETTERS, answers, strict=False)
+    )
+    return (
+        f"Hi,\n\nIt's Julian, I made the video {ads} I sent you. I haven't heard back, so I'm "
+        f"guessing something was off with {them}?\n\nPlease just reply with a letter. You can be "
+        f"harsh, I'm building this alone and I truly want to understand you."
+        f"\n\n{lettered}\n\nJulian"
+    )
+
+
 STARTING = {
     WritingRules.Kind.AUTOMATIC_REPLY: AUTOMATIC_REPLY,
     WritingRules.Kind.VIDEO_READY: VIDEO_READY,

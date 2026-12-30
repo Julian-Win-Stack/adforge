@@ -4,7 +4,7 @@ rule that stops it, and moving a reply to another pile. The mailbox and the mode
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -54,6 +54,9 @@ class FakeMail:
 
     def refresh(self, thread: OutreachThread) -> None:
         self.on_refresh()
+
+    def sent_since(self, thread: OutreachThread, since: datetime) -> int:
+        return 0
 
     def reply(
         self, thread: OutreachThread, text: str, to: OutreachMessage | None = None

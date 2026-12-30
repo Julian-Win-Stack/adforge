@@ -143,6 +143,16 @@ class OutreachThread(models.Model):
     auto_replied_at = models.DateTimeField(
         null=True, blank=True, help_text="When the automatic reply went. Blank: it never did."
     )
+    time_zone = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The shop's time zone (shop_time.py). Blank: not looked up yet, or not known.",
+    )
+    time_zone_looked_at = models.DateTimeField(
+        null=True, blank=True, editable=False, help_text="When its time zone was looked up."
+    )
 
     class Meta:
         constraints = [
@@ -435,6 +445,11 @@ class Draft(models.Model):
     state = models.CharField(max_length=10, choices=State.choices, default=State.WAITING)
     made_at = models.DateTimeField(default=timezone.now)
     sent_at = models.DateTimeField(null=True, blank=True)
+    automatic = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="AdForge sent it by itself (automatic_follow_up.py), with no press of Send.",
+    )
     sessions = models.ManyToManyField(
         "chat.Session",
         blank=True,
@@ -611,8 +626,8 @@ class AutomaticAd(models.Model):
 
 
 class OutreachSettings(models.Model):
-    """The switches of what AdForge does by itself, each off until Julian turns it on, and his
-    number of hours for a late email. One row, read through current(); no deploy changes it."""
+    """The switches of what AdForge does by itself, and Julian's number of hours for a late
+    email. One row, read through current(); no deploy changes it."""
 
     automatic_reply_on_since = models.DateTimeField(
         null=True,
@@ -633,6 +648,15 @@ class OutreachSettings(models.Model):
         blank=True,
         related_name="+",
         help_text="Who turned it on: the ads' chats are theirs.",
+    )
+    # On from the day it was built (Julian, Dec 30 2026), unlike the two above.
+    automatic_follow_ups_on_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        default=timezone.now,
+        db_default=Now(),
+        help_text="When the automatic follow-up was turned on. Blank: it is off. A shop whose "
+        "video was emailed before this time gets none by itself.",
     )
     late_after_hours = models.PositiveSmallIntegerField(
         default=24,

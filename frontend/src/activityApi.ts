@@ -363,6 +363,8 @@ export type WholeShop = {
   made_chats: ChatOfShop[];
   own_chats: ChatOfShop[];
   emailed_at: string | null;
+  /** When AdForge sent its follow-up by itself. An older server, while a deploy goes on, has none. */
+  follow_up_at?: string | null;
   videos: SentVideo[];
   own_videos: {
     id: number;

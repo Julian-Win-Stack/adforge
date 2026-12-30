@@ -154,7 +154,7 @@ def write(draft_id: int) -> ShopLink | None:
             if not videos:
                 return None  # Its ads changed this moment: drafts.keep makes it right.
         if draft.kind == Draft.Kind.FOLLOW_UP:
-            unanswered = silence.unanswered_video(draft.thread)
+            unanswered = silence.unanswered_video(draft.thread, silence.quiet_for(draft))
             if unanswered is None:
                 return None  # The shop answered this moment.
         email = _written(draft, box, [video["link"] for video in videos], unanswered)
@@ -410,7 +410,7 @@ def _examples(box: WritingRules) -> list[str]:
     an older email would argue with a new rule. What he typed in his own mailbox is no example,
     as nothing says what kind of email it was."""
     sent = Draft.objects.filter(
-        kind=box.kind, state=Draft.State.SENT, sent_at__gt=box.changed_at
+        kind=box.kind, state=Draft.State.SENT, sent_at__gt=box.changed_at, automatic=False
     ).order_by("-sent_at", "-pk")[:_EXAMPLES]
     return [_without_links(one.text) for one in sent]
 
