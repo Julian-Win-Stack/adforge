@@ -611,7 +611,8 @@ class InvalidCutWindow(AssemblyFailed):
 
 def minimum_film_seconds(*, opening: bool, clothes_ad: bool = False) -> float:
     """The shortest window for a filmed scene, before trimming a spoken line. The clothes ad
-    cuts on the beat, so any of its shots may last 1 second."""
+    cuts on the beat, so any of its shots may last 1 second, though the Producer is told 1.5
+    (`cut_or_refilm.CLOTHES_AD_SHOT_SECONDS`)."""
     if clothes_ad:
         return 1.0
     return 1.5 if opening else 2.0

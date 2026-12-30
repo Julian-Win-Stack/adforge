@@ -478,12 +478,12 @@ PEOPLE_BEFORE_FILM = (
     "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
     "decide."
 )
-# Before each film request of a clothes ad, whose edit keeps a second or two of the clip.
+# Before each film request of a clothes ad, whose edit keeps 1.5 to 3 seconds of the clip.
 CLOTHES_PEOPLE_BEFORE_FILM = _with_one_change(
     PEOPLE_BEFORE_FILM,
     "Fill the clip's seconds with small real movements in time order (a breath, a shift of "
     "weight, a hand pushing hair back, reaching for the next thing).",
-    "In this ad the edit keeps only the best 1 to 2.5 seconds of the clip, so write one simple "
+    "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
     "movement that is going from the first frame to the last at an even pace, with no start, no "
     "stop and no second action. The head stays up and the eyes stay on where the person is "
     "heading.",

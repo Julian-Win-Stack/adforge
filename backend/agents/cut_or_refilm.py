@@ -27,6 +27,10 @@ logger = logging.getLogger(__name__)
 # Julian, Dec 21 2026: "if the flaw is only in the first start or the end of the scene, they
 # can just cut it if the overall ad is still around 14 seconds the whole ad still look good."
 AD_AROUND_SECONDS = 14
+# The shortest shot a clothes ad is told to cut. Its window floor stays lower
+# (`assembly.minimum_film_seconds`): a cut on a beat is often a few hundredths under this, and
+# the app widens a window under its floor, which would move that cut off its beat.
+CLOTHES_AD_SHOT_SECONDS = 1.5
 
 ADVICE = (
     "Before you change anything, find in these frames where the thing the owner flagged "
@@ -102,8 +106,10 @@ def hand_over(scene: Scene, cut: Shot | None, *, room: int) -> tuple[str, list[I
         else f'Call see with what "clip" and scene {scene.number} to see its frames.'
     )
     first = scene.job.scenes.values_list("pk", flat=True).first()
-    minimum = assembly.minimum_film_seconds(
-        opening=first == scene.pk, clothes_ad=try_on.makes_try_on(scene.job)
+    minimum = (
+        CLOTHES_AD_SHOT_SECONDS
+        if try_on.makes_try_on(scene.job)
+        else assembly.minimum_film_seconds(opening=first == scene.pk)
     )
     lines = [
         f"Scene {scene.number}'s current clip is {clip.seconds or 0:g} seconds long. {shown}",
