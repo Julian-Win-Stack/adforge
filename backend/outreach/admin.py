@@ -134,8 +134,8 @@ class WrongLinkAdmin(admin.ModelAdmin[WrongLink]):
 
 @admin.register(Draft)
 class DraftAdmin(admin.ModelAdmin[Draft]):
-    list_display = ["thread", "kind", "state", "made_at", "sent_at"]
-    list_filter = ["kind", "state"]
+    list_display = ["thread", "kind", "state", "made_at", "sent_at", "automatic"]
+    list_filter = ["kind", "state", "automatic"]
     list_select_related = ["thread"]
     search_fields = ["thread__shop_name", "thread__shop_email"]
     raw_id_fields = ["thread", "sessions", "last_message"]
@@ -178,8 +178,18 @@ class WritingRulesAdmin(admin.ModelAdmin[WritingRules]):
 class OutreachSettingsAdmin(admin.ModelAdmin[OutreachSettings]):
     """Looked at here; the switches themselves are on "How I write to shops"."""
 
-    list_display = ["__str__", "automatic_reply_on_since", "automatic_ads_on_since"]
-    readonly_fields = ["automatic_reply_on_since", "automatic_ads_on_since", "automatic_ads_by"]
+    list_display = [
+        "__str__",
+        "automatic_reply_on_since",
+        "automatic_follow_ups_on_since",
+        "automatic_ads_on_since",
+    ]
+    readonly_fields = [
+        "automatic_reply_on_since",
+        "automatic_follow_ups_on_since",
+        "automatic_ads_on_since",
+        "automatic_ads_by",
+    ]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

@@ -93,7 +93,7 @@ def due() -> QuerySet[Draft]:
 def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
     """Make this shop's waiting drafts what they should be now."""
     with transaction.atomic():
-        thread = _locked(thread_id)
+        thread = locked(thread_id)
         if thread is None:
             return
         waiting: dict[str, Draft] = {}
@@ -116,12 +116,12 @@ def keep_thread(thread_id: int, shops: chats.Shops | None = None) -> None:
         if asked := waiting.get(Kind.ASKED_FOR):
             _keep_words(asked)
         if Kind.FOLLOW_UP not in held:
-            _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP))
+            _keep_follow_up(thread, waiting.get(Kind.FOLLOW_UP), shops)
         _keep_no_page(thread, waiting.get(Kind.NO_PAGE), shops)
         _keep_owed(thread, waiting.get(Kind.VIDEO_OWED), shops)
 
 
-def _locked(thread_id: int) -> OutreachThread | None:
+def locked(thread_id: int) -> OutreachThread | None:
     return (
         OutreachThread.objects.select_for_update(of=("self",))
         .select_related("mailbox")
@@ -332,18 +332,28 @@ def _keep_reply(thread: OutreachThread, draft: Draft | None) -> None:
         _again_if_it_no_longer_fits(draft)
 
 
-def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
-    """The one follow-up to a video nobody answered for 3 days. Another video on its way to the
-    shop comes first. An email of the shop that isn't sorted yet can be a robot's, so the draft
-    stays until it is; `send` refuses it meanwhile."""
+def _keep_follow_up(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:
+    """The one follow-up to a video nobody answered for 3 days, for the shops that get none by
+    itself (automatic_follow_up.py). Another video on its way to the shop comes first. An email of
+    the shop that isn't sorted yet can be a robot's, so the draft stays until it is; `send`
+    refuses it meanwhile."""
     if draft and being_read(silence.same_shop(thread)):
         return
     video = silence.unanswered_video(thread)
     if video is None or _waits(thread, Kind.VIDEO_READY) or _is_asked_for_instead(thread, draft):
         if draft:
             draft.delete()
+    elif silence.goes_by_itself(video) and _is_done_with(thread, shops):
+        if draft:
+            draft.delete()
     elif draft is None:
-        if silence.is_followed(thread):
+        # One that couldn't go by itself comes here also when its mailbox can't be read, or the
+        # shop would be dropped with nobody knowing. Send reads the thread first.
+        if (
+            silence.is_too_late_by_itself(video)
+            if silence.goes_by_itself(video)
+            else silence.is_followed(thread)
+        ):
             Draft.objects.create(thread=thread, kind=Kind.FOLLOW_UP, write_due_since=timezone.now())
     elif not (draft.write_due_since or draft.edited_at or draft.problem):
         # The shop watched after it was written. Julian's own words stay his.
@@ -351,12 +361,21 @@ def _keep_follow_up(thread: OutreachThread, draft: Draft | None) -> None:
             _write_again(draft)
 
 
+def _is_done_with(thread: OutreachThread, shops: chats.Shops) -> bool:
+    """Whether the shop wants no follow-up, or answered or got one at another of its addresses."""
+    of_shop = OutreachThread.objects.filter(pk__in=shops.same_shop(thread))
+    return bool(
+        silence.wants_no_follow_up(of_shop)
+        or silence.unanswered_video(thread, of_shop=of_shop) is None
+    )
+
+
 def _keep_owed(thread: OutreachThread, draft: Draft | None, shops: chats.Shops) -> None:
     """The reminder that a shop still waits for its video. It leaves once another row of the
     shop is here: its video's email, the question whose ads go in it, or a reply to answer."""
     owed = silence.is_owed(thread, shops) and not (
         _waits(thread, Kind.VIDEO_READY, Kind.UNCLEAR_REPLY, Kind.NO_PAGE)
-        or _is_asked_about(thread, shops)
+        or is_asked_about(thread, shops)
     )
     if draft and not owed:
         draft.delete()
@@ -372,14 +391,14 @@ def _keep_no_page(thread: OutreachThread, draft: Draft | None, shops: chats.Shop
     of_shop = silence.same_shop(thread)
     if (
         _waits(thread, Kind.VIDEO_READY)
-        or _is_asked_about(thread, shops)
+        or is_asked_about(thread, shops)
         or silence.video_was_emailed(of_shop)
         or silence.made_its_own(of_shop)
     ):
         draft.delete()
 
 
-def _is_asked_about(thread: OutreachThread, shops: chats.Shops) -> bool:
+def is_asked_about(thread: OutreachThread, shops: chats.Shops) -> bool:
     """Whether Julian is asked which of the shop's ads go in its email (to_ask)."""
     return any(
         sum(one.counts for one in chats.of_thread(of_shop, shops)) > 1
@@ -473,7 +492,7 @@ def pick(thread_id: int, chosen: Iterable[UUID], shown: Iterable[UUID]) -> None:
     chosen skips the email."""
     picked, offered = set(chosen), set(shown)
     with transaction.atomic():
-        thread = _locked(thread_id)
+        thread = locked(thread_id)
         if thread is None or said_no(thread):
             raise Refused("This shop is no longer waiting.")
         found = chats.of_thread(thread, chats.Shops())
@@ -496,7 +515,7 @@ def pick(thread_id: int, chosen: Iterable[UUID], shown: Iterable[UUID]) -> None:
 def _waiting(draft_id: int) -> Draft:
     """The draft, locked with its thread, as Julian presses one of its buttons."""
     thread_id = Draft.objects.filter(pk=draft_id).values_list("thread_id", flat=True).first()
-    if thread_id is not None and _locked(thread_id) is not None:
+    if thread_id is not None and locked(thread_id) is not None:
         draft = Draft.objects.filter(pk=draft_id, state=State.WAITING).first()
         if draft is not None:
             if _under_way(draft):
@@ -559,7 +578,7 @@ def unskip(draft_id: int) -> None:
     """Undo a Skip: the draft waits again with the same words and videos."""
     with transaction.atomic():
         thread_id = Draft.objects.filter(pk=draft_id).values_list("thread_id", flat=True).first()
-        thread = _locked(thread_id) if thread_id is not None else None
+        thread = locked(thread_id) if thread_id is not None else None
         draft = Draft.objects.filter(pk=draft_id, state=State.SKIPPED).first()
         if thread is None or draft is None:
             raise Refused("This email is no longer skipped.")
@@ -579,7 +598,7 @@ def unskip(draft_id: int) -> None:
 def unskip_pick(thread_id: int, shown: Iterable[UUID]) -> None:
     """Undo a Skip of the question whose ads go: these chats are asked about again."""
     with transaction.atomic():
-        thread = _locked(thread_id)
+        thread = locked(thread_id)
         if thread is None or said_no(thread):
             raise Refused("This shop is no longer waiting.")
         if thread.drafts.filter(state=State.WAITING, kind=Kind.VIDEO_READY).exists():
@@ -619,7 +638,7 @@ def ask_for(thread_id: int, text: str, by: User) -> None:
     """Julian says what an email to this shop should do: it is written, and waits on To send."""
     text = _note_words(text)
     with transaction.atomic():
-        thread = _locked(thread_id)
+        thread = locked(thread_id)
         if thread is None:
             raise OutreachThread.DoesNotExist
         if said_no(thread):
@@ -702,14 +721,14 @@ def send(draft_id: int, shown: str, by: User, *, again: bool = False) -> None:
         # This one surely didn't go, but one before it may have.
         if not error.may_have_gone:
             draft.send_began_at, draft.sends = before, draft.sends[:-1]
-        draft.send_problem = _unsure(error) if draft.send_began_at else str(error)
+        draft.send_problem = unsure(error) if draft.send_began_at else str(error)
         draft.save(update_fields=["send_began_at", "send_problem", "sends"])
         raise Refused(draft.send_problem) from None
     except Exception:
         draft.send_problem = STOPPED
         draft.save(update_fields=["send_problem"])
         raise
-    _went(draft, draft.text, by)
+    went(draft, draft.text, by)
 
 
 def _look_in(thread: OutreachThread) -> None:
@@ -737,7 +756,8 @@ def _may_go(draft: Draft, shown: str, again: bool) -> None:
     # Read from the words each time: Julian's and his notes' links go as he typed them.
     if problem := draft.problem or link_owners.problems([(draft.thread, draft.text)])[0]:
         raise Refused(problem)
-    if draft.kind == Kind.FOLLOW_UP and silence.unanswered_video(draft.thread) is None:
+    quiet_for = silence.quiet_for(draft)
+    if draft.kind == Kind.FOLLOW_UP and not silence.unanswered_video(draft.thread, quiet_for):
         raise Refused("This shop isn't silent any more. Look at the page again.")
     if draft.text != shown:
         raise Refused("This draft changed since you opened the page. Read it again.")
@@ -745,11 +765,11 @@ def _may_go(draft: Draft, shown: str, again: bool) -> None:
         raise Refused(draft.send_problem)
 
 
-def _unsure(error: NotSent) -> str:
+def unsure(error: NotSent) -> str:
     return f"{error} Look in the thread before you send it again."[:300]
 
 
-def _went(draft: Draft, text: str, by: User | None) -> None:
+def went(draft: Draft, text: str, by: User | None) -> None:
     """The email with this text is in the thread: the draft is done, and its chats are Already
     sent."""
     from chat.notes import mark_sent
@@ -759,7 +779,9 @@ def _went(draft: Draft, text: str, by: User | None) -> None:
         draft.text = text
         draft.sent_at = timezone.now()
         draft.send_problem = ""
-        draft.save(update_fields=["state", "text", "sent_at", "send_problem"])
+        # He pressed Send on one that may not have gone by itself.
+        draft.automatic = draft.automatic and by is None
+        draft.save(update_fields=["state", "text", "sent_at", "send_problem", "automatic"])
         shop_links.went_out(draft.thread, text)
         for session in draft.sessions.all():
             mark_sent(session, by)
@@ -779,11 +801,22 @@ def _settle(draft: Draft) -> None:
         since = datetime.fromisoformat(sent["at"]) - timedelta(minutes=2)
         wrote = draft.thread.messages.filter(sender=Sender.JULIAN, at__gte=since)
         if any(_flat(sent["text"]) in _flat(one.text) for one in wrote):
-            _went(draft, sent["text"], None)
+            went(draft, sent["text"], None)
             return
     if _under_way(draft) and timezone.now() > began + SENDS_FOR:
-        draft.send_problem = STOPPED
-        draft.save(update_fields=["send_problem"])
+        stopped(draft)
+
+
+def stopped(draft: Draft, why: str = STOPPED) -> None:
+    """Nobody knows if this email went. It is not sent again by itself."""
+    draft.send_problem = why
+    draft.save(update_fields=["send_problem"])
+    if draft.automatic:
+        monitoring.failed(
+            "automatic_follow_up_may_not_have_gone",
+            "Look in the thread before writing to the shop.",
+            outreach_draft=draft.pk,
+        )
 
 
 def _flat(text: str) -> str:

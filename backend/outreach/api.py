@@ -235,7 +235,7 @@ class StartFromShopLink(_ShopLinkView):
 
 
 class Writing(APIView):
-    """GET and PUT /api/outreach/writing/: the boxes of "How I write to shops", the two switches
+    """GET and PUT /api/outreach/writing/: the boxes of "How I write to shops", the three switches
     and the hours after which an email says sorry. PUT {"boxes": {kind: text},
     "late_after_hours"} saves what it names, all or none, and is refused when the automatic
     reply would lose the shop's link. It has the waiting drafts of each changed box written
@@ -275,6 +275,7 @@ def _writing() -> dict[str, Any]:
     return {
         "boxes": {kind: writing.writing_rules(kind).text for kind in WritingRules.Kind},
         "automatic_reply_on": row.automatic_reply_on_since is not None,
+        "automatic_follow_ups_on": row.automatic_follow_ups_on_since is not None,
         "ad_by_itself_on": row.automatic_ads_on_since is not None,
         "late_after_hours": row.late_after_hours,
     }
@@ -301,6 +302,22 @@ class AutomaticReply(APIView):
         if on != (row.automatic_reply_on_since is not None):
             row.automatic_reply_on_since = timezone.now() if on else None
             row.save(update_fields=["automatic_reply_on_since"])
+        return Response({"on": on})
+
+
+class AutomaticFollowUps(APIView):
+    """POST /api/outreach/automatic-follow-ups/ {"on": true|false}: the switch of the follow-ups
+    that go by themselves (automatic_follow_up.py), for the whole app. A shop whose video was
+    emailed before it was turned on gets none by itself."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        on = _on_or_off(request)
+        row = OutreachSettings.current()
+        if on != (row.automatic_follow_ups_on_since is not None):
+            row.automatic_follow_ups_on_since = timezone.now() if on else None
+            row.save(update_fields=["automatic_follow_ups_on_since"])
         return Response({"on": on})
 
 

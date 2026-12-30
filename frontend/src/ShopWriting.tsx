@@ -5,6 +5,7 @@ import {
   getWriting,
   saveWriting,
   switchAdByItself,
+  switchAutomaticFollowUps,
   switchAutomaticReply,
   type Boxes,
   type SavedWriting,
@@ -34,7 +35,8 @@ const BOXES: { kind: WritingKind; title: string; mark: string; about: string }[]
     kind: "follow_up",
     title: "Follow-up after 3 days of silence",
     mark: "Written per shop",
-    about: "Sent only as a draft. Plain text, one letter to answer.",
+    about:
+      "For the shops that don't get the automatic one. A draft that waits for your Send, with one letter to answer.",
   },
   {
     kind: "unclear_reply",
@@ -49,6 +51,13 @@ const BOXES: { kind: WritingKind; title: string; mark: string; about: string }[]
     about: "For anything else you ask for on the Shops page.",
   },
 ];
+
+const SWITCHES = {
+  reply: switchAutomaticReply,
+  followUp: switchAutomaticFollowUps,
+  ad: switchAdByItself,
+};
+type Switch = keyof typeof SWITCHES;
 
 // What code fills in for each shop, in square brackets in the words.
 const FILLED_IN = ["their link", "product"];
@@ -81,7 +90,11 @@ export function ShopWritingDialog({
 }) {
   const [saved, setSaved] = useState<Boxes | null>(null);
   const [boxes, setBoxes] = useState<Boxes | null>(null);
-  const [on, setOn] = useState({ reply: false, ad: false });
+  const [on, setOn] = useState<Record<Switch, boolean>>({
+    reply: false,
+    followUp: false,
+    ad: false,
+  });
   /** The hours after which an email says sorry, as typed. */
   const [hours, setHours] = useState({ saved: "", typed: "" });
   const [busy, setBusy] = useState<"saving" | "switching" | null>(null);
@@ -106,7 +119,11 @@ export function ShopWritingDialog({
             : found.boxes,
         );
         setHours({ saved: `${found.late_after_hours}`, typed: `${found.late_after_hours}` });
-        setOn({ reply: found.automatic_reply_on, ad: found.ad_by_itself_on });
+        setOn({
+          reply: found.automatic_reply_on,
+          followUp: found.automatic_follow_ups_on ?? false,
+          ad: found.ad_by_itself_on,
+        });
       })
       .catch((e: unknown) => {
         if (!stale) setSaid({ error: true, words: inWords(e, "Couldn't load your words.") });
@@ -185,12 +202,12 @@ export function ShopWritingDialog({
     }
   }
 
-  async function flip(which: "reply" | "ad") {
+  async function flip(which: Switch) {
     if (busy) return;
     setBusy("switching");
     setSaid(null);
     try {
-      await (which === "reply" ? switchAutomaticReply : switchAdByItself)(!on[which]);
+      await SWITCHES[which](!on[which]);
       setOn({ ...on, [which]: !on[which] });
     } catch (e) {
       setSaid({ error: true, words: inWords(e, "Couldn't change the switch. Try again.") });
@@ -249,9 +266,16 @@ export function ShopWritingDialog({
               <SwitchRow
                 className="shop-writing-switch"
                 name="Automatic reply"
-                about="A shop that clearly says yes gets the words of box 1 at once, one time. No other email goes out by itself."
+                about="A shop that clearly says yes gets the words of box 1 at once, one time."
                 on={on.reply}
                 onFlip={() => void flip("reply")}
+              />
+              <SwitchRow
+                className="shop-writing-switch"
+                name="Automatic follow-up"
+                about="A shop that goes silent after its video gets one short email with letters to answer: 2 hours after it watches, or 3 days after your email if it doesn't. Counts for videos you email while this is on."
+                on={on.followUp}
+                onFlip={() => void flip("followUp")}
               />
               <SwitchRow
                 className="shop-writing-switch"

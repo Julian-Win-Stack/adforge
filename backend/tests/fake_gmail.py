@@ -25,7 +25,9 @@ class Mail:
 
     def says(self, phrase: str) -> bool:
         """Gmail finds whole words only: "video ad" is not in "3 video ads"."""
-        return bool(re.search(rf"\b{phrase}\b", " ".join(self.raw.decode().split()).lower()))
+        return not phrase or bool(
+            re.search(rf"\b{phrase}\b", " ".join(self.raw.decode().split()).lower())
+        )
 
 
 @dataclass
@@ -120,9 +122,10 @@ class _Imap(socketserver.StreamRequestHandler):
         if kind == "X-GM-THRID":
             found = [m for m in gmail.mails if m.thread == int(words)]
         else:
-            asked = re.fullmatch(r'"in:sent \{(.+)\}(?: after:(\d+))?"', words)
+            asked = re.fullmatch(r'"in:sent(?: \{(.+)\})?(?: after:(\d+))?"', words)
             assert asked, words
-            phrases = re.findall(r'\\"(.+?)\\"', asked[1])
+            # Every email says nothing.
+            phrases = re.findall(r'\\"(.+?)\\"', asked[1]) if asked[1] else [""]
             since = int(asked[2] or 0)
             found = [
                 m

@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import threading
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -68,6 +69,7 @@ class FakeInstantly:
         self.thread_calls_left = 1000
         self.broken: set[str] = set()
         self.whole: dict[str, Email] = {}
+        self.limits: dict[str, Any] = {"al@sender.example": 30}
 
     def __call__(self, request: Request) -> Response:
         if request.headers.get("Authorization") != f"Bearer {KEY}":
@@ -84,6 +86,13 @@ class FakeInstantly:
         if request.method == "DELETE":
             self.webhooks = [one for one in self.webhooks if path != f"webhooks/{one['id']}"]
             return self._json({})
+        if path.startswith("accounts/"):
+            email = path.removeprefix("accounts/")
+            if email not in self.limits:
+                return self._json({}, 404)
+            if request.method == "PATCH":
+                self.limits[email] = (asked or {})["daily_limit"]
+            return self._json({"email": email, "daily_limit": self.limits[email]})
         if path == "leads/list":
             return self._json({"items": self.leads})
         if path.startswith("emails/"):
@@ -103,7 +112,9 @@ class FakeInstantly:
             found = [e for e in self.emails if e["thread_id"] == thread]
             return self._json({"items": found, "next_starting_after": "more"})
         lists = {
-            "emails": self._not_campaign(args.get("min_timestamp_created", "")),
+            "emails": self._sent_and_got(args)
+            if "eaccount" in args
+            else self._not_campaign(args.get("min_timestamp_created", "")),
             "accounts": [{"email": f"{n}@sender.example"} for n in range(3)],
             "campaigns": [{"name": "Pre-warmed"}],
             "webhooks": self.webhooks,
@@ -116,6 +127,16 @@ class FakeInstantly:
             asked_for = args["fields"].split(",")
             items = [{k: v for k, v in one.items() if k in asked_for} for one in items]
         return self._json({"items": items, "next_starting_after": str(end)})
+
+    def _sent_and_got(self, args: dict[str, str]) -> list[Email]:
+        """All of one inbox, a campaign's emails too."""
+        since = datetime.fromisoformat(args["min_timestamp_created"])
+        return [
+            one
+            for one in self.emails
+            if one["eaccount"] == args["eaccount"]
+            and datetime.fromisoformat(one["timestamp_created"]) >= since
+        ]
 
     def _not_campaign(self, since: str) -> list[Email]:
         found = [e for e in self.emails if e["ue_type"] != 1 and e["timestamp_created"] >= since]
@@ -435,6 +456,37 @@ def test_a_reply_goes_out_in_the_same_thread_from_the_same_inbox(fake: FakeInsta
     # Or the one it is told to answer.
     mailboxes.reply(thread, "Hi", to=thread.messages.get(external_id="old"))
     assert fake.calls[-1][3]["reply_to_uuid"] == "old"
+
+
+@pytest.mark.django_db
+def test_what_an_inbox_sent_counts_a_campaigns_emails_and_no_other_inbox(
+    fake: FakeInstantly,
+) -> None:
+    other = an_email("other", 3, 8, eaccount="al@sender.example")
+    fake.emails = [
+        *(an_email(f"campaign-{n}", 1, 5, thread=f"C{n}") for n in range(120)),
+        an_email("early", 1, 1),
+        an_email("got", 2, 6),
+        an_email("by hand", 3, 7),
+        other,
+    ]
+    since = datetime(2026, 12, 20, 10, 2, tzinfo=UTC)
+    assert mailboxes.sent_since(a_thread(), since) == (121, 1)
+    # For all inboxes at once.
+    assert instantly.sent_beside_campaigns(since) == {
+        an_email("x", 3, 1)["eaccount"]: 1,
+        "al@sender.example": 1,
+    }
+
+
+def test_an_inboxs_limit_for_its_campaigns_is_read_and_changed(fake: FakeInstantly) -> None:
+    assert instantly.campaign_limit("al@sender.example") == 30
+    instantly.set_campaign_limit("al@sender.example", 23)
+    assert instantly.campaign_limit("al@sender.example") == 23
+    instantly.set_campaign_limit("al@sender.example", None)
+    assert instantly.campaign_limit("al@sender.example") is None
+    with pytest.raises(instantly.Gone):
+        instantly.campaign_limit("else@sender.example")
 
 
 @pytest.mark.django_db

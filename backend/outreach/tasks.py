@@ -8,6 +8,7 @@ from jobs.job_locks import try_one_at_a_time
 
 from . import (
     automatic_ads,
+    automatic_follow_up,
     automatic_reply,
     draft_writing,
     drafts,
@@ -35,6 +36,8 @@ _SEARCH_LOCK = 20202
 # "One look at the ads to start by themselves at a time", and the same for each one under way.
 _START_ADS_LOCK = 20203
 _LOOK_AFTER_LOCK = 20204
+# "One round of automatic follow-ups at a time".
+_FOLLOW_UPS_LOCK = 20206
 # "One look through Julian's emails for another shop's link at a time".
 _WRONG_LINKS_LOCK = 20205
 # The worker makes the ads too, so many drafts at once wait for each other, not the ads for them.
@@ -172,6 +175,15 @@ def look_after_automatic_ad(ad_id: int) -> None:
     with try_one_at_a_time(_LOOK_AFTER_LOCK, str(ad_id)) as ours:
         if ours:
             automatic_ads.look_after(ad_id)
+
+
+@shared_task
+def send_follow_ups() -> None:
+    """Every 5 minutes (adforge/settings.py:CELERY_BEAT_SCHEDULE): send the follow-ups that are
+    due to silent shops (automatic_follow_up.py)."""
+    with try_one_at_a_time(_FOLLOW_UPS_LOCK, "all") as ours:
+        if ours:
+            automatic_follow_up.send_due()
 
 
 @shared_task

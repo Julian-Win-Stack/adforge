@@ -287,6 +287,11 @@ function Videos({ found, onMark }: { found: WholeShop; onMark: Mark }) {
         {found.videos.length > 0 && ` · ${found.videos.length}`}
         {found.emailed_at && ` · emailed ${dayAndMinute(found.emailed_at)}`}
       </h4>
+      {found.follow_up_at && (
+        <p className="activity-quiet">
+          Automatic follow-up sent {dayAndMinute(found.follow_up_at)}
+        </p>
+      )}
       {found.videos.length === 0 && <p className="activity-quiet">No video sent.</p>}
       {found.videos.map((video) => (
         <Video key={video.id} video={video} nameChat={several} onMark={onMark} />

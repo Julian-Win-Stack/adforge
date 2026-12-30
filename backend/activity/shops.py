@@ -225,6 +225,13 @@ class _Everything:
         self._keep_listed()
         listed = [thread for shop in self.shops.values() for thread in shop.threads]
         self.replies = sorting.shown_replies(listed, no_first=True)
+        gone = Draft.objects.filter(automatic=True, state=Draft.State.SENT)
+        self._followed_up = dict(gone.values_list("thread_id", "sent_at"))
+
+    def followed_up_at(self, shop: _Shop) -> datetime | None:
+        """When AdForge sent the shop its follow-up by itself."""
+        at = (self._followed_up.get(thread.pk) for thread in shop.threads)
+        return max((one for one in at if one), default=None)
 
     def _threads(self) -> None:
         """A shop for each email address Julian wrote to, with its own links."""
@@ -525,7 +532,7 @@ def _row(shop: _Shop, found: _Everything) -> dict[str, Any]:
         "key": shop.key,
         "account": person.user.pk if person else None,
         "name": shop.name,
-        "facts": _facts(shop),
+        "facts": _facts(shop, found),
         "reason": shop.reason,
         "groups": shop.groups(),
         "video": _video_line(shop, found.began),
@@ -540,7 +547,7 @@ def _row(shop: _Shop, found: _Everything) -> dict[str, Any]:
     }
 
 
-def _facts(shop: _Shop) -> list[str]:
+def _facts(shop: _Shop, found: _Everything) -> list[str]:
     facts = [shop.email] if shop.email and shop.email != shop.name else []
     if not shop.videos:
         return facts
@@ -550,6 +557,8 @@ def _facts(shop: _Shop) -> list[str]:
         facts.append(f"sent {_day(min(emailed))}")
     else:
         facts.append(f"link made {_day(min(one.link.made_at for one in shop.videos))}")
+    if at := found.followed_up_at(shop):
+        facts.append(f"automatic follow-up sent {_day(at)}")
     return facts
 
 
@@ -712,6 +721,7 @@ def one(key: str, base_url: str) -> dict[str, Any] | None:
         "made_chats": [_chat(one) for one in _newest_first(shop.chats.values())],
         "own_chats": [_chat(one) for one in shop.own_chats],
         "emailed_at": min(emailed, default=None),
+        "follow_up_at": found.followed_up_at(shop),
         "videos": [
             _video(one, people, found.began, base_url, seconds.get(one.link.attachment.file))
             for one in videos

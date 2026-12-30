@@ -614,6 +614,15 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
     return keep_sent(thread, mail["Message-ID"], text, timezone.now())
 
 
+def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
+    """How many emails this account sent since then, twice: no campaign sends from Gmail. None of
+    them is opened."""
+    mailbox = thread.mailbox
+    with Inbox(mailbox.address, mailbox.app_password()) as inbox:
+        sent = len(inbox.search("X-GM-RAW", f'"in:sent after:{int(since.timestamp())}"'))
+    return sent, sent
+
+
 def _written(thread: OutreachThread, text: str, to: OutreachMessage | None) -> MIMEText:
     emails = list(thread.messages.all())
     if not emails:
