@@ -38,8 +38,9 @@ found the new ad better on at least 4 of the 5.
 
 ## What would change our mind
 
-Clothing shops liking the older ad better: put the try-on's note back before the ideas, and new chats
-make try-ons again. Or ads whose cuts still miss the beat after the Producer was told.
+Clothing shops liking the older ad better: send the try-on's note before the ideas again, and new chats
+make try-ons. Keep the clothes ad's closing in `picture_rules.py:OLD_BEFORE_IDEAS_ALL`, so chats
+already told about it still read the same. Or ads whose cuts still miss the beat after the Producer was told.
 
 ## What it changes in the app
 

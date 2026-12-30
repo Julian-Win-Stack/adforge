@@ -356,7 +356,8 @@ BEFORE_IDEAS = (
 )
 # In place of BEFORE_IDEAS when the page sells clothes a person wears.
 CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{CLOTHES_AD_BEFORE_IDEAS}"
-# Sent until the clothes ad took the try-on's place. Kept for saved chats.
+# Sent until the clothes ad took the try-on's place. Kept for saved chats, so a change to
+# BEFORE_IDEAS first keeps the old text of both clothes closings here.
 OLD_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
 OLD_BEFORE_IDEAS_ALL = (
     OLD_CLOTHES_BEFORE_IDEAS,

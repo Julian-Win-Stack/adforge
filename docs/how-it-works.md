@@ -721,6 +721,9 @@ can first make a starting picture from a photo that shows it (`jobs/picture_rule
 For each people shot, even without the product, the Producer also gets guidance on continuing
 the pictured action with small movements, the eyes resting on what the hands do
 (`PEOPLE_BEFORE_FILM`, combined with the product fact as `PEOPLE_FILM_FACT` when both apply).
+For a clothes ad that guidance asks for one simple movement at an even pace from the first frame
+to the last, with no second action and the head up, because the edit keeps only 1 to 2.5 seconds
+of the clip (`CLOTHES_AD_PEOPLE_BEFORE_FILM`, `CLOTHES_AD_PEOPLE_FILM_FACT`).
 Before making pictures, a plan, re-plan, scene edit or addition that makes people shots new
 ends its answer by naming those scenes and explaining how to draw people caught mid-action
 (`PEOPLE_BEFORE_PICTURES`).
