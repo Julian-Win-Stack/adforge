@@ -114,9 +114,9 @@ def automatic_follow_up(*, watched: bool, several: bool, price: int) -> str:
         f"{letter}: {answer}" for letter, answer in zip(_LETTERS, answers, strict=False)
     )
     return (
-        f"Hi,\n\nIt's Julian, I made the video {ads} I sent you. I haven't heard back, so I'm "
-        f"guessing something was off with {them}?\n\nPlease just reply with a letter. You can be "
-        f"harsh, I'm building this alone and I truly want to understand you."
+        f"Hi,\n\nIt's Julian, I made the video {ads} I sent you. Was something off with {them}?"
+        "\n\nPlease just reply with a letter. You can be "
+        "harsh, I'm building this alone and I truly want to understand you."
         f"\n\n{lettered}\n\nJulian"
     )
 

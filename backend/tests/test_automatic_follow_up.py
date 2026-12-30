@@ -49,7 +49,7 @@ pytestmark = pytest.mark.django_db
 HOUR = timedelta(hours=1)
 WATCHED = """Hi,
 
-It's Julian, I made the video ad I sent you. I haven't heard back, so I'm guessing something was off with it?
+It's Julian, I made the video ad I sent you. Was something off with it?
 
 Please just reply with a letter. You can be harsh, I'm building this alone and I truly want to understand you.
 
@@ -61,7 +61,7 @@ D: It's good, I just haven't posted it yet
 Julian"""  # noqa: E501
 NOT_WATCHED = """Hi,
 
-It's Julian, I made the video ad I sent you. I haven't heard back, so I'm guessing something was off with it?
+It's Julian, I made the video ad I sent you. Was something off with it?
 
 Please just reply with a letter. You can be harsh, I'm building this alone and I truly want to understand you.
 
@@ -143,7 +143,7 @@ def test_a_video_sent_as_a_file_counts_as_not_watched(mail: FakeMail) -> None:
 
 def test_the_words_for_several_videos_and_another_price() -> None:
     text = writing.automatic_follow_up(watched=True, several=True, price=15)
-    assert "I made the video ads I sent you" in text and "was off with them?" in text
+    assert "I made the video ads I sent you" in text and "Was something off with them?" in text
     assert "A: Watched them, the ads weren't good enough\nB: The ads were fine" in text
     assert "C: $15 is too much (tell me and I'll give you a discount)\nD: They're good" in text
 
