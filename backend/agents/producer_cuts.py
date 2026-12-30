@@ -10,6 +10,7 @@ from chat.models import Message
 from jobs import ad_words, assembly, key_moment, notices, work
 from jobs.models import Job, ProducedItem, Scene
 
+from . import try_on
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import AdTool, _a_planned_job
@@ -69,6 +70,10 @@ class SetCutWindows(AdTool):
             key_window = None
             marked = []
             fits: list[str] = []
+            # The clothes ad's cuts are the Producer's alone: one that trims the key moment is
+            # kept and said, not refused.
+            clothes_ad = try_on.makes_try_on(job)
+            trims: list[str] = []
             choices = {choice.scene: choice for choice in self.windows}
             if len(choices) < len(self.windows):
                 fits.append("A scene named twice uses its last window.")
@@ -107,17 +112,24 @@ class SetCutWindows(AdTool):
                     if choice.start is None and choice.length is None:
                         continue
                 window, lines = _fitted_window(
-                    choice, clip.pk, seconds, clean, opening=scene.pk == parts[0].scene.pk
+                    choice,
+                    clip.pk,
+                    seconds,
+                    clean,
+                    minimum=assembly.minimum_film_seconds(
+                        opening=scene.pk == parts[0].scene.pk, clothes_ad=clothes_ad
+                    ),
                 )
                 fits.extend(lines)
                 if scene.pk == job.key_moment_id:
                     key_window = window
-                    if (moment := work.clip_time_range(scene.key_moment_seconds, clip.pk)) and (
-                        problem := key_moment.window_problem(
-                            scene.number, moment, (window["start"], window["end"])
-                        )
-                    ):
-                        raise Refused(problem)
+                    if moment := work.clip_time_range(scene.key_moment_seconds, clip.pk):
+                        cut = window["start"], window["end"]
+                        if clothes_ad:
+                            if fact := key_moment.trim_fact(scene.number, moment, cut):
+                                trims.append(fact)
+                        elif problem := key_moment.window_problem(scene.number, moment, cut):
+                            raise Refused(problem)
                 requested[choice.scene] = window
 
             changed = []
@@ -137,8 +149,10 @@ class SetCutWindows(AdTool):
                 timeline = work.ad_timeline(parts, music, job=job)
             except assembly.InvalidCutWindow as invalid:
                 raise Refused("\n".join([*_clearing_notes(expired), str(invalid)])) from invalid
-            if key_window is not None and (
-                problem := work.key_moment_cut_problem(job, parts, timeline)
+            if (
+                key_window is not None
+                and not clothes_ad
+                and (problem := work.key_moment_cut_problem(job, parts, timeline))
             ):
                 raise Refused(
                     f"{problem} The requested window was clip seconds "
@@ -150,7 +164,7 @@ class SetCutWindows(AdTool):
                 notices.post_notice(
                     job, notices.CUT_WINDOWS_FITTED, "\n".join(fits), Message.Level.INFO
                 )
-            reply = [*_clearing_notes(expired), *fits]
+            reply = [*_clearing_notes(expired), *fits, *trims]
             ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
             if music is None:
                 reply.append("Make the music before joining the ad.")
@@ -187,7 +201,7 @@ def _fitted_window(
     seconds: float,
     clean: tuple[float, float] | None,
     *,
-    opening: bool,
+    minimum: float,
 ) -> tuple[dict[str, float | int], list[str]]:
     total = Decimal(str(seconds))
     first, last = Decimal(0), total
@@ -224,16 +238,16 @@ def _fitted_window(
     start, end = max(first, start), min(last, end)
     if start >= end:
         start, end = first, last
-    minimum = Decimal(str(assembly.minimum_film_seconds(opening=opening)))
-    short = end - start < minimum
+    shortest = Decimal(str(minimum))
+    short = end - start < shortest
     if short:
-        end = min(last, start + minimum)
-        start = max(first, end - minimum)
+        end = min(last, start + shortest)
+        start = max(first, end - shortest)
     if (start, end) != requested or short:
         notes.append(
             f"Scene {choice.scene}'s window plays clip seconds {float(start):g} to "
             f"{float(end):g}, fitted by code into {where}"
-            + (f" and widened toward {float(minimum):g} seconds" if short else "")
+            + (f" and widened toward {minimum:g} seconds" if short else "")
             + "."
         )
     return {"clip": clip_id, "start": float(start), "end": float(end)}, notes
