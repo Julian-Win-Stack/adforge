@@ -138,7 +138,7 @@ def append_to(call: ToolCall) -> str:
 
 
 def _before_ideas(session: Session) -> str:
-    """The note before the ideas, with the try-on when the page sells clothes a person wears."""
+    """The note before the ideas, with the clothes ad when the page sells clothes a person wears."""
     return CLOTHES_BEFORE_IDEAS if try_on.sells_clothes(session) else BEFORE_IDEAS
 
 

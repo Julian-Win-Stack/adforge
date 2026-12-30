@@ -1219,14 +1219,14 @@ def test_the_clothes_ads_cutting_notes_match_the_tested_words() -> None:
 # wears the clothes in every scene, and no scene is the shop's own photo. The first note also
 # closes saved page answers, so it stays recognizable on replay.
 def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
-    from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS
+    from jobs.picture_rules import BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS
     from jobs.try_on_notes import (
         TRY_ON_BEFORE_IDEAS,
         TRY_ON_PICK_PICTURES_NOTE,
         TRY_ON_PLAN_NOTE,
     )
 
-    assert CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
+    assert OLD_CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
     assert TRY_ON_BEFORE_IDEAS == (
         "This product is clothes a person wears, so idea 1 on the card is a try-on, and it is "
         "your pick. A try-on is one person in one ordinary room, already dressed in the clothes, "
@@ -1306,8 +1306,86 @@ def test_the_three_try_on_notes_match_the_words_julian_judged() -> None:
 def test_the_clothes_ad_notes_match_the_words_julian_judged() -> None:
     from agents.plan_card import A_CLOTHES_AD
     from agents.plan_tools import CLOTHES_AD_ADVICE
-    from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
+    from jobs.clothes_ad_notes import (
+        CLOTHES_AD_BEFORE_IDEAS,
+        CLOTHES_AD_PICK_PICTURES_NOTE,
+        CLOTHES_AD_PLAN_NOTE,
+    )
+    from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS
 
+    assert CLOTHES_BEFORE_IDEAS == f"{BEFORE_IDEAS}\n{CLOTHES_AD_BEFORE_IDEAS}"
+    assert CLOTHES_AD_BEFORE_IDEAS == (
+        "This product is clothes a person wears, so idea 1 on the card is the clothes ad, and "
+        "it is your pick. The goal of the clothes ad is to show how beautiful the piece is on a "
+        "person, so that the viewer wants it. Test every shot and every line against that: does "
+        "it make someone want this piece? What does not is left out. The ad shows one person "
+        "wearing the piece where it belongs and looks its best. The piece is on from the first "
+        "frame and in every shot. Nobody talks. Music with a clear beat plays, and the ad is "
+        "many short shots cut on that beat. A thin story may carry it, such as leaving the "
+        "house to go out, and it stays thin: it only gives the person a reason to move and the "
+        "ad a reason to change places.\n"
+        "First find what is special about this piece, before you write a shot. Read the page's "
+        "words and look at its photos: the photos show things the words leave out, such as the "
+        "cut, a trim, the stitching or how a collar sits. For each one, note where you found "
+        "it. How a part looks may come from a photo. A claim (a fabric, stretch, a number, what "
+        "it does) comes only from the page's words. Then sort each one by how a picture can "
+        "show it:\n"
+        "- The eye can see it up close with no line to explain it (a trim, a print, hardware, a "
+        "seam, the cut): it gets a close shot, and only if a shop photo shows it.\n"
+        "- A movement of the body proves it (stretch, room to move, how it hangs, swings or "
+        "keeps its shape): it gets a proof shot, the movement done for real in the place. For "
+        "invented stretch trousers: a deep crouch to tie a shoe.\n"
+        "- Neither shows it (how it is made, how long it lasts, a practical detail the eye "
+        "cannot check): it gets no shot. A hand on plain cloth under a claim proves nothing.\n"
+        "Keep the ones that make a buyer want to wear this piece. A practical detail that does "
+        "not make it look better to wear can stay out of the ad. A plain piece has little for a "
+        "close shot: it gets more shots of the whole look moving and more proof shots, and one "
+        "close shot or none.\n"
+        "Where it is: you choose. Pick the place or places where this piece belongs and looks "
+        "its best: what the page says it is for, and a background whose colours and light set "
+        "the piece off. The place can change during the ad when that shows the piece better, "
+        "and one place is fine when it does not.\n"
+        "Its shots: about 8, a look on screen for about 2 seconds and a close shot or a proof "
+        "for about 1, about 14 seconds in all, 17 to 18 with the end card. The same person "
+        "wears the same clothes in every one, and every shot is a new picture drawn with the "
+        "clothes on that person in that shot's place. Each shot is one of three kinds:\n"
+        "- A look: the whole piece on the person as they move through the place, full length or "
+        "from the knees up. The first shot is a look and the last is a look.\n"
+        "- A close shot of one thing the eye can see, worn, while the person carries on. The "
+        "camera is close, the part fills the frame and the fabric stays still. A part a hand "
+        "uses is used once, such as a hand sliding into the hidden pocket. Hands never pull or "
+        "stretch the fabric, because the video model redraws fabric that is pulled. The shop's "
+        "photo of that part is what its picture is drawn from.\n"
+        "- A proof: the one body movement that shows a claim, seen wide enough to read.\n"
+        "Every shot earns its place: the viewer sees something in it that no other shot shows. "
+        "Two shots never show the same thing from the same distance. Open on the strongest "
+        "look, mix the kinds, and end on the piece seen whole.\n"
+        "Each shot is one simple movement that is already under way in its first frame and "
+        "still going in its last: walking, taking the stairs, pushing a door open, swinging a "
+        "leg over a bike. Nothing has to start or finish inside a shot, because the edit keeps "
+        "the best second or two of each clip. The person is alive in it: head up, eyes on where "
+        "they are going or on what they are doing, never down at the clothes or the floor. "
+        "Nobody turns within a shot: the video model invents any side that the starting picture "
+        "does not show, so the camera sees only a side a shop photo shows.\n"
+        "Lines on screen: one or two in the whole ad, and the end card. A line goes only on the "
+        "shot whose picture proves it while it is read, such as '4-way stretch' over the "
+        "crouch. It is a fact from the page in a few words, with claims, numbers and materials "
+        "in the shop's own wording. It never names what the picture already shows, and most "
+        "shots have none. When the page has reviews, one of the lines may be a real review, or "
+        "a part of one, word for word, on the last shot.\n"
+        "The clothes ad has at most a thin story, so the advice above about the want, the story "
+        "order, the two pictures test, what the person misses and the change do not apply to "
+        "it. In its boxes: write 'Clothes ad' in kind and 'product shots' in story_shape. In "
+        "why_it_matters, list the special things you found, and for each one where you found it "
+        "(the page's words or which photo) and which it got: a close shot, a proof shot, a "
+        "line, or nothing. In proof, say for each shot its kind, its place, what it shows that "
+        "no other shot shows, and why it makes someone want the piece. Write 'product shots, "
+        "thin story' in buyer_moment, belief, change, sentence and two_pictures_test, and tell "
+        "the shots in story, in order, with each one's place.\n"
+        "The other two ideas are chosen as said above, with the clothes ad in the place of one "
+        "story. When the shop owner asked for something else, such as product shots only or no "
+        "people, their words decide."
+    )
     assert A_CLOTHES_AD == "This idea is the clothes ad: short shots, not a story."
     assert CLOTHES_AD_PICK_PICTURES_NOTE == (
         "Now give each shot of the picked idea its picture, without rewriting the idea around the "

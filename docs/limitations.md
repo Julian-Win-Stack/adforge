@@ -29,6 +29,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - **A joined page or item** ([ADR 0059](adr/0059-two-products-shown-together-are-one-product-with-two-pieces.md)) is built and tested only for two clothing items worn together by one person. It can't be taken out of a chat again: the owner starts a new chat. Sizes, options and the shop's price come from the first page only. A shot that shows the pieces without a person wearing them is drawn from its one photo. Whether a product is tiny is measured on the first item only. An item drawn small can still fail its check after its redraw, as in a one-item ad: in two real runs (207 and 326 px, then 377 px on the longer side) no small item passed after it (2026-12-23).
 
+- **A clothes ad cut in the same answer that makes its music.** The app tells the Producer the music's beats at its next turn. When the Producer makes the music and sets the cuts in one answer, the beats come after those cuts. The answer to the cuts still says how far each one is from a beat when the beats are saved, so the Producer can cut again. It didn't happen in the 5 test ads. (Spec #2160, 2026-12-29.)
+
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
 
 - **Product-shots ads show the shop's model as photographed.** A product photo with the shop's own model is used as it is, face included, with no face swap and no made-up person. Only when the owner asks for a made-up person is one created and swapped into the scenes whose photo shows the model, and only those scenes are made again. Person-talking ads still swap every stranger's face for the presenter. (#775, 2026-11-27.)

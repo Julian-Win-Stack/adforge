@@ -1,5 +1,5 @@
-"""The try-on ad for clothes: told only when the page sells clothes, marked on the card,
-planned at the go in place of a story (spec #2148)."""
+"""Clothes on the Ideas card: the clothes ad is told only when the page sells clothes (spec
+#2160), and a try-on in an older chat keeps its mark and its own go (spec #2148)."""
 
 from copy import deepcopy
 from typing import Any
@@ -13,7 +13,12 @@ from gateway.models import ModelCall
 from gateway.types import ToolUse
 from jobs import clothes_ad, page_text
 from jobs.models import Job, PlanCard
-from jobs.picture_rules import BEFORE_IDEAS, CLOTHES_BEFORE_IDEAS, split_picture_answer
+from jobs.picture_rules import (
+    BEFORE_IDEAS,
+    CLOTHES_BEFORE_IDEAS,
+    OLD_CLOTHES_BEFORE_IDEAS,
+    split_picture_answer,
+)
 from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
 from .test_plan_card import CARD
@@ -55,7 +60,7 @@ def test_a_page_answer_without_the_clothes_box_means_no() -> None:
     ],
     ids=["no page", "an older answer", "not clothes", "clothes", "the latest page", "it failed"],
 )
-def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_try_on_note(
+def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_clothes_ad_note(
     ad: Job,  # noqa: F811
     pages: list[dict[str, bool]],
     clothes: bool,
@@ -71,7 +76,11 @@ def test_only_a_chat_whose_latest_page_sells_clothes_gets_the_try_on_note(
 
 
 @pytest.mark.django_db
-def test_a_summary_that_cut_the_page_away_gives_the_try_on_note_again(ad: Job) -> None:  # noqa: F811
+@pytest.mark.parametrize("told", [CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS])
+def test_a_summary_that_cut_the_page_away_gives_the_clothes_ad_note(
+    ad: Job,  # noqa: F811
+    told: str,
+) -> None:
     _page_read(ad, clothes_worn=True)
     session = ad.session
     assert session is not None
@@ -83,7 +92,7 @@ def test_a_summary_that_cut_the_page_away_gives_the_try_on_note_again(ad: Job) -
         arguments={},
         finished_at=timezone.now(),
         tip_files=list(producer_tips.PAGE),
-        result=f"Read the page.\n\n{CLOTHES_BEFORE_IDEAS}",
+        result=f"Read the page.\n\n{told}",
     )
 
     _, _, cut_away = producer_tips.for_summary(session, [])
@@ -93,11 +102,9 @@ def test_a_summary_that_cut_the_page_away_gives_the_try_on_note_again(ad: Job) -
     assert (cut_away, in_view) == (CLOTHES_BEFORE_IDEAS, "")
 
 
-def test_the_clothes_closing_is_split_from_the_page_answer() -> None:
-    assert split_picture_answer(f"Page and advice.\n\n{CLOTHES_BEFORE_IDEAS}") == (
-        "Page and advice.",
-        CLOTHES_BEFORE_IDEAS,
-    )
+@pytest.mark.parametrize("closing", [CLOTHES_BEFORE_IDEAS, OLD_CLOTHES_BEFORE_IDEAS])
+def test_a_clothes_closing_new_or_saved_is_split_from_the_page_answer(closing: str) -> None:
+    assert split_picture_answer(f"Page and advice.\n\n{closing}") == ("Page and advice.", closing)
 
 
 @pytest.mark.django_db

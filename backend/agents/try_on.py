@@ -1,5 +1,5 @@
-"""The try-on ad for clothes: which chats are told about it, and how the clothes ad and a
-try-on are marked on the card. The try-on's words are in jobs/try_on_notes.py."""
+"""Clothes on the Ideas card: which chats are told about the clothes ad, and how it and an older
+chat's try-on are marked. Their words are in jobs/clothes_ad_notes.py and jobs/try_on_notes.py."""
 
 from typing import Any
 
