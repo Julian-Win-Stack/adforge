@@ -1373,3 +1373,19 @@ def test_the_clothes_ad_changes_one_passage_of_each_people_note() -> None:
         "heading.",
     )
     assert CLOTHES_AD_PEOPLE_FILM_FACT == f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+
+
+# Julian approved a key moment that does not block a short cut in the clothes ad, and its first
+# look without the length check, Dec 29 2026 (spec #2160).
+def test_the_clothes_ads_cuts_are_told_in_the_words_julian_approved() -> None:
+    from agents.producer_versions import CHECK_FRAMES, CHECK_FRAMES_AND_LENGTH
+    from jobs.key_moment import trim_fact
+
+    assert trim_fact(3, (1, 2.5), (0.2, 1.4)) == (
+        "Scene 3's key moment is at clip seconds 1 to 2.5, and this window plays 0.4 seconds "
+        "of it. The window is kept."
+    )
+    assert CHECK_FRAMES == "Check for black or frozen frames."
+    assert CHECK_FRAMES_AND_LENGTH == (
+        "Check for black or frozen frames and a length more than half a second off the target."
+    )

@@ -74,6 +74,7 @@ from . import (
     assembly,
     auto_fix,
     clip_judge,
+    clothes_ad,
     cut_out,
     firecrawl,
     joined_pages,
@@ -4940,7 +4941,10 @@ def _same_cut_window(first: tuple[float, float], second: tuple[float, float]) ->
 
 
 def key_moment_cut_problem(job: Job, scenes: list[SceneCut], timeline: AdTimeline) -> str:
-    """A join must retain the mark for the current key-moment clip."""
+    """A join must retain the mark for the current key-moment clip. The clothes ad's cuts may
+    trim it, so nothing here stops them (set_cut_windows says when a window it is given does)."""
+    if clothes_ad.makes_clothes_ad(job):
+        return ""
     for part, cut in zip(scenes, timeline.cuts, strict=True):
         scene, clip = part.scene, part.clip
         if scene.pk != job.key_moment_id or clip is None or scene.key_moment_seconds is None:
