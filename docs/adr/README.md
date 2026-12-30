@@ -43,7 +43,7 @@ so you can follow how the design changed.
 | [0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md) | Dec 14 | A drawn product shot is drawn bare first, with no wide guide picture | |
 | [0038](0038-take-paste-by-default-off-main.md) | Dec 14 | Paste by default taken off main; the bare-first drawing stays | Supersedes 0036 |
 | [0039](0039-old-pictures-leave-the-producers-chat-on-bedrock.md) | Dec 15 | Old pictures leave the Producer's chat where pictures go inside the request | Amends 0026 |
-| [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) | Dec 16 | Pictures are drawn on gpt-image-2.6-sunburst; the Azure money fallback stays on 2.5 | |
+| [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) | Dec 16 | Pictures are drawn on gpt-image-2.6-sunburst; the Azure money fallback stays on 2.5 | [0071](0071-draw-pictures-on-azure-first.md), in part |
 | [0041](0041-give-model-facts-before-the-producer-writes.md) | Dec 16 | Give model facts before writing and start product shots from the photo chosen in the plan | |
 | [0042](0042-tell-the-producer-how-people-are-written-at-four-moments.md) | Dec 17 | Tell the Producer how people are written at four moments | |
 | [0044](0044-plan-product-shots-from-real-pictures.md) | Dec 18 | Plan product shots from real pictures first and explain the five ways to make a shot | Extends 0041 |
@@ -70,6 +70,7 @@ so you can follow how the design changed.
 | [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) | Dec 29 | The app finds the music's beats and tells them, and the Producer picks every cut; the clothes ad takes the try-on's place in new chats | Adds to [0028](0028-silent-clips-play-to-the-kept-end.md); amended by [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) |
 | [0069](0069-tell-the-clothes-ad-longer-shots-and-keep-the-apps-floor.md) | Dec 30 | The clothes ad has 6 or 7 shots and the Producer is told none plays under 1.5 seconds; the app's floor stays 1 second | Amends [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) |
 | [0070](0070-a-silent-shop-gets-one-follow-up-by-itself.md) | Dec 30 | A shop silent after its video gets one follow-up by itself, with fixed words and code deciding when | |
+| [0071](0071-draw-pictures-on-azure-first.md) | Dec 30 | Pictures are drawn on Azure first (2.6, then 2.5); OpenAI draws only for shop owners' accounts, or after Azure's safety filter refused | Replaces [0040](0040-draw-pictures-on-image-2-6-with-azure-on-2-5.md) in part |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

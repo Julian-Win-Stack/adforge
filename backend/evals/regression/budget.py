@@ -164,12 +164,14 @@ class SpendLedger:
             raise SpendLimitReached("spend reached 1.5 times the run's estimate")
 
     def pace(self, model: str, provider: str) -> None:
+        from django.conf import settings
+
         from gateway import catalog
 
         if not self.pacing:
             return
         if model in catalog.PRICE_PER_MILLION_PICTURE_TOKENS:
-            gap = 30.1 if provider == "azure" else 3.1
+            gap = 60 / settings.AZURE_PICTURES_PER_MINUTE if provider == "azure" else 3.1
         elif model in catalog.PRICE_PER_MILLION_TOKENS:
             gap = 0.4
         else:

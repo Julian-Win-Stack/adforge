@@ -12,7 +12,7 @@ from agents.loop import Refused, ToolResult
 from agents.models import ToolCall
 from agents.scene_prompts import PRODUCT_DESIGN_LINE, PictureEdit, edit_prompt
 from chat.models import Message
-from gateway.gateway import draw_picture, edit_picture
+from gateway.gateway import draw_picture, edit_picture, refused_everywhere
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -111,8 +111,9 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
     direct = lifecycle._calls(window.agent_fix).filter(
         scene_run=window,
         tool=DRAW_PURPOSE,
-        model_calls__purpose=DRAW_PURPOSE,
-        model_calls__error__startswith=f"{BlockedBySafetyFilter.__name__}:",
+        pk__in=refused_everywhere(
+            ModelCall.objects.filter(purpose=DRAW_PURPOSE, tool_call__scene_run=window)
+        ).values("tool_call"),
     )
     if except_call is not None:
         direct = direct.exclude(pk=except_call.pk)
@@ -304,7 +305,7 @@ def draw_starting_picture(
         .first()
     )
     try:
-        if drawing_calls.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exists():
+        if refused_everywhere(drawing_calls).exists():
             raise BlockedBySafetyFilter("the earlier draw was refused")
         if previous and previous.output:
             key = str(previous.output["file"])

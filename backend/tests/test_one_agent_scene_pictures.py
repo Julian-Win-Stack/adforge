@@ -460,9 +460,19 @@ def test_the_run_can_reuse_a_picture_and_refuses_a_seventh_draw(
     assert len(handoffs("draw_scene_picture")) == 6
 
 
+@pytest.mark.parametrize("azure_refused_first", [False, True])
 def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    settings: Settings,
+    azure_refused_first: bool,
 ) -> None:
+    if azure_refused_first:
+        settings.AZURE_PICTURES_KEY = "azure-key"
+        settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
+        fake_model.respond("draw_scene_picture", *[BlockedBySafetyFilter("refused")] * 2)
+    asks = 3 if azure_refused_first else 1
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("produce", turn(calls=[draw()]))
     fake_model.respond("check_scene_picture", WorkerStopped(), PICTURE_PASSES)
@@ -470,13 +480,13 @@ def test_restarting_a_paid_draw_recovers_the_picture_without_drawing_again(
 
     with pytest.raises(WorkerStopped):
         steps.run_next()
-    assert len(handoffs("draw_scene_picture")) == 1
+    assert len(handoffs("draw_scene_picture")) == asks
     assert not recent_results(fake_model)
 
     tasks.carry_on_after_the_worker_starts()
     steps.run_held()
 
-    assert len(handoffs("draw_scene_picture")) == 1
+    assert len(handoffs("draw_scene_picture")) == asks
     [result] = recent_results(fake_model)
     assert "starting pictures 1 of 6" in result.text
     assert result.pictures

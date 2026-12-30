@@ -21,7 +21,6 @@ import PIL.Image
 import pytest
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
-from rest_framework.test import APIClient
 from werkzeug import Request, Response
 
 from adforge import file_store, retry
@@ -29,6 +28,7 @@ from adforge import settings as app_settings
 from adforge.retry import OutsideServiceDown
 from adforge.settings import (
     azure_pictures_account,
+    azure_pictures_per_minute,
     azure_setting,
     openai_account,
     openai_pictures_account,
@@ -36,7 +36,7 @@ from adforge.settings import (
     second_azure_account,
 )
 from chat.models import Session
-from gateway import catalog, creatify_adapter, fal_adapter, gateway
+from gateway import catalog, creatify_adapter, fal_adapter
 from gateway.creatify_adapter import CreatifyProvider
 from gateway.elevenlabs_adapter import ElevenLabsProvider
 from gateway.fal_adapter import FalProvider
@@ -67,10 +67,10 @@ from gateway.types import (
     Word,
 )
 from jobs import page
-from jobs.models import Job, Product
+from jobs.models import Job
 from jobs.notices import warnings_for_ad
 
-from .conftest import openai_turn, openai_turn_response, picture, recorded, shop_owner
+from .conftest import openai_turn, openai_turn_response, picture, shop_owner
 from .test_assembly import generate
 
 pytestmark = pytest.mark.django_db
@@ -1329,11 +1329,10 @@ def test_a_clip_whose_reply_from_creatify_is_lost_isnt_asked_for_again(
     assert ModelCall.objects.get().outcome == ModelCall.Outcome.FAILED
 
 
-def test_with_azure_set_up_a_portrait_is_still_drawn_on_openai(
+def test_with_azure_set_up_openais_pictures_keep_their_own_account(
     httpserver: HTTPServer, settings: Settings
 ) -> None:
-    # Pictures always go to OpenAI's own API, while Azure answers the other calls (Julian
-    # 2026-10-20: "always use OpenAI API for image generation").
+    # OpenAI's picture account stays OpenAI's own, while Azure answers the other calls.
     environ = {
         "OPENAI_API_KEY": "sk-openai",
         "OPENAI_BASE_URL": httpserver.url_for("/v1"),
@@ -1559,42 +1558,38 @@ def test_an_edit_with_low_moderation_preserves_the_refusal_stage(
     assert refusal.value.of_what_was_made is (stage == "output")
 
 
-def test_an_edit_keeps_azures_moderation_default_and_records_why(
-    httpserver: HTTPServer,
-    settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-    api: APIClient,
-    session_id: str,
+def test_only_openai_is_sent_an_edits_moderation(
+    httpserver: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings.OPENAI_PICTURES_KEY = "sk-test"
     settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = httpserver.url_for("/azure/openai/v1/")
-    session = Session.objects.get(pk=session_id)
-    job = Job.objects.create(session=session, product=Product.objects.create(session=session))
     start = file_store.save("start.png", picture(72, 128, (180, 150, 120)))
     made = picture(72, 128, (200, 180, 160))
+    sent: list[Any] = []
 
-    httpserver.expect_oneshot_request("/v1/images/edits", method="POST").respond_with_json(
-        OUT_OF_MONEY, status=429
-    )
+    def refuse(request: Request) -> Response:
+        sent.append(request.form.get("moderation"))
+        return Response(
+            json.dumps(moderation_blocked("input")), status=400, content_type="application/json"
+        )
 
     def reply(request: Request) -> Response:
-        assert "moderation" not in request.form
+        sent.append(request.form.get("moderation"))
         return Response(
             json.dumps({"created": 1, "data": [{"b64_json": base64.b64encode(made).decode()}]}),
             content_type="application/json",
         )
 
-    httpserver.expect_oneshot_request(
-        "/azure/openai/v1/images/edits", method="POST"
-    ).respond_with_handler(reply)
-    provider = OpenAIProvider()
-    dispatch = Mock(wraps=provider.edit)
-    monkeypatch.setattr(provider, "edit", dispatch)
-    with use_model(provider):
+    httpserver.expect_request("/azure/openai/v1/images/edits", method="POST").respond_with_handler(
+        refuse
+    )
+    httpserver.expect_request("/v1/images/edits", method="POST").respond_with_handler(reply)
+
+    with use_model(OpenAIProvider()):
         key = edit_picture(
-            job=job,
+            job=None,
             purpose="make_starting_picture",
             prompt="Make the plain background lighter.",
             pictures=[start],
@@ -1602,14 +1597,10 @@ def test_an_edit_keeps_azures_moderation_default_and_records_why(
         )
 
     assert file_store.read(key) == made
-    openai_call, azure_call = (asked.kwargs for asked in dispatch.call_args_list)
-    assert openai_call["on_azure"] is False and openai_call["moderation"] == "low"
-    assert azure_call["on_azure"] is True and "moderation" not in azure_call
-    assert ModelCall.objects.get(provider="openai").handoff["moderation"] == "low"
-    assert "moderation" not in ModelCall.objects.get(provider="azure").handoff
-    [(level, notice)] = recorded(api, session_id, kind="azure_picture_moderation_default")
-    assert level == "info"
-    assert "Azure OpenAI" in notice and "deployment's moderation setting" in notice
+    assert sent == [None, None, "low"]
+    assert [
+        (call.provider, call.handoff.get("moderation")) for call in ModelCall.objects.order_by("id")
+    ] == [("azure", None), ("azure", None), ("openai", "low")]
 
 
 def test_a_picture_the_filter_refuses_once_drawn_is_drawn_again_and_kept(
@@ -1678,10 +1669,8 @@ def test_the_app_says_at_start_where_pictures_and_other_calls_go(
 
     apps.get_app_config("gateway").ready()
 
-    assert (
-        "Pictures are drawn on api.openai.com; text and vision calls go to "
-        "ours.openai.azure.com" in caplog.text
-    )
+    assert "Text and vision calls go to ours.openai.azure.com" in caplog.text
+    assert "every picture is drawn on api.openai.com" in caplog.text
 
 
 def test_the_app_says_at_start_when_pictures_have_no_openai_key(
@@ -1695,7 +1684,9 @@ def test_the_app_says_at_start_when_pictures_have_no_openai_key(
 
     apps.get_app_config("gateway").ready()
 
-    assert "OPENAI_API_KEY is not set: every picture will fail" in caplog.text
+    assert (
+        "OPENAI_API_KEY is not set: every picture sent to api.openai.com will fail" in caplog.text
+    )
 
 
 # What OpenAI answers a call with once the account's spend limit or quota is reached.
@@ -1732,34 +1723,30 @@ def test_a_picture_openai_refuses_for_money_is_said_so_and_not_asked_again(
     [(None, "our-picture-deployment"), ("medium", "our-picture-deployment"), (None, "")],
     ids=["default-high", "explicit-medium", "no-deployment-named"],
 )
-def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deployment(
+def test_each_azure_picture_model_is_asked_by_its_deployments_name(
     httpserver: HTTPServer,
     settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
     quality: PictureQuality | None,
     deployment: str,
 ) -> None:
-    settings.OPENAI_PICTURES_KEY = "sk-openai"
-    settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/v1")
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = httpserver.url_for("/openai/v1/")
     settings.AZURE_PICTURES_DEPLOYMENT = deployment
-    monkeypatch.setattr(gateway, "_wait", lambda seconds: None)
     portrait = picture(720, 1280, (180, 150, 120))
     purpose = "draw_person" if quality is None else "make_picture"
     request = {"prompt": "A potter.", "size": "720x1280", "quality": quality or "high"}
-    httpserver.expect_oneshot_request(
-        "/v1/images/generations",
-        method="POST",
-        headers={"Authorization": "Bearer sk-openai"},
-        json={**request, "model": catalog.MODEL_FOR_PURPOSE[purpose]},
-    ).respond_with_json(OUT_OF_MONEY, status=429)
+    # A deployment that isn't there counts as down, so the next model draws.
     httpserver.expect_oneshot_request(
         "/openai/v1/images/generations",
         method="POST",
         headers={"Authorization": "Bearer azure-key"},
-        # Azure has no copy of 2.6: it is always asked for its 2.5 copy, by the deployment's
-        # name when one is set.
+        json={**request, "model": "gpt-image-2.6-sunburst"},
+    ).respond_with_json({"error": {"code": "DeploymentNotFound", "message": "Gone"}}, status=404)
+    httpserver.expect_oneshot_request(
+        "/openai/v1/images/generations",
+        method="POST",
+        headers={"Authorization": "Bearer azure-key"},
+        # The deployment setting names 2.5's deployment only.
         json={**request, "model": deployment or "gpt-image-2.5-sunburst"},
     ).respond_with_json(
         {"created": 1_789_849_905, "data": [{"b64_json": base64.b64encode(portrait).decode()}]}
@@ -1773,12 +1760,12 @@ def test_once_openai_refuses_a_picture_for_money_it_is_drawn_on_azures_deploymen
     assert [
         (call.provider, call.model, call.outcome) for call in ModelCall.objects.order_by("id")
     ] == [
-        ("openai", "gpt-image-2.6-sunburst", "failed"),
+        ("azure", "gpt-image-2.6-sunburst", "failed"),
         ("azure", "gpt-image-2.5-sunburst", "succeeded"),
     ]
 
 
-def test_the_app_says_at_start_where_pictures_go_once_openai_refuses_for_money(
+def test_the_app_says_at_start_where_pictures_are_drawn(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
     from django.apps import apps
@@ -1786,19 +1773,17 @@ def test_the_app_says_at_start_where_pictures_go_once_openai_refuses_for_money(
     settings.OPENAI_PICTURES_KEY = "sk-openai"
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
-    settings.AZURE_PICTURES_DEPLOYMENT = "our-picture-deployment"
-    settings.AZURE_PICTURES_PER_MINUTE = 2
+    settings.AZURE_PICTURES_PER_MINUTE = 8
 
     apps.get_app_config("gateway").ready()
 
     assert (
-        "Once OpenAI refuses a picture for money, that session's pictures are drawn on "
-        "ours.openai.azure.com (deployment our-picture-deployment), at most 2 a minute"
-        in caplog.text
+        "Pictures are drawn on ours.openai.azure.com (gpt-image-2.6-sunburst, then "
+        "gpt-image-2.5-sunburst), at most 8 a minute each" in caplog.text
     )
 
 
-def test_the_app_says_at_start_when_nothing_draws_pictures_openai_refuses_for_money(
+def test_the_app_says_at_start_when_every_picture_goes_to_openai(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
     from django.apps import apps
@@ -1808,7 +1793,7 @@ def test_the_app_says_at_start_when_nothing_draws_pictures_openai_refuses_for_mo
 
     apps.get_app_config("gateway").ready()
 
-    assert "a picture OpenAI refuses for money fails" in caplog.text
+    assert "every picture is drawn on api.openai.com" in caplog.text
 
 
 def test_without_both_azure_settings_no_picture_is_drawn_on_azure() -> None:
@@ -1841,7 +1826,7 @@ def test_a_picture_made_from_others_on_azure_is_asked_of_azures_deployment(
     ).respond_with_handler(reply)
 
     drawn = OpenAIProvider().edit(
-        model="gpt-image-2.6-sunburst",
+        model="gpt-image-2.5-sunburst",
         prompt="She holds the mug up.",
         pictures=[picture(720, 1280, (180, 150, 120))],
         size="1376x1712",
@@ -1909,7 +1894,7 @@ def test_a_picture_azure_is_too_busy_for_is_asked_again_when_azure_says(
     assert slept == [31.0]
 
 
-def test_with_no_deployment_named_azure_is_asked_for_its_copy_of_image_2_5(
+def test_with_no_deployment_named_azure_is_asked_for_the_model_itself(
     httpserver: HTTPServer, settings: Settings
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
@@ -1926,7 +1911,7 @@ def test_with_no_deployment_named_azure_is_asked_for_its_copy_of_image_2_5(
         },
     ).respond_with_json({"created": 1, "data": [{"b64_json": base64.b64encode(portrait).decode()}]})
 
-    drawn = OpenAIProvider().draw(model="gpt-image-2.6-sunburst", prompt="A.", on_azure=True)
+    drawn = OpenAIProvider().draw(model="gpt-image-2.5-sunburst", prompt="A.", on_azure=True)
 
     assert drawn.data == portrait
 
@@ -2061,7 +2046,7 @@ def test_the_agent_and_owner_are_told_which_work_a_service_out_of_money_stopped(
     assert why_it_failed_plainly(RefusedForMoney("quota")) == f"{NO_PICTURE_MONEY}."
 
 
-def test_another_service_out_of_money_never_moves_pictures_to_azure(
+def test_another_service_out_of_money_never_keeps_a_users_pictures_off_openai(
     fake_model: Any, settings: Settings
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
@@ -2079,13 +2064,14 @@ def test_another_service_out_of_money_never_moves_pictures_to_azure(
         outcome=ModelCall.Outcome.FAILED,
         error="RefusedForMoney: fal refused it for money (403): Exhausted balance",
     )
+    fake_model.respond("draw_person", *[BlockedBySafetyFilter("refused")] * 2)
 
     draw_picture(job=job, purpose="draw_person", prompt="A potter.")
 
-    assert fake_model.pictures_drawn_on == ["openai"]
+    assert fake_model.pictures_drawn_on == ["azure", "azure", "openai"]
 
 
-def test_every_picture_is_drawn_on_image_2_6_and_azure_keeps_its_2_5_copy() -> None:
+def test_every_picture_is_drawn_on_image_2_6_with_azures_2_5_behind_it() -> None:
     picture_purposes = [
         purpose
         for purpose, model in catalog.MODEL_FOR_PURPOSE.items()
@@ -2096,7 +2082,7 @@ def test_every_picture_is_drawn_on_image_2_6_and_azure_keeps_its_2_5_copy() -> N
     assert {catalog.MODEL_FOR_PURPOSE[purpose] for purpose in picture_purposes} == {
         "gpt-image-2.6-sunburst"
     }
-    assert catalog.AZURE_PICTURE_MODEL == "gpt-image-2.5-sunburst"
+    assert catalog.AZURE_PICTURE_MODELS == ("gpt-image-2.6-sunburst", "gpt-image-2.5-sunburst")
 
 
 def test_a_2_6_picture_is_priced_like_a_2_5_one() -> None:
@@ -2156,3 +2142,11 @@ def test_a_machine_sets_its_own_picture_pace(value: str | None, rate: int) -> No
 def test_a_picture_pace_below_one_stops_the_app_at_startup(value: str) -> None:
     with pytest.raises(ValueError, match="OPENAI_PICTURES_PER_MINUTE"):
         openai_pictures_per_minute({"OPENAI_PICTURES_PER_MINUTE": value})
+    with pytest.raises(ValueError, match="ADFORGE_AZURE_PICTURES_PER_MINUTE"):
+        azure_pictures_per_minute({"ADFORGE_AZURE_PICTURES_PER_MINUTE": value})
+
+
+def test_the_live_machine_and_the_test_box_share_azures_ten_pictures_a_minute() -> None:
+    live = azure_pictures_per_minute({})
+    test_box = azure_pictures_per_minute({"ADFORGE_AZURE_PICTURES_PER_MINUTE": "2"})
+    assert live + test_box == 10

@@ -67,6 +67,11 @@ logger = logging.getLogger(__name__)
 
 # Errors that may pass if we try again. Anything else (bad request, bad key) will not.
 _WORTH_RETRYING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
+_DEPLOYMENT_UNUSABLE = (
+    openai.AuthenticationError,
+    openai.PermissionDeniedError,
+    openai.NotFoundError,
+)
 # What OpenAI answers with once the account's spend limit or quota is reached. It comes as a
 # rate limit (429), but trying again in a few seconds gets the same answer.
 _OUT_OF_MONEY_CODES = {"insufficient_quota", "billing_hard_limit_reached"}
@@ -107,7 +112,7 @@ class OpenAIProvider:
             max_retries=0,
             timeout=catalog.ANSWER_SECONDS,
         )
-        # Pictures are drawn on OpenAI's own servers, whichever answers the other calls.
+        # OpenAI's own servers, which draw what Azure can't (ADR 0071).
         self._pictures_client = (
             openai.OpenAI(
                 api_key=settings.OPENAI_PICTURES_KEY,
@@ -118,7 +123,7 @@ class OpenAIProvider:
             if settings.OPENAI_PICTURES_KEY
             else None
         )
-        # Our Azure copy of the picture model, which draws once OpenAI refuses for money.
+        # Our Azure copies of the picture models, asked before OpenAI's own servers.
         self._azure_pictures_client = (
             openai.OpenAI(
                 api_key=settings.AZURE_PICTURES_KEY,
@@ -400,7 +405,8 @@ class OpenAIProvider:
             _asked(
                 lambda: client.images.generate(
                     model=asked_for, prompt=prompt, size=_PORTRAIT_SIZE, quality=quality
-                )
+                ),
+                on_azure=on_azure,
             ),
         )
 
@@ -431,24 +437,22 @@ class OpenAIProvider:
                     quality=quality,
                     # The SDK exposes moderation on generations but not on edits.
                     extra_body={"moderation": moderation} if moderation and not on_azure else None,
-                )
+                ),
+                on_azure=on_azure,
             ),
         )
 
     def _picture_client(self, model: str, on_azure: bool) -> tuple[openai.OpenAI, str]:
-        """The client to draw with, and the model's name there. Azure only has a copy of
-        catalog.AZURE_PICTURE_MODEL, so it is always asked for that, by its deployment's name
-        when one is set, whatever `model` OpenAI would draw on."""
+        """The client to draw with, and the model's name there. Azure's deployments have
+        their models' names, but 2.5's may be named by ADFORGE_AZURE_PICTURES_DEPLOYMENT."""
         if on_azure:
             if self._azure_pictures_client is None:
                 raise NotSetUp(
-                    "Pictures are drawn on Azure once OpenAI refuses for money, and "
-                    "ADFORGE_AZURE_OPENAI_KEY or ADFORGE_AZURE_OPENAI_BASE_URL is not set"
+                    "A picture was sent to Azure, and ADFORGE_AZURE_OPENAI_KEY or "
+                    "ADFORGE_AZURE_OPENAI_BASE_URL is not set"
                 )
-            return (
-                self._azure_pictures_client,
-                settings.AZURE_PICTURES_DEPLOYMENT or catalog.AZURE_PICTURE_MODEL,
-            )
+            named = settings.AZURE_PICTURES_DEPLOYMENT if model == "gpt-image-2.5-sunburst" else ""
+            return self._azure_pictures_client, named or model
         if self._pictures_client is None:
             raise NotSetUp("Pictures are drawn on OpenAI's own API, and OPENAI_API_KEY is not set")
         return self._pictures_client, model
@@ -542,9 +546,10 @@ class _InputsAsWritten:
             self._tell(ToolInputSoFar(tool, arguments, ended=ended))
 
 
-def _asked(ask: Callable[[], ImagesResponse]) -> ImagesResponse:
+def _asked(ask: Callable[[], ImagesResponse], *, on_azure: bool = False) -> ImagesResponse:
     """A picture model's reply to `ask`, its errors raised as the gateway tells them apart:
-    out of money, worth trying again, blocked by the safety filter, or the request's own."""
+    out of money, worth trying again, blocked by the safety filter, or the request's own. A
+    deployment that is gone or refuses our key counts as down: another model can draw."""
     try:
         return ask()
     except openai.APIStatusError as error:
@@ -554,6 +559,8 @@ def _asked(ask: Callable[[], ImagesResponse]) -> ImagesResponse:
             raise OutsideServiceDown(str(error), retry_after=_retry_after(error)) from error
         if isinstance(error, openai.BadRequestError):
             raise _blocked_or(error) from error
+        if on_azure and isinstance(error, _DEPLOYMENT_UNUSABLE):
+            raise OutsideServiceDown(str(error)) from error
         raise
     except _WORTH_RETRYING as error:
         raise OutsideServiceDown(str(error)) from error

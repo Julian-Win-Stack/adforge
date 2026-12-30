@@ -17,7 +17,7 @@ class RepairEdits:
     def __call__(self, **request: Any) -> str:
         # The same target can make the same logical sends with newly stored crop files.
         self.send += 1
-        marker = {"target": self.target, "send": self.send, "route": request.get("picture_service")}
+        marker = {"target": self.target, "send": self.send}
         receipt = (
             self.call.model_calls.filter(
                 handoff__details__owner_part_repair__target=self.target,
@@ -33,7 +33,6 @@ class RepairEdits:
             receipt.purpose != request["purpose"]
             or receipt.handoff.get("prompt") != request["prompt"]
             or receipt.handoff.get("size") != request.get("size")
-            or receipt.handoff["details"]["owner_part_repair"] != marker
         ):
             raise RuntimeError("The saved request does not match this part repair.")
         output = receipt.output or {}

@@ -98,6 +98,7 @@ export DATABASE_URL="postgres://$DB:$DB@localhost:$PORT/$DB"
 export MEDIA_ROOT="$MEDIA"
 export BENCH_ALLOWED=1
 export OPENAI_PICTURES_PER_MINUTE=30  # the live machine shares the account: docs/rate-limits.md
+export ADFORGE_AZURE_PICTURES_PER_MINUTE=2  # and Azure's 10 a minute
 unset AD_LIMIT_FROM
 mkdir -p "$MEDIA"
 
@@ -127,6 +128,7 @@ The bench is ready. Paste these lines into each shell that runs it:
   export MEDIA_ROOT=$MEDIA
   export BENCH_ALLOWED=1
   export OPENAI_PICTURES_PER_MINUTE=30
+  export ADFORGE_AZURE_PICTURES_PER_MINUTE=2
   unset AD_LIMIT_FROM
 
 Then, for example: uv run python manage.py bench_load <set folder>

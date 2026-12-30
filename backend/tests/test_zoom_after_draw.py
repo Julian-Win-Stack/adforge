@@ -97,15 +97,14 @@ def test_repeated_filter_refusals_keep_the_first_picture_without_a_whole_redraw(
     fake_model: FakeModel, shot: tuple[Job, str, str], settings: Settings
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-test"
-    settings.AZURE_PICTURES_PER_MINUTE = 100_000
     found(fake_model, BEFORE)
-    fake_model.respond(ZOOM, *([BlockedBySafetyFilter("refused")] * 6))
+    fake_model.respond(ZOOM, *([BlockedBySafetyFilter("refused")] * 5))
 
     result = run(shot)
 
     assert result.file == shot[1] and result.record["reason"] == "refused"
-    assert fake_model.pictures_drawn_on == ["openai"] * 3 + ["azure"] * 3
-    assert len(result.record["steps"][ZOOM]["refused"]) == 6
+    assert fake_model.pictures_drawn_on == ["azure"] * 2 + ["openai"] * 3
+    assert len(result.record["steps"][ZOOM]["refused"]) == 3
     assert not handoffs(PUT_BACK) and not handoffs("fix_part_whole")
 
 

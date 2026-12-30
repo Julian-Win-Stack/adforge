@@ -1,340 +1,363 @@
-"""Pictures fall back to our Azure copy of the picture model when OpenAI refuses to draw for
-money (#247 point 19a), driven through the chat: the producer's model is faked at the
-gateway to make scene 1's starting picture, and the fake picture model refuses as told."""
+"""Where a picture is drawn (ADR 0071): Azure's 2.6, then Azure's 2.5, then, for a shop owner's
+account, OpenAI's own API. Everyone else's pictures wait for Azure, and go to OpenAI only when
+Azure's safety filter refused them on both models."""
 
 import threading
-import time
 from collections.abc import Callable
-from itertools import pairwise
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import connection
+from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from adforge import file_store
+from adforge.retry import OutsideServiceDown
 from chat.models import Session
-from gateway import gateway
+from gateway import gateway, service_limits
 from gateway.fake import FakeModel
-from gateway.models import ModelCall
+from gateway.models import ModelCall, ServicePace
 from gateway.types import BlockedBySafetyFilter, Picture, RefusedForMoney
-from jobs.models import Job, ProducedItem, SceneStep
-from jobs.notices import warnings_for_ad
+from jobs.checked_pictures import tried_before
+from jobs.models import Job, ProducedItem
 
-from .conftest import HeldSteps, ScriptedProducer, chat, recorded, shop_owner
-from .test_one_agent_scene_pictures import draw, recent_results
+from .conftest import HeldSteps, chat, recorded, shop_owner
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import calling, run
 from .test_scene_pictures import PICTURE_PASSES
 
-# Each request commits on its own, as on the real server, and so does the producer's work.
-pytestmark = [pytest.mark.django_db(transaction=True)]
+pytestmark = [pytest.mark.django_db]
 
 OUT_OF_MONEY = RefusedForMoney(
     "Error code: 429 - You exceeded your current quota, please check your plan and billing "
     "details. (insufficient_quota)"
 )
+DOWN = OutsideServiceDown("Error code: 500 - Azure is down")
+REFUSED = BlockedBySafetyFilter("content_policy_violation")
+
+AZURE_2_6 = ("azure", "gpt-image-2.6-sunburst")
+AZURE_2_5 = ("azure", "gpt-image-2.5-sunburst")
+OPENAI = ("fake", "gpt-image-2.6-sunburst")
 
 
 @pytest.fixture(autouse=True)
-def azure_set_up(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Azure's copy of the picture model is set up, and every wait for its pace is noted
-    rather than slept."""
+def azure_set_up(settings: Settings) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
-    waited: list[float] = []
-    monkeypatch.setattr(gateway, "_wait", waited.append)
-    return waited
+    settings.AZURE_PICTURES_PER_MINUTE = 100
 
 
-def make_scene_1(
-    fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None], note: str | None = None
-) -> None:
-    script_pictures(fake_model)
-    calling(fake_model, say, picture_of_scene_1(note))
-    run(fake_model, steps)
+@pytest.fixture
+def users_ad() -> Job:
+    return Job.start(Session.objects.create(owner=shop_owner()))
+
+
+@pytest.fixture
+def staff_ad() -> Job:
+    staff = User.objects.create_user("julian", password="x", is_staff=True)
+    return Job.start(Session.objects.create(owner=staff))
+
+
+@pytest.fixture(params=["user", "staff"])
+def any_ad(request: pytest.FixtureRequest) -> Job:
+    ad: Job = request.getfixturevalue("users_ad" if request.param == "user" else "staff_ad")
+    return ad
+
+
+def staff_client(ad: Job) -> APIClient:
+    client = APIClient()
+    assert ad.session is not None
+    client.force_authenticate(ad.session.owner)
+    return client
 
 
 def script_pictures(fake_model: FakeModel) -> None:
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
 
 
-def scene_picture_providers() -> list[str]:
-    """Only the requested scene pictures; first-use reference preparation draws others."""
-    return [
-        "azure" if provider == "azure" else "openai"
-        for provider in ModelCall.objects.filter(purpose="draw_scene_picture")
-        .order_by("id")
-        .values_list("provider", flat=True)
-    ]
+def draw_one(job: Job | None) -> str:
+    return gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter.")
 
 
-def red_lines(api: APIClient, session_id: str) -> list[str]:
-    """The red warnings recorded for the ad: the move to Azure, and a step that couldn't be
-    made, are only the developer's (spec #272), so the shop owner's chat never shows them."""
-    assert not any("out of money" in text for _, text in chat(api, session_id))
-    return [text for level, text in recorded(api, session_id) if level == "problem"]
+def asked() -> list[tuple[str, str]]:
+    """Each picture call in turn: the service and the model it was asked of."""
+    return list(ModelCall.objects.order_by("id").values_list("provider", "model"))
 
 
-def test_pictures_openai_refuses_for_money_are_drawn_on_azure_from_then_on(
-    api: APIClient,
-    fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    session_id: str,
-    say: Callable[..., None],
+def fill(model: str, places: int) -> None:
+    """Take `places` of the model's places on Azure for the next minute."""
+    for _ in range(places):
+        assert service_limits.azure_picture_model([model], wait=False) == model
+
+
+def test_a_picture_is_drawn_on_azures_2_6_first(fake_model: FakeModel, any_ad: Job) -> None:
+    draw_one(any_ad)
+
+    assert asked() == [AZURE_2_6]
+
+
+def test_a_full_model_passes_the_picture_to_the_next(
+    fake_model: FakeModel, settings: Settings, users_ad: Job
 ) -> None:
-    drawn_before = len(scene_picture_providers())
-    red_before = len(red_lines(api, session_id))
-    notices_before = len(recorded(api, session_id))
-    fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
+    settings.AZURE_PICTURES_PER_MINUTE = 2
 
-    make_scene_1(fake_model, steps, say)
+    for _ in range(5):
+        draw_one(users_ad)
 
-    # The refused picture is drawn on Azure at once, so the scene still gets its picture.
-    assert ProducedItem.objects.filter(kind="starting_picture").count() == 1
-    assert scene_picture_providers()[drawn_before:] == ["openai", "azure"]
-    # The developer sees the fallback once through the warnings endpoint.
-    told = (
-        "OpenAI refused to draw a picture because our OpenAI account is out of money (its "
-        "spend limit or quota is reached), so this session's pictures are drawn on our Azure "
-        "copy of the same picture model from now on. Azure draws at most "
-        "2 a minute, so pictures may take longer."
-    )
-    assert [
-        notice
-        for notice in recorded(api, session_id)[notices_before:]
-        if "out of money" in notice[1]
-    ] == [("problem", told)]
-
-    make_scene_1(fake_model, steps, say, note="Smiling more.")
-
-    # The next picture goes straight to Azure, and it isn't recorded again.
-    assert scene_picture_providers()[drawn_before:] == ["openai", "azure", "azure"]
-    assert [line for line in red_lines(api, session_id)[red_before:] if "out of money" in line] == [
-        told
-    ]
-    assert [
-        (call.provider, call.outcome)
-        for call in ModelCall.objects.filter(purpose="draw_scene_picture").order_by("id")
-    ] == [("fake", "failed"), ("azure", "succeeded"), ("azure", "succeeded")]
+    assert asked() == [AZURE_2_6] * 2 + [AZURE_2_5] * 2 + [OPENAI]
 
 
-def test_another_sessions_pictures_stay_on_openai(
-    fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    say: Callable[..., None],
+@pytest.mark.parametrize("failure", [DOWN, OUT_OF_MONEY, REFUSED], ids=["down", "money", "filter"])
+def test_a_users_picture_goes_down_the_whole_order(
+    fake_model: FakeModel, users_ad: Job, failure: Exception
 ) -> None:
-    fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
-    make_scene_1(fake_model, steps, say)
-    other = Job.start(
-        Session.objects.create(owner=shop_owner()), product_url="https://shop.example/products/mug"
-    )
-    drawn_before = len(fake_model.pictures_drawn_on)
+    fake_model.respond("draw_person", failure, failure)
 
-    with gateway.use_model(fake_model):
-        gateway.draw_picture(job=other, purpose="draw_person", prompt="A potter.")
+    assert draw_one(users_ad)
 
-    assert fake_model.pictures_drawn_on[drawn_before:] == ["openai"]
+    assert asked() == [AZURE_2_6, AZURE_2_5, OPENAI]
 
 
-def test_a_picture_the_safety_filter_refuses_isnt_drawn_on_azure(
-    api: APIClient,
-    fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    session_id: str,
-    say: Callable[..., None],
+@pytest.mark.parametrize("failure", [DOWN, OUT_OF_MONEY], ids=["down", "money"])
+def test_a_model_that_just_failed_rests_and_the_next_picture_skips_it(
+    fake_model: FakeModel, settings: Settings, users_ad: Job, failure: Exception
 ) -> None:
-    drawn_before = len(scene_picture_providers())
-    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_filter"))
-    make_scene_1(fake_model, steps, say)
+    settings.AZURE_PICTURES_REST_SECONDS = 30.0
+    fake_model.respond("draw_person", failure)
 
-    make_scene_1(fake_model, steps, say, note="Smiling more.")
+    draw_one(users_ad)
+    draw_one(users_ad)
 
-    assert scene_picture_providers()[drawn_before:] == ["openai", "openai"]
-    assert not any("Azure" in text for _, text in recorded(api, session_id))
+    assert asked() == [AZURE_2_6, AZURE_2_5, AZURE_2_5]
 
 
-def test_pictures_on_azure_are_paced_to_azures_limit(
-    fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    say: Callable[..., None],
-    settings: Settings,
-    azure_set_up: list[float],
+def test_azure_saying_how_long_to_wait_sets_the_rest(
+    fake_model: FakeModel, settings: Settings, users_ad: Job
+) -> None:
+    settings.AZURE_PICTURES_REST_SECONDS = 1.0
+    fake_model.respond("draw_person", OutsideServiceDown("429", retry_after=50))
+
+    draw_one(users_ad)
+
+    rest = ServicePace.objects.get(service="azure:gpt-image-2.6-sunburst:rest").next_start
+    assert rest is not None
+    assert 40 < (rest - timezone.now()).total_seconds() <= 50
+
+
+def test_a_filter_refusal_does_not_rest_the_model(
+    fake_model: FakeModel, settings: Settings, users_ad: Job
+) -> None:
+    settings.AZURE_PICTURES_REST_SECONDS = 30.0
+    fake_model.respond("draw_person", REFUSED)
+
+    draw_one(users_ad)
+    draw_one(users_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5, AZURE_2_6]
+
+
+def test_a_staff_picture_azures_filter_refuses_twice_goes_to_openai(
+    fake_model: FakeModel, staff_ad: Job
+) -> None:
+    fake_model.respond("draw_person", REFUSED, REFUSED)
+
+    assert draw_one(staff_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5, OPENAI]
+
+
+def test_a_staff_picture_waits_for_a_place_on_azure(
+    fake_model: FakeModel, settings: Settings, staff_ad: Job
 ) -> None:
     settings.AZURE_PICTURES_PER_MINUTE = 1
-    fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
-    make_scene_1(fake_model, steps, say)
-    assert azure_set_up == []
+    fill("gpt-image-2.6-sunburst", 1)
+    fill("gpt-image-2.5-sunburst", 1)
+    # 2.5's place comes free first.
+    ServicePace.objects.filter(service="azure:gpt-image-2.5-sunburst#1").update(
+        next_start=timezone.now() + timedelta(seconds=0.3)
+    )
 
-    make_scene_1(fake_model, steps, say, note="Smiling more.")
+    draw_one(staff_ad)
 
-    # One a minute: the second waits out what is left of the minute since the first.
-    (waited,) = azure_set_up
-    assert 30 < waited <= 60
+    assert asked() == [AZURE_2_5]
 
 
-def test_without_azure_set_up_a_picture_refused_for_money_fails_saying_so(
-    api: APIClient,
-    fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    session_id: str,
-    say: Callable[..., None],
-    settings: Settings,
+def test_a_staff_picture_tries_azure_again_when_both_models_were_down(
+    fake_model: FakeModel, staff_ad: Job
+) -> None:
+    fake_model.respond("draw_person", DOWN, OUT_OF_MONEY)
+
+    assert draw_one(staff_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5, AZURE_2_6]
+
+
+@pytest.mark.parametrize("failure", [DOWN, OUT_OF_MONEY], ids=["down", "money"])
+def test_a_staff_picture_stops_with_a_staff_only_message_when_azure_stays_down(
+    fake_model: FakeModel, staff_ad: Job, failure: Exception
+) -> None:
+    # The tests' two retry delays: three rounds over both models.
+    fake_model.respond("draw_person", *[failure] * 6)
+
+    with pytest.raises(type(failure)):
+        draw_one(staff_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5] * 3
+    session = str(staff_ad.session_id)
+    [(level, text)] = recorded(staff_client(staff_ad), session, kind="azure_pictures_stopped")
+    assert level == "problem"
+    assert "never drawn on OpenAI" in text
+    assert not any("Azure" in text for _, text in chat(staff_client(staff_ad), session))
+
+
+def test_a_staff_picture_refused_on_2_6_never_goes_to_openai_while_2_5_is_down(
+    fake_model: FakeModel, staff_ad: Job
+) -> None:
+    fake_model.respond("draw_person", REFUSED, DOWN, DOWN, DOWN)
+
+    with pytest.raises(OutsideServiceDown):
+        draw_one(staff_ad)
+
+    assert asked() == [AZURE_2_6] + [AZURE_2_5] * 3
+
+
+def test_a_picture_for_no_chat_keeps_to_azure(fake_model: FakeModel) -> None:
+    fake_model.respond("draw_person", DOWN, DOWN)
+
+    draw_one(None)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5, AZURE_2_6]
+
+
+def test_a_users_pictures_wait_for_azure_once_openai_is_out_of_money(
+    fake_model: FakeModel, users_ad: Job, api: APIClient
+) -> None:
+    fake_model.respond("draw_person", DOWN, DOWN, OUT_OF_MONEY)
+
+    assert draw_one(users_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5, OPENAI, AZURE_2_6]
+    assert recorded(api, str(users_ad.session_id), kind="pictures_on_azure")
+
+    # The session's later pictures wait for Azure like staff's, without asking OpenAI again.
+    fake_model.respond("draw_person", DOWN, DOWN)
+    assert draw_one(users_ad)
+    assert asked()[4:] == [AZURE_2_6, AZURE_2_5, AZURE_2_6]
+
+
+def test_azure_out_of_money_is_told_to_staff(
+    fake_model: FakeModel, users_ad: Job, api: APIClient
+) -> None:
+    fake_model.respond("draw_person", OUT_OF_MONEY)
+
+    draw_one(users_ad)
+
+    [(_, text)] = recorded(api, str(users_ad.session_id), kind="service_out_of_money")
+    assert "Azure OpenAI" in text
+
+
+def test_an_edit_asked_once_still_moves_down_the_order_but_asks_each_model_once(
+    fake_model: FakeModel, staff_ad: Job
+) -> None:
+    start = file_store.save("start.png", fake_model.draw(model="x", prompt="x").data)
+    fake_model.respond("make_starting_picture", DOWN, DOWN)
+
+    with pytest.raises(OutsideServiceDown):
+        gateway.edit_picture(
+            job=staff_ad,
+            purpose="make_starting_picture",
+            prompt="Lighter.",
+            pictures=[start],
+            single_attempt=True,
+        )
+
+    assert asked() == [AZURE_2_6, AZURE_2_5]
+
+
+def test_without_azure_set_up_everyones_pictures_go_to_openai(
+    fake_model: FakeModel, settings: Settings, any_ad: Job
 ) -> None:
     settings.AZURE_PICTURES_KEY = ""
-    drawn_before = len(scene_picture_providers())
-    fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
 
-    make_scene_1(fake_model, steps, say)
+    draw_one(any_ad)
 
-    result = recent_results(fake_model)[-1].text
-    assert "out of money" in result
-    assert not ProducedItem.objects.filter(kind="starting_picture").exists()
-    assert scene_picture_providers()[drawn_before:] == ["openai"]
-    # The producer receives the reason, with provider details kept for developers.
-    red_lines(api, session_id)
-    assert all("couldn't be filmed as planned" not in text for _, text in chat(api, session_id))
+    assert asked() == [OPENAI]
 
 
-def test_when_azure_refuses_for_money_too_the_step_fails_saying_so(
-    fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
-) -> None:
-    fake_model.respond("draw_scene_picture", OUT_OF_MONEY, OUT_OF_MONEY)
-
-    make_scene_1(fake_model, steps, say)
-
-    result = recent_results(fake_model)[-1].text
-    assert "out of money" in result
-    assert not ProducedItem.objects.filter(kind="starting_picture").exists()
-    # Azure is set up: the reason doesn't say it isn't.
-    assert "set up" not in result
-
-
-def switched_to_azure(fake_model: FakeModel) -> Job:
-    """A job whose session's pictures are drawn on Azure: OpenAI refused one for money."""
-    job = Job.start(
-        Session.objects.create(owner=shop_owner()), product_url="https://shop.example/products/mug"
-    )
-    fake_model.respond("draw_person", OUT_OF_MONEY)
-    with gateway.use_model(fake_model):
-        gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter.")
-    return job
-
-
-def test_azures_wait_isnt_counted_in_how_long_its_call_took(
+@pytest.mark.django_db(transaction=True)
+def test_pictures_asked_for_at_once_are_drawn_at_once_up_to_each_models_limit(
     fake_model: FakeModel, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings.AZURE_PICTURES_PER_MINUTE = 120
-    monkeypatch.setattr(gateway, "_wait", time.sleep)
-    job = switched_to_azure(fake_model)
-
-    with gateway.use_model(fake_model):
-        gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter.")
-
-    # It waited half a second for Azure's pace, but the call itself was quick.
-    paced = ModelCall.objects.filter(provider="azure").order_by("id").last()
-    assert paced is not None and paced.duration_ms is not None
-    assert paced.duration_ms < 300
-
-
-def test_pictures_made_at_once_are_drawn_on_azure_one_at_a_time_at_its_pace(
-    fake_model: FakeModel, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Many workers make pictures at the same time; Azure's limit holds for them all.
-    settings.AZURE_PICTURES_PER_MINUTE = 120
-    monkeypatch.setattr(gateway, "_wait", time.sleep)
-    job = switched_to_azure(fake_model)
-    started: list[float] = []
+    settings.AZURE_PICTURES_PER_MINUTE = 2
+    job = Job.start(Session.objects.create(owner=shop_owner()))
+    # Every picture is being drawn before any one ends.
+    together = threading.Barrier(5, timeout=20)
     drawing = fake_model.draw
 
-    def slow_draw(**asked: Any) -> Picture:
-        started.append(time.monotonic())
-        time.sleep(0.2)
-        return drawing(**asked)
+    def slow_draw(**request: Any) -> Picture:
+        together.wait()
+        return drawing(**request)
 
     monkeypatch.setattr(fake_model, "draw", slow_draw)
 
-    def draw() -> None:
+    def draw_in_thread(_: int) -> None:
         try:
-            with gateway.use_model(fake_model):
-                gateway.draw_picture(job=job, purpose="draw_person", prompt="A potter.")
+            draw_one(job)
         finally:
             connection.close()
 
-    threads = [threading.Thread(target=draw) for _ in range(3)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(draw_in_thread, range(5)))
 
-    assert len(started) == 3
-    # Each starts once the one before has ended and half a second more has passed.
-    starts = sorted(started)
-    assert all(later - earlier >= 0.65 for earlier, later in pairwise(starts))
+    assert sorted(asked()) == sorted([AZURE_2_6] * 2 + [AZURE_2_5] * 2 + [OPENAI])
 
 
-# --- Whole-build check C (spec #247 Testing Decisions, ticket #266) --------------------------
-
-
-def picture_of_scene_1(note: str | None = None) -> tuple[str, dict[str, Any]]:
-    return draw(description=note or "Draw the planned action.")
-
-
-def test_the_scripted_producers_pictures_move_to_azure_once_openai_refuses_for_money(
+@pytest.mark.django_db(transaction=True)
+def test_a_shop_owners_scene_picture_reaches_openai_and_the_owner_hears_nothing(
     api: APIClient,
-    producer: ScriptedProducer,
     fake_model: FakeModel,
     checked: None,
+    steps: HeldSteps,
     session_id: str,
+    say: Callable[..., None],
 ) -> None:
-    drawn_before = len(scene_picture_providers())
-    red_before = len(red_lines(api, session_id))
-    fake_model.respond("draw_scene_picture", OUT_OF_MONEY)
+    Session.objects.filter(pk=session_id).update(owner=shop_owner())
     script_pictures(fake_model)
+    fake_model.respond("draw_scene_picture", REFUSED, DOWN)
 
-    producer.told("Make scene 1's starting picture", picture_of_scene_1(), "On it.")
-    producer.woken("Scene 1's picture is made.")
-    producer.told("Smiling more.", picture_of_scene_1("Smiling more."), "Making the new picture.")
-    producer.steps_run()
+    calling(fake_model, say, draw(description="Draw the planned action."))
+    run(fake_model, steps)
 
-    # The refused picture was drawn on Azure at once, and the next one went straight there.
-    assert scene_picture_providers()[drawn_before:] == ["openai", "azure", "azure"]
-    assert ProducedItem.objects.filter(kind="starting_picture").count() == 2
-    # It was recorded once, in red, and the ad's warnings keep the same line.
-    (told,) = [line for line in red_lines(api, session_id)[red_before:] if "out of money" in line]
-    assert "out of money" in told and "Azure" in told
-    assert told in [warning["text"] for warning in warnings_for_ad(Job.objects.get())]
-
-
-def test_the_scripted_producers_picture_refused_for_safety_stays_on_openai_as_an_answer(
-    api: APIClient,
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    checked: None,
-    session_id: str,
-) -> None:
-    drawn_before = len(scene_picture_providers())
-    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_filter"))
-    script_pictures(fake_model)
-
-    producer.told("Make scene 1's starting picture", picture_of_scene_1(), "On it.")
-    # The refusal reaches the producer, and an owner's later note starts another picture.
-    producer.woken("That picture couldn't be made.")
-    producer.told(
-        "Her hands in her lap.",
-        picture_of_scene_1("Her hands in her lap."),
-        "Making the new picture.",
-    )
-    producer.steps_run()
-
-    refused, made = SceneStep.objects.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).order_by("pk")
-    assert "safety filter" in refused.result
-    assert made.status == SceneStep.Status.FINISHED
     assert ProducedItem.objects.filter(kind="starting_picture").count() == 1
-    # Neither went to Azure, and nothing said so.
-    assert scene_picture_providers()[drawn_before:] == ["openai", "openai"]
-    assert not any("Azure" in text for _, text in recorded(api, session_id))
+    calls = ModelCall.objects.filter(purpose="draw_scene_picture").order_by("id")
+    assert list(calls.values_list("provider", "model")) == [AZURE_2_6, AZURE_2_5, OPENAI]
+    assert not any("Azure" in text for _, text in chat(api, session_id))
+
+
+def test_a_picture_azure_refused_and_another_model_drew_is_not_read_as_refused(
+    fake_model: FakeModel, users_ad: Job
+) -> None:
+    start = file_store.save("start.png", fake_model.draw(model="x", prompt="x").data)
+
+    def edit(prompt: str) -> str:
+        return gateway.edit_picture(
+            job=users_ad, purpose="make_starting_picture", prompt=prompt, pictures=[start]
+        )
+
+    fake_model.respond("make_starting_picture", REFUSED, REFUSED)
+    made = edit("Lighter.")
+    calls = ModelCall.objects.filter(purpose="make_starting_picture")
+    assert not gateway.refused_everywhere(calls).exists()
+    # A step run again gets the one picture back, not two refusals first.
+    assert tried_before(users_ad, "make_starting_picture", "Lighter.", [start]) == [made]
+
+    fake_model.respond("make_starting_picture", REFUSED, REFUSED, REFUSED)
+    with pytest.raises(BlockedBySafetyFilter):
+        edit("Darker.")
+    [refused] = gateway.refused_everywhere(calls)
+    assert (refused.provider, refused.model) == OPENAI
+    assert len(tried_before(users_ad, "make_starting_picture", "Darker.", [start])) == 1

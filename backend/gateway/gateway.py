@@ -29,7 +29,8 @@ import PIL.ExifTags
 import PIL.Image
 import PIL.ImageOps
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 from pydantic import BaseModel
 
@@ -1370,9 +1371,9 @@ def draw_picture(
     handoff = PortraitHandoff(prompt=prompt, quality=quality)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
-    def draw(provider: PictureProvider, on_azure: bool) -> Picture:
+    def draw(provider: PictureProvider, on: str, on_azure: bool) -> Picture:
         return provider.draw(
-            model=model, prompt=handoff.prompt, quality=quality or "high", on_azure=on_azure
+            model=on, prompt=handoff.prompt, quality=quality or "high", on_azure=on_azure
         )
 
     key = _picture_made(job, purpose, model, handoff, draw)
@@ -1397,7 +1398,7 @@ def edit_picture(
     moderation: PictureModeration | None = None,
     retry_on_safety_filter: bool = True,
     single_attempt: bool = False,
-    picture_service: Literal["openai", "azure"] | None = None,
+    only_openai: bool = False,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -1406,9 +1407,10 @@ def edit_picture(
     cut-out or a paint of a photo (#273 point 1).
     Returns the new picture's key in the file store. `details` are kept on its model call
     record for the caller. `moderation="low"` selects OpenAI's low setting on edits.
-    Azure uses its deployment setting. Set `retry_on_safety_filter=False` to keep a first
-    refusal, or `single_attempt=True` to submit only one edit across all providers.
-    `picture_service` selects a route when the caller owns the fallback policy."""
+    Azure uses its deployment setting. An edit always moves down the picture models' order
+    (`_picture_made`): `retry_on_safety_filter=False` keeps OpenAI's first refusal, and
+    `single_attempt=True` asks no model twice. `only_openai` skips Azure, for an edit Azure's
+    safety filter already refused."""
     before_paying(purpose)
     handoff = PictureEditHandoff(
         prompt=prompt,
@@ -1420,7 +1422,7 @@ def edit_picture(
     )
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
-    def edit(provider: PictureProvider, on_azure: bool) -> Picture:
+    def edit(provider: PictureProvider, on: str, on_azure: bool) -> Picture:
         given = [_upright(file_store.read(key)) for key in handoff.pictures]
         size = handoff.size or EDIT_SIZE
         if keep_shape:
@@ -1432,7 +1434,7 @@ def edit_picture(
         editing = EDITING_FOR.set(purpose)
         try:
             return provider.edit(
-                model=model,
+                model=on,
                 prompt=handoff.prompt,
                 pictures=given,
                 size=size,
@@ -1451,7 +1453,7 @@ def edit_picture(
         edit,
         remake=retry_on_safety_filter,
         single_attempt=single_attempt,
-        picture_service=picture_service,
+        only_openai=only_openai,
     )
     _sent_copy_ahead(job, key)
     return key
@@ -1480,13 +1482,20 @@ def _upright(content: bytes) -> bytes:
 EDIT_SIZE = "1152x2048"
 
 
-# The provider recorded for a picture drawn on our Azure copy of the picture model.
+# The provider recorded for a picture drawn on our Azure copies of the picture models.
 AZURE_PICTURES = "azure"
 
 
-def picture_service_for(job: Job | None) -> Literal["openai", "azure"]:
-    """The picture route a session already uses, including OpenAI credit exhaustion."""
-    return _default_picture_service(_picture_session(job))
+def refused_everywhere(calls: QuerySet[ModelCall]) -> QuerySet[ModelCall]:
+    """The picture `calls` whose safety-filter refusal was the picture's last word. Azure's
+    never is: it passes the picture to the next model, which may have drawn it."""
+    return calls.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exclude(
+        provider=AZURE_PICTURES
+    )
+
+
+# Makes the picture on a provider with a model, on Azure when the last is True.
+type _MakePicture = Callable[[PictureProvider, str, bool], Picture]
 
 
 def _picture_session(job: Job | None) -> Session | None:
@@ -1494,170 +1503,196 @@ def _picture_session(job: Job | None) -> Session | None:
     return tool_call.session if tool_call is not None else job.session if job else None
 
 
-def _default_picture_service(session: Session | None) -> Literal["openai", "azure"]:
-    if settings.AZURE_PICTURES_KEY and _refused_for_money_before(session):
-        return "azure"
-    return "openai"
-
-
 def _picture_made(
     job: Job | None,
     purpose: str,
     model: str,
     handoff: Handoff,
-    make: Callable[[PictureProvider, bool], Picture],
+    make: _MakePicture,
     *,
     remake: bool = True,
     single_attempt: bool = False,
-    picture_service: Literal["openai", "azure"] | None = None,
+    only_openai: bool = False,
 ) -> str:
-    """A picture `make` made, kept in the file store, its key handed back. It is drawn on
-    OpenAI's own servers until OpenAI refuses one of the session's pictures for money; that
-    picture, and every later one of the session, is drawn on our Azure copy of the picture
-    model (catalog.AZURE_PICTURE_MODEL, older than OpenAI's) at Azure's pace, and the shop
-    owner is told once (Julian 2026-10-29). Any other refusal, such as the safety filter's, a
-    timeout or an outage, never moves them."""
-    provider = _pictures()
-    session = _picture_session(job)
-    if (picture_service or _default_picture_service(session)) == "openai":
-        try:
-            return _recorded(
-                job,
-                purpose,
-                model,
-                provider.name,
-                handoff,
-                lambda: _limited_picture(job, purpose, model, provider, make),
-                session=session,
-                remake=remake and not single_attempt,
-                retry=not single_attempt,
-                save_intent=_save_picture_intent.get(),
-                paid_work=True,
-            )
-        except RefusedForMoney as refused:
-            if not settings.AZURE_PICTURES_KEY:
-                raise
-            _say_pictures_moved_to_azure(job, session, refused)
-            if single_attempt:
-                raise
+    """A picture `make` made, kept in the file store, its key handed back. Each is tried on
+    our Azure models in order (catalog.AZURE_PICTURE_MODELS), then on OpenAI's own API (ADR
+    0071, Julian 2026-12-30): one that is full, down or out of money, or whose safety filter
+    refuses the picture, passes it to the next.
 
-    # One picture at a time across every worker, each after Azure's pace allows: pictures
-    # made at once would otherwise all see the same last call and go together. The wait is
-    # outside the call's record, so its time isn't counted as the call's. Azure draws on its
-    # own copy of the picture model, so the call is recorded and priced under that one.
-    azure_model = catalog.AZURE_PICTURE_MODEL
-    if isinstance(handoff, PictureEditHandoff) and handoff.moderation is not None:
-        _say_azure_picture_moderation_default(job, session, purpose)
-        handoff = handoff.model_copy(update={"moderation": None})
-    with _one_azure_picture_at_a_time():
-        _wait_for_azures_pace()
+    A user's picture never waits for Azure. Anyone else's does, and goes to OpenAI only once
+    Azure's filter refused it on every model. So does a user's in a session OpenAI refused
+    for money, as nothing else is left to draw it."""
+    session = _picture_session(job)
+
+    def drawn(
+        on: str, provider: str, call: Callable[[], _Made[str]], *, remake: bool, retry: bool
+    ) -> str:
         return _recorded(
             job,
             purpose,
-            azure_model,
-            AZURE_PICTURES,
-            handoff,
-            lambda: _kept(purpose, azure_model, make(provider, True)),
+            on,
+            provider,
+            handoff if provider != AZURE_PICTURES else _for_azure(handoff),
+            call,
             session=session,
-            remake=remake and not single_attempt,
-            retry=not single_attempt,
             save_intent=_save_picture_intent.get(),
             paid_work=True,
+            remake=remake,
+            retry=retry,
         )
+
+    def on_openai() -> str:
+        provider = _pictures()
+        return drawn(
+            model,
+            provider.name,
+            lambda: _limited_picture(job, purpose, model, provider, make),
+            remake=remake and not single_attempt,
+            retry=not single_attempt,
+        )
+
+    def on_azure(on: str) -> str:
+        return drawn(
+            on,
+            AZURE_PICTURES,
+            lambda: _kept(purpose, on, make(_pictures(), on, True)),
+            remake=False,
+            retry=False,
+        )
+
+    if only_openai or not settings.AZURE_PICTURES_KEY:
+        return on_openai()
+    waits = session is None or _staff_chat(session) or _refused_for_money_before(session)
+    rounds = 1 if single_attempt else 1 + len(settings.RETRY_DELAYS_SECONDS)
+    key = _drawn_on_azure(job, session, purpose, on_azure, rounds=rounds if waits else None)
+    if key is not None:
+        return key
+    before_paying(purpose)
+    try:
+        return on_openai()
+    except RefusedForMoney as refused:
+        if waits:
+            raise
+        _say_pictures_wait_for_azure(job, session, refused)
+        before_paying(purpose)
+        key = _drawn_on_azure(job, session, purpose, on_azure, rounds=rounds)
+        if key is None:
+            raise
+        return key
+
+
+def _drawn_on_azure(
+    job: Job | None,
+    session: Session | None,
+    purpose: str,
+    draw: Callable[[str], str],
+    *,
+    rounds: int | None,
+) -> str | None:
+    """A picture `draw` drew on one of our Azure models, or None when it goes on to OpenAI:
+    the safety filter refused it on every model or, with no `rounds`, no model could draw it
+    right now. With `rounds`, it waits for a place, and asks the models that were down or out
+    of money that many times over, with the usual waits between, before it stops."""
+    left = list(catalog.AZURE_PICTURE_MODELS)
+    asked = False
+    failed: OutsideServiceDown | RefusedForMoney | None = None
+    for turn in range(rounds or 1):
+        if turn:
+            _wait(settings.RETRY_DELAYS_SECONDS[turn - 1])
+        untried = list(left)
+        while untried:
+            model = service_limits.azure_picture_model(untried, wait=rounds is not None, job=job)
+            if model is None:
+                return None
+            untried.remove(model)
+            if asked:
+                before_paying(purpose)
+            asked = True
+            try:
+                return draw(model)
+            except BlockedBySafetyFilter:
+                left.remove(model)
+            except (OutsideServiceDown, RefusedForMoney) as error:
+                failed = error
+                rest = settings.AZURE_PICTURES_REST_SECONDS
+                if isinstance(error, RefusedForMoney):
+                    _say_out_of_money(job, session, "Azure OpenAI", error)
+                elif error.retry_after is not None:
+                    rest = max(rest, min(error.retry_after, settings.LONGEST_RETRY_WAIT_SECONDS))
+                service_limits.rest_azure_pictures(model, rest)
+        if not left:
+            return None
+    if rounds is None or failed is None:
+        return None
+    _say_azure_pictures_stopped(job, session, purpose, rounds, failed)
+    raise failed
+
+
+def _for_azure(handoff: Handoff) -> Handoff:
+    """`handoff` as Azure gets it: an edit's moderation is its deployment's own setting."""
+    if isinstance(handoff, PictureEditHandoff) and handoff.moderation is not None:
+        return handoff.model_copy(update={"moderation": None})
+    return handoff
 
 
 def _limited_picture(
-    job: Job | None,
-    purpose: str,
-    model: str,
-    provider: PictureProvider,
-    make: Callable[[PictureProvider, bool], Picture],
+    job: Job | None, purpose: str, model: str, provider: PictureProvider, make: _MakePicture
 ) -> _Made[str]:
     with service_limits.slot("openai_pictures", job=job):
-        return _kept(purpose, model, make(provider, False))
+        return _kept(purpose, model, make(provider, model, False))
 
 
-# The Postgres advisory lock held while a picture is drawn on Azure: a number none of the
-# app's other advisory locks use (agents/tasks.py, jobs/work.py).
-AZURE_PICTURES_LOCK = 5
-
-
-@contextmanager
-def _one_azure_picture_at_a_time() -> Iterator[None]:
-    """Hold the lock that lets one picture at a time be drawn on Azure, in every worker. It
-    is held by the database connection, so a worker that dies lets it go."""
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_lock(%s)", [AZURE_PICTURES_LOCK])
-    try:
-        yield
-    finally:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_advisory_unlock(%s)", [AZURE_PICTURES_LOCK])
-
-
-def _refused_for_money_before(session: Session | None) -> bool:
+def _refused_for_money_before(session: Session) -> bool:
     """Whether OpenAI has refused one of `session`'s pictures for money. Read from the calls'
-    records, so every worker sees it. Another service out of money says nothing of OpenAI's."""
-    if session is None:
-        return False
-    return ModelCall.objects.filter(
-        session=session,
-        error__startswith=f"{RefusedForMoney.__name__}:",
-        model__in=list(catalog.PRICE_PER_MILLION_PICTURE_TOKENS),
-    ).exists()
-
-
-def _wait_for_azures_pace() -> None:
-    """Wait until Azure's picture deployment may be asked again: it draws at most
-    AZURE_PICTURES_PER_MINUTE pictures a minute, for every session alike. Timed from when
-    the last call there was recorded, which is when it ended, so never sooner than allowed."""
-    last = (
-        ModelCall.objects.filter(provider=AZURE_PICTURES)
-        .order_by("-created_at")
-        .values_list("created_at", flat=True)
-        .first()
+    records, so every worker sees it. Another service out of money, Azure included, says
+    nothing of OpenAI's."""
+    return (
+        ModelCall.objects.filter(
+            session=session,
+            error__startswith=f"{RefusedForMoney.__name__}:",
+            model__in=list(catalog.PRICE_PER_MILLION_PICTURE_TOKENS),
+        )
+        .exclude(provider=AZURE_PICTURES)
+        .exists()
     )
-    if last is None:
-        return
-    gap = 60 / settings.AZURE_PICTURES_PER_MINUTE - (timezone.now() - last).total_seconds()
-    if gap > 0:
-        _wait(gap)
 
 
-def _say_azure_picture_moderation_default(
-    job: Job | None, session: Session | None, purpose: str
+def _say_azure_pictures_stopped(
+    job: Job | None,
+    session: Session | None,
+    purpose: str,
+    rounds: int,
+    failed: OutsideServiceDown | RefusedForMoney,
 ) -> None:
-    from chat.models import Message
     from jobs import notices
 
+    why = "out of credits" if isinstance(failed, RefusedForMoney) else "down"
     text = (
-        f"Azure OpenAI does not accept per-request moderation for {purpose}. "
-        "This edit uses the deployment's moderation setting."
+        f"A picture ({purpose}) stopped: our picture models on Azure were still {why} after "
+        f"{rounds} rounds of tries. A staff picture is never drawn on OpenAI instead, unless "
+        f"Azure's safety filter refused it. Azure's last answer: {failed}"
     )
-    logger.info("%s", text)
+    logger.warning("%s", text)
     source = job if job is not None else notices.product_for(session) if session else None
     if source is not None:
-        notices.post_notice(
-            source, notices.AZURE_PICTURE_MODERATION_DEFAULT, text, Message.Level.INFO
-        )
+        notices.post_once(source, notices.AZURE_PICTURES_STOPPED, text)
 
 
-def _say_pictures_moved_to_azure(
+def _say_pictures_wait_for_azure(
     job: Job | None, session: Session | None, refused: RefusedForMoney
 ) -> None:
-    """Tell the shop owner in red, with the ad's warning line, that the session's pictures
-    are drawn on Azure from now on, and say it in the server log."""
-    from jobs.notices import post_pictures_moved_to_azure, product_for
+    """Record for the developer, with the ad's warning line, that the session's pictures wait
+    for Azure from now on, and say it in the server log."""
+    from jobs.notices import post_pictures_wait_for_azure, product_for
 
     logger.warning(
-        "OpenAI refused a picture for money (%s); session %s's pictures are drawn on Azure "
-        "from now on",
+        "OpenAI refused a picture for money (%s); session %s's pictures wait for Azure from now on",
         refused,
         session.pk if session else None,
     )
     told = job if job is not None else product_for(session) if session else None
     if told is not None:
-        post_pictures_moved_to_azure(told)
+        post_pictures_wait_for_azure(told)
 
 
 def _say_out_of_money(
@@ -2489,7 +2524,7 @@ def _recorded[Result](
                     **usage,
                 )
                 _send_to_trace(traced, failed_call)
-                # A picture refused for money has its own notice, and may move to Azure.
+                # A picture refused for money has its own notice (_picture_made).
                 if isinstance(error, RefusedForMoney) and error.service:
                     _say_out_of_money(job, session, error.service, error, provider)
                 tell_observers(failed_call)
