@@ -9,8 +9,9 @@ from .models import Job
 CLOTHES_AD = "clothes-ad"
 
 
-def is_clothes_ad(idea: dict[str, Any] | None) -> bool:
-    return idea is not None and idea.get("story_shape") == CLOTHES_AD
+def is_clothes_ad(idea: dict[str, Any] | str | None) -> bool:
+    # Asked before every Producer turn of any chat: an idea saved as plain words is no clothes ad.
+    return isinstance(idea, dict) and idea.get("story_shape") == CLOTHES_AD
 
 
 def makes_clothes_ad(job: Job) -> bool:
