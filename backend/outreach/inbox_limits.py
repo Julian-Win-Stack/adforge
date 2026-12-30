@@ -25,7 +25,8 @@ _TOLD_AFTER = timedelta(days=1)
 
 def lower(inbox: str, to: int, day: date) -> int | None:
     """Give the inbox's campaigns at most this limit for the day. Returns the one they have now,
-    None for none: higher than `to` when Julian changed it today. Raises errors.MailboxDown."""
+    None for none: higher than `to` when Julian changed it today or Instantly refused the change.
+    Raises errors.MailboxDown."""
     to = max(1, to)
     now = instantly.campaign_limit(inbox)
     if now is not None and now <= to:
@@ -35,9 +36,17 @@ def lower(inbox: str, to: int, day: date) -> int | None:
         lowered = LoweredInbox(inbox=inbox, day=day, usual=now, limit=now)
     elif not _is_ours(lowered, now):
         return now
-    lowered.limit, lowered.asked_for = now, to
+    lowered.day, lowered.limit, lowered.asked_for = day, now, to
     lowered.save()
-    instantly.set_campaign_limit(inbox, to)
+    try:
+        instantly.set_campaign_limit(inbox, to)
+    except MailboxDown as error:
+        monitoring.failed(
+            "inbox_limit_not_lowered",
+            f"Its follow-ups get only the room its limit leaves. {error}",
+            lowered_inbox=lowered.pk,
+        )
+        return instantly.campaign_limit(inbox)  # The change may have landed all the same.
     lowered.limit, lowered.asked_for = to, None
     lowered.save()
     return to

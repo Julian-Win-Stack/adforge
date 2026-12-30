@@ -29,6 +29,8 @@ decides anything; code decides when it goes, and every rule has to hold:
 specific account", while a cold email can go from any inbox). Instantly's daily limit of an inbox
 counts only its campaigns' emails, so AdForge lowers it for the day to what the follow-ups leave of
 the 35, before the campaigns use it up, and puts it back the next day or when the switch goes off.
+Emails sent by hand from that inbox count too. Within the day the limit only goes down, also when a
+shop answers and needs no follow-up any more.
 The old limit is kept in our database before Instantly is asked, so it comes back after a crash or a
 failed call too, tried every 5 minutes. A limit Julian changed by hand meanwhile stays his. When the
 campaigns already used the room, or Instantly refuses the change, the rest go first the next day.

@@ -130,6 +130,15 @@ def test_with_no_place_known_the_time_it_last_wrote_decides(store: dict[str, Any
     assert [shop_time.is_open(thread, now) for now in asked] == [False, True, True, False]
 
 
+def test_whether_it_opens_again_before_the_day_ends(store: dict[str, Any]) -> None:
+    store["https://oakridge.example/meta.json"] = {"country": "US", "province": "California"}
+    thread = a_thread()  # Open from 16:00 to 1:00 UTC.
+    assert shop_time.opens_between(thread, at(8), at(17))
+    assert not shop_time.opens_between(thread, at(8), at(16))
+    assert not shop_time.opens_between(thread, at(1), at(8))
+    assert not shop_time.opens_between(thread, at(17), at(16))
+
+
 def test_a_shop_that_never_wrote_is_taken_for_new_york(store: dict[str, Any]) -> None:
     thread = a_thread()
     thread.messages.filter(sender="shop").delete()

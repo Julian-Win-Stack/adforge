@@ -638,13 +638,13 @@ class LoweredInbox(models.Model):
 
     inbox = models.EmailField(unique=True)
     day = models.DateField(help_text="The day it is lowered for, Pacific.")
-    usual = models.PositiveSmallIntegerField(
+    usual = models.PositiveIntegerField(
         null=True, help_text="The limit to put back. Blank: it had none."
     )
-    limit = models.PositiveSmallIntegerField(
+    limit = models.PositiveIntegerField(
         null=True, help_text="The limit Instantly has, as far as we know."
     )
-    asked_for = models.PositiveSmallIntegerField(
+    asked_for = models.PositiveIntegerField(
         null=True, help_text="The limit asked for, until Instantly says it took it."
     )
 

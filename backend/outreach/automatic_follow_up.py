@@ -17,7 +17,17 @@ from django.utils import timezone
 from accounts import founding_offer
 from activity import timeline
 
-from . import chats, drafts, inbox_limits, mailboxes, shop_time, silence, sorting, writing
+from . import (
+    chats,
+    drafts,
+    inbox_limits,
+    instantly,
+    mailboxes,
+    shop_time,
+    silence,
+    sorting,
+    writing,
+)
 from .errors import MailboxDown, NotSent
 from .models import (
     AutomaticAd,
@@ -56,12 +66,11 @@ def send_due() -> None:
         for thread in OutreachThread.objects.select_related("mailbox").filter(pk__in=silent)
         if _goes_today(thread, shops)
     ]
-    left = Counter(thread.inbox.lower() for thread in threads)
-    _keep_room(threads, left)
+    limits = _campaign_limits(threads)
     # So that shops whose mailbox fails don't take every round's places.
     random.shuffle(threads)
     read = 0
-    full: set[str] = set()
+    full = {one.inbox.lower() for one in threads if _is_instantly(one)} - limits.keys()
     for thread in threads:
         if read == _READ_A_ROUND:
             return
@@ -72,11 +81,10 @@ def send_due() -> None:
             if _waits(thread, shops):
                 continue
             read += 1
-            if not _read_again(thread, shops, left[inbox]):
+            if not _read_again(thread, shops, limits.get(inbox, 0)):
                 full.add(inbox)
             elif not _waits(thread, shops):
                 _send(thread, shops)
-                left[inbox] -= 1
         except MailboxDown as error:
             logger.warning("The follow-up of thread %s waits: %s", thread.pk, error)
         except Exception as error:  # One shop's trouble never holds up the others.
@@ -84,41 +92,66 @@ def send_due() -> None:
             logger.error("The follow-up of thread %s waits (%s)", thread.pk, type(error).__name__)
 
 
+def _is_instantly(thread: OutreachThread) -> bool:
+    return thread.mailbox.kind == Mailbox.Kind.INSTANTLY
+
+
 def _goes_today(thread: OutreachThread, shops: chats.Shops) -> bool:
+    """Whether the follow-up is due today, at an hour when the shop is open."""
+    tomorrow = _today() + timedelta(days=1)
     try:
-        why = _keeps(thread, shops, by=_today() + timedelta(days=1))
+        if why := _keeps(thread, shops, by=tomorrow):
+            if why not in (_NOT_SILENT, _NOT_DUE):
+                logger.info("No follow-up for thread %s now: %s", thread.pk, why)
+            return False
+        video = _video(thread, shops)
+        start = max(timezone.now(), silence.due_by_itself(video)[0]) if video else tomorrow
+        return shop_time.opens_between(thread, start, tomorrow)
     except Exception as error:
         logger.error("The follow-up of thread %s waits (%s)", thread.pk, type(error).__name__)
         return False
-    if why and why not in (_NOT_SILENT, _NOT_DUE):
-        logger.info("No follow-up for thread %s now: %s", thread.pk, why)
-    return not why
 
 
-def _keep_room(threads: list[OutreachThread], left: Counter[str]) -> None:
-    """Take what today's follow-ups need from their inboxes' campaigns, before those send it."""
-    kind = Mailbox.Kind.INSTANTLY
-    for inbox in {one.inbox.lower() for one in threads if one.mailbox.kind == kind}:
-        gone = Draft.objects.filter(
-            automatic=True, thread__inbox__iexact=inbox, send_began_at__gte=_today()
-        )
+def _campaign_limits(threads: list[OutreachThread]) -> dict[str, float]:
+    """How many emails the campaigns of each Instantly inbox may send today, once lowered to what
+    all others leave: those sent, and the follow-ups of `threads`, which are still to go. Looked at
+    every round, before the campaigns use the room up. An inbox with no room for a follow-up, or
+    that couldn't be asked, is left out."""
+    today, most = _today(), MOST_A_DAY[Mailbox.Kind.INSTANTLY]
+    marked = Draft.objects.filter(
+        automatic=True, thread__mailbox__kind=Mailbox.Kind.INSTANTLY, send_began_at__gte=today
+    )
+    gone = Counter(inbox.lower() for inbox in marked.values_list("thread__inbox", flat=True))
+    left = Counter(thread.inbox.lower() for thread in threads if _is_instantly(thread))
+    if not gone and not left:
+        return {}
+    try:
+        sent = instantly.sent_beside_campaigns(today) | gone
+    except MailboxDown as error:
+        logger.warning("No room kept for the follow-ups: %s", error)
+        return {}
+    limits: dict[str, float] = {}
+    for inbox in gone | left:
         try:
-            _campaigns_limit(inbox, gone.count() + left[inbox])
-        except MailboxDown as error:
-            logger.warning("No room kept in an inbox with %s follow-ups: %s", left[inbox], error)
-
-
-def _campaigns_limit(inbox: str, beside: int) -> float:
-    """How many emails the inbox's campaigns may send today, once so many others have room."""
-    most = MOST_A_DAY[Mailbox.Kind.INSTANTLY]
-    limit = inbox_limits.lower(inbox, most - beside, _today().date())
-    return math.inf if limit is None else limit
+            limit = inbox_limits.lower(inbox, most - sent[inbox] - left[inbox], today.date())
+        except Exception as error:  # One inbox's trouble never holds up the others.
+            logger.warning("No room kept in an inbox (%s)", type(error).__name__)
+            continue
+        campaigns = math.inf if limit is None else limit
+        if sent[inbox] + campaigns < most:
+            limits[inbox] = campaigns
+    return limits
 
 
 def _of_shop(thread: OutreachThread, shops: chats.Shops) -> QuerySet[OutreachThread]:
     """Every thread with this shop: at the same address, or at another with the same site. A no
     from one address holds for all."""
     return OutreachThread.objects.filter(pk__in=shops.same_shop(thread))
+
+
+def _video(thread: OutreachThread, shops: chats.Shops) -> OutreachMessage | None:
+    """The video email the shop is silent about."""
+    return silence.unanswered_video(thread, silence.AFTER_WATCHING, _of_shop(thread, shops))
 
 
 def _waits(thread: OutreachThread, shops: chats.Shops) -> bool:
@@ -135,7 +168,7 @@ def _keeps(thread: OutreachThread, shops: chats.Shops, by: datetime) -> str:
     """What keeps this shop's follow-up from being due by then, or "". Most is asked again next
     round; a shop kept too long goes to To send (drafts.py:_keep_follow_up)."""
     of_shop = _of_shop(thread, shops)
-    video = silence.unanswered_video(thread, silence.AFTER_WATCHING, of_shop)
+    video = _video(thread, shops)
     if video is None:
         return _NOT_SILENT
     if not silence.goes_by_itself(video):
@@ -205,21 +238,16 @@ def _wrote_lately(thread: OutreachThread, now: datetime) -> bool:
     return _sent_from(thread.inbox, now - apart) > 0
 
 
-def _read_again(thread: OutreachThread, shops: chats.Shops, left: int) -> bool:
-    """Take in what the shop's threads hold now, and say if its inbox may send one more today, of
-    the `left` that wait there."""
+def _read_again(thread: OutreachThread, shops: chats.Shops, campaigns: float) -> bool:
+    """Take in what the shop's threads hold now, and say if its inbox may send one more today.
+    What its campaigns may send counts as sent."""
     for one in _of_shop(thread, shops).select_related("mailbox"):
         mailboxes.refresh(one)
     thread.refresh_from_db()
-    kind = Mailbox.Kind(thread.mailbox.kind)
     sent, beside = mailboxes.sent_since(thread, _today())
     # Gmail's search learns of an email a little after it went.
-    most_sent: float = max(sent, _sent_from(thread.inbox, _today()))
-    if kind == Mailbox.Kind.INSTANTLY:
-        # What its campaigns may still send today counts as sent.
-        limit = _campaigns_limit(thread.inbox.lower(), beside + left)
-        most_sent = max(most_sent, beside + max(sent - beside, limit))
-    if most_sent < MOST_A_DAY[kind]:
+    sent = max(sent, _sent_from(thread.inbox, _today()))
+    if max(sent, beside + campaigns) < MOST_A_DAY[Mailbox.Kind(thread.mailbox.kind)]:
         return True
     logger.info("Inbox of thread %s has no room for a follow-up today", thread.pk)
     return False

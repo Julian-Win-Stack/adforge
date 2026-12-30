@@ -3,6 +3,7 @@ Shopify store publishes its address (/meta.json); any other shop is placed by th
 website or email ends in. A shop neither tells of is written to at the time of day it last wrote."""
 
 import json
+import math
 from datetime import datetime, timedelta
 from functools import cache
 from importlib.resources import files
@@ -87,6 +88,12 @@ def is_open(thread: OutreachThread, now: datetime) -> bool:
             return (now - wrote) % timedelta(days=1) < _AROUND
         zone = _USUAL
     return OPENS <= now.astimezone(ZoneInfo(zone)).hour < CLOSES
+
+
+def opens_between(thread: OutreachThread, start: datetime, end: datetime) -> bool:
+    """Whether it is a fine time to write to this shop at some hour before `end`."""
+    hours = range(max(0, math.ceil((end - start) / timedelta(hours=1))))
+    return any(is_open(thread, start + timedelta(hours=hour)) for hour in hours)
 
 
 def _is_looked_up(thread: OutreachThread) -> bool:

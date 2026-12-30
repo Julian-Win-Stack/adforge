@@ -1,7 +1,8 @@
 """An Instantly inbox's own daily limit, lowered for the follow-ups and put back. Instantly is a
 fake; no inbox is touched."""
 
-from datetime import timedelta
+from collections import Counter
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -17,14 +18,23 @@ TOMORROW = TODAY + timedelta(days=1)
 
 
 class FakeLimits:
-    """The limits Instantly has. With `fails`, the next change is refused, or taken unheard."""
+    """The limits Instantly has, and what else each inbox sent today. With `fails`, a change is
+    refused, or taken unheard."""
 
     def __init__(self) -> None:
         self.now: dict[str, int | None] = {}
         self.asked: list[tuple[str, int | None]] = []
+        self.beside: Counter[str] = Counter()
+        self.read: list[str] = []
         self.fails: str = ""
 
+    def sent_beside_campaigns(self, since: datetime) -> Counter[str]:
+        if self.fails == "down":
+            raise instantly.NoAnswer("Instantly didn't answer.")
+        return self.beside
+
     def campaign_limit(self, inbox: str) -> int | None:
+        self.read.append(inbox)
         if self.fails == "down":
             raise instantly.NoAnswer("Instantly didn't answer.")
         if self.fails == "gone":
@@ -42,13 +52,21 @@ class FakeLimits:
 @pytest.fixture
 def limits(monkeypatch: pytest.MonkeyPatch) -> FakeLimits:
     fake = FakeLimits()
-    monkeypatch.setattr(instantly, "campaign_limit", fake.campaign_limit)
-    monkeypatch.setattr(instantly, "set_campaign_limit", fake.set_campaign_limit)
+    for name in ("sent_beside_campaigns", "campaign_limit", "set_campaign_limit"):
+        monkeypatch.setattr(instantly, name, getattr(fake, name))
     return fake
 
 
-def lower(to: int) -> int | None:
-    return inbox_limits.lower(INBOX, to, TODAY)
+@pytest.fixture(autouse=True)
+def told(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the developer was told."""
+    told: list[str] = []
+    monkeypatch.setattr(monitoring, "failed", lambda kind, text, **tags: told.append(kind))
+    return told
+
+
+def lower(to: int, day: date = TODAY) -> int | None:
+    return inbox_limits.lower(INBOX, to, day)
 
 
 def put_back() -> None:
@@ -79,16 +97,23 @@ def test_an_inbox_whose_day_is_all_follow_ups_is_never_set_to_none(limits: FakeL
     assert lower(-4) == 1
 
 
-@pytest.mark.parametrize("fails", ["refused", "taken unheard"])
-@pytest.mark.parametrize("before", [(), (23,)])
-def test_the_old_limit_comes_back_after_a_change_that_failed(
-    limits: FakeLimits, fails: str, before: tuple[int, ...]
+@pytest.mark.parametrize(
+    ("fails", "before", "now"),
+    [
+        ("refused", (), 30),
+        ("refused", (23,), 23),
+        ("taken unheard", (), 15),
+        ("taken unheard", (23,), 15),
+    ],
+)
+def test_a_change_that_failed_is_told_and_the_old_limit_still_comes_back(
+    limits: FakeLimits, told: list[str], fails: str, before: tuple[int, ...], now: int
 ) -> None:
     for to in before:
         lower(to)
     limits.fails = fails
-    with pytest.raises(instantly.NoAnswer):
-        lower(15)
+    assert lower(15) == now
+    assert told == ["inbox_limit_not_lowered"]
     limits.fails = ""
     put_back()
     assert limits.campaign_limit(INBOX) == 30
@@ -97,8 +122,7 @@ def test_the_old_limit_comes_back_after_a_change_that_failed(
 
 def test_a_change_that_failed_is_asked_for_again_the_same_day(limits: FakeLimits) -> None:
     limits.fails = "refused"
-    with pytest.raises(instantly.NoAnswer):
-        lower(15)
+    lower(15)
     limits.fails = ""
     assert lower(15) == 15
     put_back()
@@ -117,6 +141,17 @@ def test_putting_it_back_is_tried_until_it_works(limits: FakeLimits, fails: str)
     assert not LoweredInbox.objects.exists()
 
 
+def test_one_not_put_back_yet_and_lowered_again_is_kept_for_the_new_day(
+    limits: FakeLimits,
+) -> None:
+    lower(23)
+    assert lower(20, TOMORROW) == 20
+    put_back()
+    assert limits.now[INBOX] == 20
+    inbox_limits.put_back()
+    assert limits.now[INBOX] == 30
+
+
 @pytest.mark.parametrize("by_hand", [10, 30, 40])
 def test_a_limit_julian_changed_meanwhile_is_his(limits: FakeLimits, by_hand: int) -> None:
     lower(23)
@@ -131,11 +166,7 @@ def test_a_limit_julian_changed_meanwhile_is_his(limits: FakeLimits, by_hand: in
     assert limits.now[INBOX] == by_hand
 
 
-def test_an_old_limit_that_stays_away_is_told(
-    limits: FakeLimits, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    told: list[str] = []
-    monkeypatch.setattr(monitoring, "failed", lambda kind, text, **tags: told.append(kind))
+def test_an_old_limit_that_stays_away_is_told(limits: FakeLimits, told: list[str]) -> None:
     lower(23)
     limits.fails = "down"
     put_back()

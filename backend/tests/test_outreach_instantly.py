@@ -472,6 +472,11 @@ def test_what_an_inbox_sent_counts_a_campaigns_emails_and_no_other_inbox(
     ]
     since = datetime(2026, 12, 20, 10, 2, tzinfo=UTC)
     assert mailboxes.sent_since(a_thread(), since) == (121, 1)
+    # For all inboxes at once.
+    assert instantly.sent_beside_campaigns(since) == {
+        an_email("x", 3, 1)["eaccount"]: 1,
+        "al@sender.example": 1,
+    }
 
 
 def test_an_inboxs_limit_for_its_campaigns_is_read_and_changed(fake: FakeInstantly) -> None:

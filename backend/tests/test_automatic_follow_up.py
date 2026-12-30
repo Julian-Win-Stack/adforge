@@ -441,6 +441,7 @@ def test_one_shops_trouble_never_stops_the_others(
 )
 def test_an_instantly_inbox_sends_35_a_day_and_a_gmail_one_30(
     mail: FakeMail,
+    limits: FakeLimits,
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
     sent: tuple[int, int],
@@ -452,6 +453,7 @@ def test_an_instantly_inbox_sends_35_a_day_and_a_gmail_one_30(
     monkeypatch.setattr(mail, "sent_since", lambda thread, since: sent)
     automatic_follow_up.send_due()
     assert bool(mail.sent) is goes
+    assert bool(limits.read) is (kind == "instantly")
 
 
 def due_in_one_inbox(count: int) -> None:
@@ -506,14 +508,58 @@ def test_room_is_kept_for_a_follow_up_due_later_today(
     assert limits.campaign_limit("same@a.example") == 28
 
 
-def test_with_a_limit_that_can_not_be_lowered_the_inbox_still_stays_at_35(
+def test_with_a_limit_that_can_not_be_lowered_only_what_it_leaves_goes(
     mail: FakeMail, limits: FakeLimits, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     due_in_one_inbox(7)
     limits.fails = "refused"
-    assert all_day(mail, monkeypatch) == 0
+    assert all_day(mail, monkeypatch) == 5
+    # That inbox has no room left, and takes no other one's place.
+    refreshed: list[OutreachThread] = []
+    mail.on_refresh = refreshed.append
+    automatic_follow_up.send_due()
+    assert refreshed == []
     limits.fails = ""
     assert all_day(mail, monkeypatch) == 7
+
+
+def test_an_inbox_with_no_limit_gets_one_for_the_day(mail: FakeMail, limits: FakeLimits) -> None:
+    due_in_one_inbox(1)
+    limits.now["same@a.example"] = None
+    limits.fails = "refused"
+    automatic_follow_up.send_due()
+    assert mail.sent == []
+    limits.fails = ""
+    automatic_follow_up.send_due()
+    assert (len(mail.sent), limits.now["same@a.example"]) == (1, 34)
+
+
+def test_emails_sent_by_hand_take_room_from_the_campaigns_too(limits: FakeLimits) -> None:
+    due_in_one_inbox(2)
+    limits.beside["same@a.example"] = 10
+    automatic_follow_up.send_due()
+    assert limits.now["same@a.example"] == 23
+    # Also after the last follow-up of the day, but never in an inbox without any.
+    OutreachThread.objects.update(never_write=True)
+    limits.beside.update({"same@a.example": 5, "other@a.example": 20})
+    automatic_follow_up.send_due()
+    assert limits.now == {"same@a.example": 20}
+
+
+def test_no_room_is_taken_for_shops_closed_for_the_rest_of_the_day(
+    limits: FakeLimits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    due_in_one_inbox(7)
+    monkeypatch.setattr(shop_time, "is_open", lambda thread, now: False)
+    automatic_follow_up.send_due()
+    assert limits.asked == []
+
+
+def test_with_instantly_down_its_follow_ups_wait(mail: FakeMail, limits: FakeLimits) -> None:
+    due_in_one_inbox(1)
+    limits.fails = "down"
+    automatic_follow_up.send_due()
+    assert mail.sent == []
 
 
 def test_the_campaigns_get_their_limit_back_the_next_day_or_with_the_switch_off(

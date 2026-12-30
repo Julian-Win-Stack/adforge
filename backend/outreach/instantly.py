@@ -5,6 +5,7 @@ error, log line or variable shown in a crash report holds it."""
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -32,10 +33,11 @@ logger = logging.getLogger(__name__)
 # API. 4 is scheduled: not sent yet, so not kept.
 _CAMPAIGN = 1
 _RECEIVED = 2
+_BY_HAND = 3
 _SENDERS = {
     _CAMPAIGN: OutreachMessage.Sender.JULIAN,
     _RECEIVED: OutreachMessage.Sender.SHOP,
-    3: OutreachMessage.Sender.JULIAN,
+    _BY_HAND: OutreachMessage.Sender.JULIAN,
 }
 _PAGE = 50
 # What a list is asked for: enough to tell which emails we don't have.
@@ -441,6 +443,23 @@ def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
     kinds = [one.get("ue_type") for page in pages for one in page]
     sent = [kind for kind in kinds if _SENDERS.get(kind or 0) == OutreachMessage.Sender.JULIAN]
     return len(sent), sum(kind != _CAMPAIGN for kind in sent)
+
+
+def sent_beside_campaigns(since: datetime) -> Counter[str]:
+    """How many emails went out since then from each inbox, by hand or through us, by the inbox's
+    address in small letters. One list for them all."""
+    pages = _pages(
+        "emails",
+        email_type="manual",  # Every email but a campaign's, as in check().
+        min_timestamp_created=since.astimezone(UTC).isoformat(),
+        fields="id,eaccount,ue_type",
+    )
+    return Counter(
+        str(one.get("eaccount")).lower()
+        for page in pages
+        for one in page
+        if one.get("ue_type") == _BY_HAND
+    )
 
 
 def campaign_limit(inbox: str) -> int | None:
