@@ -6,6 +6,7 @@ from typing import Any
 from chat.models import Session
 from gateway.models import ModelCall
 from jobs import page_text
+from jobs.models import Job
 
 # What a try-on idea's story_shape holds on a saved card.
 TRY_ON = "try-on"
@@ -35,3 +36,8 @@ def mark(idea: dict[str, Any], session: Session | None) -> dict[str, Any]:
 
 def is_try_on(idea: dict[str, Any] | None) -> bool:
     return idea is not None and idea.get("story_shape") == TRY_ON
+
+
+def makes_try_on(job: Job) -> bool:
+    """Whether the idea this ad is made from is the clothes ad."""
+    return is_try_on((job.chosen_plan or {}).get("idea"))
