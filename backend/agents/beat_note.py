@@ -11,7 +11,6 @@ from gateway.types import Happened
 from jobs import ad_beats, assembly, stale, work
 from jobs.clothes_ad import makes_clothes_ad
 from jobs.models import Job, ProducedItem, SceneStep
-from jobs.pace import END_CARD_SECONDS
 
 from . import one_agent_note
 from .models import SystemNote
@@ -90,9 +89,8 @@ def _note(job: Job, music: ProducedItem) -> str:
         return ""
     if not track.times:
         return NO_BEAT_NOTE
-    end_card = job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS
     scenes = list(job.scenes.all())
-    planned = sum(scene.seconds or 0 for scene in scenes) + end_card
+    planned = sum(scene.seconds or 0 for scene in scenes) + work.end_card_seconds_of(job)
     repeats = assembly.music_can_repeat(
         has_words_layer=bool(job.words_page),
         has_speech=any(work.plays_clip_sound(scene, stale.current_clip(scene)) for scene in scenes),

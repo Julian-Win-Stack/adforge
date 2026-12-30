@@ -2114,7 +2114,7 @@ def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
     scenes = list(job.scenes.all())
     duration = ad_seconds(
         [_estimated_scene_seconds(scene) for scene in scenes],
-        end_card_seconds=job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS,
+        end_card_seconds=end_card_seconds_of(job),
     )
     timing = [finding for scene in scenes if (finding := _line_length_finding(scene))]
     if save_review and not timing and job.status != Job.Status.READY_TO_RENDER:
@@ -2369,6 +2369,11 @@ def music_seconds(job: Job) -> int:
     return math.ceil(seconds)
 
 
+def end_card_seconds_of(job: Job) -> float:
+    """How long the ad's end card plays: as its words page says, else the usual length."""
+    return job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS
+
+
 def plays_clip_sound(scene: Scene, clip: ProducedItem | None) -> bool:
     """Whether the ad plays the sound of this scene's clip: the owner's own footage says so
     itself, any other clip follows its scene."""
@@ -2433,7 +2438,9 @@ def use_music_again(job: Job, music: ProducedItem) -> ProducedItem:
     """Make music made before the ad's music again, as its next version, without paying for
     it again: the ad's music is always its latest version."""
     assert music.seconds is not None, "saved music has a measured length"
-    return _keep_music(job, music.file, music.text, music.seconds, beats=music.beats)
+    # A failed look is not carried over: this version is looked at afresh.
+    found = music.beats if ad_beats.saved(music) is not None else None
+    return _keep_music(job, music.file, music.text, music.seconds, beats=found)
 
 
 def _keep_music(
@@ -5162,7 +5169,7 @@ def ad_timeline(
 
     no_footage = [part.clip is None for part in scenes]
     align_with_words = bool(page) or any(no_footage)
-    end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
+    end_card_seconds = end_card_seconds_of(job)
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     music_timing = None
     if music is not None and repeat_music:

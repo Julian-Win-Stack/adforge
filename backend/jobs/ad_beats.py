@@ -24,12 +24,17 @@ PAST_THE_AD_SECONDS = 4
 SKIPPED_WITHIN = 0.35
 
 
+def _usual_gap(times: list[float]) -> float:
+    """The middle gap: a skipped beat leaves a double one, which would pull a mean."""
+    return statistics.median(after - before for before, after in pairwise(times))
+
+
 def with_skipped_beats(times: list[float]) -> list[float]:
     """The beats with those the finder skipped, for want of a clear hit, spaced evenly in the
     gaps about 2 or 3 times the usual one. A gap of any other length is left as it is."""
     if len(times) < 2:
         return times
-    usual = statistics.median(after - before for before, after in pairwise(times))
+    usual = _usual_gap(times)
     filled = times[:1]
     for before, after in pairwise(times):
         gap = after - before
@@ -50,11 +55,9 @@ class TrackBeats:
 
     @property
     def tempo(self) -> int:
-        """Beats a minute, from the middle gap: a skipped beat leaves a double gap."""
+        """Beats a minute."""
         assert self.times is not None
-        return round(
-            60 / statistics.median(after - before for before, after in pairwise(self.times))
-        )
+        return round(60 / _usual_gap(self.times))
 
     def through(self, end: float, *, repeats: bool) -> list[float]:
         """The beats up to `end` seconds of the ad, as the Producer is told them. Past the

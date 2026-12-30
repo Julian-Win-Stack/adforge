@@ -3,6 +3,7 @@ against them in the set_cut_windows answer."""
 
 import io
 import wave
+from collections.abc import Iterable
 from typing import Any
 
 import pytest
@@ -22,7 +23,7 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 from .test_beats import track
 from .test_plan_card_checks import ad  # noqa: F401 (a fixture)
 
-OPENING = "Cutting the clothes ad. The beats of this ad's music, in seconds from the start"
+OPENING = beat_note.BEATS_NOTE.split("{beats}")[0]
 
 
 def _music(job: Job, sound: bytes | None = None) -> ProducedItem:
@@ -85,6 +86,26 @@ def _notes(given: list[Happened]) -> list[str]:
     return [text for text in texts if OPENING in text or beat_note.NO_BEAT_NOTE in text]
 
 
+def _said(times: Iterable[float]) -> str:
+    """The note for these beats of a track with 120 a minute."""
+    return beat_note.BEATS_NOTE.format(beats=", ".join(f"{t:.2f}" for t in times), tempo=120)
+
+
+def _short_track(job: Job) -> None:
+    """Beats at 0.5, 1 and 1.5 of a 2-second track, already found."""
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        file="music/short.wav",
+        seconds=2,
+        beats={"times": [0.5, 1.0, 1.5], "track_seconds": 2},
+    )
+
+
+def _told(session: Session) -> list[str]:
+    beat_note.tell(session, [])
+    return list(session.system_notes.order_by("pk").values_list("text", flat=True))
+
+
 @pytest.mark.django_db
 def test_the_note_comes_once_when_the_music_is_last(ad: Job) -> None:  # noqa: F811
     session = _clothes(ad)
@@ -97,11 +118,9 @@ def test_the_note_comes_once_when_the_music_is_last(ad: Job) -> None:  # noqa: F
     [note] = _notes(given)
     assert getattr(given[-1], "text", "") == note
     # 2 planned seconds, the end card's 3.4 and 4 more. The first knock is at 0.3 of the file.
-    told = note.split("start of the ad: ")[1].split(". That")[0].split(", ")
-    assert len(told) in (18, 19) and float(told[-1]) <= 9.4
-    assert "about 120 beats a minute" in note
-    assert _before_a_turn(session) == given
     assert music.beats is not None
+    assert note.endswith(_said(beat for beat in music.beats["times"] if beat <= 9.4))
+    assert _before_a_turn(session) == given
 
 
 @pytest.mark.django_db
@@ -117,6 +136,68 @@ def test_the_note_comes_once_when_the_last_clip_is_last(ad: Job) -> None:  # noq
     assert len(_notes(_before_a_turn(session))) == 1
     Scene.objects.filter(pk=last.pk).update(status=Scene.Status.FINISHED)
     assert len(_notes(_before_a_turn(session))) == 1
+
+
+@pytest.mark.django_db
+def test_no_note_while_a_scene_with_a_clip_is_filmed_again(ad: Job) -> None:  # noqa: F811
+    session = _clothes(ad)
+    _short_track(ad)
+    scene = _scene(ad, 1, filmed=True)
+    filmed = scene.steps.get()
+    again = scene.steps.create(
+        tool_call=filmed.tool_call,
+        kind=filmed.kind,
+        status=SceneStep.Status.RUNNING,
+        **SceneStep.snapshot(scene),
+    )
+    assert _told(session) == []
+
+    again.status = SceneStep.Status.FAILED
+    again.save(update_fields=["status"])
+    assert len(_told(session)) == 1
+
+
+@pytest.mark.django_db
+def test_a_text_scene_needs_no_clip(ad: Job) -> None:  # noqa: F811
+    session = _clothes(ad)
+    _short_track(ad)
+    _scene(ad, 1, filmed=True)
+    ad.scenes.create(number=2, kind=Scene.Kind.TEXT, on_screen="text", seconds=2)
+
+    assert len(_told(session)) == 1
+
+
+@pytest.mark.django_db
+def test_silent_clips_get_beats_from_each_play_of_a_short_track(ad: Job) -> None:  # noqa: F811
+    session = _clothes(ad)
+    _short_track(ad)
+    _scene(ad, 1, filmed=True)
+
+    # 2 planned seconds, the end card's 3.4 and 4 more.
+    assert _told(session) == [_said(n / 2 for n in range(1, 19) if n % 4)]
+
+
+@pytest.mark.django_db
+def test_a_clip_heard_in_the_ad_gets_only_the_tracks_own_beats(ad: Job) -> None:  # noqa: F811
+    session = _clothes(ad)
+    _short_track(ad)
+    scene = _scene(ad, 1, filmed=False)
+    scene.sound = "speech"
+    scene.save(update_fields=["sound"])
+    _film(scene)
+
+    assert _told(session) == [_said([0.5, 1, 1.5])]
+
+
+@pytest.mark.django_db
+def test_the_words_pages_end_card_length_is_counted(ad: Job) -> None:  # noqa: F811
+    session = _clothes(ad)
+    _short_track(ad)
+    _scene(ad, 1, filmed=True)
+    ad.words_page = {"end_card_seconds": 6}
+    ad.save(update_fields=["words_page"])
+
+    assert _told(session) == [_said(n / 2 for n in range(1, 25) if n % 4)]
 
 
 @pytest.mark.django_db
@@ -161,6 +242,18 @@ def test_music_used_again_keeps_the_beats_already_found(
 
 
 @pytest.mark.django_db
+def test_music_used_again_is_looked_at_afresh_after_a_failed_look(ad: Job) -> None:  # noqa: F811
+    _clothes(ad)
+    music = _music(ad)
+    music.beats = {"failed": "OSError"}
+    music.save(update_fields=["beats"])
+
+    again = work.use_music_again(ad, music)
+
+    assert again.beats is not None and again.beats["times"]
+
+
+@pytest.mark.django_db
 def test_the_note_names_its_ad_when_the_chat_has_more_than_one(ad: Job) -> None:  # noqa: F811
     session = _clothes(ad)
     _scene(ad, 1, filmed=True, kept=True)
@@ -169,7 +262,7 @@ def test_the_note_names_its_ad_when_the_chat_has_more_than_one(ad: Job) -> None:
 
     [note] = _notes(_before_a_turn(session))
 
-    assert note.split("Ad 1: ")[1].startswith(OPENING)
+    assert f"Ad 1: {OPENING}" in note
 
 
 @pytest.mark.django_db
