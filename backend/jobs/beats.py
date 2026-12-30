@@ -21,6 +21,14 @@ def find_beats(music: bytes) -> list[float] | None:
     return [round(timing.start + beat, 3) for beat in beats] if beats is not None else None
 
 
+def beats_from_first_sound(music: bytes) -> tuple[list[float] | None, float]:
+    """The beat times in seconds from the track's first sound, where the join starts playing
+    it (`assembly._music_playback`), and how long it plays from there."""
+    pcm, timing = _decode(music)
+    beats = _track_beats(pcm, timing)
+    return [round(beat, 3) for beat in beats] if beats is not None else None, timing.seconds
+
+
 def _decode(music: bytes) -> tuple[bytes, MusicTiming]:
     with tempfile.TemporaryDirectory() as folder:
         track = Path(folder) / "music"

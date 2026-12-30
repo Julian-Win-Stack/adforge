@@ -69,6 +69,7 @@ from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import warnings_for_ad
 
 from . import (
+    ad_beats,
     ad_words,
     as_the_product,
     assembly,
@@ -2424,8 +2425,11 @@ def use_music_again(job: Job, music: ProducedItem) -> ProducedItem:
 
 
 def _keep_music(job: Job, file: str, prompt: str, seconds: float) -> ProducedItem:
+    # The agent works the jobs' models, so it is imported when it is used.
+    from agents import try_on
+
     last = job.produced.filter(kind=ProducedItem.Kind.MUSIC).aggregate(last=Max("version"))
-    return ProducedItem.objects.create(
+    music = ProducedItem.objects.create(
         job=job,
         kind=ProducedItem.Kind.MUSIC,
         version=(last["last"] or 0) + 1,
@@ -2433,6 +2437,9 @@ def _keep_music(job: Job, file: str, prompt: str, seconds: float) -> ProducedIte
         seconds=seconds,
         text=prompt,
     )
+    if try_on.makes_try_on(job):
+        ad_beats.of_track(music)
+    return music
 
 
 # How a product photo is labelled for a model that picks one of them.

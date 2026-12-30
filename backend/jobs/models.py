@@ -2005,6 +2005,13 @@ class ProducedItem(models.Model):
         help_text="Scene numbers whose cuts were fitted to audible beats in this finished ad. "
         "Null for ads rendered before the current music fitting.",
     )
+    beats = models.JSONField(
+        null=True,
+        blank=True,
+        help_text='For a clothes ad\'s music, its beats (jobs.ad_beats): {"times", '
+        '"track_seconds"} in seconds from its first sound, "times" null when it has no steady '
+        'beat, or {"failed": why} when they could not be looked for. Blank when never looked for.',
+    )
     audio_mastering_attempted = models.BooleanField(
         default=False,
         db_default=False,
