@@ -609,8 +609,11 @@ class InvalidCutWindow(AssemblyFailed):
     """The selected part of a saved clip has no picture the ad can draw."""
 
 
-def minimum_film_seconds(*, opening: bool) -> float:
-    """The shortest window for a filmed scene, before trimming a spoken line."""
+def minimum_film_seconds(*, opening: bool, clothes_ad: bool = False) -> float:
+    """The shortest window for a filmed scene, before trimming a spoken line. The clothes ad
+    cuts on the beat, so any of its shots may play 1 second."""
+    if clothes_ad:
+        return 1.0
     return 1.5 if opening else 2.0
 
 
