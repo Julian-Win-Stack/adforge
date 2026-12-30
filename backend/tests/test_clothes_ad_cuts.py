@@ -48,6 +48,8 @@ def test_the_clothes_ad_keeps_a_one_second_window_and_other_ads_widen_it() -> No
     assert _fitted(1, 1, clothes_ad=True) == (1, 2)
     assert _fitted(1, 1, clothes_ad=True, opening=True) == (1, 2)
     assert _fitted(1, 0.4, clothes_ad=True) == (1, 2)
+    # Three beats at 125 a minute: under the 1.5 seconds the Producer is told, kept on its beat.
+    assert _fitted(1, 1.44, clothes_ad=True) == (1, 2.44)
     assert _fitted(1, 1, clothes_ad=True, clean=(1.2, 1.9)) == (1.2, 1.9)
     assert _fitted(1, 1) == (1, 3)
     assert _fitted(1, 1, opening=True) == (1, 2.5)
@@ -61,21 +63,24 @@ def test_a_trimmed_key_moment_is_said_only_when_too_little_of_it_plays() -> None
 
 
 @pytest.mark.django_db
-def test_a_clothes_ads_fix_names_the_one_second_floor(
+def test_a_clothes_ads_fix_names_the_shortest_shot_it_is_told_to_cut(
     session_id: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = Job.start(Session.objects.get(pk=session_id))
-    scene = job.scenes.create(number=1, kind=Scene.Kind.SILENT)
+    job.scenes.create(number=1, kind=Scene.Kind.SILENT)
+    scene = job.scenes.create(number=2, kind=Scene.Kind.SILENT)
     clip = scene.produced.create(
         job=job, kind=ProducedItem.Kind.CLIP, file="clip.mp4", version=1, seconds=3
     )
     monkeypatch.setattr(cut_or_refilm, "filmed_clip", lambda _: clip)
 
-    assert "at least 1.5 seconds" in cut_or_refilm.hand_over(scene, None, room=0)[0]
+    floor = assembly.minimum_film_seconds(opening=False)
+    assert f"{floor:g} seconds" in cut_or_refilm.hand_over(scene, None, room=0)[0]
     job.chosen_plan = CLOTHES_AD
     job.save(update_fields=["chosen_plan"])
     scene.refresh_from_db()
-    assert "at least 1 seconds" in cut_or_refilm.hand_over(scene, None, room=0)[0]
+    told = cut_or_refilm.CLOTHES_AD_SHOT_SECONDS
+    assert f"{told:g} seconds" in cut_or_refilm.hand_over(scene, None, room=0)[0]
 
 
 @pytest.mark.real_ffmpeg
