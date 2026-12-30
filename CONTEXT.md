@@ -66,7 +66,7 @@ Words that mean something special in this app, or are easily mixed up. How thing
 - **Job**: one numbered ad. A **dropped ad** keeps its files and number and can be brought back.
 - **Variant**, **Product option**, **Version**: another job made to compare; a colour or size the page sells; one scene's picture and clip as the owner saw them.
 - **Ideas card**: the three proposed ideas and the Producer's questions. **Plan card** is its older form.
-- **Clothes ad**: idea 1 when the page sells clothes a person wears: one person wears the piece in about 8 short shots, where it looks its best, cut on the music's beats. It has at most a thin story.
+- **Clothes ad**: idea 1 when the page sells clothes a person wears: one person wears the piece in 6 or 7 short shots, where it looks its best, cut on the music's beats. It has at most a thin story.
 - **Try-on**: the earlier ad for clothes, which only older chats still hold: one person in one room wears them in every scene and checks the fit. It has no story.
 - **Key moment**: the scene where the ad's feeling lands, or that a product idea is about.
 - **Look**: the light, place, colours and movement of the whole ad. Not the **Look line**.

@@ -11,7 +11,7 @@ from agents.beat_note import BEATS_NOTE
 from agents.plan_card import Shot
 from gateway.fake import FakeModel, turn
 from jobs import assembly, notices, pace, words_page
-from jobs.clothes_ad import CLOTHES_AD
+from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
 from jobs.models import Job, ProducedItem
 
 from .conftest import ScriptedProducer, given_to_the_producer, recorded, results_of
@@ -114,7 +114,10 @@ def test_a_chosen_window_plays_exactly_even_with_beats_inside_it(
 ) -> None:
     job = _filmed(producer, fake_model, product_page_url, settings)
     # In the clothes ad the Producer has the beats before it cuts, and cuts alone (#2163).
-    job.chosen_plan = {**(job.chosen_plan or {}), "idea": {"story_shape": CLOTHES_AD}}
+    job.chosen_plan = {
+        **(job.chosen_plan or {}),
+        "idea": {"story_shape": CLOTHES_AD, LONGER_SHOTS: True},
+    }
     job.save(update_fields=["chosen_plan"])
     producer.told("Keep both clips.", keep(1), keep(2))
     fake_model.music_beat_every = 0.75

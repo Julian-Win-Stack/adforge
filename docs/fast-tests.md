@@ -138,7 +138,7 @@ uv run python manage.py bench_continue --session <id> --label new [--ideas 0,1,2
 # new, 1 tries, product same: 0 of 2, $0.06 (Claude $0.02), 1 s
 ```
 
-The run keeps every picture each try drew with its check verdict, `scenes.md` (the scenes and draw calls the Producer wrote) and the cost split. A try where the Producer asked the shop owner something ends with its words as the `error`.
+The run keeps every picture each try drew with its check verdict, `scenes.md` (the scenes and draw calls the Producer wrote) and the cost split. A try where the Producer asked the shop owner something ends with its words as the `error`. For the clothes ad, use a card saved after Dec 30 2026 (#2171): an older idea keeps the older words, so a comparison on it shows no change.
 
 ## Report the result
 

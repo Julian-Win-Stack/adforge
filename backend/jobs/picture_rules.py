@@ -2,16 +2,12 @@
 
 import re
 
-from .clothes_ad_notes import CLOTHES_AD_BEFORE_IDEAS
+from .clothes_ad_notes import (
+    CLOTHES_AD_BEFORE_IDEAS,
+    DEC29_CLOTHES_AD_BEFORE_IDEAS,
+    with_one_change,
+)
 from .try_on_notes import TRY_ON_BEFORE_IDEAS
-
-
-def _with_one_change(note: str, old: str, new: str) -> str:
-    """The clothes ad's copy of a note: the same words with one passage changed. A later edit to
-    the note that touches the passage fails here instead of dropping the change."""
-    assert note.count(old) == 1
-    return note.replace(old, new)
-
 
 UNSEEN_STATE_FACT = (
     "The picture model and the video model know this product only from the pictures they are "
@@ -101,7 +97,7 @@ CLOTHES_AD_ACTION = (
     "climbing, reaching, riding): a shot written as noticing, hesitating, checking or not "
     "managing films as mime."
 )
-CLOTHES_AD_PEOPLE_BEFORE_PLAN = _with_one_change(
+CLOTHES_AD_PEOPLE_BEFORE_PLAN = with_one_change(
     PEOPLE_BEFORE_PLAN,
     "Each action is something that gets done within the shot's seconds: a shot written as "
     "noticing, hesitating, checking or not managing films as mime.",
@@ -356,10 +352,13 @@ BEFORE_IDEAS = (
 )
 # In place of BEFORE_IDEAS when the page sells clothes a person wears.
 CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{CLOTHES_AD_BEFORE_IDEAS}"
+# Sent until the clothes ad's shots got longer. Kept for saved chats.
+DEC29_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{DEC29_CLOTHES_AD_BEFORE_IDEAS}"
 # Sent until the clothes ad took the try-on's place. Kept for saved chats, so a change to
-# BEFORE_IDEAS first keeps the old text of both clothes closings here.
+# BEFORE_IDEAS first keeps the old text of each clothes closing here.
 OLD_CLOTHES_BEFORE_IDEAS = f"{BEFORE_IDEAS}\n{TRY_ON_BEFORE_IDEAS}"
 OLD_BEFORE_IDEAS_ALL = (
+    DEC29_CLOTHES_BEFORE_IDEAS,
     OLD_CLOTHES_BEFORE_IDEAS,
     PARTS_BEFORE_IDEAS,
     DEC25_BEFORE_IDEAS,
@@ -481,19 +480,26 @@ PEOPLE_BEFORE_FILM = (
     "shop owner asks for a bigger reaction, a look to the camera or a gesture, their words "
     "decide."
 )
-# Before each film request of a clothes ad, whose edit keeps a second or two of the clip.
-CLOTHES_AD_PEOPLE_BEFORE_FILM = _with_one_change(
+# Before each film request of a clothes ad, whose edit keeps only a part of the clip.
+CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
     PEOPLE_BEFORE_FILM,
     "Fill the clip's seconds with small real movements in time order (a breath, a shift of "
     "weight, a hand pushing hair back, reaching for the next thing).",
-    "In this ad the edit keeps only the best 1 to 2.5 seconds of the clip, so write one simple "
+    "In this ad the edit keeps only the best 1.5 to 3 seconds of the clip, so write one simple "
     "movement that is going from the first frame to the last at an even pace, with no start, no "
     "stop and no second action. The head stays up and the eyes stay on where the person is "
     "heading.",
 )
+# Sent for an ad whose idea was saved before the clothes ad's shots got longer.
+DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM = with_one_change(
+    CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    "the best 1.5 to 3 seconds of the clip,",
+    "the best 1 to 2.5 seconds of the clip,",
+)
 # One block (single line break), so split_picture_answer sees one closing.
 PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{PEOPLE_BEFORE_FILM}"
 CLOTHES_AD_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{CLOTHES_AD_PEOPLE_BEFORE_FILM}"
+DEC29_CLOTHES_AD_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM}"
 DEC25_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC25_PEOPLE_BEFORE_FILM}"
 DEC24_PEOPLE_FILM_FACT = f"{BEFORE_FILM_FACT}\n{DEC24_PEOPLE_BEFORE_FILM}"
 FILM_CLOSINGS = (
@@ -502,6 +508,8 @@ FILM_CLOSINGS = (
     PEOPLE_BEFORE_FILM,
     CLOTHES_AD_PEOPLE_FILM_FACT,
     CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    DEC29_CLOTHES_AD_PEOPLE_FILM_FACT,
+    DEC29_CLOTHES_AD_PEOPLE_BEFORE_FILM,
     DEC25_PEOPLE_FILM_FACT,
     DEC25_PEOPLE_BEFORE_FILM,
     DEC24_PEOPLE_FILM_FACT,

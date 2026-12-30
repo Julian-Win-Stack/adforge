@@ -1,12 +1,13 @@
 """Clothes on the Ideas card: which chats are told about the clothes ad, and how it and an older
 chat's try-on are marked. Their words are in jobs/clothes_ad_notes.py and jobs/try_on_notes.py."""
 
+from collections.abc import Iterable
 from typing import Any
 
 from chat.models import Session
 from gateway.models import ModelCall
 from jobs import page_text
-from jobs.clothes_ad import CLOTHES_AD
+from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS, has_longer_shots, is_clothes_ad
 
 # What a try-on idea's story_shape holds on a saved card.
 TRY_ON = "try-on"
@@ -32,7 +33,14 @@ def mark(idea: dict[str, Any], session: Session | None) -> dict[str, Any]:
     for shape in (CLOTHES_AD, TRY_ON):
         if kind.startswith(shape) and sells_clothes(session):
             idea["story_shape"] = shape
+            if shape == CLOTHES_AD:
+                idea[LONGER_SHOTS] = True
     return idea
+
+
+def holds_older_clothes_ad(ideas: Iterable[dict[str, Any] | str]) -> bool:
+    """Whether one of a card's ideas is a clothes ad saved before its shots got longer."""
+    return any(is_clothes_ad(idea) and not has_longer_shots(idea) for idea in ideas)
 
 
 def is_try_on(idea: dict[str, Any] | None) -> bool:

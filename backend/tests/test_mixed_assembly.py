@@ -22,7 +22,7 @@ from gateway.fake import FakeModel
 from gateway.fal_adapter import FalProvider
 from gateway.models import ModelCall
 from jobs.assembly import seconds_of
-from jobs.clothes_ad import CLOTHES_AD
+from jobs.clothes_ad import CLOTHES_AD, LONGER_SHOTS
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.notices import BEATS_NOT_FOUND, warnings_for_ad
 from jobs.work import music_prompt
@@ -360,7 +360,10 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
         source = clip(tmp_path, f"made-{scene.number}", seconds=seconds)
         _finished_clip(scene, source, seconds, last_word=0.9)
     # A clothes ad: its beats are told before it is joined, with no cut windows set (#2163).
-    job.chosen_plan = {**(job.chosen_plan or {}), "idea": {"story_shape": CLOTHES_AD}}
+    job.chosen_plan = {
+        **(job.chosen_plan or {}),
+        "idea": {"story_shape": CLOTHES_AD, LONGER_SHOTS: True},
+    }
     job.save(update_fields=["chosen_plan"])
     # The saved track is kept for the ad's 13 seconds of music (two clips filmed at 4 and 5 s
     # and the end card), but its file plays only 11.
