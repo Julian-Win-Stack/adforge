@@ -28,10 +28,13 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    it, and three product-shot ideas when the owner asked for product shots. These are tips; code
    does not count or check them. The step that sorts the page's text also answers whether the
    page sells clothes a person wears (`jobs/page_text.py:FilterAnswer.clothes_worn`, no when it
-   is not said). Only then does the note go on with the **try-on** (`jobs/try_on_notes.py`):
-   idea 1 and the agent's pick is one person in one room, wearing the clothes in every scene and
-   checking the fit, with a selling line on each special thing. The owner's words still decide.
-   A try-on idea is marked on the card (`agents/try_on.py:mark`). The first Ideas card's tool
+   is not said). Only then does the note go on with the **clothes ad** (`jobs/clothes_ad_notes.py`):
+   idea 1 and the agent's pick is one person wearing the piece in about 8 short shots, in the place
+   or places where it looks its best, cut on the music's beat, with one or two lines on screen. The
+   owner's words still decide. The idea is marked on the card (`agents/try_on.py:mark`). Older chats
+   can still hold the ad it replaced, the **try-on**, which keeps its own mark and words
+   (`jobs/try_on_notes.py`,
+   [ADR 0068](adr/0068-tell-the-beats-and-let-the-producer-pick-every-cut.md)). The first Ideas card's tool
    reply carries the sound tips, which the Producer reads with the owner's go. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
 2. **Save the plan.** The Producer writes the idea sentence and the purpose of each scene.
    The Producer chooses one look for the ad’s light, place, colours and movement from its
@@ -80,11 +83,14 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    `take_owners_idea` list the shop's real pictures usable for the product option, with in-use
    pictures first, then ask the Producer to give each shot its picture
    (`plan_card.py:PICK_PICTURES_NOTE`) and to keep the story readable when it is filmed
-   (`SHOOTING_NOTE`). A picked try-on gets its special things and how each is shown instead of
+   (`SHOOTING_NOTE`). A picked clothes ad gets its special things and how each is shown instead of
    the story's boxes and reminders, and its own two notes in place of those two
-   (`jobs/try_on_notes.py`): every shot is drawn on the ad's person, and the shop's photo is what
-   the drawing starts from. The saved try-on plan's reply adds one tip: say where the clothes end
-   on the body in the same words in every picture request. A card saved while its shots still named pictures repeats those numbers
+   (`jobs/clothes_ad_notes.py`). Every shot is drawn on the ad's person from the shop's photo and
+   planned at 2 seconds as one movement that is already going. The strongest look is the key moment,
+   and the music has a clear, steady beat. Its people note asks for a movement that goes on through
+   the whole shot. The saved plan's reply adds one tip: in every picture request, say in the same
+   words where the clothes end on the body and what else the person wears. A picked try-on keeps
+   its own two notes and its own tip. A card saved while its shots still named pictures repeats those numbers
    shot by shot before the list ([Story first](adr/0053-write-the-story-first-and-pick-pictures-at-the-plan.md)).
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. A story that moves to another place on purpose
@@ -282,6 +288,14 @@ One Producer handles every chat. New chats use Claude Opus 5.5 by default and ca
    Cut windows stay within the clip and any saved clean stretch. The tool widens a short
    request toward two seconds, or one and a half for the opening scene, when footage allows.
    Windows still need a drawable frame. The answer explains the window and timing changes.
+   The clothes ad is cut on its music's beats
+   ([ADR 0068](adr/0068-tell-the-beats-and-let-the-producer-pick-every-cut.md)). The app finds the
+   beats once for each track (`jobs/ad_beats.py`). When the music and every clip are ready, it tells
+   the Producer their times, on the ad's own clock, in a note at the end of the conversation
+   (`agents/beat_note.py`). The Producer picks every cut, and the answer says how far each one is
+   from the nearest beat. A shot in this ad can play for 1 second, the opening too. A cut that trims
+   the key moment is kept and said, and a key moment nobody marked doesn't stop the join. The first
+   look at the joined ad doesn't ask about its length.
    When a video is shown, the owner hears once per length if a filmed scene plays more than
    a second shorter than planned.
    Captions use the script with timings from the words heard in the clip. The first join is
@@ -664,7 +678,7 @@ After all eight tip files, the first full page reply gives the unseen-state fact
 Producer writes ideas. The picture and video models invent product states they haven't seen.
 A kept real picture brings its own people and place, so the Producer builds each story from
 the photographed moments. The closing then gives the advice about people already in the
-middle of an action (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`), and the try-on when the
+middle of an action (`jobs/picture_rules.py:PEOPLE_BEFORE_IDEAS`), and the clothes ad when the
 page sells clothes a person wears (`CLOTHES_BEFORE_IDEAS`). A summary that cuts away
 that advice puts the current closing after the restored tips. Retained older closings still
 count as advice the Producer has read.

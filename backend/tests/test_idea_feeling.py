@@ -8,11 +8,12 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from agents.plan_card import PICK_PICTURES_NOTE, SHOOTING_NOTE
-from agents.plan_tools import TRY_ON_ADVICE
+from agents.plan_tools import CLOTHES_AD_ADVICE
 from gateway.fake import turn
+from jobs.clothes_ad import CLOTHES_AD
+from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
 from jobs.models import Job, PlanCard
 from jobs.picture_rules import CLOTHES_BEFORE_IDEAS
-from jobs.try_on_notes import TRY_ON_PICK_PICTURES_NOTE, TRY_ON_PLAN_NOTE
 
 from .conftest import (
     KEEP_PAGE_TEXT,
@@ -91,9 +92,9 @@ def _directions() -> list[dict[str, Any]]:
 def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     api: APIClient, session_id: str, producer: ScriptedProducer, product_page_url: str
 ) -> None:
-    # The page sells clothes and the owner picks the try-on.
+    # The page sells clothes and the owner picks the clothes ad.
     ideas = _directions()
-    ideas[0]["kind"] = "Try-on"
+    ideas[0]["kind"] = "Clothes ad"
     producer.fake_model.respond("filter_page_text", {**KEEP_PAGE_TEXT, "clothes_worn": True})
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
     page = ToolCall.objects.get(tool="read_page")
@@ -110,7 +111,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     for box in ("want", "special", "buyers", "buy_reasons"):
         assert saved_card.card[box] == CARD[box] and box not in card
     assert saved_card.card["questions"][0]["choices"] == [
-        {**ideas[0], "seconds": 15, "story_shape": "try-on"},
+        {**ideas[0], "seconds": 15, "story_shape": CLOTHES_AD},
         *({**idea, "seconds": 15} for idea in ideas[1:]),
     ]
     assert card["questions"][0]["choices"] == [
@@ -174,7 +175,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     assert job.chosen_plan and job.chosen_plan["idea"] == {
         **ideas[0],
         "seconds": 15,
-        "story_shape": "try-on",
+        "story_shape": CLOTHES_AD,
     }
     assert job.idea == sentence and job.scenes.count() == 3
     assert job.key_moment_action == ideas[0]["key_moment"]
@@ -196,9 +197,9 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     assert CARD["buyers"] not in accepted and CARD["buy_reasons"] not in accepted
     assert all(idea["reason_seen"] not in accepted for idea in ideas)
     assert all(idea["special_shot"] not in accepted for idea in ideas[1:])
-    assert f"{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}" in accepted
+    assert f"{CLOTHES_AD_PICK_PICTURES_NOTE}\n{CLOTHES_AD_PLAN_NOTE}" in accepted
     assert PICK_PICTURES_NOTE not in accepted and SHOOTING_NOTE not in accepted
-    assert TRY_ON_ADVICE in results_of("write_plan")[0]
+    assert CLOTHES_AD_ADVICE in results_of("write_plan")[0]
 
 
 def test_a_saved_card_without_the_new_details_still_accepts_a_pick(

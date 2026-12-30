@@ -31,7 +31,7 @@ so you can follow how the design changed.
 | [0025](0025-run-the-producer-on-claude-opus.md) | Dec 6 | The Producer runs on Claude Opus 5.5 | [0026](0026-keep-the-producer-conversation-append-only.md) (conversation handling) |
 | [0026](0026-keep-the-producer-conversation-append-only.md) | Dec 6 | The Producer adds to its conversation between Claude summaries | |
 | [0027](0027-no-limit-on-tool-calls-per-owner-message.md) | Dec 7 | No limit on the Producer's tool calls per owner message | |
-| [0028](0028-silent-clips-play-to-the-kept-end.md) | Dec 9 | Silent clips play to the end the Producer kept; music never moves a cut | |
+| [0028](0028-silent-clips-play-to-the-kept-end.md) | Dec 9 | Silent clips play to the end the Producer kept; music never moves a cut | Added to by [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) |
 | [0029](0029-real-photo-first-for-product-only-shots.md) | Dec 9 | Product-only shots start from the shop photo that shows them; a plain photo gets a new place; reverses #1142's push | |
 | [0030](0030-one-look-line-per-product.md) | Dec 10 | One look line per product, written by code from the real photos, added to every product drawing | |
 | [0031](0031-wide-guide-picture-then-each-shot-at-full-size.md) | Dec 10 | The wide picture is a guide; each product shot is drawn alone at full size | [0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md) |
@@ -67,6 +67,7 @@ so you can follow how the design changed.
 | [0065](0065-decide-what-is-missed-and-why-to-buy-before-the-story.md) | Dec 26 | What the buyer misses and why to buy at this price are decided before the story, and each shot says what it is for before it is written | Amends 0064 |
 | [0066](0066-fold-activity-when-it-is-read-never-when-it-is-stored.md) | Dec 26 | Everything a shop does is stored as it happened and joined only when read; typed words, copied text and file names are never kept | |
 | [0067](0067-a-link-sent-to-the-wrong-shop-is-told-and-locks-on-a-press.md) | Dec 29 | One shop's link in an email to another is told to Julian; only his press locks the link or writes the right email | |
+| [0068](0068-tell-the-beats-and-let-the-producer-pick-every-cut.md) | Dec 29 | The app finds the music's beats and tells them, and the Producer picks every cut; the clothes ad takes the try-on's place in new chats | Adds to [0028](0028-silent-clips-play-to-the-kept-end.md) |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

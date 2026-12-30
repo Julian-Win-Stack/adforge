@@ -100,7 +100,7 @@ class FilterAnswer(BaseModel):
 
     distractions: list[StrictInt]
     buyers_words: list[StrictInt]
-    # Whether the page sells clothes a person wears, which brings the try-on note.
+    # Whether the page sells clothes a person wears, which brings the clothes ad's note.
     clothes_worn: bool = False
 
 

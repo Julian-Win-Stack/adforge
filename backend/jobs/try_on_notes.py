@@ -1,7 +1,8 @@
-"""What the Producer is told about the try-on ad for clothes, at each moment it acts on it.
+"""What the Producer is told about a try-on, which only a chat from before the clothes ad
+(jobs/clothes_ad.py) can hold, at each moment it acts on it.
 Julian judged these words on real ads (spec #2148): a new wording needs his yes."""
 
-# Follows the note before the ideas when the page sells clothes a person wears.
+# No longer sent: followed the note before the ideas until the clothes ad took its place.
 TRY_ON_BEFORE_IDEAS = (
     "This product is clothes a person wears, so idea 1 on the card is a try-on, and it is your "
     "pick. A try-on is one person in one ordinary room, already dressed in the clothes, checking "
