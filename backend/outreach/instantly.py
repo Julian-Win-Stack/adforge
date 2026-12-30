@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from html import escape
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from bs4 import BeautifulSoup
@@ -30,9 +30,10 @@ logger = logging.getLogger(__name__)
 
 # Instantly's ue_type: a campaign's email, a received one, one sent by hand or through the
 # API. 4 is scheduled: not sent yet, so not kept.
+_CAMPAIGN = 1
 _RECEIVED = 2
 _SENDERS = {
-    1: OutreachMessage.Sender.JULIAN,
+    _CAMPAIGN: OutreachMessage.Sender.JULIAN,
     _RECEIVED: OutreachMessage.Sender.SHOP,
     3: OutreachMessage.Sender.JULIAN,
 }
@@ -428,20 +429,29 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
     return keep_sent(thread, sent["id"], text, at)
 
 
-def sent_since(thread: OutreachThread, since: datetime) -> int:
-    """How many emails went out since then from the inbox this thread is in, a campaign's own
-    included."""
-    sent = _pages(
+def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
+    """How many emails went out since then from the inbox this thread is in, and how many of them
+    were no campaign's own."""
+    pages = _pages(
         "emails",
         eaccount=thread.inbox,
         min_timestamp_created=since.astimezone(UTC).isoformat(),
         fields="id,ue_type",
     )
-    return sum(
-        _SENDERS.get(one.get("ue_type") or 0) == OutreachMessage.Sender.JULIAN
-        for page in sent
-        for one in page
-    )
+    kinds = [one.get("ue_type") for page in pages for one in page]
+    sent = [kind for kind in kinds if _SENDERS.get(kind or 0) == OutreachMessage.Sender.JULIAN]
+    return len(sent), sum(kind != _CAMPAIGN for kind in sent)
+
+
+def campaign_limit(inbox: str) -> int | None:
+    """How many of its campaigns' emails may go from this inbox a day. None: as many as they like.
+    Emails sent by hand or by us aren't counted in it."""
+    limit = _ask("GET", f"accounts/{quote(inbox, safe='@')}").get("daily_limit")
+    return None if limit is None else int(limit)
+
+
+def set_campaign_limit(inbox: str, limit: int | None) -> None:
+    _ask("PATCH", f"accounts/{quote(inbox, safe='@')}", json={"daily_limit": limit})
 
 
 # --- Being told at once ---

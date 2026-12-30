@@ -691,8 +691,8 @@ def test_what_an_account_sent_is_counted_without_opening_any(fake: FakeGmail) ->
     fake.put(99, ME, "friend@mail.example", "Lunch?")
     thread = OutreachThread.objects.create(mailbox=mailbox, external_id="1", shop_email=SHOP)
     now = datetime.now(UTC)
-    assert mailboxes.sent_since(thread, now - timedelta(days=1)) == 2
-    assert mailboxes.sent_since(thread, now) == 0
+    assert mailboxes.sent_since(thread, now - timedelta(days=1)) == (2, 2)
+    assert mailboxes.sent_since(thread, now) == (0, 0)
     assert fake.opened == []
 
 

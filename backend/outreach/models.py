@@ -632,6 +632,26 @@ class AutomaticAd(models.Model):
         ).exclude(session__staff_note__statuses__isnull=False)
 
 
+class LoweredInbox(models.Model):
+    """An Instantly inbox whose campaigns got a lower daily limit for one day (inbox_limits.py).
+    Kept from before Instantly is asked until the old limit is back."""
+
+    inbox = models.EmailField(unique=True)
+    day = models.DateField(help_text="The day it is lowered for, Pacific.")
+    usual = models.PositiveSmallIntegerField(
+        null=True, help_text="The limit to put back. Blank: it had none."
+    )
+    limit = models.PositiveSmallIntegerField(
+        null=True, help_text="The limit Instantly has, as far as we know."
+    )
+    asked_for = models.PositiveSmallIntegerField(
+        null=True, help_text="The limit asked for, until Instantly says it took it."
+    )
+
+    def __str__(self) -> str:
+        return f"{self.inbox}: {self.limit}, usually {self.usual}"
+
+
 class OutreachSettings(models.Model):
     """The switches of what AdForge does by itself, and Julian's number of hours for a late
     email. One row, read through current(); no deploy changes it."""

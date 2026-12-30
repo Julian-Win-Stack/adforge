@@ -30,6 +30,7 @@ from outreach.errors import MailboxDown, NotSent
 from outreach.models import (
     AutomaticAd,
     Draft,
+    LoweredInbox,
     Mailbox,
     OutreachMessage,
     OutreachSettings,
@@ -39,10 +40,11 @@ from outreach.models import (
 )
 
 from .test_automatic_reply import held_elsewhere
+from .test_inbox_limits import FakeLimits, limits
 from .test_silent_shops import DAY, looked_into, played, said, silent
 from .test_to_send import FakeMail, a_chat, a_thread, client, julian, mail, wrote
 
-__all__ = ["client", "julian", "looked_into", "mail"]  # Fixtures.
+__all__ = ["client", "julian", "limits", "looked_into", "mail"]  # Fixtures.
 
 pytestmark = pytest.mark.django_db
 
@@ -75,7 +77,7 @@ Julian"""  # noqa: E501
 
 
 @pytest.fixture(autouse=True)
-def daytime(looked_into: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def daytime(looked_into: None, limits: FakeLimits, monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch came on long ago, and it is daytime at every shop."""
     OutreachSettings.current()
     OutreachSettings.objects.update(automatic_follow_ups_on_since=timezone.now() - 30 * DAY)
@@ -163,7 +165,7 @@ def test_a_staff_look_and_a_play_that_never_moved_are_no_watch() -> None:
 
 
 def keeps(thread: OutreachThread) -> bool:
-    return bool(automatic_follow_up._keeps(thread, chats.Shops()))
+    return automatic_follow_up._waits(thread, chats.Shops())
 
 
 def _on_since_after(thread: OutreachThread, link: SharedVideo) -> None:
@@ -243,17 +245,6 @@ def _only_a_machine_answered(thread: OutreachThread, link: SharedVideo) -> None:
     thread.messages.filter(sender="shop").update(pile="machine")
 
 
-def _its_inbox_sent_5_follow_ups(thread: OutreachThread, link: SharedVideo) -> None:
-    for n in range(5):
-        Draft.objects.create(
-            thread=a_thread(f"f{n}", shop_email=f"a@s{n}.example", website="", inbox=thread.inbox),
-            kind="follow_up",
-            state="sent",
-            automatic=True,
-            send_began_at=timezone.now(),
-        )
-
-
 def _one_from_its_inbox_may_have_gone(thread: OutreachThread, link: SharedVideo) -> None:
     other = a_thread("busy", shop_email="a@b.example", website="", inbox=thread.inbox)
     Draft.objects.create(
@@ -304,7 +295,6 @@ def _mailbox_unread(thread: OutreachThread, link: SharedVideo) -> None:
         _asked_which_ads_go,
         _wrong_link_dismissed,
         _only_a_machine_answered,
-        _its_inbox_sent_5_follow_ups,
         _one_from_its_inbox_may_have_gone,
         _another_email_waits,
         _an_ad_is_made,
@@ -440,14 +430,110 @@ def test_one_shops_trouble_never_stops_the_others(
     assert {thread.external_id for thread, _ in mail.sent} == {"t0", "t2"}
 
 
-def test_an_inbox_sends_30_a_day(mail: FakeMail, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("kind", "sent", "goes"),
+    [
+        ("instantly", (34, 4), True),
+        ("instantly", (35, 4), False),
+        ("gmail", (29, 29), True),
+        ("gmail", (30, 30), False),
+    ],
+)
+def test_an_instantly_inbox_sends_35_a_day_and_a_gmail_one_30(
+    mail: FakeMail,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    sent: tuple[int, int],
+    goes: bool,
+) -> None:
     watched()
-    monkeypatch.setattr(mail, "sent_since", lambda thread, since: 30)
+    if kind == "gmail":
+        Mailbox.objects.update(kind=kind, address="al@gmail.com", all_searched_at=timezone.now())
+    monkeypatch.setattr(mail, "sent_since", lambda thread, since: sent)
     automatic_follow_up.send_due()
-    assert mail.sent == []
-    monkeypatch.setattr(mail, "sent_since", lambda thread, since: 29)
+    assert bool(mail.sent) is goes
+
+
+def due_in_one_inbox(count: int) -> None:
+    for n in range(count):
+        other_shop(n, inbox="same@a.example")
+
+
+def all_day(mail: FakeMail, monkeypatch: pytest.MonkeyPatch, campaigns: int = 0) -> int:
+    """Every round of a day, one inbox's follow-ups one after the other, once its campaigns sent
+    so many. How many follow-ups went."""
+    monkeypatch.setattr(automatic_follow_up, "_wrote_lately", lambda thread, now: False)
+    monkeypatch.setattr(
+        mail, "sent_since", lambda thread, since: (campaigns + len(mail.sent), len(mail.sent))
+    )
+    before = -1
+    while before != len(mail.sent):
+        before = len(mail.sent)
+        automatic_follow_up.send_due()
+    return len(mail.sent)
+
+
+@pytest.mark.parametrize(
+    ("due", "campaigns", "goes", "limit"),
+    [
+        (3, 0, 3, 30),
+        (7, 0, 7, 28),
+        (7, 30, 5, 28),  # The campaigns were first: the rest goes the next day.
+    ],
+)
+def test_follow_ups_go_first_and_the_campaigns_get_what_is_left_of_35(
+    mail: FakeMail,
+    limits: FakeLimits,
+    monkeypatch: pytest.MonkeyPatch,
+    due: int,
+    campaigns: int,
+    goes: int,
+    limit: int,
+) -> None:
+    due_in_one_inbox(due)
+    assert all_day(mail, monkeypatch, campaigns) == goes
+    assert limits.campaign_limit("same@a.example") == limit
+
+
+def test_room_is_kept_for_a_follow_up_due_later_today(
+    limits: FakeLimits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    due_in_one_inbox(7)
+    today = timezone.now() - 2 * HOUR  # So that there are 22 hours left of it.
+    monkeypatch.setattr(automatic_follow_up, "_today", lambda: today)
+    Row.objects.update(at=timezone.now() - 1 * HOUR)
     automatic_follow_up.send_due()
-    assert len(mail.sent) == 1
+    assert limits.campaign_limit("same@a.example") == 28
+
+
+def test_with_a_limit_that_can_not_be_lowered_the_inbox_still_stays_at_35(
+    mail: FakeMail, limits: FakeLimits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    due_in_one_inbox(7)
+    limits.fails = "refused"
+    assert all_day(mail, monkeypatch) == 0
+    limits.fails = ""
+    assert all_day(mail, monkeypatch) == 7
+
+
+def test_the_campaigns_get_their_limit_back_the_next_day_or_with_the_switch_off(
+    limits: FakeLimits, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    due_in_one_inbox(7)
+    automatic_follow_up.send_due()
+    OutreachThread.objects.update(never_write=True)
+    automatic_follow_up.send_due()
+    assert limits.campaign_limit("same@a.example") == 28
+    LoweredInbox.objects.update(day=timezone.now().date() - 2 * DAY)
+    automatic_follow_up.send_due()
+    assert limits.campaign_limit("same@a.example") == 30
+
+    OutreachThread.objects.update(never_write=False)
+    automatic_follow_up.send_due()
+    assert limits.campaign_limit("same@a.example") == 28
+    OutreachSettings.objects.update(automatic_follow_ups_on_since=None)
+    automatic_follow_up.send_due()
+    assert limits.campaign_limit("same@a.example") == 30
 
 
 def test_our_own_count_holds_when_the_mailbox_is_behind(
@@ -458,7 +544,7 @@ def test_our_own_count_holds_when_the_mailbox_is_behind(
     monkeypatch.setattr(automatic_follow_up, "_today", lambda: today)
     monkeypatch.setattr(automatic_follow_up, "_wrote_lately", lambda thread, now: False)
     busy = a_thread("busy", shop_email="a@b.example", website="", inbox=thread.inbox)
-    for _ in range(30):
+    for _ in range(35):
         wrote(busy, "Hello", at=timezone.now())
     automatic_follow_up.send_due()
     assert mail.sent == []

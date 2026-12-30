@@ -21,9 +21,17 @@ decides anything; code decides when it goes, and every rule has to hold:
 - Julian wrote nothing after the video, and no other email to the shop waits on To send.
 - It is 8 AM to 5 PM at the shop. Its store says where it is, else its address ending; with neither,
   the time of day it last wrote is used.
-- Its inbox sent fewer than 30 emails today, everything counted, campaigns too, and an Instantly
-  inbox at most 5 of these: a campaign that goes on later doesn't know of them.
+- Its inbox has room today: 35 emails in all from an Instantly inbox, 30 from a Gmail account,
+  everything counted, and what the campaigns may still send today counted as sent.
 - Its threads were read again just before. A mailbox that can't be read means wait.
+
+**Follow-ups come before cold emails** (Julian: "because follow ups could be sent from only that
+specific account", while a cold email can go from any inbox). Instantly's daily limit of an inbox
+counts only its campaigns' emails, so AdForge lowers it for the day to what the follow-ups leave of
+the 35, before the campaigns use it up, and puts it back the next day or when the switch goes off.
+The old limit is kept in our database before Instantly is asked, so it comes back after a crash or a
+failed call too, tried every 5 minutes. A limit Julian changed by hand meanwhile stays his. When the
+campaigns already used the room, or Instantly refuses the change, the rest go first the next day.
 
 **At most once beats at least once**, as in ADR 0056: it is kept as being sent before it goes, and
 one that may have gone is never sent again by itself; the developer is told. One that couldn't go
@@ -38,11 +46,14 @@ for 2 days after it was due waits on To send as before, so no shop is dropped in
 - **Counting the day's emails from our own records only**: Instantly's campaigns send from the same
   inboxes, so the mailbox itself is asked.
 
+- **At most 5 follow-ups a day from one Instantly inbox**, the room its campaigns' 30 leave: one
+  inbox had 10 emails sent by hand on Dec 29, and 5 follow-ups waiting on Dec 30.
+
 ## What would change our mind
 
 Shops that answer the follow-up with annoyance, or one sent to a shop that had already answered.
 
 ## What it changes in the app
 
-`backend/outreach/automatic_follow_up.py`, `shop_time.py`, `silence.py`, `drafts.py`, the switch on
+`backend/outreach/automatic_follow_up.py`, `inbox_limits.py`, `shop_time.py`, `silence.py`, `drafts.py`, the switch on
 "How I write to shops" (`frontend/src/ShopWriting.tsx`), and the shop's Activity row and panel.

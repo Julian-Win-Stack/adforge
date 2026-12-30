@@ -69,6 +69,7 @@ class FakeInstantly:
         self.thread_calls_left = 1000
         self.broken: set[str] = set()
         self.whole: dict[str, Email] = {}
+        self.limits: dict[str, Any] = {"al@sender.example": 30}
 
     def __call__(self, request: Request) -> Response:
         if request.headers.get("Authorization") != f"Bearer {KEY}":
@@ -85,6 +86,13 @@ class FakeInstantly:
         if request.method == "DELETE":
             self.webhooks = [one for one in self.webhooks if path != f"webhooks/{one['id']}"]
             return self._json({})
+        if path.startswith("accounts/"):
+            email = path.removeprefix("accounts/")
+            if email not in self.limits:
+                return self._json({}, 404)
+            if request.method == "PATCH":
+                self.limits[email] = (asked or {})["daily_limit"]
+            return self._json({"email": email, "daily_limit": self.limits[email]})
         if path == "leads/list":
             return self._json({"items": self.leads})
         if path.startswith("emails/"):
@@ -463,7 +471,17 @@ def test_what_an_inbox_sent_counts_a_campaigns_emails_and_no_other_inbox(
         other,
     ]
     since = datetime(2026, 12, 20, 10, 2, tzinfo=UTC)
-    assert mailboxes.sent_since(a_thread(), since) == 121
+    assert mailboxes.sent_since(a_thread(), since) == (121, 1)
+
+
+def test_an_inboxs_limit_for_its_campaigns_is_read_and_changed(fake: FakeInstantly) -> None:
+    assert instantly.campaign_limit("al@sender.example") == 30
+    instantly.set_campaign_limit("al@sender.example", 23)
+    assert instantly.campaign_limit("al@sender.example") == 23
+    instantly.set_campaign_limit("al@sender.example", None)
+    assert instantly.campaign_limit("al@sender.example") is None
+    with pytest.raises(instantly.Gone):
+        instantly.campaign_limit("else@sender.example")
 
 
 @pytest.mark.django_db

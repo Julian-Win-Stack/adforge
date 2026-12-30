@@ -20,7 +20,7 @@ class _Mail(Protocol):
         self, thread: OutreachThread, text: str, to: OutreachMessage | None = None
     ) -> OutreachMessage: ...
 
-    def sent_since(self, thread: OutreachThread, since: datetime) -> int: ...
+    def sent_since(self, thread: OutreachThread, since: datetime) -> tuple[int, int]: ...
 
 
 _MAIL: dict[str, _Mail] = {Mailbox.Kind.INSTANTLY: instantly, Mailbox.Kind.GMAIL: gmail}
@@ -84,7 +84,8 @@ def reply(thread: OutreachThread, text: str, to: OutreachMessage | None = None) 
     return _MAIL[thread.mailbox.kind].reply(thread, text, to)
 
 
-def sent_since(thread: OutreachThread, since: datetime) -> int:
-    """How many emails, of any kind, went out since then from the inbox this thread is in.
+def sent_since(thread: OutreachThread, since: datetime) -> tuple[int, int]:
+    """How many emails, of any kind, went out since then from the inbox this thread is in, and
+    how many of them no Instantly campaign sent.
     Raises errors.MailboxDown."""
     return _MAIL[thread.mailbox.kind].sent_since(thread, since)

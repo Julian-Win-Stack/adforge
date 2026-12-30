@@ -55,8 +55,8 @@ class FakeMail:
     def refresh(self, thread: OutreachThread) -> None:
         self.on_refresh()
 
-    def sent_since(self, thread: OutreachThread, since: datetime) -> int:
-        return 0
+    def sent_since(self, thread: OutreachThread, since: datetime) -> tuple[int, int]:
+        return 0, 0
 
     def reply(
         self, thread: OutreachThread, text: str, to: OutreachMessage | None = None
