@@ -65,10 +65,12 @@ from gateway.types import (
     UnusableReply,
 )
 from jobs.ad_photos import photos_for_ad
+from jobs.clothes_ad import makes_clothes_ad
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import warnings_for_ad
 
 from . import (
+    ad_beats,
     ad_words,
     as_the_product,
     assembly,
@@ -2367,6 +2369,16 @@ def music_seconds(job: Job) -> int:
     return math.ceil(seconds)
 
 
+def plays_clip_sound(scene: Scene, clip: ProducedItem | None) -> bool:
+    """Whether the ad plays the sound of this scene's clip: the owner's own footage says so
+    itself, any other clip follows its scene."""
+    if clip is None:
+        return False
+    if (footage := (clip.sent or {}).get(OWNER_FOOTAGE)) is not None:
+        return bool(footage["sound"])
+    return _keeps_clip_sound(scene)
+
+
 def _keeps_clip_sound(scene: Scene) -> bool:
     # Legacy silent scenes used their filming path for the sound choice.
     return scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
@@ -2421,19 +2433,31 @@ def use_music_again(job: Job, music: ProducedItem) -> ProducedItem:
     """Make music made before the ad's music again, as its next version, without paying for
     it again: the ad's music is always its latest version."""
     assert music.seconds is not None, "saved music has a measured length"
-    return _keep_music(job, music.file, music.text, music.seconds)
+    return _keep_music(job, music.file, music.text, music.seconds, beats=music.beats)
 
 
-def _keep_music(job: Job, file: str, prompt: str, seconds: float) -> ProducedItem:
+def _keep_music(
+    job: Job,
+    file: str,
+    prompt: str,
+    seconds: float,
+    *,
+    beats: dict[str, Any] | None = None,
+) -> ProducedItem:
+    """`beats` are the ones already found in this file, when it was the ad's music before."""
     last = job.produced.filter(kind=ProducedItem.Kind.MUSIC).aggregate(last=Max("version"))
-    return ProducedItem.objects.create(
+    music = ProducedItem.objects.create(
         job=job,
         kind=ProducedItem.Kind.MUSIC,
         version=(last["last"] or 0) + 1,
         file=file,
         seconds=seconds,
         text=prompt,
+        beats=beats,
     )
+    if makes_clothes_ad(job):
+        ad_beats.of_track(music)
+    return music
 
 
 # How a product photo is labelled for a model that picks one of them.
@@ -5074,11 +5098,7 @@ def ad_timeline(
                 f"Scene {scene.number}'s cut stays within its clean seconds "
                 f"{clean[0]:g} to {clean[1]:g}."
             )
-        sound = clip is not None and (
-            bool(footage["sound"])
-            if (footage := (clip.sent or {}).get(OWNER_FOOTAGE)) is not None
-            else _keeps_clip_sound(scene)
-        )
+        sound = plays_clip_sound(scene, clip)
         sounded.append(sound)
         if sound:
             words = transcript.words if transcript is not None else []
