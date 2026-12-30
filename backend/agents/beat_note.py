@@ -30,7 +30,8 @@ BEATS_NOTE = (
     "best and the movement is clearest, and leave out a first or last moment that looks stiff or "
     "wrong.\n"
     "The app never moves a cut. Its answer says how far each cut is from the nearest beat, so "
-    "you can adjust and call it again."
+    "you can adjust and call it again. In this ad a cut may trim the key moment: the app says so "
+    "and keeps your cut."
 )
 NO_BEAT_NOTE = (
     "The app found no steady beat in this track. You can make a new track with a clearer beat, "

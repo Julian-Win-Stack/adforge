@@ -20,6 +20,26 @@ if TYPE_CHECKING:
 ON_THE_BEAT_SECONDS = 0.05
 
 
+# A gap this near 2 or 3 usual gaps, in usual gaps, is one the finder skipped a beat in.
+SKIPPED_WITHIN = 0.35
+
+
+def with_skipped_beats(times: list[float]) -> list[float]:
+    """The beats with those the finder skipped, for want of a clear hit, spaced evenly in the
+    gaps about 2 or 3 times the usual one. A gap of any other length is left as it is."""
+    if len(times) < 2:
+        return times
+    usual = statistics.median(after - before for before, after in pairwise(times))
+    filled = times[:1]
+    for before, after in pairwise(times):
+        gap = after - before
+        steps = round(gap / usual)
+        if steps in (2, 3) and abs(gap / usual - steps) <= SKIPPED_WITHIN:
+            filled += [round(before + gap * step / steps, 3) for step in range(1, steps)]
+        filled.append(after)
+    return filled
+
+
 @dataclass(frozen=True)
 class TrackBeats:
     """One saved track's beats, in seconds from its first sound, where the ad starts it."""
@@ -66,7 +86,10 @@ def of_track(music: ProducedItem) -> TrackBeats | None:
             )
             music.beats = {"failed": type(error).__name__}
         else:
-            music.beats = {"times": times, "track_seconds": seconds}
+            music.beats = {
+                "times": with_skipped_beats(times) if times else times,
+                "track_seconds": seconds,
+            }
         music.save(update_fields=["beats"])
     return saved(music)
 

@@ -267,3 +267,10 @@ def test_the_producer_has_the_beats_before_it_cuts(
         assert OPENING not in answer
         assert "In the ad it plays from 0 to 2.25. This cut is at 2.25, " in answer
         assert "the beat at" in answer.splitlines()[-1]
+
+
+def test_beats_the_finder_skipped_are_spaced_evenly_and_other_gaps_are_left() -> None:
+    found = [0.0, 0.5, 1.0, 2.04, 2.54, 4.0, 4.5, 5.25, 5.75, 8.25]
+    assert ad_beats.with_skipped_beats(found) == [
+        *(0.0, 0.5, 1.0, 1.52, 2.04, 2.54, 3.027, 3.513, 4.0, 4.5, 5.25, 5.75, 8.25)
+    ]
