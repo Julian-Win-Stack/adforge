@@ -31,9 +31,13 @@ from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
 from jobs import library_items, notices, pace, product_look, product_options, real_pictures
+from jobs.clothes_ad import is_clothes_ad
+from jobs.clothes_ad_notes import CLOTHES_AD_PICK_PICTURES_NOTE, CLOTHES_AD_PLAN_NOTE
 from jobs.library import library_of
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 from jobs.picture_rules import (
+    CLOTHES_AD_ACTION,
+    CLOTHES_AD_PEOPLE_BEFORE_PLAN,
     LAST_RESORT_FACT,
     ONE_PHOTO_PLAN_FACT,
     PEOPLE_BEFORE_PLAN,
@@ -123,8 +127,9 @@ OLD_STORY_SHOTS_NOTE = (
     "makes it look different from the other one and the camera far enough back to see where we "
     "are."
 )
-# What a picked try-on's detail says in place of the story's shape and scenes.
+# What the detail of a picked try-on or clothes ad says in place of the story's shape and scenes.
 A_TRY_ON = "This idea is a try-on, not a story."
+A_CLOTHES_AD = "This idea is the clothes ad: short shots, not a story."
 TRY_ON_SPECIAL = "What is special about this piece, and what the buyer gets from it"
 TRY_ON_SHOWN = "How the scenes show it"
 SHOOTING_NOTE_SHORT = (
@@ -2551,15 +2556,16 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         detail += f" The change the ad shows: {change}"
     if story := idea.get("story"):
         detail += f" The story you wrote for it: {story}"
-    a_try_on = is_try_on(idea)
-    if a_try_on:
-        detail += f" {A_TRY_ON}"
+    a_clothes_ad = is_clothes_ad(idea)
+    shows_clothes = a_clothes_ad or is_try_on(idea)
+    if shows_clothes:
+        detail += f" {A_CLOTHES_AD if a_clothes_ad else A_TRY_ON}"
     elif shape := idea.get("story_shape"):
         detail += f" The story's shape: {shape}."
     older = _in_the_older_form(idea)
     story_scenes = ""
-    if a_try_on:
-        detail += _try_on_specials(idea)
+    if shows_clothes:
+        detail += _clothes_specials(idea)
     else:
         story_scenes = _older_story_scenes(idea) if older else _story_scenes(idea)
         detail += story_scenes
@@ -2570,11 +2576,11 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
             + _shot_story_lines(shot)
             for number, shot in enumerate(shots, start=1)
         )
-        if not a_try_on and any(_written(shot.get("must_be_seen")) for shot in shots):
+        if not shows_clothes and any(_written(shot.get("must_be_seen")) for shot in shots):
             detail += f" {SHOOTING_NOTE_SHORT}"
         if story_scenes and not older:
             detail += f" {STORY_SCENES_NOTE}"
-        if not a_try_on and any(
+        if not shows_clothes and any(
             _written(shot.get(box))
             for shot in shots
             for box in ("does_for_story", "different_at_end", "done_because")
@@ -2617,8 +2623,8 @@ def _story_scenes(idea: dict[str, Any]) -> str:
     return said
 
 
-def _try_on_specials(idea: dict[str, Any]) -> str:
-    """What is special about the clothes and how the try-on shows each, from the boxes that
+def _clothes_specials(idea: dict[str, Any]) -> str:
+    """What is special about the clothes and how the ad shows each, from the boxes that
     hold a story's need and proof in the other ideas."""
     said = ""
     for box, label in (
@@ -2786,15 +2792,31 @@ def _plan_guidance(job: Job | None, ideas: Sequence[dict[str, Any] | None]) -> s
     guidance.extend((REAL_PICTURE_ORDER, REAL_PICTURE_FACTS, LAST_RESORT_FACT, CLOSEST_PHOTO_SHOT))
     # The idea's shots carry no picture: each gets its own here, once the idea is picked.
     try_ons = [idea for idea in ideas if idea is not None and is_try_on(idea)]
-    if not try_ons or len(try_ons) < len(ideas):
+    clothes_ads = [idea for idea in ideas if idea is not None and is_clothes_ad(idea)]
+    only_clothes_ads = bool(clothes_ads) and len(clothes_ads) == len(ideas)
+    people = not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas)
+    if not ideas or len(try_ons) + len(clothes_ads) < len(ideas):
         guidance.extend((PICK_PICTURES_NOTE, SHOOTING_NOTE))
     if try_ons:
-        titles = ", ".join(f"“{idea.get('title', '')}”" for idea in try_ons)
-        which = f"For {titles}. " if len(ideas) > 1 else ""
+        which = _for_titles(try_ons, ideas)
         guidance.append(f"{which}{TRY_ON_PICK_PICTURES_NOTE}\n{TRY_ON_PLAN_NOTE}")
-    if not ideas or any(face_kind(idea or {}) != "no_one" for idea in ideas):
-        guidance.append(PEOPLE_BEFORE_PLAN)
+    if clothes_ads:
+        which = _for_titles(clothes_ads, ideas)
+        guidance.append(f"{which}{CLOTHES_AD_PICK_PICTURES_NOTE}\n{CLOTHES_AD_PLAN_NOTE}")
+        if people and not only_clothes_ads:
+            # The general people note below stays for the other ideas.
+            guidance.append(f"{which}{CLOTHES_AD_ACTION}")
+    if people:
+        guidance.append(CLOTHES_AD_PEOPLE_BEFORE_PLAN if only_clothes_ads else PEOPLE_BEFORE_PLAN)
     return "\n".join(guidance)
+
+
+def _for_titles(told: list[dict[str, Any]], ideas: Sequence[dict[str, Any] | None]) -> str:
+    """Which of the picked ideas a note is for, or nothing when only one was picked."""
+    if len(ideas) < 2:
+        return ""
+    titles = ", ".join(f"“{idea.get('title', '')}”" for idea in told)
+    return f"For {titles}. "
 
 
 def for_producer(card: PlanCard) -> str:
