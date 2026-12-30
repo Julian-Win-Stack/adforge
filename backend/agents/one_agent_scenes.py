@@ -34,6 +34,7 @@ from jobs import (
     scene_references,
 )
 from jobs import cast as ad_cast
+from jobs.clothes_ad import makes_clothes_ad
 from jobs.library import LibraryEntry
 from jobs.models import (
     PLAN_CHOICES,
@@ -46,6 +47,8 @@ from jobs.models import (
 )
 from jobs.picture_rules import (
     BEFORE_FILM_FACT,
+    CLOTHES_AD_PEOPLE_BEFORE_FILM,
+    CLOTHES_AD_PEOPLE_FILM_FACT,
     OPEN_RULE,
     PACKAGING_FACT,
     PEOPLE_BEFORE_FILM,
@@ -1153,7 +1156,12 @@ def with_before_film_fact(scene: Scene, answer: str) -> str:
     if shows_product and (polished := polished_not_filmed(scene.job)):
         answer = f"{answer}\n\n{polished}"
     if one_agent_note.is_people_shot(scene):
-        closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
+        if makes_clothes_ad(scene.job):
+            closing = (
+                CLOTHES_AD_PEOPLE_FILM_FACT if shows_product else CLOTHES_AD_PEOPLE_BEFORE_FILM
+            )
+        else:
+            closing = PEOPLE_FILM_FACT if shows_product else PEOPLE_BEFORE_FILM
         return f"{answer}\n\n{closing}"
     return f"{answer}\n\n{BEFORE_FILM_FACT}" if shows_product else answer
 

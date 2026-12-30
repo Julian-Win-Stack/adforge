@@ -20,6 +20,7 @@ from jobs import (
     tiny_product,
     work,
 )
+from jobs.clothes_ad import makes_clothes_ad
 from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
@@ -761,8 +762,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
         if self._container_advice:
             result += CONTAINER_ADVICE
-        if is_try_on((job.chosen_plan or {}).get("idea")):
-            result += TRY_ON_ADVICE
+        result += _worn_clothes_advice(job)
         result += self._words_advice
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
@@ -813,6 +813,27 @@ TRY_ON_ADVICE = (
     "sleeves, the legs), and say it in the same words in every picture request that shows them "
     "worn, such as 'the hem ends at mid-thigh, the sleeves end at the wrist'."
 )
+
+CLOTHES_AD_ADVICE = (
+    "\n\n"
+    "This plan is the clothes ad, so two facts about the picture model matter for it. It draws "
+    "each starting picture on its own, so the same clothes can come out longer or shorter from "
+    "shot to shot: read in the shop's photos where the clothes end on the body (the hem, the "
+    "sleeves, the legs), and say it in the same words in every picture request that shows them "
+    "worn, such as 'the hem ends at mid-thigh, the sleeves end at the wrist'. And it draws the "
+    "rest of the person afresh too, so across places the hair, the shoes and whatever else they "
+    "wear with the piece can change: describe those once, in plain words, and repeat the same "
+    "words in every picture request. In each request say what the person is in the middle of "
+    "doing and where they are heading, with the head up and the eyes on that, off to one side of "
+    "the camera."
+)
+
+
+def _worn_clothes_advice(job: Job) -> str:
+    """The tip for a plan made from the clothes ad or a try-on."""
+    if makes_clothes_ad(job):
+        return CLOTHES_AD_ADVICE
+    return TRY_ON_ADVICE if is_try_on((job.chosen_plan or {}).get("idea")) else ""
 
 
 class _PlanMessage(BaseModel):
