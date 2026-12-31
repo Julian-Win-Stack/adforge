@@ -433,8 +433,9 @@ _OLD_AZURE_NAMES = {
 
 
 def azure_setting(environ: Mapping[str, str], name: str) -> str:
-    """An Azure setting: ADFORGE_AZURE_<name> when set, else its old name, else empty."""
-    return environ.get(f"ADFORGE_AZURE_{name}") or environ.get(_OLD_AZURE_NAMES[name], "")
+    """An Azure setting: ADFORGE_AZURE_<name> when set, else its old name if it had one, else
+    empty."""
+    return environ.get(f"ADFORGE_AZURE_{name}") or environ.get(_OLD_AZURE_NAMES.get(name, ""), "")
 
 
 def openai_account(environ: Mapping[str, str]) -> tuple[str, str]:
@@ -457,18 +458,24 @@ def openai_pictures_per_minute(environ: Mapping[str, str]) -> int:
     return rate
 
 
+def azure_pictures_per_minute(environ: Mapping[str, str]) -> int:
+    """How many pictures this machine asks each Azure picture model for a minute. Below 1 it
+    stops the app at startup, as openai_pictures_per_minute does."""
+    rate = int(azure_setting(environ, "PICTURES_PER_MINUTE") or 8)
+    if rate < 1:
+        raise ValueError(f"ADFORGE_AZURE_PICTURES_PER_MINUTE must be 1 or more, not {rate}.")
+    return rate
+
+
 def openai_pictures_account(environ: Mapping[str, str]) -> tuple[str, str]:
-    """The key and address pictures are drawn with: always OpenAI's own servers, never our
-    Azure copy, even when Azure answers every other call (Julian 2026-10-20: "always use
-    OpenAI API for image generation"). An empty key fails each picture, saying so."""
+    """The key and address of OpenAI's own servers, which draw the pictures our Azure models
+    can't (ADR 0071). An empty key fails each picture that gets there, saying so."""
     return environ.get("OPENAI_API_KEY", ""), environ.get("OPENAI_BASE_URL", "")
 
 
 def azure_pictures_account(environ: Mapping[str, str]) -> tuple[str, str]:
-    """The key and address of our Azure copy of the picture model, where a session's pictures
-    are drawn once OpenAI refuses one for money (Julian 2026-10-29: "fall back to azure with
-    azure limits if openai hit the limit"). Empty unless both are set: then nothing draws
-    instead, and the refused picture fails, saying so."""
+    """The key and address of our Azure picture models, which every picture is tried on
+    first (ADR 0071). Empty unless both are set: then every picture goes to OpenAI."""
     azure_key = azure_setting(environ, "OPENAI_KEY")
     azure_address = azure_setting(environ, "OPENAI_BASE_URL")
     if azure_key and azure_address:
@@ -517,11 +524,16 @@ OPENAI_TEXT_ON_AZURE = bool(AZURE_PICTURES_KEY and AZURE_PICTURES_BASE_URL)
 # A GPT Producer can keep working on OpenAI's own API after three failed Azure attempts.
 OPENAI_FALLBACK_TO_DIRECT = os.environ.get("OPENAI_FALLBACK_TO_DIRECT", "1").strip() != "0"
 AZURE_SECOND_KEY, AZURE_SECOND_BASE_URL, AZURE_SECOND_MODELS = second_azure_account(os.environ)
-# The name of the picture model's deployment on Azure. Empty means the deployment has the
-# model's own name, as Azure's copies of the other models do.
+# The name of gpt-image-2.5-sunburst's deployment on Azure. Empty means it has the model's own
+# name, as Azure's copies of the other models do.
 AZURE_PICTURES_DEPLOYMENT = azure_setting(os.environ, "PICTURES_DEPLOYMENT")
-# How many pictures Azure's deployment draws a minute; pictures drawn there are paced to it.
-AZURE_PICTURES_PER_MINUTE = 2
+# Azure allows 10 pictures a minute on each of its two picture models (Dec 30 2026,
+# docs/rate-limits.md). As with OpenAI's below, the live machine takes 8 and the test box 2.
+AZURE_PICTURES_PER_MINUTE = azure_pictures_per_minute(os.environ)
+# How long an Azure picture model that was down or out of credits is sent nothing.
+AZURE_PICTURES_REST_SECONDS = 30.0
+# The same for one that never answered: a picture waits two minutes to learn that.
+AZURE_PICTURES_REST_AFTER_TIMEOUT_SECONDS = 300.0
 # How much of its reasoning an agent's model is asked to summarise on each turn, kept on the
 # turn's record and its trace (spec #247 point 16): "auto", "concise" or "detailed". Empty
 # asks for none, for a deployment that refuses it.

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, 
 
 from adforge import file_store
 from chat.models import Message
-from gateway.gateway import charged_to, edit_picture
+from gateway.gateway import charged_to, edit_picture, refused_everywhere
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
@@ -1824,9 +1824,7 @@ def _first_shot_ended(call: ToolCall, group: dict[str, Any]) -> bool:
 def _filter_refused(call: ToolCall, purpose: str) -> bool:
     """Whether the safety filter already refused a `purpose` call of this shot: never asked
     again."""
-    return call.model_calls.filter(
-        purpose=purpose, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
-    ).exists()
+    return refused_everywhere(call.model_calls.filter(purpose=purpose)).exists()
 
 
 def _add_on_product(

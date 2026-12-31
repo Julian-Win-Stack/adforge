@@ -14,6 +14,8 @@ from pydantic import (
     model_validator,
 )
 
+from adforge.retry import OutsideServiceDown
+
 
 class Handoff(BaseModel):
     """What one part of the system hands a model. Strict, so a decimal where a whole
@@ -181,6 +183,15 @@ class RefusedForMoney(Exception):
     def __init__(self, message: str, *, service: str = "") -> None:
         super().__init__(message)
         self.service = service
+
+
+class PictureTimedOut(OutsideServiceDown):
+    """A picture model on Azure never answered in the time a picture may take."""
+
+
+class PictureModelFailed(Exception):
+    """A picture model on Azure turned one request down for a reason of its own, or answered
+    without a picture. Another model may still draw it."""
 
 
 class NotSetUp(Exception):

@@ -300,10 +300,10 @@ PRICE_PER_MILLION_PICTURE_TOKENS: dict[str, tuple[Decimal, Decimal, Decimal]] = 
     "gpt-image-2.5-sunburst": (Decimal("5.00"), Decimal("8.00"), Decimal("30.00")),
 }
 
-# The picture model on our Azure copy, which draws a session's pictures once OpenAI refused
-# one for money. Azure has no 2.6 deployment, so it stays on 2.5 whatever the purposes above
-# name (ADR 0040).
-AZURE_PICTURE_MODEL = "gpt-image-2.5-sunburst"
+# The picture models on our Azure account, in the order a picture is tried on them before
+# OpenAI's own API (ADR 0071).
+PICTURE_MODEL_2_5 = "gpt-image-2.5-sunburst"
+AZURE_PICTURE_MODELS = ("gpt-image-2.6-sunburst", PICTURE_MODEL_2_5)
 
 
 # US dollars per hour of audio heard. From ElevenLabs' API pricing page (Scribe, not realtime).

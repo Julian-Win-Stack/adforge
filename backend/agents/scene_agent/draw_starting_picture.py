@@ -12,7 +12,7 @@ from agents.loop import Refused, ToolResult
 from agents.models import ToolCall
 from agents.scene_prompts import PRODUCT_DESIGN_LINE, PictureEdit, edit_prompt
 from chat.models import Message
-from gateway.gateway import draw_picture, edit_picture
+from gateway.gateway import draw_picture, edit_picture, refused_everywhere
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -108,15 +108,17 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
         answer="cant",
         result__contains=_SHOP_MODEL_REFUSAL,
     )
-    direct = lifecycle._calls(window.agent_fix).filter(
-        scene_run=window,
-        tool=DRAW_PURPOSE,
-        model_calls__purpose=DRAW_PURPOSE,
-        model_calls__error__startswith=f"{BlockedBySafetyFilter.__name__}:",
+    refused = refused_everywhere(
+        ModelCall.objects.filter(
+            purpose=DRAW_PURPOSE,
+            tool_call__in=lifecycle._calls(window.agent_fix).filter(
+                scene_run=window, tool=DRAW_PURPOSE
+            ),
+        )
     )
     if except_call is not None:
-        direct = direct.exclude(pk=except_call.pk)
-    legacy = calls.exclude(pk__in=direct.values("pk"))
+        refused = refused.exclude(tool_call=except_call)
+    legacy = calls.exclude(pk__in=refused.values("tool_call"))
     prior_refusals = {
         number
         for arguments in legacy.values_list("arguments", flat=True)
@@ -124,7 +126,7 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
         if pick.get("whole_shop_model")
         and isinstance(number := pick.get("library_item", pick.get("item")), int)
     }
-    for arguments, handoff in direct.values_list("arguments", "model_calls__handoff"):
+    for arguments, handoff in refused.values_list("tool_call__arguments", "handoff"):
         # Older receipts lacked the IDs of the references actually sent.
         sent = handoff.get("details", {}).get("whole_shop_model_numbers")
         if sent is None:
@@ -304,7 +306,7 @@ def draw_starting_picture(
         .first()
     )
     try:
-        if drawing_calls.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exists():
+        if refused_everywhere(drawing_calls).exists():
             raise BlockedBySafetyFilter("the earlier draw was refused")
         if previous and previous.output:
             key = str(previous.output["file"])

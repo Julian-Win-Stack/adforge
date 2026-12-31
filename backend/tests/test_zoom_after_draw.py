@@ -97,15 +97,14 @@ def test_repeated_filter_refusals_keep_the_first_picture_without_a_whole_redraw(
     fake_model: FakeModel, shot: tuple[Job, str, str], settings: Settings
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-test"
-    settings.AZURE_PICTURES_PER_MINUTE = 100_000
     found(fake_model, BEFORE)
-    fake_model.respond(ZOOM, *([BlockedBySafetyFilter("refused")] * 6))
+    fake_model.respond(ZOOM, *([BlockedBySafetyFilter("refused")] * 5))
 
     result = run(shot)
 
     assert result.file == shot[1] and result.record["reason"] == "refused"
-    assert fake_model.pictures_drawn_on == ["openai"] * 3 + ["azure"] * 3
-    assert len(result.record["steps"][ZOOM]["refused"]) == 6
+    assert fake_model.pictures_drawn_on == ["azure"] * 2 + ["openai"] * 3
+    assert len(result.record["steps"][ZOOM]["refused"]) == 3
     assert not handoffs(PUT_BACK) and not handoffs("fix_part_whole")
 
 
@@ -179,8 +178,13 @@ def test_an_uncertain_paid_zoom_is_not_submitted_again(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("azure_refused_put_back", [False, True])
 def test_a_paid_crop_resumes_only_its_put_back_and_keeps_the_resized_file_on_replay(
-    fake_model: FakeModel, shot: tuple[Job, str, str], api: APIClient, session_id: str
+    fake_model: FakeModel,
+    shot: tuple[Job, str, str],
+    api: APIClient,
+    session_id: str,
+    azure_refused_put_back: bool,
 ) -> None:
     from agents.models import ToolCall
 
@@ -201,6 +205,20 @@ def test_a_paid_crop_resumes_only_its_put_back_and_keeps_the_resized_file_on_rep
         output={"file": piece},
         duration_ms=0,
     )
+    if azure_refused_put_back:
+        # The worker stopped before the next model was asked.
+        ModelCall.objects.create(
+            tool_call=call,
+            job=job,
+            model="gpt-image-2.6-sunburst",
+            provider="azure",
+            purpose=PUT_BACK,
+            attempt=1,
+            handoff={"pictures": []},
+            outcome=ModelCall.Outcome.FAILED,
+            error="BlockedBySafetyFilter: refused",
+            duration_ms=0,
+        )
     found(fake_model, BEFORE, BEFORE)
     fake_model.draws(PUT_BACK, lambda _: picture(1024, 1024, (80, 100, 120)))
 
@@ -212,7 +230,7 @@ def test_a_paid_crop_resumes_only_its_put_back_and_keeps_the_resized_file_on_rep
     assert result == replay
     assert result.record["output_size"] == "1024x1024"
     assert fake_model.edits_asked == [(PUT_BACK, "1152x2048")]
-    [put_back] = handoffs(PUT_BACK)
+    put_back = handoffs(PUT_BACK)[-1]
     assert put_back["pictures"][1] == piece
     looked = handoffs(product_look.BOX_PURPOSE)
     assert len(looked) == 2 and not any("product_to_find" in each for each in looked)

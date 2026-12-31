@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
-from gateway.gateway import UnreadableImage, call_model, edit_picture
+from gateway.gateway import UnreadableImage, call_model, edit_picture, refused_everywhere
 from gateway.models import ModelCall
 from gateway.types import (
     AnswerTookTooLong,
@@ -601,7 +601,7 @@ def _drawn(job: Job, item: LibraryEntry, blocks: Sequence[WordBlock]) -> str:
         return str(recorded.output["file"])
     if calls.filter(outcome=ModelCall.Outcome.STARTED).exists():
         raise WordsRemain("the earlier erase could not be confirmed after the worker stopped")
-    if calls.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exists():
+    if refused_everywhere(calls).exists():
         raise WordsRemain("the picture model's filter refused to erase its burned-in words")
     return edit_picture(
         job=job,

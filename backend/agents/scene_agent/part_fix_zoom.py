@@ -3,14 +3,16 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from django.conf import settings
 from PIL import Image, ImageDraw
 
 from chat.models import Message
-from gateway.gateway import edit_picture, picture_service_for
-from gateway.types import BlockedBySafetyFilter, RefusedForMoney
+from gateway import catalog
+from gateway.gateway import AZURE_PICTURES, edit_picture
+from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter
 from jobs import joined_pages, notices, product_look
 from jobs.models import Job
 
@@ -52,8 +54,6 @@ PUT_BACK_WORDS = (
     "the room, the light, the framing."
 )
 
-type Route = Literal["openai", "azure"]
-
 
 @dataclass(frozen=True)
 class Sources:
@@ -62,7 +62,7 @@ class Sources:
 
 
 class ZoomRefused(BlockedBySafetyFilter):
-    """Azure refused a step for which the direct OpenAI route was exhausted."""
+    """The safety filter refused a step on Azure's picture models and on OpenAI."""
 
 
 def cut_for(
@@ -123,7 +123,7 @@ def draw(
     edit: Callable[..., str] = edit_picture,
     alone: joined_pages.Alone | None = None,
 ) -> str:
-    """Return the put-back edit, recording the actual route and refusals for each step."""
+    """Return the put-back edit, recording the service that drew and the refusals for each step."""
     zoom_prompt = ZOOM_WORDS.format(part=part)
     back_prompt = PUT_BACK_WORDS
     if size_first:
@@ -221,54 +221,53 @@ def _send(
     refused: list[dict[str, str]] = []
     record: dict[str, Any] = {"drawn_on": None, "refused": refused}
     steps[purpose] = record
-    start = picture_service_for(job)
-    routes: tuple[Route, ...] = (
-        ("openai", "azure") if start == "openai" and settings.AZURE_PICTURES_KEY else (start,)
-    )
-    for route in routes:
-        if route == "azure" and len(refused) == MOST_SENDS:
+    for _ in range(MOST_SENDS):
+        try:
+            made = edit(
+                job=job,
+                purpose=purpose,
+                prompt=prompt,
+                pictures=pictures,
+                size=size,
+                quality="high",
+                moderation="low",
+                single_attempt=True,
+                only_openai=_azure_refused(job, purpose, pictures),
+            )
+        except BlockedBySafetyFilter as error:
+            stage = "output" if error.of_what_was_made else "input"
+            refused.append({"stage": stage})
             notices.post_notice(
                 job,
-                notices.PART_FIX_ZOOM_TO_AZURE,
-                f"The OpenAI filter refused {purpose} three times. Trying Azure OpenAI.",
+                notices.PART_FIX_ZOOM_STEP_REFUSED,
+                f"The safety filter refused the {stage} of {purpose}.",
                 Message.Level.INFO,
                 scene=scene,
             )
-        for _ in range(MOST_SENDS):
-            try:
-                made = edit(
-                    job=job,
-                    purpose=purpose,
-                    prompt=prompt,
-                    pictures=pictures,
-                    size=size,
-                    quality="high",
-                    moderation="low" if route == "openai" else None,
-                    single_attempt=True,
-                    picture_service=route,
-                )
-            except RefusedForMoney:
-                if route != "openai" or not settings.AZURE_PICTURES_KEY:
-                    raise
-                record["openai_out_of_money"] = True
-                break
-            except BlockedBySafetyFilter as error:
-                stage = "output" if error.of_what_was_made else "input"
-                refused.append({"route": route, "stage": stage})
-                notices.post_notice(
-                    job,
-                    notices.PART_FIX_ZOOM_STEP_REFUSED,
-                    f"The {route} safety filter refused the {stage} of {purpose}.",
-                    Message.Level.INFO,
-                    scene=scene,
-                )
-            else:
-                record.update(drawn_on=route, file=made)
-                return made
+        else:
+            record.update(drawn_on=_service_that_drew(job, purpose, made), file=made)
+            return made
 
-    if routes[-1] == "azure":
-        raise ZoomRefused(f"Azure OpenAI's safety filter refused {purpose}.")
+    if settings.AZURE_PICTURES_KEY:
+        raise ZoomRefused(f"The safety filter refused {purpose} every time.")
     raise BlockedBySafetyFilter(
         f"OpenAI refused {purpose} and Azure OpenAI is unavailable.",
         of_what_was_made=refused[-1]["stage"] == "output",
     )
+
+
+def _azure_refused(job: Job, purpose: str, pictures: list[str]) -> bool:
+    """Whether every Azure model's safety filter already refused this step's pictures."""
+    refused = ModelCall.objects.filter(
+        job=job,
+        purpose=purpose,
+        provider=AZURE_PICTURES,
+        error__startswith=f"{BlockedBySafetyFilter.__name__}:",
+        handoff__pictures=pictures,
+    ).values_list("model", flat=True)
+    return set(refused) >= set(catalog.AZURE_PICTURE_MODELS)
+
+
+def _service_that_drew(job: Job, purpose: str, made: str) -> str:
+    call = ModelCall.objects.filter(job=job, purpose=purpose, output__file=made).last()
+    return "azure" if call is not None and call.provider == AZURE_PICTURES else "openai"

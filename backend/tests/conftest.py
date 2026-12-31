@@ -642,10 +642,11 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     # stand-in.
     settings.OPENAI_PICTURES_KEY = ""
     settings.OPENAI_PICTURES_BASE_URL = ""
-    # Nor on our Azure copy of the picture model. A test that draws there sets these.
+    # Nor on our Azure picture models. A test that draws there sets these.
     settings.AZURE_PICTURES_KEY = ""
     settings.AZURE_PICTURES_BASE_URL = ""
     settings.AZURE_PICTURES_DEPLOYMENT = ""
+    settings.AZURE_PICTURES_REST_SECONDS = 0.0
     # Text and vision calls never reach the real OpenAI or Azure: the account is a made-up
     # key at an address that resolves nowhere, so building the client needs no real key and
     # a call a test forgot to fake fails here. A test that calls it uses `openai_server`.

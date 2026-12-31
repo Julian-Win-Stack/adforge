@@ -311,3 +311,32 @@ def test_matching_side_prefers_a_shop_photo_and_draws_from_a_customer_photo_as_n
         assert f"customer photo {first.number}" in named[1]
         assert f"customer photo {alternate.number}" in fallback[1]
         assert "same side and a usable option exists: yes." in fallback[1]
+
+
+def test_a_redraw_the_first_azure_model_refused_is_kept_from_the_second(
+    fake_model: FakeModel, settings: Settings
+) -> None:
+    job = Job.objects.get()
+    settings.AZURE_PICTURES_KEY = "azure-key"
+    settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
+    LibraryItem.objects.filter(number=2).update(words=FrameWords().model_dump(mode="json"))
+    [other] = [photo for photo in real_pictures.real_pictures(job) if photo.number == 2]
+    mark(fake_model, job, other)
+    answer(fake_model, "side")
+    redraws: list[None] = []
+
+    def draw(shown: Sequence[bytes]) -> bytes:
+        if shown[0] == file_store.read(other.file):
+            redraws.append(None)
+            if len(redraws) == 1:
+                raise BlockedBySafetyFilter("refused")
+        return picture(72, 128, (70, 80, 90 + len(redraws)))
+
+    fake_model.draws(product_shots.SHOT_PURPOSE, draw)
+
+    made = run(start())
+
+    redrawn = ModelCall.objects.filter(purpose=product_shots.SHOT_PURPOSE).latest("pk")
+    assert isinstance(redrawn.output, dict)
+    assert len(redraws) == 2
+    assert made.file == redrawn.output["file"]

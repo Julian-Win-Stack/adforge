@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from chat.models import Message
+from gateway.gateway import refused_everywhere
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -660,7 +661,7 @@ def draw_around_by_default(
     filtered_why = "the picture model's filter refused it"
     if (
         step.prompt
-        and requests.filter(error__startswith=f"{BlockedBySafetyFilter.__name__}:").exists()
+        and refused_everywhere(requests).exists()
         and not requests.filter(
             outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
         ).exists()
@@ -1067,14 +1068,13 @@ def draw(step: SceneStep) -> ProducedItem:
                 step.tool_call, step.scene, product_flags.drawing_limit(step.scene)
             )
         not_laid = result
+    drawings = step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE)
     if (
         step.prompt
-        and not step.tool_call.model_calls.filter(purpose=DRAW_PURPOSE)
-        .filter(
-            Q(outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file")
-            | Q(error__startswith=f"{BlockedBySafetyFilter.__name__}:")
-        )
-        .exists()
+        and not drawings.filter(
+            outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="file"
+        ).exists()
+        and not refused_everywhere(drawings).exists()
     ):
         raise DrawRequestInterrupted
     fallback = number if not_laid and isinstance(number, int) else None

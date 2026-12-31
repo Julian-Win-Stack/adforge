@@ -6,11 +6,11 @@ locks: closing a worker's connection, including on process death, returns its sl
 
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from django.conf import settings
@@ -21,6 +21,7 @@ from chat.models import Message
 from jobs import notices
 from jobs.models import Job
 
+from . import catalog
 from .models import ServicePace
 
 type Service = Literal["openai_pictures", "firecrawl", "elevenlabs", "video_watcher"]
@@ -31,6 +32,10 @@ _KEYS: dict[Service, int] = {
     "firecrawl": 61902,
     "elevenlabs": 61903,
     "video_watcher": 61904,
+}
+# Each picture model on Azure has its own places, so its own lock.
+_AZURE_PICTURE_KEYS = {
+    model: 61905 + number for number, model in enumerate(catalog.AZURE_PICTURE_MODELS)
 }
 # Held shared, from a read's start until its call is in, by each call that someone waits on
 # first, such as the page text a chat's first questions are written from.
@@ -157,6 +162,78 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
             _unlock(_KEYS[service], held)
 
 
+def azure_picture_model(models: Sequence[str], *, wait: bool, job: Job | None = None) -> str | None:
+    """The first of `models` with room on Azure now, one of its places taken for the picture.
+    With none, None, or, to `wait`, the first to have room. Any AZURE_PICTURES_PER_MINUTE
+    pictures may start in the same moment: Azure counts them over the minute (6 sent at once
+    were all drawn, Dec 30 2026)."""
+    started = time.monotonic()
+    notified = False
+    while True:
+        for model in models:
+            if _take_azure_place(model, settings.AZURE_PICTURES_PER_MINUTE):
+                return model
+        if not wait:
+            return None
+        waited = time.monotonic() - started
+        if not notified and waited >= settings.SERVICE_LIMIT_NOTICE_SECONDS:
+            _say_waiting("azure_pictures", job or _job.get(), waited)
+            notified = True
+        # A batch of ads waits here for minutes, so it looks once a second, not 20 times.
+        time.sleep(1)
+
+
+def rest_azure_pictures(model: str, seconds: float) -> None:
+    """Send no picture to `model` on Azure for `seconds`, from any worker: it just failed."""
+    with _azure_places(model):
+        until = _now() + timedelta(seconds=seconds)
+        rest, _ = ServicePace.objects.get_or_create(service=f"azure:{model}:rest")
+        if rest.next_start is None or rest.next_start < until:
+            rest.next_start = until
+            rest.save(update_fields=["next_start"])
+
+
+def _take_azure_place(model: str, places: int) -> bool:
+    """Take one of the model's `places`, each free again a minute after it was taken, so no
+    minute ever holds more pictures than there are places."""
+    with _azure_places(model):
+        now = _now()
+        taken = dict(
+            ServicePace.objects.filter(
+                service__startswith=f"azure:{model}", next_start__gt=now
+            ).values_list("service", "next_start")
+        )
+        if f"azure:{model}:rest" in taken:
+            return False
+        for number in range(1, places + 1):
+            place = f"azure:{model}#{number}"
+            if place not in taken:
+                ServicePace.objects.update_or_create(
+                    service=place, defaults={"next_start": now + timedelta(minutes=1)}
+                )
+                return True
+        return False
+
+
+@contextmanager
+def _azure_places(model: str) -> Iterator[None]:
+    """Hold the model's places while they are read and changed: one worker at a time."""
+    key = _AZURE_PICTURE_KEYS[model]
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_lock(%s, 0)", [key])
+    try:
+        yield
+    finally:
+        _unlock(key, 0)
+
+
+def _now() -> datetime:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT clock_timestamp()")
+        now: datetime = cursor.fetchone()[0]
+        return now
+
+
 def _may_try(turn: _Turn | None, service: Service, concurrency: int | None) -> bool:
     """Whether a call may try to enter now: once the calls before it are in, or, for a
     first-answer call, as soon as at most one slot is free."""
@@ -211,9 +288,7 @@ def _admit(
         return None
     held = 0
     try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT clock_timestamp()")
-            now = cursor.fetchone()[0]
+        now = _now()
         pace = None
         if rate is not None:
             pace, _ = ServicePace.objects.get_or_create(service=service)
@@ -254,7 +329,7 @@ def _unlock(key: int, number: int) -> None:
         cursor.execute("SELECT pg_advisory_unlock(%s, %s)", [key, number])
 
 
-def _say_waiting(service: Service, job: Job | None, seconds: float) -> None:
+def _say_waiting(service: str, job: Job | None, seconds: float) -> None:
     text = f"{service} has waited {seconds:.0f}s for room under its account limit; still waiting."
     if job is not None:
         notices.post_notice(job, notices.SERVICE_LIMIT_WAIT, text, Message.Level.PROBLEM)
