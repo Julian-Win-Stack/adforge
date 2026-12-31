@@ -394,8 +394,12 @@ _BLOCKS = ["p", "div", "li", "tr", "blockquote", "h1", "h2", "h3", "h4"]
 
 # --- Answering ---
 
-# A web address with its "https://", without the full stop or bracket that may follow it.
-_ADDRESS = re.compile(r"""(https?://[^\s<>"']*[\w/=&#%~+$@-])""", re.IGNORECASE)
+# A web address with its "https://", without what may follow it with no space: a full stop, a
+# bracket, a long dash, a comma and the next address.
+_ADDRESS = re.compile(
+    r"""(https?://(?:(?!,https?://)[^\s<>"“”‘’—–])*[\w/=&#%~+$@-])""",  # noqa: RUF001
+    re.IGNORECASE,
+)
 
 
 def email_html(text: str) -> str:

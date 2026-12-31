@@ -472,6 +472,19 @@ def test_a_reply_goes_out_in_the_same_thread_from_the_same_inbox(fake: FakeInsta
             'See <a href="https://a.example/p?a=1&amp;b=2">https://a.example/p?a=1&amp;b=2</a>. '
             'Or (<a href="http://b.example/">http://b.example/</a>), it&#x27;s new!',
         ),
+        (
+            "https://a.example/watch/x—tell me",
+            '<a href="https://a.example/watch/x">https://a.example/watch/x</a>—tell me',
+        ),
+        (
+            "https://a.example/men's-shoes",
+            '<a href="https://a.example/men&#x27;s-shoes">https://a.example/men&#x27;s-shoes</a>',
+        ),
+        (
+            "https://a.example/1,https://a.example/2",
+            '<a href="https://a.example/1">https://a.example/1</a>,'
+            '<a href="https://a.example/2">https://a.example/2</a>',
+        ),
         ("Worn.com <a href='x'>", "Worn.com &lt;a href=&#x27;x&#x27;&gt;"),
     ],
 )
