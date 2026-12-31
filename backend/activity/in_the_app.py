@@ -334,7 +334,7 @@ def _lines(came: Came, visits: list[Look]) -> list[dict[str, str]]:
 
 def _length(visit: Look) -> str:
     """From its first to its last moment, and how much of that it was on their screen, where that
-    is another number: "18 min · 4 on screen"."""
+    is another number: "18 min · 4 on screen", "56 s · 9 s on screen"."""
     whole = visit.end - visit.start
     if not whole:
         return ""
@@ -345,8 +345,9 @@ def _length(visit: Look) -> str:
     ):
         return said
     seen = about(on_screen)
-    same_unit = said.split()[1:] == seen.split()[1:]
-    return f"{said} · {seen.split()[0] if same_unit else seen} on screen"
+    # A bare number reads as minutes, so only minutes beside minutes go without their unit.
+    both_minutes = said.split()[1:] == seen.split()[1:] == ["min"]
+    return f"{said} · {seen.split()[0] if both_minutes else seen} on screen"
 
 
 def about(length: timedelta) -> str:
