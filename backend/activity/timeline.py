@@ -469,7 +469,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
                     else None
                 ),
                 last_seen_at=max((end for _, end in mine.seen), default=None),
-                on_now=newest is not None and _live(newest, now),
+                on_now=newest is not None and is_live(newest, now),
                 device=newest.device if newest else None,
                 visits=mine.visits,
                 days=len({start.date() for start, _ in mine.seen}),
@@ -484,7 +484,7 @@ def people(users: Iterable[User] | None = None, *, now: datetime | None = None) 
     return found
 
 
-def _live(visit: Visit, now: datetime) -> bool:
+def is_live(visit: Visit, now: datetime) -> bool:
     return visit.ended_at is None and visit.last_seen_at >= now - LIVE
 
 
@@ -647,7 +647,7 @@ class Gathered:
 
 def newest_live(visits: list[Visit]) -> Visit | None:
     now = timezone.now()
-    return next((one for one in reversed(visits) if _live(one, now)), None)
+    return next((one for one in reversed(visits) if is_live(one, now)), None)
 
 
 @dataclass
@@ -1236,7 +1236,7 @@ def _visit_lines(visits: list[Visit], told: set[str], recorded_pages: set[str]) 
                 page=one.page,
             )
         )
-        if not _live(one, now):
+        if not is_live(one, now):
             ended = sittings.end_of(one)
             says = one.page in told
             lines.append(

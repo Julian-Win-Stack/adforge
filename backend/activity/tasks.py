@@ -4,14 +4,24 @@ from datetime import datetime
 
 from celery import shared_task
 
-from . import answer_mail, health, ready_mail, screens, staff_mail, stuck_alerts, watch_mail
+from . import (
+    answer_mail,
+    health,
+    ready_mail,
+    screens,
+    staff_mail,
+    stuck_alerts,
+    visit_mail,
+    watch_mail,
+)
 
 
 @shared_task
 def mail_staff_about_shops(*, now: datetime | None = None) -> None:
     """Every minute (adforge/settings.py:CELERY_BEAT_SCHEDULE): staff's emails about shops
-    that signed up, got their first ad, or came back."""
+    that signed up or got their first ad, then those about each visit (activity/visit_mail.py)."""
     staff_mail.send_due(now=now)
+    visit_mail.send_due(now=now)
 
 
 @shared_task

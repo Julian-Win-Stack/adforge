@@ -39,6 +39,21 @@ _DONE_ON_A_VIDEO = {
 _NOT_HOW_FAR = {"came_back"}
 _HOW_FAR = {"watched": "Watched their ad"}
 _MONEY = {"card_tapped", "card_saved", "paid"}
+# The other steps and the furthest about money, as an email says them.
+_GOT_TO = {
+    "signed_up": "signing up",
+    "link_sent": "getting its own link",
+    "link_opened": "opening its own link",
+    "started": "starting",
+    "first_message": "its first message",
+    "ideas_shown": "seeing its ideas",
+    "idea_picked": "picking an idea",
+    "ad_finished": "having its ad finished",
+    "watched": "watching its ad",
+    "took_it": "downloading or sharing its ad",
+    "offer_seen": "seeing the offer",
+}
+_CARD = (("paid", "paid"), ("card_saved", "card saved"), ("card_tapped", "tapped the card button"))
 
 
 @dataclass
@@ -151,7 +166,8 @@ def _read(listed: Mapping[int, Shop]) -> list[Came]:
             cache.set(names[pk], one.looks, _KEPT_FOR.total_seconds())
         elif times[-1].real:
             one.on_now = one.looks[-1]
-            one.newest_told = story.newest_told(times[-1], found)
+            told = story.things_told(times[-1], found.chats)
+            one.newest_told = (told[-1].at, told[-1].words) if told else None
     return came
 
 
@@ -262,18 +278,34 @@ def _row(came: Came, found: Everything, today: date) -> dict[str, Any]:
         "lines": lines[:LINES],
         "more": max(len(lines) - LINES, 0),
         "visits": _visits(came, today),
-        "warnings": _other_shops(came, found, visits),
+        "warnings": other_shops(came.shop, found, {one for its in visits for one in its.browsers}),
     }
 
 
 def how_far(person: timeline.Person) -> dict[str, Any]:
     """The furthest step it reached, and whether that is one about money."""
-    step = next(
-        (one for one in reversed(person.steps) if one.at and one.key not in _NOT_HOW_FAR), None
-    )
+    step = _furthest(person)
     if step is None:
         return {"words": "", "money": False}
     return {"words": _HOW_FAR.get(step.key, step.label), "money": step.key in _MONEY}
+
+
+def _furthest(person: timeline.Person) -> timeline.Step | None:
+    return next(
+        (one for one in reversed(person.steps) if one.at and one.key not in _NOT_HOW_FAR), None
+    )
+
+
+def where_it_stands(person: timeline.Person) -> str:
+    """The same in a line of an email: "Where it stands: 1 ad made · got as far as watching its
+    ad · no card."."""
+    furthest = _furthest(person)
+    reached = {one.key for one in person.steps if one.at}
+    said = [count(person.ads_finished, "ad") + " made" if person.ads_finished else "no ad made"]
+    if furthest and furthest.key not in _MONEY:
+        said.append(f"got as far as {_GOT_TO[furthest.key]}")
+    card = next((words for key, words in _CARD if key in reached), "no card")
+    return f"Where it stands: {' · '.join([*said, card])}."
 
 
 def _lines(came: Came, visits: list[Look]) -> list[dict[str, str]]:
@@ -307,17 +339,17 @@ def _length(visit: Look) -> str:
     if not whole:
         return ""
     on_screen = visit.on_screen
-    said = _about(whole)
+    said = about(whole)
     if on_screen is None or not (
         whole - on_screen >= timedelta(minutes=1) or on_screen < whole / 2
     ):
         return said
-    seen = _about(on_screen)
+    seen = about(on_screen)
     same_unit = said.split()[1:] == seen.split()[1:]
     return f"{said} · {seen.split()[0] if same_unit else seen} on screen"
 
 
-def _about(length: timedelta) -> str:
+def about(length: timedelta) -> str:
     """In whole minutes from a minute on: "39 s", "18 min", "1 h 5 min"."""
     if length < timedelta(minutes=1):
         return duration(length)
@@ -342,14 +374,13 @@ def _visits(came: Came, today: date) -> str:
     return " · ".join(said)
 
 
-def _other_shops(came: Came, found: Everything, visits: list[Look]) -> list[str]:
-    """That a browser of these visits is another shop's too."""
-    viewers = {viewer for one in visits for viewer in one.browsers}
+def other_shops(shop: Shop, found: Everything, viewers: set[str]) -> list[str]:
+    """That one of these browsers of the shop's is another shop's too."""
     if not viewers:
         return []
     return [
         f"This browser also {verb} {whose(other['name'])} account ({moment(did['at'])})"
-        for other in story.also_of(viewers, shops.other_shops(came.shop, found, viewers))
+        for other in story.also_of(viewers, shops.other_shops(shop, found, viewers))
         for did in other["did"]
         if (verb := {shops.MADE: "made", shops.USED: "used"}.get(did["what"]))
     ]

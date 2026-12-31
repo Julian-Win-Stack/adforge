@@ -345,7 +345,8 @@ def test_staff_get_one_email_per_ad_when_the_why_is_sent() -> None:
         "shop@example.com would post ad 2: Yes",
     ]
     assert "The music is too loud." in sent[0].body
-    assert "Dec 10, 12:40:00 UTC" in sent[0].body
+    assert "Dec 10, 4:40 AM PT" in sent[0].body
+    assert "Where it stands: 2 ads made" in sent[0].body
     assert f"https://app.example.com/activity/{owner.pk}" in sent[0].body
     assert f"https://app.example.com/chats/{session.pk}" in sent[0].body
     assert "They wrote nothing" in sent[1].body

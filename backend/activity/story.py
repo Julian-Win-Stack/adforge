@@ -5,6 +5,7 @@ read (ADR 0066); the timeline (timeline.py) keeps every tap and scroll."""
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -31,6 +32,10 @@ _SOON = timedelta(seconds=5)
 _AT_THE_END = timedelta(seconds=1)
 # The id of the row that says how a block ended.
 _END = "end"
+# What the id of a row that says they were away ends with.
+_AWAY = "-away"
+# What a press of New chat gets at its end once nothing was sent after it.
+_UNSENT = ", sent nothing in it"
 
 _CAME = {"link_opened", "signed_in", "visit_started"}
 _WRITTEN = {"message", "idea_picked", "fixes_sent", "page_pasted"}
@@ -249,6 +254,18 @@ class Time:
         return any(map(_a_thing_done, self.lines)) or (self.on_screen or timedelta(0)) >= _LOOKED
 
     @property
+    def closed(self) -> bool:
+        """Whether the shop closed the page or signed out, and has no other one open."""
+        last = max(self._visits, key=sittings.end_of, default=None)
+        return last is not None and last.ended_how in (Visit.EndedHow.CLOSED, words.SIGNED_OUT)
+
+    def gone_since(self, now: datetime) -> datetime | None:
+        """When the app left the shop's screen. None while it is on it."""
+        if any(timeline.is_live(one, now) for one in self._visits):
+            return None
+        return max((sittings.end_of(one) for one in self._visits), default=self.end)
+
+    @property
     def sentence(self) -> str:
         """What happened. What staff did while the shop was there too is no part of it."""
         lines = [one for one in self.lines if self.by_staff or not one.by_staff]
@@ -288,13 +305,25 @@ def times(
     ]
 
 
-def visits(found: timeline.Gathered) -> list[Time]:
+def visits(found: timeline.Gathered, *, since: datetime | None = None) -> list[Time]:
     """The times the shop itself came, oldest first: what staff did in its account is left out
-    before the times are told apart, so that a look of theirs makes no visit longer."""
+    before the times are told apart, so that a look of theirs makes no visit longer. `since`: only
+    what came after it, as if nothing had been before."""
     its = [one for one in found.visits if not one.by_staff]
     lines = [one for one in found.lines if not one.by_staff]
+    if since:
+        lines = [one for one in lines if one.at > since]
+        its = [_from(one, since) for one in its if sittings.end_of(one) > since]
     live = timeline.newest_live(its)
     return times(lines, its, pages_that_tell=found.told, live=live)
+
+
+def _from(visit: Visit, since: datetime) -> Visit:
+    if visit.started_at >= since:
+        return visit
+    rest = copy(visit)
+    rest.started_at = since
+    return rest
 
 
 def _a_thing_done(line: Line) -> bool:
@@ -307,10 +336,33 @@ def _a_thing_done(line: Line) -> bool:
     return line.group in _THINGS or line.kind in _ACCOUNT
 
 
-def newest_told(time: Time, found: timeline.Gathered) -> tuple[datetime, str] | None:
-    """The newest thing the story tells of a time they came, in one line, with when it was."""
-    rows = [one for one in time.rows(_said(time.lines)) if one.id != _END]
-    return (rows[-1].at, rows[-1].in_a_line(found.chats)) if rows else None
+@dataclass(frozen=True)
+class Thing:
+    """One thing the story tells of a time they came, in one line."""
+
+    id: str
+    at: datetime
+    words: str
+    # The same thing keeps this when only its chat got a name, or when they left it unsent.
+    same: str
+    # Whether it is something that happened to the shop: not that they looked away for a while,
+    # nor a problem of the app's, nor what staff wrote.
+    news: bool
+
+
+def things_told(time: Time, chats: Mapping[uuid.UUID, Session]) -> list[Thing]:
+    """What the story tells of a time they came, in order, without how it ended."""
+    return [
+        Thing(
+            one.id,
+            one.at,
+            one.in_a_line(chats),
+            one.in_a_line({}).removesuffix(_UNSENT),
+            not (one.id.endswith(_AWAY) or one.who == "staff" or (one.who == "app" and one.warn)),
+        )
+        for one in time.rows(_said(time.lines))
+        if one.id != _END
+    ]
 
 
 def _theirs(lines: list[Line], span: sittings.Sitting) -> list[Line]:
@@ -427,7 +479,7 @@ class _Block:
                     self.chat = line.session
                     self._add(line, "shop", "Started the chat", chat=line.session)
                 case "question_answered":
-                    self._add(line, "shop", f"Shop {_small(line.label)}", line.text or "")
+                    self._add(line, "shop", f"Shop {words.small(line.label)}", line.text or "")
                 case "question_asked":
                     self._add(line, "agent", line.label, line.text or "")
                 case "agent_said":
@@ -473,7 +525,7 @@ class _Block:
 
     def _nothing_sent(self) -> None:
         if self.new_chat and not self.live:
-            self.new_chat.what += ", sent nothing in it"
+            self.new_chat.what += _UNSENT
         self.new_chat = None
 
     def _wrote(self, line: Line) -> None:
@@ -485,7 +537,7 @@ class _Block:
         elif line.kind == "idea_picked":
             what = f"{who} picked an idea"
         else:
-            what = f"{who} {_small(line.label)}"
+            what = f"{who} {words.small(line.label)}"
         if line.kind == "page_pasted":  # Its words are a whole page.
             text = ""
         after = f"with {files}" if files and text else ""
@@ -519,7 +571,7 @@ class _Block:
         long = [(at, gone) for at, gone in _aways(line) if gone >= LONG_AWAY]
         if long:
             what = line.label if line.kind == "away" and not line.count else _away_for(long)
-            self.found.append(_Told(f"{line.id}-away", long[0][0], "shop", what))
+            self.found.append(_Told(f"{line.id}{_AWAY}", long[0][0], "shop", what))
 
     def _closed_for_long(self) -> None:
         """The page was closed and another one opened later: no page load tells of that alone."""
@@ -528,7 +580,7 @@ class _Block:
             gone = visit.started_at - until
             if seen and visit.page not in seen and gone >= LONG_AWAY:
                 what = f"Away from the app for {words.duration(gone)}"
-                self.found.append(_Told(f"visit-{visit.pk}-away", until, "shop", what))
+                self.found.append(_Told(f"visit-{visit.pk}{_AWAY}", until, "shop", what))
             seen.add(visit.page)
             until = max(until, sittings.end_of(visit))
 
@@ -616,10 +668,6 @@ def _away_for(aways: list[tuple[datetime, timedelta]]) -> str:
 
 def _until(line: Line) -> datetime:
     return line.at + (line.over or words.length_of(line.details.get("seconds")))
-
-
-def _small(label: str) -> str:
-    return label[:1].lower() + label[1:]
 
 
 # --- The videos staff sent ------------------------------------------------------------------
