@@ -133,8 +133,10 @@ def _copy_of(session_id: UUID) -> UUID | None:
 
 
 def _owner_wrote(call: ToolCall) -> bool:
+    if call.read_up_to is None:  # A call from before this was kept: nothing says what is new.
+        return False
     return call.session.messages.filter(
-        role=Message.Role.USER, pasted_page=False, seq__gt=call.read_up_to or 0
+        role=Message.Role.USER, pasted_page=False, seq__gt=call.read_up_to
     ).exists()
 
 

@@ -107,6 +107,7 @@ def test_a_new_session_is_named_from_the_users_first_message(
         "pasted_page": False,
         "pasted_page_result": "",
         "wants_pasted_page": None,
+        "other_product": None,
         "wants_more_photos": False,
         "wants_more_ads": False,
         "plan_card": None,

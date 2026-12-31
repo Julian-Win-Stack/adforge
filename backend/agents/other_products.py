@@ -86,7 +86,9 @@ def wanted_after_a_stop(session: Session, said: Sequence[Message]) -> bool:
     """Look at the links in messages sent after a safety filter stopped this chat's ad, and
     whether one is another product's: the owner was asked for one, so its chat opens."""
     product = Product.objects.filter(session=session).first()
-    own = _own_addresses(product) if product is not None else []
+    if product is None or not (product.product_url or product.page_html_key or product.page_text):
+        return False  # The chat has no product yet, so the link is its own.
+    own = _own_addresses(product)
     wanted = False
     for message in said:
         for link in every_link(message.text)[:MOST_LINKS]:

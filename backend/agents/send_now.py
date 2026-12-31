@@ -7,8 +7,10 @@ and reads every waiting message in the order typed, with one line from the app d
 before the message sent now (`line`). Before the chat's first Ideas card a message is read so
 without a press (`read_at_once`). With no turn in flight it is an ordinary send."""
 
+from datetime import timedelta
 from typing import NotRequired, TypedDict
 
+from django.conf import settings
 from django.db.models import QuerySet
 from django.utils import timezone
 
@@ -58,6 +60,10 @@ def is_waiting(message: Message, locked: Session) -> bool:
 def read_at_once(locked: Session, message: Message) -> None:
     """Have a message sent before the chat's first Ideas card read at once, rather than after a
     turn still writing ideas its words may change. The caller is as for `send_now`."""
+    beat = locked.producer_beat_at
+    dead_since = timezone.now() - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS)
+    if beat is not None and beat < dead_since:  # Its worker died: no turn is left to cut.
+        return
     if (
         turn_in_flight(locked)
         and not PlanCard.objects.filter(session=locked).exists()
