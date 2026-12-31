@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("outreach", "0020_lowered_inbox"),
+        ("outreach", "0021_side_threads"),
     ]
 
     operations = [
