@@ -155,18 +155,17 @@ def send_capped(
     switched_on: bool,
     kinds: Iterable[str],
     what: str,
+    cap: int = DAILY_CAP,
 ) -> bool:
-    """Emails staff once for (`user`, `kind`, `key`), with its own off switch and a cap of
-    DAILY_CAP a Pacific day counted over `kinds`. Switched off, or past the cap, it is claimed
+    """Emails staff once for (`user`, `kind`, `key`), with its own off switch and at most
+    `cap` a Pacific day counted over `kinds`. Switched off, or past the cap, it is claimed
     as not sent (past the cap, logged) and never goes later. True when it went now."""
     if not switched_on:
         claim(user, kind, key, sent=False, now=now)
         return False
-    if sent_today(now, kinds) >= DAILY_CAP:
+    if sent_today(now, kinds) >= cap:
         if claim(user, kind, key, sent=False, now=now):
-            logger.error(
-                "Today's %s %s went already; not sent: %s %s", DAILY_CAP, what, kind, subject
-            )
+            logger.error("Today's %s %s went already; not sent: %s %s", cap, what, kind, subject)
         return False
     if not claim(user, kind, key, sent=True, now=now):
         return False

@@ -211,6 +211,18 @@ def test_staff_rows_and_rows_hidden_before_their_email_never_mail() -> None:
     assert run(5) == []
 
 
+def test_a_locked_download_and_the_card_page_mail_from_the_first_run_on() -> None:
+    ad = link(chat(), 1)
+    seen(ad, Row.Kind.SHARED_LOCKED, -1001)
+    shipped()
+    seen(ad, Row.Kind.SHARED_LOCKED, 0)
+    seen(ad, Row.Kind.SHARED_CARD, 1)
+    [sent] = run(4)
+    assert "10:00 AM PT: Ad 1, pressed Download, asked for a card" in sent.body
+    assert "10:01 AM PT: Ad 1, opened the card page" in sent.body
+    assert sent.body.count("asked for a card") == 1
+
+
 def test_came_back_names_when_the_person_first_opened() -> None:
     shipped()
     one = link(chat(), 1)

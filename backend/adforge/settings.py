@@ -133,8 +133,8 @@ SCREEN_RECORDINGS = os.environ.get("SCREEN_RECORDINGS", "1") != "0"
 # The one address every email to staff goes to (accounts/emails.py). Unset, each goes to every
 # active staff account.
 STAFF_ALERTS_TO = os.environ.get("STAFF_ALERTS_TO", "").strip()
-# Emails to staff when a shop signs up, gets its first ad, or comes back (spec #1766,
-# activity/staff_mail.py). Off ("0"), none go.
+# Emails to staff when a shop signs up, gets its first ad, or visits the app (spec #1766,
+# activity/staff_mail.py and visit_mail.py). Off ("0"), none go.
 ACTIVITY_ALERTS = os.environ.get("ACTIVITY_ALERTS", "1") != "0"
 # Emails to staff when a shop gets stuck (spec #1830, activity/stuck_alerts.py): the agent
 # stopped, no answer, ads late, out of money, and the rest. Off ("0"), none go; the health page

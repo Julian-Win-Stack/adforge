@@ -310,8 +310,8 @@ class Touch(models.Model):
 class Mailed(models.Model):
     """An email staff got about an account, so it goes once (activity/staff_mail.py). The
     unique constraint stops a second worker or a retry from sending it again. `kind` names
-    the email ("signed_up", "first_ad", "came_back", or any other a caller picks); `key`
-    tells apart the ones that may go again (came_back: the day in UTC). A row with no
+    the email ("signed_up", "first_ad", "visit_here", or any other a caller picks); `key`
+    tells apart the ones that may go again (visit_here: when the visit began). A row with no
     account marks the first run, which mails nothing for what was already true."""
 
     user = models.ForeignKey(

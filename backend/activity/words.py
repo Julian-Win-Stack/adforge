@@ -527,6 +527,10 @@ def capital(words: str) -> str:
     return words[:1].upper() + words[1:]
 
 
+def small(words: str) -> str:
+    return words[:1].lower() + words[1:]
+
+
 def times(many: int) -> str:
     return "once" if many == 1 else "twice" if many == 2 else f"{many} times"
 

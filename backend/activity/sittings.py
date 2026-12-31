@@ -136,6 +136,18 @@ _SAID_LAST: tuple[tuple[tuple[str, ...], str, str], ...] = (
 
 def sentence(own: list[Line], lines: list[Line]) -> str:
     """What happened in a sitting, the telling things first."""
+    said = did(own)
+    if not said:
+        pressed = sum(line.count or 1 for line in own if line.group == "presses")
+        presses = "1 press" if pressed == 1 else f"{pressed} presses"
+        said = [f"looked around, {presses}" if pressed else "only looked"]
+    if problems := sum(line.warn for line in lines):
+        said.append(words.count(problems, "problem"))
+    return words.capital(", ".join(said))
+
+
+def did(own: list[Line]) -> list[str]:
+    """The telling things a person did, a few words each. Presses and looks are none."""
     kinds = Counter(line.kind for line in own)
     files: dict[str, Counter[str]] = {"played": Counter(), "tried": Counter(), "took": Counter()}
     clips = set()
@@ -162,14 +174,7 @@ def sentence(own: list[Line], lines: list[Line]) -> str:
         said.append(
             f"tried to save the video{f' {words.times(saves)}' if saves > 1 else ''} (blocked)"
         )
-    said += _counted(kinds, _SAID_LAST)
-    if not said:
-        pressed = sum(line.count or 1 for line in own if line.group == "presses")
-        presses = "1 press" if pressed == 1 else f"{pressed} presses"
-        said = [f"looked around, {presses}" if pressed else "only looked"]
-    if problems := sum(line.warn for line in lines):
-        said.append(words.count(problems, "problem"))
-    return words.capital(", ".join(said))
+    return said + _counted(kinds, _SAID_LAST)
 
 
 def _played(plays: Counter[str], clips: set[str]) -> list[str]:
