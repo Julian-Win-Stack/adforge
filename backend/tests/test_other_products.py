@@ -17,7 +17,7 @@ from django.utils import timezone
 from pytest_django import Settings
 
 from activity import timeline
-from agents import loop, other_products, own_chats, page_reads, send_now, tasks
+from agents import loop, other_products, own_chats, page_reads, producer_page, send_now, tasks
 from agents.models import AUTOMATIC_PAGE_CALL, STILL_READING, ReadProgress, ToolCall
 from agents.other_products import FindProduct, LookAtLinks, OpenProductChat
 from agents.owner_links import every_link, with_only
@@ -25,7 +25,7 @@ from agents.producer import PRODUCER
 from chat import ideas_wait, messages
 from chat.models import Attachment, Message, OtherProduct, Session
 from gateway.types import ChatTooLong
-from jobs import notices
+from jobs import notices, page, product_page_finder
 from jobs.models import Job, PlanCard, Product, Scene
 from jobs.product_page_finder import FoundProduct, LookedAt, NotOpened
 
@@ -239,6 +239,14 @@ def test_an_owner_who_writes_again_is_read_before_anything_opens(owner: User) ->
     read_by_the_producer(session)
     says(session, "Wait, I mean both together")
     assert not own_chats.open_waiting(session)
+    # The same when the message came while the opening waited for its lock.
+    row = session.other_products.get()
+    with pytest.raises(own_chats.OwnerWroteOrPaused):
+        own_chats.open_chat(session, row.pk)
+    # A press opens it, and the message left here is still read.
+    own_chats.open_chat(session, row.pk, pressed_by=owner)
+    session.refresh_from_db()
+    assert session.paused_at is None
 
 
 def test_several_products_get_a_chat_each_up_to_two_and_a_button_after_that(
@@ -290,18 +298,38 @@ def test_the_stopped_chat_frees_its_place_for_the_new_one(owner: User, settings:
     assert own_chats.open_waiting(session)
 
 
-def test_a_product_that_has_a_chat_goes_to_that_chat(owner: User) -> None:
+@pytest.mark.parametrize("link", [TALON, f"{TALON}?variant=42"])
+def test_a_product_that_has_a_chat_goes_to_that_chat(owner: User, link: str) -> None:
     talon = a_chat(owner, TALON)
     session = a_chat(owner)
-    says(session, TALON)
+    says(session, link)
     look(session)
     read_by_the_producer(session)
     own_chats.open_waiting(session)
 
     row = session.other_products.get()
     assert (row.opened_chat, row.app_opened) == (talon.pk, False)
-    assert lines(session) == ["Your Chicken Talon ad already has a chat. I moved you there."]
+    assert lines(session)[-1].endswith("ad already has a chat. I moved you there.")
     assert Session.objects.count() == 2
+
+
+def test_going_back_to_a_chat_the_app_stopped_starts_it_again_with_the_owners_words(
+    owner: User,
+) -> None:
+    rod = a_chat(owner)
+    session = a_chat(owner, TALON)
+    Session.objects.filter(pk=rod.pk).update(paused_at=timezone.now())
+    said = says(session, f"Back to this one {ROD}")
+    Attachment.objects.create(message=said, position=1, kind="picture", file="photos/a.jpg")
+    look(session)
+    read_by_the_producer(session)
+    assert own_chats.open_waiting(session)
+
+    rod.refresh_from_db()
+    last = rod.messages.order_by("seq").last()
+    assert last is not None and last.text == f"Back to this one {ROD}"
+    assert [file.file for file in last.attachments.all()] == ["photos/a.jpg"]
+    assert (rod.paused_at, rod.producer_running) == (None, True)
 
 
 def test_a_named_product_is_shown_and_one_press_opens_its_chat_once(
@@ -409,12 +437,23 @@ def test_a_message_before_the_first_ideas_cuts_the_turn_and_one_after_them_waits
     cut = session.messages.get(text="Make it warm").send_now_cut
     assert send_now.READ_AT_ONCE_OPENS in send_now.line(cast(Any, cut))
 
-    Message.objects.filter(session=session).update(producer_given_at=timezone.now())
+    # The owner pressed nothing, so Activity says nothing of it.
+    rows = timeline.person_timeline(owner)["rows"]
+    assert "Make it warm" in str(rows) and "Pressed Send now" not in str(rows)
+    # Not a second time while that new turn hasn't started, but once it has.
+    client.post(path, {"text": "And calm"}, format="json")
+    session.refresh_from_db()
+    assert session.cut_stamp == 1
+    read_by_the_producer(session)
+    client.post(path, {"text": "No music"}, format="json")
+    session.refresh_from_db()
+    assert session.cut_stamp == 2
+    read_by_the_producer(session)
     card = a_call(session, tool="show_plan_card")
     PlanCard.objects.create(session=session, tool_call=card, card={})
     assert client.post(path, {"text": "And short"}, format="json").status_code == 201
     session.refresh_from_db()
-    assert session.cut_stamp == 1
+    assert session.cut_stamp == 2
 
 
 @pytest.mark.django_db(transaction=True)
@@ -559,3 +598,45 @@ def test_the_ideas_wait_goes_on_while_an_early_answered_page_is_read(owner: User
         assert told is not None
         assert (told["page"]["name"], told["photos"]["state"]) == ("Steel Rod", "active")
         page_reads.follow_up(session)
+
+
+@pytest.mark.parametrize(
+    ("link", "is_one"),
+    [
+        ("https://www.instagram.com/p/C1a2b3/", False),
+        ("https://www.tiktok.com/t/ZTabc/", False),
+        ("https://someshop.example/p/abc", None),
+        ("https://www.amazon.co.uk/Mug/dp/B0ABC", True),
+        (TALON, True),
+    ],
+)
+def test_a_page_that_turns_the_app_away_is_a_products_only_by_its_shops_address(
+    link: str, is_one: bool | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(*_: object, **__: object) -> None:
+        raise page.PageRefused("answered 401")
+
+    monkeypatch.setattr(page, "download", refused)
+    seen = product_page_finder.look_at(link)
+    assert (seen.product is not None, seen.told) == (bool(is_one), is_one is not None)
+
+
+def test_links_sent_while_the_first_page_is_read_are_not_compared(owner: User) -> None:
+    session = a_chat(owner, read=False)
+    a_call(
+        session,
+        tool="read_page",
+        call_id=f"{AUTOMATIC_PAGE_CALL}1",
+        arguments={"link": ROD},
+        asked_about=STILL_READING,
+        answer="made",
+        finished_at=timezone.now(),
+    )
+    says(session, f"{TALON} {PERCH}")
+    assert look(session) is not None
+    assert producer_page.start_owner_link(session) is None
+
+
+def test_a_link_that_starts_another_leaves_it_whole() -> None:
+    longer = f"{ROD}-2"
+    assert with_only(f"{ROD}, {longer} please", longer) == f", {longer} please"

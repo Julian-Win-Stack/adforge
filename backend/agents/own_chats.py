@@ -21,7 +21,7 @@ from accounts import ad_limit
 from chat import messages, waiting_messages
 from chat.models import Message, OtherProduct, Session
 from gateway.models import ModelCall
-from jobs import notices, page
+from jobs import notices
 from jobs.models import Job, Product, Scene
 
 from . import cut, loop, other_products
@@ -45,22 +45,25 @@ class NotOpened(Exception):
         super().__init__(detail)
 
 
+class OwnerWroteOrPaused(Exception):
+    """The owner wrote or paused as the chat was about to open by itself."""
+
+
 def open_waiting(session: Session) -> bool:
     """Open a chat for each product the owner's links asked for, once the Producer has read
     their words, and say whether one opened. Nothing opens while the owner has written more,
     which may say otherwise, or has paused. At most as many open by themselves as may work at
     once; the rest get a button, as does one that can't start now."""
-    unread = session.messages.filter(
-        role=Message.Role.USER, pasted_page=False, seq__gt=F("session__producer_read_up_to")
-    )
     waiting = list(session.other_products.filter(state=State.OPENS))
-    if not waiting or unread.exists() or loop.paused(session):
+    if not waiting or _unread(session) or loop.paused(session):
         return False
     opened = 0
     for row in waiting:
         if opened < ad_limit.CHATS_AT_ONCE:
             try:
-                open_chat(session, row.pk)
+                open_chat(session, row.pk, just_stopped=opened > 0)
+            except OwnerWroteOrPaused:
+                break  # The Producer reads their words first; the rows still wait.
             except NotOpened as refused:
                 _offer(session, row, str(refused))
             else:
@@ -126,10 +129,13 @@ def full_chat_product(session: Session) -> OtherProduct | None:
     return row
 
 
-def open_chat(session: Session, other_id: int, *, pressed_by: User | None = None) -> UUID:
+def open_chat(
+    session: Session, other_id: int, *, pressed_by: User | None = None, just_stopped: bool = False
+) -> UUID:
     """Open the chat of this session's other product, or find the one it has, and give its id.
     Pressed twice, or on two devices, it is one chat. Raises NotOpened, with nothing changed,
-    when it can't start now."""
+    when it can't start now, and OwnerWroteOrPaused when it isn't pressed and the owner did
+    either; `just_stopped`: the pause is the one opening another chat left."""
     from chat import api
 
     from .tasks import hold_one_at_a_time_lock
@@ -138,6 +144,10 @@ def open_chat(session: Session, other_id: int, *, pressed_by: User | None = None
         # The same order as a message sent takes them in: the shared lock, then the chat's.
         hold_one_at_a_time_lock()
         locked = Session.objects.select_for_update().get(pk=session.pk)
+        # A message being sent holds these locks, so one may have come while this waited.
+        unread = _unread(locked)
+        if pressed_by is None and (unread or (loop.paused(locked) and not just_stopped)):
+            raise OwnerWroteOrPaused
         row = OtherProduct.objects.select_for_update().get(pk=other_id, session=locked)
         chat = None
         if row.opened_chat is not None:
@@ -149,13 +159,20 @@ def open_chat(session: Session, other_id: int, *, pressed_by: User | None = None
         if row.message_seq is not None:
             said = locked.messages.filter(seq=row.message_seq).first()
         found = chat is not None
-        if not _anything_made(locked):
+        if not unread and not _anything_made(locked):
             _stop(locked)
-        if chat is None:
+        # A chat this app stopped when the owner left it takes their words to go on.
+        stopped = (
+            chat is not None
+            and row.state != State.OPENED
+            and chat.paused_at is not None
+            and not _anything_made(chat)
+        )
+        if chat is None or stopped:
             actor = pressed_by or (said.sent_by if said is not None else None) or locked.owner
             if actor is None:
                 raise NotOpened("This chat has no owner to open a new chat for.")
-            chat = Session.objects.create(owner=locked.owner)
+            chat = chat or Session.objects.create(owner=locked.owner)
             try:
                 ad_limit.refuse_if_paused(chat, actor)
             except ad_limit.AccountPaused as paused:
@@ -167,7 +184,7 @@ def open_chat(session: Session, other_id: int, *, pressed_by: User | None = None
                 raise NotOpened(str(sent.data.get("detail", "")), dict(sent.data))
             if said is not None:
                 _carry_files(said, chat)
-            app_opened = True
+            app_opened = not found
         row.state = State.OPENED
         row.opened_chat = chat.pk
         row.app_opened = app_opened
@@ -198,6 +215,13 @@ def handed_over_since(session: Session, since: datetime) -> bool:
     return session.other_products.filter(
         state__in=[State.OPENED, State.OFFERED, State.NEEDS_LINK], updated_at__gt=since
     ).exists() and not _anything_made(session)
+
+
+def _unread(session: Session) -> bool:
+    """Whether the owner wrote something the Producer hasn't read."""
+    return session.messages.filter(
+        role=Message.Role.USER, pasted_page=False, seq__gt=F("session__producer_read_up_to")
+    ).exists()
 
 
 def _name(row: OtherProduct) -> str:
@@ -247,11 +271,11 @@ def _first_words(row: OtherProduct, said: Message | None) -> str:
 
 def _carry_files(said: Message, chat: Session) -> None:
     """The photos and videos sent with the message go with it."""
-    first = chat.messages.order_by("seq").first()
-    if first is None:
+    sent = chat.messages.filter(role=Message.Role.USER).order_by("seq").last()
+    if sent is None:
         return
     for file in said.attachments.order_by("position"):
-        first.attachments.create(position=file.position, kind=file.kind, file=file.file)
+        sent.attachments.create(position=file.position, kind=file.kind, file=file.file)
 
 
 def _chat_it_has(locked: Session, row: OtherProduct) -> Session | None:
@@ -284,7 +308,7 @@ def _chat_it_has(locked: Session, row: OtherProduct) -> Session | None:
 
 
 def _same(links: Sequence[str], known: Sequence[str]) -> bool:
-    return any(page.same_product(link, each) for link in links for each in known if each)
+    return any(other_products.same_one(link, known) for link in links)
 
 
 def _offer(session: Session, row: OtherProduct, text: str) -> None:

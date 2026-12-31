@@ -1216,7 +1216,8 @@ def _message_lines(message: Any) -> list[Line]:
             message.created_at, "message", "owner", f"Sent a message{with_files}", text, session
         )
     lines = [line]
-    if message.sent_now_at:
+    # The app has a message before the first ideas read at once by itself.
+    if message.sent_now_at and not (message.send_now_cut or {}).get("by_app"):
         lines.append(
             Line(message.sent_now_at, "sent_now", "owner", "Pressed Send now", None, session)
         )

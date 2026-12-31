@@ -10,6 +10,8 @@ _WEB_LINK = re.compile(
 _WITHOUT_SCHEME = re.compile(
     r"(?<![\w@./:-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/[^\s<>\"']+", re.IGNORECASE
 )
+# Either, web links first, so a link is never read as the end of another.
+_ANY_LINK = re.compile(f"{_WEB_LINK.pattern}|{_WITHOUT_SCHEME.pattern}", re.IGNORECASE)
 
 
 def without_links(text: str) -> str:
@@ -35,15 +37,16 @@ def every_link(text: str) -> list[str]:
 def with_only(text: str, link: str) -> str:
     """The message as `link`'s own chat starts with it: its words, without its other links,
     and `link` at the end when the words didn't hold it."""
-    for other in every_link(text):
-        if other != link:
-            text = text.replace(other, "").replace(other.removeprefix("https://"), "")
+
+    def kept(found: re.Match[str]) -> str:
+        written = _unpunctuated_link(found.group())
+        whole = written if _WEB_LINK.match(written) else f"https://{written}"
+        return (link if whole == link else "") + found.group()[len(written) :]
+
+    text = _ANY_LINK.sub(kept, text)
     words = "\n".join(" ".join(line.split()) for line in text.splitlines()).strip()
     if link in words:
         return words
-    typed = link.removeprefix("https://")
-    if typed in words:
-        return words.replace(typed, link, 1)
     return f"{words}\n{link}" if words else link
 
 

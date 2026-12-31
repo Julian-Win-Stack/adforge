@@ -96,9 +96,7 @@ def wanted_after_a_stop(session: Session, said: Sequence[Message]) -> bool:
                 seen = look_at(link)
             except NotOpened:
                 continue
-            if seen.product is None or any(
-                _among(each, own) or _handle_among(each, own) for each in seen.addresses
-            ):
+            if seen.product is None or any(same_one(each, own) for each in seen.addresses):
                 continue
             OtherProduct.objects.update_or_create(
                 session=session,
@@ -223,7 +221,7 @@ class FindProduct(Tool):
                 f"{name} wasn't found on {page.site_of(urlsplit(site))}. Tell the owner so in "
                 "one line, and ask them to paste its link here and you'll start it."
             )
-        if _among(found.link, _own_addresses(product)):
+        if same_one(found.link, _own_addresses(product)):
             raise Refused(
                 f"the page found for {name}, {found.link}, is this chat's own product. If the "
                 "owner means another one, ask them to paste its link here."
@@ -268,7 +266,7 @@ def _told(call: ToolCall, link: str, *, wanted: bool = False) -> str:
             f"{link} couldn't be opened ({error}). Tell the shop owner, and ask them for a link "
             "that works."
         )
-    if any(_among(address, own) or _handle_among(address, own) for address in seen.addresses):
+    if any(same_one(address, own) for address in seen.addresses):
         return f"{link} is this chat's own product page, written another way."
     if seen.product is not None and (wanted or not _was_pasted(call.session)):
         row = _keep(
@@ -350,6 +348,11 @@ def _was_pasted(session: Session) -> bool:
     return session.messages.filter(
         pasted_page=True, pasted_page_result=messages.PASTE_ACCEPTED
     ).exists()
+
+
+def same_one(link: str, known: Sequence[str]) -> bool:
+    """Whether `link` is the product at one of `known`, by its address or its handle."""
+    return _among(link, known) or _handle_among(link, known)
 
 
 def _handle_among(link: str, known: Sequence[str]) -> bool:

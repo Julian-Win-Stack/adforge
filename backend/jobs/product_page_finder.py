@@ -197,6 +197,8 @@ def look_at(link: str) -> LookedAt:
     """What the link a shop owner sent leads to, by one plain download, which costs nothing.
     A page that turned us away or is down just now is a product's when its address is one a
     product has. Raises NotOpened for a link that opens no page."""
+    if _on(link, _SOCIAL):
+        return LookedAt(None, (link,))
     try:
         got = _downloaded(page.product_link(link), ())
         product, is_products = _read(got)
@@ -214,16 +216,50 @@ def look_at(link: str) -> LookedAt:
     return LookedAt(product, addresses)
 
 
-# The addresses shops and marketplaces give one product's own page: /products/x (Shopify),
-# /product/x, /p/x, /listing/1 (Etsy), /dp/B0 and /gp/product/B0 (Amazon), /itm/1 (eBay),
-# /ip/x/1 (Walmart), /item/x.
-_A_PRODUCTS_ADDRESS = re.compile(
-    r"/(?:products?|p|listing|dp|gp/product|itm|ip|items?)/[^/]+", re.IGNORECASE
+# Sites of posts and videos: a link there is never a product's own page, whatever its address.
+_SOCIAL = (
+    "instagram",
+    "tiktok",
+    "facebook",
+    "fb",
+    "youtube",
+    "youtu",
+    "pinterest",
+    "pin",
+    "threads",
+    "twitter",
+    "x",
+    "snapchat",
+    "reddit",
+    "linkedin",
+    "vimeo",
 )
+# The short addresses marketplaces give a product's own page. Elsewhere they can be anything.
+_MARKETPLACE_ADDRESS = {
+    "amazon": re.compile(r"/dp/[^/]+", re.IGNORECASE),
+    "ebay": re.compile(r"/itm/[^/]+", re.IGNORECASE),
+    "etsy": re.compile(r"/listing/[^/]+", re.IGNORECASE),
+    "walmart": re.compile(r"/ip/[^/]+", re.IGNORECASE),
+    "target": re.compile(r"/p/[^/]+", re.IGNORECASE),
+    "aliexpress": re.compile(r"/item/[^/]+", re.IGNORECASE),
+}
 
 
 def _has_a_products_address(link: str) -> bool:
-    return bool(_A_PRODUCTS_ADDRESS.search(urlsplit(link).path))
+    path = urlsplit(link).path
+    return bool(_PRODUCT_ADDRESS.search(path)) or any(
+        _on(link, (name,)) and address.search(path)
+        for name, address in _MARKETPLACE_ADDRESS.items()
+    )
+
+
+def _on(link: str, names: tuple[str, ...]) -> bool:
+    """Whether `link` is on a site of one of these names, in any country: www.amazon.co.uk is
+    on "amazon", and my-amazon.shop isn't."""
+    host = urlsplit(link).hostname or ""
+    return any(
+        re.search(rf"(?:^|\.){name}\.[a-z]{{2,3}}(?:\.[a-z]{{2}})?$", host) for name in names
+    )
 
 
 _PRODUCT_ADDRESS = re.compile(r"/products?/[^/]+", re.IGNORECASE)

@@ -71,16 +71,16 @@ def send_now(locked: Session, message: Message, *, by_app: bool = False) -> None
     of. From now on the message can't be edited or removed. A Producer turn in flight is cut,
     and the steps being made are kept for the Producer's line. The caller wakes the Producer
     and ends a pause as for any message sent."""
-    if message.sent_now_at is not None:
+    # A message sent now that hasn't been gathered yet already cut the turn: this one is read
+    # in the same new turn, so it cuts nothing more.
+    already_cut = locked.messages.filter(
+        send_now_cut__isnull=False, seq__gt=locked.producer_read_up_to
+    ).exists()
+    if message.sent_now_at is not None or (by_app and already_cut):
         return
     message.sent_now_at = timezone.now()
     message.change = next_change(locked)
     fields = ["sent_now_at", "change"]
-    # A message sent now that hasn't been gathered yet already cut the turn: this one is read
-    # in the same new turn, so it cuts nothing more.
-    already_cut = locked.messages.filter(
-        send_now_cut__isnull=False, producer_given_at__isnull=True
-    ).exists()
     if turn_in_flight(locked) and not already_cut:
         cut_turn: SendNowCut = {"not_run": [], "making": _being_made(locked)}
         if by_app:

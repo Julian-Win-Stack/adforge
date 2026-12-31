@@ -79,6 +79,7 @@ def unless_the_owner_writes(
 
 def _started(call: ToolCall, link: str, read: Callable[[], str | ToolResult]) -> _Reading:
     copy = _copy_of(call.session_id)
+    _forget_left_chats()
     with _lock:
         reading = _running.get(call.session_id)
         if reading is not None and reading.copy == copy:
@@ -109,6 +110,17 @@ def _started(call: ToolCall, link: str, read: Callable[[], str | ToolResult]) ->
 
     threading.Thread(target=working, daemon=True, name=f"page-{call.session_id}").start()
     return reading
+
+
+def _forget_left_chats() -> None:
+    """Drop the finished reads of chats their copy has let go of: nobody takes those pages."""
+    with _lock:
+        finished = {chat: read for chat, read in _running.items() if read.done.is_set()}
+    copies = dict(Session.objects.filter(pk__in=finished).values_list("pk", "producer_copy"))
+    with _lock:
+        for chat, read in finished.items():
+            if (chat not in copies or copies[chat] != read.copy) and _running.get(chat) is read:
+                del _running[chat]
 
 
 def _still_reading(call: ToolCall) -> str:

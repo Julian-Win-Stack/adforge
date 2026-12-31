@@ -290,6 +290,9 @@ def start_owner_link(session: Session) -> ToolCall | None:
     products = Product.objects.filter(session=session)
     if session.paused_at is not None or products.exclude(page_html_key="", page_text="").exists():
         return None
+    # The chat's page is still being read: other links are other products' (other_products.py).
+    if page_reads.owed(session) is not None:
+        return None
     said = session.messages.filter(
         role=Message.Role.USER, seq__gt=session.producer_read_up_to, pasted_page=False
     )
