@@ -24,6 +24,7 @@ from django.test import Client
 from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 
+from activity import sent_days
 from chat.models import Session
 from outreach import chats, drafts, gmail, gmail_follower, mailboxes, tasks
 from outreach.errors import MailboxDown, NotSent
@@ -31,6 +32,7 @@ from outreach.models import Draft, Mailbox, OutreachMessage, OutreachThread, Sid
 from tests import fake_gmail
 from tests.conftest import signed_in_client
 from tests.fake_gmail import ADDRESS, PASSWORD, FakeGmail
+from tests.test_activity_shops import video
 
 ME = f"Julian <{ADDRESS}>"
 SHOP = "hello@bluelamps.example"
@@ -774,6 +776,23 @@ def test_a_reply_in_a_thread_of_its_own_joins_and_is_answered_there(fake: FakeGm
     fake.put(SIDE, SHOP, ADDRESS, "Thanks", subject="Re: Blue lamp")
     mailboxes.check(mailbox)
     assert set(sides()) == {"Yes please", "Here it is", "By hand", "Thanks"}
+
+
+@pytest.mark.django_db
+def test_a_video_typed_by_hand_in_such_a_thread_is_on_the_day_it_went(fake: FakeGmail) -> None:
+    fake.put(THREAD, ME, SHOP, FIRST).at -= timedelta(days=9)
+    shown = video(User.objects.create_user("julian@example.com", is_staff=True))
+    fake.put(SIDE, SHOP, ADDRESS, "Yes please", subject="Re: Re: Blue lamp")
+    link = f"Here it is: https://app.example/watch/{shown.token}"
+    fake.put(SIDE, ME, SHOP, link, subject="Re: Blue lamp")
+    mailboxes.check(an_account())
+
+    ((day,), missed) = sent_days.by_day("https://app.example").values()
+    (row,) = day["not_opened"]
+    assert (day["counts"]["sent"], row["typed_by_hand"]) == (1, True)
+    assert "Gmail" in row["sent"] and missed["videos"] == 0
+    # The video's page leads to this shop's account and to no other's.
+    assert chats.thread_of_link(shown) == OutreachThread.objects.get()
 
 
 @pytest.mark.django_db
