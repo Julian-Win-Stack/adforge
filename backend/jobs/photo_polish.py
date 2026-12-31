@@ -9,7 +9,7 @@ from PIL import Image as PILImage
 from pydantic import BaseModel
 
 from chat.models import Message
-from gateway.gateway import call_model, charged_to, edit_picture
+from gateway.gateway import call_model, charged_to, edit_picture, unfinished_on_azure
 from gateway.models import ModelCall
 from gateway.types import Handoff, Image
 
@@ -340,7 +340,7 @@ def polish(step: SceneStep, fitted: str, item: LibraryEntry) -> Shot:
             purpose=PURPOSE, handoff__details__scene_step=step.pk
         ).last()
         no_side = False
-        if earlier is not None:
+        if earlier is not None and not unfinished_on_azure(earlier):
             if earlier.outcome != ModelCall.Outcome.SUCCEEDED or not earlier.output:
                 raise ValueError("the earlier polish could not be confirmed")
             key = str(earlier.output["file"])

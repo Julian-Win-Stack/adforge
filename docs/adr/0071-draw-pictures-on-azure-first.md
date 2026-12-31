@@ -18,6 +18,8 @@ from credits.
 - **A safety refusal**, for every account, goes from 2.6 to 2.5 and then to OpenAI. Julian first
   had staff pictures stop there, then changed it: a refused photo would stop the chat for good.
   Azure takes no per-request `moderation`, so it refuses some photos OpenAI accepts.
+- **Any other Azure error**, such as a request one model does not take, also passes the picture on,
+  but a staff picture stops there rather than go to OpenAI.
 - **OpenAI out of money.** A shop owner's session then waits for Azure as staff do, and OpenAI is
   not asked again in that session (developer notice `pictures_on_azure`).
 
@@ -25,7 +27,8 @@ How it is paced: Azure allows 10 pictures a minute per model. Each machine has
 `ADFORGE_AZURE_PICTURES_PER_MINUTE` places per model (8 live, 2 on the test box), each free again
 a minute after it was taken, so pictures asked for together are drawn together. Six sent in the
 same second were all drawn (Dec 30, real calls). A model that was down or out of credits gets
-nothing for 30 seconds, or for as long as Azure said to wait.
+nothing for 30 seconds, or for as long as Azure said to wait. One that never answered rests 5
+minutes, as each picture sent there would wait two minutes to learn that.
 
 With Azure not set up, every picture is drawn on OpenAI, for staff too: a developer's machine
 with one key still works.

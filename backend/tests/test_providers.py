@@ -4,6 +4,7 @@ the way the real ones did on 2026-09-19 (docs/adr/0012-legacy/real-api-replies.m
 import base64
 import io
 import json
+import re
 import socket
 import threading
 import time
@@ -17,6 +18,7 @@ from typing import Any, Literal
 from unittest.mock import Mock
 
 import httpx
+import openai  # noqa: TID251 - what the adapter tells apart
 import PIL.Image
 import pytest
 from pytest_django import Settings
@@ -52,14 +54,16 @@ from gateway.gateway import (
     use_model,
 )
 from gateway.models import ModelCall
-from gateway.openai_adapter import OpenAIProvider
+from gateway.openai_adapter import OpenAIProvider, _asked
 from gateway.types import (
     BlockedBySafetyFilter,
     ClipFailed,
     MusicDownloadFailed,
     MusicRefused,
     NotSetUp,
+    PictureModelFailed,
     PictureQuality,
+    PictureTimedOut,
     ReferenceVideo,
     RefusedForMoney,
     RelightFailed,
@@ -1765,6 +1769,32 @@ def test_each_azure_picture_model_is_asked_by_its_deployments_name(
     ]
 
 
+@pytest.mark.parametrize(
+    ("status", "reply"),
+    [(400, {"error": {"code": "invalid_size", "message": "No such size"}}), (200, {"data": []})],
+    ids=["odd-refusal", "no-picture"],
+)
+def test_an_azure_reply_with_no_picture_leaves_it_to_another_model(
+    httpserver: HTTPServer, settings: Settings, status: int, reply: dict[str, Any]
+) -> None:
+    settings.AZURE_PICTURES_KEY = "azure-key"
+    settings.AZURE_PICTURES_BASE_URL = httpserver.url_for("/openai/v1/")
+    httpserver.expect_request("/openai/v1/images/generations").respond_with_json(
+        {"created": 1_789_849_905, **reply}, status=status
+    )
+
+    with pytest.raises(PictureModelFailed):
+        OpenAIProvider().draw(model="gpt-image-2.6-sunburst", prompt="A potter.", on_azure=True)
+
+
+def test_an_azure_picture_model_that_never_answers_is_told_from_one_that_is_down() -> None:
+    def never() -> Any:
+        raise openai.APITimeoutError(request=Mock())
+
+    with pytest.raises(PictureTimedOut):
+        _asked(never, on_azure=True)
+
+
 def test_the_app_says_at_start_where_pictures_are_drawn(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -2146,7 +2176,10 @@ def test_a_picture_pace_below_one_stops_the_app_at_startup(value: str) -> None:
         azure_pictures_per_minute({"ADFORGE_AZURE_PICTURES_PER_MINUTE": value})
 
 
-def test_the_live_machine_and_the_test_box_share_azures_ten_pictures_a_minute() -> None:
+def test_the_live_machine_and_a_bench_share_azures_ten_pictures_a_minute(
+    settings: Settings,
+) -> None:
     live = azure_pictures_per_minute({})
-    test_box = azure_pictures_per_minute({"ADFORGE_AZURE_PICTURES_PER_MINUTE": "2"})
-    assert live + test_box == 10
+    bench = (settings.BASE_DIR.parent / "scripts/bench/setup.sh").read_text()
+    [shared] = set(re.findall(r"ADFORGE_AZURE_PICTURES_PER_MINUTE=(\d+)", bench))
+    assert live + int(shared) == 10

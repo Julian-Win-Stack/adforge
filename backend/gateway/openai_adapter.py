@@ -45,8 +45,10 @@ from .types import (
     ModelRequestFailed,
     NotSetUp,
     Picture,
+    PictureModelFailed,
     PictureModeration,
     PictureQuality,
+    PictureTimedOut,
     RefusedForMoney,
     Said,
     Shown,
@@ -408,6 +410,7 @@ class OpenAIProvider:
                 ),
                 on_azure=on_azure,
             ),
+            on_azure=on_azure,
         )
 
     def edit(
@@ -440,6 +443,7 @@ class OpenAIProvider:
                 ),
                 on_azure=on_azure,
             ),
+            on_azure=on_azure,
         )
 
     def _picture_client(self, model: str, on_azure: bool) -> tuple[openai.OpenAI, str]:
@@ -451,7 +455,7 @@ class OpenAIProvider:
                     "A picture was sent to Azure, and ADFORGE_AZURE_OPENAI_KEY or "
                     "ADFORGE_AZURE_OPENAI_BASE_URL is not set"
                 )
-            named = settings.AZURE_PICTURES_DEPLOYMENT if model == "gpt-image-2.5-sunburst" else ""
+            named = settings.AZURE_PICTURES_DEPLOYMENT if model == catalog.PICTURE_MODEL_2_5 else ""
             return self._azure_pictures_client, named or model
         if self._pictures_client is None:
             raise NotSetUp("Pictures are drawn on OpenAI's own API, and OPENAI_API_KEY is not set")
@@ -551,6 +555,15 @@ def _asked(ask: Callable[[], ImagesResponse], *, on_azure: bool = False) -> Imag
     out of money, worth trying again, blocked by the safety filter, or the request's own. A
     deployment that is gone or refuses our key counts as down: another model can draw."""
     try:
+        return _answered(ask, on_azure=on_azure)
+    except openai.APIError as error:
+        if on_azure:
+            raise PictureModelFailed(str(error)) from error
+        raise
+
+
+def _answered(ask: Callable[[], ImagesResponse], *, on_azure: bool) -> ImagesResponse:
+    try:
         return ask()
     except openai.APIStatusError as error:
         if _out_of_money(error):
@@ -563,6 +576,8 @@ def _asked(ask: Callable[[], ImagesResponse], *, on_azure: bool = False) -> Imag
             raise OutsideServiceDown(str(error)) from error
         raise
     except _WORTH_RETRYING as error:
+        if on_azure and isinstance(error, openai.APITimeoutError):
+            raise PictureTimedOut(str(error)) from error
         raise OutsideServiceDown(str(error)) from error
 
 
@@ -605,8 +620,10 @@ def _picture_type(data: bytes) -> str:
         return PIL.Image.MIME.get(picture.format or "", "application/octet-stream")
 
 
-def _picture(model: str, reply: ImagesResponse) -> Picture:
+def _picture(model: str, reply: ImagesResponse, *, on_azure: bool = False) -> Picture:
     if not reply.data or not reply.data[0].b64_json:
+        if on_azure:
+            raise PictureModelFailed(f"{model} sent back no picture")
         raise ValueError(f"{model} sent back no picture")
     usage = reply.usage
     return Picture(

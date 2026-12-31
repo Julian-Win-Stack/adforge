@@ -75,10 +75,12 @@ from .types import (
     MusicRequestFailed,
     Picture,
     PictureEditHandoff,
+    PictureModelFailed,
     PictureModeration,
     PictureProvider,
     PictureQuality,
     PictureRelighter,
+    PictureTimedOut,
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
@@ -1494,6 +1496,12 @@ def refused_everywhere(calls: QuerySet[ModelCall]) -> QuerySet[ModelCall]:
     )
 
 
+def unfinished_on_azure(call: ModelCall) -> bool:
+    """Whether `call`, a picture's latest, left the picture unfinished: Azure failed or refused
+    it, and the worker stopped before the next model was asked."""
+    return call.provider == AZURE_PICTURES and call.outcome == ModelCall.Outcome.FAILED
+
+
 # Makes the picture on a provider with a model, on Azure when the last is True.
 type _MakePicture = Callable[[PictureProvider, str, bool], Picture]
 
@@ -1564,7 +1572,9 @@ def _picture_made(
         return on_openai()
     waits = session is None or _staff_chat(session) or _refused_for_money_before(session)
     rounds = 1 if single_attempt else 1 + len(settings.RETRY_DELAYS_SECONDS)
-    key = _drawn_on_azure(job, session, purpose, on_azure, rounds=rounds if waits else None)
+    tries = _AzureTries()
+    on_azure_now = partial(_drawn_on_azure, job, session, purpose, on_azure, tries)
+    key = on_azure_now(rounds=rounds if waits else None)
     if key is not None:
         return key
     before_paying(purpose)
@@ -1574,11 +1584,22 @@ def _picture_made(
         if waits:
             raise
         _say_pictures_wait_for_azure(job, session, refused)
-        before_paying(purpose)
-        key = _drawn_on_azure(job, session, purpose, on_azure, rounds=rounds)
+        if single_attempt:
+            tries.out |= tries.asked
+        key = on_azure_now(rounds=rounds)
         if key is None:
             raise
         return key
+
+
+@dataclass
+class _AzureTries:
+    """How one picture has gone on our Azure models: those `asked`, those whose safety filter
+    `refused` it, and all those `out` of its order, for that or another reason of their own."""
+
+    asked: set[str] = dataclasses.field(default_factory=set)
+    refused: set[str] = dataclasses.field(default_factory=set)
+    out: set[str] = dataclasses.field(default_factory=set)
 
 
 def _drawn_on_azure(
@@ -1586,6 +1607,7 @@ def _drawn_on_azure(
     session: Session | None,
     purpose: str,
     draw: Callable[[str], str],
+    tries: _AzureTries,
     *,
     rounds: int | None,
 ) -> str | None:
@@ -1593,39 +1615,50 @@ def _drawn_on_azure(
     the safety filter refused it on every model or, with no `rounds`, no model could draw it
     right now. With `rounds`, it waits for a place, and asks the models that were down or out
     of money that many times over, with the usual waits between, before it stops."""
-    left = list(catalog.AZURE_PICTURE_MODELS)
-    asked = False
-    failed: OutsideServiceDown | RefusedForMoney | None = None
+    failed: Exception | None = None
     for turn in range(rounds or 1):
+        untried = [model for model in catalog.AZURE_PICTURE_MODELS if model not in tries.out]
+        if not untried:
+            break
         if turn:
             _wait(settings.RETRY_DELAYS_SECONDS[turn - 1])
-        untried = list(left)
         while untried:
             model = service_limits.azure_picture_model(untried, wait=rounds is not None, job=job)
             if model is None:
                 return None
             untried.remove(model)
-            if asked:
-                before_paying(purpose)
-            asked = True
+            # The wait for a place can be long, and the ad paused or dropped meanwhile.
+            before_paying(purpose)
+            tries.asked.add(model)
             try:
                 return draw(model)
             except BlockedBySafetyFilter:
-                left.remove(model)
+                tries.refused.add(model)
+                tries.out.add(model)
+            except PictureModelFailed as error:
+                failed = error
+                tries.out.add(model)
             except (OutsideServiceDown, RefusedForMoney) as error:
                 failed = error
-                rest = settings.AZURE_PICTURES_REST_SECONDS
                 if isinstance(error, RefusedForMoney):
                     _say_out_of_money(job, session, "Azure OpenAI", error)
-                elif error.retry_after is not None:
-                    rest = max(rest, min(error.retry_after, settings.LONGEST_RETRY_WAIT_SECONDS))
-                service_limits.rest_azure_pictures(model, rest)
-        if not left:
-            return None
-    if rounds is None or failed is None:
+                service_limits.rest_azure_pictures(model, _rest_seconds(error))
+    if rounds is None or failed is None or len(tries.refused) == len(catalog.AZURE_PICTURE_MODELS):
         return None
-    _say_azure_pictures_stopped(job, session, purpose, rounds, failed)
+    if not isinstance(failed, PictureModelFailed):
+        _say_azure_pictures_stopped(job, session, purpose, rounds, failed)
     raise failed
+
+
+def _rest_seconds(error: Exception) -> float:
+    """How long an Azure model that failed with `error` is sent nothing. One that never
+    answered costs each picture two minutes to find out, so it rests longer."""
+    if isinstance(error, PictureTimedOut):
+        return settings.AZURE_PICTURES_REST_AFTER_TIMEOUT_SECONDS
+    said = error.retry_after if isinstance(error, OutsideServiceDown) else None
+    return max(
+        settings.AZURE_PICTURES_REST_SECONDS, min(said or 0, settings.LONGEST_RETRY_WAIT_SECONDS)
+    )
 
 
 def _for_azure(handoff: Handoff) -> Handoff:
@@ -1662,15 +1695,19 @@ def _say_azure_pictures_stopped(
     session: Session | None,
     purpose: str,
     rounds: int,
-    failed: OutsideServiceDown | RefusedForMoney,
+    failed: Exception,
 ) -> None:
     from jobs import notices
 
     why = "out of credits" if isinstance(failed, RefusedForMoney) else "down"
+    instead = (
+        "A staff picture is never drawn on OpenAI instead, unless Azure's safety filter refused it."
+        if session is None or _staff_chat(session)
+        else "OpenAI is out of money, so it could not draw it instead."
+    )
     text = (
         f"A picture ({purpose}) stopped: our picture models on Azure were still {why} after "
-        f"{rounds} rounds of tries. A staff picture is never drawn on OpenAI instead, unless "
-        f"Azure's safety filter refused it. Azure's last answer: {failed}"
+        f"{rounds} rounds of tries. {instead} Azure's last answer: {failed}"
     )
     logger.warning("%s", text)
     source = job if job is not None else notices.product_for(session) if session else None

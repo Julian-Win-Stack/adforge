@@ -3,7 +3,7 @@
 from typing import Any
 
 from agents.models import ToolCall
-from gateway.gateway import charged_to, edit_picture
+from gateway.gateway import charged_to, edit_picture, unfinished_on_azure
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 
@@ -26,7 +26,7 @@ class RepairEdits:
             .order_by("-pk")
             .first()
         )
-        if receipt is None:
+        if receipt is None or unfinished_on_azure(receipt):
             with charged_to(self.call, save_picture_intent=True):
                 return edit_picture(**request, details={"owner_part_repair": marker})
         if (

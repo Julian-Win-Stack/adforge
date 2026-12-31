@@ -532,6 +532,8 @@ AZURE_PICTURES_DEPLOYMENT = azure_setting(os.environ, "PICTURES_DEPLOYMENT")
 AZURE_PICTURES_PER_MINUTE = azure_pictures_per_minute(os.environ)
 # How long an Azure picture model that was down or out of credits is sent nothing.
 AZURE_PICTURES_REST_SECONDS = 30.0
+# The same for one that never answered: a picture waits two minutes to learn that.
+AZURE_PICTURES_REST_AFTER_TIMEOUT_SECONDS = 300.0
 # How much of its reasoning an agent's model is asked to summarise on each turn, kept on the
 # turn's record and its trace (spec #247 point 16): "auto", "concise" or "detailed". Empty
 # asks for none, for a deployment that refuses it.

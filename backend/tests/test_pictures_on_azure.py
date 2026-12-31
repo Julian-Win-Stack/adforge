@@ -17,15 +17,24 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
+from agents.models import ToolCall
+from agents.pause import StoppedByPause
+from agents.scene_agent.part_repair_receipts import RepairEdits
 from chat.models import Session
 from gateway import gateway, service_limits
 from gateway.fake import FakeModel
 from gateway.models import ModelCall, ServicePace
-from gateway.types import BlockedBySafetyFilter, Picture, RefusedForMoney
+from gateway.types import (
+    BlockedBySafetyFilter,
+    Picture,
+    PictureModelFailed,
+    PictureTimedOut,
+    RefusedForMoney,
+)
 from jobs.checked_pictures import tried_before
 from jobs.models import Job, ProducedItem
 
-from .conftest import HeldSteps, chat, recorded, shop_owner
+from .conftest import HeldSteps, WorkerStopped, chat, recorded, shop_owner
 from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import calling, run
 from .test_scene_pictures import PICTURE_PASSES
@@ -361,3 +370,146 @@ def test_a_picture_azure_refused_and_another_model_drew_is_not_read_as_refused(
     [refused] = gateway.refused_everywhere(calls)
     assert (refused.provider, refused.model) == OPENAI
     assert len(tried_before(users_ad, "make_starting_picture", "Darker.", [start])) == 1
+
+
+ODD = PictureModelFailed("Error code: 400 - this model takes no such size")
+
+
+def test_a_users_picture_azure_turns_down_for_another_reason_goes_on(
+    fake_model: FakeModel, settings: Settings, users_ad: Job
+) -> None:
+    settings.AZURE_PICTURES_REST_SECONDS = 30.0
+    fake_model.respond("draw_person", ODD, ODD)
+
+    draw_one(users_ad)
+    # Neither model rests: the request was at fault, not the model.
+    draw_one(users_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5, OPENAI, AZURE_2_6]
+
+
+def test_a_staff_picture_azure_turns_down_for_another_reason_stops_short_of_openai(
+    fake_model: FakeModel, staff_ad: Job
+) -> None:
+    fake_model.respond("draw_person", ODD, REFUSED)
+
+    with pytest.raises(PictureModelFailed):
+        draw_one(staff_ad)
+
+    assert asked() == [AZURE_2_6, AZURE_2_5]
+
+
+@pytest.mark.parametrize("single_attempt", [False, True])
+def test_openai_out_of_money_asks_no_azure_model_that_refused_the_picture_again(
+    fake_model: FakeModel, users_ad: Job, single_attempt: bool
+) -> None:
+    start = file_store.save("start.png", fake_model.draw(model="x", prompt="x").data)
+    # 2.5 was down, not refusing, so only an edit that may be asked again goes back to it.
+    fake_model.respond("make_starting_picture", REFUSED, DOWN, OUT_OF_MONEY)
+
+    def edit() -> None:
+        gateway.edit_picture(
+            job=users_ad,
+            purpose="make_starting_picture",
+            prompt="Lighter.",
+            pictures=[start],
+            single_attempt=single_attempt,
+        )
+
+    if single_attempt:
+        with pytest.raises(RefusedForMoney):
+            edit()
+    else:
+        edit()
+
+    again = [] if single_attempt else [AZURE_2_5]
+    assert asked() == [AZURE_2_6, AZURE_2_5, OPENAI, *again]
+
+
+def test_a_model_that_never_answers_rests_for_longer(fake_model: FakeModel, users_ad: Job) -> None:
+    fake_model.respond("draw_person", PictureTimedOut("Request timed out."))
+
+    draw_one(users_ad)
+
+    rest = ServicePace.objects.get(service="azure:gpt-image-2.6-sunburst:rest").next_start
+    assert rest is not None
+    assert (rest - timezone.now()).total_seconds() > 280
+
+
+@pytest.mark.parametrize("asked_before_the_pause", [0, 1, 2])
+def test_an_ad_paused_while_its_picture_moves_down_the_order_pays_for_no_more(
+    fake_model: FakeModel,
+    users_ad: Job,
+    monkeypatch: pytest.MonkeyPatch,
+    asked_before_the_pause: int,
+) -> None:
+    fake_model.respond("draw_person", *[REFUSED] * asked_before_the_pause)
+    paused, started = asked_before_the_pause == 0, False
+    take_place = service_limits.azure_picture_model
+
+    # Paused during the first wait for a place, or once a model has refused the picture.
+    def place(*args: Any, **kwargs: Any) -> str | None:
+        nonlocal started
+        started = True
+        return take_place(*args, **kwargs)
+
+    monkeypatch.setattr(service_limits, "azure_picture_model", place)
+
+    def check(_: str) -> None:
+        if (paused and started) or (not paused and len(asked()) >= asked_before_the_pause):
+            raise StoppedByPause("The ad was paused.")
+
+    with gateway.checked_before_paid_work(check), pytest.raises(StoppedByPause):
+        draw_one(users_ad)
+
+    assert len(asked()) == asked_before_the_pause
+
+
+def test_a_long_wait_for_azure_is_noted_once_for_the_developer(
+    fake_model: FakeModel, settings: Settings, staff_ad: Job
+) -> None:
+    settings.AZURE_PICTURES_PER_MINUTE = 1
+    settings.SERVICE_LIMIT_NOTICE_SECONDS = 0.0
+    fill("gpt-image-2.6-sunburst", 1)
+    fill("gpt-image-2.5-sunburst", 1)
+    ServicePace.objects.update(next_start=timezone.now() + timedelta(seconds=1.5))
+
+    draw_one(staff_ad)
+
+    client, session = staff_client(staff_ad), str(staff_ad.session_id)
+    [(_, text)] = recorded(client, session, kind="service_limit_wait")
+    assert text.startswith("azure_pictures has waited")
+
+
+def test_a_repair_stopped_between_models_carries_on_down_the_order(
+    fake_model: FakeModel, staff_ad: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert staff_ad.session is not None
+    call = ToolCall.objects.create(
+        session=staff_ad.session, job=staff_ad, agent="producer", tool="t", arguments={}
+    )
+    start = file_store.save("start.png", fake_model.draw(model="x", prompt="x").data)
+    take_place = service_limits.azure_picture_model
+    places: list[str | None] = []
+
+    def place(*args: Any, **kwargs: Any) -> str | None:
+        if len(places) == 1:
+            places.append(None)
+            raise WorkerStopped
+        places.append(take_place(*args, **kwargs))
+        return places[-1]
+
+    monkeypatch.setattr(service_limits, "azure_picture_model", place)
+    fake_model.respond("make_starting_picture", REFUSED)
+
+    def repair() -> str:
+        return RepairEdits(call, {"part": "lid"})(
+            job=staff_ad, purpose="make_starting_picture", prompt="The lid.", pictures=[start]
+        )
+
+    with pytest.raises(WorkerStopped):
+        repair()
+    made = repair()
+
+    assert file_store.read(made)
+    assert asked() == [AZURE_2_6, AZURE_2_6]

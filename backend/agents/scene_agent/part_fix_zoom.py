@@ -9,6 +9,7 @@ from django.conf import settings
 from PIL import Image, ImageDraw
 
 from chat.models import Message
+from gateway import catalog
 from gateway.gateway import AZURE_PICTURES, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
@@ -220,7 +221,7 @@ def _send(
     refused: list[dict[str, str]] = []
     record: dict[str, Any] = {"drawn_on": None, "refused": refused}
     steps[purpose] = record
-    for send in range(MOST_SENDS):
+    for _ in range(MOST_SENDS):
         try:
             made = edit(
                 job=job,
@@ -231,8 +232,7 @@ def _send(
                 quality="high",
                 moderation="low",
                 single_attempt=True,
-                # The first send went through every picture model, OpenAI last.
-                only_openai=send > 0,
+                only_openai=_azure_refused(job, purpose, pictures),
             )
         except BlockedBySafetyFilter as error:
             stage = "output" if error.of_what_was_made else "input"
@@ -249,11 +249,23 @@ def _send(
             return made
 
     if settings.AZURE_PICTURES_KEY:
-        raise ZoomRefused(f"Every picture model's safety filter refused {purpose}.")
+        raise ZoomRefused(f"The safety filter refused {purpose} every time.")
     raise BlockedBySafetyFilter(
         f"OpenAI refused {purpose} and Azure OpenAI is unavailable.",
         of_what_was_made=refused[-1]["stage"] == "output",
     )
+
+
+def _azure_refused(job: Job, purpose: str, pictures: list[str]) -> bool:
+    """Whether every Azure model's safety filter already refused this step's pictures."""
+    refused = ModelCall.objects.filter(
+        job=job,
+        purpose=purpose,
+        provider=AZURE_PICTURES,
+        error__startswith=f"{BlockedBySafetyFilter.__name__}:",
+        handoff__pictures=pictures,
+    ).values_list("model", flat=True)
+    return set(refused) >= set(catalog.AZURE_PICTURE_MODELS)
 
 
 def _service_that_drew(job: Job, purpose: str, made: str) -> str:
