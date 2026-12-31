@@ -11,7 +11,8 @@ from django.test.utils import CaptureQueriesContext
 
 from activity import sent_days, staff_looks
 from activity.models import Row
-from chat.models import SharedVideo
+from activity.shops import Everything
+from chat.models import Session, SharedVideo
 from outreach.models import Draft, Mailbox
 
 from .conftest import signed_in_client
@@ -149,6 +150,34 @@ def test_a_video_that_never_started_says_so(julian: User) -> None:
     did(Row.Kind.SHARED_PRESSED, link, 4, page="p1")
     said = only_row()["did"]
     assert (said["words"], said["warn"]) == ("Pressed play on Ad 1, but it never started", True)
+    # Once it played, that is what counts, and a later failure is told beside it.
+    played(link, 9, 5, page="p2")
+    did(Row.Kind.SHARED_PRESSED, link, 6, page="p3")
+    said = only_row()["did"]
+    assert (said["words"], said["warn"]) == ("Watched 0:09 of 0:20", False)
+    assert "Pressed play on Ad 1, but it never started" in said["more"]
+
+
+def test_a_second_video_the_same_day_is_told_by_its_own_email(julian: User) -> None:
+    of = thread()
+    first = video(julian, of, ad=1, sent=2)
+    text = f"/watch/{first.token}"
+    Draft.objects.create(
+        thread=of,
+        kind=Draft.Kind.VIDEO_READY,
+        state=Draft.State.SENT,
+        sends=[{"text": text, "at": at(2).isoformat()}],
+    )
+    did(OPENED, video(julian, of, ad=2, sent=200), 205)
+    row = only_row()
+    assert (row["typed_by_hand"], row["first_open"]["after"]) == (True, "5 min after")
+
+
+def test_a_thread_that_comes_in_while_the_page_is_read_waits_for_the_next(julian: User) -> None:
+    video(julian, thread())
+    found = Everything()
+    found.threads.clear()
+    assert sent_days._by_day(found) == {}
 
 
 def test_words_of_their_own_are_the_answer(julian: User) -> None:
@@ -231,7 +260,8 @@ def test_an_email_no_draft_sent_was_typed_by_hand(julian: User) -> None:
         sends=[{"text": said, "at": at(30).isoformat()}],
     )
     assert only_row("not_opened")["typed_by_hand"] is True
-    draft.sends[0]["at"] = at(20).isoformat()
+    # A Send is noted by our clock, a little after the email's own time.
+    draft.sends[0]["at"] = at(21).isoformat()
     draft.save()
     assert only_row("not_opened")["typed_by_hand"] is False
     # One from before each Send was kept.
@@ -264,14 +294,32 @@ def test_links_with_no_email_found_are_on_no_day(julian: User) -> None:
     )
     did(OPENED, video(julian, made=A_DAY), A_DAY + 1)
     video(julian, made=-A_DAY)
+    # A chat of no shop: staff looked at an ad that still waits in a draft, before or beside one
+    # that was opened.
+    other = thread("Fern", "mia@fern.example")
+    for made, shown_too in ((-2 * A_DAY, False), (-3 * A_DAY, True)):
+        session = Session.objects.create(owner=julian, name="Vase")
+        waits = video(julian, session=session, ad=1, made=made)
+        file = waits.attachment.file
+        Draft.objects.create(
+            thread=other,
+            kind=Draft.Kind.VIDEO_READY,
+            state=Draft.State.SKIPPED,
+            text=f"https://app.example/watch/{waits.token}",
+            videos=[{"file": file, "link": f"https://app.example/watch/{waits.token}"}],
+        )
+        staff_looks.hide(did(OPENED, waits, 3, LAPTOP), julian, True)
+        if shown_too:
+            did(OPENED, video(julian, session=session, ad=2, made=made), 4)
 
     found = read()
 
-    assert (found["days"], found["no_email"]["videos"]) == ([], 4)
+    assert (found["days"], found["no_email"]["videos"]) == ([], 5)
     assert found["no_email"]["shops"] == [
         {"name": "Chat “Glazed planter”", "made": "Dec 17", "videos": 1, "opened": 1},
         {"name": "Oakridge Boards", "made": "Dec 16", "videos": 2, "opened": 0},
         {"name": "Chat “Glazed planter”", "made": "Dec 15", "videos": 1, "opened": 0},
+        {"name": "Chat “Vase”", "made": "Dec 13", "videos": 1, "opened": 1},
     ]
 
 

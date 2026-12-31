@@ -48,10 +48,11 @@ class _Sent:
     by_hand: bool
 
     @property
-    def first_open(self) -> datetime | None:
-        times = [row.at for row in self.shop.rows]
-        times += [one.answered_at for one in self.shop.answers]
-        return min(times, default=None)
+    def first_open(self) -> tuple[datetime, SentVideo] | None:
+        """When it first opened one of the day's videos, and which."""
+        opens = [(row.at, one) for one in self.shop.videos for row in one.rows]
+        opens += [(said.answered_at, one) for one in self.shop.videos for said in one.answers]
+        return min(opens, key=lambda pair: (pair[0], pair[1].link.pk), default=None)
 
     @property
     def started_after(self) -> timedelta | None:
@@ -89,7 +90,8 @@ def _by_day(found: Everything) -> dict[date, list[_Sent]]:
     for shop in found.listed:
         its: dict[date, list[SentVideo]] = defaultdict(list)
         for one in shop.videos:
-            if one.emailed_at:
+            # A thread that came in since the threads were read is there on the next look.
+            if one.emailed_at and one.first_thread in found.threads:
                 its[_day_of(one.emailed_at)].append(one)
         for nth, day in enumerate(sorted(its), start=1):
             videos = sorted(its[day], key=_in_their_order)
@@ -103,7 +105,7 @@ def _by_day(found: Everything) -> dict[date, list[_Sent]]:
                     nth=nth,
                     at=at,
                     thread=found.threads[first.first_thread],
-                    by_hand=not was_drafted(first),
+                    by_hand=not all(map(was_drafted, videos)),
                 )
             )
     return days
@@ -138,16 +140,16 @@ def _drafted() -> Callable[[SentVideo], bool]:
 
 def _day(day: date, sent: list[_Sent], began: date, base_url: str) -> dict[str, Any]:
     counts = Counter(name for one in sent for name, holds in one.counts().items() if holds)
-    opened = [one for one in sent if one.first_open]
+    opened = [(one.first_open[0], one) for one in sent if one.first_open]
     not_opened = [one for one in sent if not one.first_open]
-    opened.sort(key=lambda one: (_place(one), one.first_open, one.shop.key))
+    opened.sort(key=lambda pair: (_place(pair[1]), pair[0], pair[1].shop.key))
     not_opened.sort(key=lambda one: (one.shop.person is None, one.at, one.shop.key))
     return {
         "day": day.isoformat(),
         "name": f"{day:%a %b} {day.day}",
         "counts": {name: counts[name] for name in COUNTS},
         "note": (f"Opens were not recorded before {_short(began)}." if day < began else ""),
-        "opened": [_opened_row(one, base_url) for one in opened],
+        "opened": [_opened_row(one, base_url) for _, one in opened],
         "not_opened": [_row(one) | {"app": _app(one, short=True)} for one in not_opened],
     }
 
@@ -213,9 +215,10 @@ def _answered(answer: SharedAnswer) -> str:
 
 
 def _first_open(sent: _Sent) -> dict[str, Any]:
-    """When it first opened one of the day's videos, how long after the email, and on what."""
-    at = sent.first_open
-    assert at is not None
+    """When it first opened one of the day's videos, how long after that one's email, and on
+    what."""
+    assert sent.first_open is not None
+    at, video = sent.first_open
     rows = sent.shop.rows
     devices = [
         f"a {one}"
@@ -231,7 +234,9 @@ def _first_open(sent: _Sent) -> dict[str, Any]:
     same_day = _day_of(at) == _day_of(sent.at)
     return {
         "at": _clock(at) if same_day else f"{_short(_day_of(at))}, {_clock(at)}",
-        "after": f"{_length(at - sent.at)} after" if at >= sent.at else "before this email",
+        "after": f"{_length(at - video.sent_at)} after"
+        if at >= video.sent_at
+        else "before this email",
         "more": more,
     }
 
@@ -260,7 +265,9 @@ def _app(sent: _Sent, *, short: bool = False) -> dict[str, str] | None:
 def _no_email(found: Everything) -> dict[str, Any]:
     """The videos whose link was made for a shop, but no email with it was found: how many, and
     for each shop and day their links were made, newest first."""
-    named = [(shop.key, shop.name, one) for shop in found.listed for one in shop.videos]
+    named = [
+        (shop.key, shop.name, one) for shop in found.listed for one in shop.videos if one.given
+    ]
     named += [(str(one.session.pk), name, one) for name, one in found.left_out if one.given]
     groups: dict[tuple[date, str], tuple[str, list[SentVideo]]] = {}
     for key, name, one in named:
