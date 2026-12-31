@@ -341,6 +341,46 @@ test("closing with changed words asks first", async () => {
   expect(asked).toHaveBeenCalledTimes(2);
 });
 
+test("the browser asks before a reload only while words would be lost", async () => {
+  const { user } = shown();
+  const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(asks()).toBe(false);
+  await user.type(screen.getByRole("textbox"), "x");
+  expect(asks()).toBe(true);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(asks()).toBe(false);
+  await user.type(screen.getByRole("textbox", { name: /Tell AdForge/ }), "a note");
+  expect(asks()).toBe(true);
+});
+
+test("opened again, To send is where it was, with its rows before the list answers", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  const open = async () => user.click(await screen.findByRole("button", { name: "To send 1" }));
+  const body = () => document.querySelector<HTMLElement>(".shop-writing-body")!;
+  await open();
+  await screen.findByRole("listitem", { name: "Oakridge Boards" });
+  body().scrollTop = 4300;
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  const answer = window.fetch;
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    if (String(url).endsWith("/api/outreach/to-send/")) await held;
+    return answer(url, options);
+  });
+  rows = [draft({ shop: "Newer name" })];
+  await open();
+  expect(screen.getByRole("listitem", { name: "Oakridge Boards" })).toBeTruthy();
+  expect(screen.queryByText("Getting your drafts...")).toBeNull();
+  expect(body().scrollTop).toBe(4300);
+  letGo();
+  expect(await screen.findByRole("listitem", { name: "Newer name" })).toBeTruthy();
+  expect(body().scrollTop).toBe(4300);
+});
+
 test("a reply that needs staff can be moved to another pile from its row", async () => {
   rows = [draft({ kind: "unclear_reply", chats: [], said: { ...draft().said!, pile: "other" } })];
   const { user } = shown();
@@ -508,6 +548,32 @@ test("the last Skip can be undone, or says why not", async () => {
     "/api/outreach/drafts/7/unskip/",
     "/api/outreach/drafts/7/unskip/",
   ]);
+});
+
+test("the line for a skipped row stands where the row was", async () => {
+  const [above, his, below] = ["Above", "His", "Below"].map((shop, i) =>
+    draft({ id: `draft-${i}`, draft: i, thread: i, shop }),
+  );
+  rows = [above, his, below];
+  const { user } = shown();
+  const row = within(await screen.findByRole("listitem", { name: "His" }));
+  rows = [above, below];
+  await user.click(row.getByRole("button", { name: "Skip" }));
+  const lines = () =>
+    within(screen.getByRole("dialog"))
+      .getAllByRole("listitem")
+      .map((one) => one.textContent?.match(/^(Skipped the email to \w+|\w+?)(?=\.|Video)/)?.[0]);
+  await screen.findByRole("button", { name: "Undo" });
+  expect(lines()).toEqual(["Above", "Skipped the email to His", "Below"]);
+  // The row above goes too: the line stays on top of the one below.
+  rows = [below];
+  await user.click(
+    within(screen.getByRole("listitem", { name: "Above" })).getByRole("button", { name: "Send" }),
+  );
+  await waitFor(() => expect(lines()).toEqual(["Skipped the email to His", "Below"]));
+  rows = [his, below];
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(lines()).toEqual(["His", "Below"]));
 });
 
 test("a skipped question whose ads go is undone for the chats it showed", async () => {

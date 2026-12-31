@@ -12,6 +12,7 @@ import {
   type WritingKind,
 } from "./outreachApi";
 import { SwitchRow } from "./SwitchRow";
+import { useAskBeforeUnload } from "./useAskBeforeUnload";
 
 export function writingInPath(): boolean {
   return /^\/writing\/?$/.test(window.location.pathname);
@@ -149,12 +150,7 @@ export function ShopWritingDialog({
   const newHours = hours.typed.trim() !== hours.saved;
   const unsaved = changed.length > 0 || newHours;
 
-  useEffect(() => {
-    if (!unsaved) return;
-    const leaving = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", leaving);
-    return () => window.removeEventListener("beforeunload", leaving);
-  }, [unsaved]);
+  useAskBeforeUnload(unsaved);
 
   function close() {
     if (!unsaved || window.confirm("Close without saving your changes?")) onClose();

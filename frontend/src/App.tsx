@@ -30,7 +30,7 @@ import { StartPage } from "./StartPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import { ConnectionsDialog, connectionsInPath } from "./Connections";
 import { ShopWritingDialog, writingInPath, type AddedRule } from "./ShopWriting";
-import { ToSendDialog, toSendInPath } from "./ToSend";
+import { ToSendDialog, toSendInPath, type ToSendKept } from "./ToSend";
 import { DevNotePage, DevNotesList, devNotesInPath, spotInQuery, type ChatSpot } from "./DevNotes";
 import {
   listFolders,
@@ -409,6 +409,7 @@ function Workspace({
   /** A note about one shop on its way to the rules for every shop. */
   const [addedRule, setAddedRule] = useState<AddedRule | null>(null);
   const [seeingToSend, setSeeingToSend] = useState(account.is_staff && toSendLink);
+  const [toSendKept, setToSendKept] = useState<ToSendKept | null>(null);
   const [seeingActivity, setSeeingActivity] = useState<ActivityLink | null>(() =>
     account.is_staff ? activityLink : null,
   );
@@ -762,7 +763,9 @@ function Workspace({
       {seeingToSend && (
         <ToSendDialog
           notRead={outreach.summary?.not_read}
-          onClose={() => {
+          kept={toSendKept}
+          onClose={(kept) => {
+            setToSendKept(kept);
             setSeeingToSend(false);
             outreach.refresh();
           }}
