@@ -2224,18 +2224,16 @@ export async function saveStaffNote(
   );
 }
 
-/** A staff account's private note on one spot of an ad (spec #1974): one scene of one finished
- * video (`version`), or the whole ad (`scene` null); `version` is null for an ad with no
- * video yet. Neither the shop owner nor the agent ever sees it. */
+/** Staff's one private note on a chat's ads (spec #1974), by the chat's id. `ad`, `version`,
+ * `stamp` and the links are those of the video on screen at the last typing: `version` is null
+ * for an ad with no video yet, `ad` too when that isn't known. Neither the shop owner nor the
+ * agent ever sees it. */
 export type DevNote = {
-  id: number;
+  id: string;
   machine: string;
-  chat: { id: string | null; name: string; owner_email: string | null };
-  ad: number;
+  chat: { id: string; name: string; owner_email: string | null };
+  ad: number | null;
   version: number | null;
-  scene: number | null;
-  start: number | null;
-  end: number | null;
   text: string;
   created_at: string;
   updated_at: string;
@@ -2243,40 +2241,41 @@ export type DevNote = {
   links: { page: string; chat: string; video: string; clip: string; picture: string };
 };
 
-/** Which note: the ad, its finished video's version (null before one) and the scene as that
- * video numbers it (null for the whole ad). */
-export type DevNoteSpot = { ad: number; version: number | null; scene: number | null };
+/** An ad and one of its finished videos (null before one): what was on screen when a dev note
+ * was typed, and what a dev note's chat link opens. */
+export type AdOnScreen = { ad: number; version: number | null };
 
-export async function listChatDevNotes(sessionId: string): Promise<DevNote[]> {
-  return readJson<DevNote[]>(await apiFetch(`/api/sessions/${sessionId}/dev-notes/`));
+export async function getChatDevNote(sessionId: string): Promise<DevNote | null> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/dev-note/`);
+  return (await readJson<{ note?: DevNote | null }>(response)).note ?? null;
 }
 
-/** Saves one spot's note, made the first time; blank text leaves the lists. */
-export async function saveDevNote(
+/** Saves the chat's note, made the first time; blank text leaves the list. */
+export async function saveChatDevNote(
   sessionId: string,
-  spot: DevNoteSpot,
   text: string,
+  onScreen: AdOnScreen,
   { keepalive = false } = {},
 ): Promise<DevNote> {
-  return readJson<DevNote>(
-    await apiFetch(`/api/sessions/${sessionId}/dev-notes/`, {
-      ...jsonRequest("PUT", { ...spot, text }),
-      keepalive,
-    }),
-  );
+  const response = await apiFetch(`/api/sessions/${sessionId}/dev-note/`, {
+    ...jsonRequest("PUT", { ...onScreen, text }),
+    keepalive,
+  });
+  return (await readJson<{ note: DevNote }>(response)).note;
 }
 
-/** Every dev note with text on this machine, newest first. */
+/** Every chat's dev note with text on this machine, newest first. */
 export async function listDevNotes(): Promise<DevNote[]> {
   return readJson<DevNote[]>(await apiFetch("/api/dev-notes/"));
 }
 
-export async function getDevNote(id: number): Promise<DevNote> {
+/** One note, by its chat's id or, from an old link, its number from before each chat had one. */
+export async function getDevNote(id: string): Promise<DevNote> {
   return readJson<DevNote>(await apiFetch(`/api/dev-notes/${id}/`));
 }
 
 /** Removes a dev note for good, its link with it. A note already gone counts as deleted. */
-export async function deleteDevNote(id: number): Promise<void> {
+export async function deleteDevNote(id: string): Promise<void> {
   const response = await apiFetch(`/api/dev-notes/${id}/`, { method: "DELETE" });
   if (!response.ok && response.status !== 404) await refused(response);
   window.dispatchEvent(new CustomEvent(DEV_NOTE_DELETED, { detail: id }));

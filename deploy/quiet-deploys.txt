@@ -19,3 +19,4 @@
 #2125 Decide what is missed and why to buy before the story: the previous version doesn't recognise the new note before the ideas, or the new note and reminder on room for words, in a saved chat.
 #2160 Give clothes the clothes ad before the ideas: the previous version doesn't recognise the clothes ad's note before the ideas or its film closings in a saved chat, and reads a clothes-ad idea as a story.
 #2171 Tell the clothes ad longer shots, 6 or 7 of them: the previous version doesn't recognise the new note before the ideas or the new film closings in a saved chat, and gives an ad planned with the longer shots the old lengths before its cuts.
+#1974 Keep one dev note per chat: the previous version still saves a dev note per version, and one saved there after the notes were moved would not show in the new version.

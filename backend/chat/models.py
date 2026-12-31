@@ -814,12 +814,46 @@ class StaffNote(models.Model):
         return list(self.statuses.all())
 
 
+class ChatDevNote(models.Model):
+    """The one private note staff keep on a chat about its ads (spec #1974), whichever ad and
+    version is on screen. Only staff answers carry it: it is never a message, so the shop owner
+    and the Producer never see it. A blank text means no note; the row stays, so a link copied
+    earlier still opens it. Staff can delete a note from the Dev notes list; then its link
+    stops working."""
+
+    session = models.OneToOneField(Session, on_delete=models.CASCADE, related_name="dev_note")
+    text = models.TextField(blank=True)
+    job = models.ForeignKey(
+        "jobs.Job",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The ad on screen at the last typing.",
+    )
+    finished = models.ForeignKey(
+        "jobs.ProducedItem",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="That ad's finished video on screen at the last typing. Blank before it had one.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    def __str__(self) -> str:
+        return f"Dev note on {self.session}"
+
+
 class DevNote(models.Model):
-    """A staff account's private note on one spot of an ad (spec #1974): one scene, or the
-    whole ad, of one finished video, or of the ad before it has one. Only staff answers carry
-    it: it is never a message, so the shop owner and the Producer never see it. A blank text
-    means no note; the row stays, so a link copied earlier still opens it. Staff can delete a
-    note from the Dev notes list; then its link stops working."""
+    """A dev note from before each chat had one (ChatDevNote): on one scene, or the whole ad,
+    of one finished video, or of the ad before it had one. Migration 0068 carried their words
+    over. The rows stay as they were, so that move can be undone and a link to an old note
+    finds its chat; nothing writes them any more, and deleting a chat's note deletes them."""
 
     job = models.ForeignKey("jobs.Job", on_delete=models.CASCADE, related_name="dev_notes")
     finished = models.ForeignKey(

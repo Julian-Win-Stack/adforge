@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
-import type { CardVersion, DevNote, DevNoteSpot, Message } from "./api";
-import { spotInQuery } from "./DevNotes";
+import { DEV_NOTE_DELETED } from "./api";
+import type { AdOnScreen, CardVersion, DevNote, Message } from "./api";
+import { adInQuery } from "./DevNotes";
 
-// Staff's dev notes on an ad's scenes and on the whole ad (spec #1974).
+// Staff's one dev note on a chat's ads (spec #1974).
 
 afterEach(() => {
   cleanup();
@@ -41,16 +42,16 @@ function message(seq: number, parts: Partial<Message>): Message {
   };
 }
 
-function finished(seq: number, version: number, staff: boolean): Message {
+function finished(seq: number, version: number, staff: boolean, ad = 1): Message {
   return message(seq, {
-    ad: 1,
+    ad,
     attachments: [
       {
-        ad: 1,
+        ad,
         kind: "video",
         position: 1,
         scene: null,
-        url: `/media/ad-v${version}.mp4`,
+        url: `/media/ad${ad}-v${version}.mp4`,
         scene_times: TIMES,
         finished_ad: true,
         ad_version: version,
@@ -75,20 +76,18 @@ function clip(scene: number): CardVersion {
   };
 }
 
-function note(id: number, spot: DevNoteSpot, text: string): DevNote {
+function note(text: string, onScreen: AdOnScreen): DevNote {
   return {
-    id,
+    id: "session-1",
     machine: "prototype",
     chat: { id: "session-1", name: "Mug", owner_email: "owner@shop.test" },
-    ...spot,
-    start: null,
-    end: null,
+    ...onScreen,
     text,
     created_at: "2026-12-19T22:10:00Z",
     updated_at: "2026-12-19T22:10:00Z",
     stamp: null,
     links: {
-      page: `https://app.adforge.test/dev-notes/${id}`,
+      page: "https://app.adforge.test/dev-notes/session-1",
       chat: "",
       video: "",
       clip: "",
@@ -97,26 +96,31 @@ function note(id: number, spot: DevNoteSpot, text: string): DevNote {
   };
 }
 
-/** A chat with one ad in two versions; version 2 has a dev note on its scene 2. */
-async function renderAd({ staff = true, spot = null as DevNoteSpot | null } = {}) {
-  const conversation = [finished(10, 1, staff), finished(20, 2, staff)];
+type Saved = AdOnScreen & { text: string };
+
+/** A chat with ad 1 in two versions and ad 2 in one, and a dev note unless `words` is null. */
+async function renderAds({
+  staff = true,
+  words = "Clasp drawn wrong." as string | null,
+  openAt = null as AdOnScreen | null,
+  /** Answers the note's load in place of the server. */
+  load = null as (() => Promise<Response>) | null,
+} = {}) {
+  const conversation = [finished(5, 1, staff, 2), finished(10, 1, staff), finished(20, 2, staff)];
   const scenes = [1, 2].map((scene) => ({ ad: 1, scene, versions: [clip(scene)] }));
-  const saved: unknown[] = [];
+  const saved: Saved[] = [];
   const asked: string[] = [];
-  let id = 40;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://test");
     asked.push(path.pathname);
-    if (path.pathname.endsWith("/dev-notes/")) {
+    if (path.pathname.endsWith("/dev-note/")) {
       if (init?.method === "PUT") {
-        const body = JSON.parse(String(init.body)) as DevNoteSpot & { text: string };
+        const body = JSON.parse(String(init.body)) as Saved;
         saved.push(body);
-        return Response.json(note(++id, body, body.text));
+        return Response.json({ note: note(body.text, body) });
       }
-      return Response.json([
-        note(7, { ad: 1, version: 2, scene: 2 }, "Clasp drawn wrong."),
-        note(6, { ad: 1, version: null, scene: 1 }, "Waiting on the first video."),
-      ]);
+      if (load) return load();
+      return Response.json({ note: words === null ? null : note(words, { ad: 1, version: 1 }) });
     }
     if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
     if (path.pathname.endsWith("/notes/")) return Response.json({ text: "", status: null });
@@ -133,11 +137,11 @@ async function renderAd({ staff = true, spot = null as DevNoteSpot | null } = {}
         onShowSidebar={() => {}}
         onSent={() => {}}
         staff={staff}
-        spot={spot}
+        openAt={openAt}
       />,
     );
   });
-  return { saved, asked };
+  return { saved, asked, conversation };
 }
 
 function panel() {
@@ -145,108 +149,150 @@ function panel() {
 }
 
 function sceneButton(scene: number) {
-  const bar = panel().getByRole("group", { name: "Your ad's scenes" });
+  const bar = panel().getByRole("group", { name: /scenes$/ });
   return within(bar).getByRole("button", { name: new RegExp(`^Scene ${scene}\\b`) });
 }
 
-test("staff see the video's stamp, a mark on a noted scene, and its note with a Copy link", async () => {
-  await renderAd();
+const NAME = "Dev note on this chat";
 
-  expect(panel().getByText(/^Made on prototype · try-real-photo · 0123456 · /)).toBeTruthy();
-  expect(sceneButton(2).className).toContain("dev-noted");
-  expect(sceneButton(1).className).not.toContain("dev-noted");
+function box() {
+  return panel().getByRole("textbox", { name: NAME }) as HTMLTextAreaElement;
+}
 
-  fireEvent.click(sceneButton(2));
-  const box = panel().getByRole("textbox", { name: "Dev note on scene 2" }) as HTMLTextAreaElement;
-  expect(box.value).toBe("Clasp drawn wrong.");
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-  await act(async () => {
-    fireEvent.click(panel().getByRole("button", { name: "Copy link" }));
-  });
-  expect(writeText).toHaveBeenCalledWith("https://app.adforge.test/dev-notes/7");
-  expect(panel().getByText("Only admins see this.")).toBeTruthy();
-});
-
-test("typing in a scene's dev note saves it on that video's version and scene", async () => {
-  const { saved } = await renderAd();
-  fireEvent.click(sceneButton(1));
-  const box = panel().getByRole("textbox", { name: "Dev note on scene 1" });
-
+test("a new version arriving while typing changes nothing in the box", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  fireEvent.change(box, { target: { value: "Hand looks fake." } });
-  await act(() => vi.advanceTimersByTimeAsync(700));
+  const { saved, conversation } = await renderAds();
+  const typedIn = box();
+  typedIn.focus();
+  fireEvent.change(typedIn, { target: { value: "Clasp drawn wrong. The agent" } });
+  typedIn.setSelectionRange(5, 5);
 
-  expect(saved).toEqual([{ ad: 1, version: 2, scene: 1, text: "Hand looks fake." }]);
-  expect(sceneButton(1).className).toContain("dev-noted");
-  // Its own link, and the link of the note written before the first video.
-  expect(panel().getAllByRole("button", { name: "Copy link" })).toHaveLength(2);
+  // Version 3 comes with the next poll, before the words are saved.
+  conversation.push(finished(30, 3, true));
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+
+  expect(panel().getByText(/· Version 3$/)).toBeTruthy();
+  expect(box().value).toBe("Clasp drawn wrong. The agent");
+  expect(document.activeElement).toBe(box());
+  expect(box().selectionStart).toBe(5);
+  // The words were about the version on screen when they were typed.
+  expect(saved).toEqual([{ ad: 1, version: 2, text: "Clasp drawn wrong. The agent" }]);
 });
 
-test("an earlier version has its own notes, saved on its own version", async () => {
-  const { saved } = await renderAd();
+test("every ad and version shows the same words, saved with the one on screen", async () => {
+  const { saved } = await renderAds();
+  expect(panel().getByText(/^Made on prototype · try-real-photo · 0123456 · /)).toBeTruthy();
+  expect(box().value).toBe("Clasp drawn wrong.");
+
   fireEvent.click(panel().getByRole("button", { name: "Earlier versions" }));
   fireEvent.click(panel().getByRole("button", { name: "Play version 1" }));
-  fireEvent.click(sceneButton(2));
-
-  const box = panel().getByRole("textbox", { name: "Dev note on scene 2" }) as HTMLTextAreaElement;
-  expect(box.value).toBe("");
-  fireEvent.change(box, { target: { value: "v1 was fine here." } });
-  await act(async () => fireEvent.blur(box));
-
-  expect(saved).toEqual([{ ad: 1, version: 1, scene: 2, text: "v1 was fine here." }]);
-});
-
-test("the whole-ad note opens from the icon beside the ad's name and saves with no scene", async () => {
-  const { saved } = await renderAd();
-  expect(panel().queryByRole("textbox", { name: "Dev note on the whole ad" })).toBeNull();
-
-  fireEvent.click(panel().getByRole("button", { name: "Dev note on the whole ad" }));
-  const box = panel().getByRole("textbox", { name: "Dev note on the whole ad" });
-  fireEvent.change(box, { target: { value: "Testing the real-photo branch." } });
-  await act(async () => fireEvent.blur(box));
+  expect(box().value).toBe("Clasp drawn wrong.");
+  fireEvent.change(box(), { target: { value: "v1 was fine." } });
+  box().focus();
+  box().setSelectionRange(3, 3);
+  // Not saved yet, and the other ad's tab shows it already.
+  fireEvent.click(
+    panel()
+      .getAllByRole("tab")
+      .find((tab) => tab.ariaSelected !== "true")!,
+  );
+  expect(panel().getByText(/· Version 1$/)).toBeTruthy();
+  expect(box().value).toBe("v1 was fine.");
+  // That ad's view is a new one: its box takes the caret over.
+  expect(document.activeElement).toBe(box());
+  expect(box().selectionStart).toBe(3);
+  await act(async () => fireEvent.blur(box()));
+  fireEvent.change(box(), { target: { value: "v1 was fine. Ad 2 too." } });
+  await act(async () => fireEvent.blur(box()));
 
   expect(saved).toEqual([
-    { ad: 1, version: 2, scene: null, text: "Testing the real-photo branch." },
+    { ad: 1, version: 1, text: "v1 was fine." },
+    { ad: 2, version: 1, text: "v1 was fine. Ad 2 too." },
   ]);
 });
 
-test("a shop owner sees no dev notes, no stamp, and never asks for them", async () => {
-  const { asked } = await renderAd({ staff: false });
+test("the note opens from the icon, has a Copy link, and stays open when emptied", async () => {
+  const { saved } = await renderAds({ words: null });
+  expect(panel().queryByRole("textbox", { name: NAME })).toBeNull();
+
+  fireEvent.click(panel().getByRole("button", { name: NAME }));
+  expect(panel().queryByRole("button", { name: "Copy link" })).toBeNull();
+  fireEvent.change(box(), { target: { value: "Testing." } });
+  await act(async () => fireEvent.blur(box()));
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  await act(async () => fireEvent.click(panel().getByRole("button", { name: "Copy link" })));
+  expect(writeText).toHaveBeenCalledWith("https://app.adforge.test/dev-notes/session-1");
+  expect(panel().getByText("Only admins see this.")).toBeTruthy();
+
+  fireEvent.change(box(), { target: { value: "" } });
+  await act(async () => fireEvent.blur(box()));
+  expect(box().value).toBe("");
+  expect(saved.map((one) => one.text)).toEqual(["Testing.", ""]);
+});
+
+test("a note that couldn't load can't be typed over", async () => {
+  await renderAds({ load: async () => Response.json({ detail: "boom" }, { status: 500 }) });
+
+  fireEvent.click(panel().getByRole("button", { name: NAME }));
+
+  expect(box().readOnly).toBe(true);
+  expect(panel().getByText("Couldn't load the note. Refresh the page.")).toBeTruthy();
+});
+
+test("leaving the chat sends the words, and coming back early starts from them", async () => {
+  const { saved } = await renderAds();
+  fireEvent.change(box(), { target: { value: "Typed on the way out" } });
+  cleanup();
+  expect(saved.map((one) => one.text)).toEqual(["Typed on the way out"]);
+
+  await renderAds({ words: "Clasp drawn wrong." });
+  expect(box().value).toBe("Typed on the way out");
+});
+
+test("a note deleted from the list leaves the open chat", async () => {
+  await renderAds();
+
+  act(() => {
+    window.dispatchEvent(new CustomEvent(DEV_NOTE_DELETED, { detail: "session-1" }));
+  });
+
+  expect(panel().queryByRole("textbox", { name: NAME })).toBeNull();
+});
+
+test("an opened scene has no dev note, and the owner's own boxes stay", async () => {
+  await renderAds();
   fireEvent.click(sceneButton(2));
+
+  expect(panel().getAllByRole("textbox", { name: /Dev note/ })).toHaveLength(1);
+  expect(panel().queryByLabelText(", has dev notes")).toBeNull();
+  expect(panel().getByRole("group", { name: "Whole ad" })).toBeTruthy();
+});
+
+test("a shop owner sees no dev note, no stamp, and never asks for it", async () => {
+  const { asked } = await renderAds({ staff: false });
 
   expect(panel().queryByText(/Made on/)).toBeNull();
   expect(panel().queryByRole("textbox", { name: /Dev note/ })).toBeNull();
-  expect(panel().queryByRole("button", { name: "Dev note on the whole ad" })).toBeNull();
-  expect(sceneButton(2).className).not.toContain("dev-noted");
-  expect(asked.some((path) => path.includes("dev-notes"))).toBe(false);
+  expect(panel().queryByRole("button", { name: NAME })).toBeNull();
+  expect(asked.some((path) => path.includes("dev-note"))).toBe(false);
 });
 
-test("a dev note's chat link opens that version from that scene with its note open", async () => {
-  await renderAd({ spot: { ad: 1, version: 1, scene: 2 } });
+test("a dev note's chat link opens that ad on that version", async () => {
+  await renderAds({ openAt: { ad: 1, version: 1 } });
 
   expect(panel().getByText("Playing an earlier version.")).toBeTruthy();
-  const player = panel().getByLabelText("Your ad's earlier version") as HTMLVideoElement;
-  expect(player.getAttribute("src")).toContain("/media/ad-v1.mp4");
-  fireEvent.loadedMetadata(player);
-  expect(player.currentTime).toBe(4);
-  expect(sceneButton(2).getAttribute("aria-pressed")).toBe("true");
-  expect(panel().getByRole("textbox", { name: "Dev note on scene 2" })).toBeTruthy();
+  const player = panel().getByLabelText(/earlier version$/) as HTMLVideoElement;
+  expect(player.getAttribute("src")).toContain("/media/ad1-v1.mp4");
 });
 
-test("a chat link's query words are read as a spot", () => {
-  expect(spotInQuery("?ad=2&version=3&scene=4")).toEqual({ ad: 2, version: 3, scene: 4 });
-  expect(spotInQuery("?ad=2")).toEqual({ ad: 2, version: null, scene: null });
-  expect(spotInQuery("?ad=x&scene=4")).toBeNull();
-  expect(spotInQuery("?card=paid")).toBeNull();
-});
-
-test("a note written before the ad had a video still shows under that scene's box", async () => {
-  await renderAd();
-  fireEvent.click(sceneButton(1));
-
-  const box = panel().getByRole("group", { name: "Dev note on scene 1" });
-  expect(within(box).getByText("Written before the first video:")).toBeTruthy();
-  expect(within(box).getByText("Waiting on the first video.")).toBeTruthy();
-  expect((within(box).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+test("a chat link's query words are read as an ad and version, an old link's scene left out", () => {
+  expect(adInQuery("?ad=2&version=3&scene=4")).toEqual({ ad: 2, version: 3 });
+  expect(adInQuery("?ad=2")).toEqual({ ad: 2, version: null });
+  expect(adInQuery("?ad=x&version=4")).toBeNull();
+  expect(adInQuery("?card=paid")).toBeNull();
 });
