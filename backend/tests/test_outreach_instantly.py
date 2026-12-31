@@ -446,7 +446,8 @@ def test_a_reply_goes_out_in_the_same_thread_from_the_same_inbox(fake: FakeInsta
                 "subject": "Re: Blue lamp",
                 "body": {
                     "text": "Hi,\n\nA <b> & https://a.example",
-                    "html": "Hi,<br/><br/>A &lt;b&gt; &amp; https://a.example",
+                    "html": "Hi,<br/><br/>A &lt;b&gt; &amp; "
+                    '<a href="https://a.example">https://a.example</a>',
                 },
             },
         )
@@ -456,6 +457,28 @@ def test_a_reply_goes_out_in_the_same_thread_from_the_same_inbox(fake: FakeInsta
     # Or the one it is told to answer.
     mailboxes.reply(thread, "Hi", to=thread.messages.get(external_id="old"))
     assert fake.calls[-1][3]["reply_to_uuid"] == "old"
+
+
+@pytest.mark.parametrize(
+    ("text", "html"),
+    [
+        (
+            "Here:\nhttps://a.example/watch/x-Y_\n\nBye",
+            'Here:<br/><a href="https://a.example/watch/x-Y_">https://a.example/watch/x-Y_</a>'
+            "<br/><br/>Bye",
+        ),
+        (
+            "See https://a.example/p?a=1&b=2. Or (http://b.example/), it's new!",
+            'See <a href="https://a.example/p?a=1&amp;b=2">https://a.example/p?a=1&amp;b=2</a>. '
+            'Or (<a href="http://b.example/">http://b.example/</a>), it&#x27;s new!',
+        ),
+        ("Worn.com <a href='x'>", "Worn.com &lt;a href=&#x27;x&#x27;&gt;"),
+    ],
+)
+def test_a_link_in_a_reply_can_be_clicked_and_no_word_changes(text: str, html: str) -> None:
+    assert instantly.email_html(text) == html
+    # Read back from Instantly, it is what was sent.
+    assert instantly.email_text({"html": html}) == text
 
 
 @pytest.mark.django_db
