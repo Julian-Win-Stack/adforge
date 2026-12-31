@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
@@ -138,6 +138,22 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+/** From now on the list is answered only once the test lets go, with the rows of the asking. */
+function holdList(status = 200): () => void {
+  const answer = window.fetch;
+  let letGo = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+    const found = answer(url, options);
+    if (!String(url).endsWith("/api/outreach/to-send/")) return found;
+    await held;
+    return status === 200 ? found : Response.json({ detail: "Down." }, { status });
+  });
+  return () => letGo();
+}
+
+const inRow = (shop: string) => within(screen.getByRole("listitem", { name: shop }));
 
 function shown(notRead: string[] = []) {
   const done = {
@@ -356,6 +372,9 @@ test("the browser asks before a reload only while words would be lost", async ()
 });
 
 test("opened again, To send is where it was, with its rows before the list answers", async () => {
+  const words = "Your email to Libas carries Pearls' link.";
+  const at = "2026-12-28T06:33:00Z";
+  wrongLinks = [{ id: 3, words, shop: "Libas", open_url: "", at, can_lock: true, locked: false }];
   const user = userEvent.setup();
   render(<App />);
   const open = async () => user.click(await screen.findByRole("button", { name: "To send 1" }));
@@ -364,21 +383,67 @@ test("opened again, To send is where it was, with its rows before the list answe
   await screen.findByRole("listitem", { name: "Oakridge Boards" });
   body().scrollTop = 4300;
   await user.click(screen.getByRole("button", { name: "Close" }));
-  const answer = window.fetch;
-  let letGo = () => {};
-  const held = new Promise<void>((resolve) => (letGo = resolve));
-  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
-    if (String(url).endsWith("/api/outreach/to-send/")) await held;
-    return answer(url, options);
-  });
   rows = [draft({ shop: "Newer name" })];
+  const letGo = holdList();
   await open();
   expect(screen.getByRole("listitem", { name: "Oakridge Boards" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: words })).toBeTruthy();
   expect(screen.queryByText("Getting your drafts...")).toBeNull();
   expect(body().scrollTop).toBe(4300);
   letGo();
   expect(await screen.findByRole("listitem", { name: "Newer name" })).toBeTruthy();
   expect(body().scrollTop).toBe(4300);
+});
+
+test("rows from before can't be skipped, nor their ads started, until the list came", async () => {
+  const page = { url: "https://birch.example/candle", words: "Open", shared: false };
+  const owed = {
+    ...draft({ id: "draft-8", draft: 8, shop: "Birch", chats: [] }),
+    kind: "video_owed",
+    page,
+  };
+  rows = [draft(), owed as unknown as OwedRow, { ...pick(["one", "two"]), shop: "Fern" }];
+  const user = userEvent.setup();
+  render(<App />);
+  const open = async () => user.click(await screen.findByRole("button", { name: /^To send/ }));
+  const locked = () =>
+    [
+      inRow("Oakridge Boards").getByRole<HTMLButtonElement>("button", { name: "Skip" }),
+      inRow("Birch").getByRole<HTMLButtonElement>("button", { name: "Skip" }),
+      inRow("Birch").getByRole<HTMLButtonElement>("button", { name: "Start its ad" }),
+      inRow("Fern").getByRole<HTMLButtonElement>("button", { name: "Skip" }),
+    ].map((button) => button.disabled);
+  await open();
+  await screen.findByRole("listitem", { name: "Birch" });
+  expect(locked()).toEqual([false, false, false, false]);
+  const answer = window.fetch;
+  holdList(500)();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  await open();
+  await within(screen.getByRole("dialog")).findByRole("alert");
+  expect(locked()).toEqual([true, true, true, true]);
+  vi.stubGlobal("fetch", answer);
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  await open();
+  await waitFor(() => expect(locked()).toEqual([false, false, false, false]));
+});
+
+test("a page closed with no rows opens on Getting your drafts, not on Nothing to send", async () => {
+  const kept = { top: 0, rows: [], wrongLinks: [] };
+  const none = () => {};
+  render(
+    <ToSendDialog
+      kept={kept}
+      onClose={none}
+      onConnections={none}
+      onOpenChat={none}
+      onSent={none}
+      onStartAd={none}
+      onUseForEvery={none}
+    />,
+  );
+  expect(screen.getByText("Getting your drafts...")).toBeTruthy();
+  expect(await screen.findByRole("listitem", { name: "Oakridge Boards" })).toBeTruthy();
 });
 
 test("a reply that needs staff can be moved to another pile from its row", async () => {
@@ -558,6 +623,7 @@ test("the line for a skipped row stands where the row was", async () => {
   const { user } = shown();
   const row = within(await screen.findByRole("listitem", { name: "His" }));
   rows = [above, below];
+  const letGo = holdList();
   await user.click(row.getByRole("button", { name: "Skip" }));
   const lines = () =>
     within(screen.getByRole("dialog"))
@@ -565,6 +631,8 @@ test("the line for a skipped row stands where the row was", async () => {
       .map((one) => one.textContent?.match(/^(Skipped the email to \w+|\w+?)(?=\.|Video)/)?.[0]);
   await screen.findByRole("button", { name: "Undo" });
   expect(lines()).toEqual(["Above", "Skipped the email to His", "Below"]);
+  // That was before the list came again, and it says the same.
+  letGo();
   // The row above goes too: the line stays on top of the one below.
   rows = [below];
   await user.click(
@@ -574,6 +642,31 @@ test("the line for a skipped row stands where the row was", async () => {
   rows = [his, below];
   await user.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(lines()).toEqual(["His", "Below"]));
+});
+
+test("a row skipped while the last Undo is still loading keeps its own Undo", async () => {
+  const [a, b, c] = ["Aaa", "Bbb", "Ccc"].map((shop, i) =>
+    draft({ id: `draft-${i}`, draft: i, thread: i, shop }),
+  );
+  rows = [a, b, c];
+  const { user } = shown();
+  await screen.findByRole("listitem", { name: "Aaa" });
+  rows = [b, c];
+  await user.click(inRow("Aaa").getByRole("button", { name: "Skip" }));
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  rows = [a, b, c];
+  const letGo = holdList();
+  await user.click(undo);
+  await waitFor(() => expect(sent.at(-1)?.path).toContain("/0/unskip/"));
+  rows = [a, c];
+  await user.click(inRow("Bbb").getByRole("button", { name: "Skip" }));
+  await screen.findByText("Skipped the email to Bbb.");
+  letGo();
+  await screen.findByRole("listitem", { name: "Aaa" });
+  // Whatever the end of the first Undo does, it has done by then.
+  await act(async () => new Promise((done) => setTimeout(done, 50)));
+  expect(screen.getByText("Skipped the email to Bbb.")).toBeTruthy();
+  expect(screen.queryByRole("listitem", { name: "Bbb" })).toBeNull();
 });
 
 test("a skipped question whose ads go is undone for the chats it showed", async () => {

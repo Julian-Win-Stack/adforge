@@ -102,7 +102,9 @@ export function ToSendDialog({
   /** Makes a note about one shop a rule for every email of that kind. */
   onUseForEvery: (kind: DraftRow["kind"], text: string) => void;
 }) {
-  const [rows, setRows] = useState<ToSendRow[] | null>(kept?.rows ?? null);
+  const [rows, setRows] = useState<ToSendRow[] | null>(kept?.rows?.length ? kept.rows : null);
+  /** The list came since the page opened. Until then the rows are the ones it was closed with. */
+  const [fresh, setFresh] = useState(false);
   const [wrongLinks, setWrongLinks] = useState<WrongLink[]>(kept?.wrongLinks ?? []);
   const [error, setError] = useState<string | null>(null);
   /** The drafts being changed, whose words are lost when the page closes. */
@@ -128,6 +130,7 @@ export function ToSendDialog({
     oneAtATime(
       (found) => {
         setRows(found.rows);
+        setFresh(true);
         setWrongLinks(found.wrongLinks);
         setError(null);
       },
@@ -228,6 +231,7 @@ export function ToSendDialog({
         key={row.id}
         row={row}
         onActed={acted}
+        fresh={fresh}
         onSkipped={rowSkipped}
         onOpenChat={openChat}
       />
@@ -236,6 +240,7 @@ export function ToSendDialog({
         key={row.id}
         row={row}
         onActed={acted}
+        fresh={fresh}
         onSkipped={rowSkipped}
         onStartAd={(page) => leaveFor(() => onStartAd(page, row.thread))}
         onOpenChat={openChat}
@@ -247,6 +252,7 @@ export function ToSendDialog({
         key={row.id}
         row={row}
         onActed={acted}
+        fresh={fresh}
         onSkipped={rowSkipped}
         onEditing={editingRow}
         onSaved={saved}
@@ -263,7 +269,8 @@ export function ToSendDialog({
           skipped={skipped}
           onUndone={async () => {
             await acted();
-            setSkipped(null);
+            // Another row can be skipped meanwhile: its line stays.
+            setSkipped((now) => (now?.key === skipped.key ? null : now));
           }}
         />
       </li>
@@ -632,6 +639,7 @@ function timeOf(date: Date): string {
 function DraftToSend({
   row,
   onActed,
+  fresh,
   onSkipped,
   onEditing,
   onSaved,
@@ -641,6 +649,9 @@ function DraftToSend({
 }: {
   row: DraftRow;
   onActed: () => Promise<void>;
+  /** Whether the row is as the server has it now. An old one can't be skipped, nor its ad started:
+   * the shop may have written since, or its ad been started. The server refuses an old Send. */
+  fresh: boolean;
   onSkipped: (skipped: Skipped) => void;
   onEditing: (id: string, on: boolean) => void;
   /** His words for this row are saved. */
@@ -776,7 +787,7 @@ function DraftToSend({
       <button
         type="button"
         className="text-button outlined tap-area"
-        disabled={busy !== null || row.sending}
+        disabled={!fresh || busy !== null || row.sending}
         onClick={() => void skip()}
       >
         Skip
@@ -969,12 +980,14 @@ function MadeByItself({
 function VideoOwed({
   row,
   onActed,
+  fresh,
   onSkipped,
   onStartAd,
   onOpenChat,
 }: {
   row: OwedRow;
   onActed: () => Promise<void>;
+  fresh: boolean;
   onSkipped: (skipped: Skipped) => void;
   onStartAd: (page: OwedPage) => void;
   onOpenChat: (sessionId: string) => void;
@@ -1011,6 +1024,7 @@ function VideoOwed({
                 <button
                   type="button"
                   className="text-button primary tap-area"
+                  disabled={!fresh}
                   onClick={() => onStartAd(page)}
                 >
                   Start its ad
@@ -1029,7 +1043,7 @@ function VideoOwed({
           <button
             type="button"
             className="text-button outlined tap-area"
-            disabled={busy !== null}
+            disabled={!fresh || busy !== null}
             onClick={() => void skip()}
           >
             Skip
@@ -1071,11 +1085,13 @@ function withLinks(text: string): ReactNode[] {
 function PickTheAds({
   row,
   onActed,
+  fresh,
   onSkipped,
   onOpenChat,
 }: {
   row: PickRow;
   onActed: () => Promise<void>;
+  fresh: boolean;
   onSkipped: (skipped: Skipped) => void;
   onOpenChat: (sessionId: string) => void;
 }) {
@@ -1127,7 +1143,7 @@ function PickTheAds({
           <button
             type="button"
             className="text-button outlined tap-area"
-            disabled={busy !== null}
+            disabled={!fresh || busy !== null}
             onClick={() => void skip()}
           >
             Skip
