@@ -31,9 +31,11 @@ from . import (
 )
 from .lines import ALL_SHARED
 from .models import Row, SharedAnswer, Visit
-from .words import best_play, reached_the_end, why_not_played
+from .words import best_play, reached_the_end, whose, why_not_played
 
 ANSWER_CUT = 80
+# What proves that a browser is another shop's too.
+MADE, USED = "made that account", "used that account"
 # An account this close to a visit was made in it.
 _JUST_MADE = timedelta(minutes=2)
 # An email thread's link in a chat's name says nothing to a reader (frontend: sessionTitle.ts).
@@ -768,14 +770,14 @@ def _story(shop: Shop, found: Everything) -> dict[str, Any]:
             for video in sorted(shop.videos, key=_newest_sent_first)
         ],
         "blocks": (
-            story.told(timeline.gathered(user), lambda viewers: _other_shops(shop, found, viewers))
+            story.told(timeline.gathered(user), lambda viewers: other_shops(shop, found, viewers))
             if user
             else []
         ),
     }
 
 
-def _other_shops(
+def other_shops(
     shop: Shop, found: Everything, viewers: set[str]
 ) -> dict[str, list[dict[str, Any]]]:
     """What proves that these browsers are another shop's too, by browser: it made or used that
@@ -786,7 +788,9 @@ def _other_shops(
 
     def add(viewer: str, other: Shop, what: str, at: datetime) -> None:
         email = other.email or (timeline.email_of(other.person.user) if other.person else "")
-        one = known.setdefault((viewer, other.key), {"email": email or other.name, "did": []})
+        one = known.setdefault(
+            (viewer, other.key), {"email": email or other.name, "name": other.name, "did": []}
+        )
         one["did"].append({"what": what, "at": at})
 
     used: set[tuple[str, int]] = set()
@@ -803,9 +807,7 @@ def _other_shops(
         joined = visit.user.date_joined
         # The page opens a moment after the account is made in it.
         made = visit.started_at - _JUST_MADE <= joined <= visit.started_at + _JUST_MADE
-        what, at = (
-            ("made that account", joined) if made else ("used that account", visit.started_at)
-        )
+        what, at = (MADE, joined) if made else (USED, visit.started_at)
         add(visit.viewer, its, what, at)
     for viewer, key in known:
         other = found.shops[key]
@@ -928,8 +930,7 @@ class _People:
         if links:
             its = {one.pk for one in self.shop.links}
             name = next((self.shop.name for one in links if one.pk in its), links[0].shop_name)
-            of = f"{name}'" if name.endswith("s") else f"{name}'s"
-            return {"words": f"opened {of} own link", "sure": True}
+            return {"words": f"opened {whose(name)} own link", "sure": True}
         if self.number[viewer] > 1:
             words = "can't tell who: a second device, or someone it was forwarded to"
             return {"words": words, "sure": False}

@@ -273,7 +273,8 @@ class StaffViewer(models.Model):
 
 class OwnAccount(models.Model):
     """An account staff marked as their own on Activity's Chats: a test account that is not
-    staff. Only that tab reads it, and lists its chats apart from the shops'."""
+    staff. That tab lists its chats apart from the shops', and In the app the account
+    (staff_looks.own_accounts)."""
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"

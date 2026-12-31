@@ -17,6 +17,7 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/fix-pointer/", api.FixPointer.as_view()),
     path("activity/", api.Everyone.as_view()),
     path("activity/links/", api.Links.as_view()),
+    path("activity/in-the-app/", api.InTheApp.as_view()),
     path("activity/shops/", api.Shops.as_view()),
     path("activity/shops/days/", api.SentDays.as_view()),
     path("activity/shops/one/", api.OneShop.as_view()),

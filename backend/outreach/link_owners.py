@@ -4,6 +4,7 @@ nobody's."""
 
 import re
 
+from activity.words import whose
 from chat.models import SharedVideo
 
 from . import chats, shop_links
@@ -43,10 +44,6 @@ def _is_its(link: ShopLink, thread: OutreachThread) -> bool:
 
 def shop_of(link: ShopLink) -> str:
     return str(link.thread or link)
-
-
-def whose(shop: str) -> str:
-    return f"{shop}'" if shop.lower().endswith("s") else f"{shop}'s"
 
 
 def problems(emails: list[tuple[OutreachThread, str]]) -> list[str]:

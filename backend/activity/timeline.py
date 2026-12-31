@@ -642,8 +642,12 @@ class Gathered:
     @property
     def live(self) -> Visit | None:
         """The visit that is open now."""
-        now = timezone.now()
-        return next((one for one in reversed(self.visits) if _live(one, now)), None)
+        return newest_live(self.visits)
+
+
+def newest_live(visits: list[Visit]) -> Visit | None:
+    now = timezone.now()
+    return next((one for one in reversed(visits) if _live(one, now)), None)
 
 
 @dataclass
@@ -657,8 +661,10 @@ class _Story:
     notes: list[str]
 
 
-def gathered(user: User, *, raw: bool = False) -> Gathered:
-    (person,) = people([user])
+def gathered(user: User, *, person: Person | None = None, raw: bool = False) -> Gathered:
+    """`person`: the account's own, when it was read already."""
+    if person is None:
+        (person,) = people([user])
     chats = {
         chat.pk: chat
         for chat in Session.objects.filter(owner=user).only(

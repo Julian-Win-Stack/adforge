@@ -11,6 +11,8 @@ import type {
   ActivityRow,
   ActivityStep,
   ActivityVideo,
+  CameShop,
+  InTheApp,
   RowGroup,
   SentDays,
   SentRow,
@@ -28,6 +30,7 @@ import type {
   WholeShop,
 } from "./activityApi";
 import { sessionTitle } from "./sessionTitle";
+import { ShopStoryView } from "./ShopStory";
 
 const NOW = "2026-12-16T12:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -301,6 +304,47 @@ const QUIET_DAY = {
   answered: 0,
   started_after: 0,
 };
+const CAME: CameShop = {
+  key: COPPERLINE.key,
+  name: "Copperline",
+  email: "hello@copperline.example",
+  finished_ads: 1,
+  how_far: { words: "Tapped the card button", money: true },
+  on_now_since: null,
+  day: "Today",
+  lines: [
+    { at: "1:01 AM", kind: "visit", tag: "18 min · 4 on screen", words: "Played finished ad 1" },
+    { at: "12:56 AM", kind: "video", tag: "video you emailed", words: "Watched Ad 1 to the end" },
+  ],
+  more: 2,
+  visits: "4 real visits on 2 days · before today: Dec 12",
+  warnings: ["This browser also made Birch's account (Dec 14, 12:02 PM)"],
+};
+const IN_THE_APP: InTheApp = {
+  counts: { shops: 2, finished: 1, tapped: 1, saved: 0, today: 1 },
+  shops: [
+    CAME,
+    {
+      ...CAME,
+      key: "account:13",
+      name: "second@example.com",
+      email: "",
+      on_now_since: "1:12 AM",
+      finished_ads: 0,
+      how_far: { words: "Signed up", money: false },
+      day: "Today",
+      lines: [{ at: "1:14 AM", kind: "now", tag: "now", words: "Played finished ad 1" }],
+      more: 0,
+      visits: "",
+      warnings: [],
+    },
+  ],
+  never_started: [
+    { key: "shop:birch", name: "Birch & Bloom", email: "info@birch.example", opened: "Dec 14" },
+  ],
+  own: [{ account: 4, email: "staff@example.com", last_seen: "today, 1:10 AM" }],
+};
+
 /** Copperline opened Monday's video; eight shops didn't open Wednesday's. */
 const DAYS: SentDays = {
   days: [
@@ -391,8 +435,10 @@ const STORY_BLOCK: StoryBlock = {
   sentence: "Sent a message",
   by_staff: false,
   live: false,
+  real: true,
   also: [
     {
+      name: "Birch",
       email: "info@birch.example",
       did: [{ what: "opened its video Ad 2", at: "2026-12-16T08:53:58Z" }],
     },
@@ -647,6 +693,7 @@ function fakeBackend({ staff, now }: { staff: boolean; now?: "whole" | "paged" }
         not_confirmed: [{ email: "waiting@example.com", at: "2026-12-16T10:30:05Z" }],
       });
     }
+    if (path === "/api/activity/in-the-app/") return Response.json(IN_THE_APP);
     if (path === "/api/activity/shops/days/") return Response.json(DAYS);
     if (path === "/api/activity/shops/one/") {
       if (![COPPERLINE.key, "account:12"].includes(asked.searchParams.get("key")!)) {
@@ -758,7 +805,7 @@ test("the /activity address opens Activity at once for staff", async () => {
   render(<App />);
 
   const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
-  expect(await dialog.findByRole("button", { name: "Open Birch & Bloom" })).toBeTruthy();
+  expect(await dialog.findByRole("button", { name: "Open second@example.com" })).toBeTruthy();
 });
 
 test("a shop owner has no Activity in the menu, and /activity shows the normal app", async () => {
@@ -782,11 +829,17 @@ async function shopTimeline() {
   return { dialog, timeline };
 }
 
-/** Activity on its list of shops. */
-async function shopsList() {
+/** Activity as its address opens it. */
+async function activity() {
   window.history.replaceState(null, "", "/activity");
   render(<App />);
-  const dialog = within(await screen.findByRole("dialog", { name: "Activity" }));
+  return within(await screen.findByRole("dialog", { name: "Activity" }));
+}
+
+/** Activity on its list of shops. */
+async function shopsList() {
+  const dialog = await activity();
+  act(() => dialog.getByRole("tab", { name: "Shops" }).click());
   await dialog.findByRole("list", { name: "Shops" });
   const names = () =>
     within(dialog.getByRole("list", { name: "Shops" }))
@@ -1323,4 +1376,80 @@ test("By day lists the videos no email was found for", async () => {
   expect(dialog.getByRole("list", { name: "Videos with no email found" }).textContent).toBe(
     "Birch & Bloom · link made Dec 13 · 2 videos · 1 opened",
   );
+});
+
+test("In the app tells the last day each shop came, how far it got and who it may be", async () => {
+  fakeBackend({ staff: true });
+  const dialog = await activity();
+  const shops = within(await dialog.findByRole("list", { name: "Shops in the app" }));
+  const [first, second] = shops
+    .getAllByRole("listitem")
+    .filter((one) => one.classList.contains("came-row"));
+  expect(dialog.getByText("2 shops have an account.").parentElement!.textContent).toContain(
+    "1 finished an ad · 1 tapped the card button · none saved a card · 1 came today.",
+  );
+  for (const words of [
+    "1 ad",
+    "Tapped the card button",
+    "Today",
+    "1:01 AM 18 min · 4 on screen Played finished ad 1",
+    "12:56 AM video you emailed Watched Ad 1 to the end",
+    "+2 more that day",
+    "4 real visits on 2 days · before today: Dec 12",
+    "This browser also made Birch's account (Dec 14, 12:02 PM)",
+  ]) {
+    expect(first.textContent).toContain(words);
+  }
+  expect(second.textContent).toBe(
+    "second@example.com0 ads Signed upOn now · since 1:12 AM1:14 AM now Played finished ad 1",
+  );
+});
+
+test("a shop opened from In the app leads back to it, and an open group stays open", async () => {
+  const backend = fakeBackend({ staff: true });
+  const user = setup();
+  const dialog = await activity();
+  const group = await dialog.findByRole("button", {
+    name: /Opened their own link, never started · 1 · newest: Dec 14/,
+  });
+  await user.click(group);
+  const asks = () => backend.requests.filter((url) => url === "/api/activity/in-the-app/").length;
+  const before = asks();
+  await act(async () => vi.advanceTimersByTime(30_000));
+  await waitFor(() => expect(asks()).toBe(before + 1));
+  expect(dialog.getByRole("button", { name: "Open Birch & Bloom" })).toBeTruthy();
+
+  await user.click(dialog.getByRole("button", { name: "Open Copperline" }));
+  await user.click(await dialog.findByRole("button", { name: "Back to In the app" }));
+  expect(dialog.queryByRole("region", { name: "Copperline" })).toBeNull();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Open Copperline" })),
+  );
+});
+
+test("quick looks next to each other are one line, which opens to show them", async () => {
+  const user = setup();
+  const look = (day: number, more: Partial<StoryBlock> = {}): StoryBlock => ({
+    ...STORY_BLOCK,
+    start: `2026-12-${day}T09:00:05Z`,
+    end: `2026-12-${day}T09:00:09Z`,
+    real: false,
+    also: [],
+    ...more,
+  });
+  render(
+    <ShopStoryView
+      story={{
+        videos: [],
+        blocks: [look(14), look(13, { by_staff: true }), look(12), look(11), look(10)],
+      }}
+      noPerson={null}
+      onOpenChat={() => {}}
+      onOpenTimeline={() => {}}
+    />,
+  );
+  const shown = () => screen.getAllByRole("region", { name: /9:00:05 AM/ }).length;
+  expect(shown()).toBe(2);
+  await user.click(screen.getByRole("button", { name: "3 quick looks · Dec 10 to Dec 12" }));
+  expect(shown()).toBe(5);
 });

@@ -23,7 +23,7 @@ from .shops import (
     watched_by,
     watched_line,
 )
-from .words import PACIFIC, duration
+from .words import day_of, duration, short_day, time_of_day
 
 # In the order the page shows them.
 COUNTS = ("sent", "opened", "watched", "end", "pressed_download", "answered", "started_after")
@@ -77,7 +77,7 @@ def by_day(base_url: str) -> dict[str, Any]:
     """GET /api/activity/shops/days/: every day Julian sent a video, newest first."""
     found = Everything()
     sent = _by_day(found)
-    began = _day_of(found.began.opens)
+    began = day_of(found.began.opens)
     return {
         "days": [_day(day, sent[day], began, base_url) for day in sorted(sent, reverse=True)],
         "no_email": _no_email(found),
@@ -92,7 +92,7 @@ def _by_day(found: Everything) -> dict[date, list[_Sent]]:
         for one in shop.videos:
             # A thread that came in since the threads were read is there on the next look.
             if one.emailed_at and one.first_thread in found.threads:
-                its[_day_of(one.emailed_at)].append(one)
+                its[day_of(one.emailed_at)].append(one)
         for nth, day in enumerate(sorted(its), start=1):
             videos = sorted(its[day], key=_in_their_order)
             at, first = min(
@@ -148,7 +148,7 @@ def _day(day: date, sent: list[_Sent], began: date, base_url: str) -> dict[str, 
         "day": day.isoformat(),
         "name": f"{day:%a %b} {day.day}",
         "counts": {name: counts[name] for name in COUNTS},
-        "note": (f"Opens were not recorded before {_short(began)}." if day < began else ""),
+        "note": (f"Opens were not recorded before {short_day(began)}." if day < began else ""),
         "opened": [_opened_row(one, base_url) for _, one in opened],
         "not_opened": [_row(one) | {"app": _app(one, short=True)} for one in not_opened],
     }
@@ -174,7 +174,7 @@ def _row(sent: _Sent) -> dict[str, Any]:
         "reason": sent.shop.reason,
         "nth": sent.nth,
         "typed_by_hand": sent.by_hand,
-        "sent": f"{_clock(sent.at)} · {where}",
+        "sent": f"{time_of_day(sent.at)} · {where}",
     }
 
 
@@ -231,9 +231,9 @@ def _first_open(sent: _Sent) -> dict[str, Any]:
     more = [f"on {' and '.join(devices)}"] if devices else []
     if opens > 1:
         more.append(f"opened {opens} times")
-    same_day = _day_of(at) == _day_of(sent.at)
+    same_day = day_of(at) == day_of(sent.at)
     return {
-        "at": _clock(at) if same_day else f"{_short(_day_of(at))}, {_clock(at)}",
+        "at": time_of_day(at) if same_day else f"{short_day(day_of(at))}, {time_of_day(at)}",
         "after": f"{_length(at - video.sent_at)} after"
         if at >= video.sent_at
         else "before this email",
@@ -272,13 +272,13 @@ def _no_email(found: Everything) -> dict[str, Any]:
     groups: dict[tuple[date, str], tuple[str, list[SentVideo]]] = {}
     for key, name, one in named:
         if one.emailed_at is None:
-            groups.setdefault((_day_of(one.link.made_at), key), (name, []))[1].append(one)
+            groups.setdefault((day_of(one.link.made_at), key), (name, []))[1].append(one)
     return {
         "videos": sum(len(videos) for _, videos in groups.values()),
         "shops": [
             {
                 "name": name,
-                "made": _short(made),
+                "made": short_day(made),
                 "videos": len(videos),
                 "opened": sum(one.opened for one in videos),
             }
@@ -290,20 +290,6 @@ def _no_email(found: Everything) -> dict[str, Any]:
 
 
 # --- Times, as Julian reads them ---
-
-
-def _day_of(when: datetime) -> date:
-    return when.astimezone(PACIFIC).date()
-
-
-def _short(day: date) -> str:
-    return f"{day:%b} {day.day}"
-
-
-def _clock(when: datetime) -> str:
-    """ "3:48 PM"."""
-    local = when.astimezone(PACIFIC)
-    return f"{local:%I:%M %p}".lstrip("0")
 
 
 def _length(length: timedelta) -> str:

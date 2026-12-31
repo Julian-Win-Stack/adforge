@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { ShopStory, StoryBlock, StoryRow, StoryVideo } from "./activityApi";
 import {
   dayHeading,
@@ -6,6 +6,7 @@ import {
   exactTime,
   fullTime,
   sameDay,
+  shortDay,
   timeOfDay,
   When,
 } from "./activityParts";
@@ -62,18 +63,76 @@ export function ShopStoryView({
       {blocks.length === 0 && (
         <p className="activity-quiet">{noPerson ?? "Nothing recorded in the app yet."}</p>
       )}
-      {blocks.map((block) => (
-        <Block
-          key={block.start}
-          block={block}
-          today={sameDay(block.start, now)}
-          open={(sameDay(block.start, now) || sameDay(block.end, now)) !== turned.has(block.start)}
-          onTurn={() => turn(block.start)}
-          onOpenChat={onOpenChat}
-          onOpenTimeline={() => onOpenTimeline(block.start)}
-        />
-      ))}
+      {runs(blocks).map((run) => {
+        const told = run.map((block) => (
+          <Block
+            key={block.start}
+            block={block}
+            today={sameDay(block.start, now)}
+            open={
+              (sameDay(block.start, now) || sameDay(block.end, now)) !== turned.has(block.start)
+            }
+            onTurn={() => turn(block.start)}
+            onOpenChat={onOpenChat}
+            onOpenTimeline={() => onOpenTimeline(block.start)}
+          />
+        ));
+        // Named by its first look, which stays while newer ones come in.
+        const first = run[run.length - 1].start;
+        return run.length === 1 ? (
+          told
+        ) : (
+          <QuickLooks key={`looks ${first}`} many={run.length} first={first} last={run[0].start}>
+            {told}
+          </QuickLooks>
+        );
+      })}
     </section>
+  );
+}
+
+const isQuickLook = (block: StoryBlock) => !block.real && !block.by_staff && !block.live;
+
+/** The blocks, with quick looks that follow each other together. */
+function runs(blocks: StoryBlock[]): StoryBlock[][] {
+  const found: StoryBlock[][] = [];
+  for (const block of blocks) {
+    const last = found[found.length - 1];
+    if (last && isQuickLook(last[0]) && isQuickLook(block)) last.push(block);
+    else found.push([block]);
+  }
+  return found;
+}
+
+/** A run of quick looks as one line, which a press opens. */
+function QuickLooks({
+  many,
+  first,
+  last,
+  children,
+}: {
+  many: number;
+  first: string;
+  last: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const days = sameDay(first, last) ? shortDay(first) : `${shortDay(first)} to ${shortDay(last)}`;
+  return (
+    <>
+      <button
+        type="button"
+        className="story-looks tap-area"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <ChevronIcon size={14} />
+        <span>
+          {many} quick looks · {days}
+        </span>
+      </button>
+      {open && children}
+    </>
   );
 }
 
