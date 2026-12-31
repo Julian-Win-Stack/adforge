@@ -60,8 +60,12 @@ export function fullTime(at: string): string {
 
 /** A date and time with seconds, for tables and lists: "Dec 15, 9:50:00 PM". */
 export function dateTime(at: string): string {
-  const date = new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return `${date}, ${timeOfDay(at)}`;
+  return `${shortDay(at)}, ${timeOfDay(at)}`;
+}
+
+/** A day without its weekday: "Dec 15". */
+export function shortDay(at: string): string {
+  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 /** The heading that starts a day on the timeline: "Tue Dec 15". */
@@ -110,7 +114,7 @@ export function dayAndMinute(at: string, after: string | null = null): string {
   const when = new Date(at);
   const time = plain(when.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
   if (after !== null && new Date(after).toDateString() === when.toDateString()) return time;
-  return `${when.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+  return `${shortDay(at)}, ${time}`;
 }
 
 /** When someone was last seen, as a row says it: "3 h ago". */

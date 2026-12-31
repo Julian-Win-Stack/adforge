@@ -4,7 +4,7 @@ details and keeps the sentence it always had."""
 
 import re
 from collections.abc import Set
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -28,9 +28,27 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 
 def pacific(when: datetime) -> str:
     """`when` in Pacific time, like "Dec 18, 12:19 AM PT"."""
-    local = when.astimezone(PACIFIC)
-    hour = local.strftime("%I").lstrip("0")
-    return f"{local:%b} {local.day}, {hour}:{local:%M %p} PT"
+    return f"{moment(when)} PT"
+
+
+def moment(when: datetime) -> str:
+    """`when` in Pacific time, on a page that says so itself: "Dec 18, 12:19 AM"."""
+    return f"{short_day(day_of(when))}, {time_of_day(when)}"
+
+
+def day_of(when: datetime) -> date:
+    """The Pacific day `when` is on."""
+    return when.astimezone(PACIFIC).date()
+
+
+def short_day(day: date) -> str:
+    """ "Dec 18"."""
+    return f"{day:%b} {day.day}"
+
+
+def time_of_day(when: datetime) -> str:
+    """ "3:48 PM", in Pacific time."""
+    return f"{when.astimezone(PACIFIC):%I:%M %p}".lstrip("0")
 
 
 def row_words(row: Row) -> str:
@@ -501,6 +519,10 @@ def _device(said: dict[str, Any]) -> str:
     return f" on {_a(said['device'])} in {said.get('browser')}" if said.get("device") else ""
 
 
+def whose(name: str) -> str:
+    return f"{name}'" if name.lower().endswith("s") else f"{name}'s"
+
+
 def capital(words: str) -> str:
     return words[:1].upper() + words[1:]
 
@@ -587,6 +609,11 @@ def play_briefly(said: dict[str, Any]) -> str:
         return f"Pressed play on {video}, but it never started"
     far = "the end" if reached_the_end(said) else played_to(said)
     return f"Played {video} to {far}{', started by itself' if said.get('auto') else ''}"
+
+
+def tried_to_save(kind: str, said: dict[str, Any]) -> bool:
+    """Whether it is a right-click or long press on a video whose save menu the app keeps off."""
+    return kind == Row.Kind.MENU_OPENED and bool(said.get("blocked")) and said.get("on") == "video"
 
 
 def moved(said: dict[str, Any]) -> bool:

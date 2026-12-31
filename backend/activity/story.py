@@ -20,6 +20,8 @@ from .models import Row, SharedAnswer, Visit
 # own 30 minutes.
 AWAY = timedelta(minutes=10)
 LONG_AWAY = timedelta(minutes=1)
+# With nothing done, the app on their screen for less than this is a quick look.
+_LOOKED = timedelta(seconds=30)
 # Longer words are cut, and all of them come beside the cut ones.
 CUT = 200
 # The chat that opens this soon after they came is the one they came to.
@@ -27,6 +29,8 @@ _COMING_IN = timedelta(minutes=1)
 # What a press did, when the app keeps it as a row of its own, is this close to it.
 _SOON = timedelta(seconds=5)
 _AT_THE_END = timedelta(seconds=1)
+# The id of the row that says how a block ended.
+_END = "end"
 
 _CAME = {"link_opened", "signed_in", "visit_started"}
 _WRITTEN = {"message", "idea_picked", "fixes_sent", "page_pasted"}
@@ -63,6 +67,9 @@ _PROBLEMS = {
     "video_failed",
     "sign_in_failed",
 }
+# The groups of lines (lines.py) that are things a person does. Coming, going and looking are not.
+_THINGS = {"videos", "presses", "typing", "messages", "money"}
+_ACCOUNT = {"signed_up", "password_set"}
 # Where a press is on the offer or its card box.
 _OFFER_AREAS = {"Offer box", "Julian's video", "Pay done"}
 _DONE_BY_THE_OFFER = {"card_tapped", "more_ads_asked"}
@@ -98,8 +105,18 @@ class _Told:
     chat: uuid.UUID | None = None
     warn: bool = False
 
+    @property
+    def _whole(self) -> str:
+        return self.said.replace("**", "").strip()
+
+    def in_a_line(self, chats: Mapping[uuid.UUID, Session]) -> str:
+        chat = chats.get(self.chat) if self.chat else None
+        words_said = f": “{stuck_alerts.cut(self._whole, CUT)}”" if self._whole else ""
+        after = f" {self.after}" if self.after else ""
+        return f"{self.what}{words_said}{after}{f' “{chat.name}”' if chat and chat.name else ''}"
+
     def as_json(self, chats: Mapping[uuid.UUID, Session]) -> dict[str, Any]:
-        whole = self.said.replace("**", "").strip()
+        whole = self._whole
         said = stuck_alerts.cut(whole, CUT) if whole else ""
         return {
             "id": self.id,
@@ -167,37 +184,133 @@ def blocks(
 ) -> list[dict[str, Any]]:
     """`lines` and `visits` in time order, as the times they came to the app, newest first."""
     chats, also = chats or {}, also or {}
-    spans = sittings.split(lines, visits, AWAY)
+    found = []
+    before: Time | None = None
+    for one in times(lines, visits, pages_that_tell=pages_that_tell, live=live):
+        found.append(
+            {
+                "start": one.start,
+                "end": one.end,
+                "length_seconds": round((one.end - one.start).total_seconds()),
+                "away_seconds": (
+                    round((one.start - before.end).total_seconds()) if before else None
+                ),
+                "devices": sittings.devices(one.span.visits),
+                "sentence": one.sentence,
+                "by_staff": one.by_staff,
+                "real": one.real,
+                "live": one.live is not None,
+                "also": also_of(one.browsers, also),
+                "rows": [row.as_json(chats) for row in one.rows(said or {})],
+            }
+        )
+        before = one
+    return found[::-1]
+
+
+@dataclass
+class Time:
+    """One time they came to the app. In the app and the emails about visits read it as an open
+    shop's story does."""
+
+    span: sittings.Sitting
+    # What the story reads: folded, in time order.
+    lines: list[Line]
+    pages_that_tell: set[str]
+    # The visit that is open now.
+    live: Visit | None = None
+
+    @property
+    def start(self) -> datetime:
+        return self.span.start
+
+    @property
+    def end(self) -> datetime:
+        return self.span.end
+
+    @property
+    def by_staff(self) -> bool:
+        return sittings.by_staff(self.span.visits)
+
+    @property
+    def on_screen(self) -> timedelta | None:
+        """How long the shop had the app on its screen. None when no visit of its was kept."""
+        its = [(one.started_at, sittings.end_of(one)) for one in self._visits]
+        spans = sittings.merged(its)
+        return sum((end - start for start, end in spans), timedelta(0)) if spans else None
+
+    @property
+    def real(self) -> bool:
+        """A real visit: not staff's, and the shop did something, or had the app on its screen
+        for 30 seconds or more. Any other that is not staff's is a quick look: a tab that
+        reloads itself, a back button."""
+        if self.by_staff:
+            return False
+        return any(map(_a_thing_done, self.lines)) or (self.on_screen or timedelta(0)) >= _LOOKED
+
+    @property
+    def sentence(self) -> str:
+        """What happened. What staff did while the shop was there too is no part of it."""
+        lines = [one for one in self.lines if self.by_staff or not one.by_staff]
+        return sittings.sentence([one for one in lines if one.by == "owner"], lines)
+
+    @property
+    def browsers(self) -> set[str]:
+        """The viewer ids of the shop's browsers."""
+        return {one.viewer for one in self._visits if one.viewer}
+
+    @property
+    def _visits(self) -> list[Visit]:
+        return [one for one in self.span.visits if not one.by_staff]
+
+    def rows(self, said: Mapping[int, Said]) -> list[_Told]:
+        live = self.live is not None
+        return _Block(self.span, self.lines, said, self.pages_that_tell, live).rows()
+
+
+def times(
+    lines: list[Line],
+    visits: list[Visit],
+    *,
+    pages_that_tell: set[str] | None = None,
+    live: Visit | None = None,
+) -> list[Time]:
+    """The times they came to the app, oldest first."""
+    spans, told = sittings.split(lines, visits, AWAY), pages_that_tell or set()
     if not spans:
         return []
     its: dict[int, list[Line]] = defaultdict(list)
-    for line in folding.folded(lines, visits, pages_that_tell or set(), AWAY):
+    for line in folding.folded(lines, visits, told, AWAY):
         its[sittings.number_at(spans, line.at)].append(line)
-    found = []
-    before: sittings.Sitting | None = None
-    for span in spans:
-        own = _theirs(its[span.number], span)
-        here = live is not None and live in span.visits
-        rows = _Block(span, own, said or {}, pages_that_tell or set(), here).rows()
-        browsers = {one.viewer for one in span.visits if not one.by_staff}
-        found.append(
-            {
-                "start": span.start,
-                "end": span.end,
-                "length_seconds": round((span.end - span.start).total_seconds()),
-                "away_seconds": (
-                    round((span.start - before.end).total_seconds()) if before else None
-                ),
-                "devices": sittings.devices(span.visits),
-                "sentence": sittings.sentence([one for one in own if one.by == "owner"], own),
-                "by_staff": sittings.by_staff(span.visits),
-                "live": here,
-                "also": _joined(shop for one in sorted(browsers) for shop in also.get(one, [])),
-                "rows": [one.as_json(chats) for one in rows],
-            }
-        )
-        before = span
-    return found[::-1]
+    return [
+        Time(span, _theirs(its[span.number], span), told, live if live in span.visits else None)
+        for span in spans
+    ]
+
+
+def visits(found: timeline.Gathered) -> list[Time]:
+    """The times the shop itself came, oldest first: what staff did in its account is left out
+    before the times are told apart, so that a look of theirs makes no visit longer."""
+    its = [one for one in found.visits if not one.by_staff]
+    lines = [one for one in found.lines if not one.by_staff]
+    live = timeline.newest_live(its)
+    return times(lines, its, pages_that_tell=found.told, live=live)
+
+
+def _a_thing_done(line: Line) -> bool:
+    """Whether the shop did this itself, in the app. Coming, leaving, scrolling and problems of
+    the app's are none, nor is a video that played by itself."""
+    if line.by != "owner" or line.by_staff or line.before_sign_in:
+        return False
+    if line.kind == Row.Kind.PLAY:
+        return not line.details.get("auto")
+    return line.group in _THINGS or line.kind in _ACCOUNT
+
+
+def newest_told(time: Time, found: timeline.Gathered) -> tuple[datetime, str] | None:
+    """The newest thing the story tells of a time they came, in one line, with when it was."""
+    rows = [one for one in time.rows(_said(time.lines)) if one.id != _END]
+    return (rows[-1].at, rows[-1].in_a_line(found.chats)) if rows else None
 
 
 def _theirs(lines: list[Line], span: sittings.Sitting) -> list[Line]:
@@ -214,13 +327,22 @@ def _theirs(lines: list[Line], span: sittings.Sitting) -> list[Line]:
     return lines[:after]
 
 
+def also_of(
+    browsers: Iterable[str], known: Mapping[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """The other shops these browsers are `known` as."""
+    return _joined(shop for one in sorted(browsers) for shop in known.get(one, []))
+
+
 def _joined(shops: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The other shops two or more browsers are known as, each shop once with all that shows it."""
+    names: dict[str, str] = {}
     did: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for one in shops:
+        names[one["email"]] = one["name"]
         did[one["email"]] += one["did"]
     return [
-        {"email": email, "did": sorted(its, key=lambda one: one["at"])}
+        {"email": email, "name": names[email], "did": sorted(its, key=lambda one: one["at"])}
         for email, its in did.items()
     ]
 
@@ -315,6 +437,9 @@ class _Block:
                 case Row.Kind.PLAY if words.moved(details) or not details.get("auto"):
                     brief = words.play_briefly(details) if "started" in details else line.label
                     self._add(line, "shop", brief, warn=line.warn)
+                case Row.Kind.MENU_OPENED if words.tried_to_save(line.kind, details):
+                    what = f"Tried to save {words.file_name(details)} (blocked)"
+                    self._add(line, "shop", what)
                 case "away":
                     self._away(line)
                 case Row.Kind.SIGNED_OUT:
@@ -418,7 +543,7 @@ class _Block:
     def _ended(self) -> None:
         """How the block ended, as far as it is known: with no visit, nothing says so."""
         if self.live:
-            self.found.append(_Told("end", self.span.end, "shop", "Still here"))
+            self.found.append(_Told(_END, self.span.end, "shop", "Still here"))
             return
         near = self.span.end - _AT_THE_END
         if self.out and self.out.at >= near:
@@ -435,7 +560,7 @@ class _Block:
                 what = "Left: switched away and didn't come back"
             elif not last.ended_how and last.page in self.pages_that_tell:
                 what = "Left: the page stopped answering"
-        self.found.append(_Told("end", self.span.end, "shop", what))
+        self.found.append(_Told(_END, self.span.end, "shop", what))
 
 
 def _problem_kind(line: Line) -> str:
@@ -528,18 +653,7 @@ def _viewer(rows: list[Row], answer: SharedAnswer | None) -> dict[str, Any]:
     else:
         watched = words.shared_words(wrong) if wrong else "didn't press play"
     did = [f"played {words.times(len(plays))}"] if len(plays) > 1 else []
-    if of(Row.Kind.SHARED_DOWNLOAD):
-        did.append("downloaded")
-    if of(Row.Kind.SHARED_LOCKED):
-        did.append("pressed Download and was asked for a card")
-    if of(Row.Kind.SHARED_CARD):
-        did.append("opened the card page")
-    if answer:
-        label = SharedAnswer.Answer(answer.answer).label
-        own = answer.answer == SharedAnswer.Answer.OWN_WORDS
-        did.append(f"wrote “{answer.text}”" if own else f"answered “{label}”")
-        if answer.text and not own:
-            did.append(f"wrote “{answer.text}”")
+    did += _did_besides_playing(rows, answer)
     opened = of(Row.Kind.SHARED_OPENED) or rows
     times = [one.at for one in opened] or ([answer.answered_at] if answer else [])
     return {
@@ -552,3 +666,40 @@ def _viewer(rows: list[Row], answer: SharedAnswer | None) -> dict[str, Any]:
         "warn": best is None and wrong is not None,
         "did": did,
     }
+
+
+def _did_besides_playing(rows: list[Row], answer: SharedAnswer | None) -> list[str]:
+    kinds = {one.kind for one in rows}
+    did = [
+        said
+        for kind, said in (
+            (Row.Kind.SHARED_DOWNLOAD, "downloaded"),
+            (Row.Kind.SHARED_LOCKED, "pressed Download and was asked for a card"),
+            (Row.Kind.SHARED_CARD, "opened the card page"),
+        )
+        if kind in kinds
+    ]
+    if answer:
+        label = SharedAnswer.Answer(answer.answer).label
+        own = answer.answer == SharedAnswer.Answer.OWN_WORDS
+        did.append(f"wrote “{answer.text}”" if own else f"answered “{label}”")
+        if answer.text and not own:
+            did.append(f"wrote “{answer.text}”")
+    return did
+
+
+def on_a_video(name: str, rows: list[Row], answer: SharedAnswer | None) -> str:
+    """What one person did with one video staff sent, in a sentence. `rows` are newest first."""
+    plays = [one for one in rows if one.kind == Row.Kind.SHARED_PLAY and words.moved(one.details)]
+    if plays:
+        best = words.best_play(plays).details
+        ended = sum(words.reached_the_end(one.details) for one in plays)
+        far = "the end" if ended else words.played_to(best)
+        every = f" {words.times(ended)}" if ended == len(plays) > 1 else ""
+        did = [f"watched {name} to {far}{every}"]
+        if len(plays) > 1 and not every:
+            did.append(f"played {words.times(len(plays))}")
+    else:
+        wrong = words.why_not_played(rows)
+        did = [f"opened {name}", *([words.shared_words(wrong)] if wrong else [])]
+    return words.capital(", ".join(did + _did_besides_playing(rows, answer)))

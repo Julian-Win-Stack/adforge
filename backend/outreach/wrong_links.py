@@ -17,11 +17,11 @@ from django.utils import timezone
 from activity import staff_mail
 from activity.models import Mailed
 from activity.stuck_alerts import cut
+from activity.words import whose
 from adforge import monitoring
 from chat.models import SharedVideo
 
 from . import chats, draft_writing, drafts, link_lock, link_owners
-from .link_owners import whose
 from .models import OutreachMessage, OutreachSettings, ShopLink, WrongLink
 from .newest_words import newest_words
 

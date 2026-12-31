@@ -326,6 +326,44 @@ export type SentVideo = {
   mine: SharedLinkRow[];
 };
 
+/** The shops with an account, by when each last really came. Days and times are Pacific. */
+export type InTheApp = {
+  counts: { shops: number; finished: number; tapped: number; saved: number; today: number };
+  /** Whoever is on now first, then the newest first. */
+  shops: CameShop[];
+  /** Opened their own link and have no account, the newest open first. */
+  never_started: { key: string; name: string; email: string; opened: string }[];
+  /** Staff's own accounts, which count nowhere. */
+  own: { account: number; email: string; last_seen: string | null }[];
+};
+
+export type CameShop = {
+  key: string;
+  name: string;
+  /** Empty when it is the name. */
+  email: string;
+  finished_ads: number;
+  /** The furthest step it reached; `money` for one about its card or a payment. */
+  how_far: { words: string; money: boolean };
+  on_now_since: string | null;
+  /** The last day it came: "Today", "Wed Dec 23". */
+  day: string;
+  /** What it did that day, newest first, and how many lines were left out. */
+  lines: CameLine[];
+  more: number;
+  /** Its visits so far: "4 real visits on 2 days · before today: Dec 22". */
+  visits: string;
+  warnings: string[];
+};
+
+export type CameLine = {
+  at: string;
+  kind: "now" | "visit" | "video";
+  /** How long the visit was, or which kind of line it is. */
+  tag: string;
+  words: string;
+};
+
 /** What one shop did, told from the start: the videos it was sent, and each time it came. */
 export type ShopStory = {
   videos: StoryVideo[];
@@ -365,8 +403,10 @@ export type StoryBlock = {
   sentence: string;
   by_staff: boolean;
   live: boolean;
+  /** The shop did something, or had the app on its screen for 30 seconds; else a quick look. */
+  real: boolean;
   /** Other shops this browser is known to be too, with what shows it. */
-  also: { email: string; did: { what: string; at: string }[] }[];
+  also: { name: string; email: string; did: { what: string; at: string }[] }[];
   rows: StoryRow[];
 };
 
@@ -503,6 +543,11 @@ export async function activityLinks(): Promise<ActivityLinks> {
 /** Every shop with how far it got, and how many got to each step. */
 export async function listShops(): Promise<ShopList> {
   return answer<ShopList>(await apiFetch("/api/activity/shops/"));
+}
+
+/** Every shop with an account, with the last day it came and what it did then. */
+export async function inTheApp(): Promise<InTheApp> {
+  return answer<InTheApp>(await apiFetch("/api/activity/in-the-app/"));
 }
 
 /** Every day videos were sent, with what each shop did with that day's. */

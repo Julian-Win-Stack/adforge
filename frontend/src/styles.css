@@ -8242,7 +8242,12 @@ button.watch-question-choice:hover:not(:disabled) {
 }
 
 .activity-tabs {
+  flex-wrap: wrap;
   margin-bottom: 10px;
+}
+
+.activity-tab {
+  white-space: nowrap;
 }
 
 .activity-tab,
@@ -9618,6 +9623,224 @@ ol.shops-tiles li + li::before {
   }
 }
 
+/* Activity's In the app: a row per shop with an account, in three parts that stack where the
+   list is narrow. */
+.came-heads {
+  display: none;
+}
+
+.came-list,
+.came-lines,
+.came-fold ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.came-list,
+.came-fold {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.came-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 20px;
+  padding: 12px 14px;
+}
+
+.came-row + .came-row,
+.came-small {
+  border-top: 1px solid var(--border);
+}
+
+.came-row:hover,
+.came-row[data-picked],
+.came-small:has(.came-press):hover,
+.came-small[data-picked] {
+  background: var(--surface-2);
+}
+
+.came-press {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* The whole row opens the shop. */
+.came-press::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.came-who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.came-quiet,
+.came-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  overflow-wrap: anywhere;
+}
+
+.came-note {
+  margin: 12px 0 4px;
+}
+
+.came-far {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--font-size-13);
+}
+
+.came-count {
+  color: var(--text-2);
+}
+
+.came-count strong {
+  color: var(--text);
+  font-size: var(--font-size-15);
+}
+
+.came-count[data-zero],
+.came-count[data-zero] strong {
+  color: var(--text-3);
+}
+
+.came-step {
+  font-weight: 600;
+}
+
+.came-step[data-money] {
+  color: var(--accent-text);
+}
+
+.came-did {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.came-day {
+  font-size: var(--font-size-13);
+  font-weight: 700;
+}
+
+.came-line {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 0 8px;
+  padding: 1px 0;
+  font-size: var(--font-size-13);
+}
+
+.came-at {
+  font-variant-numeric: tabular-nums;
+}
+
+.came-tag {
+  color: var(--tone, var(--text-3));
+}
+
+.came-words {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.came-line[data-kind="video"] .came-words {
+  color: var(--text-2);
+}
+
+.came-did .shops-warn {
+  font-size: var(--font-size-12);
+}
+
+.came-fold {
+  margin-top: 10px;
+}
+
+.came-fold-head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.came-fold-head strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.came-small {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 20px;
+  align-items: baseline;
+  padding: 10px 14px;
+  font-size: var(--font-size-14);
+}
+
+.came-small > :empty {
+  display: none;
+}
+
+@container shops (min-width: 760px) {
+  .came-heads,
+  .came-row {
+    display: grid;
+    grid-template-columns: 230px 190px minmax(0, 1fr);
+    gap: 0 18px;
+  }
+
+  .came-heads {
+    padding: 0 15px 6px;
+    color: var(--text-3);
+    font-size: var(--font-size-12);
+    font-weight: 600;
+  }
+
+  .came-far {
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .came-line {
+    grid-template-columns: 64px 150px minmax(0, 1fr);
+  }
+
+  .came-words {
+    grid-column: 3;
+  }
+
+  .came-small {
+    grid-template-columns: 230px minmax(0, 1fr) auto;
+  }
+
+  .came-small > :empty {
+    display: block;
+  }
+}
+
 /* One shop opened: its videos with every person who opened them, then the app. */
 .shop-panel {
   display: flex;
@@ -9905,9 +10128,23 @@ ol.shops-tiles li + li::before {
   text-align: left;
 }
 
-.story-block-when svg {
+.story-block-when svg,
+.story-looks svg {
   flex-shrink: 0;
   color: var(--text-3);
+}
+
+/* Quick looks next to each other, as one line. */
+.story-looks {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 0 14px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+  text-align: left;
 }
 
 .story-block-facts {
@@ -11971,6 +12208,11 @@ button.shop-words-chip {
   .activity-filter,
   .activity-whole-copy {
     --tap-room-x: 2px;
+  }
+
+  /* They wrap 4px apart too. */
+  .activity-tabs {
+    --tap-room-y: 2px;
   }
 
   /* A story's rows sit 13px apart, and one line high each. */

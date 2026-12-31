@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import { activityLinks, type ActivityLinks } from "./activityApi";
 import { ACTIVITY_REFRESH_MS, When } from "./activityParts";
 import { CloseIcon } from "./icons";
+import { InTheAppTab } from "./InTheApp";
 import { SentDaysTab } from "./SentDays";
 import { ShopChatsTab } from "./ShopChats";
 import { ShopsTab } from "./Shops";
@@ -26,17 +27,18 @@ export function activityInPath(): ActivityLink | null {
   return found ? { person: found[1] ? Number(found[1]) : null } : null;
 }
 
-type Tab = "shops" | "days" | "chats" | "links";
+type Tab = "app" | "shops" | "days" | "chats" | "links";
 
 const TABS: [Tab, string][] = [
+  ["app", "In the app"],
   ["shops", "Shops"],
   ["days", "By day"],
   ["chats", "Chats"],
   ["links", "Sign-up links"],
 ];
 
-/** Staff only (spec #1766): every shop with what it did with the videos it was sent and in the
- * app, the videos by the day they were sent, the chats of the shops, and the sign-up links. */
+/** Staff only (spec #1766): the shops with an account and when each last came, every shop with
+ * what it did with the videos it was sent and in the app, the videos by the day they were sent, the chats of the shops, and the sign-up links. */
 export function ActivityDialog({
   start,
   onClose,
@@ -49,7 +51,9 @@ export function ActivityDialog({
   onOpenChat: (sessionId: string, at: ActivityLink) => void;
   onToSend: () => void;
 }) {
-  const [tab, setTab] = useState<Tab>(start.tab ?? "shops");
+  // An address that names an account opens it on Shops.
+  const first = start.tab ?? (start.person === null ? "app" : "shops");
+  const [tab, setTab] = useState<Tab>(first);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -67,8 +71,7 @@ export function ActivityDialog({
   }
 
   // Only the tab Activity opens on opens on a shop.
-  const startOf = (one: Tab): ActivityLink =>
-    (start.tab ?? "shops") === one ? start : { person: null };
+  const startOf = (one: Tab): ActivityLink => (first === one ? start : { person: null });
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -110,7 +113,9 @@ export function ActivityDialog({
             </button>
           ))}
         </div>
-        {tab === "shops" ? (
+        {tab === "app" ? (
+          <InTheAppTab start={startOf("app")} onOpenChat={openChat} onToSend={toSend} />
+        ) : tab === "shops" ? (
           <ShopsTab start={startOf("shops")} onOpenChat={openChat} onToSend={toSend} />
         ) : tab === "days" ? (
           <SentDaysTab start={startOf("days")} onOpenChat={openChat} onToSend={toSend} />

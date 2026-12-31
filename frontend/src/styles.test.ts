@@ -160,6 +160,7 @@ const brandMarks = new Set([
   ".usage-meter-fill", // the free-ads meter's bar
   '.activity-step[data-stopped="true"]', // where a person stopped, on staff's Activity page
   '.shops-track-step[data-stopped="true"]', // the same step, in a shop's row there
+  ".came-step[data-money]", // card tapped, card saved or paid, on In the app
   ".activity-row-links a", // links on staff's Activity page
   ".activity-table a",
   ".story-row a", // the same, in a shop's story

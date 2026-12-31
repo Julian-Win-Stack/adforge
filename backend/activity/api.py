@@ -28,6 +28,7 @@ from chat.sharing import watch_link, working_link
 from . import (
     answer_mail,
     fix_pointer,
+    in_the_app,
     post_question,
     ready_mail,
     recording,
@@ -335,6 +336,16 @@ class Shops(APIView):
         return Response(shops.everything())
 
 
+class InTheApp(APIView):
+    """GET /api/activity/in-the-app/: every shop with an account, by when it last came, and what it
+    did that day (activity/in_the_app.py)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(in_the_app.everything())
+
+
 class SentDays(APIView):
     """GET /api/activity/shops/days/: every day a video was sent, with what each shop did with that
     day's videos (activity/sent_days.py)."""
@@ -384,7 +395,8 @@ class ShopChat(APIView):
 
 class OwnAccount(APIView):
     """POST /api/activity/accounts/<id>/own/ {"own": true|false}: This account is mine, or not any
-    more: it moves that account's chats on the Chats tab and changes nothing else."""
+    more: it moves that account under Yours on In the app and its chats on the Chats tab, and
+    changes nothing else."""
 
     permission_classes = [permissions.IsAdminUser]
 

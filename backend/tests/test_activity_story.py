@@ -286,8 +286,62 @@ def test_a_block_is_probably_staffs_only_when_every_visit_is() -> None:
     assert not blocks([], [mine, visit(60, 90)])[0]["by_staff"]
 
 
+AD = {"what": "finished_ad", "ad": 1, "length": 20.0}
+KEPT_OFF = {"on": "video", "what": "finished_ad", "ad": 1, "blocked": True}
+
+
+@pytest.mark.parametrize(
+    ("lines", "visits", "real"),
+    [
+        # Looks of 1 s and 9 s, and a tab that reloads itself with the app failing it.
+        ([], [visit(0, 1)], False),
+        ([], [visit(0, 9)], False),
+        ([line(0, "page_loaded"), line(1, "failed_call"), line(2, "offline")], [], False),
+        # 2 min 4 s of 2 min 43 s away from the tab: 39 s on screen are enough, 29 s are not.
+        ([], [visit(0, 20, "hidden", pk=1), visit(144, 163, pk=2)], True),
+        ([], [visit(0, 10, "hidden", pk=1), visit(144, 163, pk=2)], False),
+        # Two tabs side by side are on screen once.
+        ([], [visit(0, 20, pk=1), visit(0, 20, pk=2, page="p2")], False),
+        # From before visits were kept: only a thing done tells.
+        ([line(0, "message")], [], True),
+        ([line(0, "idea_picked")], [], True),
+        ([line(0, "link_opened"), line(1, "signed_in"), line(700 - 101, "chat_shown")], [], False),
+        # Things done in a second.
+        ([line(0, "signed_up")], [visit(0, 1)], True),
+        ([line(0, "click", details={"name": "Next"})], [visit(0, 1)], True),
+        ([line(0, "play", details=AD | {"started": True})], [visit(0, 1)], True),
+        ([line(0, "offer_seen")], [visit(0, 1)], True),
+        ([line(0, "menu_opened", details=KEPT_OFF)], [visit(0, 1)], True),
+        # What the page did by itself, and what was pressed on the way in.
+        ([line(0, "play", details=AD | {"started": True, "auto": True})], [visit(0, 1)], False),
+        ([line(0, "scroll"), line(0, "seen")], [visit(0, 1)], False),
+        ([line(0, "click", before_sign_in=True)], [visit(0, 1)], False),
+        # Staff's own looks, however long, and what they did beside a shop's short one.
+        ([line(0, "message")], [visit(0, 600, by_staff=True)], False),
+        ([line(5, "click", by_staff=True)], [visit(0, 60, by_staff=True), visit(61, 62)], False),
+        ([line(0, "message", by="staff")], [visit(0, 1)], False),
+    ],
+)
+def test_a_real_visit_is_a_thing_done_or_thirty_seconds_on_screen(
+    lines: list[Line], visits: list[Visit], real: bool
+) -> None:
+    assert [one["real"] for one in blocks(lines, visits)] == [real]
+
+
+def test_a_blocked_try_to_save_a_video_is_told() -> None:
+    lines = [
+        line(0, "menu_opened", details=KEPT_OFF),
+        line(1, "menu_opened", details=KEPT_OFF),
+        line(2, "menu_opened", details=KEPT_OFF | {"blocked": False}),
+        line(3, "menu_opened", details={"on": "picture", "blocked": True}),
+    ]
+    assert told(lines) == ["Tried to save finished ad 1 (blocked)"] * 2
+    assert blocks(lines)[0]["sentence"] == "Tried to save the video twice (blocked)"
+    assert blocks(lines[:1])[0]["sentence"] == "Tried to save the video (blocked)"
+
+
 def test_a_block_says_which_other_shop_its_browser_is() -> None:
-    known = {"email": "info@other.example", "did": []}
+    known = {"email": "info@other.example", "name": "Other", "did": []}
     also = {"b1": [known]}
     assert blocks([], [visit(0, 60, viewer="b1")], also=also)[0]["also"] == [known]
     assert blocks([], [visit(0, 60, viewer="b2")], also=also)[0]["also"] == []
@@ -297,13 +351,13 @@ def test_a_block_says_which_other_shop_its_browser_is() -> None:
 def test_what_shows_the_other_shop_is_joined_from_all_browsers_of_a_block() -> None:
     first, last = {"what": "opened", "at": at(1)}, {"what": "made that account", "at": at(9)}
     also = {
-        "b1": [{"email": "info@other.example", "did": [last]}],
-        "b2": [{"email": "info@other.example", "did": [first]}],
+        "b1": [{"email": "info@other.example", "name": "Other", "did": [last]}],
+        "b2": [{"email": "info@other.example", "name": "Other", "did": [first]}],
     }
     visits = [visit(0, 60, viewer="b1"), visit(10, 60, viewer="b2", page="p2")]
     for _ in range(2):  # What the blocks share is not changed.
         (joined,) = blocks([], visits, also=also)[0]["also"]
-        assert joined == {"email": "info@other.example", "did": [first, last]}
+        assert joined == {"email": "info@other.example", "name": "Other", "did": [first, last]}
 
 
 def shared(kind: Row.Kind, seconds: float, viewer: str = "b1", **said: Any) -> Row:
@@ -335,6 +389,26 @@ def test_a_sent_video_says_what_each_browser_did_with_it() -> None:
     ]
     assert second["watched"] == "watched to 0:05 of 0:15"
     assert second["did"] == ["pressed Download and was asked for a card"]
+
+
+def test_what_one_person_did_with_a_sent_video_is_one_sentence() -> None:
+    to_the_end = shared(Row.Kind.SHARED_PLAY, 5, furthest=15.0, length=15.0)
+    part = shared(Row.Kind.SHARED_PLAY, 3, furthest=5.0, length=15.0)
+    locked = shared(Row.Kind.SHARED_LOCKED, 9)
+    pressed = shared(Row.Kind.SHARED_PRESSED, 2)
+    answer = SharedAnswer(answer="yes", answered_at=at(50))
+    for rows, said, words_said in (
+        (
+            [locked, to_the_end, to_the_end],
+            None,
+            "Watched Ad 1 to the end twice, pressed Download and was asked for a card",
+        ),
+        ([to_the_end, part, part], None, "Watched Ad 1 to the end, played 3 times"),
+        ([part], answer, "Watched Ad 1 to 0:05 of 0:15, answered “Yes, I'd post it”"),
+        ([pressed], None, "Opened Ad 1, pressed play, but it never started"),
+        ([locked], None, "Opened Ad 1, pressed Download and was asked for a card"),
+    ):
+        assert story.on_a_video("Ad 1", rows, said) == words_said
 
 
 def test_a_sent_video_nobody_played_says_why() -> None:
@@ -418,6 +492,7 @@ def test_a_browser_of_two_shops_is_told_on_the_shops_own_page(julian: User) -> N
     assert found["story"]["blocks"][0]["also"] == [
         {
             "email": "info@libas.example",
+            "name": "libas.example",
             "did": [
                 {"what": "opened the Ad 1 you sent that shop", "at": at(50)},
                 {"what": "made that account", "at": at(399)},
@@ -452,5 +527,9 @@ def test_a_browser_that_used_another_shops_older_account_is_told(julian: User) -
     found = shops.one("shop:hello@pearls.example", "https://app.example/")
     assert found is not None
     assert found["story"]["blocks"][0]["also"] == [
-        {"email": "info@libas.example", "did": [{"what": "used that account", "at": at(8500)}]}
+        {
+            "email": "info@libas.example",
+            "name": "info@libas.example",
+            "did": [{"what": "used that account", "at": at(8500)}],
+        }
     ]

@@ -158,6 +158,10 @@ def sentence(own: list[Line], lines: list[Line]) -> str:
         if name not in files["played"]
     ]
     said += [f"downloaded {name}{_more(many)}" for name, many in files["took"].items()]
+    if saves := sum(words.tried_to_save(line.kind, line.details) for line in own):
+        said.append(
+            f"tried to save the video{f' {words.times(saves)}' if saves > 1 else ''} (blocked)"
+        )
     said += _counted(kinds, _SAID_LAST)
     if not said:
         pressed = sum(line.count or 1 for line in own if line.group == "presses")
