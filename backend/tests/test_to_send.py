@@ -1296,9 +1296,30 @@ def test_the_pages_save_lands_after_a_rewrite_and_twice_is_once(
     body = {"text": "Mine", "shown": row["text"], "problem": "", "basis": row["basis"]}
     # The answer to the first press may never reach the page.
     for _ in range(2):
-        assert client.put(address, body, format="json").status_code == 204
+        answer = client.put(address, body, format="json")
+        assert answer.status_code == 200
+        assert answer.json() == {"basis": rows(client)[0]["basis"]}
     draft.refresh_from_db()
     assert draft.text == "Mine"
+
+
+def test_a_script_never_writes_over_words_julian_saved_since_it_read_them(
+    client: APIClient, fake_model: FakeModel, settings: SettingsWrapper
+) -> None:
+    a_thread()
+    a_chat("Ready to send")
+    draft = kept_and_written(fake_model, VIDEO_EMAIL)
+    [row] = rows(client)
+    edited(draft, "Mine")
+    settings.ADFORGE_MACHINE_KEY = "the-right-key"
+    script = APIClient()
+    script.credentials(HTTP_AUTHORIZATION="Bearer the-right-key")
+    body = {"text": "A script's", "shown": row["text"], "problem": "", "basis": row["basis"]}
+    address = f"/api/outreach/drafts/{draft.pk}/"
+    assert script.put(address, body, format="json").status_code == 409
+    draft.refresh_from_db()
+    assert draft.text == "Mine"
+    assert script.put(address, {**body, "shown": "Mine"}, format="json").status_code == 200
 
 
 def test_a_save_never_clears_that_julian_wrote_to_the_shop_meanwhile(

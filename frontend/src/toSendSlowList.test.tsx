@@ -51,7 +51,7 @@ beforeEach(() => {
       const { text, shown, basis } = JSON.parse(String(options.body)) as Record<string, string>;
       saved.push(text);
       savedFrom.push({ shown, basis });
-      return Promise.resolve(new Response(null, { status: 204 }));
+      return Promise.resolve(Response.json({ basis: "after the save" }));
     }
     if (!path.endsWith("/api/outreach/to-send/")) return Promise.resolve(Response.json({}));
     listAsked += 1;
@@ -144,6 +144,13 @@ test("saved words show at once, and an answer the save overtook never shows the 
   expect(screen.getByText(/My own words\./)).toBeTruthy();
   // He can send them right away.
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+  // Or change them again, from what they are for now.
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(savedFrom[1].basis).toBe("after the save");
   await pass(2600); // the overtaken answer lands
   expect(screen.getByText(/My own words\./)).toBeTruthy();
   expect(screen.queryByText(/Old words\./)).toBeNull();

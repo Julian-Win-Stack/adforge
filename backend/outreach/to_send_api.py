@@ -15,7 +15,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.auth import signed_in
+from accounts.auth import MACHINE_USERNAME, signed_in
 from activity import timeline
 from adforge import file_store
 from chat.models import Session
@@ -327,14 +327,17 @@ class Summary(_StaffView):
 
 class DraftText(_StaffView):
     """PUT /api/outreach/drafts/<id>/ {"text", "shown", "problem", "basis"}: the email in Julian's
-    own words, and the text, the line under it and the row's `basis` he started from. A page from
-    before there was a `basis` gives none."""
+    own words, and the text, the line under it and the row's `basis` he started from. Answers with
+    the new `basis`. A page from before there was a `basis` gives none, and a script's, with the
+    machine key, is not looked at: with it only Julian's words go over ones put in meanwhile."""
 
     def put(self, request: Request, draft_id: int) -> Response:
         text, shown, problem = (_text(request, name) for name in ("text", "shown", "problem"))
-        basis = _text(request, "basis") if "basis" in request.data else None
-        drafts.edit(draft_id, text, shown=shown, problem=problem, basis=basis)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        basis = None
+        if "basis" in request.data and signed_in(request).username != MACHINE_USERNAME:
+            basis = _text(request, "basis")
+        now = drafts.edit(draft_id, text, shown=shown, problem=problem, basis=basis)
+        return Response({"basis": now})
 
 
 def _text(request: Request, name: str = "text") -> str:

@@ -480,7 +480,7 @@ def test_an_email_he_edited_with_another_shops_link_cannot_go(
 
     def saves(text: str, shown: str, problem: str = "") -> Any:
         body = {"text": text, "shown": shown, "problem": problem}
-        assert staff.put(path, body, format="json").status_code == 204
+        assert staff.put(path, body, format="json").status_code == 200
         [row] = staff.get("/api/outreach/to-send/").json()["rows"]
         return row["problem"]
 
